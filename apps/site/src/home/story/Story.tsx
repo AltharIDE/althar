@@ -118,7 +118,7 @@ function Board() {
  * it, and the preview under those. On a tablet it isn't pinned: one column,
  * all of it there, the drawing whole and playing as it scrolls by.
  */
-function ReviewScene() {
+export function ReviewScene() {
   const box = useRef<HTMLElement>(null)
   const phone = useMedia('(max-width: 699px)')
   // A tablet: not pinned.
@@ -143,7 +143,7 @@ function ReviewScene() {
   )
 }
 
-function Connect() {
+export function Connect() {
   const box = useRef<HTMLElement>(null)
   const [lit, setLit] = useState(Infinity)
   const names = GROUPS.reduce((n, g) => n + g.items.length, 0)
@@ -179,7 +179,7 @@ function Connect() {
 }
 
 /** Wherever you are: the tour round the notch, then the menu bar for a Mac without one (EdgeTour, which carries both), on the page's paper. */
-function Notch() {
+export function Notch() {
   return (
     <section id="edge" className={cx(s.scene, s.edge)} aria-labelledby="edge-h" data-km={KM.edge}>
       <div className={s.wrap}>
@@ -240,7 +240,7 @@ function Screens() {
 /** The light's blocks along the foot of the download's cobalt, each brightening on its own beat. */
 const BLOCKS = [1, 2, 3, 4, 5] as const
 
-function End() {
+export function End() {
   const box = useRef<HTMLElement>(null)
   const download = useDownload()
   useScrolled(box, { enter: true })
@@ -272,7 +272,10 @@ function End() {
   )
 }
 
-/** `before`: what a page shows first, ahead of the race, inside the page's main content (the redesign's features, heroLab/). */
+/**
+ * `before`: what a page shows first, ahead of the race, inside the page's main content. The redesign (heroLab/) takes
+ * the scenes it keeps (ReviewScene, Connect, Notch, End) and puts its own together instead.
+ */
 export function Story({ before }: { before?: ReactNode } = {}) {
   return (
     <main id="main" tabIndex={-1} className={s.story}>

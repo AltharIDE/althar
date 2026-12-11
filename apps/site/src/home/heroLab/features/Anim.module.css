@@ -1,15 +1,11 @@
 /* PROTOTYPE (heroLab): a drawn feature's frame, and the ground a drawn fragment is measured from. */
 .stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; container-type: inline-size; }
-.frame { --z: 1; overflow: hidden; border-radius: 18px; }
+.frame { --z: 1; overflow: hidden; border-radius: 18px; background: rgba(48, 36, 18, 0.045); }
 .fit { zoom: var(--z); }
 
-/* The drawing's own ground, its vignette and its grain, darker toward its corners, go: the frame alone says where it ends, in the treatment the lab's bar has on. */
+/* The drawing's own ground, its vignette and its grain, darker toward its corners, go: the frame alone says where it ends, a flat tint a shade under the page, with no line and no shadow. */
 .frame .fit :global([class^='s-d-']) { --ground: transparent; --bg: transparent; }
 .frame .fit [role='img'] > div { background: transparent; }
 .frame .fit :global([class*='__vig']),
 .frame .fit :global([class*='__grain']) { display: none; }
 
-/* X, flat: a shade under the page. Y, white: a shade over it. Z, bare: the page itself. None draws a line or a shadow. */
-:global([data-frame='x']) .frame { background: rgba(48, 36, 18, 0.045); }
-:global([data-frame='y']) .frame { background: #fff; }
-:global([data-frame='z']) .frame { border-radius: 0; }

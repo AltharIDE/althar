@@ -1,22 +1,32 @@
 import { Anim } from './Anim'
-import { ALL, ANIMS } from './anims'
+import { ALL, ANIMS, tagOf } from './anims'
 import x from './Grid.module.css'
 import { Head } from './Head'
 
-/* PROTOTYPE (heroLab), features, A, "Grid": all twelve, three to a row, the same size each: the drawing, its name, its line. */
+/*
+ * PROTOTYPE (heroLab), the features: every drawing, three to a row, the same
+ * size each, its name and its line under it; the newest, still experimental,
+ * two to the last row, a little larger, their stage beside their name.
+ */
 
 export function Grid() {
   return (
     <section className={x.section} aria-labelledby="grid-h">
       <Head id="grid-h" over="Features" title="Everything around the work," beat="looked after." />
       <ul className={x.grid}>
-        {ALL.map((id) => (
-          <li key={id} className={x.item}>
-            <Anim id={id} />
-            <h3 className={x.name}>{ANIMS[id].name}</h3>
-            <p className={x.line}>{ANIMS[id].line}</p>
-          </li>
-        ))}
+        {ALL.map((id) => {
+          const tag = tagOf(id)
+          return (
+            <li key={id} className={tag ? `${x.item} ${x.wide}` : x.item}>
+              <Anim id={id} />
+              <h3 className={x.name}>
+                {ANIMS[id].name}
+                {tag && <span className={x.tag}>{tag}</span>}
+              </h3>
+              <p className={x.line}>{ANIMS[id].line}</p>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

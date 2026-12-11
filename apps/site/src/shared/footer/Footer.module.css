@@ -33,6 +33,8 @@
   max-width: 13em;
   text-wrap: balance;
 }
+/* A size down (Footer's `small`). */
+.small { font-size: clamp(28px, min(3.3vw, 5.2svh), 50px); }
 /* Who it is for, on its own lines. */
 .statement b {
   display: block;

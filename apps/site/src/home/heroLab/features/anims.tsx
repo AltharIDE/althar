@@ -16,18 +16,22 @@ import conflicts from '../../bodies/desktop/styled/d-conflicts.html?raw'
 import workspaces from '../../bodies/desktop/styled/d-workspaces.html?raw'
 import worktrees from '../../bodies/desktop/styled/d-worktrees.html?raw'
 import k from './Anim.module.css'
+import { HomesDrawing, WorkersDrawing } from './Machines'
 
 /*
  * PROTOTYPE (heroLab): the night site's twelve drawn features (bodies/desktop:
  * the bento's five drawn fragments and its seven drawings), each in its
- * light tone now, with a name of a few words and a line under ten, for the
- * compositions to lay out. Areas group them for the tabs and the rows.
+ * light tone now, and the two newest, workers and homes (Machines.tsx), each
+ * with a name of a few words and a line under ten, and a tag where it is
+ * still new.
  */
 
 export interface Drawn {
   name: string
   line: string
   draw: () => ReactNode
+  /** A word by its name, for what is still new: its stage. */
+  tag?: string
 }
 
 const drawn = (source: string) => () => <Fragment source={source} tone="light" className={k.stage} />
@@ -45,14 +49,11 @@ export const ANIMS = {
   servers: { name: 'MCP servers, set once', line: 'Written into each agent’s config.', draw: () => <ServersDrawing light /> },
   load: { name: 'Your machine', line: 'CPU and memory, task by task.', draw: () => <LoadDrawing light /> },
   storage: { name: 'Disk space', line: 'Finished folders go; unpushed work stays.', draw: () => <StorageDrawing light /> },
+  workers: { name: 'Workers', line: 'Tasks run on Linux machines of yours.', draw: () => <WorkersDrawing />, tag: 'Experimental' },
+  homes: { name: 'Homes', line: 'Work goes on while your laptop sleeps.', draw: () => <HomesDrawing />, tag: 'Experimental' },
 } as const satisfies Record<string, Drawn>
+
+export const tagOf = (id: AnimId): string | undefined => (ANIMS[id] as Drawn).tag
 
 export type AnimId = keyof typeof ANIMS
 export const ALL = Object.keys(ANIMS) as AnimId[]
-
-export const AREAS: readonly { name: string; items: readonly AnimId[] }[] = [
-  { name: 'Agents', items: ['worktrees', 'accounts', 'skills', 'servers'] },
-  { name: 'Shipping', items: ['conflicts', 'queue', 'automations'] },
-  { name: 'Around you', items: ['workspaces', 'canvas', 'voice'] },
-  { name: 'Your machine', items: ['load', 'storage'] },
-]

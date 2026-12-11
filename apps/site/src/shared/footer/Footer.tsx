@@ -2,6 +2,7 @@ import '@fontsource-variable/instrument-sans'
 import '@fontsource/instrument-serif/400-italic.css'
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 
+import { cx } from '../../lib/cx'
 import { ASPECT, type Clear, engravingUrl, LAND_Y, LIGHTHOUSE_X } from './engraving'
 import s from './Footer.module.css'
 import { Links, Signature, YEAR } from './Links'
@@ -99,7 +100,11 @@ function useWanted(ref: RefObject<Element | null>) {
   return wanted
 }
 
-export function Footer() {
+/**
+ * `statement`: what it says instead, its second part the beat (the redesign's slogan, heroLab/); `small`: set a size
+ * down, for a page whose last section already says a lot.
+ */
+export function Footer({ statement = STATEMENT, small = false }: { statement?: readonly [string, string]; small?: boolean } = {}) {
   const box = useRef<HTMLElement>(null)
   const words = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<Place | null>(null)
@@ -163,8 +168,8 @@ export function Footer() {
       <div ref={words} className={s.words}>
         <div className={s.left}>
           <Signature />
-          <h2 className={s.statement}>
-            {STATEMENT[0]} <b>{STATEMENT[1]}</b>
+          <h2 className={cx(s.statement, small && s.small)}>
+            {statement[0]} <b>{statement[1]}</b>
           </h2>
           <p className={s.line}>Althar © {YEAR} · Free and open source.</p>
         </div>

@@ -1,0 +1,83 @@
+/* PROTOTYPE (heroLab): the community, three ways, on the page's paper. No lines round anything: a tint or white, and room. */
+.community { padding: 128px 0 48px; }
+.words { display: grid; gap: 18px; align-content: start; }
+.centred { justify-items: center; max-width: 640px; margin: 0 auto; text-align: center; }
+.lead { max-width: 30em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--t-2); }
+.ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.centred .ways { justify-content: center; }
+.join, .book { display: inline-flex; align-items: center; gap: 9px; height: 44px; padding: 0 20px; border-radius: 999px; font-size: 15px; font-weight: 550; text-decoration: none; transition: background 160ms ease, transform 120ms ease; }
+.join { color: #fff; background: var(--cobalt); }
+.join:hover { background: #1f35c8; }
+.book { color: var(--t-1); background: rgba(20, 20, 23, 0.06); }
+.book:hover { background: rgba(20, 20, 23, 0.1); }
+.join:active, .book:active { transform: scale(0.97); }
+.join:focus-visible, .book:focus-visible, .roomRow:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+
+/* Avatars and bylines, shared. */
+.avatar { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: 11.5px; font-weight: 650; color: #fff; }
+.team { background: var(--cobalt); }
+.byline { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+.byline b { font-weight: 600; color: var(--t-1); }
+.byline time { font-size: 12px; color: var(--t-3); }
+.tag { align-self: center; padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: #1f35c8; background: rgba(43, 59, 255, 0.09); }
+.text { margin-top: 3px; font-size: 14.5px; line-height: 1.5; color: var(--t-2); }
+.dots { display: inline-flex; gap: 3px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.2s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: 0.15s; }
+.dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes dot { 0%, 60%, 100% { opacity: 0.3; transform: none; } 30% { opacity: 1; transform: translateY(-2px); } }
+
+/* A: the conversation, one white card, messages landing at its foot. */
+.chat { display: grid; grid-template-rows: auto 1fr auto; width: min(760px, 100%); height: 500px; margin: 56px auto 0; overflow: hidden; border-radius: 20px; background: #fff; box-shadow: 0 30px 60px -40px rgba(64, 44, 20, 0.35); }
+.chatTop { display: flex; align-items: baseline; gap: 10px; padding: 18px 24px 14px; font-size: 15px; }
+.chatTop b { font-weight: 600; }
+.chatTop > span:last-child { font-size: 13.5px; color: var(--t-3); }
+.hash { display: inline-grid; place-items: center; width: 18px; font-size: 19px; font-weight: 500; color: var(--t-3); }
+.hash svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.room { position: relative; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 90px); mask-image: linear-gradient(transparent, #000 90px); }
+.list { display: grid; gap: 18px; padding: 0 24px 6px; }
+.message { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.lands { animation: land 420ms cubic-bezier(0.22, 0.8, 0.24, 1) both; }
+@keyframes land { from { opacity: 0; transform: translateY(8px); } }
+.reactions { display: flex; gap: 6px; margin-top: 6px; }
+.reactions span { padding: 2px 8px; border-radius: 999px; font-size: 12.5px; background: rgba(20, 20, 23, 0.05); }
+.reactions b { font-weight: 600; color: var(--t-2); }
+.typing { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 24px; font-size: 12.5px; color: var(--t-3); opacity: 0; transition: opacity 200ms ease; }
+.typing[data-on] { opacity: 1; }
+.typing b { font-weight: 600; color: var(--t-2); }
+
+/* B: three questions, each with its answer under it, on the paper's tint. */
+.pairs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 56px 0 0; padding: 0; list-style: none; }
+.pair { display: grid; align-content: start; gap: 18px; padding: 24px; border-radius: 20px; background: rgba(48, 36, 18, 0.045); }
+.ask, .answer { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.question { margin-top: 3px; font-size: 16px; font-weight: 550; line-height: 1.4; letter-spacing: -0.01em; color: var(--t-1); }
+.answer { padding: 16px; border-radius: 14px; background: #fff; }
+
+/* C: the rooms, a row each, what each is for beside its name. */
+.split { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 72px; align-items: center; }
+.rooms { display: grid; gap: 4px; margin: 0; padding: 10px; border-radius: 22px; list-style: none; background: rgba(48, 36, 18, 0.045); }
+.roomRow { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 14px; color: inherit; text-decoration: none; transition: background 160ms ease; }
+.roomRow:hover { background: #fff; }
+.roomName { display: grid; gap: 2px; }
+.roomName b { font-size: 15.5px; font-weight: 600; color: var(--t-1); }
+.roomName span { font-size: 14px; color: var(--t-3); }
+.busy { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--t-3); }
+.fresh { padding: 3px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: #fff; background: var(--cobalt); }
+.voice { margin-top: 6px; background: #fff; }
+.bookIt { font-size: 13.5px; font-weight: 600; color: #1f35c8; }
+
+@media (max-width: 1000px) {
+  .pairs { grid-template-columns: minmax(0, 1fr); max-width: 640px; margin-inline: auto; }
+  .split { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+}
+@media (max-width: 699px) {
+  .community { padding: 80px 0 32px; }
+  .lead { font-size: 16px; }
+  .chat { height: 460px; margin-top: 36px; border-radius: 16px; }
+  .chatTop > span:last-child { display: none; }
+  .list { padding-inline: 16px; }
+  .pairs { display: flex; gap: 12px; margin: 36px calc(-1 * var(--gut)) 0; padding: 0 var(--gut) 4px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--gut); scrollbar-width: none; }
+  .pair { flex: none; width: 84vw; padding: 18px; scroll-snap-align: start; }
+  .busy { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .lands, .dots i { animation: none; } }

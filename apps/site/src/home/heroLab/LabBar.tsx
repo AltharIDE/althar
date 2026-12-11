@@ -4,10 +4,9 @@ import s from './LabBar.module.css'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the hero's foot (1 to 4), the features after it (A to F) and the edge of
- * their drawings' frames (X to Z), by its buttons or those keys. The address
- * keeps all three (`?foot=2&features=b&frame=y`), so a reload or a shared
- * link opens on them.
+ * the hero's foot (1 to 4) and the community section (A to C), by its
+ * buttons or those keys. The address keeps both (`?foot=2&discord=b`), so a
+ * reload or a shared link opens on them.
  */
 
 export const FEET = [
@@ -18,26 +17,15 @@ export const FEET = [
 ] as const
 export type FootId = (typeof FEET)[number]['id']
 
-export const TAKES = [
-  { id: 'a', name: 'Grid', note: 'All twelve drawings, three to a row, a name and a line under each' },
-  { id: 'b', name: 'Lead', note: 'One drawing large, eight smaller four to a row, the last few in words' },
-  { id: 'c', name: 'Tabs', note: 'An area at a time, its drawings side by side' },
-  { id: 'd', name: 'Index', note: 'The names as a list at the left, the one pressed drawn large at the right' },
-  { id: 'e', name: 'Carousel', note: 'One row of the twelve off the right edge, scrolled as the page is' },
-  { id: 'f', name: 'Rows', note: 'An area to a row, its name at the left, its drawings across' },
+export const DISCORDS = [
+  { id: 'a', name: 'Conversation', note: '#general alone, a message landing at a time, as one white card' },
+  { id: 'b', name: 'Answers', note: 'Three questions people ask, each with the team’s answer' },
+  { id: 'c', name: 'Rooms', note: 'The channels, each with what it’s for, office hours to book' },
 ] as const
-export type TakeId = (typeof TAKES)[number]['id']
-
-export const FRAMES = [
-  { id: 'x', name: 'Flat', note: 'Each drawing on a flat tint a shade under the page, no line, no shadow' },
-  { id: 'y', name: 'White', note: 'Each drawing on white, a shade over the page, no line, no shadow' },
-  { id: 'z', name: 'Bare', note: 'No frame: the drawings sit on the page itself' },
-] as const
-export type FrameId = (typeof FRAMES)[number]['id']
+export type DiscordId = (typeof DISCORDS)[number]['id']
 
 const isFoot = (v: string | null): v is FootId => FEET.some((d) => d.id === v)
-const isTake = (v: string | null): v is TakeId => TAKES.some((d) => d.id === v)
-const isFrame = (v: string | null): v is FrameId => FRAMES.some((d) => d.id === v)
+const isDiscord = (v: string | null): v is DiscordId => DISCORDS.some((d) => d.id === v)
 const asked = (key: string) => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(key))
 
 export function useLab() {
@@ -45,22 +33,18 @@ export function useLab() {
     const v = asked('foot')
     return isFoot(v) ? v : '1'
   })
-  const [take, setTake] = useState<TakeId>(() => {
-    const v = asked('features')
-    return isTake(v) ? v : 'a'
-  })
-  const [frame, setFrame] = useState<FrameId>(() => {
-    const v = asked('frame')
-    return isFrame(v) ? v : 'x'
+  const [discord, setDiscord] = useState<DiscordId>(() => {
+    const v = asked('discord')
+    return isDiscord(v) ? v : 'a'
   })
 
   useEffect(() => {
     const url = new URL(window.location.href)
     url.searchParams.set('foot', foot)
-    url.searchParams.set('features', take)
-    url.searchParams.set('frame', frame)
+    url.searchParams.set('discord', discord)
+    for (const old of ['features', 'frame']) url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
-  }, [foot, take, frame])
+  }, [foot, discord])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,8 +54,7 @@ export function useLab() {
       if (at?.closest('input, textarea, [contenteditable], [role="radiogroup"], [role="tablist"]')) return
       const key = e.key.toLowerCase()
       if (isFoot(key)) setFoot(key)
-      else if (isTake(key)) setTake(key)
-      else if (isFrame(key)) setFrame(key)
+      else if (isDiscord(key)) setDiscord(key)
       else return
       e.preventDefault()
     }
@@ -79,12 +62,12 @@ export function useLab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  return { foot, setFoot, take, setTake, frame, setFrame }
+  return { foot, setFoot, discord, setDiscord }
 }
 
-export function LabBar({ foot, setFoot, take, setTake, frame, setFrame }: ReturnType<typeof useLab>) {
+export function LabBar({ foot, setFoot, discord, setDiscord }: ReturnType<typeof useLab>) {
   return (
-    <div className={s.bar} role="group" aria-label="Directions for the hero's foot, the features and their frames (prototype)">
+    <div className={s.bar} role="group" aria-label="Directions for the hero's foot and the community section (prototype)">
       <span className={s.name}>Foot</span>
       {FEET.map((d) => (
         <button key={d.id} type="button" className={s.option} aria-pressed={d.id === foot} title={d.note} onClick={() => setFoot(d.id)}>
@@ -93,17 +76,16 @@ export function LabBar({ foot, setFoot, take, setTake, frame, setFrame }: Return
         </button>
       ))}
       <span className={s.rule} aria-hidden="true" />
-      <span className={s.name}>Features</span>
-      {TAKES.map((d) => (
-        <button key={d.id} type="button" className={s.option} aria-pressed={d.id === take} title={d.note} onClick={() => setTake(d.id)}>
-          <kbd>{d.id.toUpperCase()}</kbd>
-          <span>{d.name}</span>
-        </button>
-      ))}
-      <span className={s.rule} aria-hidden="true" />
-      <span className={s.name}>Frames</span>
-      {FRAMES.map((d) => (
-        <button key={d.id} type="button" className={s.option} aria-pressed={d.id === frame} title={d.note} onClick={() => setFrame(d.id)}>
+      <span className={s.name}>Discord</span>
+      {DISCORDS.map((d) => (
+        <button
+          key={d.id}
+          type="button"
+          className={s.option}
+          aria-pressed={d.id === discord}
+          title={d.note}
+          onClick={() => setDiscord(d.id)}
+        >
           <kbd>{d.id.toUpperCase()}</kbd>
           <span>{d.name}</span>
         </button>

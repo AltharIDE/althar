@@ -1,0 +1,32 @@
+/* PROTOTYPE (heroLab): the app's screens in one row off the right edge, scrolled as any row is, snapping, nothing pinned. */
+.gallery { padding-top: 128px; }
+.top { display: flex; align-items: end; justify-content: space-between; gap: 32px; }
+.head { display: grid; gap: 16px; }
+.arrows { display: flex; flex: none; gap: 8px; }
+.arrow { display: grid; place-items: center; width: 42px; height: 42px; border: 0; border-radius: 50%; color: var(--t-1); cursor: pointer; background: rgba(20, 20, 23, 0.06); transition: background 160ms ease, transform 120ms ease; }
+.arrow:hover { background: rgba(20, 20, 23, 0.1); }
+.arrow:active { transform: scale(0.96); }
+.arrow:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.row {
+  --edge: max(var(--gut), calc((100vw - var(--wrap)) / 2));
+  display: grid; grid-auto-flow: column; grid-auto-columns: min(640px, 80vw); gap: 24px;
+  margin: 48px 0 0; padding: 0 var(--edge) 12px; list-style: none;
+  overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--edge); scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.row::-webkit-scrollbar { display: none; }
+.row li { scroll-snap-align: start; }
+.shot { margin: 0; }
+.frame { aspect-ratio: 16 / 11; }
+.frame img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+.live { display: contents; }
+.still { display: none; }
+.shot figcaption { display: grid; gap: 4px; margin-top: 14px; }
+.shot figcaption b { font-size: 16px; letter-spacing: -0.015em; }
+.shot figcaption span { font-size: 14px; line-height: 1.45; color: var(--t-2); }
+@media (max-width: 699px) {
+  .gallery { padding-top: 80px; }
+  .top { flex-direction: column; align-items: start; }
+  .row { gap: 14px; margin-top: 32px; }
+  .live { display: none; }
+  .frame .still { display: block; }
+}
