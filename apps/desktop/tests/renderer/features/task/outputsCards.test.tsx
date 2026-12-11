@@ -62,7 +62,6 @@ const show = (
     onOpenFile: vi.fn(),
     onPushBranch: vi.fn(),
     onConnect: vi.fn(),
-    onReplace: vi.fn(),
     onBringIn: vi.fn(),
   }
   const ship = {
@@ -538,9 +537,31 @@ describe('what a task changed, card by card', () => {
   it('names whose pull request parted from its branch, in a task of several', async () => {
     const changes = [pr('api', 1, { localHead: 'def456', diverged: { kind: 'moved', local: 0, onPullRequest: 2 } }), pr('web', 2)]
     const { onBringIn } = show(task({ changes }))
-    expect(await screen.findByText(/^Api’s pull request has 2 commits pushed from elsewhere/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in api’s pull request’s commits' }))
+    // On its own stop's line, the one press beside it: the other repository's says nothing of it.
+    expect(await screen.findAllByText('Its branch has parted from it')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
+  })
+
+  it('keeps a parted repository’s one press on its line where its merge was refused too', async () => {
+    const changes = [pr('api', 1, { localHead: 'def456', diverged: { kind: 'moved', local: 0, onPullRequest: 2 } }), pr('web', 2)]
+    const { onBringIn } = show(task({ changes }), {
+      error: 'GitHub refused: the branch moved.',
+      mergeRefused: 'https://github.com/kestrel/api/pull/1',
+    })
+    const [api] = within(screen.getByRole('list', { name: 'In the order they merge' })).getAllByRole('listitem')
+    expect(api?.textContent).toMatch(/Not merged: GitHub refused: the branch moved\./)
+    await userEvent.click(within(api ?? document.body).getByRole('button', { name: 'Ask the lead to merge' }))
+    expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
+  })
+
+  it('says the lead is being asked from the press, and takes no second press meanwhile', async () => {
+    const one = pr('api', 12, { localHead: 'def456', diverged: { kind: 'rewritten', local: 2, onPullRequest: 1 } })
+    const { onBringIn } = show(task({ changes: [one] }), { pending: true, doing: `bring-in:${one.url}` })
+    const asking = screen.getByRole('button', { name: 'Asking the lead…' })
+    expect(asking.getAttribute('aria-busy')).toBe('true')
+    await userEvent.click(asking)
+    expect(onBringIn).not.toHaveBeenCalled()
   })
 
   it('names the earlier pull requests of each repository, and counts commits in none yet across them', async () => {

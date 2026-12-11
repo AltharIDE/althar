@@ -38,6 +38,12 @@ export type Act =
       readonly refused?: true
       readonly asks?: 'codex'
     }
+  /**
+   * Runs this shell command, asking first as Codex 0.169 asks through codex-acp 2.13.0 for a command it proposes a rule
+   * for: allow, allow by that rule, or `cancel`, which ends its turn, and no `decline`, which Althar's patch of codex-acp
+   * takes all the same and carries on past. `refused` where Althar is to refuse it.
+   */
+  | { readonly run: string; readonly refused?: true }
   /** Leaves `bun dev` running in the background, as Claude Code reports a command it sends there, saying where it serves: stopping it ends it. */
   | { readonly serve: true }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */

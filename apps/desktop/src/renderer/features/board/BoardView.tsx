@@ -900,12 +900,13 @@ export const readyCardOf = (work: BoardTask, actions?: CardActions): Card => wit
 
 /**
  * A change, or commits held for Ship, whose lead's last work is still on its worker: not ready to accept, as its word
- * says, why at its foot, and no Ship or Merge to press until it comes home. Done and Keep for later stay in its corner.
+ * says, and no Ship or Merge to press until it comes home. Why is the task's to say, once: the card carries no line of it.
+ * Done and Keep for later stay in its corner.
  */
 const notHomeOf = (work: BoardTask, card: Card): Card => {
   if (work.afterMerge?.state === 'found' || !waitsToComeHome(work)) return card
   const { next: _next, why: _why, ...rest } = card
-  return { ...rest, word: readyWordOf(work), foot: <Fact tone="warm">{work.notHome}</Fact> }
+  return { ...rest, word: readyWordOf(work) }
 }
 
 const readyCard = (work: BoardTask, actions?: CardActions): Card => {

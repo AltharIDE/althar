@@ -5,7 +5,6 @@ import { unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { useRefocus } from '../../lib/dom/refocus'
-import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
@@ -13,17 +12,21 @@ import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Spinner } from '../../primitives/Spinner/Spinner'
-import { EmptyState } from '../EmptyState/EmptyState'
+import { SettingItem, SettingItems } from '../SettingParts/SettingItem'
+import { SettingGroup } from '../Preferences/Preferences'
 import s from './Accounts.module.css'
 
 /*
  * An agent's accounts: each one sign-in, kept by the agent in a folder of its
  * own (ADR-012), in the order work tries them. Work runs on the first that is
- * signed in and not out of usage. One quiet line each: a faint number, the
- * name, who it is when the agent says, and a word at the end: the plan that
- * pays, per use for a key, or what is off. Its menu signs it in again,
- * renames it in its line, moves it up or down, pauses it, and removes it. A paused one stays in its place, signed in, but
- * work goes to it no more until it is resumed: its line says Paused where it would say what pays.
+ * signed in and not out of usage. A section of a settings page, a module
+ * each: its place in that order as its picture, its name and who it is, and a
+ * word at its end: the plan that pays, per use for a key, or what is off. One
+ * signed out has its Sign in at its end; its menu, on hover, signs it in
+ * again, renames it in its line, moves it up or down, pauses it, and removes
+ * it. A paused one stays in its place, signed in, but work goes to it no more
+ * until it is resumed: its word at the end says Paused, and nothing asks for
+ * its sign-in.
  *
  * Adding one, or signing one in again, happens in the list itself: the
  * consumer runs the sign-in and passes an AccountSignIn as `signIn`, which
@@ -187,7 +190,7 @@ export const accountsText: AccountsText = {
 }
 
 export type AccountsProps = RootProps<
-  'div',
+  'section',
   {
     /** The agent's name, for what the controls say. */
     agent: string
@@ -208,13 +211,16 @@ export type AccountsProps = RootProps<
     onAdd?: () => void
     /** A sign-in under way, drawn in the list. While one is, there is no way to start another. */
     signIn?: AccountsSignIn
-    /** The rank of the heading that says there are none yet. */
+    /** The rank of the section's name. */
     headingLevel?: HeadingLevel
     text?: Partial<AccountsText>
   }
 >
 
-/** An agent's accounts, one quiet line each in the order work tries them, with a sign-in drawn in place. */
+/**
+ * An agent's accounts, as a section of a settings page: a module each in the order work tries them, its place in that
+ * order as its picture, with a sign-in drawn in place; Add an account at the section's end.
+ */
 export function Accounts({
   agent,
   accounts,
@@ -244,45 +250,49 @@ export function Accounts({
   // The one just removed, in its place, its Undo there.
   const gone = removed === undefined ? -1 : Math.min(Math.max(removed.at, 0), accounts.length)
   const undoLine = removed && (
-    <li key="removed" className={cx(s.row, s.removed)}>
-      <span className={s.number} aria-hidden="true" />
-      <span className={s.removedName} title={removed.name}>
-        {t.removed(removed.name)}
-      </span>
-      <span className={s.end}>
-        <LinkButton onClick={removed.onUndo}>{t.undo}</LinkButton>
-      </span>
-    </li>
+    <SettingItem
+      key="removed"
+      icon="remove"
+      name={<span className={s.removed}>{t.removed(removed.name)}</span>}
+      control={<LinkButton onClick={removed.onUndo}>{t.undo}</LinkButton>}
+    />
   )
-  // None yet, and none signing in nor just removed: what will be here, and the press that signs the first one in, in place of the list.
-  if (accounts.length === 0 && signIn === undefined && removed === undefined)
-    return (
-      <div className={cx(s.accounts, className)} {...rest}>
-        <EmptyState
-          variant="flush"
-          icon="agents"
-          title={t.none}
-          line={t.noneLine(agent)}
-          headingLevel={headingLevel}
-          {...(onAdd === undefined
-            ? {}
-            : {
-                actions: (
-                  <Button ref={add} size="small" onClick={onAdd}>
-                    {t.firstSignIn}
-                  </Button>
-                ),
-              })}
-        />
-      </div>
-    )
+  const none = accounts.length === 0 && signIn === undefined && removed === undefined
   return (
-    <div className={cx(s.accounts, className)} {...rest}>
-      <div className={s.top}>
-        <span className={s.title}>{t.title}</span>
-        {accounts.length > 1 && <span className={s.order}>{t.order}</span>}
-      </div>
-      <ol aria-label={t.label(agent)} className={s.list}>
+    <SettingGroup
+      title={t.title}
+      headingLevel={headingLevel}
+      className={cx(s.accounts, className)}
+      {...(accounts.length > 1 ? { note: t.order } : {})}
+      {...(onAdd === undefined || none
+        ? {}
+        : {
+            action: (
+              <Button ref={add} variant="quiet" size="small" icon="plus" disabled={signIn !== undefined} onClick={onAdd}>
+                {t.add}
+              </Button>
+            ),
+          })}
+      {...rest}
+    >
+      <SettingItems label={t.label(agent)}>
+        {/* None yet, and none signing in nor just removed: what will be here, and the press that signs the first one in. */}
+        {none && (
+          <SettingItem
+            icon="agents"
+            name={t.none}
+            detail={t.noneLine(agent)}
+            {...(onAdd === undefined
+              ? {}
+              : {
+                  control: (
+                    <Button ref={add} size="small" onClick={onAdd}>
+                      {t.firstSignIn}
+                    </Button>
+                  ),
+                })}
+          />
+        )}
         {accounts.map((account, index) => (
           <Fragment key={account.id}>
             {index === gone && undoLine}
@@ -310,13 +320,8 @@ export function Accounts({
         ))}
         {gone === accounts.length && undoLine}
         {at === accounts.length && sheet('new')}
-      </ol>
-      {onAdd && (
-        <ActionButton ref={add} icon="plus" flush="start" disabled={signIn !== undefined} onClick={onAdd} className={s.add}>
-          {t.add}
-        </ActionButton>
-      )}
-    </div>
+      </SettingItems>
+    </SettingGroup>
   )
 }
 
@@ -331,24 +336,53 @@ interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove
   t: AccountsText
 }
 
+/** An account as a module: its place in the order, its name and who it is, a word at its end, and its menu on hover. */
 function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onPause, onRemove, onSignOut }: RowProps) {
   const [renaming, setRenaming] = useState(false)
   const { state, place } = account
   // Who it is when the agent says; a folder another tool made, by where it is.
   const who = account.who ?? (place.kind === 'adopted' ? [place.folder, place.from].filter(Boolean).join(' · ') : null)
-  // When its sign-in ends, before its one word, where it ends soon.
-  const withEnds = (word: ReactNode): ReactNode =>
-    account.ends === undefined ? (
-      word
-    ) : (
-      <span className={s.endsWith}>
-        <span className={s.ends}>{t.ends(account.ends.at)}</span>
-        {word}
-      </span>
-    )
   const paused = account.paused === true
-  const end = ((): ReactNode => {
-    // Paused, the line says so, in place of what it would say, and asks nobody to sign in to it.
+  // When its sign-in ends, before who it is, where it ends soon. A paused one says only who it is: nobody is asked to sign
+  // in to it.
+  const detail: ReactNode =
+    state.kind === 'signedOut' && !paused ? (
+      <span className={s.signedOut}>{who === null ? t.signedOut : `${t.signedOut} · ${who}`}</span>
+    ) : account.ends === undefined || paused ? (
+      (who ?? undefined)
+    ) : (
+      <>
+        <span className={s.ends}>{t.ends(account.ends.at)}</span>
+        {who !== null && ` · ${who}`}
+      </>
+    )
+  const canSignIn = onSignIn !== undefined && !busy
+  const refused = account.providers?.some((provider) => provider.refused === true) === true
+  const providers = !paused && account.providers !== undefined && account.providers.length > 0 && state.kind === 'ready' && (
+    <span className={s.providers}>
+      {account.providers.map((provider) =>
+        provider.refused === true ? (
+          canSignIn ? (
+            <Button key={provider.name} size="small" onClick={() => onSignIn(account.id)}>
+              {t.providerSignIn(provider.name)}
+            </Button>
+          ) : (
+            <span key={provider.name} className={s.signedOut}>
+              {t.providerOut(provider.name)}
+            </span>
+          )
+        ) : (
+          <span key={provider.name} className={s.provider}>
+            {provider.name}
+            {provider.paid !== undefined && <span>{provider.paid === 'plan' ? t.plan : t.key}</span>}
+          </span>
+        ),
+      )}
+    </span>
+  )
+  // The quiet word at its end: the plan that pays, or what is off.
+  const aside = ((): ReactNode => {
+    // Paused, the word says so, in place of the plan or what is off.
     if (paused)
       return (
         <span className={s.until}>
@@ -358,37 +392,8 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
       )
     switch (state.kind) {
       case 'ready':
-        if (account.providers !== undefined && account.providers.length > 0)
-          return (
-            <span className={s.providers}>
-              {account.providers.map((provider) =>
-                provider.refused === true ? (
-                  onSignIn && !busy ? (
-                    <ActionButton
-                      key={provider.name}
-                      tone="strong"
-                      size="small"
-                      flush="start"
-                      className={s.endAction}
-                      onClick={() => onSignIn(account.id)}
-                    >
-                      {t.providerSignIn(provider.name)}
-                    </ActionButton>
-                  ) : (
-                    <span key={provider.name} className={s.signedOut}>
-                      {t.providerOut(provider.name)}
-                    </span>
-                  )
-                ) : (
-                  <span key={provider.name} className={s.provider}>
-                    {provider.name}
-                    {provider.paid !== undefined && <span>{provider.paid === 'plan' ? t.plan : t.key}</span>}
-                  </span>
-                ),
-              )}
-            </span>
-          )
-        return withEnds(account.plan ?? (state.paid === 'key' ? t.key : state.paid === 'plan' ? t.plan : null))
+        if (providers) return refused && canSignIn ? undefined : providers
+        return account.plan ?? (state.paid === 'key' ? t.key : state.paid === 'plan' ? t.plan : undefined)
       case 'out':
         return (
           <span className={s.until}>
@@ -404,17 +409,20 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
           </span>
         )
       case 'signedOut':
-        return onSignIn && !busy ? (
-          <ActionButton tone="strong" size="small" flush="start" className={s.endAction} onClick={() => onSignIn(account.id)}>
-            {t.signIn}
-          </ActionButton>
-        ) : (
-          <span className={s.signedOut}>{t.signedOut}</span>
-        )
+        return undefined
       default:
         return unreachable(state)
     }
   })()
+  // What is the person's to press, always shown: its sign-in, or a provider's within it.
+  const control =
+    state.kind === 'signedOut' && canSignIn && !paused ? (
+      <Button size="small" onClick={() => onSignIn(account.id)}>
+        {t.signIn}
+      </Button>
+    ) : providers && refused && canSignIn ? (
+      providers
+    ) : undefined
   const usual = place.kind === 'usual'
   // Every one may go: the usual folder's too, whose folder and sign-in stay, as the agent's own command reads them.
   const removable = onRemove !== undefined && !busy
@@ -428,7 +436,7 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
       width={260}
       // Rename takes focus into the name; anything else gives it back to the button.
       returnFocus={() => !renaming}
-      trigger={<IconButton icon="more" label={t.more(account.name)} size="small" className={s.more} />}
+      trigger={<IconButton icon="more" label={t.more(account.name)} size="small" />}
     >
       {again && (
         <MenuItem icon="external" {...(usual ? { description: t.signInAgainUsual(agent) } : {})} onSelect={() => onSignIn(account.id)}>
@@ -478,31 +486,33 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
     </Menu>
   )
   return (
-    <li className={cx(s.row, state.kind === 'signedOut' && !paused && s.yours, (state.kind === 'out' || paused) && s.resting)}>
-      <span className={s.number} aria-hidden="true">
-        {number}
-      </span>
-      {renaming && onRename ? (
-        <Rename
-          name={account.name}
-          t={t}
-          onSave={(name) => {
-            onRename(account.id, name)
-            setRenaming(false)
-          }}
-          onCancel={() => setRenaming(false)}
-        />
-      ) : (
-        <>
-          <span className={s.name} title={account.name}>
-            {account.name}
-          </span>
-          <span className={s.who}>{who}</span>
-        </>
-      )}
-      <span className={s.end}>{end}</span>
-      <span className={s.menu}>{menu}</span>
-    </li>
+    <SettingItem
+      className={cx(state.kind === 'signedOut' && !paused && s.yours, (state.kind === 'out' || paused) && s.resting)}
+      mark={
+        <span className={s.place} aria-hidden="true">
+          {number}
+        </span>
+      }
+      name={
+        renaming && onRename ? (
+          <Rename
+            name={account.name}
+            t={t}
+            onSave={(name) => {
+              onRename(account.id, name)
+              setRenaming(false)
+            }}
+            onCancel={() => setRenaming(false)}
+          />
+        ) : (
+          <span title={account.name}>{account.name}</span>
+        )
+      }
+      {...(detail === undefined ? {} : { detail })}
+      {...(aside === undefined ? {} : { aside })}
+      {...(menu ? { actions: menu } : {})}
+      {...(control === undefined ? {} : { control })}
+    />
   )
 }
 

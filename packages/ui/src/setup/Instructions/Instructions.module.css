@@ -30,6 +30,44 @@
   margin-left: auto;
 }
 
+/*
+ * On a settings page: the section's white panel, as its rows' are, the field bare in it and the foot inside its edge.
+ * The panel takes the field's ring as the field takes the focus, or says what is wrong.
+ */
+.panel {
+  display: grid;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+.panel:focus-within {
+  box-shadow:
+    0 0 0 1.5px var(--signal),
+    var(--lift-card);
+}
+.panel[data-invalid] {
+  box-shadow:
+    0 0 0 1.5px var(--danger),
+    var(--lift-card);
+}
+.panel .field,
+.panel .field:hover,
+.panel .field:focus {
+  padding: 13px 16px 4px;
+  border-radius: 12px 12px 0 0;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.panel .foot {
+  padding: 0 10px 8px 16px;
+}
+.panel .length {
+  color: var(--t-4);
+}
+
 /* Only to be read here: the words as they were written, in a quiet panel. */
 .shown {
   max-height: 240px;

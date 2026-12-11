@@ -20,6 +20,8 @@ import cc from '../ControlCenter/ControlCenter.module.css'
 import { AgentsAtOnce, type AgentsAtOnceText, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
 import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
+import { SetupBoard } from '../SetupWalk/SetupBoard'
+import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
@@ -128,6 +130,18 @@ export interface ComputerWorker {
         note?: string | undefined
       }
     | undefined
+  /**
+   * The repositories of its projects its check found it can't fetch from their code host with its own sign-in (ADR-103):
+   * which, from where, what git said there, and the commands that sign its git in, to copy, where the host has them.
+   */
+  cantFetch?:
+    | readonly {
+        repository: string
+        host?: string | undefined
+        problem: string
+        signIn?: readonly string[] | undefined
+      }[]
+    | undefined
   /** The Althar release it runs, where it says. */
   release?: string | undefined
   /** Where its update stands, where a newer release is out or one was asked for. */
@@ -170,7 +184,21 @@ export interface ComputersText {
   memoryFree: string
   diskFree: string
   unknown: string
-  facts: { computer: string; agents: string; projects: string; id: string; memory: string; workers: string; ready: string }
+  facts: {
+    computer: string
+    agents: string
+    projects: string
+    id: string
+    memory: string
+    workers: string
+    ready: string
+    codeHost: string
+  }
+  /** A repository it can't fetch, from where; what signs its git in there; and that it checks again by itself. */
+  cantFetch: (repository: string, host: string | undefined) => string
+  signInGit: string
+  signInGitAnyHow: string
+  fetchChecksItself: string
   checkAgain: string
   checkingAgain: string
   noAgents: string
@@ -233,6 +261,9 @@ export interface ComputersText {
   hostSteps: { listen: string; enroll: string }
   hostCommands: { listen: string; enroll: string }
   addWaiting: string
+  /** The drawing's worker, before there is one: set up by hand. */
+  addNew: string
+  addByHand: string
   done: string
 }
 
@@ -259,9 +290,12 @@ export const computersText: ComputersText = {
         // Its check found what stops a task there: its sandbox, said on its Ready line; or each agent signed in there,
         // none of which could start, by name, each with why on its row.
         const failed = worker.agents.filter((agent) => agent.signedIn === true && agent.started === false).map((agent) => agent.name)
-        return worker.unready === undefined && failed.length > 0
-          ? `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
-          : 'Can’t take a task yet'
+        if (worker.unready === undefined && failed.length > 0) return `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
+        // Or a repository of its projects its git can't fetch.
+        const [refused, ...others] = worker.cantFetch ?? []
+        if (worker.unready === undefined && refused !== undefined)
+          return others.length === 0 ? `Can’t fetch ${refused.repository}` : `Can’t fetch ${others.length + 1} repositories`
+        return 'Can’t take a task yet'
       }
       case 'full':
         return 'Out of memory or disk space'
@@ -294,7 +328,12 @@ export const computersText: ComputersText = {
     memory: 'Memory',
     workers: 'Workers',
     ready: 'Ready',
+    codeHost: 'Code host',
   },
+  cantFetch: (repository, host) => (host === undefined ? `Can’t fetch ${repository}` : `Can’t fetch ${repository} from ${host}`),
+  signInGit: 'Sign its git in there:',
+  signInGitAnyHow: 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  fetchChecksItself: 'It checks again by itself within a minute.',
   checkAgain: 'Check again',
   checkingAgain: 'Checking…',
   noAgents: 'None it has said',
@@ -368,6 +407,8 @@ export const computersText: ComputersText = {
       'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
   },
   addWaiting: 'It shows here once it connects.',
+  addNew: 'New worker',
+  addByHand: 'Set up by hand',
   done: 'Done',
 }
 
@@ -501,6 +542,8 @@ export interface ComputersProps {
   onUpdate?: ((ids: readonly string[]) => void) | undefined
   /** Takes back an update asked of a worker that hasn't started. */
   onCancelUpdate?: ((id: string) => void) | undefined
+  /** Updates these workers now, though they're at work: what runs there stops. */
+  onUpdateAnyway?: ((ids: readonly string[]) => void) | undefined
   /** The newest release published, where it's known: beside a worker's own, opened out. */
   newest?: string | undefined
   /** The home's projects, for a worker's projects to be picked from. */
@@ -546,6 +589,7 @@ export function Computers({
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -585,6 +629,7 @@ export function Computers({
           onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
           onUpdate={onUpdate}
           onCancelUpdate={onCancelUpdate}
+          onUpdateAnyway={onUpdateAnyway}
           newest={newest}
           allProjects={allProjects}
           onProjects={onProjects === undefined ? undefined : (ids) => onProjects(worker.id, ids)}
@@ -620,7 +665,7 @@ export function Computers({
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
         <div className={s.workers}>
-          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           <div className={s.grid}>
             {workers === null ? (
               <span className={s.line}>{t.reading}</span>
@@ -698,7 +743,7 @@ function HomeSheet({
               </SheetFact>
             </div>
           </div>
-          {settings !== undefined && settings !== null && <div className={cx(tt.sheet, s.settings)}>{settings}</div>}
+          {settings !== undefined && settings !== null && <div className={s.settings}>{settings}</div>}
         </div>
       </ControlDetail>
     </div>
@@ -715,6 +760,7 @@ function WorkerSheet({
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -737,6 +783,7 @@ function WorkerSheet({
   onAtOnce: ((count: number | null) => void) | undefined
   onUpdate: ((ids: readonly string[]) => void) | undefined
   onCancelUpdate: ((id: string) => void) | undefined
+  onUpdateAnyway: ((ids: readonly string[]) => void) | undefined
   newest: string | undefined
   allProjects: readonly { id: string; name: string }[] | undefined
   onProjects: ((projectIds: readonly string[]) => void) | undefined
@@ -767,7 +814,7 @@ function WorkerSheet({
     <div className={tt.opened}>
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
-          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
           {worker.state === 'offline' && worker.away?.reach !== undefined && (
             <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />
@@ -815,6 +862,30 @@ function WorkerSheet({
                     ) : (
                       worker.managed === true && <CheckOnIt t={t} />
                     )}
+                  </span>
+                </SheetFact>
+              )}
+              {(worker.cantFetch ?? []).length > 0 && (
+                <SheetFact label={t.facts.codeHost}>
+                  <span className={s.agentRows}>
+                    {(worker.cantFetch ?? []).map((refused) => (
+                      <span key={refused.repository} className={s.stopped}>
+                        <Problem as="span" size="small">
+                          {t.cantFetch(refused.repository, refused.host)}
+                        </Problem>
+                        <span className={s.addressHint}>{refused.problem}</span>
+                        <span className={s.addressHint}>
+                          {refused.signIn === undefined || refused.signIn.length === 0 ? t.signInGitAnyHow : t.signInGit}
+                        </span>
+                        {(refused.signIn ?? []).map((command) => (
+                          <span key={command} className={s.lineToRun}>
+                            <Code className={s.lineToRunText}>{command}</Code>
+                            <CopyButton value={command} ghost />
+                          </span>
+                        ))}
+                      </span>
+                    ))}
+                    <span className={s.addressHint}>{t.fetchChecksItself}</span>
                   </span>
                 </SheetFact>
               )}
@@ -1161,22 +1232,6 @@ function Agents({
   )
 }
 
-/** A step of adding a worker: what to do, and the line to run for it, to copy. */
-function Step({ n, words, command }: { n: number; words: string; command: string }) {
-  return (
-    <li className={s.step}>
-      <span className={s.stepWords}>
-        <span className={s.stepN}>{n}</span>
-        {words}
-      </span>
-      <span className={s.command}>
-        <Code className={s.commandLine}>{command}</Code>
-        <CopyButton value={command} ghost />
-      </span>
-    </li>
-  )
-}
-
 export interface AddWorkerByHandDialogProps {
   /** The home it joins, by name. */
   home: string
@@ -1209,14 +1264,23 @@ export function AddWorkerByHandDialog({ home, enabled, standalone = false, onClo
       description={t.addNote}
       onClose={onClose}
       actions={<Button onClick={onClose}>{t.done}</Button>}
-      width={560}
+      width={660}
+      tall
     >
-      <ol className={s.steps}>
-        {steps.map((step, i) => (
-          <Step key={step.command} n={i + 1} words={step.words} command={step.command} />
-        ))}
-      </ol>
-      <span className={s.waiting}>{t.addWaiting}</span>
+      <div className={s.adding}>
+        <SetupBoard
+          stage="empty"
+          how="https"
+          here={{ icon: 'house', name: home, where: t.homeLine }}
+          there={{ icon: 'worker', name: t.addNew, unnamed: true, where: t.addByHand, nowhere: true, found: false }}
+        />
+        <SetupSteps
+          label={t.addTitle(home)}
+          numbered
+          steps={steps.map((step) => ({ label: step.words, state: 'later', children: <SetupCommand command={step.command} /> }))}
+        />
+        <span className={s.addressHint}>{t.addWaiting}</span>
+      </div>
     </Dialog>
   )
 }

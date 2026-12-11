@@ -1,25 +1,36 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+
 import type { ProjectWorker } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
-import { AgentRequestFailed } from '@althar/provider-adapters'
+import { waitFor } from '@althar/testing'
+import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
+import type { AgentWorkerPool, WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Fiber, Option } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Option, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { workerExecution } from '../../../src/api/workerHome/execution'
 import { Instance } from '../../../src/store/instance/instance'
-import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
+import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
-import { notices, repository, runtime, tick, turns, until } from '../../support/support'
+import { ownedOf } from '../../../src/workspace/workers/workerFolders'
+import { notices, runtime, tick, turns, until } from '../../support/support'
+import { checkoutThere, withOrigin } from '../../support/workerPushes'
 
 /*
  * A task under way moving between the home and its workers (workspace/workers/taskPlaces.ts): one move of it at a time,
  * whoever asks; its lead held between turns while it moves, so what the person says meanwhile goes where it is after; a
  * move that waits for its lead's turn written once; where it is chosen to run following where it runs; and the work on
- * a connected worker never left behind, whatever was said of its last turn.
+ * a connected worker, which goes up from there before the task moves, never left behind, whatever was said of its last turn.
  */
 
 const RUNNER_1 = `wrk_${'5'.repeat(32)}`
@@ -43,41 +54,166 @@ const workerOf = (workerId: string): ProjectWorker => ({
 
 /**
  * The home's two workers, as a move reaches them: what each move asked of them, in order, by the worker's name; which are
- * connected now; and what the next checkpoint does, landing unless a test says.
+ * connected now; what the next push of the task's branch from there does, going unless a test says; and what the next
+ * close of its folder there says, nothing stopped unless a test says.
  */
 const fleet = () => {
   const asked: Array<string> = []
   const connected = new Set([RUNNER_1, RUNNER_2])
-  const checkpoints: Array<Effect.Effect<void, AgentRequestFailed>> = []
+  const pushes: Array<Effect.Effect<'here', WorkerPushFailed>> = []
+  const closes: Array<{ readonly stopped: number; readonly again?: boolean }> = []
   const named = (workerId: string | null) => (workerId === null ? 'home' : (NAMES[workerId] ?? workerId))
   const workers: WorkerExecutionPlatform = {
     open: () => Effect.die('No lead opens on a worker in these tests.'),
     list: () => [RUNNER_1, RUNNER_2].filter((one) => connected.has(one)).map(workerOf),
-    checkpointWorktree: (input) =>
+    pushFrom: (input) =>
       Effect.suspend(() => {
-        asked.push(`checkpoint ${named(input.workerId)}`)
-        return checkpoints.shift() ?? Effect.void
+        asked.push(`push ${named(input.workerId)}`)
+        return pushes.shift() ?? Effect.succeed('here' as const)
       }),
     closeFolder: (input) =>
       Effect.sync(() => {
-        asked.push(`close ${named(input.workerId)}${input.fromLastCheckpoint === true ? ' from its last checkpoint' : ''}`)
-        return { stopped: 0 }
+        asked.push(`close ${named(input.workerId)}${input.fromLastCheckpoint === true ? ' from its last push' : ''}`)
+        return closes.shift() ?? { stopped: 0 }
       }),
     bar: (input) => void asked.push(`bar ${named(input.workerId)}`),
     unbar: (input) => void asked.push(`unbar ${named(input.workerId)}`),
     placed: (input) => void asked.push(`placed ${named(input.workerId)}`),
   }
-  /** The next checkpoint waits until the test lets it go, and says once it is under way. */
-  const holdCheckpoint = Effect.gen(function* () {
+  /** The next push waits until the test lets it go, and says once it is under way. */
+  const holdPush = Effect.gen(function* () {
     const reached = yield* Deferred.make<void>()
     const go = yield* Deferred.make<void>()
-    checkpoints.push(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go)))
+    pushes.push(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go)).pipe(Effect.as('here' as const)))
     return { reached: Deferred.await(reached), go: Deferred.succeed(go, undefined) }
   })
-  /** The next checkpoint fails, in the worker's words. */
-  const failCheckpoint = (message: string) =>
-    checkpoints.push(Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message })))
-  return { workers, asked, connected, holdCheckpoint, failCheckpoint }
+  /** The next push fails, as the worker says why. */
+  const failPush = (why: WorkerPushFailed['why'], said: string) => pushes.push(Effect.fail(new WorkerPushFailed({ why, said })))
+  /** The next push goes, as any does unless a test says: for one after it to fail. */
+  const passPush = () => pushes.push(Effect.succeed('here' as const))
+  return { workers, asked, connected, holdPush, failPush, passPush, closes }
+}
+
+/**
+ * runner-1 as it really has a task's folder: a git checkout there of the task's branch (`there`), where each command runs
+ * as a process of its own, until it ends or the home stops it, the script that sends the task's work home among them. The
+ * home reaches it as it does any worker that starts agents beside its run's own (api/workerHome's execution), so whether a
+ * move's push took all of the work is the home's own count of what runs there, not a test's word. Once the first send
+ * has gone (`afterFirstSend`), what the test says happens there, before the home hears it ended.
+ */
+const workerThere = () => {
+  const asked = { opened: 0, stopped: 0, sends: 0 }
+  let projectId = ''
+  let there = ''
+  let afterFirstSend: () => Promise<void> = async () => undefined
+  const exitOf = (outcome: AgentRunOutcome): AgentRunExit => ({
+    $typeName: 'althar.worker.v1.AgentRunExit',
+    problem: '',
+    workerBusy: false,
+    runId: `war_${'7'.repeat(32)}`,
+    outcome,
+  })
+  /** A command run there, its output said as it comes, ended by the home's stop or by itself. */
+  const run = (
+    directory: string,
+    command: string,
+    output: (bytes: Uint8Array) => void,
+    then: () => Promise<void> = async () => undefined,
+  ): WorkerManagedProcess => {
+    const child = spawn('sh', ['-c', command], { cwd: join(there, directory), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    child.stdout.on('data', (bytes: Buffer) => output(bytes))
+    child.stderr.on('data', (bytes: Buffer) => output(bytes))
+    let stopped = false
+    const exit = new Promise<AgentManagedExit>((resolve) =>
+      child.on('close', (code) => {
+        const ended: AgentManagedExit = {
+          $typeName: 'althar.worker.v1.AgentManagedExit',
+          ...(stopped ? { outcome: AgentRunOutcome.STOPPED } : { outcome: AgentRunOutcome.EXITED, exitCode: code ?? 1 }),
+        }
+        void (stopped ? Promise.resolve() : then()).then(() => resolve(ended))
+      }),
+    )
+    return {
+      exit,
+      stop: async () => {
+        stopped = true
+        if (child.exitCode === null && child.pid !== undefined) process.kill(-child.pid, 'SIGTERM')
+        await exit
+      },
+    }
+  }
+  const pool: AgentWorkerPool = {
+    connect: () => assert.fail('No transport fixture needed'),
+    connectPreview: () => assert.fail('No transport fixture needed'),
+    wantAgents: () => {},
+    relayNames: () => {},
+    homeAddresses: () => {},
+    connected: () => [],
+    openTools: () => undefined,
+    history: () => undefined,
+    keepFolders: async () => [],
+    checkRepository: () => Promise.reject(new Error('Not asked here.')),
+    remove: () => false,
+    update: () => false,
+    cancelUpdate: () => false,
+    updateOf: () => undefined,
+    refusedFor: () => undefined,
+    retryUpdate: () => undefined,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
+    stopRun: () => false,
+    keepRuns: () => undefined,
+    list: () => [
+      {
+        workerId: RUNNER_1,
+        busy: false,
+        capabilities: [{ projectId, providerId: 'codex', helperAgents: true, helperSkillFiles: true, managedCommands: true }],
+      },
+    ],
+    start: async () => {
+      asked.opened += 1
+      let ended!: (exit: AgentRunExit) => void
+      const exit = new Promise<AgentRunExit>((resolve) => {
+        ended = resolve
+      })
+      let owns = true
+      return {
+        runId: `war_${'7'.repeat(32)}`,
+        workspacePath: there,
+        toolPort: 4517,
+        output: new PassThrough(),
+        exit,
+        write: async () => undefined,
+        stop: async () => {
+          asked.stopped += 1
+          owns = false
+          ended(exitOf(AgentRunOutcome.STOPPED))
+          return exitOf(AgentRunOutcome.STOPPED)
+        },
+        ownsRun: () => owns,
+        away: () => false,
+        readPatch: async () => assert.fail('Nothing of a task’s work comes home as a patch.'),
+        startCommand: async ({ directory, command, output }) => {
+          if (!command.includes('althar-sent')) return run(directory, command, output)
+          asked.sends += 1
+          return run(directory, command, output, asked.sends === 1 ? afterFirstSend : undefined)
+        },
+      }
+    },
+  }
+  return {
+    workers: workerExecution(() => pool),
+    asked,
+    /** The task's checkout there, made from the home's copy of it, for the project it is of. */
+    checkout: (worktree: string, project: string) => {
+      projectId = project
+      there = checkoutThere(worktree)
+      return there
+    },
+    afterFirstSend: (then: () => Promise<void>) => {
+      afterFirstSend = then
+    },
+  }
 }
 
 /** A task its lead (Codex) is at work on, as `description` says, on the home; its first turn begun. */
@@ -86,7 +222,7 @@ const underWay = (description: string) =>
     const instance = yield* Instance
     const projects = yield* Projects
     const plans = yield* Plans
-    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: withOrigin().working })
     const created = yield* projects.createTask({
       envelope: yield* Runtime.envelope('task.create', { title: 'Wander' }),
       projectId: project.projectId,
@@ -169,65 +305,168 @@ describe('a task moving between the home and its workers', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
-  it.live('keeps a task on a connected worker whose work couldn’t come home, even asked to move from its last turn', () => {
-    const { workers, asked, connected, failCheckpoint } = fleet()
+  it.live('keeps a task on a connected worker whose work couldn’t go up, even asked to move from its last turn', () => {
+    const { workers, asked, connected, failPush } = fleet()
     return Effect.gen(function* () {
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      // Connected, but its work there doesn't land on the home's copy: its folder there is the task's newest work.
+      // Connected, but the host refuses its push: its folder there is the task's newest work.
       const stays = 'runner-1 has work that hasn’t come home yet, so the task stays there with it'
-      failCheckpoint('This task’s checkout changed on the home (README.md).')
+      failPush('refused', '! [rejected] HEAD -> althar/wander (fetch first)')
       assert.strictEqual(
         yield* refusal(task.taskId, 'home', { fromLastTurn: true }),
-        `${stays}: This task’s checkout changed on the home (README.md).`,
+        `${stays}: Couldn’t get the lead’s work from runner-1. ! [rejected] HEAD -> althar/wander (fetch first).`,
       )
       // Its folder there is never closed, so the worker keeps it, and it may open there again.
-      assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1', 'unbar runner-1'])
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1', 'unbar runner-1'])
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
-      // Asked again without it, the same.
-      failCheckpoint('The worker is busy.')
+      // Asked again without it, the same, as where it isn't signed in to the host there.
+      failPush('sign_in', 'fatal: Authentication failed')
       assert.include(yield* refusal(task.taskId, 'home'), stays)
       assert.notInclude(asked.join('\n'), 'close')
-      // Not connected, it can't bring its work home at all: only then does its last turn's copy do, as the person said.
+      // Not connected, it can't push at all: only then does its branch as it was last pushed do, as the person said.
       connected.delete(RUNNER_1)
       asked.length = 0
-      failCheckpoint('runner-1 went offline.')
+      failPush('away', 'runner-1 isn’t connected, so the lead’s work there can’t be reached.')
       assert.include(yield* refusal(task.taskId, 'home'), 'couldn’t bring its work home just now, so it stays there.')
-      failCheckpoint('runner-1 went offline.')
+      failPush('away', 'runner-1 isn’t connected, so the lead’s work there can’t be reached.')
       const moved = yield* move(task.taskId, 'home', { fromLastTurn: true })
       assert.strictEqual(moved.kind, 'placed')
-      assert.include(asked, 'close runner-1 from its last checkpoint')
+      assert.include(asked, 'close runner-1 from its last push')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
-  it.live('never closes a connected worker’s folder from its last checkpoint, though asked, once its first sync came', () => {
+  it.live('never closes a connected worker’s folder from its last push, though asked, once its push went', () => {
     const { workers, asked } = fleet()
     return Effect.gen(function* () {
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      // Its first sync comes; its folder then closes with all of its last work home, or not at all.
+      // Its push goes; its folder then closes with all of its work up, or not at all.
       assert.strictEqual((yield* move(task.taskId, 'home', { fromLastTurn: true })).kind, 'placed')
+      assert.include(asked, 'push runner-1')
       assert.include(asked, 'close runner-1')
-      assert.notInclude(asked, 'close runner-1 from its last checkpoint')
+      assert.notInclude(asked, 'close runner-1 from its last push')
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
+  it.live('moves a task off a worker where something ran in its folder the first time: what ran stops, and its work goes up again', () => {
+    const { workers, asked, closes, failPush, passPush } = fleet()
+    return Effect.gen(function* () {
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      yield* placedOn(task.taskId, RUNNER_1)
+      // A command ran in its folder as its work went up: the close stops it, and asks for its work once more.
+      closes.push({ stopped: 1, again: true })
+      assert.strictEqual((yield* move(task.taskId, 'home')).kind, 'placed')
+      assert.deepStrictEqual(asked, [
+        'bar runner-1',
+        'push runner-1',
+        'close runner-1',
+        'push runner-1',
+        'close runner-1',
+        'placed home',
+        'unbar runner-1',
+      ])
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.isTrue(
+        (yield* notices(task.threadId)).some(
+          (notice) =>
+            notice['title'] ===
+            'Moved to this home: its lead carries on there. What it ran on runner-1 stopped with the move: run it again where it is now.',
+        ),
+      )
+      // Where that second push can't go, the task stays there with its work, its folder not closed.
+      yield* placedOn(task.taskId, RUNNER_1)
+      asked.length = 0
+      closes.push({ stopped: 1, again: true })
+      passPush()
+      failPush('refused', '! [rejected] HEAD -> althar/wander (fetch first)')
+      assert.include(yield* refusal(task.taskId, 'home'), 'runner-1 has work that hasn’t come home yet, so the task stays there with it')
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1', 'close runner-1', 'push runner-1', 'unbar runner-1'])
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  // A worker runs on Linux or macOS, where its commands are process groups the home's stop ends whole: Windows has none.
+  it.live.skipIf(process.platform === 'win32')(
+    'moves a task off a worker whose command commits after the move’s first push: the same move stops it, brings that commit home, and closes the folder',
+    () => {
+      const worker = workerThere()
+      const head = (cwd: string) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd }).toString().trim()
+      return Effect.gen(function* () {
+        const task = yield* underWay('[lead:finish]')
+        yield* between(task.threadId)
+        const sql = yield* SqlClient.SqlClient
+        const [folder] = yield* sql<{ id: string; path: string; projectId: string }>`
+          SELECT id, path, project_id FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+        assert.isDefined(folder)
+        const { path: worktree, projectId } = folder!
+        const there = worker.checkout(worktree, projectId)
+        yield* placedOn(task.taskId, RUNNER_1)
+        // A command the person ran in its folder there, which writes and commits once it is told to, and runs on.
+        const marks = mkdtempSync(join(tmpdir(), 'althar-marks-'))
+        const ran = yield* Scope.make()
+        yield* worker.workers.startCommand!({
+          workerId: RUNNER_1,
+          projectId,
+          worktree,
+          id: `proc_${'5'.repeat(32)}`,
+          directory: '',
+          command: [
+            `while [ ! -e '${marks}/go' ]; do sleep 0.05; done`,
+            "printf 'later' > later.txt",
+            'git add later.txt',
+            'git -c user.name=Worker -c user.email=worker@althar.test commit -qm Later',
+            `echo $$ > '${marks}/committed'`,
+            'exec sleep 600',
+          ].join('\n'),
+          output: () => undefined,
+          opening: Effect.succeed({ workspaceId: folder!.id, worktree, providerId: 'codex', toolPort: 3200 }),
+        }).pipe(Scope.provide(ran))
+        // It commits just as the move's first push has gone: that push took the work as it was before.
+        worker.afterFirstSend(async () => {
+          writeFileSync(join(marks, 'go'), '')
+          await waitFor(() => existsSync(join(marks, 'committed')))
+        })
+        const before = head(worktree)
+        assert.strictEqual((yield* move(task.taskId, 'home')).kind, 'placed')
+        // The move stopped it, sent the work again with nothing running there, and so brought its last commit home.
+        assert.strictEqual(worker.asked.sends, 2)
+        const last = head(there)
+        assert.notStrictEqual(last, before)
+        assert.strictEqual(head(worktree), last)
+        assert.strictEqual(readFileSync(join(worktree, 'later.txt'), 'utf8'), 'later')
+        const pid = Number(readFileSync(join(marks, 'committed'), 'utf8').trim())
+        assert.throws(() => process.kill(pid, 0))
+        // Then the folder closed there, and the task runs here.
+        yield* until(
+          Effect.sync(() => worker.asked.stopped),
+          (stopped) => stopped === 1,
+        )
+        assert.isFalse(worker.workers.holds?.({ workerId: RUNNER_1, projectId, worktree }))
+        assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+        assert.isTrue((yield* notices(task.threadId)).some((notice) => String(notice['title']).includes('stopped with the move')))
+        yield* Scope.close(ran, Exit.void)
+      }).pipe(Effect.provide(runtime(':memory:', {}, { workers: worker.workers })))
+    },
+  )
+
   it.live('holds what the person says while the task moves, and takes it up where the task is once it has', () => {
-    const { workers, asked, holdCheckpoint } = fleet()
+    const { workers, asked, holdPush } = fleet()
     return Effect.gen(function* () {
       const sessions = yield* Sessions
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       const [before] = yield* turns(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      const checkpoint = yield* holdCheckpoint
+      const push = yield* holdPush
       const moving = yield* Effect.forkChild(move(task.taskId, 'home'))
-      yield* checkpoint.reached
-      // Barred there before its work comes home: nothing opens its folder there again while it moves.
-      assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1'])
+      yield* push.reached
+      // Barred there before its work goes up: nothing opens its folder there again while it moves.
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1'])
       // Its lead is held between turns meanwhile: a message waits, as the window shows it as it sends.
       assert.strictEqual(yield* sessions.placement(task.threadId), 'queued')
       const body = 'Where are you now? [lead:finish]'
@@ -236,7 +475,7 @@ describe('a task moving between the home and its workers', () => {
         threadId: task.threadId,
         body,
       })
-      yield* checkpoint.go
+      yield* push.go
       assert.strictEqual((yield* Fiber.join(moving)).kind, 'placed')
       // Taken up once the move is over, by its lead started afresh where the task is now: not by the session it had there.
       const sql = yield* SqlClient.SqlClient
@@ -252,31 +491,22 @@ describe('a task moving between the home and its workers', () => {
   })
 
   it.live('moves a task one move at a time: one asked meanwhile goes once the first is over, from where it left it', () => {
-    const { workers, asked, holdCheckpoint } = fleet()
+    const { workers, asked, holdPush } = fleet()
     return Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const instance = yield* Instance
       const task = yield* underWay('[lead:finish]')
       yield* between(task.threadId)
       yield* placedOn(task.taskId, RUNNER_1)
-      const checkpoint = yield* holdCheckpoint
+      const push = yield* holdPush
       const home = yield* Effect.forkChild(move(task.taskId, 'home'))
-      yield* checkpoint.reached
+      yield* push.reached
       // Nothing more reaches the worker while the first is under way.
-      assert.deepStrictEqual(asked, ['bar runner-1', 'checkpoint runner-1'])
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1'])
       // The person's own, asked meanwhile, goes once the first is over, from where that left it: the home.
       const elsewhere = yield* Effect.forkChild(move(task.taskId, RUNNER_2))
-      yield* checkpoint.go
+      yield* push.go
       assert.strictEqual((yield* Fiber.join(home)).kind, 'placed')
       assert.strictEqual((yield* Fiber.join(elsewhere)).kind, 'placed')
-      assert.deepStrictEqual(asked, [
-        'bar runner-1',
-        'checkpoint runner-1',
-        'close runner-1',
-        'placed home',
-        'unbar runner-1',
-        'placed runner-2',
-      ])
+      assert.deepStrictEqual(asked, ['bar runner-1', 'push runner-1', 'close runner-1', 'placed home', 'unbar runner-1', 'placed runner-2'])
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_2, runsOn: RUNNER_2, movingTo: undefined })
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
@@ -322,6 +552,26 @@ describe('a task moving between the home and its workers', () => {
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
       assert.strictEqual((yield* move(task.taskId, RUNNER_2)).kind, 'placed')
       assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: RUNNER_2, runsOn: RUNNER_2, movingTo: undefined })
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('names a task’s folder for its worker to keep while its plan places it there, and no longer once it went elsewhere', () => {
+    const { workers } = fleet()
+    return Effect.gen(function* () {
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      const sql = yield* SqlClient.SqlClient
+      const [project] = yield* sql<{ id: string }>`SELECT project_id AS id FROM tasks WHERE id = ${task.taskId}`
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId} AND access = 'write'`
+      // On the home, it owns no folder on either worker; every project of the home's is named all the same.
+      assert.deepStrictEqual(yield* ownedOf(RUNNER_1), { projectIds: [project!.id], folders: [] })
+      yield* placedOn(task.taskId, RUNNER_1)
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_1)).folders, [{ projectId: project!.id, workspaceId: workspace!.id }])
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_2)).folders, [])
+      // Placed on the other since: its work went there, and the first lets its folder go.
+      yield* placedOn(task.taskId, RUNNER_2)
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_1)).folders, [])
+      assert.deepStrictEqual((yield* ownedOf(RUNNER_2)).folders, [{ projectId: project!.id, workspaceId: workspace!.id }])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 })

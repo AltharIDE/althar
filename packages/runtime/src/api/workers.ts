@@ -45,12 +45,12 @@ export const workersHandlers = ({ identity, api }: ApiKit) =>
         config.workers?.revoke === undefined
           ? Effect.fail(off)
           : config.workers.revoke(workerId).pipe(Effect.mapError(refused('not_removed', 'WorkerNotRemoved'))),
-      // Updating a worker only runs its own updater between its runs, as its hourly timer would: any of the home's clients
-      // may ask.
-      UpdateWorker: ({ workerId }) =>
+      // Updating a worker brings it to the home's own release, as the home does as it connects on another, between its
+      // runs or anyway: any of the home's clients may ask.
+      UpdateWorker: ({ workerId, anyway }) =>
         config.workers?.update === undefined
           ? Effect.fail(off)
-          : config.workers.update(workerId).pipe(Effect.mapError(refused('not_updated', 'WorkerNotUpdated'))),
+          : config.workers.update(workerId, anyway === true).pipe(Effect.mapError(refused('not_updated', 'WorkerNotUpdated'))),
       CancelWorkerUpdate: ({ workerId }) =>
         config.workers?.cancelUpdate === undefined
           ? Effect.fail(off)

@@ -486,6 +486,7 @@ describe('an agent’s accounts in Settings', () => {
       }),
     })
     withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /^Codex/ }))
     const accounts = await screen.findByRole('list', { name: 'Codex accounts' })
     await userEvent.click(within(accounts).getByRole('button', { name: 'More for main' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Move down' }))
@@ -509,6 +510,7 @@ describe('an agent whose maker warns about signing in from another app', () => {
     }
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: [antigravity] })) })
     withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /^Antigravity/ }))
     const accounts = await screen.findByRole('list', { name: 'Antigravity accounts' })
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     expect(
@@ -531,7 +533,7 @@ describe('Settings opened to sign an agent in again, from its error', () => {
     // The ways to sign in again, in the line of the account that is signed out, with focus in them.
     const again = await screen.findByRole('button', { name: 'Sign in again' })
     await waitFor(() => expect(document.activeElement?.contains(again)).toBe(true))
-    expect(screen.getByRole('tab', { name: /Codex/, selected: true })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Codex', level: 2 })).toBeTruthy()
     expect(client.addAccount).not.toHaveBeenCalled()
   })
 
@@ -553,13 +555,14 @@ describe('Settings opened to sign an agent in again, from its error', () => {
 })
 
 describe('Settings opened on an agent that isn’t installed, from a step that couldn’t start', () => {
-  it('opens that agent’s tab, nothing started', async () => {
+  it('opens that agent’s page, nothing started', async () => {
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
     function Asked() {
       return <SettingsPage start={useStart()} section="agents" onSection={() => {}} agent="opencode" />
     }
     withServices(<Asked />, client)
-    await waitFor(() => expect(screen.getByRole('tab', { name: /OpenCode/, selected: true })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'OpenCode', level: 2 })).toBeTruthy())
+    expect(screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })).toBeTruthy()
     expect(client.signInAccount).not.toHaveBeenCalled()
     expect(client.addAccount).not.toHaveBeenCalled()
   })

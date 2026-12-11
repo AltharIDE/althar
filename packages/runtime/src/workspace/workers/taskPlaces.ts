@@ -17,6 +17,8 @@ import { touchCard } from '../../store/threads/cards'
 import { RuntimeConfig } from '../../store/instance/config'
 import { type Carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
+import { refusalWords } from '../../store/tools/toolRefusal'
+import { fromWorker } from './workerPush'
 import type { PlanStep } from '../../store/plans/parameters'
 import { change, fact } from '../../store/records/records'
 import type { Sessions } from '../../sessions/sessions'
@@ -80,6 +82,15 @@ export const workerRefusal = (unfit: WorkerUnfit, name: string): Placement => {
       return { why: 'disk', name, freeMib: unfit.freeMib }
     case 'repositories':
       return { why: 'repositories', name, count: unfit.count, most: unfit.limit }
+    case 'fetch':
+      return {
+        why: 'fetch',
+        name,
+        repository: unfit.repository,
+        problem: unfit.problem,
+        ...(unfit.host === undefined ? {} : { host: unfit.host }),
+        ...(unfit.signIn === undefined ? {} : { signIn: unfit.signIn }),
+      }
     // Words of no worker: a lead to choose.
     case 'lead':
       return { why: 'lead' }
@@ -355,10 +366,11 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const config = yield* RuntimeConfig
-      const { task, from, nameOf, refuse, connected } = at
-      // Its work comes along: from a worker, brought home and checked against what the home has (api/workerHome/workerWorkspace.ts)
-      // before anything moves. Where it can't be, the task stays where it runs: with a worker that is connected, always, since its
-      // work there is the task's newest; with one that isn't, unless the person said to move from what its last turn brought home.
+      const { task, from, nameOf, refuse } = at
+      let connected = at.connected
+      // Its work comes along: from a worker, pushed from there by the worker itself and fetched into the home's copy, before
+      // anything moves. Where it can't go, the task stays where it runs: with a worker that is connected, always, since its work
+      // there is the task's own; with one that isn't, unless the person said to move from its branch as it was last pushed.
       let behind = false
       let stoppedThere = 0
       const placeFolders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
@@ -370,42 +382,62 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           // Nothing more opens there from here on, as a lead started for a message sent meanwhile: it would open in a folder
           // the move is about to close.
           for (const folder of placeFolders) config.workers?.bar?.({ workerId: from, worktree: folder.path })
-          const checkpoint = config.workers?.checkpointWorktree
-          let problem: string | undefined
-          for (const folder of placeFolders) {
-            const saved =
-              checkpoint === undefined
-                ? undefined
-                : yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
-            if (saved === undefined || saved._tag === 'Failure') behind = true
-            if (saved?._tag === 'Failure' && problem === undefined) {
-              const why = Cause.findErrorOption(saved.cause)
-              if (Option.isSome(why)) problem = why.value.message
-            }
-          }
-          if (behind && connected && checkpoint !== undefined)
+          // A push that failed: logged with the task and the worker, in its words, its secrets taken out
+          // (store/tools/toolRefusal.ts), and the worker judged connected again, so one that dropped while it was asked is
+          // told to reconnect, and may move from its branch as it was last pushed.
+          const failedPush = (refused: Exclude<Effect.Success<ReturnType<typeof fromWorker>>, null>) =>
+            Effect.gen(function* () {
+              const reason = refusalWords(refused)
+              yield* Effect.logWarning('A worker couldn’t bring a task’s work home').pipe(
+                Effect.annotateLogs({ task: input.taskId, worker: from, why: refused.why, reason }),
+              )
+              connected = connectedNow(config, task.projectId, from)
+              return reason
+            })
+          const pushed = yield* fromWorker(input.taskId)
+          const problem = pushed === null ? undefined : yield* failedPush(pushed)
+          behind = pushed !== null
+          if (behind && connected)
             return yield* refuse({ why: 'kept_there', name: nameOf(from), ...(problem === undefined ? {} : { problem }) })
           if (behind && input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
-          // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone;
-          // then its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the
-          // last checkpoint of a worker that isn't connected.
+          // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone.
+          // Where anything there isn't pushed, the task stays there with it, unless the person said to move from its last push
+          // off a worker that isn't connected.
           for (const folder of placeFolders) {
-            const closed = yield* Effect.exit(
-              config.workers?.closeFolder?.({
-                workerId: from,
-                worktree: folder.path,
-                // Only off a worker that isn't connected: one that is closes with all of its work home, or not at all.
-                ...(input.fromLastTurn === true && !connected ? { fromLastCheckpoint: true } : {}),
-              }) ?? Effect.succeed({ stopped: 0 }),
-            )
+            // As the worker is judged connected when it is asked: again after a push that failed.
+            const close = () =>
+              Effect.exit(
+                config.workers?.closeFolder?.({
+                  workerId: from,
+                  worktree: folder.path,
+                  // Only off a worker that isn't connected: one that is closes with all of its work home, or not at all.
+                  ...(input.fromLastTurn === true && !connected ? { fromLastCheckpoint: true } : {}),
+                }) ?? Effect.succeed<{ readonly stopped: number; readonly again?: boolean }>({ stopped: 0 }),
+              )
+            let closed = yield* close()
+            // What it stopped there ran after the push above: its work goes up again, nothing running there now, and then the
+            // folder closes.
+            if (closed._tag === 'Success' && closed.value.again === true) {
+              stoppedThere += closed.value.stopped
+              const again = yield* fromWorker(input.taskId)
+              if (again !== null) {
+                behind = true
+                const reason = yield* failedPush(again)
+                if (connected) return yield* refuse({ why: 'kept_there', name: nameOf(from), problem: reason })
+                if (input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
+              }
+              closed = yield* close()
+            }
             if (closed._tag === 'Failure') {
+              // Connected as it failed, judged again: one that dropped while it closed is told to reconnect, not to try again.
+              connected = connectedNow(config, task.projectId, from)
               const why = Cause.findErrorOption(closed.cause)
-              const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`
+              const said = Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t push its work.`
               return yield* refuse(
                 { why: 'close_failed', name: nameOf(from) },
                 connected
                   ? `${said} Try the move again.`
-                  : `${said} Reconnect it and move it again, or move it from what its last turn brought home.`,
+                  : `${said} Reconnect it and move it again, or move it from its branch as it was last pushed.`,
               )
             }
             stoppedThere += closed.value.stopped

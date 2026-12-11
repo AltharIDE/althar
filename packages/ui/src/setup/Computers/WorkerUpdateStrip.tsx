@@ -14,7 +14,8 @@ import { type FleetUpdate, WORKER_UPDATE_COMMAND, type WorkerUpdateText, workerU
  * The workers' update as one strip flat on Computers' sheet, as a home's
  * update sits in its Settings: at the head of Workers for all of them, and
  * over a worker opened out for that one. Its press; waiting for a task or a
- * connection, with Cancel; its steps under way, or how many are done of all;
+ * connection, with Cancel, and for a task, Update anyway, which stops that
+ * work and updates now; its steps under way, or how many are done of all;
  * why it stopped, with Try again; done, a tick. Where the window can't ask
  * (an older worker, or one set up by hand) or the update failed, the command
  * that runs it on the worker, folded away under it.
@@ -27,6 +28,7 @@ export function WorkerUpdateStrip({
   fleet,
   onUpdate,
   onCancel,
+  onAnyway,
   className,
   text,
 }: {
@@ -34,12 +36,15 @@ export function WorkerUpdateStrip({
   /** Asks these workers to update; without it, the strip only says where their update stands. */
   onUpdate?: ((ids: readonly string[]) => void) | undefined
   onCancel?: ((id: string) => void) | undefined
+  /** Updates these workers now, stopping the work running there; without it, no Update anyway. */
+  onAnyway?: ((ids: readonly string[]) => void) | undefined
   className?: string | undefined
   text?: Partial<WorkerUpdateText> | undefined
 }) {
   const t = { ...workerUpdateText, ...text }
   const { state } = fleet
   const cancel = fleet.cancel
+  const anyway = fleet.anyway
   return (
     <section className={cx(s.updateStrip, className)} aria-label={fleet.title}>
       <div className={s.update} data-state={state}>
@@ -62,7 +67,14 @@ export function WorkerUpdateStrip({
               <span className={s.updateCount}>{t.running.of(fleet.done ?? 0, fleet.of ?? 0)}</span>
             )
           ) : state === 'waiting' ? (
-            cancel !== undefined && onCancel !== undefined && <LinkButton onClick={() => onCancel(cancel)}>{t.press.cancel}</LinkButton>
+            <>
+              {cancel !== undefined && onCancel !== undefined && <LinkButton onClick={() => onCancel(cancel)}>{t.press.cancel}</LinkButton>}
+              {anyway !== undefined && anyway.length > 0 && onAnyway !== undefined && (
+                <Button size="small" title={t.anyway} onClick={() => onAnyway(anyway)}>
+                  {t.press.anyway}
+                </Button>
+              )}
+            </>
           ) : fleet.press !== undefined && onUpdate !== undefined && fleet.ids.length > 0 ? (
             <Button variant="signal" size="small" onClick={() => onUpdate(fleet.ids)}>
               {fleet.press}
