@@ -227,14 +227,16 @@ describe('one task pointed at another branch', () => {
       const changes = yield* Changes
       // One it made there and didn't commit is its own: that is committed first.
       writeFileSync(join(root, 'util.ts'), 'export {}\n')
-      const refused = yield* Effect.flip(changes.retarget(task.taskId, RELEASE, null))
+      const asked = yield* changes.askToward(task.taskId, RELEASE, null, (yield* Instance).personId)
+      const request = { ask: asked?.id ?? '', commitLeft: false, fetched: false }
+      const refused = yield* Effect.flip(changes.retarget(task.taskId, null, request))
       const name = (yield* spotsOf(task.taskId))[0]?.name ?? ''
       assert.strictEqual(
         (refused as { readonly message?: unknown }).message,
         `Commit what's changed in ${name} first (util.ts): then it moves.`,
       )
       rmSync(join(root, 'util.ts'))
-      yield* changes.retarget(task.taskId, RELEASE, null)
+      yield* changes.retarget(task.taskId, null, request)
       assert.deepInclude((yield* workspacesOf(task.taskId))[0], { toward: RELEASE, baseCommit: release })
       assert.strictEqual(git(root, 'rev-parse', 'HEAD'), release)
       assert.strictEqual(git(root, 'status', '--porcelain'), '?? notes.txt')

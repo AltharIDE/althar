@@ -62,8 +62,6 @@ const runOf = (launch: Launch, now: string): RunTargetRun =>
         : { state: 'running', ...onOf(launch.workerId), since: running(launch.startedAt, now) }
 
 export const text = {
-  /** At the foot of where Run runs: a branch picked there is the project's (ADR-093). */
-  picks: 'A branch picked here is what new tasks work toward too. A task or pull request is only where Run runs.',
   /** Work toward moved while something runs on the old branch's copy. */
   runsOn: (names: ReadonlyArray<string>, where: string, next: string) =>
     `${names.join(', ')} ${names.length === 1 ? 'runs' : 'run'} on ${where} until stopped. The next run takes ${next}.`,
@@ -448,7 +446,7 @@ function PlaceSwitcher({
   /** Opens where a code host is connected. */
   readonly onConnect: (() => void) | undefined
   /** A line at the list's foot, where the remote has nothing to say: what a branch picked here does. */
-  readonly about: string
+  readonly about: string | undefined
 }) {
   const { client } = useServices()
   const [open, setOpen] = useState(false)
@@ -489,7 +487,7 @@ function PlaceSwitcher({
       remote={
         offered.isError ? [] : offered.data === undefined ? null : [...listed, ...found.filter((choice) => !keys.has(choiceKey(choice)))]
       }
-      note={note}
+      {...(note === undefined ? {} : { note })}
       searching={searching}
       query={query}
       onQueryChange={setQuery}
@@ -629,7 +627,8 @@ export function Runs({
   }
   // Where the new branch starts: the default branch, where the repositories share one.
   const defaults = [...new Set((repositories ?? []).map((one) => one.defaultBranch ?? MAIN.label))]
-  // What the list's foot says: why a branch picked didn't hold; that a run goes on where it is until it stops; or what picking does.
+  // What the list's foot says: why a branch picked didn't hold, or that a run goes on where it is until it stops; nothing
+  // otherwise (what picking does is under the field's ⓘ).
   const staying = launches
     .filter((launch) => launch.taskId === null && launch.branch == null && launch.ended === null)
     .flatMap((launch) => {
@@ -648,7 +647,7 @@ export function Runs({
           staying[0].launch.where,
           staying[0].next,
         )
-      : text.picks)
+      : undefined)
 
   const opener = usePageOpener()
   const live = (runnableId: string) =>

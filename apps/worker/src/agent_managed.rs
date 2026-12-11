@@ -1,3 +1,7 @@
+//! What a run's home starts in its folder beside it: commands, helper agents and terminals, each a unit of its own. Each
+//! is the worker's, as its run is: it goes on through its stream ending, what it says held for its home to take up again
+//! with the run (agent_said.rs).
+
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -11,14 +15,14 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, watch},
     task::JoinSet,
-    time::{Instant, timeout, timeout_at},
+    time::timeout,
 };
 use tonic::transport::Channel;
 
 use crate::{
     agent::{
-        AgentUnit, CHUNK_BYTES, COULD_NOT_START, Failure, LOST_LEASE, Provider, STOP_TIMEOUT,
-        Sender, local_deadline, send, stop_group, unit_write, update_unit_lease,
+        AgentUnit, CHUNK_BYTES, Failure, ORPHANED, Provider, STOP_TIMEOUT, Sender, WRITE_WITHIN,
+        launch_failure, send, stop_group, unit_start, unit_write,
     },
     agent_preview::forward_preview,
     agent_said::{HELD, HelperLink},
@@ -48,9 +52,6 @@ pub(crate) struct ManagedCommands {
     /// The tools the run's setup installs (`name@version`): each command and helper finds them first, as its agent does.
     tools: Vec<String>,
     outgoing: Sender,
-    /// Its helpers go on through the stream ending, for its home to take up again with its run (agent_said.rs).
-    keeps_helpers: bool,
-    lease: watch::Sender<Instant>,
     active: HashMap<String, ActiveCommand>,
     pending: Option<PendingHelper>,
     tasks: JoinSet<String>,
@@ -89,8 +90,8 @@ struct ActiveCommand {
     /// A terminal's size and whether what it prints is held, as the home said them last.
     terminal: Option<watch::Sender<TerminalState>>,
     checkout: Option<PathBuf>,
-    /// A helper kept through its stream ending: where what it says goes, and what of it the home has.
-    link: Option<Arc<HelperLink>>,
+    /// Where what it says goes, and what of it the home has, through its stream ending.
+    link: Arc<HelperLink>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,18 +120,13 @@ impl ManagedCommands {
         parent: &str,
         tools: &[String],
         outgoing: Sender,
-        until: Instant,
-        keeps_helpers: bool,
     ) -> Self {
-        let (lease, _) = watch::channel(until);
         Self {
             run_id: run_id.to_owned(),
             root: root.to_owned(),
             parent: parent.to_owned(),
             tools: tools.to_vec(),
             outgoing,
-            keeps_helpers,
-            lease,
             active: HashMap::new(),
             pending: None,
             tasks: JoinSet::new(),
@@ -142,28 +138,19 @@ impl ManagedCommands {
         !self.tasks.is_empty() || !self.previews.is_empty()
     }
 
-    pub(crate) fn renew(&self, until: Instant) {
-        self.lease.send_replace(until);
-    }
-
-    /// Its stream ended, its run kept: its helpers go on, what they say held for its home to take up again (`resume`);
-    /// its commands, terminals and previews stop, and a helper still uploading isn't started.
+    /// Its stream ended, its run kept: its commands, helpers and terminals go on, what they say held for its home to take
+    /// up again (`resume`); its previews stop, and a helper still uploading isn't started.
     pub(crate) fn detach(&mut self) {
         let (gone, _) = mpsc::channel(1);
         self.outgoing = gone;
         self.pending = None;
         self.previews.abort_all();
         for command in self.active.values() {
-            match &command.link {
-                Some(link) => link.detach(),
-                None => {
-                    command.stop.send_replace(true);
-                }
-            }
+            command.link.detach();
         }
     }
 
-    /// Taken up on a stream again: each helper its home names goes on there, from what the home has of what it said; any
+    /// Taken up on a stream again: each command its home names goes on there, from what the home has of what it said; any
     /// other stops. What it took of what the home sent each, for the home to send the rest again.
     pub(crate) fn resume(
         &mut self,
@@ -174,10 +161,9 @@ impl ManagedCommands {
         let mut resumed = Vec::new();
         for (id, command) in &self.active {
             let named = wanted.iter().find(|one| &one.command_id == id);
-            match (&command.link, named) {
-                (Some(link), Some(named))
-                    if !link.ended() && link.said().again_from(named.output_received) =>
-                {
+            let link = &command.link;
+            match named {
+                Some(named) if !link.ended() && link.said().again_from(named.output_received) => {
                     resumed.push(AgentHelperResumed {
                         command_id: id.clone(),
                         input_received: link.input_received(),
@@ -191,15 +177,11 @@ impl ManagedCommands {
         resumed
     }
 
-    /// The helpers taken up go on to its stream, once it has said so: what each held first.
+    /// The commands taken up go on to its stream, once it has said so: what each held first.
     pub(crate) fn attach(&self, resumed: &[AgentHelperResumed]) {
         for one in resumed {
-            if let Some(link) = self
-                .active
-                .get(&one.command_id)
-                .and_then(|command| command.link.as_ref())
-            {
-                link.attach(self.outgoing.clone());
+            if let Some(command) = self.active.get(&one.command_id) {
+                command.link.attach(self.outgoing.clone());
             }
         }
     }
@@ -371,6 +353,22 @@ impl ManagedCommands {
                 })
             })
             .transpose()?;
+        // Its copy fetched from its code host, with nothing sent and no skills: nothing is to come, so it starts now.
+        if skills.is_none()
+            && checkout
+                .as_ref()
+                .is_some_and(|upload| upload.transfer.complete())
+        {
+            return self.launch(
+                Some(managed),
+                request.directory,
+                program,
+                HelperFiles {
+                    checkout,
+                    skills: None,
+                },
+            );
+        }
         self.pending = Some(PendingHelper {
             managed,
             directory: request.directory,
@@ -500,8 +498,8 @@ impl ManagedCommands {
             let count = request.data.len();
             if input.try_send(request.data).is_err() {
                 command.stop.send_replace(true);
-            } else if let Some(link) = &command.link {
-                link.took(count);
+            } else {
+                command.link.took(count);
             }
         }
         Ok(())
@@ -566,8 +564,7 @@ impl ManagedCommands {
             }
             _ => (None, None),
         };
-        let link = (self.keeps_helpers && matches!(program, Program::Provider { .. }))
-            .then(|| HelperLink::new(self.outgoing.clone()));
+        let link = HelperLink::new(self.outgoing.clone());
         self.active.insert(
             managed.command_id.clone(),
             ActiveCommand {
@@ -585,40 +582,38 @@ impl ManagedCommands {
         let root = self.root.to_owned();
         let parent = self.parent.to_owned();
         let tools = self.tools.clone();
-        let outgoing = self.outgoing.clone();
-        let lease = self.lease.subscribe();
         self.tasks.spawn(async move {
             let requested = Command {
                 managed,
                 root,
                 parent,
                 tools,
-                outgoing,
                 directory,
                 program,
                 link,
             };
             let asked = stopped.clone();
             let (outcome, exit_code) = requested
-                .run(lease, stopped, process, incoming, shown, files)
+                .run(stopped, process, incoming, shown, files)
                 .await;
-            let id = requested.managed.command_id.clone();
-            if let Some(link) = &requested.link {
-                requested.finish_kept(link, asked, outcome, exit_code).await;
-                link.end();
-                return id;
-            }
-            let _ = send(
-                &requested.outgoing,
-                WorkerMessage::ManagedExit(AgentManagedExit {
-                    managed: Some(requested.managed),
-                    outcome: outcome.into(),
-                    exit_code,
-                }),
-            )
-            .await;
-            id
+            requested.finish(asked, outcome, exit_code).await;
+            requested.link.end();
+            requested.managed.command_id
         });
+        Ok(())
+    }
+
+    /// Its home has a command's end: what it kept of it goes.
+    pub(crate) fn ended(&self, request: &AgentManagedRef) -> io::Result<()> {
+        if request.run_id != self.run_id || !valid_id(&request.command_id, "proc_") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid managed command end",
+            ));
+        }
+        if let Some(command) = self.active.get(&request.command_id) {
+            command.link.heard_end();
+        }
         Ok(())
     }
 
@@ -659,16 +654,36 @@ struct Command {
     root: PathBuf,
     parent: String,
     tools: Vec<String>,
-    outgoing: Sender,
     directory: String,
     program: Program,
-    link: Option<Arc<HelperLink>>,
+    link: Arc<HelperLink>,
+}
+
+/// What goes to its home next of what a command says: the name of what runs in front of a terminal, where its home
+/// hasn't it, or a piece of what it printed.
+enum Next {
+    Front(String),
+    Piece(Vec<u8>),
+}
+
+/// What its unit's output gave: a terminal's next frame's kind, or so many bytes of a command's or a helper's.
+enum Heard {
+    Kind(u8),
+    Bytes(usize),
+}
+
+/// How a command's unit ended, by its guardian's exit.
+fn ended_as(code: Option<i32>) -> (AgentRunOutcome, Option<u32>) {
+    match code.and_then(|code| u8::try_from(code).ok()) {
+        Some(code) if launch_failure(code).is_some() => (AgentRunOutcome::StartFailed, None),
+        None | Some(ORPHANED) => (AgentRunOutcome::Unconfirmed, None),
+        Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
+    }
 }
 
 impl Command {
     async fn run(
         &self,
-        mut lease: watch::Receiver<Instant>,
         mut stopped: watch::Receiver<bool>,
         process: watch::Sender<Option<PathBuf>>,
         incoming: Option<mpsc::Receiver<Vec<u8>>>,
@@ -679,23 +694,16 @@ impl Command {
             return (AgentRunOutcome::Stopped, None);
         }
         let checkout = if let Some(upload) = files.checkout {
-            let installation = upload.transfer.install(&upload.source);
-            tokio::pin!(installation);
-            loop {
-                let until = *lease.borrow_and_update();
-                tokio::select! {
-                    biased;
-                    _ = stopped.changed() => return (AgentRunOutcome::Stopped, None),
-                    _ = tokio::time::sleep_until(until) => return (AgentRunOutcome::Unconfirmed, None),
-                    Ok(()) = lease.changed() => {},
-                    installed = &mut installation => match installed {
-                        Ok(checkout) => break Some(checkout),
-                        Err(error) => {
-                            eprintln!("Could not install a helper checkout: {error}");
-                            return (AgentRunOutcome::StartFailed, None);
-                        }
-                    },
-                }
+            tokio::select! {
+                biased;
+                _ = stopped.changed() => return (AgentRunOutcome::Stopped, None),
+                installed = upload.transfer.install(&upload.source) => match installed {
+                    Ok(checkout) => Some(checkout),
+                    Err(error) => {
+                        eprintln!("Could not install a helper checkout: {error}");
+                        return (AgentRunOutcome::StartFailed, None);
+                    }
+                },
             }
         } else {
             None
@@ -715,27 +723,11 @@ impl Command {
         if *stopped.borrow() {
             return (AgentRunOutcome::Stopped, None);
         }
-        let initial = *lease.borrow_and_update();
-        let Ok(Ok(mut unit)) = timeout_at(
-            initial,
-            self.open(checkout.as_deref().unwrap_or(&self.root)),
-        )
-        .await
-        else {
+        let Ok(mut unit) = self.open(checkout.as_deref().unwrap_or(&self.root)).await else {
             return (AgentRunOutcome::StartFailed, None);
         };
         process.send_replace(Some(unit.group.clone()));
-        let result = match (shown, &self.link) {
-            (Some(shown), _) => {
-                self.serve_terminal(&mut unit, &mut lease, stopped, incoming, shown)
-                    .await
-            }
-            (None, Some(link)) => {
-                self.serve_kept(&mut unit, &mut lease, stopped, incoming, link)
-                    .await
-            }
-            (None, None) => self.serve(&mut unit, &mut lease, stopped, incoming).await,
-        };
+        let result = self.serve(&mut unit, stopped, incoming, shown).await;
         process.send_replace(None);
         if !stop_group(&unit.name, &unit.group).await {
             return (AgentRunOutcome::Unconfirmed, None);
@@ -777,179 +769,59 @@ impl Command {
         AgentUnit::open_with(name, &cwd, &args, Some(&self.parent), &self.tools).await
     }
 
-    /// A terminal's unit: what its shell prints comes in frames, with what runs in front of it; its size and whether what
-    /// it prints is held go to it as the home says them.
-    async fn serve_terminal(
-        &self,
-        unit: &mut AgentUnit,
-        lease: &mut watch::Receiver<Instant>,
-        mut stopped: watch::Receiver<bool>,
-        mut incoming: Option<mpsc::Receiver<Vec<u8>>>,
-        mut shown: watch::Receiver<TerminalState>,
-    ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
-        if *stopped.borrow_and_update() {
-            return Ok((AgentRunOutcome::Stopped, None));
-        }
-        let mut until = *lease.borrow_and_update();
-        timeout_at(until, unit.input.write_u64_le(local_deadline(until))).await??;
-        timeout_at(
-            until,
-            send(
-                &self.outgoing,
-                WorkerMessage::ManagedReady(self.managed.clone()),
-            ),
-        )
-        .await??;
-        let mut said = *shown.borrow_and_update();
-        let mut data = vec![0; CHUNK_BYTES];
-        loop {
-            tokio::select! {
-                biased;
-                _ = tokio::time::sleep_until(until) => return Ok((AgentRunOutcome::Unconfirmed, None)),
-                _ = stopped.changed() => return Ok((AgentRunOutcome::Stopped, None)),
-                changed = lease.changed() => {
-                    changed?;
-                    until = *lease.borrow_and_update();
-                    update_unit_lease(&mut unit.input, until).await?;
-                }
-                changed = shown.changed() => {
-                    changed?;
-                    let now = *shown.borrow_and_update();
-                    timeout_at(until, async {
-                        if (now.cols, now.rows) != (said.cols, said.rows) {
-                            unit.input.write_u8(UNIT_SIZE).await?;
-                            unit.input.write_u16_le(now.cols).await?;
-                            unit.input.write_u16_le(now.rows).await?;
-                        }
-                        if now.held != said.held {
-                            unit.input.write_u8(UNIT_FLOW).await?;
-                            unit.input.write_u8(u8::from(now.held)).await?;
-                        }
-                        Ok::<_, io::Error>(())
-                    }).await??;
-                    said = now;
-                }
-                input = async { match &mut incoming { Some(source) => source.recv().await, None => std::future::pending().await } } => {
-                    let Some(input) = input else { return Ok((AgentRunOutcome::Stopped, None)); };
-                    timeout_at(until, unit_write(&mut unit.input, &input)).await??;
-                }
-                kind = unit.output.read_u8() => {
-                    let kind = match kind {
-                        Ok(kind) => kind,
-                        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                            let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
-                            return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                                Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
-                                None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
-                                Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
-                            });
-                        }
-                        Err(error) => return Err(error.into()),
-                    };
-                    let size = usize::from(unit.output.read_u16_le().await?);
-                    if size == 0 || size > data.len() {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into());
-                    }
-                    unit.output.read_exact(&mut data[..size]).await?;
-                    let message = match kind {
-                        PRINTED => WorkerMessage::ManagedOutput(AgentManagedOutput { managed: Some(self.managed.clone()), data: data[..size].to_vec() }),
-                        FRONT => WorkerMessage::TerminalFront(AgentTerminalFront {
-                            managed: Some(self.managed.clone()),
-                            name: String::from_utf8_lossy(&data[..size]).into_owned(),
-                        }),
-                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into()),
-                    };
-                    timeout_at(until, send(&self.outgoing, message)).await??;
-                }
-            }
-        }
-    }
-
+    /// Serves its unit until it ends or is stopped: what it says goes to the stream its home has it on now, and is held
+    /// while there is none, said again from where the home's copy stops once it is taken up again (agent_said.rs); it
+    /// waits to say more while too much is held. A terminal's comes in frames, with what runs in front of it, said again
+    /// to each stream that takes it up; its size and whether what it prints is held go to it as the home says them.
     async fn serve(
         &self,
         unit: &mut AgentUnit,
-        lease: &mut watch::Receiver<Instant>,
         mut stopped: watch::Receiver<bool>,
         mut incoming: Option<mpsc::Receiver<Vec<u8>>>,
+        mut shown: Option<watch::Receiver<TerminalState>>,
     ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
         if *stopped.borrow_and_update() {
             return Ok((AgentRunOutcome::Stopped, None));
         }
-        let mut until = *lease.borrow_and_update();
-        timeout_at(until, unit.input.write_u64_le(local_deadline(until))).await??;
-        timeout_at(
-            until,
-            send(
-                &self.outgoing,
-                WorkerMessage::ManagedReady(self.managed.clone()),
-            ),
-        )
-        .await??;
-        let mut data = [0; CHUNK_BYTES];
-        loop {
-            tokio::select! {
-                biased;
-                _ = tokio::time::sleep_until(until) => return Ok((AgentRunOutcome::Unconfirmed, None)),
-                _ = stopped.changed() => return Ok((AgentRunOutcome::Stopped, None)),
-                changed = lease.changed() => {
-                    changed?;
-                    until = *lease.borrow_and_update();
-                    update_unit_lease(&mut unit.input, until).await?;
-                }
-                input = async { match &mut incoming { Some(source) => source.recv().await, None => std::future::pending().await } } => {
-                    let Some(input) = input else { return Ok((AgentRunOutcome::Stopped, None)); };
-                    timeout_at(until, unit_write(&mut unit.input, &input)).await??;
-                }
-                read = unit.output.read(&mut data) => {
-                    let size = read?;
-                    if size == 0 {
-                        let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
-                        return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
-                            None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
-                            Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
-                        });
-                    }
-                    timeout_at(until, send(&self.outgoing, WorkerMessage::ManagedOutput(AgentManagedOutput { managed: Some(self.managed.clone()), data: data[..size].to_vec() }))).await??;
-                }
-            }
-        }
-    }
-
-    /// A helper kept through its stream ending: what it says goes to the stream its home has it on now, and is held while
-    /// there is none, said again from where the home's copy stops once it is taken up again (agent_said.rs). It waits to
-    /// say more while too much is held.
-    async fn serve_kept(
-        &self,
-        unit: &mut AgentUnit,
-        lease: &mut watch::Receiver<Instant>,
-        mut stopped: watch::Receiver<bool>,
-        mut incoming: Option<mpsc::Receiver<Vec<u8>>>,
-        link: &HelperLink,
-    ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
-        if *stopped.borrow_and_update() {
-            return Ok((AgentRunOutcome::Stopped, None));
-        }
-        let mut until = *lease.borrow_and_update();
-        timeout_at(until, unit.input.write_u64_le(local_deadline(until))).await??;
+        unit_start(&mut unit.input).await?;
+        let link = &self.link;
         let mut to = link.subscribe();
         let mut sender = to.borrow_and_update().clone();
         // Ready on the stream it started on. One that ended meanwhile: its home stops it, never having had it.
         if let Some(sender) = &sender {
             let _ = send(sender, WorkerMessage::ManagedReady(self.managed.clone())).await;
         }
+        let mut said = shown.as_mut().map(|shown| *shown.borrow_and_update());
+        let terminal = said.is_some();
+        // What runs in front of a terminal, as it said last, and whether its home has that.
+        let mut front: Option<String> = None;
+        let mut front_went = true;
         // A stream its words couldn't go on: they wait for the next.
         let mut broken = false;
-        let mut data = [0; CHUNK_BYTES];
+        let mut data = vec![0; CHUNK_BYTES];
         loop {
-            let piece = match (&sender, broken) {
-                (Some(_), false) => link.said().next(CHUNK_BYTES),
+            let next = match (&sender, broken) {
+                (Some(_), false) => front
+                    .clone()
+                    .filter(|_| !front_went)
+                    .map(Next::Front)
+                    .or_else(|| link.said().next(CHUNK_BYTES).map(Next::Piece)),
                 _ => None,
             };
             let room = link.said().unsent() < HELD;
             let going = async {
-                match (&sender, &piece) {
-                    (Some(sender), Some(piece)) => {
+                match (&sender, &next) {
+                    (Some(sender), Some(Next::Front(name))) => {
+                        send(
+                            sender,
+                            WorkerMessage::TerminalFront(AgentTerminalFront {
+                                managed: Some(self.managed.clone()),
+                                name: name.clone(),
+                            }),
+                        )
+                        .await
+                    }
+                    (Some(sender), Some(Next::Piece(piece))) => {
                         send(
                             sender,
                             WorkerMessage::ManagedOutput(AgentManagedOutput {
@@ -962,53 +834,106 @@ impl Command {
                     _ => std::future::pending().await,
                 }
             };
+            let reshaped = async {
+                match &mut shown {
+                    Some(shown) => shown.changed().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let typed = async {
+                match &mut incoming {
+                    Some(source) => source.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 biased;
-                _ = tokio::time::sleep_until(until) => return Ok((AgentRunOutcome::Unconfirmed, None)),
                 _ = stopped.changed() => return Ok((AgentRunOutcome::Stopped, None)),
-                changed = lease.changed() => {
-                    changed?;
-                    until = *lease.borrow_and_update();
-                    update_unit_lease(&mut unit.input, until).await?;
-                }
                 changed = to.changed() => {
                     changed?;
                     sender = to.borrow_and_update().clone();
                     broken = false;
+                    front_went = front.is_none();
                 }
-                input = async { match &mut incoming { Some(source) => source.recv().await, None => std::future::pending().await } } => {
+                changed = reshaped => {
+                    changed?;
+                    let (Some(shown), Some(before)) = (&mut shown, &mut said) else { continue };
+                    let now = *shown.borrow_and_update();
+                    timeout(WRITE_WITHIN, async {
+                        if (now.cols, now.rows) != (before.cols, before.rows) {
+                            unit.input.write_u8(UNIT_SIZE).await?;
+                            unit.input.write_u16_le(now.cols).await?;
+                            unit.input.write_u16_le(now.rows).await?;
+                        }
+                        if now.held != before.held {
+                            unit.input.write_u8(UNIT_FLOW).await?;
+                            unit.input.write_u8(u8::from(now.held)).await?;
+                        }
+                        Ok::<_, io::Error>(())
+                    }).await??;
+                    *before = now;
+                }
+                input = typed => {
                     let Some(input) = input else { return Ok((AgentRunOutcome::Stopped, None)); };
-                    timeout_at(until, unit_write(&mut unit.input, &input)).await??;
+                    timeout(WRITE_WITHIN, unit_write(&mut unit.input, &input)).await??;
                 }
-                went = going, if piece.is_some() => match went {
-                    Ok(()) => link.said().went(piece.as_ref().map_or(0, Vec::len)),
-                    Err(_) => broken = true,
+                went = going, if next.is_some() => match (went, &next) {
+                    (Ok(()), Some(Next::Front(_))) => front_went = true,
+                    (Ok(()), Some(Next::Piece(piece))) => link.said().went(piece.len()),
+                    _ => broken = true,
                 },
-                read = unit.output.read(&mut data), if room => {
-                    let size = read?;
-                    if size == 0 {
-                        let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
-                        return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
-                            Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
-                            None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
-                            Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
-                        });
+                heard = async {
+                    if terminal {
+                        unit.output.read_u8().await.map(Heard::Kind)
+                    } else {
+                        unit.output.read(&mut data).await.map(Heard::Bytes)
                     }
-                    link.said().take(&data[..size]);
+                }, if room => {
+                    let kind = match heard {
+                        Ok(Heard::Kind(kind)) => kind,
+                        Ok(Heard::Bytes(size)) if size > 0 => {
+                            link.said().take(&data[..size]);
+                            continue;
+                        }
+                        Ok(Heard::Bytes(_)) => {
+                            let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
+                            return Ok(ended_as(result.code()));
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                            let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
+                            return Ok(ended_as(result.code()));
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    let size = usize::from(unit.output.read_u16_le().await?);
+                    if size == 0 || size > data.len() {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into());
+                    }
+                    unit.output.read_exact(&mut data[..size]).await?;
+                    match kind {
+                        PRINTED => link.said().take(&data[..size]),
+                        FRONT => {
+                            front = Some(String::from_utf8_lossy(&data[..size]).into_owned());
+                            front_went = false;
+                        }
+                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into()),
+                    }
                 }
             }
         }
     }
 
-    /// A kept helper that ended: the rest of what it said, then how it ended, to its home, once it has it on a stream.
-    /// One stopped while no stream has it is no one's to hear of.
-    async fn finish_kept(
+    /// A command that ended: the rest of what it said, then how it ended, to its home, once it has it on a stream; and
+    /// both kept until its home says it has them (`managed_ended`), said again on the stream that takes the run up where
+    /// this one drops first. One its home takes the run up without, having its end, or stopped while no stream has it, is
+    /// no one's to hear of.
+    async fn finish(
         &self,
-        link: &HelperLink,
-        stopped: watch::Receiver<bool>,
+        mut stopped: watch::Receiver<bool>,
         outcome: AgentRunOutcome,
         exit_code: Option<u32>,
     ) {
+        let link = &self.link;
         let mut to = link.subscribe();
         loop {
             let sender = to.borrow_and_update().clone();
@@ -1039,16 +964,23 @@ impl Command {
                         )
                         .await
                     };
-                    tokio::select! {
-                        told = told => if told.is_ok() { return },
+                    let told = tokio::select! {
+                        told = told => told.is_ok(),
                         changed = to.changed() => if changed.is_err() { return } else { continue },
+                    };
+                    if told {
+                        tokio::select! {
+                            () = link.end_heard() => return,
+                            changed = to.changed() => if changed.is_err() { return } else { continue },
+                        }
                     }
                 }
                 None if *stopped.borrow() => return,
                 None => {}
             }
-            if to.changed().await.is_err() {
-                return;
+            tokio::select! {
+                changed = to.changed() => if changed.is_err() { return },
+                changed = stopped.changed() => if changed.is_err() { return },
             }
         }
     }
@@ -1072,17 +1004,9 @@ mod tests {
     async fn refuses_what_names_no_command_of_its_run_and_lets_go_of_what_names_one_that_ended()
     -> io::Result<()> {
         let (outgoing, mut frames) = mpsc::channel(4);
-        let mut commands = ManagedCommands::new(
-            RUN,
-            Path::new("/nonexistent"),
-            "run.scope",
-            &[],
-            outgoing,
-            Instant::now(),
-            true,
-        );
+        let mut commands =
+            ManagedCommands::new(RUN, Path::new("/nonexistent"), "run.scope", &[], outgoing);
         assert!(!commands.has_commands());
-        commands.renew(Instant::now());
         // None, another run's, or a command ID that isn't one.
         for refused in [
             None,

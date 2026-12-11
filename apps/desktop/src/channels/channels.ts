@@ -4,10 +4,12 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
 import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
+import type { FeatureFlag, FeatureFlags, FeaturesHanded } from '../main/preferences/featureFlags'
 import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { CanvasTarget } from '../main/canvases/views'
+import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
@@ -19,7 +21,7 @@ import type { WelcomeMilestone, WindowAction, WindowError } from '../renderer/da
 import type { Attached } from '../renderer/shared/items/files'
 import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { StartupStage } from '../startup/startup'
-import type { WorkerAgent, WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
 import type { WorkerSignInEvent } from '../homes/workers'
 
 /*
@@ -41,7 +43,7 @@ export interface Asks {
   'althar:workers-setup': () => WorkerSetup | null
   'althar:workers-set-up': (target: SshHomeTarget, here: boolean) => void
   'althar:workers-setup-act': (action: WorkerSetupAction) => void
-  'althar:workers-agents': (ssh: string) => ReadonlyArray<WorkerAgent>
+  'althar:workers-agents': (ssh: string) => WorkerCheck['agents']
   'althar:workers-check': (ssh: string) => WorkerCheck['sandbox'] | null
   'althar:workers-reach': (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => WorkerReachFound
   'althar:workers-sign-in': (ssh: string, agent: string, way: 'browser' | 'device') => void
@@ -59,7 +61,8 @@ export interface Asks {
   'althar:homes-connect': (checkId: string, name: string) => void
   'althar:homes-save': (checkId: string, name: string) => void
   /** A home's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
-  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean) => void
+  /** A home, in the place of the window that asks, or `apart` in a window of its own (main/windows/windows.ts). */
+  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean) => void
   'althar:homes-rename': (id: string, name: string) => void
   // The window's home's relay names, as it said them connecting: kept with it, to reach it from anywhere.
   'althar:homes-relays': (names: ReadonlyArray<string>) => void
@@ -94,6 +97,8 @@ export interface Asks {
 
   // The window itself.
   'althar:maximized': () => boolean
+  /** Whether the window is in full screen, where macOS draws no traffic lights. */
+  'althar:full-screen': () => boolean
 
   // Folders and files, each handed back as a grant the runtime knows it by; the window never handles a path.
   'althar:pick-folder': (purpose: 'project' | 'account') => string | null
@@ -109,6 +114,8 @@ export interface Asks {
   'althar:clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:pick-clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:open-folder-access': () => boolean
+  /** A picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), saved where the person chooses, on a name made from `name` (places/savePicture.ts). */
+  'althar:save-picture': (address: string, name: string) => PictureSaved
 
   // A store the runtime can't serve, and where Althar keeps its data and new tasks' folders.
   'althar:try-again': () => void
@@ -124,6 +131,8 @@ export interface Asks {
   'althar:preferences': () => AppPreferences
   'althar:set-preference': (key: PreferenceKey, value: AppPreferences[PreferenceKey]) => AppPreferences
   'althar:claim-homes-experimental': () => boolean
+  /** A feature flag turned on or off, from the Feature flags menu: answered only in a build from source (featureFlags.ts). */
+  'althar:set-feature-flag': (flag: FeatureFlag, on: boolean) => FeatureFlags
   'althar:app-icon': () => string | null
   'althar:set-app-icon': (icon: string) => void
   'althar:editor-picture': (id: string) => string | null
@@ -188,6 +197,15 @@ export interface Asks {
   'althar:canvas-download': (request: CanvasDownload) => CanvasDownloaded
 }
 
+/**
+ * What the preload reads of the main process at once as each page loads, before its first frame (`sendSync`, `on` with
+ * `returnValue`): only what that frame must have right, and main answers from what it holds, never waiting.
+ */
+export interface Reads {
+  /** The feature flags as they stand now, and whether this is a build from source, which may change them (featureFlags.ts). */
+  'althar:features-now': () => FeaturesHanded
+}
+
 /** What the window tells the main process, which answers nothing (`send`, `on`). */
 export interface Says {
   /** A step of the window's start, for main's log; how long it took, where it says. */
@@ -230,12 +248,15 @@ export interface Tells {
   /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
   'althar:draft-link': (link: DraftLink) => void
   'althar:maximized': (maximized: boolean) => void
+  'althar:full-screen': (full: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */
   'althar:chrome': (chrome: DesktopChrome | undefined) => void
   /** Report a problem, asked from Help in the app's menu. */
   'althar:report': () => void
   'althar:quit-ask': (question: QuitQuestion | null) => void
   'althar:update': (glance: UpdateGlance) => void
+  /** The feature flags, as one changed in any window (featureFlags.ts): a build from source's only. */
+  'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */
   'althar:dictation': (event: SpeechMessage) => void
   /** Whether the pointer is on the island. */

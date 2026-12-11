@@ -44,7 +44,7 @@ import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/preferences/appPreferences'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
 import { canCall } from '../../data/client'
-import { useModels, useSetAgentOff } from '../../data/models'
+import { useAgentsOff, useModels, useSetAgentOff } from '../../data/models'
 import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
@@ -77,7 +77,8 @@ import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
 import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
 import { YourAccountCard } from './account/YourAccountCard'
-import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
+import { useFeature } from '../../shared/window/features'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
 import s from './setting/Settings.module.css'
@@ -152,7 +153,7 @@ export interface SettingsPageProps {
 
 export function SettingsPage({
   start,
-  section,
+  section: addressed,
   onSection,
   focus,
   onTask,
@@ -164,6 +165,9 @@ export function SettingsPage({
   onComputer,
   onSignInTaken,
 }: SettingsPageProps) {
+  // The person's Althar account is behind its feature flag, off until accounts ship: off, its address opens the first section.
+  const accountsOn = useFeature('accounts')
+  const section = addressed === 'account' && !accountsOn ? FIRST_SECTION : addressed
   const preferences = usePreferences()
   const sounds = useSounds()
   const connections = useConnections()
@@ -178,6 +182,7 @@ export function SettingsPage({
   // And what the person is writing of their instructions, unsaved, so a look at another section loses none of it.
   const instructions = useInstructions(null)
   const agents = start.status?.agents ?? []
+  const off = useAgentsOff()
   // Asked to sign an agent in again: its tab opens with its signed-out account's sign-in started, which takes focus. Once.
   const [asked, setAsked] = useState(signIn ?? shown)
   if ((signIn ?? shown) !== undefined && (signIn ?? shown) !== asked) setAsked(signIn ?? shown)
@@ -200,7 +205,7 @@ export function SettingsPage({
   }, [wanted?.id, meant])
   // A section where something waits on the person has a dot: an account to sign in again.
   const yours: Partial<Record<Section, boolean>> = {
-    agents: agents.some((agent) => agent.accounts.some((account) => account.signIn === 'signed_out')),
+    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')),
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]
@@ -216,11 +221,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
-      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
+      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
           {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
-          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
+          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />

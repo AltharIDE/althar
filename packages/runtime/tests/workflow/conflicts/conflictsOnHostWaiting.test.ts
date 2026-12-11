@@ -1,9 +1,10 @@
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Option } from 'effect'
+import { Deferred, Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
+import { Changes } from '../../../src/workflow/changes/changes'
 import { Instance } from '../../../src/store/instance/instance'
 import { Policies } from '../../../src/policy/policies'
 import { Queries } from '../../../src/read/queries/queries'
@@ -301,6 +302,37 @@ describe('a conflict its pull request’s host reports, and a lead waiting on it
       yield* (yield* Policies).set(projectId, { resolveConflicts: false }, (yield* Instance).personId)
       git((yield* worktreeOf(taskId)).path, 'commit', '-q', '--allow-empty', '-m', 'Look again')
       assert.deepStrictEqual(yield* cardOf(projectId), { phase: 'ready', step: null, handedBack: null })
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  // Resolve now beside it cleared it as pressed, and the read after the press's answer brought it back while the look the
+  // press began still waited on the task's host.
+  it.live('says nothing of the conflict handed back while a Resolve now the person pressed is under way, and again once it ends', () => {
+    const { working, bare } = hosted()
+    let gate: Deferred.Deferred<void> | undefined
+    const github = hostOf(bare, () => PASSED, undefined, {
+      waitsFor: () => Effect.suspend(() => (gate === undefined ? Effect.void : Deferred.await(gate))),
+    })
+    return Effect.gen(function* () {
+      const { projectId, taskId, threadId } = yield* opened(working, '[lead:resolve-fails]')
+      moveHostMainOn(working, bare)
+      const failed = 'The lead couldn’t resolve the conflict with main, in change.txt'
+      yield* titled(threadId, failed)
+      const handed = (yield* cardOf(projectId)).handedBack
+      assert.isString(handed)
+      // Its host slow to answer the look the press begins: the card says nothing of the last round until it has.
+      const held = yield* Deferred.make<void>()
+      gate = held
+      yield* (yield* Changes).resolveNow({ taskId }, true)
+      assert.isNull((yield* cardOf(projectId)).handedBack)
+      gate = undefined
+      yield* Deferred.succeed(held, undefined)
+      // Over: the lead asked again couldn't resolve it either, and the card says so again.
+      yield* until(
+        Effect.map(cardOf(projectId), (card) => [card.handedBack]),
+        ([why]) => typeof why === 'string',
+        'its card saying again why it is the person’s',
+      )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

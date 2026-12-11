@@ -43,14 +43,14 @@ const offer = (
     }),
   )
 
-test('selects version 1 from an overlapping range and binds the enrolled worker', () => {
+test('selects the newest version both speak from an overlapping range and binds the enrolled worker', () => {
   const reply = negotiateWorkerHello(offer(1, 3), binding)
   deepEqual(reply.payload, {
     case: 'hello',
     value: {
       $typeName: 'althar.worker.v1.HomeHello',
       ...binding,
-      version: 1,
+      version: 2,
       supportsDiagnostics: false,
       supportsDiagnosticLeaseRenewal: false,
       supportsDiagnosticLogs: false,
@@ -119,14 +119,14 @@ test('rejects absent versions, inverted ranges and unsupported versions', () => 
     [0, 1],
     [1, 0],
     [3, 2],
-    [2, 3],
+    [3, 4],
   ] as const) {
     throws(() => negotiateWorkerHello(offer(min, max), binding), { reason: 'IncompatibleVersion' })
   }
 })
 
 test('says which side to update where it refuses a worker’s versions', () => {
-  throws(() => negotiateWorkerHello(offer(2, 3), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.home })
+  throws(() => negotiateWorkerHello(offer(3, 4), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.home })
   throws(() => negotiateWorkerHello(offer(0, 0), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.worker })
 })
 

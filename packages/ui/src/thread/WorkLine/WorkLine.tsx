@@ -7,6 +7,7 @@ import { Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../pri
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { Markdown } from '../Markdown/Markdown'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './WorkLine.module.css'
@@ -129,17 +130,20 @@ export function WorkShots({
   if (shots.length === 0) return null
   return (
     <div className={s.shots}>
-      {shots.map((shot) =>
-        openImage && shot.status !== 'failed' ? (
-          <button key={shot.id} type="button" className={s.shot} onClick={() => openImage(shot, shots)} aria-label={view(shot.name)}>
-            <ImageView image={shot} fit="cover" size="thumb" />
-          </button>
-        ) : (
-          <span key={shot.id} className={s.shot}>
-            <ImageView image={shot} fit="cover" size="thumb" />
-          </span>
-        ),
-      )}
+      {shots.map((shot) => (
+        <span key={shot.id} className={s.held}>
+          {openImage && shot.status !== 'failed' ? (
+            <button type="button" className={s.shot} onClick={() => openImage(shot, shots)} aria-label={view(shot.name)}>
+              <ImageView image={shot} fit="cover" size="thumb" />
+            </button>
+          ) : (
+            <span className={s.shot}>
+              <ImageView image={shot} fit="cover" size="thumb" />
+            </span>
+          )}
+          <SavePicture image={shot} />
+        </span>
+      ))}
     </div>
   )
 }

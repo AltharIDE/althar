@@ -15,7 +15,18 @@ import {
   runCommandOf,
 } from '../../shared/composer/composerCommands'
 import { useNavigate } from '@tanstack/react-router'
-import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import {
   codeWords,
@@ -241,6 +252,7 @@ export const text = {
   /** Puts the task's page beside its conversation, and takes it away. */
   pageKbd: 'p',
   dismiss: 'Dismiss',
+  tryAgain: 'Try again',
   files: (count: number) => (count === 1 ? '1 file' : `${count} files`),
   reviewDiff: 'Review the changes',
   diffKey: modKey('D'),
@@ -483,6 +495,22 @@ const KeptDocumentPanel = memo(DocumentPanel)
  * changes, a word streamed, or a tick: each second while the task's clock runs
  * (`ticking`), else each minute, for how long ago each was said.
  */
+/**
+ * The line saying a task's worker is away, put aside, by task: the outage it was put aside for, by since when its worker was
+ * away, kept while the window is open, so leaving the task and coming back doesn't bring it back, while the next outage,
+ * once its worker was back between, says itself again.
+ */
+const awayDismissedOf = new Map<string, string>()
+const awayListeners = new Set<() => void>()
+const onAwayDismissed = (listener: () => void) => {
+  awayListeners.add(listener)
+  return () => void awayListeners.delete(listener)
+}
+const dismissAway = (taskId: string, since: string) => {
+  awayDismissedOf.set(taskId, since)
+  for (const listener of awayListeners) listener()
+}
+
 function LiveRounds({
   snapshot,
   pending,
@@ -552,6 +580,7 @@ export function TaskView({
   onSignIn,
   onInstall,
   onConnections,
+  onOpenWorker,
   onOpenTask,
   aside,
   drawnAhead = false,
@@ -569,6 +598,8 @@ export function TaskView({
   onInstall?: (agentId: string) => void
   /** Opens the code hosts and trackers in Settings, for one to connect or sign in to again. */
   onConnections?: () => void
+  /** Opens a worker's sheet in Settings › Computers, by its id: the one its lead runs on, where its agent couldn't start. */
+  onOpenWorker?: (workerId: string) => void
   /** Opens another task, by its thread: one this task's lead started, from its thread's line. */
   onOpenTask?: (threadId: string) => void
   /**
@@ -930,6 +961,8 @@ export function TaskView({
   // What its pull request says while the task is open shows on the pill over the composer for a moment.
   const heard = useHeard(model.snapshot?.items ?? null)
   const snapshot = model.snapshot
+  // Its worker away, the line saying so put aside for that outage: it comes back for the next.
+  const awayDismissed = useSyncExternalStore(onAwayDismissed, () => (snapshot === null ? undefined : awayDismissedOf.get(snapshot.task.id)))
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
@@ -1350,7 +1383,7 @@ export function TaskView({
                 ? runsOnText.unconfirmed
                 : runsOnText.checking
               : unfit === undefined
-                ? [runsOnText.free(worker), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+                ? runsOnText.free(worker)
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
@@ -1451,13 +1484,20 @@ export function TaskView({
     </>
   )
 
-  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and what asks again.
+  // Its lead's work on its worker that hasn't come home: said once, first, as what keeps Althar from looking for a conflict
+  // too. Its worker away, it comes home by itself once it's back, so there is nothing to try: it can be put aside.
+  const notHome = snapshot.task.notHome ?? null
+  const awaySince = notHome === null ? undefined : snapshot.task.notHomeAwaySince
+  const away = awaySince !== undefined
+  const notHomeShown = notHome !== null && !(away && awayDismissed === awaySince)
+  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and
+  // what asks again. Not looked for as its work isn't home: that alone is said.
   const conflict =
     snapshot.task.handedBack != null
       ? { words: snapshot.task.handedBack, act: text.resolveNow }
       : snapshot.task.conflictUnsent != null
         ? { words: text.conflictUnsent(snapshot.task.conflictUnsent), act: text.resolveNow }
-        : snapshot.task.conflictUnchecked != null
+        : snapshot.task.conflictUnchecked != null && notHome === null
           ? { words: text.conflictUnchecked(snapshot.task.conflictUnchecked), act: text.lookAgain }
           : null
 
@@ -1518,6 +1558,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
+          notHomeShown ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1545,6 +1586,19 @@ export function TaskView({
               {conflict !== null && (
                 <div>
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
+                </div>
+              )}
+              {/* Its lead's work on its worker hasn't come home: why, until it has; Try again where trying can help. */}
+              {notHomeShown && (
+                <div>
+                  {notHome}{' '}
+                  {away ? (
+                    <LinkButton onClick={() => dismissAway(snapshot.task.id, awaySince)}>{text.dismiss}</LinkButton>
+                  ) : (
+                    <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
+                      {text.tryAgain}
+                    </LinkButton>
+                  )}
                 </div>
               )}
               {line !== null && <div>{line}</div>}
@@ -1677,6 +1731,11 @@ export function TaskView({
     </div>
   )
 
+  // The worker its lead runs on, as the project lists it, or by its id where it doesn't now.
+  const placedWorker =
+    snapshot.task.workerId == null
+      ? undefined
+      : (workers.find((one) => one.workerId === snapshot.task.workerId) ?? { workerId: snapshot.task.workerId })
   // A stuck step's call, answered in the conversation or where the Graph face opens it.
   const stuckCall = (request: AttentionRequest) =>
     request.stuck === null ? null : (
@@ -1691,6 +1750,9 @@ export function TaskView({
         {...(onSignIn === undefined ? {} : { onSignIn })}
         {...(onInstall === undefined ? {} : { onInstall })}
         {...(onConnections === undefined ? {} : { onConnect: onConnections })}
+        {...(onOpenWorker === undefined || placedWorker === undefined
+          ? {}
+          : { worker: { name: workerName(placedWorker), onOpen: () => onOpenWorker(placedWorker.workerId) } })}
         {...(reportProblem === undefined
           ? {}
           : {
@@ -1978,7 +2040,6 @@ export function TaskView({
                   ship={model}
                   onPush={(head, url) => void model.push(head, url)}
                   refused={model.refused}
-                  onReplace={(head, replaces, url) => void model.replace(head, replaces, url)}
                   // Bringing a pull request's commits in is the lead's: Althar fetches them, and the note says how to merge them.
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>

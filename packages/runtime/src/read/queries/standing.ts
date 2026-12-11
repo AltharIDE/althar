@@ -23,6 +23,8 @@ import { Busy } from '../../workflow/busy/busy'
 import { enrolledName } from '../../workspace/workers/homeWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
 import { placedOn } from '../../store/plans/placedOn'
+import { refusalWords } from '../../store/tools/toolRefusal'
+import { awaySinceOf, awayWords, pushFailedOf } from '../../workspace/workers/workerPush'
 import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../../workflow/runs/runRecords'
 import { localTakenFor } from '../../workspace/worktrees/local'
 import { planTowardChoices } from '../../workspace/projects/towards'
@@ -805,6 +807,12 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
               return { by: refused === undefined ? ('interrupted' as const) : ('declined' as const), at, ...theirs }
             })
       const parameters = parse(task.parameters)
+      // Its lead's work on its worker that couldn't go up from there when it last tried, and why: until a push from there goes.
+      const worker = field(parameters, 'workerId')
+      const unpushed =
+        task.planState === 'accepted' && task.state === 'open' && typeof worker === 'string' && worker !== ''
+          ? pushFailedOf(taskId)
+          : undefined
       const steps = field(parameters, 'steps')
       const planned = (Array.isArray(steps) ? steps : []).map((step) => {
         const model = field(step, 'model')
@@ -1062,6 +1070,13 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(round?.state === 'unsent' ? { conflictUnsent: round.why } : {}),
         // Not looked at for a conflict, whatever its host says: why, beside Look again.
         ...(round?.state === 'unchecked' ? { conflictUnchecked: round.why } : {}),
+        // Its lead's work on its worker that couldn't go up, and why, beside Try again: nothing of it ships or merges until it does.
+        // Its worker away, nothing to try: it comes home by itself once it's back, and its card says so.
+        ...(unpushed === undefined
+          ? {}
+          : unpushed.why === 'kept'
+            ? { notHome: awayWords(unpushed.name), notHomeAwaySince: awaySinceOf(taskId) ?? '' }
+            : { notHome: refusalWords(unpushed) }),
         // When the person kept it, whatever it reads as: its kept row says when, and a saved card is checked by it.
         ...(task.keptAt === null ? {} : { keptAt: task.keptAt }),
         ...(task.state === 'abandoned' ? { discarded: true as const } : {}),

@@ -132,6 +132,7 @@ const shapesOf = (name: string): ReadonlyArray<{ readonly why?: string; readonly
  */
 const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [RegExp, string]>>>> = {
   PlacementRefused: [
+    [/^This task runs on .+\. Move it to .+ first, then to Local\.$/, 'on_worker'],
     [/^This task runs on .+\.$/, 'home'],
     [/^Reviews of pull requests run on .+\.$/, 'review'],
     [/ (needs a repository to work in|takes one repository at a time|takes up to \d+ repositories at a time)\.$/, 'repositories'],

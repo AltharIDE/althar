@@ -42,7 +42,7 @@
     },
     "apps/desktop": {
       "name": "@althar/desktop",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.115.0",
         "@agentclientprotocol/codex-acp": "2.13.0",
@@ -89,7 +89,7 @@
     },
     "apps/host": {
       "name": "@althar/host",
-      "version": "0.3.4",
+      "version": "0.4.0",
       "bin": {
         "althar-host": "./dist/althar-host.js",
       },

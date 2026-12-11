@@ -21,6 +21,7 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
+import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -28,7 +29,7 @@ import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
-import { ask, hear, say } from './ipc'
+import { ask, askNow, hear, say } from './ipc'
 
 /*
  * The window's bridge to the main process, and nothing more: the port to the
@@ -81,6 +82,11 @@ const maximized = new Set<(maximized: boolean) => void>()
 hear('althar:maximized', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of maximized) listener(on)
 })
+/* Whether the window is in full screen, where macOS draws no traffic lights. */
+const fullScreen = new Set<(full: boolean) => void>()
+hear('althar:full-screen', (_event, on: unknown) => {
+  if (typeof on === 'boolean') for (const listener of fullScreen) listener(on)
+})
 
 /* The desktop the window sits on and what it says of the window's own buttons and accent: as main handed it, then as it changes. */
 let chrome = chromeFromArgs(process.argv)
@@ -89,6 +95,25 @@ hear('althar:chrome', (_event, next: unknown) => {
   if (!isDesktopChrome(next)) return
   chrome = next
   for (const listener of chromes) listener(next)
+})
+
+/*
+ * The feature flags, as main holds them as this page loads, and then as one changes (main/preferences/featureFlags.ts):
+ * read at once, so the first frame shows only what is on now, a reload after a change included. All off, with no way to
+ * change them, where main can't say.
+ */
+const handedFeatures = (() => {
+  try {
+    return featuresIn(askNow('althar:features-now'))
+  } catch {
+    return featuresIn(null)
+  }
+})()
+let featureFlags = handedFeatures.flags
+const featureListeners = new Set<(flags: FeatureFlags) => void>()
+hear('althar:feature-flags', (_event, next: unknown) => {
+  featureFlags = flagsIn(next)
+  for (const listener of featureListeners) listener(featureFlags)
 })
 
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
@@ -253,6 +278,7 @@ contextBridge.exposeInMainWorld('althar', {
     connect: (checkId: string, name: string) => ask('althar:homes-connect', checkId, name),
     save: (checkId: string, name: string) => ask('althar:homes-save', checkId, name),
     open: (id: string, projectId?: string) => ask('althar:homes-open', id, projectId),
+    openApart: (id: string) => ask('althar:homes-open', id, undefined, false, true),
     openNew: (id: string) => ask('althar:homes-open', id, undefined, true),
     rename: (id: string, name: string) => ask('althar:homes-rename', id, name),
     relays: (names: ReadonlyArray<string>) => ask('althar:homes-relays', names),
@@ -334,6 +360,15 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Usage data stays off while it is set, whatever its switch says; the switch shows so.
   doNotTrack: doNotTrack(process.env),
+  // Work on main that isn't released yet, each off until it is; only a build from source can turn one on.
+  features: {
+    now: (): FeatureFlags => featureFlags,
+    onChange: (listener: (flags: FeatureFlags) => void): (() => void) => {
+      featureListeners.add(listener)
+      return () => void featureListeners.delete(listener)
+    },
+    ...(handedFeatures.dev ? { set: (flag: FeatureFlag, on: boolean) => ask('althar:set-feature-flag', flag, on) } : {}),
+  },
   window: (action: WindowAction): void => say('althar:window', action),
   // Which desktop, and where its window buttons go, in its own manner (ADR-098); absent on an edge page, which draws none.
   chrome: (): DesktopChrome | undefined => chrome,
@@ -345,6 +380,11 @@ contextBridge.exposeInMainWorld('althar', {
   onMaximized: (listener: (maximized: boolean) => void): (() => void) => {
     maximized.add(listener)
     return () => void maximized.delete(listener)
+  },
+  fullScreen: (): Promise<boolean> => ask('althar:full-screen'),
+  onFullScreen: (listener: (full: boolean) => void): (() => void) => {
+    fullScreen.add(listener)
+    return () => void fullScreen.delete(listener)
   },
   pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ask('althar:pick-folder', purpose),
   pickFolders: (): Promise<ReadonlyArray<string>> => ask('althar:pick-folders'),
@@ -376,6 +416,7 @@ contextBridge.exposeInMainWorld('althar', {
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>
     ask('althar:save-worker-snapshot', request),
   editorPicture: (id: string): Promise<string | null> => ask('althar:editor-picture', id),
+  savePicture: (address: string, name: string) => ask('althar:save-picture', address, name),
   findRepositories: () => ask('althar:find-repositories'),
   clonePlace: () => ask('althar:clone-place'),
   openFolderAccess: (): Promise<boolean> => ask('althar:open-folder-access'),

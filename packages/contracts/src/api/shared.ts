@@ -1852,6 +1852,18 @@ export const TaskCard = Schema.Struct({
    */
   conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Its lead's last work on its worker hasn't come home, and the worker still has it: why, in a sentence. Nothing of it
+   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the home's copy is all of its work, or
+   * all of it there will be (a home of the release before never says).
+   */
+  notHome: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Its worker isn't connected, which is why: its work comes home by itself once it is, with nothing for the person to try,
+   * so its task says so with no Try again, since when it has been away: what the person put aside of one outage stays
+   * aside for it alone. Absent from a home of the release before, which offered Try again for each.
+   */
+  notHomeAwaySince: Schema.optional(Schema.String),
+  /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
    */

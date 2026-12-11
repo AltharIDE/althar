@@ -1,12 +1,15 @@
-//! A worker's streams to its home, side by side: one waits for work while the others serve theirs, so the home starts
-//! as many tasks here at once as it likes; and the runs it keeps going after their home's stream ends, for the home to
-//! take up again.
+//! A worker's streams to its home, side by side, on one connection: one waits for work, carrying the connection's
+//! heartbeat, while the others serve theirs, so the home starts as many tasks here at once as it likes; and the runs it
+//! keeps going after their home's stream ends, for the home to take up again. A run is the worker's: no stream's end
+//! ends it.
 
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    fs::File,
     future::Future,
-    rc::Rc,
+    io::{self, Read as _},
+    rc::{Rc, Weak},
     sync::Arc,
     time::Duration,
 };
@@ -15,28 +18,24 @@ use futures_util::stream::{FuturesUnordered, StreamExt as _};
 use tokio::{
     io::AsyncReadExt,
     net::TcpListener,
-    sync::{Notify, oneshot},
+    sync::{Notify, oneshot, watch},
     task::JoinHandle,
-    time::{Instant, MissedTickBehavior, interval},
+    time::timeout,
 };
 use tonic::transport::Channel;
 
 use crate::{
-    agent::{AgentUnit, CHUNK_BYTES, Failure, MAX_LEASE, SlotEnd, stop_group, update_unit_lease},
+    agent::{AgentUnit, CHUNK_BYTES, Failure, SlotEnd, stop_group},
     agent_managed::ManagedCommands,
     agent_reservation::Reservation,
     agent_skills::SkillDirectory,
     agent_workspace_set::AgentWorkspace,
     althar_relay::{PreviewPace, RelayNames},
+    home_addresses::HomeAddresses,
     wire::AgentRunStart,
 };
 
-/// How long a run is kept going, its folder with it, after its home's last stream for it ended: a week, for a home that
-/// restarts, a laptop that sleeps the weekend, a connection that's down. Then it stops, and its folder waits for its
-/// home to reconcile it, as any run's does.
-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
-/// A run kept going with no stream: its unit, its lease renewed here, and what it holds until its home takes it up.
+/// A run kept going with no stream: its unit, and what it holds until its home takes it up.
 pub(crate) struct Detached {
     pub(crate) run: AgentRunStart,
     pub(crate) workspace: AgentWorkspace,
@@ -82,33 +81,18 @@ pub(crate) struct Reclaimed {
     pub(crate) listener: Option<TcpListener>,
 }
 
-/// Renews a kept run's lease itself, as its stream did, its helpers' with it, until it is taken back, it ends, or it has
-/// been kept long enough. Its helpers stop with it.
+/// Holds a kept run, its commands, helpers and terminals going on as they were, until it is taken back or it ends. It is
+/// the worker's: however long its home is away, nothing here ends it. Its home stops it, or reconciles it once back.
 async fn keep(
     mut unit: AgentUnit,
     managed: ManagedCommands,
     mut take: oneshot::Receiver<()>,
-    until: Instant,
 ) -> Option<(AgentUnit, ManagedCommands)> {
-    let mut renew = interval(Duration::from_secs(1));
-    renew.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut buffer = [0; CHUNK_BYTES];
     loop {
         tokio::select! {
             biased;
             _ = &mut take => return Some((unit, managed)),
-            _ = tokio::time::sleep_until(until) => {
-                eprintln!("Run {} was kept for its home long enough: it stops.", unit.name);
-                stop_group(&unit.name, &unit.group).await;
-                return None;
-            }
-            _ = renew.tick() => {
-                if update_unit_lease(&mut unit.input, Instant::now() + MAX_LEASE).await.is_err() {
-                    stop_group(&unit.name, &unit.group).await;
-                    return None;
-                }
-                managed.renew(Instant::now() + MAX_LEASE);
-            }
             // What it prints meanwhile has no one to go to. Its end, it was gone.
             read = unit.output.read(&mut buffer) => if !matches!(read, Ok(count) if count > 0) {
                 stop_group(&unit.name, &unit.group).await;
@@ -118,19 +102,60 @@ async fn keep(
     }
 }
 
+/// How long a new connection waits for the streams on the one lost before it to end, their runs kept: then its hello
+/// names them all.
+const LET_GO_WITHIN: Duration = Duration::from_secs(10);
+
+/// A worker's connection to its home, which all its streams share, by the name each of their hellos gives it: one
+/// heartbeat, on the stream that waits for work, keeps it, and once that stream finds it gone quiet, or it ends, every
+/// stream on it ends, each run kept for the next connection to take up again.
+pub(crate) struct Connection {
+    /// `wcn_` and 32 hexadecimal digits, new each time it is dialled.
+    pub(crate) id: String,
+    pub(crate) channel: Channel,
+    /// Through Althar's relay.
+    pub(crate) relayed: bool,
+    lost: watch::Sender<bool>,
+}
+
+impl Connection {
+    /// Says once it is lost.
+    pub(crate) fn lost(&self) -> watch::Receiver<bool> {
+        self.lost.subscribe()
+    }
+}
+
+/// Settles once `lost` says its connection is, or nothing can say it any more.
+pub(crate) async fn gone(lost: &mut watch::Receiver<bool>) {
+    let _ = lost.wait_for(|lost| *lost).await;
+}
+
+fn connection_id() -> io::Result<String> {
+    let mut random = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    Ok(random
+        .iter()
+        .fold(String::from("wcn_"), |id, byte| id + &format!("{byte:02x}")))
+}
+
 /// What a worker process's streams share.
 #[derive(Default)]
 pub struct AgentSlots {
     pub(crate) provisioning: crate::agent::Provisioning,
     /// The home's names for its workers at Althar's relay, as its heartbeats say them, where the worker keeps them.
     pub(crate) relays: Option<RelayNames>,
+    /// Its addresses, as its heartbeats say them, where the worker keeps them: its enrollment.
+    pub(crate) addresses: Option<HomeAddresses>,
     /// What its previews through Althar's relay take of their streams, all of them together.
     pub(crate) relayed_previews: Arc<PreviewPace>,
-    /// Its one connection through Althar's relay, which its streams there share, by the name it was dialled by and which
-    /// dial it was: HTTP/2 carries their calls side by side, so a busy worker holds one of the relay's streams, not one a
-    /// run, and opens few of its connections.
-    relayed: RefCell<Option<(String, u64, Channel)>>,
-    dials: Cell<u64>,
+    /// Its one connection to its home, which all its streams share: HTTP/2 carries their calls side by side, one heartbeat
+    /// keeps them all, and through the relay a busy worker holds one of the relay's streams, not one a run. None until it
+    /// is dialled, or once it is lost.
+    connection: RefCell<Option<Rc<Connection>>>,
+    /// The connection lost last, while a stream on it hasn't ended: the next isn't dialled before they have.
+    lost: RefCell<Weak<Connection>>,
+    /// A stream ended: one waiting for the streams on a lost connection to end looks again.
+    ended: Notify,
     /// Counts the times its home answered at one of its addresses again while its streams went through the relay.
     direct_count: Cell<u64>,
     direct_again: Notify,
@@ -140,6 +165,8 @@ pub struct AgentSlots {
     detached: RefCell<BTreeMap<String, Detached>>,
     /// The runs a stream serves now: none is taken up, reconciled or stopped from another.
     serving: RefCell<BTreeSet<String>>,
+    /// A stream let go of a run it served: kept, or ended.
+    let_go: Notify,
     /// Counts the runs kept, for a stream that waits to tell its hello no longer names them all.
     kept_count: Cell<u64>,
     kept_more: Notify,
@@ -154,6 +181,7 @@ pub(crate) struct Serving<'a> {
 impl Drop for Serving<'_> {
     fn drop(&mut self) {
         self.slots.serving.borrow_mut().remove(&self.run_id);
+        self.slots.let_go.notify_waiters();
     }
 }
 
@@ -161,56 +189,81 @@ impl Drop for Serving<'_> {
 const MAX_NAMED: usize = 64;
 
 impl AgentSlots {
-    /// Streams that keep the names the home's heartbeats give them at Althar's relay in `relays`.
-    pub fn hearing(relays: RelayNames) -> Self {
+    /// Streams that keep the names the home's heartbeats give them at Althar's relay in `relays`, and the addresses they
+    /// give in `addresses`.
+    pub fn hearing(relays: RelayNames, addresses: HomeAddresses) -> Self {
         Self {
             relays: Some(relays),
+            addresses: Some(addresses),
             ..Self::default()
         }
     }
 
-    /// The connection through Althar's relay by `name` that its streams share, and which dial it is: `dial`led where it has
-    /// none by that name.
-    pub(crate) async fn relayed<F>(
+    /// The connection its streams share now: `dial`led, `relayed` or not, where it has none. A new one waits first for the
+    /// streams on the one lost before it to end, so its hello names every run they kept.
+    pub(crate) async fn connection<F>(
         &self,
-        name: &str,
+        relayed: bool,
         dial: impl FnOnce() -> F,
-    ) -> Result<(Channel, u64), Failure>
+    ) -> Result<Rc<Connection>, Failure>
     where
         F: Future<Output = Result<Channel, Failure>>,
     {
-        let shared = self
-            .relayed
-            .borrow()
-            .as_ref()
-            .filter(|(by, _, _)| by == name)
-            .map(|(_, dialled, channel)| (channel.clone(), *dialled));
-        if let Some(shared) = shared {
-            return Ok(shared);
+        if let Some(connection) = self.connection.borrow().clone() {
+            return Ok(connection);
         }
+        let _ = timeout(LET_GO_WITHIN, async {
+            loop {
+                let ended = self.ended.notified();
+                tokio::pin!(ended);
+                ended.as_mut().enable();
+                if self.lost.borrow().strong_count() == 0 {
+                    return;
+                }
+                ended.await;
+            }
+        })
+        .await;
         let channel = dial().await?;
-        let dialled = self.dials.get() + 1;
-        self.dials.set(dialled);
-        *self.relayed.borrow_mut() = Some((name.to_owned(), dialled, channel.clone()));
-        Ok((channel, dialled))
+        let connection = Rc::new(Connection {
+            id: connection_id()?,
+            channel,
+            relayed,
+            lost: watch::channel(false).0,
+        });
+        *self.connection.borrow_mut() = Some(connection.clone());
+        Ok(connection)
     }
 
-    /// Lets the connection through the relay go where it is still the one `dialled`: the next stream there dials anew. The
-    /// streams on it keep it until they end.
-    pub(crate) fn forget_relayed(&self, dialled: u64) {
-        let mut relayed = self.relayed.borrow_mut();
-        if relayed
+    /// Gives `connection` up: every stream on it ends, its runs kept, and the next stream dials anew.
+    pub(crate) fn lose(&self, connection: &Rc<Connection>) {
+        connection.lost.send_replace(true);
+        let mut current = self.connection.borrow_mut();
+        if current
             .as_ref()
-            .is_some_and(|(_, shared, _)| *shared == dialled)
+            .is_some_and(|now| Rc::ptr_eq(now, connection))
         {
-            *relayed = None;
+            *current = None;
         }
+        *self.lost.borrow_mut() = Rc::downgrade(connection);
     }
 
-    /// Its home answered at one of its addresses again: the stream waiting through the relay ends, for the next to open
-    /// there, and the connection through the relay goes once the runs on it end.
+    /// A stream ended, and let go of its connection.
+    pub(crate) fn stream_ended(&self) {
+        self.ended.notify_waiters();
+    }
+
+    /// Its home answered at one of its addresses again: its connection through the relay is given up, the runs on it kept
+    /// for the next, which opens there.
     pub fn direct_again(&self) {
-        self.relayed.borrow_mut().take();
+        let relayed = self
+            .connection
+            .borrow()
+            .clone()
+            .filter(|connection| connection.relayed);
+        if let Some(relayed) = relayed {
+            self.lose(&relayed);
+        }
         self.direct_count.set(self.direct_count.get() + 1);
         self.direct_again.notify_waiters();
     }
@@ -241,7 +294,7 @@ impl AgentSlots {
         }
     }
 
-    /// Keeps a run going after its stream ended, its lease renewed here, for its home to take up again.
+    /// Keeps a run going after its stream ended, for its home to take up again.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn detach(
         &self,
@@ -255,7 +308,7 @@ impl AgentSlots {
         listener: Option<TcpListener>,
     ) {
         let (take, taken) = oneshot::channel();
-        let keeper = tokio::spawn(keep(unit, managed, taken, Instant::now() + KEPT_FOR));
+        let keeper = tokio::spawn(keep(unit, managed, taken));
         eprintln!(
             "Keeping run {} going for its home to take up again.",
             run.run_id
@@ -329,6 +382,28 @@ impl AgentSlots {
     pub(crate) fn take(&self, run_id: &str) -> Option<Detached> {
         self.detached.borrow_mut().remove(run_id)
     }
+
+    /// A kept run, for the stream its home takes up or reconciles it on, once a stream that still serves it lets go of it:
+    /// its home can hear that stream end before this worker does, and ask for the run on another at once. None where it
+    /// isn't kept then; an error where a stream still holds it after `LET_GO_WITHIN`.
+    pub(crate) async fn take_when_let_go(&self, run_id: &str) -> Result<Option<Detached>, Failure> {
+        timeout(LET_GO_WITHIN, async {
+            loop {
+                let notified = self.let_go.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if let Some(kept) = self.take(run_id) {
+                    return Some(kept);
+                }
+                if !self.serving.borrow().contains(run_id) {
+                    return None;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| "Another stream serves this run".into())
+    }
 }
 
 /// Keeps one stream waiting for work, opening another each time one takes some, until the home removes this worker.
@@ -393,7 +468,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streams_through_the_relay_share_one_connection_until_it_is_let_go()
+    async fn streams_share_one_connection_and_the_next_after_it_is_lost_waits_for_theirs_to_end()
     -> Result<(), Failure> {
         let slots = AgentSlots::default();
         let dials = Cell::new(0);
@@ -401,44 +476,88 @@ mod tests {
             dials.set(dials.get() + 1);
             unused()
         };
-        let (_, first) = slots.relayed("w-eu", dial).await?;
-        let (_, again) = slots.relayed("w-eu", dial).await?;
-        assert_eq!((first, again, dials.get()), (1, 1, 1));
-        // Another name is another connection, the one they share from then on.
-        let (_, other) = slots.relayed("w-na", dial).await?;
-        assert_eq!((other, dials.get()), (2, 2));
-        // A stream that ended in error on a connection already let go lets nothing else go.
-        slots.forget_relayed(first);
-        assert_eq!(slots.relayed("w-na", dial).await?.1, 2);
-        // One on the shared connection does: the next dials anew.
-        slots.forget_relayed(other);
-        assert_eq!(slots.relayed("w-na", dial).await?.1, 3);
+        let first = slots.connection(false, dial).await?;
+        let again = slots.connection(false, dial).await?;
+        assert!(Rc::ptr_eq(&first, &again));
+        assert_eq!(dials.get(), 1);
+        assert!(crate::valid_id(&first.id, "wcn_"), "{}", first.id);
+        let mut lost = first.lost();
+        assert!(!over_at_once(gone(&mut lost)));
+        // Lost: each stream on it hears so, and the next isn't dialled while one of them hasn't ended.
+        slots.lose(&first);
+        assert!(over_at_once(gone(&mut lost)));
+        let first_id = first.id.clone();
+        drop((again, lost));
+        let next = slots.connection(false, dial);
+        tokio::pin!(next);
+        assert!(
+            next.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(first);
+        slots.stream_ended();
+        let next = next.await?;
+        assert_eq!(dials.get(), 2);
+        assert_ne!(next.id, first_id);
         // A dial that fails keeps nothing.
-        slots.forget_relayed(3);
+        slots.lose(&next);
+        drop(next);
         assert!(
             slots
-                .relayed("w-na", || async {
+                .connection(false, || async {
                     Err::<Channel, Failure>("refused".into())
                 })
                 .await
                 .is_err()
         );
-        assert_eq!(slots.relayed("w-na", dial).await?.1, 4);
+        slots.connection(false, dial).await?;
+        assert_eq!(dials.get(), 3);
         Ok(())
     }
 
     #[tokio::test]
-    async fn a_home_answering_directly_again_ends_the_wait_through_the_relay() -> Result<(), Failure>
-    {
+    async fn a_run_another_stream_serves_is_asked_for_once_that_stream_lets_go_of_it()
+    -> Result<(), Failure> {
         let slots = AgentSlots::default();
-        slots.relayed("w-eu", || async { unused() }).await?;
+        let run = "war_00000000000000000000000000000001";
+        // Kept nowhere and served nowhere: none, at once, for the journal to say how it ended.
+        assert!(slots.take_when_let_go(run).await?.is_none());
+        // Its home heard a stream that serves it end before the worker did: asked for it, this waits for that stream.
+        let serving = slots.serve(run).ok_or("not served")?;
+        let asked = slots.take_when_let_go(run);
+        tokio::pin!(asked);
+        assert!(
+            asked
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        drop(serving);
+        assert!(asked.await?.is_none());
+        assert!(slots.serve(run).is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_home_answering_directly_again_gives_the_connection_through_the_relay_up()
+    -> Result<(), Failure> {
+        let slots = AgentSlots::default();
+        let relayed = slots.connection(true, || async { unused() }).await?;
+        let mut lost = relayed.lost();
         let seen = slots.direct_so_far();
         assert!(!over_at_once(slots.direct_since(seen)));
         slots.direct_again();
         assert!(over_at_once(slots.direct_since(seen)));
-        // Its connection through the relay goes with it: the next stream there dials again.
-        assert_eq!(slots.relayed("w-eu", || async { unused() }).await?.1, 2);
-        // A stream opened since waits for the next time.
+        // Its streams end, their runs kept, and the next connection is dialled at its address.
+        assert!(over_at_once(gone(&mut lost)));
+        drop((lost, relayed));
+        slots.stream_ended();
+        let direct = slots.connection(false, || async { unused() }).await?;
+        let mut kept = direct.lost();
+        // Once it is no longer through the relay, there is nothing to give up.
+        slots.direct_again();
+        assert!(!over_at_once(gone(&mut kept)));
         assert!(!over_at_once(slots.direct_since(slots.direct_so_far())));
         Ok(())
     }

@@ -39,6 +39,11 @@ export const ReleaseManifest = Schema.Struct({
    * Codex's programs beside their adapters, for host 0.3.0's updater and windows from before.
    */
   base: Schema.optional(Schema.Struct(Counted)),
+  /**
+   * The protocol a worker's release speaks to its home (`@althar/worker-protocol`'s `WORKER_PROTOCOL_VERSION`): a worker's
+   * updater takes none past the one its home speaks, which would refuse it. None in a manifest from before it was said.
+   */
+  workerProtocol: Schema.optional(Natural),
 })
 export type ReleaseManifest = typeof ReleaseManifest.Type
 const Envelope = Schema.Struct({ format: Schema.Literal(1), keyId: Hash, payload: Schema.String, signature: Schema.String })

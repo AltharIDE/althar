@@ -189,7 +189,11 @@ heredocs and scripts included.
   session and on every turn by Althar's patch of codex-acp. Its turn takes
   the `untrusted` approval policy, so every command its own safe list doesn't
   cover, a merge, a release or a post among them, reaches Althar and meets
-  the list; what its safe list covers runs unasked.
+  the list; what its safe list covers runs unasked. A role that only reads
+  (a reviewer, a review's lead, the permission judge) runs in Codex's
+  `read-only` sandbox instead, offline, and asks only for what its sandbox
+  won't run (`ALTHAR_READ_ONLY_SANDBOXED`, not on Windows): asked about every
+  read, one reviewer asked 24 times in 45 seconds.
 - **What runs outside:** on macOS, Electron and Chromium can't start inside
   Claude Code's or Codex's sandbox at all, so an end-to-end run has to cross.
   The commands a project runs anyway (its tests, its build, dev servers) run
@@ -339,6 +343,13 @@ goes to the judge. How the judge works:
   it there (Claude Code, through Althar's patch of claude-agent-acp). No turn
   follows to explain it, so no second reply lands in the coordinator's chat.
   Other agents are told at the turn's end.
+- **A refusal never ends the agent's turn.** It takes the option its
+  registry entry says carries the turn on (`rejectAndContinue`, or
+  `carryOn` where the agent offers only one that stops it: Codex offers only
+  its `cancel` for most commands and every file change, and takes `decline`
+  all the same). A turn the agent ends itself is never said to be the
+  person's: a review stopped that way says so, with the refusal before it,
+  and offers to review again.
 - **An ask that waits while the person is away** records where it reached
   them, and its card says how long it has waited. After three minutes on a
   paired device, the lead goes on without it: the call is refused, saying the

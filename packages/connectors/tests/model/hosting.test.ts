@@ -121,7 +121,7 @@ describe('what a code host does its own way', () => {
       ownVerdicts: false,
       themedPictures: true,
       mergesAtHead: true,
-      autoMergesAtHead: true,
+      autoMergesAtHead: false,
       rerunsWhole: false,
       button: 'Merge when ready',
       search: true,

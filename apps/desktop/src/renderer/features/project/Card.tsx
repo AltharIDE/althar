@@ -527,7 +527,8 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Ready, in the word the board, its header and Needs you say it in (`readyWordOf`), read from where its pull request stands
   // now, whatever its lead handed back or didn't.
   const word = card.phase === 'ready' ? readyWordOf(card) : null
-  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
+  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's
+  // line. Its last work on its worker not home, its word says it isn't ready to accept, and the task alone says why.
   const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
   // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting

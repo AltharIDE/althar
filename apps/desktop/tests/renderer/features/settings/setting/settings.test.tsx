@@ -8,7 +8,7 @@ import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../../../../../src/main/preferences/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../../../../../src/renderer/features/settings/computer/useAddWorker'
-import type { WorkersHost, WorkerSetup } from '../../../../../src/homes/workers'
+import type { WorkerCheck, WorkersHost, WorkerSetup } from '../../../../../src/homes/workers'
 import { SYSTEM_SOUND } from '../../../../../src/main/attention/notify'
 import { soundToPutBack } from '../../../../../src/renderer/features/settings/QuickCards'
 import { keys } from '../../../../../src/renderer/data/reads'
@@ -1425,6 +1425,64 @@ describe('the Settings tab', () => {
     expect(within(page).getByText('Signed in')).toBeTruthy()
   })
 
+  it('says a worker none of whose signed-in agents could start isn’t ready, with why, and checks it again from the agent’s row', async () => {
+    const workerId = `wrk_${'4'.repeat(32)}`
+    let answer: (agents: WorkerCheck['agents']) => void = () => undefined
+    const bridge: WorkersHost = {
+      release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://example.com' })),
+      setup: vi.fn(async () => null),
+      setUp: vi.fn(async () => undefined),
+      act: vi.fn(async () => undefined),
+      onSetup: vi.fn(() => () => undefined),
+      agents: vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve))),
+      check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
+      signIn: vi.fn(async () => undefined),
+      signInAct: vi.fn(async () => undefined),
+      onSignIn: vi.fn(() => () => undefined),
+    }
+    const box: HomeWorker = {
+      workerId,
+      name: 'hermes-box',
+      ssh: 'althar@hermes-box',
+      anyProject: true,
+      signedIn: ['codex'],
+      connected: true,
+      busy: false,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        models: [],
+        agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }],
+      },
+    }
+    const workers = [box]
+    const { client } = fakeClient({ getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers })) })
+    withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
+    const page = screen.getByRole('main')
+    const tile = await within(page).findByRole('button', { name: /hermes-box/u })
+    expect(tile.textContent).toContain('Not ready')
+    expect(tile.textContent).toContain('Codex couldn’t start')
+    expect(tile.textContent).not.toContain('Free')
+    await userEvent.click(tile)
+    expect(await within(page).findByText('Couldn’t start')).toBeTruthy()
+    expect(within(page).getByText('Not logged in.')).toBeTruthy()
+    await userEvent.click(within(page).getByRole('button', { name: 'Sign in again' }))
+    expect(bridge.signIn).toHaveBeenCalledWith('althar@hermes-box', 'codex', 'device')
+    // Put right on the worker: its whole check runs now, says so at once, and what it found shows before the home says it.
+    await userEvent.click(within(page).getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
+    expect(bridge.agents).toHaveBeenCalledWith('althar@hermes-box')
+    expect((within(page).getByRole('button', { name: 'Checking…' }) as HTMLButtonElement).disabled).toBe(true)
+    act(() => answer([{ id: 'codex', name: 'Codex', signedIn: true, started: true }]))
+    expect(await within(page).findByText('Signed in')).toBeTruthy()
+    expect(within(page).queryByText('Not logged in.')).toBeNull()
+    expect(within(page).getByText('Free')).toBeTruthy()
+  })
+
   it('keeps a worker whose check found its sandbox can’t start, with the command that lets it, and allows it with sudo in one press', async () => {
     let listening: ((setup: WorkerSetup | null) => void) | undefined
     const fix = "sudo sh -c 'printf x > /etc/apparmor.d/althar-worker-bwrap && apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap'"
@@ -2333,8 +2391,8 @@ describe('how Althar looks, on the Settings tab', () => {
       'Silent night',
       'Jumper',
       'Fireside',
-      'Gingerbread',
-      'Cocoa',
+      'Cranberry',
+      'Spruce',
     ])
     expect(within(icons).getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
     await userEvent.click(within(icons).getByRole('radio', { name: 'Ink' }))
@@ -2414,7 +2472,7 @@ describe('how Althar looks, on the Settings tab', () => {
 
   it('offers none of Christmas’s icons from 15 January 2027, and shows Cobalt for one still kept', async () => {
     on(AFTER_CHRISTMAS)
-    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'spruce') }))
     const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
     expect(
       within(icons)
@@ -2428,9 +2486,9 @@ describe('how Althar looks, on the Settings tab', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
     vi.setSystemTime(BEFORE_CHRISTMAS_ENDS)
     onTestFinished(() => void vi.useRealTimers())
-    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'spruce') }))
     const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
-    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Cocoa' }).getAttribute('aria-checked')).toBe('true'))
+    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Spruce' }).getAttribute('aria-checked')).toBe('true'))
 
     await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
     const after = screen.getByRole('radiogroup', { name: 'App icon' })

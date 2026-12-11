@@ -160,10 +160,13 @@ or several is the lead's call where the person hasn't said.
 
 An aside is a chat: a task with a conversation and a copy of the default
 branch, and nothing else, kept off the board (`tasks.shelf`, "Scratch" in
-the code). It sits beside the coordinator's conversation, as a pill over it:
-**Coordinator** first, with Althar's mark, then each aside, the latest
-exchange first, a live dot while its agent is at it, and an × that clears
-it (`AsideTabs`). Its agent
+the code). It sits beside the coordinator's conversation, a pill's menu away:
+a pill floats over the conversation's top edge naming the one open
+(**Coordinator**, with Althar's mark, or the aside), with how many asides
+there are; its menu lists them all, the latest exchange first, a live dot
+while an agent is at it. While an aside is open, the way back to the
+coordinator sits beside the pill, and an × clears it (`AsidePill`). Opening
+one only changes the pill's name: nothing reorders. Its agent
 has the coordinator's tools, and its turns are signed Coordinator too, as
 the coordinator's are: an aside is a quick word with the coordinator that
 leaves its conversation as it was.
@@ -202,9 +205,16 @@ leaves its conversation as it was.
 - **Made a task,** it moves to the board: by the person's Make it a task,
   from its menu, or by itself once it takes a worktree or an output (a
   branch of its own, a pull request, a drafted review) after it was put
-  there, said in its thread. Its pill flies to its card on the board, and
-  the coordinator's conversation keeps a line of it ("An aside became a
-  task: …"). Nothing moves back by itself; the person can from its menu.
+  there, said in its thread. The person's press works whatever the aside is
+  doing, waiting on them included, and takes them to the task. One that
+  leaves by itself flies to its card on the board. The coordinator's
+  conversation keeps a line of either ("An aside became a task: …"). A lead
+  that waited only to be made a task (`wait_for_person` with
+  `make_it_a_task`) carries on by itself, owed with the move (`Shelves`); one that asked something else
+  still waits for the answer. However it
+  left Scratch (the press, `change_part`, its own work), a question that
+  asked only that closes; and the person's answer the coordinator passes on
+  (`message_lead` with `answers_question`, in a turn of theirs) closes any. Nothing moves back by itself; the person can from its menu.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those
@@ -218,7 +228,8 @@ leaves its conversation as it was.
   move over the board's reads until they say so, and one the runtime
   refuses, or answers but leaves on Scratch (a read of the board after its
   answer says so), comes back with a line over the composer saying why
-  ([foundations](foundations.md#the-ui-is-instant)). Clear waited
+  ([foundations](foundations.md#the-ui-is-instant)). Refused, a press that
+  took them to the task brings them back to the aside. Clear waited
   on the runtime and then on the board's next read, so the pill went late
   and came back for a moment (12 Nov 2026).
 - A call of its that waits on the person still shows in Needs you, and is
@@ -244,6 +255,11 @@ made, and that is how it answers in seconds. Its copy is never set up while
 it is on Scratch, whatever its agent runs; `install_dependencies` and
 `run_project` tell its agent so, and that work needing a build, tests or the
 project running becomes a task, which the person makes with Make it a task.
+One the coordinator started with `start_task` is work, not a chat of the
+person's: installing in its own copy, or running it, makes it a task there
+and then, and its lead carries on (`becomeTask`). Any other put on Scratch
+stays there. A start_task aside used to be refused as the person's are, and
+could only ask them to press the button (4 Dec 2026).
 The person's own Run of its copy says the same. Made a task, by the person
 or its agent's work, its copy is set up as any task's, behind the press and
 before its next turn. Until 12 Nov 2026 the first command its agent ran

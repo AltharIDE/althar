@@ -31,6 +31,8 @@ import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
+// The worker release built from the same commit as this app (apps/host's package): the one its workers run.
+import hostPackage from '../../../host/package.json'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -176,6 +178,8 @@ const options = {
     ? {}
     : { storage: { profile, logs: process.env.ALTHAR_LOGS } }),
   accountsRoot: join(profile, 'accounts'),
+  // The person's Althar account, only where its feature flag is on, as the main process says (main/preferences/featureFlags.ts).
+  accounts: process.env.ALTHAR_ACCOUNTS === '1',
   // Pictures agents hand back and what commands print, by digest; the main process serves the pictures from here.
   artifactsRoot: join(profile, 'artifacts'),
   // Agents the person asked Althar to download, kept in the profile, never on their PATH.
@@ -326,7 +330,8 @@ const program = Effect.gen(function* () {
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
   const workerHome = yield* workersForProfile(
-    { profile, worktrees: options.worktreeRoot },
+    // Its workers, brought to the worker release built beside this app as they connect: one release for both.
+    { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
       parent.postMessage({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
     },
@@ -492,6 +497,8 @@ const tellOnline = (online: boolean) => void ready.then((host) => Effect.runProm
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
 const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
+/** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
+const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
 /** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
 const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
 
@@ -533,6 +540,7 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  if (data?.type === 'accounts' && typeof data.on === 'boolean') tellAccounts(data.on)
   if (data?.type === 'command-line' && typeof data.on === 'boolean') tellCommandLine(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
   // The person chose another place for new tasks' folders, or the default again (null).

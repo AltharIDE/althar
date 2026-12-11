@@ -9,7 +9,7 @@ import { OPUS } from '../../fixtures/world/models'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { isMac } from '../../foundations/keys'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
-import { AsideTabs } from '../Asides/Asides'
+import { AsidePill } from '../Asides/Asides'
 import { Markdown } from '../Markdown/Markdown'
 import { TaskFace } from '../TaskFace/TaskFace'
 import { Thread } from '../Thread/Thread'
@@ -106,7 +106,7 @@ function UnderTheBar({ onQuote }: { onQuote?: (words: string) => void }) {
   const thread = useRef<HTMLElement>(null)
   return (
     <div style={{ height: 420, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
-      <AsideTabs
+      <AsidePill
         mark={<HalftoneMark size={15} rise={false} />}
         asides={[{ id: 'a1', title: 'Retry back-off', ago: '2m ago' }]}
         older={[]}

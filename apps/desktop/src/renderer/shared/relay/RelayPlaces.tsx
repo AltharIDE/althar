@@ -7,6 +7,7 @@ import { type CloudSignInModel, useCloudSignIn } from '../account/useCloudSignIn
 import { useWindowHome } from '../../features/homes/windowHome'
 import { usePairedPhones } from '../../features/phones/usePairing'
 import { useRelay } from './useRelay'
+import { useFeature } from '../window/features'
 
 /*
  * Reach this computer from anywhere, where the window offers it (direction B, the wire): its setting on Settings › Your
@@ -16,6 +17,26 @@ import { useRelay } from './useRelay'
  */
 
 const HERE = { name: device.This }
+
+/*
+ * Each place only while the person's Althar account is on (its feature flag, off until accounts ship): off, nothing of
+ * the relay or its sign-in is drawn, or read from the runtime.
+ */
+
+/** The setting, on the account's page, under who they are. */
+export function AccountRelay() {
+  return useFeature('accounts') ? <AccountRelayOn /> : null
+}
+
+/** The band at the head of Computers: while it isn't on, the way to it, in place; on, slim. */
+export function ComputersRelay() {
+  return useFeature('accounts') ? <ComputersRelayOn /> : null
+}
+
+/** The line at the foot of Pair a phone, or of Add a worker: where the relay isn't on, the way to it, in place. */
+export function RelayOfferHere({ at }: { at: 'phone' | 'worker' }) {
+  return useFeature('accounts') ? <RelayOfferOn at={at} /> : null
+}
 
 /** The relay as this window offers it: none where its home isn't this computer's own. */
 const useRelayHere = () => {
@@ -50,7 +71,7 @@ const Refused = ({ problem }: { problem: string | null }) =>
   )
 
 /** The setting, on the account's page, under who they are. */
-export function AccountRelay() {
+function AccountRelayOn() {
   const relay = useRelayHere()
   const phones = usePairedPhones()
   if (relay.view === null) return null
@@ -70,7 +91,7 @@ export function AccountRelay() {
 }
 
 /** The band at the head of Computers: while it isn't on, the way to it, in place; on, slim. */
-export function ComputersRelay() {
+function ComputersRelayOn() {
   const relay = useRelayHere()
   const signIn = useCloudSignIn()
   const phones = usePairedPhones()
@@ -94,7 +115,7 @@ export function ComputersRelay() {
 }
 
 /** The line at the foot of Pair a phone, or of Add a worker: where the relay isn't on, the way to it, in place. */
-export function RelayOfferHere({ at }: { at: 'phone' | 'worker' }) {
+function RelayOfferOn({ at }: { at: 'phone' | 'worker' }) {
   const relay = useRelayHere()
   const signIn = useCloudSignIn()
   if (relay.view === null) return null

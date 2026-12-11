@@ -715,6 +715,25 @@
   border-radius: 10px;
   background: var(--sunk);
 }
+/*
+ * A signed-in agent that couldn't start: said in the danger colour beside it; why, in its own words, and what puts it
+ * right, under its name.
+ */
+.agentFails {
+  flex: none;
+}
+.agentProblem {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 4px 19px;
+  min-width: 0;
+}
+.agentWhy {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+  overflow-wrap: anywhere;
+}
 .signInCode {
   font: 600 15px/1.2 var(--mono);
   letter-spacing: 0.08em;
@@ -818,7 +837,9 @@
 }
 .updateEnd {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 12px;
 }
 .updateTrack {
   width: 120px;
