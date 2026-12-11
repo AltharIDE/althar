@@ -1,3 +1,4 @@
+/* Where it stands on its own, as in the home's middle, the page lifts it a little more (--composer-lift): one edge, never a second ring. */
 .composer {
   position: relative;
   display: flex;
@@ -7,7 +8,7 @@
   background: var(--paper);
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  box-shadow: var(--lift);
+  box-shadow: var(--composer-lift, var(--lift));
   transition:
     border-color var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease);

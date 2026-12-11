@@ -1,0 +1,48 @@
+/* "Ask Althar to …", the idea morphing into the next now and again. */
+.ideas {
+  display: block;
+  min-width: 0;
+}
+.line {
+  position: relative;
+  display: block;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: 560 30px/1.25 var(--font-display);
+  letter-spacing: -0.025em;
+  text-align: center;
+  color: var(--t-1);
+  text-wrap: balance;
+}
+.pressable {
+  cursor: pointer;
+}
+.pressable:focus-visible {
+  outline-offset: 6px;
+}
+/* Each word on its own, so it can glide to where it stands in the next. */
+.word {
+  display: inline-block;
+}
+/* The sentence's start, which every idea shares: quieter than the idea. */
+.lead {
+  color: var(--t-3);
+  transition: color var(--fast) var(--ease-out);
+}
+.pressable:hover .lead {
+  color: var(--t-2);
+}
+/* Where the words the next doesn't share dissolve. */
+.gone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ghost {
+  position: absolute;
+  white-space: nowrap;
+}
