@@ -166,15 +166,11 @@ button.row:active:not([aria-current='true']) {
   color: var(--t-3);
 }
 
-/* when a chat goes by itself: scaffolding under the list, read when the pointer or the focus is in it */
+/* when a chat goes by itself: a small line set apart under the list, in the quietest grey that still reads */
 .note {
   margin: 10px 12px 0;
   font-size: 11px;
   line-height: 1.45;
-  color: var(--t-4);
-  transition: color var(--fast) var(--ease);
-}
-.list:is(:hover, :focus-within) .note {
   color: var(--t-3);
 }
 .empty {
@@ -188,8 +184,7 @@ button.row:active:not([aria-current='true']) {
   .row,
   .actions,
   .withActions .end,
-  .archivedLine,
-  .note {
+  .archivedLine {
     transition: none;
   }
 }

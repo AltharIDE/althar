@@ -20,8 +20,8 @@ import s from './ChatList.module.css'
  * waits on the person. A pinned chat has the pin for its glyph; the order
  * is the consumer's (pinned first, then the latest). Hovered or focused, a
  * row shows Pin and Archive over its end. The chats put away fold into one
- * line at the end, and a note under them, quieter than the list until the
- * pointer or the focus is in it, says when a chat goes there by itself. A
+ * line at the end, and a small note set apart under them says when a chat
+ * goes there by itself. A
  * chat pinned, unpinned or put away slides to where it goes, as a list
  * moves as a whole.
  */
