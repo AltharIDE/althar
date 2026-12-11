@@ -10,13 +10,14 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Duration, Effect, Layer } from 'effect'
+import { Context, Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Policies, ruleSetOf } from '../../../src/policy/policies'
 import { decide } from '../../../src/policy/rules/rules'
 import { Instance } from '../../../src/store/instance/instance'
@@ -427,6 +428,87 @@ describe('chats with no project, on the person’s own computer', () => {
         // The call waits still.
         const [call] = yield* sql((sql) => sql<{ state: string }>`SELECT state FROM attention_requests WHERE task_id = ${asking?.id ?? ''}`)
         assert.strictEqual(call?.state, 'open')
+        played(agent)
+      }),
+    )
+  })
+
+  it.live('are never put away between being written to and what was said being kept, nor their agent stopped after', () => {
+    const agent = script({ helper: [[{ say: 'One.' }], [{ say: 'Still here.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, sql } = yield* connected({ ownComputer: 'Studio', agent })
+        yield* store(late())
+        const place = yield* placeOf(client)
+        const chat = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: place,
+          title: 'Written to',
+          description: 'Written to',
+          steps: [...STEPS],
+          chat: true,
+        })
+        yield* until(client.GetThread({ threadId: chat.threadId }), (thread) => thread.items.some((item) => item.kind === 'agent_message'))
+        yield* until(
+          sql((sql) => sql`SELECT id FROM turn_deliveries WHERE thread_id = ${chat.threadId} AND state IN ('pending', 'delivered')`),
+          (rows) => rows.length === 0,
+        )
+        const eightDays = new Date(Date.now() - Duration.toMillis(Duration.days(8))).toISOString()
+        yield* sql((sql) =>
+          Effect.andThen(
+            sql`UPDATE tasks SET created_at = ${eightDays} WHERE id = ${chat.id}`,
+            sql`UPDATE thread_items SET created_at = ${eightDays} WHERE thread_id = ${chat.threadId}`,
+          ),
+        )
+        const quietSince = new Date(Date.now() - Duration.toMillis(Duration.days(7))).toISOString()
+        // The person writes to it, held after it was brought back and before what they said is kept...
+        const reached = yield* Deferred.make<void>()
+        const gate = yield* Deferred.make<void>()
+        const writing = yield* Effect.forkChild(
+          store(
+            Effect.gen(function* () {
+              const sessions = yield* Sessions
+              const said = yield* envelope('thread.send', { threadId: chat.threadId, body: 'Still there?' })
+              return yield* (yield* Tasks).writtenTo(
+                chat.id,
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(reached, undefined)
+                  yield* Deferred.await(gate)
+                  return yield* sessions.send({
+                    envelope: said,
+                    threadId: chat.threadId,
+                    body: 'Still there?',
+                    disposition: 'after_current',
+                    sender: { kind: 'window' },
+                  })
+                }),
+              )
+            }),
+          ),
+        )
+        yield* Deferred.await(reached)
+        // ...as the sweep puts it away, found quiet: it waits for what was said, and then leaves it.
+        const sweeping = yield* Effect.forkChild(
+          store(
+            Effect.gen(function* () {
+              const instance = yield* Instance
+              const said = yield* envelope('task.mark_done', { taskId: chat.id }, undefined, instance.systemId)
+              return yield* (yield* Tasks).putAway({ envelope: said, taskId: chat.id, quietSince })
+            }),
+          ),
+        )
+        yield* Effect.sleep('100 millis')
+        const [held] = yield* sql((sql) => sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${chat.id}`)
+        assert.strictEqual(held?.state, 'open')
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(writing)
+        assert.isFalse(yield* Fiber.join(sweeping))
+        // It is answered: no agent of it was stopped.
+        yield* until(client.GetThread({ threadId: chat.threadId }), (thread) =>
+          thread.items.some((item) => item.kind === 'agent_message' && JSON.stringify(item.content).includes('Still here.')),
+        )
+        const [after] = yield* sql((sql) => sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${chat.id}`)
+        assert.strictEqual(after?.state, 'open')
         played(agent)
       }),
     )

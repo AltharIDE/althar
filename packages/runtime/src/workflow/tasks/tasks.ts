@@ -266,6 +266,11 @@ export class Tasks extends Context.Service<
      * with no project that was put away, as it is one of the person's chats again.
      */
     bringBack(taskId: string): Effect.Effect<void, unknown>
+    /**
+     * The person writes to a task: it is brought back (`bringBack`), then `send` records what they said. A chat with no
+     * project does both in its turn, so it is never put away (`putAway`) between, nor its agent stopped after, for being quiet.
+     */
+    writtenTo<A, E, R>(taskId: string, send: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R>
     /** Does something in the task's turn: never beside its stopping, resuming, abandoning or reopening. */
     inTurn<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
   }
@@ -896,6 +901,20 @@ export class Tasks extends Context.Service<
           if (back) yield* touchCard(taskId)
         })
 
+      const writtenTo = <A, E, R>(taskId: string, send: Effect.Effect<A, E, R>) =>
+        Effect.gen(function* () {
+          const [task] = yield* provide(
+            Effect.flatMap(
+              SqlClient.SqlClient,
+              (sql) => sql<{ chat: number }>`
+                SELECT k.shelf = 'scratch' AND p.kind = 'computer' AS chat FROM tasks k JOIN projects p ON p.id = k.project_id
+                WHERE k.id = ${taskId}`,
+            ),
+          )
+          const both = Effect.andThen(provide(bringBack(taskId)), send)
+          return yield* task?.chat === 1 ? inTurn(taskId, both) : both
+        })
+
       return Tasks.of({
         see: (input) => provide(see(input)),
         pressed: (input) => provide(pressed(input)),
@@ -903,6 +922,7 @@ export class Tasks extends Context.Service<
         putAway: (input) => oneAtATime(input.taskId, putAway(input)),
         keep: (input) => oneAtATime(input.taskId, keep(input)),
         bringBack: (taskId) => provide(bringBack(taskId)),
+        writtenTo,
         rename: (input) => provide(rename(input)),
         stop: (input) => oneAtATime(input.taskId, stop(input)),
         resume: (input) => oneAtATime(input.taskId, resume(input)),
