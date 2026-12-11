@@ -66,7 +66,7 @@ export function NewHome() {
           <Join kind={texture} n={1} name="Features" />
           <Grid />
           <Join kind={texture} n={2} name="Phone" />
-          <Pocket />
+          <Pocket tilt={lab.tilt === 'k' ? 'scene' : 'cards'} />
           <Join kind={texture} n={3} name="Review" />
           <Reviewed look={lab.steps} />
           <Join kind={texture} n={4} name="Community" />

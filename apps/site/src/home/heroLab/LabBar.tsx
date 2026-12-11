@@ -7,8 +7,9 @@ import type { StepsLook } from './sections/Steps'
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
  * the review's three steps under its graph (1 to 4), a texture under the
- * page (F to I) and the nav (A to E), by its buttons or those keys. The
- * address keeps them all (`?steps=2&texture=g&nav=a`), so a reload or a
+ * page (F to I), the nav (A to E) and the phone app's tilt (J, K), by its
+ * buttons or those keys. The address keeps them all
+ * (`?steps=2&texture=g&nav=a&tilt=j`), so a reload or a
  * shared link opens on them. Short of room, it goes onto another line, a
  * group whole; over the dock, it stands above it.
  */
@@ -46,6 +47,17 @@ const GROUPS = {
       { id: 'e', name: 'Dock', note: 'A dock over the window’s foot and nothing across the top; on a phone, an app’s tabs' },
     ],
   },
+  tilt: {
+    name: 'Tilt',
+    options: [
+      { id: 'j', name: 'Cards', note: 'The phone app’s notifications tipped back and turned toward the phone, the phone straight on' },
+      {
+        id: 'k',
+        name: 'Scene',
+        note: 'The phone and its notifications turned together, as one photograph of them, they floating in front',
+      },
+    ],
+  },
 } as const
 
 type Key = keyof typeof GROUPS
@@ -53,12 +65,15 @@ type Key = keyof typeof GROUPS
 export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
 /** The texture under the page: plain, grain, rules or hatch. */
 export type TexturePick = 'f' | 'g' | 'h' | 'i'
+/** The phone app's tilt: the cards alone, or the whole scene. */
+export type TiltPick = 'j' | 'k'
 interface Picked {
   steps: StepsLook
   texture: TexturePick
   nav: NavPick
+  tilt: TiltPick
 }
-const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a' }
+const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -108,7 +123,7 @@ export function LabBar(lab: ReturnType<typeof useLab>) {
     <div
       className={cx(s.bar, lab.nav === 'e' && s.raised)}
       role="group"
-      aria-label="Directions for the review’s steps, the page’s texture and the nav (prototype)"
+      aria-label="Directions for the review’s steps, the page’s texture, the nav and the phone app’s tilt (prototype)"
     >
       {KEYS.map((k) => (
         <span key={k} className={s.group}>
