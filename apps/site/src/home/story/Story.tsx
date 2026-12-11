@@ -247,8 +247,7 @@ function Screens() {
 /** The light's blocks along the foot of the download's cobalt, each brightening on its own beat. */
 const BLOCKS = [1, 2, 3, 4, 5] as const
 
-/** `more`: what goes under the buttons, where a page adds something there (the redesign's systems, heroLab/sections/Systems). */
-export function End({ more }: { more?: ReactNode } = {}) {
+export function End() {
   const box = useRef<HTMLElement>(null)
   const download = useDownload()
   useScrolled(box, { enter: true })
@@ -275,7 +274,6 @@ export function End({ more }: { more?: ReactNode } = {}) {
             Star on GitHub
           </a>
         </div>
-        {more}
       </div>
     </section>
   )

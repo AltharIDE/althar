@@ -10,13 +10,13 @@ import {
   WorkCard,
   type WorkCardProps,
 } from '@althar/ui/board'
-import { ProjectTabs, type WindowControls } from '@althar/ui/chrome'
+import { ProjectTabs } from '@althar/ui/chrome'
 import { ModelPick } from '@althar/ui/composer'
 import { TaskLaunch, type TaskLaunchProps, type LaunchStep } from '@althar/ui/coordinator'
 import { BoardLane, TaskStatus } from '@althar/ui/foundations'
 import { EdgeSheet, Island, type IslandSaying } from '@althar/ui/home'
 import { type ModelInfo } from '@althar/ui/primitives'
-import { createContext, Fragment, type ReactNode, useContext } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import s from './app.module.css'
 import {
@@ -52,24 +52,9 @@ const none = () => {}
 
 const TABS = MARKED.map((p) => ({ id: p.id, name: p.name, seed: p.id, ink: p.ink, running: p.running, yours: p.yours ? 1 : 0 }))
 
-/** The window buttons the bar draws, as the system the window is shown on has them (the kit's WindowButtons); a Mac's where nothing says. PROTOTYPE (heroLab): the redesign's hero dresses its window for the reader's system. */
-export const WindowChrome = createContext<WindowControls | undefined>(undefined)
-
 export function Tabs({ current, only = false, end }: { current: string | null; only?: boolean; end?: ReactNode }) {
   const tabs = only ? TABS.filter((tab) => tab.id === current) : TABS.slice(0, 3)
-  const controls = useContext(WindowChrome)
-  return (
-    <ProjectTabs
-      tabs={tabs}
-      current={current}
-      onSelect={none}
-      onClose={none}
-      yours={3}
-      lights="drawn"
-      end={end}
-      {...(controls ? { controls } : {})}
-    />
-  )
+  return <ProjectTabs tabs={tabs} current={current} onSelect={none} onClose={none} yours={3} lights="drawn" end={end} />
 }
 
 /* ---- the lead's plan for task 432: its team, step by step ---- */

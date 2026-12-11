@@ -14,15 +14,14 @@ import { LabBar, useLab } from './LabBar'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
-import { Downloads } from './sections/Systems'
 import { COPY } from './Title'
 
 /*
  * PROTOTYPE (heroLab): the redesigned home page, at the root while the home
  * page as it was stands at /next (app/App.tsx). Its first screen as picked
- * (HeroB), the agents drifting by at its foot, and where it says the
- * systems it runs on in the spot the lab's bar has on (sections/Systems);
- * then the features (features/Grid), the phone app coming soon, as loud as
+ * (HeroB), its download's menu of every system's build in the look the
+ * lab's bar has on (sections/DownloadMenu), the agents drifting by at its
+ * foot; then the features (features/Grid), the phone app coming soon, as loud as
  * the hero (sections/Pocket), the community in the take the bar has on
  * (sections/Discord), and of the story as it was, the scenes kept: the review, the
  * connections on the page's paper, the notch, the app's screens
@@ -41,7 +40,7 @@ export function NewHome() {
         <Nav />
       </div>
       <HeroB
-        systems={lab.systems}
+        menu={lab.menu}
         nav={
           <div className={s.narrow}>
             <NavSpace />
@@ -56,7 +55,7 @@ export function NewHome() {
         <Connect paper />
         <Notch />
         <Gallery />
-        <End {...(lab.systems === '5' ? { more: <Downloads /> } : {})} />
+        <End />
         <Altitude />
       </main>
       <Footer statement={SLOGAN} small />

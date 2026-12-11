@@ -1,6 +1,7 @@
-import { Logo } from '@althar/ui/foundations'
-import { useEffect, useRef, useState } from 'react'
+import { Icon, Logo } from '@althar/ui/foundations'
+import { type ReactNode, useEffect, useState } from 'react'
 
+import { isOut, KIND_WORD, RELEASES, releaseUrl } from '../../../content/changelog'
 import { LINKS } from '../../../content/facts'
 import { cx } from '../../../lib/cx'
 import { DiscordMark } from '../../../shared/Bar'
@@ -10,29 +11,22 @@ import st from '../../story/Story.module.css'
 import x from './Discord.module.css'
 
 /*
- * PROTOTYPE (heroLab): the community, three fresh ways (round fourteen), the
- * lab's bar picking one (A to C). A, Wall: the questions people ask and the
- * team's answers drifting by, the rooms going the other way over them. B,
- * Doors: two ways to talk to the people who build Althar, the chat any time
- * and twenty minutes face to face, side by side. C, Ask: one box, a real
- * question typed into it, the team's answer landing under it, then the
- * next; the box is the way in. The people asking are invented, as the demo
- * projects are; what they're told is true (story/scenes.tsx COMMUNITY).
+ * PROTOTYPE (heroLab): the community, four plain ways (round fifteen), each
+ * showing something that's there, the lab's bar picking one (A to D). A,
+ * Server: Althar's Discord as its window shows it, the rooms, #general and
+ * who's in it. B, Releases: #announcements with the last releases as they
+ * were posted, what each changed, from the changelog. C, Help: what people
+ * ask in #help, each opening on the team's answer. D, Office hours: twenty
+ * minutes with Balazs and Niko, the time where they are now, what to bring,
+ * from the office hours page. The people asking are invented, as the demo
+ * projects are; what they're told is true (story/scenes.tsx COMMUNITY). No
+ * take says how many are on the server.
  */
 
-export type DiscordTake = 'a' | 'b' | 'c'
+export type DiscordTake = 'a' | 'b' | 'c' | 'd'
 
 const TEAM = new Set(COMMUNITY.team)
 const LEAD = 'Ask how anything works, hear what ships first, and tell the people who build Althar what you need next.'
-
-/** A question and the team's answer after it, by where each is in the chat. */
-const PAIRS = [
-  [3, 4],
-  [1, 2],
-  [7, 8],
-  [5, 6],
-  [9, 10],
-].map(([q, a]) => ({ ask: COMMUNITY.chat[q!]!, answer: COMMUNITY.chat[a!]! }))
 
 const initials = (name: string) =>
   name
@@ -42,255 +36,389 @@ const initials = (name: string) =>
     .map((w) => w[0]!.toUpperCase())
     .join('')
 
-function Avatar({ who, hue, size }: { who: string; hue?: string; size?: 'small' }) {
-  return TEAM.has(who) ? (
-    <span className={cx(x.avatar, x.team, size === 'small' && x.smallAvatar)}>
-      <Logo size={size === 'small' ? 12 : 15} />
+function Avatar({ who, hue, size = 32 }: { who: string; hue?: string | undefined; size?: number }) {
+  const style = { width: size, height: size, fontSize: size * 0.36, ...(hue ? { background: hue } : {}) }
+  return TEAM.has(who) || who === 'Althar' ? (
+    <span className={cx(x.avatar, x.team)} style={style}>
+      <Logo size={Math.round(size * 0.47)} />
     </span>
   ) : (
-    <span className={cx(x.avatar, size === 'small' && x.smallAvatar)} style={{ background: hue }}>
+    <span className={x.avatar} style={style}>
       {initials(who)}
     </span>
   )
 }
 
-function Byline({ who }: { who: string }) {
+function Byline({ who, at }: { who: string; at?: string }) {
   return (
     <p className={x.byline}>
       <b>{who}</b>
-      {TEAM.has(who) && <span className={x.tag}>Team</span>}
+      {(TEAM.has(who) || who === 'Althar') && <span className={x.tag}>Team</span>}
+      {at && <time>{at}</time>}
     </p>
   )
 }
 
-function Join({ light }: { light?: boolean }) {
+function Join({ quiet }: { quiet?: boolean }) {
   return (
-    <a className={cx(x.join, light && x.joinLight)} href={LINKS.discord}>
+    <a className={quiet ? x.book : x.join} href={LINKS.discord}>
       <DiscordMark size={18} />
       Join on Discord
     </a>
   )
 }
 
-function Book({ light }: { light?: boolean }) {
+function Book() {
   return (
-    <a className={cx(x.book, light && x.bookLight)} href={LINKS.officeHours}>
+    <a className={x.book} href={LINKS.officeHours}>
       Book office hours
     </a>
   )
 }
 
-/** Something moving, only while it's on screen, and never with reduced motion. */
-function useInView<T extends Element>() {
-  const box = useRef<T>(null)
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const el = box.current
-    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const io = new IntersectionObserver(([e]) => setOn(e?.isIntersecting ?? false))
-    io.observe(el)
-    return () => io.disconnect()
-  }, [])
-  return [box, on] as const
+function Words({ title, lead, ways, centred }: { title: ReactNode; lead: string; ways: ReactNode; centred?: boolean }) {
+  return (
+    <div className={cx(x.words, centred && x.centred)}>
+      <h2 id="community-h" className={st.title}>
+        {title}
+      </h2>
+      <p className={x.lead}>{lead}</p>
+      <div className={x.ways}>{ways}</div>
+    </div>
+  )
 }
 
-/* ---- A: the wall ---- */
+/** A line's words, its `code` in backticks set as code. */
+function Said({ text }: { text: string }) {
+  return <>{text.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</>
+}
 
-const ROOMS = [
-  { name: 'announcements', says: 'What ships, the day it ships' },
-  { name: 'help', says: 'Ask how anything works' },
-  { name: 'feature-requests', says: 'Say what you need next' },
-  { name: 'show-and-tell', says: 'Show what you built with it' },
-  { name: 'office-hours', says: 'Twenty minutes with the people who build it', voice: true },
-] as const
+/* ---- A: the server, as its window shows it ---- */
 
-function Wall() {
-  const rooms = (copy: boolean) => (
-    <ul className={x.roomRow} aria-hidden={copy || undefined}>
-      {ROOMS.map((r) => (
-        <li key={r.name} className={x.room}>
-          <span className={x.hash}>{'voice' in r ? '🔊' : '#'}</span>
-          <b>{r.name}</b>
-          <span>{r.says}</span>
-        </li>
-      ))}
-    </ul>
+function Hash({ voice }: { voice?: boolean | undefined }) {
+  return voice ? (
+    <svg className={x.glyph} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+      <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+    </svg>
+  ) : (
+    <svg className={x.glyph} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h16M3.5 15h16" />
+    </svg>
   )
-  const pairs = (copy: boolean) => (
-    <ul className={x.pairRow} aria-hidden={copy || undefined}>
-      {PAIRS.map(({ ask, answer }) => (
-        <li key={ask.text} className={x.pair}>
-          <div className={x.said}>
-            <Avatar who={ask.who} hue={ask.hue} />
-            <div>
-              <Byline who={ask.who} />
-              <p className={x.question}>{ask.text}</p>
-            </div>
-          </div>
-          <div className={cx(x.said, x.answer)}>
-            <Avatar who={answer.who} />
-            <div>
-              <Byline who={answer.who} />
-              <p className={x.text}>{answer.text}</p>
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
+}
+
+const MEMBERS = [...new Map(COMMUNITY.chat.filter((msg) => !TEAM.has(msg.who)).map((msg) => [msg.who, msg.hue])).entries()]
+
+function Server() {
   return (
     <>
-      <div className={x.head}>
-        <h2 id="community-h" className={st.title}>
-          Built in the open. <b>Built with you.</b>
-        </h2>
-        <p className={x.lead}>{LEAD}</p>
-        <div className={x.ways}>
-          <Join />
-          <Book />
-        </div>
-      </div>
-      <div className={x.wall} aria-label="On Althar’s Discord: the rooms, and questions people ask with the team’s answers">
-        <div className={cx(x.lane, x.back)}>
-          <div className={x.track}>
-            {rooms(false)}
-            {rooms(true)}
+      <Words
+        centred
+        title={
+          <>
+            Built in the open. <b>Built with you.</b>
+          </>
+        }
+        lead={LEAD}
+        ways={
+          <>
+            <Join />
+            <Book />
+          </>
+        }
+      />
+      <div className={x.server} role="img" aria-label={COMMUNITY.label}>
+        <aside className={x.rail}>
+          <span className={x.guild}>
+            <Logo size={22} />
+          </span>
+        </aside>
+        <nav className={x.channels}>
+          <p className={x.guildName}>
+            Althar <Icon name="chevronD" size={14} />
+          </p>
+          {COMMUNITY.channels.map((group) => (
+            <div key={group.name} className={x.group}>
+              <p className={x.groupName}>{group.name}</p>
+              {group.items.map((c) => (
+                <p key={c.name} className={cx(x.channel, c.open && x.open, c.unread && x.unread)}>
+                  <Hash voice={c.voice} />
+                  {c.name}
+                </p>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className={x.room}>
+          <header className={x.roomTop}>
+            <Hash />
+            <b>general</b>
+            <span>{COMMUNITY.topic}</span>
+          </header>
+          <div className={x.messages}>
+            {COMMUNITY.chat.map((msg, i) => (
+              <article key={i} className={x.message}>
+                <Avatar who={msg.who} hue={msg.hue} />
+                <div>
+                  <Byline who={msg.who} at={msg.at.replace('Today at ', '')} />
+                  <p className={x.text}>{msg.text}</p>
+                  {msg.reactions && (
+                    <p className={x.reactions}>
+                      {msg.reactions.map(([emoji, n]) => (
+                        <span key={emoji}>
+                          {emoji} <b>{n}</b>
+                        </span>
+                      ))}
+                    </p>
+                  )}
+                </div>
+              </article>
+            ))}
           </div>
+          <p className={x.composer}>
+            <Icon name="plus" size={15} />
+            Message #general
+          </p>
         </div>
-        <div className={x.lane}>
-          <div className={x.track}>
-            {pairs(false)}
-            {pairs(true)}
-          </div>
-        </div>
+        <aside className={x.members}>
+          <p className={x.groupName}>Team</p>
+          {COMMUNITY.team.map((who) => (
+            <p key={who} className={x.member}>
+              <Avatar who={who} size={28} />
+              {who}
+            </p>
+          ))}
+          <p className={x.groupName}>Members</p>
+          {MEMBERS.map(([who, hue]) => (
+            <p key={who} className={x.member}>
+              <Avatar who={who} hue={hue} size={28} />
+              {who}
+            </p>
+          ))}
+        </aside>
       </div>
     </>
   )
 }
 
-/* ---- B: two doors ---- */
+/* ---- B: #announcements, the last releases as posted ---- */
 
-function Doors() {
-  const { ask, answer } = PAIRS[0]!
+const POSTED = RELEASES.filter(isOut).slice(0, 3)
+const posted = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+function Releases() {
   return (
-    <>
-      <div className={x.headLeft}>
-        <h2 id="community-h" className={st.title}>
-          Talk to the people <b>who build it.</b>
-        </h2>
+    <div className={x.split}>
+      <Words
+        title={
+          <>
+            Hear what ships, <b>the day it ships.</b>
+          </>
+        }
+        lead="Every release is posted in #announcements, with what changed. Ask about it in #help, or say what should come next."
+        ways={
+          <>
+            <Join />
+            <Book />
+          </>
+        }
+      />
+      <div className={x.channelCard}>
+        <header className={x.roomTop}>
+          <Hash />
+          <b>announcements</b>
+          <span>What ships, the day it ships</span>
+        </header>
+        <div className={x.posts}>
+          {POSTED.map((r) => (
+            <article key={r.version} className={x.message}>
+              <Avatar who="Althar" />
+              <div>
+                <Byline who="Althar" at={posted(r.date)} />
+                <p className={x.postTitle}>
+                  Althar {r.version}: {r.title}
+                </p>
+                <ul className={x.changes}>
+                  {r.changes.slice(0, 2).map((c) => (
+                    <li key={c.text}>
+                      <span className={x.kind} data-kind={c.kind}>
+                        {KIND_WORD[c.kind]}
+                      </span>
+                      <span>
+                        <Said text={c.text} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <a className={x.notes} href={releaseUrl(r.version)}>
+                  Everything in {r.version}
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
       </div>
-      <div className={x.doors}>
-        <article className={x.door}>
-          <span className={x.doorMark}>
-            <DiscordMark size={22} />
-          </span>
-          <p className={x.doorKind}>Discord</p>
-          <h3 className={x.doorTitle}>Chat, any time.</h3>
-          <p className={x.doorSays}>{LEAD}</p>
-          <div className={x.excerpt} aria-label={`${ask.who} asks: ${ask.text} ${answer.who} answers: ${answer.text}`}>
-            <div className={x.said} aria-hidden="true">
-              <Avatar who={ask.who} hue={ask.hue} size="small" />
-              <p className={x.text}>{ask.text}</p>
-            </div>
-            <div className={cx(x.said, x.answer)} aria-hidden="true">
-              <Avatar who={answer.who} size="small" />
-              <p className={x.text}>{answer.text}</p>
-            </div>
-          </div>
-          <Join />
-        </article>
-        <article className={cx(x.door, x.doorBlue)}>
+    </div>
+  )
+}
+
+/* ---- C: #help, each question opening on its answer ---- */
+
+/** A question and the team's answer after it, by where each is in the chat. */
+const PAIRS = [
+  [3, 4],
+  [1, 2],
+  [5, 6],
+  [7, 8],
+  [9, 10],
+].map(([q, a]) => ({ ask: COMMUNITY.chat[q!]!, answer: COMMUNITY.chat[a!]! }))
+
+function Help() {
+  const [open, setOpen] = useState(0)
+  return (
+    <div className={x.split}>
+      <Words
+        title={
+          <>
+            Ask anything. <b>Hear back from the team.</b>
+          </>
+        }
+        lead="Asked in #help, answered by the people who build Althar. Ask yours, or book twenty minutes and ask face to face."
+        ways={
+          <>
+            <Join />
+            <Book />
+          </>
+        }
+      />
+      <div className={x.channelCard}>
+        <header className={x.roomTop}>
+          <Hash />
+          <b>help</b>
+          <span>Ask how anything works</span>
+        </header>
+        <ul className={x.questions}>
+          {PAIRS.map(({ ask, answer }, i) => (
+            <li key={ask.text} className={x.qa} data-open={i === open ? '' : undefined}>
+              <button type="button" className={x.q} aria-expanded={i === open} onClick={() => setOpen(i === open ? -1 : i)}>
+                <Avatar who={ask.who} hue={ask.hue} size={28} />
+                <span className={x.qText}>
+                  <span className={x.asker}>{ask.who}</span>
+                  {ask.text}
+                </span>
+                <Icon name="chevronD" size={16} />
+              </button>
+              {i === open && (
+                <div className={x.a}>
+                  <Avatar who={answer.who} size={28} />
+                  <div>
+                    <Byline who={answer.who} />
+                    <p className={x.text}>{answer.text}</p>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+/* ---- D: office hours ---- */
+
+/** Where Balazs and Niko are (officeHours/OfficeHours.tsx). */
+const ZONES = [
+  { city: 'Toronto', zone: 'America/Toronto' },
+  { city: 'London', zone: 'Europe/London' },
+] as const
+
+/** Examples of what to bring, from the office hours page. */
+const BRING = [
+  'Getting Althar running on your repository',
+  'A bug you’re running into',
+  'Something you wish Althar did',
+  'Anything else on your mind',
+]
+
+/** The time where each of them is, to the minute; nothing in the prerender, so the page never shows the build's time. */
+function useTimeThere() {
+  const [times, setTimes] = useState<readonly string[] | null>(null)
+  useEffect(() => {
+    const formats = ZONES.map(({ zone }) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: zone }))
+    const tick = () => setTimes(formats.map((f) => f.format(new Date())))
+    tick()
+    const every = window.setInterval(tick, 15_000)
+    return () => window.clearInterval(every)
+  }, [])
+  return times
+}
+
+function OfficeHours() {
+  const times = useTimeThere()
+  return (
+    <div className={x.split}>
+      <Words
+        title={
+          <>
+            Twenty minutes with <b>the people who build it.</b>
+          </>
+        }
+        lead="A video call with Balazs and Niko, booked on Cal.com. Bring a repository, a bug or an idea, or just say hello. Between calls, they’re on Discord."
+        ways={<Join quiet />}
+      />
+      <div className={x.booking}>
+        <div className={x.bookingTop}>
           <span className={x.faces} aria-hidden="true">
             <i>B</i>
             <i>N</i>
           </span>
-          <p className={x.doorKind}>Office hours</p>
-          <h3 className={x.doorTitle}>Twenty minutes, face to face.</h3>
-          <p className={x.doorSays}>
-            A call with Balazs and Niko, who build Althar. Bring a question, a project, or whatever got in your way.
-          </p>
-          <ul className={x.facts}>
-            <li>20 minutes</li>
-            <li>A video call</li>
-            <li>Booked on Cal.com</li>
-          </ul>
-          <Book light />
-        </article>
-      </div>
-    </>
-  )
-}
-
-/* ---- C: ask ---- */
-
-/** How long each character takes to type, the pause before the answer lands, and how long the answer stays. */
-const KEY = 32
-const PAUSE = 600
-const STAY = 5200
-
-/** How long a pair takes: its question typed, the pause, and its answer staying. */
-const lengthOf = (pair: number) => PAIRS[pair]!.ask.text.length * KEY + PAUSE + STAY
-
-function Ask() {
-  const [box, on] = useInView<HTMLDivElement>()
-  // Whole until it's on screen: the prerender, and reduced motion, show the first pair answered.
-  const [at, setAt] = useState({ pair: 0, ms: Number.POSITIVE_INFINITY })
-  useEffect(() => {
-    if (!on) return
-    setAt((was) => (was.ms === Number.POSITIVE_INFINITY ? { pair: was.pair, ms: 0 } : was))
-    const tick = window.setInterval(
-      () =>
-        setAt((was) => {
-          const ms = was.ms + 40
-          return ms < lengthOf(was.pair) ? { pair: was.pair, ms } : { pair: (was.pair + 1) % PAIRS.length, ms: 0 }
-        }),
-      40,
-    )
-    return () => window.clearInterval(tick)
-  }, [on])
-  const { ask, answer } = PAIRS[at.pair]!
-  const typed = Math.min(ask.text.length, Math.floor(at.ms / KEY))
-  const answered = at.ms >= ask.text.length * KEY + PAUSE
-  return (
-    <>
-      <div className={x.head}>
-        <h2 id="community-h" className={st.title}>
-          Ask the people <b>who build it.</b>
-        </h2>
-      </div>
-      <div ref={box} className={x.ask}>
-        <a className={x.box} href={LINKS.discord} aria-label="Ask on Althar’s Discord">
-          <span className={x.boxWho} aria-hidden="true">
-            <Avatar who={ask.who} hue={ask.hue} />
-          </span>
-          <span className={x.boxText} aria-hidden="true">
-            {ask.text.slice(0, typed)}
-            <i className={cx(x.caret, typed === ask.text.length && x.caretIdle)} />
-          </span>
-          <span className={x.boxGo}>
-            <DiscordMark size={17} />
-            Ask on Discord
-          </span>
-        </a>
-        <div className={x.reply} data-on={answered ? '' : undefined} aria-live="off">
-          <Avatar who={answer.who} />
           <div>
-            <Byline who={answer.who} />
-            <p className={x.text}>{answer.text}</p>
+            <p className={x.bookingName}>Office hours</p>
+            <p className={x.bookingWho}>With Balazs and Niko, who build Althar</p>
           </div>
         </div>
-        <p className={x.or}>
-          Or <a href={LINKS.officeHours}>book twenty minutes with them</a>.
-        </p>
+        <ul className={x.meta}>
+          <li>
+            <Icon name="clock" size={15} />
+            20 minutes
+          </li>
+          <li>
+            <Icon name="computer" size={15} />
+            Video call
+          </li>
+          <li>Free</li>
+        </ul>
+        <div className={x.clocks}>
+          {ZONES.map(({ city }, i) => (
+            <p key={city} className={x.clock}>
+              <span>{city}</span>
+              <b>{times?.[i] ?? '–'}</b>
+            </p>
+          ))}
+        </div>
+        <div className={x.bring}>
+          <p className={x.groupName}>What to bring</p>
+          <ul>
+            {BRING.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </div>
+        <a className={x.pick} href={LINKS.officeHours}>
+          Pick a time
+          <Icon name="chevron" size={15} />
+        </a>
       </div>
-    </>
+    </div>
   )
 }
 
 export function Discord({ take }: { take: DiscordTake }) {
   return (
     <section id="community" className={cx(st.scene, x.community)} aria-labelledby="community-h" data-km={KM.community}>
-      <div className={st.wrap}>{take === 'a' ? <Wall /> : take === 'b' ? <Doors /> : <Ask />}</div>
+      <div className={st.wrap}>{take === 'a' ? <Server /> : take === 'b' ? <Releases /> : take === 'c' ? <Help /> : <OfficeHours />}</div>
     </section>
   )
 }

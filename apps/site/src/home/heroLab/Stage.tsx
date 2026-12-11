@@ -22,7 +22,6 @@ export function Stage({
   under,
   foot,
   actions,
-  onDesk,
 }: {
   nav?: ReactNode
   line: ReactNode
@@ -34,8 +33,6 @@ export function Stage({
   foot?: ReactNode
   /** In place of the two buttons, where a direction changes them. */
   actions?: ReactNode
-  /** On the light, beside the window. */
-  onDesk?: ReactNode
 }) {
   return (
     <header className={s.hero} data-km={KM.hero}>
@@ -52,7 +49,6 @@ export function Stage({
           <div className={s.screen} data-fit-box="">
             {view}
           </div>
-          {onDesk}
         </div>
         {under}
         {foot}

@@ -1,0 +1,92 @@
+/* PROTOTYPE (heroLab): the hero's download, split, and what its chevron opens, four ways (DownloadMenu.tsx). */
+
+/* The row the menu hangs from: under the button, or, wide, from the row's right edge. */
+.row { position: relative; }
+.split { display: inline-flex; }
+.split .get { padding-right: 18px; border-radius: 999px 0 0 999px; }
+.split .get svg { stroke: none; }
+.split .more { justify-content: center; width: 44px; padding: 0; border: 0; border-radius: 0 999px 999px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.3); cursor: pointer; }
+.split .more svg { transition: rotate 180ms var(--ease); }
+.split .more[aria-expanded='true'] { background: #1f35c8; }
+.split .more[aria-expanded='true'] svg { rotate: 180deg; }
+
+/* The panel: white, a hairline and a soft shadow, dropping from the button. */
+.menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; width: 400px; padding: 6px; border-radius: 16px; color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 24px 48px -20px rgba(20, 20, 23, 0.35); transform-origin: top left; animation: drop 160ms var(--ease) both; }
+@keyframes drop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.os { display: inline-flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; }
+.arrow { flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.brew { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 7px 7px 12px; border-radius: 11px; background: #f4f2ec; }
+.brew code { overflow: hidden; font: 11.5px/1.3 var(--mono); white-space: nowrap; text-overflow: ellipsis; color: var(--t-2); }
+.brew button { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 7px; font: 600 12px var(--font); color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1); cursor: pointer; }
+.brew button:active { transform: scale(0.97); }
+
+.version { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--t-3); }
+.version b { font-weight: 600; color: var(--t-1); }
+.version a { font-weight: 500; color: #1f35c8; text-decoration: none; }
+.version a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.versionTop { padding: 8px 10px 10px; box-shadow: inset 0 -1px 0 rgba(20, 20, 23, 0.07); margin-bottom: 4px; }
+.versionFoot { margin-top: 6px; padding: 10px 10px 4px; box-shadow: inset 0 1px 0 rgba(20, 20, 23, 0.07); }
+
+/* 1, List: a row a system, its builds as pills. */
+.listRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; }
+.pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.pills a { padding: 7px 11px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--t-2); text-decoration: none; background: rgba(20, 20, 23, 0.045); transition: background 140ms ease, color 140ms ease; }
+.pills a:hover { color: #1f35c8; background: rgba(43, 59, 255, 0.08); }
+
+/* 2, Files: each file a row, its kind and size. */
+.look2 { width: 480px; }
+.files { margin: 0; padding: 0; list-style: none; }
+.file { display: grid; grid-template-columns: 16px minmax(0, 1fr) 84px 56px 14px; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; font-size: 14px; color: var(--t-1); text-decoration: none; transition: background 140ms ease; }
+.file:hover { background: rgba(20, 20, 23, 0.04); }
+.file:hover .arrow { color: #1f35c8; }
+.file .arrow { color: var(--t-3); }
+.fileName { display: flex; align-items: baseline; gap: 7px; min-width: 0; font-weight: 600; white-space: nowrap; }
+.fileName > span { overflow: hidden; font-weight: 400; text-overflow: ellipsis; color: var(--t-2); }
+.yours { align-self: center; padding: 2px 6px; border-radius: 5px; font-size: 10.5px; font-style: normal; font-weight: 600; color: #1f35c8; background: rgba(43, 59, 255, 0.09); }
+.kind { font: 12px var(--mono); color: var(--t-3); }
+.size { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; color: var(--t-3); }
+
+/* 3, Columns: the three side by side. */
+.look3 { right: 0; left: auto; width: 560px; padding: 8px; transform-origin: top right; }
+.columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.column { display: grid; align-content: start; gap: 6px; padding: 14px 10px 10px; border-radius: 12px; background: #f8f7f3; }
+.columnOs { display: grid; justify-items: start; gap: 10px; margin: 0 4px 8px; font-size: 15px; font-weight: 600; }
+.columnBuild { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--t-1); text-decoration: none; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.06); transition: color 140ms ease, box-shadow 140ms ease; }
+.columnBuild span { display: grid; gap: 1px; }
+.columnBuild small, .bigName small { font-size: 11.5px; font-weight: 400; color: var(--t-3); }
+.columnBuild .arrow { color: var(--t-3); }
+.columnBuild:hover { color: #1f35c8; box-shadow: 0 0 0 1px rgba(43, 59, 255, 0.3); }
+.columnBuild:hover .arrow { color: currentColor; }
+
+/* 4, Tabs: the systems as tabs, the open one's builds big. */
+.look4 { width: 420px; padding: 8px; }
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 11px; background: rgba(20, 20, 23, 0.05); }
+.tab { display: inline-flex; justify-content: center; align-items: center; gap: 7px; height: 32px; border: 0; border-radius: 8px; font: 500 13.5px/1 var(--font); color: var(--t-2); background: none; cursor: pointer; transition: background 140ms ease, color 140ms ease; }
+.tab:hover { color: var(--t-1); }
+.tab[aria-selected='true'] { color: var(--t-1); background: #fff; box-shadow: 0 1px 3px rgba(20, 20, 23, 0.12); }
+.tab:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 1px; }
+.tabPanel { display: grid; gap: 4px; padding-top: 8px; }
+.big { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; border-radius: 12px; color: var(--t-1); text-decoration: none; background: #f8f7f3; transition: background 140ms ease; }
+.big:hover { background: #f1efe8; }
+.bigName { display: grid; gap: 2px; font-size: 15px; font-weight: 600; }
+.bigGo { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: var(--cobalt); }
+.big:hover .bigGo { background: #1f35c8; }
+
+@media (max-width: 699px) {
+  /* The buttons stack: it hangs from the download itself. */
+  .split { position: relative; flex: 1 1 auto; }
+  .split .get { flex: 1; justify-content: center; }
+  .split .more { flex: none; }
+  .menu, .look2, .look3, .look4 { width: calc(100vw - 2 * var(--gut)); }
+  .look3 { right: auto; left: 0; }
+  .listRow { flex-wrap: wrap; }
+  .file { grid-template-columns: 16px minmax(0, 1fr) 52px 14px; }
+  .kind { display: none; }
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .columnOs { grid-auto-flow: column; justify-content: start; align-items: center; margin-bottom: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu { animation: none; }
+  .split .more svg { transition: none; }
+}
