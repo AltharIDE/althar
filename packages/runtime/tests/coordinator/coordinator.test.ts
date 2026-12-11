@@ -540,7 +540,7 @@ describe('the coordinator loop', () => {
       const task = yield* projects.createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId,
-        title: 'Settle later [lead:finish] [lead:edit]',
+        title: 'Settle later [lead:finish] [lead:edit] [review:wait]',
         draft: true,
       })
       const planId = yield* plans.propose({
@@ -554,13 +554,16 @@ describe('the coordinator loop', () => {
         actorId: actor,
       })
       yield* plans.start(planId, actor)
-      // The review is under way (or, as this reviewer never reports on its own, waiting on the person), and the lead has stopped.
-      yield* until(
-        sql<{ id: string }>`
-          SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-          WHERE n.node_key = 'review' AND a.state IN ('running', 'waiting_attention')`,
-        (rows) => rows.length === 1,
-      )
+      // The review is under way, its reviewer at work until the test reports for it (`[review:wait]`: one that ended its
+      // turn without its report would be reminded, then handed on, racing the report), and the lead has stopped.
+      const reviewing = (iteration: number) =>
+        until(
+          sql<{ id: string }>`
+            SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+            WHERE n.node_key = 'review' AND n.iteration = ${iteration} AND a.state = 'running'`,
+          (rows) => rows.length === 1,
+        )
+      yield* reviewing(0)
       yield* sessions.stop(task.threadId)
       yield* until(
         Effect.map(sessions.running(task.threadId), (running) => (running._tag === 'None' ? [running] : [])),
@@ -575,6 +578,12 @@ describe('the coordinator loop', () => {
         }),
         /^Althar has your review\. The lead settles/,
       )
+      // The lead settles, and the review of its fixes passes; its reviewer, at work until then, stops.
+      yield* reviewing(1)
+      assert.match(yield* callTool(reviewer, 'report_review', { verdict: 'pass', summary: 'The change holds.' }), /The change passes/)
+      const [reviewThread] = yield* sql<{ id: string }>`
+        SELECT id FROM threads WHERE task_id = ${task.taskId} AND kind = 'step' AND node_key = 'review'`
+      yield* sessions.stop(reviewThread?.id ?? '')
       const [card] = yield* until(cardsOf(projectId), (cards) => cards[0]?.phase === 'ready')
       assert.deepStrictEqual(
         (yield* results(card?.threadId ?? '')).map((step) => step.step),
