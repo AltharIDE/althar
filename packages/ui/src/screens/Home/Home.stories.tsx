@@ -91,9 +91,11 @@ function Window({
 
 /* ---- the home as the window fills it: the place to ask, the chats, and a chat open in the middle ---- */
 
-/** A chat opened from the side, or sent back home. */
+/** A chat opened from the side, or sent back home; one open made a task, or archived. */
 const openChat = fn()
 const goneHome = fn()
+const madeTask = fn()
+const archived = fn()
 
 /** What the window puts in the home's slots, on this Mac or a home that isn't the person's computer (`computer` null). */
 interface FilledProps {
@@ -106,13 +108,18 @@ interface FilledProps {
 
 function Filled({ chatItems = CHATS, archivedItems = CHATS_ARCHIVED, opened, computer, ...props }: HomeProps & FilledProps) {
   const [open, setOpen] = useState(opened)
+  // Pins and titles as the person changed them here.
+  const [pins, setPins] = useState<Record<string, boolean>>({})
+  const [titles, setTitles] = useState<Record<string, string>>({})
+  const item = chatItems.find((chat) => chat.id === open)
+  const rows = chatItems.map((chat) => ({ ...chat, title: titles[chat.id] ?? chat.title, pinned: pins[chat.id] ?? chat.pinned === true }))
   return (
     <Home
       {...props}
       ask={<HomeAsk {...(computer === undefined ? {} : { computer })} />}
       chats={
         <ChatList
-          chats={chatItems}
+          chats={rows}
           archived={archivedItems}
           {...(open === undefined ? {} : { open })}
           onOpen={(id) => {
@@ -125,6 +132,22 @@ function Filled({ chatItems = CHATS, archivedItems = CHATS_ARCHIVED, opened, com
         />
       }
       open={open === undefined ? undefined : <ChatOpen />}
+      {...(open === undefined || item === undefined
+        ? {}
+        : {
+            openChat: {
+              title: titles[open] ?? item.title,
+              pinned: pins[open] ?? item.pinned === true,
+              onPin: (pinned) => setPins((now) => ({ ...now, [open]: pinned })),
+              onRename: (title) => setTitles((now) => ({ ...now, [open]: title })),
+              projects: props.projects.map(({ id, project }) => ({ id, project })),
+              onMakeTask: madeTask,
+              onArchive: () => {
+                archived(open)
+                setOpen(undefined)
+              },
+            },
+          })}
       onBack={() => {
         goneHome()
         setOpen(undefined)
@@ -358,7 +381,10 @@ export const TakingAnIdea: Story = {
   },
 }
 
-/** A chat open takes the middle, under the way back home; the side stays, its row chosen. Back, or Escape, comes home. */
+/**
+ * A chat open takes the middle, under its bar: the way back home and its title, on the conversation's edges, and Pin and
+ * its options at the end. The side stays, its row chosen. Back, or Escape, comes home.
+ */
 export const OpenChat: Story = {
   args: { running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
   render: (args) => (
@@ -369,6 +395,12 @@ export const OpenChat: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(canvas.queryByRole('button', { name: /^Ask Althar to/ })).toBeNull()
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Why is my Mac slow' })).toBeInTheDocument()
+    // Pinned from its bar, and its pin taken off again.
+    const middle = within(canvas.getByRole('main'))
+    await userEvent.click(middle.getByRole('button', { name: 'Pin' }))
+    await userEvent.click(middle.getByRole('button', { name: 'Unpin' }))
+    await expect(middle.getByRole('button', { name: 'Pin' })).toBeInTheDocument()
     await userEvent.click(canvas.getByRole('button', { name: 'Back to Home' }))
     await expect(goneHome).toHaveBeenCalled()
     await expect(canvas.getByRole('button', { name: /^Ask Althar to/ })).toBeInTheDocument()
@@ -383,6 +415,16 @@ export const OpenChat: Story = {
   },
 }
 export const OpenChatDark: Story = { ...OpenChat, globals: { theme: 'dark' } }
+
+/** The chat's options, from its bar: Rename, Make it a task in one of the projects, and Archive. */
+export const OpenChatOptions: Story = {
+  ...OpenChat,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Chat options' }))
+    const menu = await within(document.body).findByRole('menu', { name: 'Chat options' })
+    await expect(within(menu).getByRole('menuitem', { name: 'Archive' })).toBeInTheDocument()
+  },
+}
 
 /** The app's narrowest window, 880 by 600: the side narrows, the composer keeps the middle, the calls scroll under it. */
 export const Narrowest: Story = {

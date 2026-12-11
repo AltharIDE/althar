@@ -17,9 +17,10 @@ import { withServices } from '../../../render'
  * The person's chats on this computer, at the home's side: those pinned
  * first, in the order pinned, then the latest; those archived folded apart.
  * Pin and Archive show at once and come back, with why, where the runtime
- * refuses. A chat opens in the middle, under the way back, which Escape
- * takes too, with its moves over its composer: Pin, Make it a task in a
- * project, which hands it to that project's coordinator, and Archive.
+ * refuses. A chat opens in the middle, under its bar: the way back, which
+ * Escape takes too, its title, which renames it, Pin, and its options:
+ * Rename, Make it a task in a project, which hands it to that project's
+ * coordinator, and Archive.
  */
 
 const HERE = 'proj_here'
@@ -196,7 +197,7 @@ describe('the chats at the home’s side', () => {
     expect(list().getByRole('button', { name: 'Archived 2' })).toBeTruthy()
   })
 
-  it('opens a chat in the middle under the way back, which Escape takes too, with its moves over the composer', async () => {
+  it('opens a chat in the middle under its bar: the way back, which Escape takes too, its title, Pin and its options', async () => {
     const pinTask = vi.fn(async () => undefined)
     const getPins = vi.fn(async (): Promise<ReadonlyArray<string>> => (pinTask.mock.calls.length > 0 ? ['c1', 'c2'] : ['c2']))
     withServices(<Home />, ours({ pinTask, getPins }).client)
@@ -210,15 +211,21 @@ describe('the chats at the home’s side', () => {
         .getByRole('button', { name: /^Why is my Mac slow\?/ })
         .getAttribute('aria-current'),
     ).toBe('true')
-    // Not the home's ask: the chat's own composer, and its moves over it; what its lead says is signed as itself, not Coordinator.
+    // Not the home's ask: the chat's own composer, under its title; what its lead says is signed as itself, not Coordinator.
     const middle = within(screen.getByRole('main'))
+    expect(middle.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
     expect(middle.queryByRole('article', { name: 'Coordinator' })).toBeNull()
     expect(screen.queryByRole('textbox', { name: /^Ask anything/ })).toBeNull()
-    await userEvent.click(await middle.findByRole('button', { name: 'Pin' }))
+    await userEvent.click(middle.getByRole('button', { name: 'Pin' }))
     expect(pinTask).toHaveBeenCalledWith({ taskId: 'c1', pinned: true })
     expect(await middle.findByRole('button', { name: 'Unpin' })).toBeTruthy()
-    expect(middle.getByRole('button', { name: 'Make it a task' })).toBeTruthy()
-    expect(middle.getByRole('button', { name: 'Archive' })).toBeTruthy()
+    await userEvent.click(middle.getByRole('button', { name: 'Chat options' }))
+    const options = within(await screen.findByRole('menu', { name: 'Chat options' }))
+    expect(options.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Rename', 'kestrel', 'halyard', 'Archive'])
+    // Escape closes them, and leaves the chat open.
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(middle.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
 
     await userEvent.click(back)
     expect(await screen.findByRole('textbox', { name: 'Ask anything' })).toBeTruthy()
@@ -229,6 +236,41 @@ describe('the chats at the home’s side', () => {
     await userEvent.click(within(screen.getByRole('main')).getByRole('textbox'))
     await userEvent.keyboard('{Escape}')
     expect(await screen.findByRole('textbox', { name: 'Ask anything' })).toBeTruthy()
+  })
+
+  it('renames the chat open from its title, in its row too at once, and takes it back, with why, where the runtime refuses', async () => {
+    let refuse: (failure: unknown) => void = () => undefined
+    const renameTask = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+      .mockResolvedValue(undefined)
+    withServices(<Home />, ours({ renameTask }).client)
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    const middle = within(screen.getByRole('main'))
+
+    await userEvent.click(await middle.findByRole('button', { name: 'Rename: Why is my Mac slow?' }))
+    const field = middle.getByRole('textbox', { name: 'Rename' })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Spotlight indexing{Enter}')
+    expect(renameTask).toHaveBeenCalledWith({ taskId: 'c1', title: 'Spotlight indexing' })
+    expect(middle.getByRole('heading', { level: 2, name: 'Spotlight indexing' })).toBeTruthy()
+    expect(list().getByRole('button', { name: /^Spotlight indexing/ })).toBeTruthy()
+    await act(async () => refuse(new ApiError({ reason: 'Invalid', message: 'It went.' })))
+    expect(await screen.findByText('Couldn’t rename “Why is my Mac slow?”. It went.')).toBeTruthy()
+    expect(middle.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
+  })
+
+  it('archives the chat open from its options, and goes back home', async () => {
+    const { client } = ours()
+    withServices(<Home />, client)
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: 'Chat options' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }))
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' })
+    expect(await screen.findByRole('textbox', { name: 'Ask anything' })).toBeTruthy()
+    expect(rows()).not.toContain('Why is my Mac slow?')
   })
 
   it('makes a chat a task: hands it to the project’s coordinator with what the person said, archives it, and goes there', async () => {
@@ -247,7 +289,7 @@ describe('the chats at the home’s side', () => {
     await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
     await screen.findByText('Spotlight is indexing a large folder.')
 
-    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Make it a task' }))
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Chat options' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'halyard' }))
     expect(heard).toHaveBeenCalledWith('Make a task of my chat “Why is my Mac slow?”. What I said in it:\n\n> Why is my Mac slow?')
     expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' })

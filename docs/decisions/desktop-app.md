@@ -180,13 +180,15 @@ them), the person kept the centred composer and its ideas.
 - **The chats at the side** (`ChatList`): pinned first, then the latest;
   a live dot while one's lead works, a violet one while it waits on the
   person; archived ones folded under them. Pin and Archive are on each
-  row's hover and on the chat open, and show at once.
-- **A chat open** takes the middle, the way back home over it, by the
-  address (`/?chat=`), so the Home tab keeps it. Back is the crumb, Escape
-  from the chat, or the Home tab pressed on the home. Its composer takes
-  the focus as it opens. Over the composer: Pin, Make it a task in a
-  project, and Archive. A chat reached another way (a thread link, a
-  notification, ⌘K, a call in Needs you) opens there too.
+  row's hover and on the chat open's bar, and show at once.
+- **A chat open** takes the middle by the address (`/?chat=`), so the Home
+  tab keeps it, under its bar (`ChatBar`), on the conversation's edges:
+  the way back home, its title, which renames it in place as a task's
+  does, then Pin and its options (Rename, Make it a task in a project,
+  Archive). Back is the crumb, Escape from the chat, or the Home tab
+  pressed on the home. Its composer takes the focus as it opens. A chat
+  reached another way (a thread link, a notification, ⌘K, a call in Needs
+  you) opens there too.
 
 ## A thread reads in rounds
 
@@ -967,4 +969,4 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
-- 11 Dec 2026: the home asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place with the way back home ([The home](#the-home)).
+- 11 Dec 2026: the home asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back home, the chat's title and its options ([The home](#the-home)).

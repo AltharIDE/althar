@@ -140,19 +140,12 @@
   list-style: none;
 }
 
-/* A chat open: the way back over it, the chat filling the rest */
+/* A chat open: its bar over it (ChatBar), the chat filling the rest */
 .open {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
-}
-.crumb {
-  flex: none;
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 10px 20px 0;
 }
 .chat {
   flex: 1;

@@ -1,5 +1,5 @@
 /** The longest a task's title may be (the runtime's TITLE_LENGTH). */
-const TITLE = 60
+export const TITLE = 60
 
 /**
  * A title for a chat from the person's words, an aside's or one started on the home: their first line, cut at a word to fit

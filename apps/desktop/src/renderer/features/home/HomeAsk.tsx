@@ -3,11 +3,11 @@ import type { ReactNode } from 'react'
 import type { AgentStatus } from '@althar/contracts'
 import { Pickers, PlacePick } from '@althar/ui/composer'
 import { Ideas } from '@althar/ui/home'
+import type { ChatBarProject } from '@althar/ui/screens'
 
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { draftKey, useDraftWords } from '../../shared/composer/drafts'
 import { ModelChoice } from '../../shared/models/ModelChoice'
-import type { ChatProject } from './ChatOpen'
 import type { AskModel, ChatPlace } from './useAsk'
 
 /*
@@ -33,7 +33,7 @@ export function HomeAsk({
   notice,
 }: {
   model: AskModel
-  projects: ReadonlyArray<ChatProject>
+  projects: ReadonlyArray<ChatBarProject>
   chats: ChatPlace | null
   /** The agents that can answer a chat on no project. */
   agents: ReadonlyArray<AgentStatus>

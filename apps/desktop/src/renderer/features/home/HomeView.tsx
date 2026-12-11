@@ -1,12 +1,20 @@
 import { type DragEvent, useEffect, useState } from 'react'
 
-import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
+import type { HomeCall, HomeEvent, HomeTask, ThreadSnapshot } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { type IconName, modKey } from '@althar/ui/foundations'
 import { ChatList, OtherHomes, type ProjectRef } from '@althar/ui/home'
 import { LinkButton, Problem } from '@althar/ui/primitives'
 import { PermissionAnswers } from '@althar/ui/thread'
-import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
+import {
+  type ChatBarProject,
+  Home,
+  type HomeEvent as HomeLine,
+  type HomeNeed,
+  type HomeOpenChat,
+  type HomeProject,
+  type HomeRun,
+} from '@althar/ui/screens'
 
 import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -30,10 +38,11 @@ import { type AnsweredCall, needLineOf, needText } from './needs'
 import { useModelNames } from '../../shared/models/modelNames'
 import { useOtherHomes } from '../../shared/computers/otherHomes'
 import { placeRefs, useChatPlace } from '../../shared/computers/chatPlace'
-import { ChatOpen, type ChatProject, taskOfChat } from './ChatOpen'
+import { TITLE } from '../../shared/tasks/asideTitle'
+import { ChatOpen, saidIn, taskOfChat } from './ChatOpen'
+import { type OpenChat, useChats } from './useChats'
 import { HomeAsk } from './HomeAsk'
 import { useAsk } from './useAsk'
-import { useChats } from './useChats'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
@@ -45,8 +54,10 @@ import { useChats } from './useChats'
  * click will do and opened as its task when it needs reading, and what the
  * loop did since you last left. Beside them, the projects, each with its
  * mark, and under them the person's chats: pinned, archived, open. A chat
- * open takes the middle's place, under the way back home, by the address's
- * `chat`; the Home tab, pressed from the home, is the way back too. The
+ * open takes the middle's place, by the address's `chat`, under its bar: the
+ * way back home, its title, which renames it, Pin, and its options, Make it
+ * a task and Archive; the Home tab, pressed from the home, is the way back
+ * too. The
  * window's bar has nothing of the home's own, only Althar's settings, as
  * every screen has them: how much needs you is the stream's first word,
  * and which agents are signed in is for settings, not the home. A task
@@ -187,7 +198,7 @@ export function HomeView({
 
   const projects = home?.projects ?? []
   const refs = new Map(projects.map((project) => [project.id, refOf(project)]))
-  const places: ReadonlyArray<ChatProject> = projects.map((project) => ({ id: project.id, project: refOf(project) }))
+  const places: ReadonlyArray<ChatBarProject> = projects.map((project) => ({ id: project.id, project: refOf(project) }))
 
   // Where the person's chats on no project go: this computer's own place, where the home has one.
   const chatPlace = useChatPlace()
@@ -195,13 +206,30 @@ export function HomeView({
   const ask = useAsk({ projects: places.map((one) => one.id), chats: chatPlace, agents: pickable, onStart: chats.start, onTalk })
   const listed = chats.listed(new Date(now))
   const opened = chats.open
-  // Make it a task: the chat goes to the project's coordinator, with what the person said in it, and is archived; its
-  // conversation opens there, and the home is bare when they come back.
-  const makeTask = (taskId: string, title: string, projectId: string, said: ReadonlyArray<string>) => {
-    chats.archive(taskId, onLeaveChat)
-    sayToCoordinator(projectId, taskOfChat(title, said))
+  // Make it a task: the chat goes to the project's coordinator, with what the person said in it as its thread has it, and is
+  // archived; its conversation opens there, and the home is bare when they come back.
+  const makeTask = (chat: Extract<OpenChat, { kind: 'chat' }>, projectId: string) => {
+    const thread = cache.getQueryData<ThreadSnapshot>(keys.thread(chat.threadId))
+    chats.archive(chat.taskId, onLeaveChat)
+    sayToCoordinator(projectId, taskOfChat(chat.title, thread === undefined ? [] : saidIn(thread)))
     onTalk(projectId)
   }
+  // The chat open, as its bar says it: one starting shows what it will have, waiting; one archived only its title, renamed still.
+  const openChat = ((): HomeOpenChat | undefined => {
+    if (opened === null) return undefined
+    if (opened.kind === 'starting') return { title: opened.title, onPin: nothing, onArchive: nothing, waiting: true }
+    const renaming = { onRename: (title: string) => chats.rename(opened.taskId, title), maxLength: TITLE }
+    if (opened.archived) return { title: opened.title, ...renaming }
+    return {
+      title: opened.title,
+      ...renaming,
+      pinned: opened.pinned,
+      onPin: (pinned) => chats.pin(opened.taskId, pinned),
+      projects: places,
+      onMakeTask: (projectId) => makeTask(opened, projectId),
+      onArchive: () => chats.archive(opened.taskId),
+    }
+  })()
   const chatFailed =
     chats.failed === null ? null : (
       <Problem as="div" className={s.chatsFailure} action={<LinkButton onClick={chats.dismiss}>{text.dismiss}</LinkButton>}>
@@ -379,18 +407,8 @@ export function HomeView({
             {...(opened === null
               ? {}
               : {
-                  open: (
-                    <ChatOpen
-                      chat={opened}
-                      projects={places}
-                      onBack={onBack}
-                      onOpenTask={onTask}
-                      onPin={(pinned) => chats.pin(opened.taskId, pinned)}
-                      onMakeTask={(projectId, said) => makeTask(opened.taskId, opened.title, projectId, said)}
-                      onArchive={() => chats.archive(opened.taskId)}
-                      notice={chatFailed}
-                    />
-                  ),
+                  open: <ChatOpen chat={opened} onBack={onBack} onOpenTask={onTask} notice={chatFailed} />,
+                  ...(openChat === undefined ? {} : { openChat }),
                   onBack,
                 })}
             waiting={waiting}

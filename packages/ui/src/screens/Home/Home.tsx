@@ -1,6 +1,5 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react'
 
-import { BackCrumb } from '../../chrome/BackCrumb/BackCrumb'
 import { Light } from '../../foundations/Light/Light'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { TaskStatus } from '../../foundations/vocabulary'
@@ -16,6 +15,7 @@ import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fol
 import { Heading } from '../../primitives/Heading/Heading'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { arrive } from '../Launch/Launch'
+import { ChatBar, type HomeOpenChat } from './ChatBar'
 import s from './Home.module.css'
 
 /*
@@ -35,8 +35,9 @@ import s from './Home.module.css'
  * it takes no room in the middle. Under the projects, what the window puts
  * there (`chats`: the person's chats on this computer).
  *
- * A chat open (`open`) takes the middle's place, under the way back home,
- * which Escape takes too once nothing in the chat has; the side stays.
+ * A chat open (`open`) takes the middle's place, under its bar (ChatBar):
+ * the way back home, which Escape takes too once nothing in the chat has,
+ * its title (`openChat`) and what can be done with it; the side stays.
  *
  * Over the middle, where the window gives it, what waits on the person in
  * their other homes (`elsewhere`, the home area's OtherHomes): a line at
@@ -124,8 +125,10 @@ export interface HomeProps {
   ask?: ReactNode
   /** Under the projects at the side: the person's chats (ChatList). */
   chats?: ReactNode
-  /** A chat open: it takes the middle's place, under the way back. */
+  /** A chat open: it takes the middle's place, under its bar. */
   open?: ReactNode
+  /** The chat open, as its bar says it: its title, and what can be done with it. Without it, the bar is the way back alone. */
+  openChat?: HomeOpenChat
   /** Back from the open chat to the home: its way back, and Escape. Without it, no way back is drawn. */
   onBack?: () => void
   /** Open what something the loop did happened to, by the event's id. */
@@ -164,6 +167,7 @@ export function Home({
   ask,
   chats,
   open,
+  openChat,
   onBack,
   onOpenEvent,
   onOpenProject,
@@ -194,7 +198,7 @@ export function Home({
           <VisuallyHidden>{t.title}</VisuallyHidden>
         </Heading>
         {chatOpen ? (
-          <Open t={t} {...(onBack ? { onBack } : {})}>
+          <Open t={t} chat={openChat} {...(onBack ? { onBack } : {})}>
             {open}
           </Open>
         ) : (
@@ -292,8 +296,8 @@ function Middle({
   )
 }
 
-/** A chat open in the middle's place, under the way back home; Escape goes back too, once nothing in it has taken it. */
-function Open({ t, onBack, children }: { t: HomeText; onBack?: () => void; children: ReactNode }) {
+/** A chat open in the middle's place, under its bar and the way back home; Escape goes back too, once nothing in it has taken it. */
+function Open({ t, chat, onBack, children }: { t: HomeText; chat: HomeOpenChat | undefined; onBack?: () => void; children: ReactNode }) {
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (onBack === undefined || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
     if (overlaid() || (event.target instanceof Element && event.target.closest('[data-own-escape]') !== null)) return
@@ -302,11 +306,7 @@ function Open({ t, onBack, children }: { t: HomeText; onBack?: () => void; child
   }
   return (
     <div className={s.open} onKeyDown={keys}>
-      {onBack && (
-        <div className={s.crumb}>
-          <BackCrumb to={t.back} kbd={t.backKey} onBack={onBack} />
-        </div>
-      )}
+      {onBack && <ChatBar back={t.back} backKey={t.backKey} onBack={onBack} title={chat?.title ?? ''} {...chat} />}
       <div className={s.chat}>{children}</div>
     </div>
   )

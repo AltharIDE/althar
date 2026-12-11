@@ -195,11 +195,12 @@ test('a chat with no project: asked from the home, open there at once, answered 
     await expect(back).toBeVisible()
     const chats = page.getByRole('region', { name: 'Chats' })
     await expect(chats.getByRole('button', { name: /^Hi\b/ })).toBeVisible()
-    // Its lead answers in its own conversation, signed as itself, not as a coordinator; its moves are over its composer.
+    // Its lead answers in its own conversation, signed as itself, not as a coordinator; over it, its title, Pin and its options.
     const middle = page.getByRole('main')
     await expect(middle.getByRole('article').filter({ hasText: 'echo:' })).toBeVisible()
     await expect(middle.getByRole('article', { name: 'Coordinator' })).toHaveCount(0)
-    await expect(middle.getByRole('button', { name: 'Make it a task' })).toBeVisible()
+    await expect(middle.getByRole('heading', { name: 'Hi', level: 2 })).toBeVisible()
+    await expect(middle.getByRole('button', { name: 'Pin' })).toBeVisible()
     await still(page)
     await page.screenshot({ path: 'test-results/home-chat.png', scale: 'css' })
     await page.emulateMedia({ colorScheme: 'dark' })
@@ -214,8 +215,15 @@ test('a chat with no project: asked from the home, open there at once, answered 
     await still(page)
     await page.screenshot({ path: 'test-results/home-ask.png', scale: 'css' })
 
-    // Opened again from the side, and back by the way over it.
+    // Opened again from the side: its options, closed by Escape, which leaves it open; then back by the way over it.
     await chats.getByRole('button', { name: /^Hi\b/ }).click()
+    await middle.getByRole('button', { name: 'Chat options' }).click()
+    await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeVisible()
+    await still(page)
+    await page.screenshot({ path: 'test-results/home-chat-options.png', scale: 'css' })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu', { name: 'Chat options' })).toHaveCount(0)
+    await expect(middle.getByRole('heading', { name: 'Hi', level: 2 })).toBeVisible()
     await back.click()
     await expect(ask).toBeVisible()
 

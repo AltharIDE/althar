@@ -18,9 +18,9 @@ import { ago } from '../../shared/words/time'
  * "Asides"): the tasks on Scratch of the place the home keeps for them
  * (`Machine.chats`), read from its board. Those pinned come first, the one
  * pinned last at the top, then the rest, the latest first; those archived,
- * by the person or after a quiet week, are apart. Pinning, unpinning and
- * archiving show at once, the runtime catching up behind, and one it refuses
- * comes back with a line saying why. A chat started from the home's ask shows
+ * by the person or after a quiet week, are apart. Pinning, unpinning,
+ * renaming and archiving show at once, the runtime catching up behind, and
+ * one it refuses comes back with a line saying why. A chat started from the home's ask shows
  * from the press, in the list after the pinned and open in the middle with
  * the person's words, while its task is made and its words go to it; it is
  * its own conversation once its thread has them.
@@ -30,6 +30,7 @@ export const chatsText = {
   untitled: 'New chat',
   pinFailed: (title: string, why: string) => `Couldn’t pin ${title}. ${why}`,
   unpinFailed: (title: string, why: string) => `Couldn’t unpin ${title}. ${why}`,
+  renameFailed: (title: string, why: string) => `Couldn’t rename ${title}. ${why}`,
   archiveFailed: (title: string, why: string) => `Couldn’t archive ${title}. ${why}`,
   startFailed: (why: string) => `Couldn’t start the chat. ${why}`,
 }
@@ -93,6 +94,8 @@ export function useChats({
   const [pinning, setPinning] = useState<ReadonlyMap<string, { readonly pinned: boolean; readonly at: number }>>(new Map())
   // Chats archived here, until the board says so.
   const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set())
+  // Chats renamed here, by their new titles, until the board has them.
+  const [renamed, setRenamed] = useState<ReadonlyMap<string, string>>(new Map())
   const [starting, setStarting] = useState<ReadonlyMap<string, Starting>>(new Map())
   const [failed, setFailed] = useState<string | null>(null)
   // Why the last chat started here didn't: over the ask's composer, where its words are back.
@@ -110,6 +113,9 @@ export function useChats({
   // An archive the board says is one again: its task settled.
   const agreed = [...archiving].filter((taskId) => chats.find((task) => task.taskId === taskId)?.phase === 'settled')
   if (agreed.length > 0) setArchiving((now) => new Set([...now].filter((taskId) => !agreed.includes(taskId))))
+  // A rename the board has too.
+  const named = [...renamed].filter(([taskId, title]) => chats.find((task) => task.taskId === taskId)?.title === title)
+  if (named.length > 0) setRenamed((now) => new Map([...now].filter(([taskId]) => !named.some(([id]) => id === taskId))))
   // A chat started here is the board's once its thread has the words and the board has them too.
   const arrived = [...starting].filter(
     ([taskId, one]) => one.threadId !== null && chats.some((task) => task.taskId === taskId && task.unsaid !== true),
@@ -125,11 +131,13 @@ export function useChats({
   }, [pinsRead, pinning])
 
   const settled = (task: BoardTask) => task.phase === 'settled' || archiving.has(task.taskId)
+  /** A chat's title, as renamed here or as the board has it. */
+  const titled = (task: BoardTask) => renamed.get(task.taskId) ?? task.title
 
   const listed = (now: Date) => {
     const rowOf = (task: BoardTask, pinned: boolean): ChatListItem => ({
       id: task.taskId,
-      title: task.title === '' ? chatsText.untitled : task.title,
+      title: titled(task) === '' ? chatsText.untitled : titled(task),
       when: ago(lastAt(task), now),
       ...(pinned ? { pinned: true } : {}),
       ...(task.phase === 'waiting' ? { waiting: true } : task.phase === 'running' && task.unsaid !== true ? { live: true } : {}),
@@ -166,13 +174,16 @@ export function useChats({
       kind: 'chat',
       taskId: open,
       threadId,
-      title: own?.title ?? task?.title ?? '',
+      title: renamed.get(open) ?? own?.title ?? (task === undefined ? '' : titled(task)),
       pinned: pins.includes(open),
       archived: task !== undefined && settled(task),
     }
   })()
 
-  const titleOf = (taskId: string) => quoted(starting.get(taskId)?.title ?? chats.find((task) => task.taskId === taskId)?.title ?? '')
+  const titleOf = (taskId: string) => {
+    const task = chats.find((one) => one.taskId === taskId)
+    return quoted(renamed.get(taskId) ?? starting.get(taskId)?.title ?? (task === undefined ? '' : task.title))
+  }
 
   /** Pins a chat, or takes its pin off: at once, taken back where the runtime refuses. */
   const pin = (taskId: string, pinned: boolean) => {
@@ -198,6 +209,30 @@ export function useChats({
       back: (error, at) => {
         drop(at)
         setFailed((pinned ? chatsText.pinFailed : chatsText.unpinFailed)(title, messageOf(error)))
+      },
+    })
+  }
+
+  /** Renames a chat: at once, in its row and its bar, taken back where the runtime refuses. */
+  const rename = (taskId: string, title: string) => {
+    // One not made yet has no task to rename.
+    if (place === null || !chats.some((task) => task.taskId === taskId)) return
+    setFailed(null)
+    const was = titleOf(taskId)
+    const drop = () =>
+      setRenamed((now) => {
+        if (now.get(taskId) !== title) return now
+        const next = new Map(now)
+        next.delete(taskId)
+        return next
+      })
+    void press({
+      show: () => setRenamed((now) => new Map([...now, [taskId, title]])),
+      send: () => client.renameTask({ taskId, title }),
+      kept: () => void cache.invalidateQueries({ queryKey: keys.board(place) }),
+      back: (error) => {
+        drop()
+        setFailed(chatsText.renameFailed(was, messageOf(error)))
       },
     })
   }
@@ -291,6 +326,7 @@ export function useChats({
     /** The pins as the person's presses left them, the one pinned last first. */
     pins,
     pin,
+    rename,
     archive,
     start,
     /** Why the person's last move on a chat didn't go through; null for none. */
