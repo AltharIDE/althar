@@ -1,29 +1,18 @@
 import { useEffect, useState } from 'react'
 
 import s from './LabBar.module.css'
-import type { ReviewTake } from './sections/Reviewed'
 import type { StepsLook } from './sections/Steps'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * where the review's graph might take the page dark (6 to 9), the review's
- * three steps under it (1 to 4), the style its steps are drawn in (J to
- * N), a texture under the page (F to I) and the nav (A to E), by its buttons
- * or those keys. The address keeps them all
- * (`?review=7&steps=2&drawn=l&texture=g&nav=a`), so a reload or a shared
- * link opens on them.
+ * the review's three steps under its graph (1 to 4), the style its steps are
+ * drawn in (J to N), a texture under the page (F to I) and the nav (A to E),
+ * by its buttons or those keys. The address keeps them all
+ * (`?steps=2&drawn=l&texture=g&nav=a`), so a reload or a shared link opens
+ * on them. Short of room, it goes onto another line, a group whole.
  */
 
 const GROUPS = {
-  review: {
-    name: 'Review',
-    options: [
-      { id: '6', name: 'Paper', note: 'The drawn graph on the page’s paper' },
-      { id: '7', name: 'Band', note: 'The section a band of the night, edge to edge' },
-      { id: '8', name: 'Night', note: 'The whole page goes dark while the section has the window’s middle, then comes back' },
-      { id: '9', name: 'Island', note: 'The night as a panel in the paper' },
-    ],
-  },
   steps: {
     name: 'Steps',
     options: [
@@ -76,13 +65,12 @@ export type TexturePick = 'f' | 'g' | 'h' | 'i'
 /** The style the review's steps are drawn in: print, soft, tile, clay or line. */
 export type DrawnPick = 'j' | 'k' | 'l' | 'm' | 'n'
 interface Picked {
-  review: ReviewTake
   steps: StepsLook
   drawn: DrawnPick
   texture: TexturePick
   nav: NavPick
 }
-const FIRST: Picked = { review: '7', steps: '2', drawn: 'l', texture: 'f', nav: 'a' }
+const FIRST: Picked = { steps: '2', drawn: 'l', texture: 'f', nav: 'a' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -104,7 +92,7 @@ export function useLab() {
   useEffect(() => {
     const url = new URL(window.location.href)
     for (const k of KEYS) url.searchParams.set(k, picked[k])
-    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket']) url.searchParams.delete(old)
+    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket', 'review']) url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
   }, [picked])
 
@@ -131,11 +119,10 @@ export function LabBar(lab: ReturnType<typeof useLab>) {
     <div
       className={s.bar}
       role="group"
-      aria-label="Directions for the review, its steps and their drawings, the page’s texture and the nav (prototype)"
+      aria-label="Directions for the review’s steps and their drawings, the page’s texture and the nav (prototype)"
     >
-      {KEYS.map((k, i) => (
+      {KEYS.map((k) => (
         <span key={k} className={s.group}>
-          {i > 0 && <span className={s.rule} aria-hidden="true" />}
           <span className={s.name}>{GROUPS[k].name}</span>
           {GROUPS[k].options.map((d) => (
             <button

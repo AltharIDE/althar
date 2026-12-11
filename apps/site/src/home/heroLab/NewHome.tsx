@@ -28,8 +28,8 @@ import { COPY } from './Title'
  * (HeroB), its download's menu of every system's build
  * (sections/DownloadMenu), the agents drifting by at its foot; then the
  * features (features/Grid), the phone app coming soon (sections/Pocket),
- * the review's graph, on the paper or in the night, its three steps under it
- * or beside its words, as the lab's bar has them (sections/Reviewed), the
+ * the review's graph on the paper, its three steps under it or beside its
+ * words, as the lab's bar has them (sections/Reviewed), the
  * community as one line (sections/Discord), and of the story as it was, the
  * scenes kept: the connections on the page's paper, the notch, the app's
  * screens (sections/Gallery) and the download; then the footer, saying the
@@ -80,7 +80,7 @@ export function NewHome() {
           <Join kind={texture} n={2} name="Phone" />
           <Pocket />
           <Join kind={texture} n={3} name="Review" />
-          <Reviewed take={lab.review} look={lab.steps} drawn={DRAWN[lab.drawn]} />
+          <Reviewed look={lab.steps} drawn={DRAWN[lab.drawn]} />
           <Join kind={texture} n={4} name="Community" />
           <Discord />
           <Join kind={texture} n={5} name="Connections" />
