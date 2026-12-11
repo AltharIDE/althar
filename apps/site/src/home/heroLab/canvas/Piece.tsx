@@ -12,9 +12,10 @@ import p from './Piece.module.css'
  * record's sleeve, each drawn over a public-domain picture (the Met's Open
  * Access and NASA's images, cropped and coloured here: Hokusai's wave, the
  * Earth over the Moon from Orion, Hokusai's red Fuji); a bakery's
- * mark, drawn here; an app's screen, laid out whole and shown small
- * (AppScreen). Pointed at, the poster shows its other way, in persimmon, the
- * record its side B, the mark its colours turned round and the app its night.
+ * mark, drawn here; a music app's window open at the record's album, laid
+ * out whole and shown small (AppScreen). Pointed at, the poster shows its
+ * other way, in persimmon, the record its side B, the mark its colours
+ * turned round and the app the same, in the dark.
  */
 
 export type PieceKind = 'poster' | 'record' | 'mark' | 'app'
@@ -41,8 +42,8 @@ export function Piece({ kind, ...board }: { kind: PieceKind } & Omit<BoardProps,
       )
     case 'app':
       return (
-        <Board {...board} then={<AppScreen tone="night" />}>
-          <AppScreen tone="day" />
+        <Board {...board} then={<AppScreen tone="dark" />}>
+          <AppScreen tone="light" />
         </Board>
       )
   }
