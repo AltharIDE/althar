@@ -624,6 +624,8 @@ describe('automations', () => {
       assert.match(yield* propose({ once_on: '2026-10-22', at: '09:00', days: ['monday'] }, 'Bad'), /Say when as/)
       assert.match(yield* propose({ once_on: '2026-10-22', every_hour_at: 5 }, 'Bad'), /Say when as/)
       assert.match(yield* propose({ once_on: '2026-10-22' }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22', at: '25:00' }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22', at: '9:7' }, 'Bad'), /Say when as/)
 
       const automationId = card?.automationId ?? ''
       assert.match(
