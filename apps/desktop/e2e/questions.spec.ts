@@ -33,7 +33,7 @@ test('asks the person a question on the home, keeps it across a restart, and car
 
     // On the home, the question waits on the person, calm: what it asks, why, and Answer. Its options are where it is answered.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
-    const needs = page.getByRole('region', { name: /needs? you/ })
+    const needs = page.getByRole('region', { name: 'Needs you' })
     const asked = needs.getByRole('article', { name: 'Which database should the cache use?' })
     await expect(asked).toBeVisible()
     await expect(asked.getByText('Question', { exact: true })).toBeVisible()
@@ -63,7 +63,7 @@ test('asks the person a question on the home, keeps it across a restart, and car
     // again with the answer, and carries its step on.
     await asked.getByRole('button', { name: 'Answer' }).click()
     await expect(page.getByText('Needs your answer')).toBeVisible()
-    await expect(page.getByText('Needs you', { exact: true })).toBeVisible()
+    await expect(page.getByText('Needs you', { exact: true }).filter({ visible: true })).toBeVisible()
     await expect(page.getByRole('radio', { name: 'Postgres' })).toBeFocused()
     await expect(page.getByRole('radio', { name: 'SQLite' })).toHaveAccessibleDescription(/One file beside the service/)
     if (shots) await page.screenshot({ path: join(shots, 'app-thread-question.png') })

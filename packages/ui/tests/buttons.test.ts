@@ -95,6 +95,10 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/ArtifactTile/ArtifactTile.tsx': 'an answer to what its chat asks, one of a row of small chips on the tile',
   'thread/ThreadNavigator/ThreadNavigator.tsx': 'a message’s navigation mark, drawn as a compact tick rather than a labelled action',
   'composer/ModelPick/ModelPick.tsx': 'the picker and its options',
+  'composer/PlacePick/PlacePick.tsx': 'the picker of where the home’s ask goes, its mark and name, as the model picker’s is',
+  'home/ChatList/ChatList.tsx':
+    'a chat’s row, its title, state and when, the whole of which opens it; the archived line, which folds the archived',
+  'home/Ideas/Ideas.tsx': 'an idea, a sentence of words drawn apart to glide, the whole of which puts it in the composer',
   'composer/ModelBrowser/ModelBrowser.tsx': 'the rail and a model’s row',
   'outputs/ChangeView/ChangeView.tsx': 'a file in the list of what changed',
   'setup/ConnectCard/ConnectCard.tsx': 'the ways in to a service, as large options',

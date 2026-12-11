@@ -1,48 +1,55 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, RUNNING, SINCE, TESSERA } from '../../../src/fixtures/home/home'
+import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, RUNNING, SINCE } from '../../../src/fixtures/home/home'
 import { QUIET_FOLD } from '../../../src/home/ProjectList/ProjectList'
-import { type HomeNeed, type HomeProject, Home } from '../../../src/screens/Home/Home'
+import { type HomeNeed, type HomeProject, type HomeProps, Home } from '../../../src/screens/Home/Home'
 
 const need = (key: string, project: typeof KESTREL, words: string): HomeNeed => ({ key, project, line: <p>{words}</p> })
 
-const home = (props: Partial<Parameters<typeof Home>[0]> = {}) =>
+const ASK = <p>A place to ask</p>
+
+const home = (props: Partial<HomeProps> = {}) =>
   render(
     <Home
-      waiting={1}
       needs={[need('a', KESTREL, 'A call')]}
       running={RUNNING}
       since={SINCE}
       looked="3 h ago"
       projects={PROJECT_LIST}
+      ask={ASK}
       {...props}
     />,
   )
 
+/** Whether `first` comes before `then` in the page. */
+const before = (first: Node, then: Node) => (first.compareDocumentPosition(then) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+
 describe('Home', () => {
-  it('says how many need you and where, beside their marks, and rings nothing', () => {
-    const { container } = home({ waiting: 2, needs: [need('a', KESTREL, 'A call'), need('b', HALYARD, 'Another')] })
-    expect(screen.getByRole('heading', { name: '2 things need you', level: 2 })).toBeInTheDocument()
-    expect(screen.getByText('in Kestrel and Halyard')).toBeInTheDocument()
-    expect(container.querySelectorAll('[class*="ping"]')).toHaveLength(0)
+  it('puts what needs you under the place to ask, under one heading, with Althar’s light at the foot', () => {
+    const { container } = home({ needs: [need('a', KESTREL, 'A call'), need('b', HALYARD, 'Another')] })
+    const heading = screen.getByRole('heading', { name: 'Needs you', level: 2 })
+    expect(before(screen.getByText('A place to ask'), heading)).toBe(true)
+    expect(before(heading, screen.getByText('Another'))).toBe(true)
+    // The light is decoration, behind the page.
+    expect(container.querySelector('[aria-hidden="true"] canvas')).not.toBeNull()
   })
 
-  it('names and marks only the projects whose calls still wait, keeping a line just answered where it was', () => {
-    const { container } = home({
-      waiting: 1,
-      needs: [need('a', KESTREL, 'A call'), { ...need('b', HALYARD, 'Answered'), answered: true }],
-    })
-    expect(screen.getByText('in Kestrel')).toBeInTheDocument()
-    expect(screen.queryByText('in Kestrel and Halyard')).toBeNull()
-    expect(container.querySelectorAll('header [class*="stack"] > *')).toHaveLength(1)
-    expect((container.querySelector('main') as HTMLElement).style.getPropertyValue('--wash-2')).toBe('')
-    // The answered line stays, under its project.
+  it('has nothing under the place to ask when nothing waits: the light and the place to ask are the rest', () => {
+    const { container } = home({ needs: [] })
+    expect(screen.getByText('A place to ask')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Needs you' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /since you looked/ })).toBeNull()
+    expect(container.querySelector('[aria-hidden="true"] canvas')).not.toBeNull()
+  })
+
+  it('keeps a line just answered where it was, under its project', () => {
+    home({ needs: [need('a', KESTREL, 'A call'), { ...need('b', HALYARD, 'Answered'), answered: true }] })
     expect(within(screen.getByRole('region', { name: 'Halyard' })).getByText('Answered')).toBeInTheDocument()
   })
 
   it('gathers the calls under the project each is from, in the order the first came', () => {
-    home({ waiting: 3, needs: [need('a', KESTREL, 'First'), need('b', HALYARD, 'Second'), need('c', KESTREL, 'Third')] })
+    home({ needs: [need('a', KESTREL, 'First'), need('b', HALYARD, 'Second'), need('c', KESTREL, 'Third')] })
     const groups = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
     expect(groups).toEqual(['Kestrel', 'Halyard'])
     const kestrel = screen.getByRole('region', { name: 'Kestrel' })
@@ -52,16 +59,6 @@ describe('Home', () => {
         .map((line) => line.textContent),
     ).toEqual(['First', 'Third'])
     expect(within(kestrel).queryByText('Second')).toBeNull()
-  })
-
-  it('washes the middle in the inks of the projects that need you, and only then', () => {
-    const { container, unmount } = home({ waiting: 2, needs: [need('a', KESTREL, 'A call'), need('b', HALYARD, 'Another')] })
-    const middle = container.querySelector('main') as HTMLElement
-    expect(middle.style.getPropertyValue('--wash-1')).toBe(`var(--project-${KESTREL.ink})`)
-    expect(middle.style.getPropertyValue('--wash-2')).toBe(`var(--project-${HALYARD.ink})`)
-    unmount()
-    const rest = render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={PROJECT_LIST} />)
-    expect((rest.container.querySelector('main') as HTMLElement).style.getPropertyValue('--wash-1')).toBe('')
   })
 
   it('keeps the work in progress in the projects’ list, not in the middle', () => {
@@ -98,10 +95,11 @@ describe('Home', () => {
     expect(screen.queryByRole('button', { name: /New project/ })).toBeNull()
   })
 
-  it('folds what the loop did into one line, which opens to what it happened to', () => {
+  it('folds what the loop did into one line under the calls, which opens to what it happened to', () => {
     const onOpenEvent = vi.fn()
     home({ onOpenEvent })
     const line = screen.getByRole('button', { name: '5 things since you looked, 3 h ago' })
+    expect(before(screen.getByText('A call'), line)).toBe(true)
     expect(screen.queryByRole('button', { name: 'Pull request #1191 opened' })).toBeNull()
     fireEvent.click(line)
     fireEvent.click(screen.getByRole('button', { name: 'Pull request #1191 opened' }))
@@ -122,74 +120,78 @@ describe('Home', () => {
     fireEvent.click(screen.getByRole('button', { name: `${QUIET_FOLD + 1} quiet projects` }))
     expect(screen.getByRole('button', { name: /^Quiet 1/ })).toBeInTheDocument()
   })
+
+  it('puts the chats under the projects, at the side', () => {
+    home({ chats: <section aria-label="Chats">The chats</section> })
+    const projects = screen.getByRole('complementary', { name: 'Projects' })
+    const chats = screen.getByRole('region', { name: 'Chats' })
+    expect(projects.parentElement).toBe(chats.parentElement)
+    expect(before(projects, chats)).toBe(true)
+    expect(screen.getByRole('main')).not.toContainElement(chats)
+  })
 })
 
-const fresh = (project: typeof KESTREL, id: string): HomeProject => ({
-  id,
-  project,
-  yours: 0,
-  note: 'No tasks yet',
-  fresh: true,
-})
-const worked = (project: typeof KESTREL, id: string): HomeProject => ({ id, project, yours: 0, note: 'Last task Monday' })
+describe('a chat open on the home', () => {
+  const CHAT = (
+    <div>
+      <p>The chat</p>
+      <textarea aria-label="Ask Althar" />
+    </div>
+  )
 
-describe('Home at rest', () => {
-  const rest = (props: Partial<Parameters<typeof Home>[0]> = {}) =>
-    render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'kestrel')]} onTalk={vi.fn()} {...props} />)
-
-  it('offers one new project’s coordinator in place of the calls', () => {
-    const onTalk = vi.fn()
-    rest({ onTalk })
-    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Talk to Kestrel’s coordinator' }))
-    expect(onTalk).toHaveBeenCalledWith('kestrel')
+  it('takes the middle’s place under the way back home: no place to ask, no calls, no light; the side stays', () => {
+    const onBack = vi.fn()
+    const { container } = home({ open: CHAT, onBack, chats: <section aria-label="Chats" /> })
+    expect(screen.getByText('The chat')).toBeInTheDocument()
+    expect(screen.queryByText('A place to ask')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Needs you' })).toBeNull()
+    expect(container.querySelector('canvas')).toBeNull()
     expect(screen.getByRole('complementary', { name: 'Projects' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Chats' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Home' }))
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 
-  it('offers each new project’s coordinator, up to three, and says how many more', () => {
-    rest({ projects: [fresh(KESTREL, 'm'), fresh(HALYARD, 'h'), fresh(TESSERA, 't'), fresh(FERROUS, 'f'), fresh(KESTREL, 'm2')] })
-    expect(screen.getByRole('heading', { name: 'Nothing in your projects yet' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /^Talk to/ })).toHaveLength(3)
-    expect(screen.getByText('2 more under Projects')).toBeInTheDocument()
+  it('goes back on Escape from within it, once nothing in it has taken the key', () => {
+    const onBack = vi.fn()
+    home({ open: CHAT, onBack })
+    const field = screen.getByRole('textbox', { name: 'Ask Althar' })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onBack).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 
-  it('offers no way to a coordinator it can’t open', () => {
-    rest({ onTalk: undefined })
-    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Talk to/ })).toBeNull()
+  it('leaves Escape to what in the chat hears it first: a handler, a field that keeps its own, or something open over it', () => {
+    const onBack = vi.fn()
+    home({
+      open: (
+        <div>
+          <textarea aria-label="Takes it" onKeyDown={(event) => event.preventDefault()} />
+          <input aria-label="Keeps its own" data-own-escape="" />
+        </div>
+      ),
+      onBack,
+    })
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Takes it' }), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Keeps its own' }), { key: 'Escape' })
+    expect(onBack).not.toHaveBeenCalled()
+    const over = document.createElement('div')
+    over.setAttribute('role', 'dialog')
+    document.body.append(over)
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Keeps its own' }).parentElement as HTMLElement, { key: 'Escape' })
+    over.remove()
+    expect(onBack).not.toHaveBeenCalled()
   })
 
-  it('rests while work is in progress, so long as nothing needs you, with the marks of where it moves', () => {
-    rest({ projects: PROJECT_LIST, running: RUNNING, since: SINCE })
-    expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeInTheDocument()
-    // Halyard's held task isn't moving, but its other is: four tasks in three projects.
-    expect(screen.getByText('4 tasks moving in 3 projects.')).toBeInTheDocument()
-    expect(screen.getAllByText('Tessera')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: '5 things since you looked, 3 h ago' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Talk to/ })).toBeNull()
+  it('draws no way back it can’t take, and Escape does nothing', () => {
+    home({ open: CHAT })
+    expect(screen.queryByRole('button', { name: 'Back to Home' })).toBeNull()
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Ask Althar' }), { key: 'Escape' })).toBe(true)
   })
 
-  it('still offers a new project’s coordinator beside projects that have had work', () => {
-    rest({ projects: [worked(HALYARD, 'h'), fresh(KESTREL, 'm')] })
-    expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Talk to Kestrel’s coordinator' })).toBeInTheDocument()
-  })
-
-  it('leaves for the calls when one comes, and comes back when it is answered', () => {
-    const { rerender } = rest()
-    rerender(
-      <Home
-        waiting={1}
-        needs={[need('a', KESTREL, 'A call')]}
-        running={[]}
-        since={[]}
-        looked="3 h ago"
-        projects={[fresh(KESTREL, 'kestrel')]}
-      />,
-    )
-    expect(screen.queryByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeNull()
-    expect(screen.getByRole('heading', { name: '1 thing needs you' })).toBeInTheDocument()
-    rerender(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'kestrel')]} />)
-    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
+  it('names the way back in the window’s words', () => {
+    home({ open: CHAT, onBack: vi.fn(), text: { back: 'Your home' } })
+    expect(screen.getByRole('button', { name: 'Back to Your home' })).toBeInTheDocument()
   })
 })

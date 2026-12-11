@@ -462,6 +462,24 @@ names a section and a setting as the screens' addresses do
 
 Anything else that blocks, refuses or asks is a bug.
 
+## A chat on the person's own computer
+
+A chat with no project ([tasks](tasks.md#chats-with-no-project)) works on
+the computer itself, as the person asked: their files, their settings,
+their tools. Its place's rules allow everything whatever the person chose
+for new projects, so the sandbox holds as for any lead, its copy the
+folder it writes unasked, and what crosses it meets the irreversible list:
+writing a file the person asked for in Documents goes ahead, deleting or
+moving away one asks, and secret files and the keychain stay refused.
+
+There is such a chat only where the host says the computer is the person's
+alone (`HostConfig.ownComputer`), as the desktop app's home does. A shared
+or cloud home, which serves an organization's people or runs on a server
+or a worker, keeps no place for one: what is asked there goes to a
+project's coordinator, under the project's rules, so no one of its people
+has the run of the machine through it. The capability is the host's to
+give, never read from what kind of home it is.
+
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
@@ -470,3 +488,4 @@ Anything else that blocks, refuses or asks is a bug.
 - 10 Nov 2026: Run it built, and Stop running it ([reviews § Run it](reviews.md#run-it)).
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).
+- 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud home ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).
