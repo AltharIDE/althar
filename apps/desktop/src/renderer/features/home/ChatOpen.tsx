@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useMemo } from 'react'
 
-import type { ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { asQuote } from '@althar/ui/composer'
+import type { ThreadItem } from '@althar/contracts'
 import { TaskFace, Thread } from '@althar/ui/thread'
 
 import { DraftComposer } from '../../shared/composer/DraftComposer'
@@ -24,14 +23,6 @@ import type { OpenChat } from './useChats'
 export const chatOpenText = {
   placeholder: 'Reply',
 }
-
-/** What the coordinator is told, making a task of a chat: its title, and what the person said in it, quoted. */
-export const taskOfChat = (title: string, said: ReadonlyArray<string>) =>
-  [`Make a task of my chat “${title}”. What I said in it:`, ...said.map(asQuote)].join('\n\n')
-
-/** What the person said in a chat's thread, in order. */
-export const saidIn = (snapshot: ThreadSnapshot): ReadonlyArray<string> =>
-  snapshot.items.flatMap((item) => (item.kind === 'user_message' && item.content.text.trim() !== '' ? [item.content.text] : []))
 
 export function ChatOpen({
   chat,

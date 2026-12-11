@@ -80,9 +80,20 @@ const ours = (overrides: Partial<Client> = {}) =>
     ...overrides,
   })
 
-/** What a project's view hears said to its coordinator from elsewhere. */
-function Coordinator({ projectId, onWords }: { projectId: string; onWords: (words: string | null) => void }) {
-  useCoordinatorWanted(projectId, onWords)
+/** What a project's view hears said to its coordinator from elsewhere, and whether the coordinator took it. */
+function Coordinator({
+  projectId,
+  onWords,
+  takes = true,
+}: {
+  projectId: string
+  onWords: (words: string | null) => void
+  takes?: boolean
+}) {
+  useCoordinatorWanted(projectId, (words) => {
+    onWords(words)
+    return Promise.resolve(takes)
+  })
   return null
 }
 
@@ -273,7 +284,15 @@ describe('the chats at the home’s side', () => {
     expect(rows()).not.toContain('Why is my Mac slow?')
   })
 
-  it('makes a chat a task: hands it to the project’s coordinator with what the person said, archives it, and goes there', async () => {
+  /** Opens the chat, and makes it a task in halyard from its options. */
+  const makeItATask = async () => {
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: 'Chat options' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'halyard' }))
+  }
+
+  it('makes a chat a task: goes to the project at once, hands it to its coordinator with what the person said, then archives it', async () => {
     const onTalk = vi.fn()
     const onLeaveChat = vi.fn()
     const heard = vi.fn()
@@ -285,16 +304,105 @@ describe('the chats at the home’s side', () => {
       </>,
       client,
     )
-    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
-    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
-    await screen.findByText('Spotlight is indexing a large folder.')
-
-    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Chat options' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'halyard' }))
-    expect(heard).toHaveBeenCalledWith('Make a task of my chat “Why is my Mac slow?”. What I said in it:\n\n> Why is my Mac slow?')
-    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' })
+    await makeItATask()
     expect(onLeaveChat).toHaveBeenCalled()
     expect(onTalk).toHaveBeenCalledWith('p2')
+    await waitFor(() =>
+      expect(heard).toHaveBeenCalledWith('Make a task of my chat “Why is my Mac slow?”. What I said in it:\n\n> Why is my Mac slow?'),
+    )
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'c1' }))
     expect(rows()).not.toContain('Why is my Mac slow?')
+  })
+
+  it('keeps the chat as it was, with why, where the coordinator doesn’t take it', async () => {
+    const { client } = ours()
+    withServices(
+      <>
+        <Home />
+        <Coordinator projectId="p2" onWords={vi.fn()} takes={false} />
+      </>,
+      client,
+    )
+    await makeItATask()
+    expect(await screen.findByText('Couldn’t hand “Why is my Mac slow?” to halyard. Its coordinator didn’t take the message.')).toBeTruthy()
+    expect(client.markTaskDone).not.toHaveBeenCalled()
+    expect(rows()).toContain('Why is my Mac slow?')
+  })
+
+  it('hands over all the person said in a chat longer than a page, read from its thread, not what the window holds', async () => {
+    const heard = vi.fn()
+    // The thread in pages: the newest first, each earlier one before the first item of the page after it.
+    const oldest = { ...items.you('Spotlight seems stuck on a folder.'), sequence: 1 }
+    const middle = [
+      { ...items.says('Which folder?'), sequence: 2 },
+      { ...items.you('The build output.'), sequence: 3 },
+    ]
+    const newest = [
+      { ...items.says('Excluded it.'), sequence: 4 },
+      { ...items.you('Thanks, make it a task.'), sequence: 5 },
+    ]
+    const getThread = vi.fn(async ({ threadId, before }: { threadId: string; before?: number }) =>
+      snapshot({
+        threadId,
+        project: { id: HERE, name: 'This Mac' },
+        task: { ...snapshot().task, id: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready' },
+        ...(before === undefined
+          ? { items: newest, earlier: true }
+          : before === 4
+            ? { items: middle, earlier: true }
+            : { items: [oldest], earlier: false }),
+      }),
+    )
+    const { client } = ours({ getThread })
+    withServices(
+      <>
+        <Home />
+        <Coordinator projectId="p2" onWords={heard} />
+      </>,
+      client,
+    )
+    await waitFor(() => expect(rows()).toContain('Why is my Mac slow?'))
+    // From the chat's row, never opened: the window has read none of its thread.
+    expect(getThread).not.toHaveBeenCalled()
+    await userEvent.click(list().getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    await userEvent.click(await within(screen.getByRole('main')).findByRole('button', { name: 'Chat options' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'halyard' }))
+    await waitFor(() =>
+      expect(heard).toHaveBeenCalledWith(
+        [
+          'Make a task of my chat “Why is my Mac slow?”. What I said in it:',
+          '> Spotlight seems stuck on a folder.',
+          '> The build output.',
+          '> Thanks, make it a task.',
+        ].join('\n\n'),
+      ),
+    )
+  })
+
+  it('hands nothing over, and keeps the chat, where nothing the person said is found in it', async () => {
+    const heard = vi.fn()
+    const getThread = vi.fn(async ({ threadId }: { threadId: string }) =>
+      snapshot({
+        threadId,
+        project: { id: HERE, name: 'This Mac' },
+        task: { ...snapshot().task, id: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready' },
+        items: [items.says('Hello.')],
+        earlier: false,
+      }),
+    )
+    const { client } = ours({ getThread })
+    withServices(
+      <>
+        <Home />
+        <Coordinator projectId="p2" onWords={heard} />
+      </>,
+      client,
+    )
+    await makeItATask()
+    expect(
+      await screen.findByText('Couldn’t hand “Why is my Mac slow?” to halyard. Nothing you said in it was found to hand over.'),
+    ).toBeTruthy()
+    expect(heard).not.toHaveBeenCalled()
+    expect(client.markTaskDone).not.toHaveBeenCalled()
   })
 })

@@ -9,9 +9,11 @@ import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { draftKey, draftOf, draftSent, setDraftText } from '../../shared/composer/drafts'
+import { sayToCoordinator } from '../../shared/composer/openCoordinator'
 import { releaseSending, sending, withQueued } from '../../shared/items/items'
 import { asideTitle } from '../../shared/tasks/asideTitle'
 import { ago } from '../../shared/words/time'
+import { saidInChat, taskOfChat } from './handOff'
 
 /*
  * The person's chats on this computer, on no project (docs/decisions/tasks.md,
@@ -23,7 +25,11 @@ import { ago } from '../../shared/words/time'
  * one it refuses comes back with a line saying why. A chat started from the home's ask shows
  * from the press, in the list after the pinned and open in the middle with
  * the person's words, while its task is made and its words go to it; it is
- * its own conversation once its thread has them.
+ * its own conversation once its thread has them. Made a task, a chat goes
+ * to the project's coordinator as a message, with everything the person said
+ * in it, and the person with it. It shows among the archived at once, and
+ * is put away only once the coordinator has taken it; where it hasn't, it
+ * is back as it was, with a line saying why.
  */
 
 export const chatsText = {
@@ -33,7 +39,13 @@ export const chatsText = {
   renameFailed: (title: string, why: string) => `Couldn’t rename ${title}. ${why}`,
   archiveFailed: (title: string, why: string) => `Couldn’t archive ${title}. ${why}`,
   startFailed: (why: string) => `Couldn’t start the chat. ${why}`,
+  handOffFailed: (title: string, project: string, why: string) => `Couldn’t hand ${title} to ${project}. ${why}`,
+  nothingSaid: 'Nothing you said in it was found to hand over.',
+  notTaken: 'Its coordinator didn’t take the message.',
 }
+
+/** Why a chat wasn't handed over, in its words: nothing of the person's in it, or the coordinator didn't take it. */
+class NotHandedOver extends Error {}
 
 /** How long an archive the runtime took waits for the board to say so, before the board is believed again. */
 const BELIEVED = 10_000
@@ -94,6 +106,8 @@ export function useChats({
   const [pinning, setPinning] = useState<ReadonlyMap<string, { readonly pinned: boolean; readonly at: number }>>(new Map())
   // Chats archived here, until the board says so.
   const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set())
+  // Chats being made tasks here, shown among the archived until they are archived, or back where they weren't handed over.
+  const [handing, setHanding] = useState<ReadonlySet<string>>(new Set())
   // Chats renamed here, by their new titles, until the board has them.
   const [renamed, setRenamed] = useState<ReadonlyMap<string, string>>(new Map())
   const [starting, setStarting] = useState<ReadonlyMap<string, Starting>>(new Map())
@@ -130,7 +144,7 @@ export function useChats({
     return [...ours, ...pinsRead.filter((taskId) => !pinning.has(taskId))]
   }, [pinsRead, pinning])
 
-  const settled = (task: BoardTask) => task.phase === 'settled' || archiving.has(task.taskId)
+  const settled = (task: BoardTask) => task.phase === 'settled' || archiving.has(task.taskId) || handing.has(task.taskId)
   /** A chat's title, as renamed here or as the board has it. */
   const titled = (task: BoardTask) => renamed.get(task.taskId) ?? task.title
 
@@ -266,6 +280,45 @@ export function useChats({
   }
 
   /**
+   * Makes a chat a task in a project: the person goes to its conversation at once (`go`), and the coordinator is told, with
+   * all the person said in the chat, read from its thread; the chat is put away once the coordinator took it, and stays,
+   * with why, where it didn't.
+   */
+  const makeTask = (taskId: string, project: { readonly id: string; readonly name: string }, go: () => void) => {
+    const chat = chats.find((task) => task.taskId === taskId)
+    const threadId = chat?.threadId ?? null
+    if (chat === undefined || threadId === null) return
+    setFailed(null)
+    const title = titled(chat)
+    const drop = () =>
+      setHanding((now) => {
+        if (!now.has(taskId)) return now
+        const next = new Set(now)
+        next.delete(taskId)
+        return next
+      })
+    void press({
+      show: () => {
+        setHanding((now) => new Set([...now, taskId]))
+        go()
+      },
+      send: async () => {
+        const said = await saidInChat(client, threadId)
+        if (said.length === 0) throw new NotHandedOver(chatsText.nothingSaid)
+        if (!(await sayToCoordinator(project.id, taskOfChat(title, said)))) throw new NotHandedOver(chatsText.notTaken)
+      },
+      kept: () => {
+        archive(taskId)
+        drop()
+      },
+      back: (error) => {
+        drop()
+        setFailed(chatsText.handOffFailed(quoted(title), project.name, error instanceof NotHandedOver ? error.message : messageOf(error)))
+      },
+    })
+  }
+
+  /**
    * A chat on no project, from the home's ask: open at once with the person's words, while its task is made, on `lead`, and the
    * words go to its thread. Where it didn't start, the home is back, the words in its composer, and a line says why.
    */
@@ -328,6 +381,7 @@ export function useChats({
     pin,
     rename,
     archive,
+    makeTask,
     start,
     /** Why the person's last move on a chat didn't go through; null for none. */
     failed,

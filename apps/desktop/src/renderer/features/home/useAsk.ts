@@ -70,7 +70,7 @@ export function useAsk({
     }
     keepAsked({ place, lead: chosen })
     draftSent(draftKey.home)
-    sayToCoordinator(place, words)
+    void sayToCoordinator(place, words)
     onTalk(place)
     return true
   }

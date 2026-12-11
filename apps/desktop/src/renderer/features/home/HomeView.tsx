@@ -1,6 +1,6 @@
 import { type DragEvent, useEffect, useState } from 'react'
 
-import type { HomeCall, HomeEvent, HomeTask, ThreadSnapshot } from '@althar/contracts'
+import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { type IconName, modKey } from '@althar/ui/foundations'
 import { ChatList, OtherHomes, type ProjectRef } from '@althar/ui/home'
@@ -24,7 +24,6 @@ import { shortFolder } from '../../shared/words/folders'
 import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import { canPick, queuedCountWords, queuedOfWords } from '../../shared/models/agents'
 import { draftKey, focusDraft } from '../../shared/composer/drafts'
-import { sayToCoordinator } from '../../shared/composer/openCoordinator'
 import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
 import type { DoneHere } from '../../shared/tasks/standing'
 import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
@@ -39,8 +38,8 @@ import { useModelNames } from '../../shared/models/modelNames'
 import { useOtherHomes } from '../../shared/computers/otherHomes'
 import { placeRefs, useChatPlace } from '../../shared/computers/chatPlace'
 import { TITLE } from '../../shared/tasks/asideTitle'
-import { ChatOpen, saidIn, taskOfChat } from './ChatOpen'
-import { type OpenChat, useChats } from './useChats'
+import { ChatOpen } from './ChatOpen'
+import { useChats } from './useChats'
 import { HomeAsk } from './HomeAsk'
 import { useAsk } from './useAsk'
 
@@ -206,13 +205,15 @@ export function HomeView({
   const ask = useAsk({ projects: places.map((one) => one.id), chats: chatPlace, agents: pickable, onStart: chats.start, onTalk })
   const listed = chats.listed(new Date(now))
   const opened = chats.open
-  // Make it a task: the chat goes to the project's coordinator, with what the person said in it as its thread has it, and is
-  // archived; its conversation opens there, and the home is bare when they come back.
-  const makeTask = (chat: Extract<OpenChat, { kind: 'chat' }>, projectId: string) => {
-    const thread = cache.getQueryData<ThreadSnapshot>(keys.thread(chat.threadId))
-    chats.archive(chat.taskId, onLeaveChat)
-    sayToCoordinator(projectId, taskOfChat(chat.title, thread === undefined ? [] : saidIn(thread)))
-    onTalk(projectId)
+  // Make it a task: the person goes to the project's conversation, and the home is bare when they come back; the chat goes to
+  // its coordinator, and is put away once it is taken (useChats).
+  const makeTask = (taskId: string, projectId: string) => {
+    const project = projects.find((one) => one.id === projectId)
+    if (project === undefined) return
+    chats.makeTask(taskId, project, () => {
+      onLeaveChat()
+      onTalk(projectId)
+    })
   }
   // The chat open, as its bar says it: one starting shows what it will have, waiting; one archived only its title, renamed still.
   const openChat = ((): HomeOpenChat | undefined => {
@@ -226,7 +227,7 @@ export function HomeView({
       pinned: opened.pinned,
       onPin: (pinned) => chats.pin(opened.taskId, pinned),
       projects: places,
-      onMakeTask: (projectId) => makeTask(opened, projectId),
+      onMakeTask: (projectId) => makeTask(opened.taskId, projectId),
       onArchive: () => chats.archive(opened.taskId),
     }
   })()

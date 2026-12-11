@@ -622,14 +622,23 @@ export function ProjectView({
   // Words put in the coordinator's composer from elsewhere (Run's Ask): its own conversation shows, over any aside. Words said
   // to it from elsewhere (the home's ask, a chat made a task) go as its composer's do, shown at once; where they didn't go,
   // they wait in its composer, under the line saying why.
-  useCoordinatorWanted(about, (words) => {
+  // Taken once its conversation is read: words said before there is a thread to say them in would go nowhere.
+  useCoordinatorWanted(model.coordinator === null ? null : about, (words) => {
     asides.back()
     setRoom(Room.Talk)
     if (words === null) return
     const giveBack = () => setDraft((current) => withQueued(current, words))
-    void model.say(words, chosen).then((accepted) => {
-      if (!accepted) giveBack()
-    }, giveBack)
+    // Whether the coordinator took them, for what said them: a chat made a task is put away only once it has.
+    return model.say(words, chosen).then(
+      (accepted) => {
+        if (!accepted) giveBack()
+        return accepted
+      },
+      () => {
+        giveBack()
+        return false
+      },
+    )
   })
   // A new aside's thread: what the coordinator's composer quotes into it, with no turn of its own yet.
   const asideItems = asides.items
