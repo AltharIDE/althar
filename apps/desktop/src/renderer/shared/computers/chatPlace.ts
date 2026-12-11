@@ -34,3 +34,18 @@ export const useChatPlace = (): ChatPlace | null => {
 /** The place among the projects a call is listed under: none where the home keeps no chats. */
 export const placeRefs = (place: ChatPlace | null): ReadonlyMap<string, ProjectRef> =>
   place === null ? new Map() : new Map([[place.projectId, place.ref]])
+
+/**
+ * Whether the person has a chat with no project on this computer, open or put away, as the place's board was read: the home is
+ * theirs then, with no project as with some, so their chats stay a press away and they can ask a new one.
+ */
+export const useChatsKept = (): boolean => {
+  const { client } = useServices()
+  const place = useChatPlace()?.projectId
+  const board = useQuery({ ...reads(client).board(place ?? ''), enabled: place !== undefined }).data
+  return place !== undefined && board !== undefined && chatsIn(board.tasks)
+}
+
+/** Whether a board's tasks hold a chat the person said something in. */
+export const chatsIn = (tasks: ReadonlyArray<{ readonly scratch?: boolean | undefined; readonly unsaid?: boolean | undefined }>) =>
+  tasks.some((task) => task.scratch === true && task.unsaid !== true)
