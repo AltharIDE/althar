@@ -60,7 +60,7 @@ export function otherMac(os: Os | null, arch: Arch, assets: readonly Asset[]): (
 let release: Promise<Asset[]> | undefined
 
 /** The latest published release's files, fetched once per page; none where the API doesn't answer. */
-const assetsOnce = () =>
+export const assetsOnce = () =>
   (release ??= fetch(LATEST_RELEASE)
     .then(async (r) => (r.ok ? (((await r.json()) as { assets?: Asset[] }).assets ?? []) : []))
     .catch((): Asset[] => []))

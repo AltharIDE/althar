@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the phone app, coming soon, three ways (Pocket.tsx): the hero's size of words, the phone the size of the hero's window. */
+/* PROTOTYPE (heroLab): the phone app, coming soon (Pocket.tsx): the hero's size of words, the phone standing in its light. */
 
 .pocket { position: relative; padding-top: 136px; }
 .wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
@@ -11,16 +11,11 @@
 
 .soon { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 15px 0 13px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: var(--t-1); background: rgba(48, 36, 18, 0.06); }
 .soon i { width: 7px; height: 7px; border-radius: 50%; background: var(--cobalt); box-shadow: 0 0 0 4px rgba(43, 59, 255, 0.14); }
-.soonBlue { color: #fff; background: rgba(255, 255, 255, 0.14); }
-.soonBlue i { background: #fff; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22); }
 
 .hear { display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 22px; border-radius: 999px; font: 600 15px/1 var(--font); letter-spacing: -0.01em; color: #fff; background: var(--cobalt); text-decoration: none; transition: background 160ms ease, transform 120ms ease; }
 .hear:hover { background: #1f35c8; }
 .hear:active { transform: scale(0.98); }
 .hear:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
-.hearBlue { color: #1f2ad8; background: #fff; }
-.hearBlue:hover { background: #eceeff; }
-.hearBlue:focus-visible { outline-color: #fff; }
 
 /* A notification, as a phone shows one: glass, the app's mark, two lines. */
 .note { position: absolute; z-index: 3; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; width: 330px; padding: 12px 16px 12px 12px; border-radius: 22px; font-size: 14px; line-height: 1.35; text-align: left; color: var(--t-1); background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 0 0 0.5px rgba(20, 20, 28, 0.08), 0 24px 44px -22px rgba(20, 24, 80, 0.4); animation: float 8s ease-in-out infinite; }
@@ -32,33 +27,14 @@
 .noteTop time { flex: none; font-size: 12.5px; color: var(--t-3); }
 @keyframes float { 50% { transform: translateY(-7px); } }
 
-/* X: the phone standing in Aurora's light, as the hero's window does, what it would tell you beside it. */
+/* The phone standing in Aurora's light, as the hero's window does, what it would tell you beside it. */
 .desk { position: relative; height: 680px; margin-top: 60px; overflow: hidden; border-radius: 22px; background-color: #f1efe8; background-position: center 78%; background-size: cover; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
 .desk .deskPhone { position: absolute; left: 50%; top: 64px; width: 340px; translate: -50% 0; }
 .n1 { left: 6%; top: 128px; }
 .n2 { right: 6%; top: 262px; animation-delay: -2.7s; }
 .n3 { left: 9%; top: 396px; animation-delay: -5.3s; }
 
-/* Y: one band of Althar's blue, the words in white, the phone rising out of its foot. */
-.band { position: relative; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 40px; min-height: 660px; overflow: hidden; padding-left: 80px; border-radius: 28px; color: #fff; background: radial-gradient(70% 80% at 78% 110%, rgba(176, 184, 255, 0.7), transparent 62%), radial-gradient(60% 70% at -5% -10%, rgba(122, 63, 240, 0.45), transparent 70%), #2b3bff; }
-.bandWords { display: grid; align-content: center; justify-items: start; gap: 24px; padding: 96px 0; }
-.y .title, .y .title em { color: #fff; }
-.y .line { color: rgba(255, 255, 255, 0.82); }
-.rise { position: relative; }
-.rise .risePhone { position: absolute; left: 50%; top: 92px; width: 360px; translate: -50% 0; }
-.rise .riseNote { left: calc(50% - 260px); top: 146px; animation-delay: -1.5s; }
 
-/* Z: three screens fanned in a soft light, what needs you in the middle, a word on each under them. */
-.fan { position: relative; height: 640px; margin-top: 60px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
-.fan::before { content: ''; position: absolute; inset: 22% 8% -30%; border-radius: 50%; background: radial-gradient(closest-side, rgba(43, 59, 255, 0.26), rgba(122, 63, 240, 0.08) 60%, transparent); filter: blur(20px); }
-.fan .fanPhone { position: absolute; left: 50%; top: 40px; width: 300px; }
-.fan .f0 { translate: calc(-50% - 300px) 64px; rotate: -6deg; }
-.fan .f1 { z-index: 2; width: 330px; translate: -50% 0; }
-.fan .f2 { translate: calc(-50% + 300px) 64px; rotate: 6deg; }
-.says { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; max-width: 980px; margin: 8px auto 0; padding: 0; list-style: none; text-align: center; }
-.says li { display: grid; align-content: start; gap: 6px; }
-.says b { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
-.says span { font-size: 15px; line-height: 1.45; color: var(--t-2); text-wrap: pretty; }
 
 @media (max-width: 1180px) {
   .n3 { display: none; }
@@ -70,16 +46,6 @@
   .n2 { display: none; }
   /* Narrower, what it tells you lands on the phone itself, as it would. */
   .n1 { left: 50%; top: 112px; width: 306px; translate: -50% 0; }
-  .band { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 48px; }
-  .bandWords { padding: 72px 0 40px; }
-  .rise { height: 520px; }
-  .rise .risePhone { top: 0; width: 330px; }
-  .rise .riseNote { left: 50%; top: 48px; width: 298px; translate: -50% 0; }
-  .fan { height: 560px; }
-  .fan .fanPhone { width: 240px; }
-  .fan .f0 { translate: calc(-50% - 220px) 56px; }
-  .fan .f1 { width: 270px; }
-  .fan .f2 { translate: calc(-50% + 220px) 56px; }
 }
 @media (max-width: 699px) {
   .pocket { padding-top: 104px; }
@@ -93,17 +59,6 @@
   .n1 { top: 86px; width: 264px; }
   .note { grid-template-columns: 30px minmax(0, 1fr); gap: 9px; padding: 8px 12px 8px 8px; border-radius: 16px; font-size: 12.5px; }
   .app { width: 30px; height: 30px; border-radius: 8px; }
-  .band { margin: 0 calc(-1 * var(--gut)); padding: 0 var(--gut); border-radius: 0; }
-  .bandWords { padding: 64px 0 36px; gap: 18px; }
-  .rise { height: 440px; }
-  .rise .risePhone { width: min(290px, 80%); }
-  .rise .riseNote { top: 42px; width: 252px; }
-  .fan { height: 460px; margin: 44px calc(-1 * var(--gut)) 0; }
-  .fan .fanPhone { width: 180px; top: 56px; }
-  .fan .f0 { translate: calc(-50% - 120px) 40px; }
-  .fan .f1 { top: 24px; width: 220px; }
-  .fan .f2 { translate: calc(-50% + 120px) 40px; }
-  .says { grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .note { animation: none; }

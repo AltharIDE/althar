@@ -1,0 +1,61 @@
+/* PROTOTYPE (heroLab): where the page says the systems Althar runs on, five ways (Systems.tsx). */
+
+/* 1, Wears: a glass switch on the light, under the window. */
+.wear { position: absolute; left: 50%; bottom: 26px; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 5px 5px 5px 16px; translate: -50% 0; border-radius: 999px; white-space: nowrap; background: rgba(255, 255, 255, 0.55); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 10px 30px -16px rgba(20, 24, 80, 0.4); }
+.wearSay { font-size: 13px; font-weight: 500; color: var(--t-2); }
+.wearPick { display: flex; gap: 2px; }
+.wearOne { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border: 0; border-radius: 999px; font: 500 13.5px/1 var(--font); color: var(--t-2); background: none; cursor: pointer; transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease; }
+.wearOne:hover { color: var(--t-1); }
+.wearOne[aria-checked='true'] { color: var(--t-1); background: #fff; box-shadow: 0 1px 3px rgba(20, 20, 23, 0.12); }
+.wearOne:active { transform: scale(0.97); }
+.wearOne:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+
+/* 2, Menu: the download button split, every build under its chevron. */
+.split { position: relative; display: inline-flex; }
+.split .splitGet { padding-right: 18px; border-radius: 999px 0 0 999px; }
+.split .splitGet svg { stroke: none; }
+.split .splitMore { justify-content: center; width: 44px; padding: 0; border: 0; border-radius: 0 999px 999px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.3); cursor: pointer; }
+.split .splitMore[aria-expanded='true'] { background: #1f35c8; }
+.menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; width: 396px; padding: 6px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 24px 48px -20px rgba(20, 20, 23, 0.35); transform-origin: top left; animation: drop 160ms var(--ease) both; }
+@keyframes drop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.menuRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; }
+.menuOs { display: inline-flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; color: var(--t-1); }
+.menuBuilds { display: flex; gap: 4px; }
+.menuBuilds a { padding: 7px 11px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--t-2); text-decoration: none; background: rgba(20, 20, 23, 0.045); transition: background 140ms ease, color 140ms ease; }
+.menuBuilds a:hover { color: #1f35c8; background: rgba(43, 59, 255, 0.08); }
+.brew { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 7px 7px 12px; border-radius: 11px; background: #f4f2ec; }
+.brew code { overflow: hidden; font: 11.5px/1.3 var(--mono); white-space: nowrap; text-overflow: ellipsis; color: var(--t-2); }
+.brew button { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 7px; font: 600 12px var(--font); color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1); cursor: pointer; }
+
+/* 3, Under: a quiet line under the buttons. */
+.others { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: -10px; font-size: 14px; color: var(--t-3); }
+.otherOne { display: inline-flex; align-items: center; gap: 4px; }
+.otherOne a { display: inline-flex; align-items: center; gap: 6px; padding-bottom: 1px; font-weight: 500; color: var(--t-1); text-decoration: none; border-bottom: 1px solid rgba(20, 20, 23, 0.18); transition: color 140ms ease, border-color 140ms ease; }
+.otherOne a:hover { color: #1f35c8; border-color: currentColor; }
+
+/* 4, Line: the systems at the end of the hero's line, each with its mark. */
+.inline { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; color: var(--t-1); }
+.inline svg { align-self: center; translate: 0 -1px; }
+
+/* 5, Downloads: every system's builds on the end's light, under its button. */
+.downloads { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: min(900px, 100%); margin: 44px auto 0; padding: 0; list-style: none; text-align: left; }
+.system { --os-belly: #3a49ff; display: grid; align-content: start; gap: 14px; padding: 20px; border-radius: 18px; color: #fff; background: rgba(255, 255, 255, 0.12); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+.systemName { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.systemBuilds { display: flex; flex-wrap: wrap; gap: 8px; }
+.systemBuilds a { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--t-1); text-decoration: none; background: #fff; transition: color 140ms ease; }
+.systemBuilds a:hover { color: #1f35c8; }
+.systemBuilds svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.systemBrew { font: 11.5px/1.45 var(--mono); color: rgba(255, 255, 255, 0.78); overflow-wrap: anywhere; }
+
+@media (max-width: 699px) {
+  .wear { position: relative; left: auto; bottom: auto; margin-top: 18px; translate: none; padding-left: 12px; }
+  .wearSay { display: none; }
+  .wearOne { padding: 0 11px; font-size: 13px; }
+  .split { flex: 1 1 auto; }
+  .split .splitGet { flex: 1; justify-content: center; }
+  .split .splitMore { flex: none; }
+  .menu { width: min(360px, calc(100vw - 2 * var(--gut))); }
+  .menuRow { flex-wrap: wrap; }
+  .downloads { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .menu { animation: none; } }

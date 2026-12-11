@@ -14,15 +14,17 @@ import { LabBar, useLab } from './LabBar'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
+import { Downloads } from './sections/Systems'
 import { COPY } from './Title'
 
 /*
  * PROTOTYPE (heroLab): the redesigned home page, at the root while the home
  * page as it was stands at /next (app/App.tsx). Its first screen as picked
- * (HeroB), its foot in the direction the lab's bar has on; then the
- * features (features/Grid), the phone app coming soon, as loud as the hero
- * (sections/Pocket), the community (sections/Discord), each in the take the
- * bar has on, and of the story as it was, the scenes kept: the review, the
+ * (HeroB), the agents drifting by at its foot, and where it says the
+ * systems it runs on in the spot the lab's bar has on (sections/Systems);
+ * then the features (features/Grid), the phone app coming soon, as loud as
+ * the hero (sections/Pocket), the community in the take the bar has on
+ * (sections/Discord), and of the story as it was, the scenes kept: the review, the
  * connections on the page's paper, the notch, the app's screens
  * (sections/Gallery, with nothing tied to the scroll) and the download; then
  * the footer, saying the slogan.
@@ -39,7 +41,7 @@ export function NewHome() {
         <Nav />
       </div>
       <HeroB
-        foot={lab.foot}
+        systems={lab.systems}
         nav={
           <div className={s.narrow}>
             <NavSpace />
@@ -48,13 +50,13 @@ export function NewHome() {
       />
       <main id="main" tabIndex={-1} className={st.story}>
         <Grid />
-        <Pocket take={lab.phone} />
+        <Pocket />
         <Discord take={lab.discord} />
         <ReviewScene />
         <Connect paper />
         <Notch />
         <Gallery />
-        <End />
+        <End {...(lab.systems === '5' ? { more: <Downloads /> } : {})} />
         <Altitude />
       </main>
       <Footer statement={SLOGAN} small />

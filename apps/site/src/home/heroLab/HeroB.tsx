@@ -1,10 +1,14 @@
-import { type ReactNode, type RefObject, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 
+import { detectOs, type Os } from '../../shared/OsMark'
+import { WindowChrome } from '../bodies/kit/Tabs'
+import { Actions } from './Actions'
 import { Foot } from './Foot'
-import type { FootId } from './LabBar'
+import type { SystemsId } from './LabBar'
 import { Roles } from './Roles'
 import { ROUND, Screen, useChapters, type View } from './Screen'
 import { Stage } from './Stage'
+import { CHROME, MenuActions, Others, SystemsLine, Wear } from './sections/Systems'
 import { COPY } from './Title'
 
 /*
@@ -13,7 +17,10 @@ import { COPY } from './Title'
  * "Built for designers, engineers and design engineers.", each a word you
  * press. Designers see a canvas drawn, engineers a task planned, built,
  * reviewed and merged, and design engineers both, one after the other. At its
- * foot, the direction the lab's bar has on (Foot).
+ * foot, the agents drifting by (Foot). Where it says the systems it runs on
+ * is the lab's bar's to pick (sections/Systems): its window in the reader's
+ * system's frame, the download button's menu, a line under the buttons, or
+ * the end of its line; the fifth is at the page's end.
  */
 
 type Who = 'designers' | 'engineers' | 'both'
@@ -34,18 +41,38 @@ function Shown({ views, box }: { views: readonly View[]; box: RefObject<HTMLDivE
   return <Screen key={turn} view={on} />
 }
 
-export function HeroB({ nav, foot }: { nav?: ReactNode; foot: FootId }) {
+export function HeroB({ nav, systems }: { nav?: ReactNode; systems: SystemsId }) {
   const box = useRef<HTMLDivElement>(null)
   const [who, setWho] = useState<Who>('engineers')
+  // The reader's system, once the page is in a browser (the prerender has none); a Mac's where it can't be told.
+  const [wear, setWear] = useState<Os>('mac')
+  useEffect(() => {
+    const os = detectOs()
+    if (os) setWear(os)
+  }, [])
+  const wears = systems === '1'
   return (
     <div ref={box}>
-      <Stage
-        nav={nav}
-        line={COPY.line}
-        view={<Shown key={who} views={SHOWS[who]} box={box} />}
-        under={<Roles items={ROLES} on={who} onPick={setWho} />}
-        foot={<Foot take={foot} />}
-      />
+      <WindowChrome.Provider value={wears ? CHROME[wear] : undefined}>
+        <Stage
+          nav={nav}
+          line={systems === '4' ? <SystemsLine /> : COPY.line}
+          actions={
+            systems === '2' ? (
+              <MenuActions />
+            ) : systems === '3' ? (
+              <>
+                <Actions />
+                <Others />
+              </>
+            ) : undefined
+          }
+          view={<Shown key={who} views={SHOWS[who]} box={box} />}
+          onDesk={wears ? <Wear os={wear} onPick={setWear} /> : null}
+          under={<Roles items={ROLES} on={who} onPick={setWho} />}
+          foot={<Foot />}
+        />
+      </WindowChrome.Provider>
     </div>
   )
 }

@@ -21,6 +21,8 @@ export function Stage({
   view,
   under,
   foot,
+  actions,
+  onDesk,
 }: {
   nav?: ReactNode
   line: ReactNode
@@ -28,8 +30,12 @@ export function Stage({
   view: ReactNode
   /** Under the light: how you choose what the window shows. */
   under?: ReactNode
-  /** The hero's last word: where it runs, the agents, how to install it. */
+  /** The hero's last word: the agents it runs. */
   foot?: ReactNode
+  /** In place of the two buttons, where a direction changes them. */
+  actions?: ReactNode
+  /** On the light, beside the window. */
+  onDesk?: ReactNode
 }) {
   return (
     <header className={s.hero} data-km={KM.hero}>
@@ -39,13 +45,14 @@ export function Stage({
           <Title className={s.title} />
           <div className={s.side}>
             <p className={s.line}>{line}</p>
-            <Actions />
+            {actions ?? <Actions />}
           </div>
         </div>
         <div className={s.desk} style={{ backgroundImage: `url(${light})` }}>
           <div className={s.screen} data-fit-box="">
             {view}
           </div>
+          {onDesk}
         </div>
         {under}
         {foot}

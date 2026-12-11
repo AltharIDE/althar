@@ -4,51 +4,35 @@ import s from './LabBar.module.css'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the hero's foot (1 to 8), the phone app's section (X to Z) and the
- * community section (A to C), by its buttons or those keys. The address
- * keeps them (`?foot=2&phone=y&discord=b`), so a reload or a shared link
- * opens on them.
+ * where the page says the systems Althar runs on (1 to 5) and the community
+ * section (A to C), by its buttons or those keys. The address keeps both
+ * (`?systems=2&discord=b`), so a reload or a shared link opens on them.
  */
 
-export const FEET = [
-  { id: '1', name: 'Marks', note: 'One row of marks, the agents then the systems, a word over each' },
-  { id: '2', name: 'Tiles', note: 'The agents as tiles, as their apps’ icons stand, the systems apart' },
-  { id: '3', name: 'Arc', note: 'The agents on an arc over Althar’s mark' },
-  { id: '4', name: 'None', note: 'No foot: the hero ends at its window' },
-  { id: '5', name: 'Stack', note: 'The marks overlapping in one short line, a few words, then the systems' },
-  { id: '6', name: 'Dock', note: 'The marks as apps on a glass shelf, swelling under the pointer' },
-  { id: '7', name: 'Wires', note: 'Each mark wired into Althar’s, as the features draw' },
-  { id: '8', name: 'Drift', note: 'The marks and their names drifting slowly by' },
+export const SYSTEMS = [
+  { id: '1', name: 'Window', note: 'The hero’s window in the frame it has on your system, a switch on the light for the others' },
+  { id: '2', name: 'Menu', note: 'The download button splits, its chevron opening every build and Homebrew’s line' },
+  { id: '3', name: 'Under', note: 'A line under the hero’s buttons naming the systems you aren’t on' },
+  { id: '4', name: 'Line', note: 'The hero’s line ends on the three, each with its mark' },
+  { id: '5', name: 'End', note: 'Every system’s builds under the download at the page’s end' },
 ] as const
-export type FootId = (typeof FEET)[number]['id']
-
-export const PHONES = [
-  { id: 'x', name: 'Light', note: 'The words over the phone standing in Aurora’s light, its notifications beside it' },
-  { id: 'y', name: 'Cobalt', note: 'One band of Althar’s blue, the phone rising out of its foot' },
-  { id: 'z', name: 'Trio', note: 'Three of its screens fanned, a word on each' },
-] as const
-export type PhoneId = (typeof PHONES)[number]['id']
+export type SystemsId = (typeof SYSTEMS)[number]['id']
 
 export const DISCORDS = [
-  { id: 'a', name: 'Conversation', note: '#general alone, a message landing at a time, as one white card' },
-  { id: 'b', name: 'Answers', note: 'Three questions people ask, each with the team’s answer' },
-  { id: 'c', name: 'Rooms', note: 'The channels, each with what it’s for, office hours to book' },
+  { id: 'a', name: 'Wall', note: 'Questions and the team’s answers drifting by, the rooms going the other way' },
+  { id: 'b', name: 'Doors', note: 'Two ways to talk to the people who build it: the chat, and twenty minutes face to face' },
+  { id: 'c', name: 'Ask', note: 'A box asking the people who build it, a real question typed into it and answered' },
 ] as const
 export type DiscordId = (typeof DISCORDS)[number]['id']
 
-const isFoot = (v: string | null): v is FootId => FEET.some((d) => d.id === v)
-const isPhone = (v: string | null): v is PhoneId => PHONES.some((d) => d.id === v)
+const isSystems = (v: string | null): v is SystemsId => SYSTEMS.some((d) => d.id === v)
 const isDiscord = (v: string | null): v is DiscordId => DISCORDS.some((d) => d.id === v)
 const asked = (key: string) => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(key))
 
 export function useLab() {
-  const [foot, setFoot] = useState<FootId>(() => {
-    const v = asked('foot')
-    return isFoot(v) ? v : '1'
-  })
-  const [phone, setPhone] = useState<PhoneId>(() => {
-    const v = asked('phone')
-    return isPhone(v) ? v : 'x'
+  const [systems, setSystems] = useState<SystemsId>(() => {
+    const v = asked('systems')
+    return isSystems(v) ? v : '1'
   })
   const [discord, setDiscord] = useState<DiscordId>(() => {
     const v = asked('discord')
@@ -57,12 +41,11 @@ export function useLab() {
 
   useEffect(() => {
     const url = new URL(window.location.href)
-    url.searchParams.set('foot', foot)
-    url.searchParams.set('phone', phone)
+    url.searchParams.set('systems', systems)
     url.searchParams.set('discord', discord)
-    for (const old of ['features', 'frame']) url.searchParams.delete(old)
+    for (const old of ['features', 'frame', 'foot', 'phone']) url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
-  }, [foot, phone, discord])
+  }, [systems, discord])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -71,8 +54,7 @@ export function useLab() {
       // Typing, or moving through a control of the page's own, keeps its keys.
       if (at?.closest('input, textarea, [contenteditable], [role="radiogroup"], [role="tablist"]')) return
       const key = e.key.toLowerCase()
-      if (isFoot(key)) setFoot(key)
-      else if (isPhone(key)) setPhone(key)
+      if (isSystems(key)) setSystems(key)
       else if (isDiscord(key)) setDiscord(key)
       else return
       e.preventDefault()
@@ -81,24 +63,23 @@ export function useLab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  return { foot, setFoot, phone, setPhone, discord, setDiscord }
+  return { systems, setSystems, discord, setDiscord }
 }
 
-export function LabBar({ foot, setFoot, phone, setPhone, discord, setDiscord }: ReturnType<typeof useLab>) {
+export function LabBar({ systems, setSystems, discord, setDiscord }: ReturnType<typeof useLab>) {
   return (
-    <div className={s.bar} role="group" aria-label="Directions for the hero's foot, the phone app and the community section (prototype)">
-      <span className={s.name}>Foot</span>
-      {FEET.map((d) => (
-        <button key={d.id} type="button" className={s.option} aria-pressed={d.id === foot} title={d.note} onClick={() => setFoot(d.id)}>
+    <div className={s.bar} role="group" aria-label="Directions for the systems and the community section (prototype)">
+      <span className={s.name}>Systems</span>
+      {SYSTEMS.map((d) => (
+        <button
+          key={d.id}
+          type="button"
+          className={s.option}
+          aria-pressed={d.id === systems}
+          title={d.note}
+          onClick={() => setSystems(d.id)}
+        >
           <kbd>{d.id}</kbd>
-          <span>{d.name}</span>
-        </button>
-      ))}
-      <span className={s.rule} aria-hidden="true" />
-      <span className={s.name}>Phone</span>
-      {PHONES.map((d) => (
-        <button key={d.id} type="button" className={s.option} aria-pressed={d.id === phone} title={d.note} onClick={() => setPhone(d.id)}>
-          <kbd>{d.id.toUpperCase()}</kbd>
           <span>{d.name}</span>
         </button>
       ))}
