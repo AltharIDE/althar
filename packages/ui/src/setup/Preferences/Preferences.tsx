@@ -74,10 +74,13 @@ export function SettingGroup({ title, note, action, headingLevel = 2, children, 
     return (
       <section aria-labelledby={id} className={cx(p.section, className)} {...rest}>
         <header className={p.sectionHead}>
-          <Heading level={headingLevel} id={id} className={p.sectionTitle}>
-            {title}
+          {/* The ⓘ beside the name, not in it: the section is named by its name alone. */}
+          <span className={p.sectionName}>
+            <Heading level={headingLevel} id={id} className={p.sectionTitle}>
+              {title}
+            </Heading>
             {note !== undefined && <SettingInfo text={{ label: `About ${title.toLowerCase()}` }}>{note}</SettingInfo>}
-          </Heading>
+          </span>
           {action !== undefined && <div className={p.sectionAction}>{action}</div>}
         </header>
         <div className={p.sectionBody}>{children}</div>
@@ -229,6 +232,15 @@ export interface KeepAwakeProps {
 /** Whether Althar keeps the Mac from sleeping while work runs, and, in a well under it, whether on battery as well. */
 export function KeepAwake({ on, onChange, onBattery, onBatteryChange, text }: KeepAwakeProps) {
   const t = { ...keepAwakeText, ...text }
+  const page = useInSettingsPage()
+  // On a settings page, on battery is a row of its own set in under it, as a row that depends on another is there.
+  if (page)
+    return (
+      <>
+        <SettingSwitch title={t.title} note={t.note} checked={on} onChange={onChange} />
+        <SettingSwitch title={t.battery} checked={onBattery} onChange={onBatteryChange} disabled={!on} indent />
+      </>
+    )
   return (
     <SettingSwitch
       title={t.title}
@@ -474,6 +486,8 @@ export function AgentsAtOnce({
 
 export interface OpenFilesInText {
   title: string
+  /** What the choice is for, under the section's ⓘ. */
+  note: string
   /** With no editor found: what will be here, and how one gets here. */
   none: string
   noneLine: string
@@ -483,6 +497,7 @@ export interface OpenFilesInText {
 
 export const openFilesInText: OpenFilesInText = {
   title: 'Open files in',
+  note: 'A task’s files and its folder open in this editor, from its changes, its conversation and its menu.',
   none: 'No editor found',
   noneLine: `Install an editor such as VS Code, Cursor or Zed, and it shows here. Until then, files open in ${device.files}.`,
   lookAgain: 'Look again',
@@ -504,59 +519,60 @@ export interface OpenFilesInProps<V extends string> {
   onLookAgain?: () => void
   /** Looking for them again is under way. */
   looking?: boolean
-  /** The rank of the heading that says none was found. */
+  /** The rank of the section's name; the heading that says none was found is one under it. */
   headingLevel?: HeadingLevel
   text?: Partial<OpenFilesInText>
 }
 
-/** Which editor a task's files and folder open in, each by its own icon; with none found, what will be here and how one gets here. */
+/**
+ * Which editor a task's files and folder open in: a section, each editor by its own icon on its panel; with none found,
+ * what will be here and how one gets here.
+ */
 export function OpenFilesIn<V extends string>({
   editors,
   value,
   onChange,
   onLookAgain,
   looking = false,
-  headingLevel = 3,
+  headingLevel = 2,
   text,
 }: OpenFilesInProps<V>) {
   const t = { ...openFilesInText, ...text }
-  const id = useId()
-  if (editors.length === 0)
-    return (
-      <EmptyState
-        icon="file"
-        title={t.none}
-        line={t.noneLine}
-        headingLevel={headingLevel}
-        {...(onLookAgain === undefined
-          ? {}
-          : {
-              actions: (
-                <Button size="small" icon="reload" busy={looking} onClick={onLookAgain}>
-                  {t.lookAgain}
-                </Button>
-              ),
-            })}
-      />
-    )
   return (
-    <div className={s.block}>
-      <span id={id} className={s.title}>
-        {t.title}
-      </span>
-      <Choices
-        label={t.title}
-        layout="tiles"
-        className={s.editors}
-        options={editors.map((editor) => ({
-          value: editor.value,
-          title: editor.label,
-          picture: editor.picture ?? <span className={s.letter}>{editor.label.slice(0, 1)}</span>,
-        }))}
-        value={value}
-        onChange={onChange}
-      />
-    </div>
+    <SettingGroup title={t.title} note={t.note} headingLevel={headingLevel}>
+      {editors.length === 0 ? (
+        <EmptyState
+          icon="file"
+          title={t.none}
+          line={t.noneLine}
+          headingLevel={Math.min(headingLevel + 1, 6) as HeadingLevel}
+          {...(onLookAgain === undefined
+            ? {}
+            : {
+                actions: (
+                  <Button size="small" icon="reload" busy={looking} onClick={onLookAgain}>
+                    {t.lookAgain}
+                  </Button>
+                ),
+              })}
+        />
+      ) : (
+        <SettingList className={s.editorsPanel}>
+          <Choices
+            label={t.title}
+            layout="tiles"
+            className={s.editors}
+            options={editors.map((editor) => ({
+              value: editor.value,
+              title: editor.label,
+              picture: editor.picture ?? <span className={s.letter}>{editor.label.slice(0, 1)}</span>,
+            }))}
+            value={value}
+            onChange={onChange}
+          />
+        </SettingList>
+      )}
+    </SettingGroup>
   )
 }
 

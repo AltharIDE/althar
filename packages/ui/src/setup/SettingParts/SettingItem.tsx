@@ -92,6 +92,7 @@ export function SettingItem({
       data-opened={(folds && opened) || undefined}
       data-picture={picture || undefined}
       data-actions={actions !== undefined || undefined}
+      data-opens={onOpen !== undefined || undefined}
       data-fresh={fresh || undefined}
     >
       {onOpen !== undefined ? (

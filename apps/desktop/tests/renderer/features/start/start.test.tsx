@@ -72,8 +72,13 @@ const withWays = (ways: AgentStatus['ways'], ...accounts: AgentStatus['accounts'
   }
 }
 
-/** The Codex accounts, on the Settings tab's agents. */
-const codexAccounts = () => screen.findByRole('list', { name: 'Codex accounts' })
+/** The Codex accounts, on the Settings tab's agents: Codex opened by its module, where it isn't open already. */
+const codexAccounts = async () => {
+  const shown = screen.queryByRole('list', { name: 'Codex accounts' })
+  if (shown !== null) return shown
+  await userEvent.click(await screen.findByRole('button', { name: /^Codex/ }))
+  return screen.findByRole('list', { name: 'Codex accounts' })
+}
 
 const work = { ...usual('acc_work', 'signed_in'), name: 'work', home: '/Users/me/work' }
 

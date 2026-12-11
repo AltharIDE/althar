@@ -1,22 +1,23 @@
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 
+import type { IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
-import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { SettingGroup } from '../Preferences/Preferences'
+import { SettingItem, SettingItems } from '../SettingParts/SettingItem'
 import s from './Storage.module.css'
 
 /*
- * Where Althar keeps its data, and how big each place is (About › Storage),
- * as a tile each: the task folders, the profile and the logs, each with its
- * size, its share of the whole once every size is in, and the way to open it
- * in the system's file manager, whose tooltip says the path. The place that
- * can be freed leads, wider and in a well, with the way to free it. A size is
- * worked out away from the window and can take a while for task folders, so
- * it says it is being measured; one that ran out of time is an estimate, and
- * says so; a folder that isn't there says that. The figures are kept for the
- * session, and Measure again takes them anew.
+ * Where Althar keeps its data, and how big each place is (About › Storage), as a module each on one panel, as a
+ * settings page draws what it keeps: the task folders, the profile and the logs, each with its path under its name,
+ * and at its end its share of the whole, once every size is in, and its size. What a place can do shows over its end
+ * on hover or focus: copy its path, and open it in the system's file manager, whose tooltip says the path too. The
+ * place that can be freed leads, with the way to free it always in sight. A size is worked out away from the window
+ * and can take a while for task folders, so it says it is being measured; one that ran out of time is an estimate,
+ * and says so; a folder that isn't there says that. What a place has to say beyond that, entries it couldn't read or
+ * why it couldn't be opened, goes flat under it. The figures are kept for the session, and Measure again takes them
+ * anew.
  */
 
 /** What measuring a place has come to. */
@@ -34,7 +35,11 @@ export type StorageFigure =
 export interface StoragePlaceRow {
   readonly id: string
   readonly title: string
+  /** Its picture, on its round: a folder unless said. */
+  readonly icon?: IconName
   readonly path: string
+  /** The path as the person reads it under its name, such as from ~; the path itself where left out. */
+  readonly shown?: string
   readonly figure: StorageFigure
   /** Why it couldn't be opened, after a Show that failed. */
   readonly problem?: string
@@ -130,70 +135,92 @@ export function Storage({ places, onShow, onMeasureAgain, freeUp, copy, text, he
       title={t.title}
       headingLevel={headingLevel}
       action={
-        <LinkButton onClick={onMeasureAgain} disabled={measuring}>
+        <Button variant="quiet" size="small" icon="reload" disabled={measuring} onClick={onMeasureAgain}>
           {t.measureAgain}
-        </LinkButton>
+        </Button>
       }
     >
-      <ul className={s.tiles}>
+      <SettingItems label={t.title} className={s.places}>
         {ordered.map((place) => {
           const lead = freeUp?.id === place.id
+          const unreadable = place.figure.state === 'done' ? (place.figure.unreadable ?? 0) : 0
+          const said = place.problem !== undefined || refused === place.id || unreadable > 0
           return (
-            <li key={place.id} className={cx(s.tile, lead && s.lead)}>
-              <span className={s.title}>{place.title}</span>
-              {whole > 0 && place.figure.state === 'done' && <span className={s.share}>{t.share(place.figure.bytes / whole)}</span>}
-              <Figure figure={place.figure} t={t} />
-              {(place.problem !== undefined || refused === place.id) && (
-                <span className={s.problem}>
-                  {place.problem !== undefined && <span role="alert">{t.couldntOpen(place.problem)}</span>}
-                  {/* The clipboard refused it: the path, selected, to copy by hand. */}
-                  {refused === place.id && place.path !== '' ? (
-                    <PathField path={place.path} label={t.pathOf(place.title)} />
-                  ) : (
-                    // The file manager didn't open: the path, to copy.
-                    place.path !== '' && <span className={s.path}>{place.path}</span>
-                  )}
+            <SettingItem
+              key={place.id}
+              className={s.place}
+              icon={place.icon ?? 'folder'}
+              name={place.title}
+              {...(place.path === '' ? {} : { detail: place.shown ?? place.path, mono: true })}
+              aside={
+                <span className={s.end}>
+                  {whole > 0 && place.figure.state === 'done' && <span className={s.share}>{t.share(place.figure.bytes / whole)}</span>}
+                  <Figure figure={place.figure} t={t} />
                 </span>
-              )}
-              <span className={s.actions}>
-                {/* Nothing to free where the folder isn't there. */}
-                {lead && place.figure.state !== 'missing' && (
-                  <Button size="small" trailingIcon="arrow" onClick={freeUp.onFreeUp}>
-                    {t.freeUp}
+              }
+              actions={
+                <>
+                  {place.path !== '' && (
+                    <CopyButton
+                      ghost
+                      value={place.path}
+                      text={{ copy: t.copyPath(place.title) }}
+                      write={(path) =>
+                        write(path).then(
+                          () => setRefused((was) => (was === place.id ? null : was)),
+                          (failure: unknown) => {
+                            setRefused(place.id)
+                            throw failure
+                          },
+                        )
+                      }
+                    />
+                  )}
+                  <Button
+                    variant="quiet"
+                    size="small"
+                    icon="folder"
+                    className={s.show}
+                    disabled={place.figure.state === 'missing'}
+                    aria-label={t.showLabel(t.show, place.title)}
+                    title={place.path === '' ? t.show : `${t.show}: ${place.path}`}
+                    onClick={() => onShow(place.id)}
+                  >
+                    {''}
                   </Button>
-                )}
-                {place.path !== '' && (
-                  <CopyButton
-                    ghost
-                    value={place.path}
-                    text={{ copy: t.copyPath(place.title) }}
-                    write={(path) =>
-                      write(path).then(
-                        () => setRefused((was) => (was === place.id ? null : was)),
-                        (failure: unknown) => {
-                          setRefused(place.id)
-                          throw failure
-                        },
-                      )
-                    }
-                  />
-                )}
-                <Button
-                  size="small"
-                  icon="folder"
-                  className={s.show}
-                  disabled={place.figure.state === 'missing'}
-                  aria-label={t.showLabel(t.show, place.title)}
-                  title={place.path === '' ? t.show : `${t.show}: ${place.path}`}
-                  onClick={() => onShow(place.id)}
-                >
-                  {''}
-                </Button>
-              </span>
-            </li>
+                </>
+              }
+              // Nothing to free where the folder isn't there.
+              {...(lead && place.figure.state !== 'missing'
+                ? {
+                    control: (
+                      <Button size="small" trailingIcon="arrow" onClick={freeUp.onFreeUp}>
+                        {t.freeUp}
+                      </Button>
+                    ),
+                  }
+                : {})}
+              {...(said
+                ? {
+                    opened: true,
+                    open: (
+                      <span className={s.said}>
+                        {unreadable > 0 && <span className={s.fine}>{t.unreadable(unreadable)}</span>}
+                        {place.problem !== undefined && (
+                          <span role="alert" className={s.problem}>
+                            {t.couldntOpen(place.problem)}
+                          </span>
+                        )}
+                        {/* The clipboard refused it: the path, selected, to copy by hand. */}
+                        {refused === place.id && place.path !== '' && <PathField path={place.path} label={t.pathOf(place.title)} />}
+                      </span>
+                    ),
+                  }
+                : {})}
+            />
           )
         })}
-      </ul>
+      </SettingItems>
     </SettingGroup>
   )
 }
@@ -208,9 +235,7 @@ function PathField({ path, label }: { path: string; label: string }) {
     field.current?.focus()
     field.current?.select()
   }, [])
-  return (
-    <input ref={field} className={cx(s.path, s.field)} readOnly value={path} aria-label={label} onFocus={(e) => e.currentTarget.select()} />
-  )
+  return <input ref={field} className={s.path} readOnly value={path} aria-label={label} onFocus={(e) => e.currentTarget.select()} />
 }
 
 function Figure({ figure, t }: { figure: StorageFigure; t: StorageText }) {
@@ -232,7 +257,6 @@ function Figure({ figure, t }: { figure: StorageFigure; t: StorageText }) {
     <span className={s.figure}>
       {bound && at > 0 && <small>{words.slice(0, at)}</small>}
       {bound && at > 0 ? size : words}
-      {unreadable > 0 && <span className={s.fine}>{t.unreadable(unreadable)}</span>}
     </span>
   )
 }

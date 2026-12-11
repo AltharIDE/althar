@@ -172,7 +172,7 @@ describe('the Settings tab', () => {
     )
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: pinned })) })
     withServices(<Settings />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*Not on this Mac/ }))
     expect(within(screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })).getByText(/1\.3\.0/)).toBeTruthy()
   })
 
@@ -210,7 +210,8 @@ describe('the Settings tab', () => {
     withServices(<Settings at="appearance" />, client)
     const places = await screen.findByRole('radiogroup', { name: 'In other apps' })
     await waitFor(() => expect(screen.queryByText('An example, until work is under way')).toBeNull())
-    expect(screen.getByText(text.edgeNote)).toBeTruthy()
+    // What the section is for stays under its ⓘ.
+    expect(screen.getByRole('button', { name: 'About in other apps' })).toBeTruthy()
     expect(places.textContent).toContain('Spike the cache')
   })
 

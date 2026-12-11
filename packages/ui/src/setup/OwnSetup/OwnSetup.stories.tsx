@@ -5,6 +5,7 @@ import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup/setup'
 import { Accounts } from '../Accounts/Accounts'
 import { AgentTabList, AgentTabPanel, AgentTabs } from '../AgentTabs/AgentTabs'
 import { ModelSwitches } from '../ModelSwitches/ModelSwitches'
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
 import { OwnSetup, type OwnSetupPartView, type OwnSetupProps } from './OwnSetup'
 
 /**
@@ -71,12 +72,12 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Under Claude Code's accounts: each part that didn't load, a file by where it is, a part of one by itself and then its file. */
+/** Under Claude Code's accounts: each part that didn't load, a row by its name with why; on a settings page, its file under its ⓘ. */
 export const InAgentsTab: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     const group = within(c.getByRole('region', { name: 'Didn’t load as written' }))
-    await expect(group.getAllByRole('listitem')).toHaveLength(4)
+    for (const part of CLAUDE_PARTS) await expect(group.getByText(part.name)).toBeVisible()
     await expect(c.getByText('Its frontmatter can’t be read, so Claude Code leaves it out.')).toBeVisible()
     // Quiet: it is there to read, not announced.
     await expect(c.queryByRole('alert')).toBeNull()
@@ -84,6 +85,20 @@ export const InAgentsTab: Story = {
 }
 
 export const Dark: Story = { globals: { theme: 'dark' } }
+
+/** On a settings page: the rows on a white panel, each a first sentence under its name and the rest, with its file, under its ⓘ. */
+export const OnSettingsPage: Story = {
+  render: (args) => (
+    <InSettingsPage.Provider value>
+      <InTab parts={args.parts} />
+    </InSettingsPage.Provider>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Its matcher “Bashh” matches no tool, so it never runs.')).toBeVisible()
+    await expect(c.getAllByRole('button', { name: /^More about/ })).toHaveLength(CLAUDE_PARTS.length)
+  },
+}
 
 /** A settings file Claude Code skips whole, in its own words: what it sets, its hooks and plugins among them, isn't read. */
 export const SkippedSettings: Story = {
@@ -113,7 +128,7 @@ export const Codex: Story = {
   },
 }
 
-/** Where there is little room, a long path gives way by whole folders and the words wrap. */
+/** Where there is little room, the words wrap. */
 export const Narrow: Story = { render: (args) => <InTab parts={args.parts} width={420} /> }
 
 /** Everything loads: nothing shows. */

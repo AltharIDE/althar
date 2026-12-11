@@ -1,20 +1,6 @@
-.catalog {
-  display: grid;
-  gap: 14px;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.head h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+/* a saved command whose check failed: said in the signal's colour, why under the list */
+.failed {
+  color: var(--signal);
 }
 .actions {
   display: flex;
@@ -28,7 +14,6 @@
   font-size: 12px;
   line-height: 1.55;
 }
-.list,
 .results {
   list-style: none;
   padding: 0;

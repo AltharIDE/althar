@@ -1,9 +1,12 @@
 import { useId, useState } from 'react'
 
 import { Button } from '../../primitives/Button/Button'
+import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'
 import { Problem } from '../../primitives/Problem/Problem'
+import { SettingGroup } from '../Preferences/Preferences'
+import { SettingItem, SettingItems } from '../SettingParts/SettingItem'
 import s from './AgentCatalog.module.css'
 
 export interface AcpConnectionDraft {
@@ -57,6 +60,13 @@ export interface AgentCatalogProps {
   onCheck: (id: string) => void
   onRemove: (id: string) => void
   onGuide: (url: string) => void
+  /** The rank of the section's name. */
+  headingLevel?: HeadingLevel
+}
+
+const text = {
+  intro: 'Connect another coding agent from the ACP registry, or by its own command.',
+  checks: 'A check sends short prompts on the agent’s own account, so sign in with its own tools first.',
 }
 
 const status = {
@@ -80,6 +90,7 @@ export function AgentCatalog({
   onCheck,
   onRemove,
   onGuide,
+  headingLevel = 2,
 }: AgentCatalogProps) {
   const [browse, setBrowse] = useState(false)
   const [query, setQuery] = useState('')
@@ -102,13 +113,17 @@ export function AgentCatalog({
       registryVersion: item?.version ?? null,
     })
   }
+  // Each saved command, as a module: how its check stands; checked, at its end, until it is ready for work.
   return (
-    <section className={s.catalog} aria-label="More agents">
-      <div className={s.head}>
-        <h2>More agents</h2>
-        <div className={s.actions}>
+    <SettingGroup
+      title="More agents"
+      headingLevel={headingLevel}
+      note={connections.length === 0 ? text.intro : `${text.intro} ${text.checks}`}
+      action={
+        <>
           <Button
             size="small"
+            variant="quiet"
             onClick={() => {
               setBrowse(true)
               onRefresh()
@@ -116,46 +131,62 @@ export function AgentCatalog({
           >
             Browse agents
           </Button>
-          <Button size="small" variant="quiet" onClick={() => add()}>
+          <Button size="small" variant="quiet" icon="plus" onClick={() => add()}>
             Add command
           </Button>
-        </div>
-      </div>
+        </>
+      }
+    >
       {error != null && <Problem>{error}</Problem>}
-      {connections.length === 0 && <p className={s.note}>Connect another coding agent from the ACP registry or use its own command.</p>}
-      <ul className={s.list} aria-label="Added agent connections">
-        {connections.map((saved) => (
-          <li key={saved.connection.id} className={s.row}>
-            <div className={s.words}>
-              <strong>{saved.connection.name}</strong>
-              <span role={saved.state === 'checking' ? 'status' : undefined}>
-                {status[saved.state]}
-                {saved.version === null ? '' : ` · ${saved.version}`}
-              </span>
-              {saved.reason !== null && <Problem size="small">{saved.reason}</Problem>}
-            </div>
-            <div className={s.actions}>
-              {saved.state !== 'checking' && (
-                <>
-                  <Button size="small" onClick={() => onCheck(saved.connection.id)}>
-                    Check compatibility
-                  </Button>
-                  <Button size="small" variant="quiet" onClick={() => setDraft(saved.connection)}>
-                    Edit
-                  </Button>
-                </>
-              )}
-              <Button size="small" variant="danger" onClick={() => onRemove(saved.connection.id)}>
-                {saved.state === 'checking' ? 'Cancel and remove' : 'Remove'}
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
       {connections.length > 0 && (
-        <p className={s.note}>
-          Compatibility checks send short prompts using the agent’s account. Sign in with the agent’s own tools first.
-        </p>
+        <SettingItems label="Added agent connections">
+          {connections.map((saved) => {
+            const checking = saved.state === 'checking'
+            const check = (
+              <Button size="small" onClick={() => onCheck(saved.connection.id)}>
+                Check compatibility
+              </Button>
+            )
+            return (
+              <SettingItem
+                key={saved.connection.id}
+                icon="terminal"
+                name={saved.connection.name}
+                detail={
+                  <span role={checking ? 'status' : undefined} className={saved.state === 'failed' ? s.failed : undefined}>
+                    {status[saved.state]}
+                    {saved.version === null ? '' : ` · ${saved.version}`}
+                  </span>
+                }
+                actions={
+                  <>
+                    {saved.state === 'ready' && check}
+                    {!checking && (
+                      <Button size="small" variant="quiet" onClick={() => setDraft(saved.connection)}>
+                        Edit
+                      </Button>
+                    )}
+                    <Button size="small" variant="quiet" onClick={() => onRemove(saved.connection.id)}>
+                      {checking ? 'Cancel and remove' : 'Remove'}
+                    </Button>
+                  </>
+                }
+                // Not yet checked, or checked and refused: its check stays in view.
+                {...(saved.state === 'unchecked' || saved.state === 'failed' ? { control: check } : {})}
+              />
+            )
+          })}
+        </SettingItems>
+      )}
+      {/* Why a check failed, each said under the list by the command it is about. */}
+      {connections.flatMap((saved) =>
+        saved.reason === null
+          ? []
+          : [
+              <Problem key={saved.connection.id} size="small">
+                {saved.connection.name}: {saved.reason}
+              </Problem>,
+            ],
       )}
       {browse && active && (
         <Dialog
@@ -221,7 +252,7 @@ export function AgentCatalog({
           onSave={(connection) => onSave(connection, () => setDraft(null))}
         />
       )}
-    </section>
+    </SettingGroup>
   )
 }
 

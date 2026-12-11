@@ -19,10 +19,13 @@
   min-height: 26px;
   padding: 0 2px;
 }
-.sectionTitle {
+.sectionName {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+.sectionTitle {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
@@ -282,6 +285,10 @@ button.itemHead {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--fast) var(--ease);
+}
+/* on a module that goes in, they stand clear of its chevron */
+.item[data-opens] .itemActions {
+  right: calc(100% + 26px);
 }
 .item[data-actions]:focus-within .itemAside {
   opacity: 0;

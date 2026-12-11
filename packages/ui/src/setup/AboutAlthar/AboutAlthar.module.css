@@ -1,18 +1,43 @@
+/* About Althar's head, on a white panel of its own, and the line under Help improve Althar's switches. */
+
 .header {
+  display: grid;
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+
+/* the mark, the name and version, and what an update asks at the end */
+.head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 14px;
-  padding: 4px 0 8px;
+  padding: 18px 20px;
+}
+
+/* the mark on a round of paper, as a module's picture, larger */
+.logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
+  color: var(--t-1);
 }
 
 .words {
   display: grid;
+  flex: 1 1 160px;
   justify-items: start;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
-  font-size: 12px;
-  color: var(--t-2);
 }
 
 /* small, in the label face, over the name */
@@ -32,14 +57,32 @@
   color: var(--t-1);
 }
 
+.update {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+}
+.update:empty {
+  display: none;
+}
+
+/* the ways out, along the panel's foot, a hairline over them inside its padding */
 .ways {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px;
+}
+
+/* Report a problem, at the end, apart from the ways out */
+.report {
   margin-left: auto;
 }
 
-/* a link out, as a small default button */
+/* a link out, as a small quiet button */
 .out {
   display: inline-flex;
   align-items: center;
@@ -47,45 +90,38 @@
   height: 26px;
   padding: 0 9px;
   border-radius: 6px;
-  background: var(--paper);
-  box-shadow:
-    inset 0 0 0 1px var(--line-2),
-    var(--lift);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  color: var(--t-1);
+  color: var(--t-3);
   text-decoration: none;
   transition:
-    box-shadow var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease),
     transform var(--press) var(--ease-out);
 }
-
-.out:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--line-3),
-    var(--lift);
-}
-
 .out:active {
-  background: var(--hover-paper);
-  box-shadow: inset 0 0 0 1px var(--line-3);
+  background: var(--pressed-paper);
+  color: var(--t-1);
   transform: scale(var(--scale-press));
+}
+.out:focus-visible {
+  outline: 1.5px solid var(--signal);
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .out:hover {
+    background: var(--sunk);
+    color: var(--t-1);
+  }
 }
 
 .mark {
   flex: none;
-  color: var(--t-2);
 }
 
-/* a switch each, side by side, wrapping one under the other where there isn't room */
-.pair {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.pairNote {
+/* the one line on what both switches send, under their panel, each switch described by it */
+.foot {
   margin: 0;
   padding: 0 2px;
   font-size: 12px;
@@ -93,22 +129,8 @@
   color: var(--t-3);
 }
 
-.one {
-  display: flex;
-  flex: 1 1 200px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: var(--r);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--t-1);
-}
-
-@media (width < 720px) {
-  .ways {
-    margin-left: 0;
+@media (prefers-reduced-motion: reduce) {
+  .out {
+    transition: none;
   }
 }

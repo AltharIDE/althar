@@ -85,6 +85,9 @@ const sections = () => within(screen.getByRole('navigation', { name: 'Settings' 
 /** Goes to a section by its name down the side. */
 const toSection = (name: string | RegExp) => userEvent.click(sections().getByRole('button', { name }))
 const alert = async () => (await screen.findByRole('alert')).textContent
+/** Opens an agent in Agents, by its module, in place of the page; and back to all of them. */
+const openAgent = async (name: string) => userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }))
+const allAgents = () => userEvent.click(screen.getByRole('button', { name: 'All agents' }))
 
 describe('the quick settings', () => {
   it('hold only what is changed often, one press each, with which Althar this is, and go to the Settings tab', async () => {
@@ -468,15 +471,21 @@ describe('the Settings tab', () => {
     expect(sectionOf(undefined)).toBeUndefined()
   })
 
-  it('opens the agents on the one that needs the person, each with its accounts and who makes it', async () => {
+  it('lists the agents as modules, the one that needs the person saying so, each opening to its accounts and who makes it', async () => {
     withServices(<Settings />, fakeClient().client)
-    expect((await screen.findByRole('tab', { name: 'OpenCode, needs you' })).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('list', { name: 'OpenCode accounts' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('tab', { name: 'Codex' }))
+    const agents = await screen.findByRole('list', { name: 'Agents' })
+    expect(within(agents).getByRole('button', { name: /^OpenCode\s*Signed out/ })).toBeTruthy()
+    expect(within(agents).getByRole('button', { name: /^Codex\s*main/ })).toBeTruthy()
+    // Opened, in place of the page: its accounts, and beside its name, who makes it and its version.
+    await openAgent('Codex')
     expect(screen.getByRole('list', { name: 'Codex accounts' })).toBeTruthy()
-    // Beside its name, who makes it and its version.
     expect(screen.getByRole('heading', { name: 'Codex', level: 2 })).toBeTruthy()
     expect(screen.getByText('OpenAI · 0.159.3')).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Agents' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'More agents' })).toBeNull()
+    await allAgents()
+    expect(screen.getByRole('list', { name: 'Agents' })).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Codex accounts' })).toBeNull()
   })
 
   it('switches each agent’s models on and off beside its accounts, named as people know them', async () => {
@@ -492,8 +501,9 @@ describe('the Settings tab', () => {
       }),
     })
     withServices(<Settings />, client)
-    // Claude Code's models with their family, its own default not among them.
-    await userEvent.click(await screen.findByRole('tab', { name: 'Claude Code' }))
+    // Claude Code's models with their family, its own default not among them; its module counts them.
+    expect(await screen.findByRole('button', { name: /^Claude Code.*2 models$/ })).toBeTruthy()
+    await openAgent('Claude Code')
     const claude = await screen.findByRole('group', { name: 'Claude Code models' })
     expect(within(claude).getAllByRole('checkbox')).toHaveLength(2)
     expect(within(claude).getByRole('checkbox', { name: 'Claude Opus' })).toBeTruthy()
@@ -521,7 +531,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(within(claude).getByRole('checkbox', { name: 'Claude Opus' }).getAttribute('aria-checked')).toBe('true'))
   })
 
-  it('turns an agent off and on again with one press, its tab saying so at once, and back where the runtime refuses', async () => {
+  it('turns an agent off and on again with one press, its module saying so at once, and back where the runtime refuses', async () => {
     // The runtime keeps who is off, and says so when read again.
     const off = new Set<string>()
     const { client } = fakeClient({
@@ -532,21 +542,23 @@ describe('the Settings tab', () => {
       }),
     })
     withServices(<Settings />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
     const use = await screen.findByRole('switch', { name: 'Use Codex' })
     expect(use.getAttribute('aria-checked')).toBe('true')
     await userEvent.click(use)
     expect(client.setAgentOff).toHaveBeenCalledWith({ agentId: 'codex', off: true })
-    // At once: its tab says it is off, its switch is off, and a line says what that means.
-    expect(screen.getByRole('tab', { name: 'Codex, off' })).toBeTruthy()
+    // At once: its module says it is off, and its switch is off.
+    expect(screen.getByRole('button', { name: /^Codex\s*Off/ })).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText(/^No work goes to Codex/)).toBeTruthy()
     // Read again, the runtime says the same.
     await new Promise((resolve) => setTimeout(resolve, 150))
     expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
-    await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
+    // Opened, a line says what that means, and turns it on again; its switch, in its head, says so.
+    await openAgent('Codex')
+    expect(screen.getByText(/^No work goes to Codex/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     expect(client.setAgentOff).toHaveBeenLastCalledWith({ agentId: 'codex', off: false })
-    expect(screen.getByRole('tab', { name: 'Codex' })).toBeTruthy()
+    expect(screen.queryByText(/^No work goes to Codex/)).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('true')
     // One the runtime didn't take goes back, with a line.
     vi.mocked(client.setAgentOff).mockRejectedValueOnce(new Error('No'))
     await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
@@ -557,7 +569,7 @@ describe('the Settings tab', () => {
   it('removes an account from its menu, its usual one too, with a moment to take it back', async () => {
     const { client } = fakeClient()
     withServices(<Settings />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
+    await openAgent('Codex')
     const list = await screen.findByRole('list', { name: 'Codex accounts' })
     await userEvent.click(within(list).getByRole('button', { name: 'More for main' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
@@ -574,16 +586,19 @@ describe('the Settings tab', () => {
     const one = agents.map((agent) => (agent.id === 'codex' ? { ...agent, addsAccounts: false, accounts: [] } : agent))
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: one })) })
     withServices(<Settings />, client)
-    await userEvent.click(await screen.findByRole('tab', { name: /^Codex/ }))
-    expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy()
+    await openAgent('Codex')
+    expect(await screen.findByText('No accounts yet')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(vi.mocked(client.findAccounts).mock.calls.flat()).toContain('codex')
   })
 
-  it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
+  it('offers to download an agent that isn’t on this Mac, in its page', async () => {
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
     withServices(<Settings />, client, fakeHost())
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    // Its module says where it isn't, last, with no switch to turn it.
+    expect(await screen.findByRole('button', { name: /^OpenCode\s*Not on this Mac/ })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'Use OpenCode' })).toBeNull()
+    await openAgent('OpenCode')
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
     expect(within(install).getByText(/from GitHub, about 45 MB/)).toBeTruthy()
     await userEvent.click(within(install).getByRole('button', { name: 'Download OpenCode' }))
@@ -606,7 +621,7 @@ describe('the Settings tab', () => {
     const status = vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: [...agents, here] }))
     const { client } = fakeClient({ status })
     withServices(<Settings />, client, fakeHost())
-    await userEvent.click(await screen.findByRole('tab', { name: /Google Antigravity/ }))
+    await openAgent('Google Antigravity')
     const install = screen.getByRole('region', { name: 'Google Antigravity isn’t on this Mac' })
     expect(within(install).getByText('Google Antigravity 1.3.0, from Google, about 125 MB.')).toBeTruthy()
     expect(within(install).queryByText(/installer/)).toBeNull()
@@ -629,7 +644,7 @@ describe('the Settings tab', () => {
     }))
     const { client } = fakeClient({ status })
     withServices(<Settings />, client, fakeHost())
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    await openAgent('OpenCode')
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
     // Installed in Terminal meanwhile: Check again finds it without the window going away and back.
     installed = true
@@ -638,7 +653,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'OpenCode isn’t on this Mac' })).toBeNull())
   })
 
-  it('downloads an agent in its tab, says why a download stopped, and opens the page of one only its maker installs', async () => {
+  it('downloads an agent in its page, says why a download stopped, and opens the page of one only its maker installs', async () => {
     let installing = false
     let finish: () => void = () => {}
     const codex = agents.find((agent) => agent.id === 'codex')
@@ -663,7 +678,7 @@ describe('the Settings tab', () => {
           aider,
         ],
       })),
-      // The download runs until the test lets it end, so its tab is seen downloading however slow the machine.
+      // The download runs until the test lets it end, so it is seen downloading however slow the machine.
       installAgent: vi.fn(async () => {
         installing = true
         await new Promise<void>((resolve) => (finish = resolve))
@@ -672,7 +687,7 @@ describe('the Settings tab', () => {
       }),
     })
     withServices(<Settings />, client, fakeHost())
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    await openAgent('OpenCode')
     await userEvent.click(screen.getByRole('button', { name: 'Download OpenCode' }))
     expect(await screen.findByText('Downloading OpenCode, about 45 MB, and checking it…')).toBeTruthy()
     finish()
@@ -680,14 +695,16 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     // One with no mark and nothing to download: only its maker's page.
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
-    await userEvent.click(screen.getByRole('tab', { name: /Aider/ }))
+    await allAgents()
+    expect(screen.getByRole('button', { name: /^OpenCode\s*Not on this Mac/ })).toBeTruthy()
+    await openAgent('Aider')
     expect(screen.queryByRole('button', { name: 'Download Aider' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Install it yourself' }))
     expect(open).toHaveBeenCalledWith('https://aider.chat/docs/install.html', '_blank')
     open.mockRestore()
   })
 
-  it('says on its tab alone why an agent couldn’t be checked, the others as they are, and checks again', async () => {
+  it('says in its page alone why an agent couldn’t be checked, the others as they are, and checks again', async () => {
     const problem = "Althar couldn't check OpenCode. Its log has the details."
     const unchecked = agents.map((agent) =>
       agent.id === 'opencode' ? { ...agent, signIn: 'unknown' as const, accounts: [], version: null, download: null, problem } : agent,
@@ -699,29 +716,32 @@ describe('the Settings tab', () => {
     }))
     const { client } = fakeClient({ status: statusOf })
     withServices(<Settings />, client, fakeHost())
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    expect(await screen.findByRole('button', { name: /^OpenCode\s*Couldn’t be checked/ })).toBeTruthy()
+    await openAgent('OpenCode')
     expect(await alert()).toBe(problem)
     // The others stand as they are.
-    await userEvent.click(screen.getByRole('tab', { name: /Claude Code/ }))
+    await allAgents()
+    await openAgent('Claude Code')
     expect(screen.queryByRole('alert')).toBeNull()
-    await userEvent.click(screen.getByRole('tab', { name: /OpenCode/ }))
+    await allAgents()
+    await openAgent('OpenCode')
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(statusOf).toHaveBeenCalledWith({ recheck: true })
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
-  it('has the code hosts beside the trackers, and connects one in place of the list', async () => {
+  it('has the code hosts over the trackers, and connects one in place of the page', async () => {
     withServices(<Settings at="code-hosts" />, fakeClient().client)
     expect(screen.getByRole('heading', { name: 'Code hosts and trackers', level: 1 })).toBeTruthy()
-    // Each kind says what it is for, so its services don't.
+    // Each kind says what it is for under its ⓘ, so its services don't.
     const hosts = await screen.findByRole('region', { name: 'Code hosts' })
     expect(within(hosts).getByRole('list', { name: 'Code hosts' })).toBeTruthy()
-    expect(within(hosts).getByText('Pull requests, their checks and review comments')).toBeTruthy()
+    expect(await infoOf(within(hosts), 'About code hosts')).toContain('Althar opens pull requests there')
     expect(within(screen.getByRole('region', { name: 'Trackers' })).getByRole('list', { name: 'Trackers' })).toBeTruthy()
     // Where the projects' code is, said once each kind is said.
     expect(within(hosts).getByText('Not connected · kestrel’s code is here')).toBeTruthy()
-    // Connect walks in here, in place of the list, with its way back to it.
-    await userEvent.click(within(hosts).getByRole('button', { name: 'Connect' }))
+    // Connect walks in here, in place of the page, with its way back to it.
+    await userEvent.click(within(hosts).getByRole('button', { name: 'Connect GitHub' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Code hosts' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /Make a token/ }))
@@ -2146,8 +2166,8 @@ describe('the Settings tab', () => {
     const main = screen.getByRole('main')
     await userEvent.click(await within(main).findByRole('button', { name: /^Show in (Finder|Explorer|Files), Logs$/ }))
     expect((await within(main).findByRole('alert')).textContent).toBe('Couldn’t open it: No application can open folders')
-    // The path, to copy instead.
-    expect(within(main).getByText('/home/me/.local/share/althar/logs')).toBeTruthy()
+    // The path, under its name from ~, to copy instead.
+    expect(within(main).getByText('~/.local/share/althar/logs')).toBeTruthy()
   })
 
   it('checks for updates from About Althar, as the app menu does, only where the app updates', async () => {
