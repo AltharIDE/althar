@@ -1,51 +1,87 @@
 /*
- * PROTOTYPE (heroLab): the review's steps drawn isometric, in print (Iso.tsx): ink lines, the near faces hatched, cobalt
- * where something moves. Its colours are the review's own (Reviewed.module.css), so they follow it into the night.
+ * PROTOTYPE (heroLab): the review's steps drawn isometric (Iso.tsx), five ways (data-style), cobalt where something
+ * moves. Its colours are the review's own (Reviewed.module.css), so they follow it into the night.
  */
 
 .iso {
   --i-ink: var(--r-ink, #141417);
   --i-paper: var(--r-paper, #fffdf9);
+  --i-lift: var(--r-lift, #ffffff);
+  --i-shade: var(--r-shade, #3a2c16);
   --i-cobalt: var(--r-beat, #2b3bff);
   --i-amber: var(--r-amber, #b8791c);
   --i-green: var(--r-green, #2e8c46);
   --i-violet: var(--r-violet, #7a3ff0);
+  --i-line: 0.085;
   display: block; width: 100%; height: auto; overflow: visible;
 }
 
-/* A slab: paper faces, the near two hatched, ink edges. */
+/* Every style: paper faces, ink edges, the mark on the top in ink. */
 .face, .top { fill: var(--i-paper); }
 .hatch { stroke: var(--i-ink); stroke-width: 0.07; opacity: 0.75; }
-.edges polygon { fill: none; stroke: var(--i-ink); stroke-width: 0.085; stroke-linejoin: round; }
+.edges polygon, .edges line { fill: none; stroke: var(--i-ink); stroke-width: var(--i-line); stroke-linejoin: round; stroke-linecap: round; }
 .mark { color: var(--i-ink); }
+.shine { display: none; }
+.near { stop-color: var(--i-paper); }
+.far { stop-color: var(--i-paper); }
+
 /* The one at work: drawn in cobalt, its top a shade of it, as the graph lights its card. */
-.lit .edges polygon { transition: stroke 500ms ease; }
+.lit .edges polygon, .lit .edges line { transition: stroke 500ms ease; }
 .lit .top { transition: fill 500ms ease; }
-.iso[data-on] .lit .edges polygon { stroke: var(--i-cobalt); }
+.iso[data-on] .lit .edges polygon, .iso[data-on] .lit .edges line { stroke: var(--i-cobalt); }
 .iso[data-on] .lit .top { fill: color-mix(in srgb, var(--i-cobalt) 7%, var(--i-paper)); }
 .iso[data-on] .lit .mark { color: var(--i-cobalt); }
+
+/* Tile: white tiles, as the app's cards are, their sides shaded where they turn from the light, a hairline, a soft shadow. */
+.iso[data-style='tile'] .top { fill: var(--i-lift); }
+.iso[data-style='tile'] .near { stop-color: color-mix(in srgb, var(--i-shade) 7%, var(--i-lift)); }
+.iso[data-style='tile'] .far { stop-color: color-mix(in srgb, var(--i-shade) 19%, var(--i-lift)); }
+.iso[data-style='tile'] .edges polygon { stroke: color-mix(in srgb, var(--i-ink) 22%, transparent); stroke-width: 0.06; }
+.iso[data-style='tile'] .shadow { fill: var(--i-shade); opacity: 0.2; }
+.iso[data-style='tile'][data-on] .lit .top { fill: color-mix(in srgb, var(--i-cobalt) 6%, var(--i-lift)); }
+
+/* Clay: no lines, the light alone, rounder and thicker; the one at work cobalt through. */
+.iso[data-style='clay'] .top { fill: var(--i-lift); }
+.iso[data-style='clay'] .near { stop-color: color-mix(in srgb, var(--i-shade) 13%, var(--i-lift)); }
+.iso[data-style='clay'] .far { stop-color: color-mix(in srgb, var(--i-shade) 30%, var(--i-lift)); }
+.iso[data-style='clay'] .edges { display: none; }
+.iso[data-style='clay'] .shadow { fill: var(--i-shade); opacity: 0.28; }
+.iso[data-style='clay'] .shine { display: block; fill: #fff; opacity: 0.7; }
+.iso[data-style='clay'] .lit .near, .iso[data-style='clay'] .lit .far { transition: stop-color 500ms ease; }
+.iso[data-style='clay'][data-on] .lit .top { fill: var(--i-cobalt); }
+.iso[data-style='clay'][data-on] .lit .near { stop-color: color-mix(in srgb, #000 20%, var(--i-cobalt)); }
+.iso[data-style='clay'][data-on] .lit .far { stop-color: color-mix(in srgb, #000 40%, var(--i-cobalt)); }
+.iso[data-style='clay'][data-on] .lit .mark { color: #fff; }
+.iso[data-style='clay'] .pin line { stroke-width: 0.16; }
+.iso[data-style='clay'] .pin circle:not(.shine) { stroke: none; }
+
+/* Line: outlines in the icons' weight, nothing shaded. */
+.iso[data-style='line'] { --i-line: 0.12; }
+.iso[data-style='line'] .pin circle:not(.shine) { stroke-width: 0.12; }
+.iso[data-style='line'] .landing { opacity: 0; }
+.iso[data-style='line'][data-on] .landing { opacity: 0.1; }
 
 /* What goes between: dashes running along it. */
 .wire, .orbit { fill: none; stroke: var(--i-cobalt); stroke-width: 0.12; stroke-linecap: round; stroke-dasharray: 0.45 0.5; animation: flow 1.5s linear infinite; }
 .back { stroke: var(--i-ink); opacity: 0.45; }
 .head { fill: var(--i-cobalt); }
 .backHead { fill: var(--i-ink); opacity: 0.45; }
-.far { opacity: 0.4; }
+.behind { opacity: 0.4; }
 .arrow { fill: none; stroke: var(--i-cobalt); stroke-width: 0.14; stroke-linecap: round; stroke-linejoin: round; }
 
 /* The findings standing on the work, amber, going green as they're settled, and back as it goes round. */
-.pin line { stroke: var(--i-ink); stroke-width: 0.085; }
-.pin circle { fill: var(--i-amber); stroke: var(--i-ink); stroke-width: 0.07; animation: settle 7s ease infinite; }
+.pin line { stroke: var(--i-ink); stroke-width: 0.085; stroke-linecap: round; }
+.pin circle:not(.shine) { fill: var(--i-amber); stroke: var(--i-ink); stroke-width: 0.07; animation: settle 7s ease infinite; }
 .pinFoot { fill: var(--i-ink); opacity: 0.22; }
-.f2 circle { animation-delay: 0.5s; }
+.f2 circle:not(.shine) { animation-delay: 0.5s; }
 
 /* Your desk, where it lands, and the pull request coming down onto it, flagged ready. */
-.desk .face, .desk .top { fill: var(--i-paper); }
 .landing { fill: var(--i-cobalt); opacity: 0.07; transition: opacity 500ms ease; }
 .iso[data-on] .landing { opacity: 0.16; }
 .drop { animation: drop 6s cubic-bezier(0.22, 0.8, 0.24, 1) infinite; }
-.flag line { stroke: var(--i-ink); stroke-width: 0.085; }
-.flag path { fill: var(--i-violet); }
+.flag line { stroke: var(--i-ink); stroke-width: 0.085; stroke-linecap: round; }
+.flag path { fill: var(--i-violet); stroke: var(--i-violet); stroke-width: 0.3; stroke-linejoin: round; }
+.iso[data-style='print'] .flag path { stroke: none; }
 .flag { animation: flag 6s ease infinite; }
 
 @keyframes flow { to { stroke-dashoffset: -0.95; } }

@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 
 import { cx } from '../../../lib/cx'
-import { Iso, type IsoKind } from './Iso'
+import { Iso, type IsoKind, type IsoStyle } from './Iso'
 import x from './Steps.module.css'
 
 /*
@@ -14,6 +14,7 @@ import x from './Steps.module.css'
  * part of the rail filling as it goes. 4, Beside: the drawings stacked down
  * beside the heading, a name and a line by each, and nothing under the
  * graph. Where the graph keeps time (its beat), the step it's at is lit.
+ * The drawings in the style the bar has on (Iso's, J to N).
  */
 
 export type StepsLook = '1' | '2' | '3' | '4'
@@ -50,8 +51,8 @@ const BEAT = 780
 
 const stateOf = (step: (typeof STEPS)[number], at: number) => (at >= step.to ? 'done' : at >= step.from ? 'now' : 'next')
 
-/** `at`: the beat the graph is on. */
-export function Steps({ look, at, className }: { look: StepsLook; at: number; className?: string }) {
+/** `at`: the beat the graph is on; `drawn`: the style of the drawings. */
+export function Steps({ look, at, drawn, className }: { look: StepsLook; at: number; drawn: IsoStyle; className?: string }) {
   if (look === '1')
     return (
       <ul className={cx(x.words, className)}>
@@ -69,7 +70,7 @@ export function Steps({ look, at, className }: { look: StepsLook; at: number; cl
         {STEPS.map((s) => (
           <li key={s.title}>
             <div className={x.frame} data-on={stateOf(s, at) === 'now' || undefined}>
-              <Iso kind={s.kind} on={stateOf(s, at) === 'now'} className={x.iso} />
+              <Iso kind={s.kind} look={drawn} on={stateOf(s, at) === 'now'} className={x.iso} />
             </div>
             <b>{s.title}</b>
             <span>{s.line}</span>
@@ -99,7 +100,7 @@ export function Steps({ look, at, className }: { look: StepsLook; at: number; cl
     <ol className={cx(x.beside, className)}>
       {STEPS.map((s) => (
         <li key={s.title} data-on={stateOf(s, at) === 'now' || undefined}>
-          <Iso kind={s.kind} on={stateOf(s, at) === 'now'} className={x.small} />
+          <Iso kind={s.kind} look={drawn} on={stateOf(s, at) === 'now'} className={x.small} />
           <span className={x.words2}>
             <b>{s.title}</b>
             <span>{s.line}</span>

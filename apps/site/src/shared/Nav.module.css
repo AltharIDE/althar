@@ -264,49 +264,85 @@
 .still :is(.bar, .glass, .tint, .graphite, .mark, .links a, .github, .download, .menu) { animation: none; }
 
 /*
- * The redesign's lab (NavLook): other ways to carry the same nav. Split (lookC): the mark, the pages and the download
- * each a capsule. Morph (lookD): a row across the page at the top, gathering into the lens once read on. Ink (lookE):
- * the lens in graphite.
+ * The redesign's lab (NavLook): other ways to carry the same nav. Morph (lookD): a row across the page at the top,
+ * gathering into the lens once read on. Notch (lookN): a graphite capsule hanging from the top edge, drawn in to the mark
+ * and the download as you read. On morph's row: Tuck (lookT), gone as you read on; Where (lookW), the lens saying which
+ * section you're in; Corners (lookK), the mark and the download alone at their corners once read on.
  */
 .lookD { padding-top: 0; }
 .lookD .row { max-width: calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)); margin: 0 auto; padding: 0 var(--gut, 64px); }
 .lookD .glass { opacity: 0; transition: opacity 320ms ease; }
 .lookD.scrolled .glass { opacity: 1; }
 .lookD:not(.scrolled) > .bar > .tint, .lookD:not(.scrolled) > .bar > .graphite { opacity: 0; }
-
-.lookC .bar { width: min(var(--wrap, 1272px), calc(100vw - 24px)); height: 46px; }
-.lookC .bar > .glass, .lookC .bar > .tint, .lookC .bar > .graphite { display: none; }
-.lookC .row { justify-content: space-between; gap: 12px; padding: 0; }
-.lookC .mark, .lookC .links, .lookC .end {
-  height: 46px; border-radius: 23px;
-  background: rgba(255, 255, 255, 0.56); -webkit-backdrop-filter: blur(20px) saturate(2); backdrop-filter: blur(20px) saturate(2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 0.5px rgba(20, 20, 28, 0.12), 0 8px 24px -12px rgba(40, 32, 20, 0.3);
-}
-.lookC .mark { padding: 0 18px 0 16px; }
-.lookC .links { flex: none; align-items: center; padding: 0 5px; }
-.lookC .end { margin-left: 0; padding: 0 5px 0 6px; }
-.lookC.lit :is(.mark, .links, .end) { background: rgba(16, 22, 110, 0.66); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 10px 30px -12px rgba(10, 14, 90, 0.5); }
-.lookC.ink :is(.mark, .links, .end) { background: rgba(20, 20, 26, 0.8); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 30px -12px rgba(0, 0, 0, 0.5); }
-
 .lookD .bar { width: min(calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)), 100%); height: 64px; border-radius: 0; transition: width var(--move), height var(--move), border-radius var(--move), transform var(--move); }
 .lookD .row { transition: padding var(--move); }
 .lookD.scrolled { padding-top: 10px; transition: padding var(--move); }
 .lookD.scrolled .bar { width: min(640px, calc(100vw - 20px)); height: 48px; border-radius: 24px; }
 .lookD.scrolled .row { padding: 0 6px 0 18px; }
 
-.lookE {
-  --nav-ink: #fff; --nav-ink-2: rgba(255, 255, 255, 0.74); --nav-point: #fff; --nav-wash: rgba(255, 255, 255, 0.1);
-  --nav-way: #fff; --nav-way-ink: #141417; --nav-way-dot: var(--live);
-  --drop-fill: rgba(255, 255, 255, 0.1); --drop-shine: rgba(255, 255, 255, 0.4); --drop-rim: rgba(255, 255, 255, 0.18); --drop-glow: rgba(255, 255, 255, 0.06); --drop-fall: rgba(0, 0, 0, 0.5);
+/* Tuck: read on down, it goes up out of the window; turned back up, it's there. */
+.lookT.tucked .bar { transform: translateY(calc(-100% - 16px)); }
+
+/* Where: read on, the lens says which section you're in where its pages were, and how far down the page along its foot; pointed at, the pages come back. */
+.where, .read { display: none; }
+.lookW .links { transition: opacity 240ms ease; }
+.lookW .where {
+  display: inline-flex; flex: none; align-items: center; gap: 12px; max-width: 0; overflow: hidden; opacity: 0;
+  font-size: 13.5px; font-weight: 560; letter-spacing: -0.01em; color: var(--nav-ink);
+  transition: opacity 240ms ease, max-width var(--move);
 }
-.lookE > .bar > .graphite { opacity: 1; }
-.lookE > .bar > .tint { opacity: 0; }
-.lookE .row :focus-visible { outline-color: #fff; }
+.lookW .where::before { content: ''; flex: none; width: 1px; height: 16px; background: color-mix(in srgb, var(--nav-ink) 22%, transparent); }
+.place { animation: place-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes place-in { from { opacity: 0; transform: translateY(7px); } }
+.lookW.scrolled .bar:not(:hover, :focus-within) .where { max-width: 260px; opacity: 1; }
+.lookW.scrolled .bar:not(:hover, :focus-within) .links { opacity: 0; pointer-events: none; }
+.lookW .read {
+  display: block; position: absolute; left: 24px; right: 24px; bottom: 0; height: 1.5px; border-radius: 1px;
+  background: var(--nav-point); transform: scaleX(var(--read, 0)); transform-origin: left; opacity: 0; transition: opacity 300ms ease;
+}
+.lookW.scrolled .read { opacity: 0.85; }
+
+/* Corners: read on, no capsule across the page: the mark at its corner and the download at its, each a piece of the glass. */
+.lookK .links { transition: opacity 240ms ease; }
+.lookK.scrolled .bar { width: min(calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)), 100%); height: 48px; border-radius: 0; }
+.lookK.scrolled .row { padding: 0 calc(var(--gut, 64px) - 20px); }
+.lookK.scrolled .bar > :is(.glass, .tint, .graphite) { opacity: 0; }
+.lookK.scrolled .links { opacity: 0; pointer-events: none; }
+.lookK :is(.mark, .end) { transition: background-color 320ms ease, box-shadow 320ms ease, padding var(--move); border-radius: 24px; }
+.lookK.scrolled :is(.mark, .end) {
+  height: 48px; background-color: rgba(255, 255, 255, 0.6); -webkit-backdrop-filter: blur(20px) saturate(2); backdrop-filter: blur(20px) saturate(2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 0.5px rgba(20, 20, 28, 0.12), 0 8px 24px -12px rgba(40, 32, 20, 0.3);
+}
+.lookK.scrolled .mark { padding: 0 18px 0 16px; }
+.lookK.scrolled .end { padding: 0 6px; }
+.lookK.scrolled.lit :is(.mark, .end) { background-color: rgba(16, 22, 110, 0.66); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 10px 30px -12px rgba(10, 14, 90, 0.5); }
+.lookK.scrolled.ink :is(.mark, .end) { background-color: rgba(20, 20, 26, 0.82); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 30px -12px rgba(0, 0, 0, 0.5); }
+
+/* Notch: graphite hanging from the top edge, its upper corners curving out into it as the Mac's notch does. */
+.lookN {
+  --nav-ink: #fff; --nav-ink-2: rgba(255, 255, 255, 0.72); --nav-point: #fff; --nav-wash: rgba(255, 255, 255, 0.1);
+  --nav-way: #fff; --nav-way-ink: #141417; --nav-way-dot: var(--live);
+  --drop-fill: rgba(255, 255, 255, 0.1); --drop-shine: rgba(255, 255, 255, 0.3); --drop-rim: rgba(255, 255, 255, 0.16); --drop-glow: rgba(255, 255, 255, 0.05); --drop-fall: rgba(0, 0, 0, 0.5);
+  padding-top: 0;
+}
+.lookN .bar { width: min(660px, calc(100vw - 40px)); height: 50px; border-radius: 0 0 22px 22px; transition: width var(--move), transform var(--move); }
+.lookN .bar > .glass, .lookN .bar > .tint { display: none; }
+.lookN .bar > .graphite { opacity: 1; background: #0d0d10; box-shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.55); }
+.lookN .bar::before, .lookN .bar::after { content: ''; position: absolute; top: 0; width: 14px; height: 14px; pointer-events: none; }
+.lookN .bar::before { left: -14px; background: radial-gradient(circle at 0 100%, transparent 13.5px, #0d0d10 14px); }
+.lookN .bar::after { right: -14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, #0d0d10 14px); }
+.lookN .row :focus-visible { outline-color: #fff; }
+.lookN .links, .lookN .github { transition: opacity 220ms ease, max-width var(--move); max-width: 420px; overflow: hidden; }
+.lookN.scrolled .bar:not(:hover, :focus-within) { width: 248px; }
+.lookN.scrolled .bar:not(:hover, :focus-within) :is(.links, .github) { max-width: 0; opacity: 0; pointer-events: none; }
 
 @media (max-width: 900px) {
   .lookD .row { padding: 0 16px; }
   .lookD.scrolled .row { padding: 0 6px 0 16px; }
+  .lookK.scrolled .row { padding: 0 10px; }
+  .lookN .bar { width: calc(100vw - 40px); }
+  .lookN.scrolled .bar:not(:hover, :focus-within) { width: calc(100vw - 40px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lookD .bar, .lookD .row, .lookD.scrolled, .lookD .glass { transition: none; }
+  .lookD .bar, .lookD .row, .lookD.scrolled, .lookD .glass, .lookN .bar, .lookW .where, .place { transition: none; animation: none; }
 }

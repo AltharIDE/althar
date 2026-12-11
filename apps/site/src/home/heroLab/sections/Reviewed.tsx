@@ -6,6 +6,7 @@ import { LightUnder } from '../../../shared/LightUnder'
 import { KM } from '../../story/Altitude'
 import st from '../../story/Story.module.css'
 import { type GraphTone, ReviewGraph, useBeat } from './ReviewGraph'
+import type { IsoStyle } from './Iso'
 import { Steps, type StepsLook } from './Steps'
 import r from './Reviewed.module.css'
 
@@ -49,7 +50,7 @@ function useMounted() {
   return mounted
 }
 
-function Body({ tone, look }: { tone: GraphTone; look: StepsLook }) {
+function Body({ tone, look, drawn }: { tone: GraphTone; look: StepsLook; drawn: IsoStyle }) {
   const clock = useRef<HTMLDivElement>(null)
   const at = useBeat(clock)
   const words = (
@@ -68,7 +69,7 @@ function Body({ tone, look }: { tone: GraphTone; look: StepsLook }) {
       {look === '4' ? (
         <div className={r.beside}>
           {words}
-          <Steps look={look} at={at} />
+          <Steps look={look} at={at} drawn={drawn} />
         </div>
       ) : (
         words
@@ -76,12 +77,12 @@ function Body({ tone, look }: { tone: GraphTone; look: StepsLook }) {
       <div ref={clock} className={r.frame}>
         <ReviewGraph tone={tone} at={at} />
       </div>
-      {look !== '4' && <Steps look={look} at={at} />}
+      {look !== '4' && <Steps look={look} at={at} drawn={drawn} />}
     </>
   )
 }
 
-export function Reviewed({ take, look }: { take: ReviewTake; look: StepsLook }) {
+export function Reviewed({ take, look, drawn }: { take: ReviewTake; look: StepsLook; drawn: IsoStyle }) {
   const box = useRef<HTMLElement>(null)
   const night = useMiddle(box, take === '8')
   const mounted = useMounted()
@@ -95,7 +96,7 @@ export function Reviewed({ take, look }: { take: ReviewTake; look: StepsLook }) 
       aria-labelledby="review-h"
       data-km={KM.review}
     >
-      {take === '7' && <LightUnder tone="ink" />}
+      {take === '7' && <LightUnder tone="ink" className={r.under} />}
       {/* The night over the whole page, under the section, fading in while the section has the window's middle; the nav goes graphite on it. */}
       {take === '8' &&
         mounted &&
@@ -108,11 +109,11 @@ export function Reviewed({ take, look }: { take: ReviewTake; look: StepsLook }) 
       <div className={st.wrap}>
         {take === '9' ? (
           <div className={r.panel}>
-            <LightUnder tone="ink" />
-            <Body tone="dark" look={look} />
+            <LightUnder tone="ink" className={r.under} />
+            <Body tone="dark" look={look} drawn={drawn} />
           </div>
         ) : (
-          <Body tone={dark ? 'dark' : 'light'} look={look} />
+          <Body tone={dark ? 'dark' : 'light'} look={look} drawn={drawn} />
         )}
       </div>
     </section>

@@ -12,6 +12,7 @@
 
 .review {
   --r-ink: #141417; --r-ink2: #45454c; --r-beat: #2b3bff; --r-frame: rgba(48, 36, 18, 0.045); --r-paper: #fffdf9; --r-track: rgba(20, 20, 28, 0.1);
+  --r-lift: #ffffff; --r-shade: #3a2c16;
   --r-amber: #b8791c; --r-green: #2e8c46; --r-violet: #7a3ff0;
   --night:
     radial-gradient(ellipse 70% 55% at 50% 18%, rgba(255, 226, 196, 0.045), transparent 70%),
@@ -21,6 +22,7 @@
 }
 .review[data-dark] {
   --r-ink: #efebe4; --r-ink2: #a39d93; --r-beat: #8a93ff; --r-frame: rgba(255, 244, 232, 0.035); --r-paper: #1d1a16; --r-track: rgba(255, 244, 232, 0.12);
+  --r-lift: #2c2823; --r-shade: #000000;
   --r-amber: #e0a050; --r-green: #6fca88; --r-violet: #a685f7;
 }
 
@@ -38,6 +40,9 @@
 
 /* 7, Band: the section a band of the night, edge to edge. */
 .band { margin-top: 96px; padding: 120px 0 104px; background: var(--night); }
+
+/* The night's extent, for the nav to read (LightUnder): the band's, the island's. */
+.under { position: absolute; inset: 0; pointer-events: none; }
 
 /* 8, Night: the page goes dark under the section while it has the window's middle. */
 .night { position: relative; z-index: 6; }

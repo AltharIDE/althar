@@ -3,7 +3,6 @@ import '@fontsource/instrument-serif/400-italic.css'
 
 import { Icon } from '@althar/ui/foundations'
 
-import { Bar } from '../../shared/Bar'
 import { Footer } from '../../shared/footer/Footer'
 import { Nav, type NavLook, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
@@ -14,8 +13,9 @@ import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
-import { LabBar, type NavPick, type TexturePick, useLab } from './LabBar'
+import { type DrawnPick, LabBar, type NavPick, type TexturePick, useLab } from './LabBar'
 import { Discord } from './sections/Discord'
+import type { IsoStyle } from './sections/Iso'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
 import { Reviewed } from './sections/Reviewed'
@@ -39,8 +39,21 @@ import { COPY } from './Title'
 
 const SLOGAN = [COPY.title, COPY.beat] as const
 
-/** The lab's nav, past the bar as it is: the lens at every width, in a look of its own. */
-const LENS: Record<Exclude<NavPick, 'a'>, NavLook> = { b: 'lens', c: 'split', d: 'morph', e: 'ink' }
+/** The lab's nav, by its key: morph, and four new looks. */
+const LENS: Record<NavPick, NavLook> = { a: 'morph', b: 'notch', c: 'tuck', d: 'where', e: 'corners' }
+/** The sections' names, for the nav that says where you are (Where), by their ids or their headings'. */
+const PLACES: Record<string, string> = {
+  'grid-h': 'Features',
+  phone: 'Phone',
+  review: 'Review',
+  community: 'Community',
+  connections: 'Connections',
+  edge: 'Notch',
+  gallery: 'Inside',
+  end: 'Download',
+}
+/** The style the review's steps are drawn in, by its key. */
+const DRAWN: Record<DrawnPick, IsoStyle> = { j: 'print', k: 'soft', l: 'tile', m: 'clay', n: 'line' }
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -58,27 +71,8 @@ export function NewHome() {
   const texture = TEXTURE[lab.texture]
   return (
     <div className={s.page} id="top">
-      {lab.nav === 'a' ? (
-        <>
-          <Bar />
-          <div className={s.narrow}>
-            <Nav />
-          </div>
-        </>
-      ) : (
-        <Nav look={LENS[lab.nav]} />
-      )}
-      <HeroB
-        nav={
-          lab.nav === 'a' ? (
-            <div className={s.narrow}>
-              <NavSpace />
-            </div>
-          ) : (
-            <NavSpace />
-          )
-        }
-      />
+      <Nav look={LENS[lab.nav]} places={PLACES} />
+      <HeroB nav={<NavSpace />} />
       <main id="main" tabIndex={-1} className={st.story}>
         <Texture kind={texture}>
           <Join kind={texture} n={1} name="Features" />
@@ -86,7 +80,7 @@ export function NewHome() {
           <Join kind={texture} n={2} name="Phone" />
           <Pocket />
           <Join kind={texture} n={3} name="Review" />
-          <Reviewed take={lab.review} look={lab.steps} />
+          <Reviewed take={lab.review} look={lab.steps} drawn={DRAWN[lab.drawn]} />
           <Join kind={texture} n={4} name="Community" />
           <Discord />
           <Join kind={texture} n={5} name="Connections" />

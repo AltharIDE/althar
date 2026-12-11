@@ -7,10 +7,11 @@ import type { StepsLook } from './sections/Steps'
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
  * where the review's graph might take the page dark (6 to 9), the review's
- * three steps under it (1 to 4), a texture under the page (F to I) and the
- * nav (A to E), by its buttons or those keys. The address keeps all four
- * (`?review=7&steps=2&texture=g&nav=a`), so a reload or a shared link opens
- * on them.
+ * three steps under it (1 to 4), the style its steps are drawn in (J to
+ * N), a texture under the page (F to I) and the nav (A to E), by its buttons
+ * or those keys. The address keeps them all
+ * (`?review=7&steps=2&drawn=l&texture=g&nav=a`), so a reload or a shared
+ * link opens on them.
  */
 
 const GROUPS = {
@@ -32,6 +33,16 @@ const GROUPS = {
       { id: '4', name: 'Beside', note: 'The drawings stacked down beside the heading, nothing under the graph' },
     ],
   },
+  drawn: {
+    name: 'Drawn',
+    options: [
+      { id: 'j', name: 'Print', note: 'Sharp, in the footer’s engraving: ink lines, the near faces hatched' },
+      { id: 'k', name: 'Soft', note: 'The print, its corners rounded' },
+      { id: 'l', name: 'Tile', note: 'Rounded white tiles, as the app’s cards are, their sides shaded, a soft shadow' },
+      { id: 'm', name: 'Clay', note: 'Rounder and thicker, shaded with no lines, the one at work in cobalt' },
+      { id: 'n', name: 'Line', note: 'Rounded outlines in the icons’ weight' },
+    ],
+  },
   texture: {
     name: 'Texture',
     options: [
@@ -44,27 +55,34 @@ const GROUPS = {
   nav: {
     name: 'Nav',
     options: [
-      { id: 'a', name: 'Bar', note: 'As it is: the bar across the page’s measure, on frosted paper, the lens only on a phone' },
-      { id: 'b', name: 'Lens', note: 'The glass capsule floating under the top edge, at every width' },
-      { id: 'c', name: 'Split', note: 'The mark, the pages and the download, each a capsule of its own' },
-      { id: 'd', name: 'Morph', note: 'A row across the page at the top, gathering into the lens once you read on' },
-      { id: 'e', name: 'Ink', note: 'The lens in graphite' },
+      { id: 'a', name: 'Morph', note: 'A row across the page at the top, gathering into the lens once you read on' },
+      {
+        id: 'b',
+        name: 'Notch',
+        note: 'Graphite hanging from the top edge, as the Mac’s notch is, drawn in to the mark and Download as you read',
+      },
+      { id: 'c', name: 'Tuck', note: 'Morph’s row, gone as you read on, back as the lens as soon as you scroll up' },
+      { id: 'd', name: 'Where', note: 'Morph’s lens saying which section you’re in, a hairline for how far down the page' },
+      { id: 'e', name: 'Corners', note: 'Morph’s row leaving only the mark and Download, each at its corner, once you read on' },
     ],
   },
 } as const
 
 type Key = keyof typeof GROUPS
-/** The nav: the bar as it is, or the lens at every width in one of its looks. */
+/** The nav, in one of the lab's looks: morph, notch, tuck, where or corners. */
 export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
 /** The texture under the page: plain, grain, rules or hatch. */
 export type TexturePick = 'f' | 'g' | 'h' | 'i'
+/** The style the review's steps are drawn in: print, soft, tile, clay or line. */
+export type DrawnPick = 'j' | 'k' | 'l' | 'm' | 'n'
 interface Picked {
   review: ReviewTake
   steps: StepsLook
+  drawn: DrawnPick
   texture: TexturePick
   nav: NavPick
 }
-const FIRST: Picked = { review: '7', steps: '2', texture: 'f', nav: 'a' }
+const FIRST: Picked = { review: '7', steps: '2', drawn: 'l', texture: 'f', nav: 'a' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -110,7 +128,11 @@ export function useLab() {
 
 export function LabBar(lab: ReturnType<typeof useLab>) {
   return (
-    <div className={s.bar} role="group" aria-label="Directions for the review, its steps, the page’s texture and the nav (prototype)">
+    <div
+      className={s.bar}
+      role="group"
+      aria-label="Directions for the review, its steps and their drawings, the page’s texture and the nav (prototype)"
+    >
       {KEYS.map((k, i) => (
         <span key={k} className={s.group}>
           {i > 0 && <span className={s.rule} aria-hidden="true" />}
