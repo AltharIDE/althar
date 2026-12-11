@@ -7,6 +7,9 @@
   background: var(--n-2);
   color: #1f35c8;
 }
+/* Shorter (Footer's `small`): about as tall as the words and the scene's land under them, with no sky between. */
+.short { height: max(540px, min(clamp(620px, 50vw, 780px), 88svh)); }
+.short .words { padding-top: clamp(56px, 8svh, 88px); }
 /* The scene, placed by the script, comes in when it has loaded. */
 .land { position: absolute; max-width: none; pointer-events: none; opacity: 0; transition: opacity 900ms ease; }
 .land[data-loaded] { opacity: 1; }
@@ -54,6 +57,8 @@
 
 @media (max-width: 900px) {
   .footer { height: max(100svh, 720px); }
+  /* As tall as its words, the links stacked, and the scene's land under them. */
+  .short { height: auto; padding-bottom: clamp(260px, 62vw, 420px); }
   .words { flex-direction: column; gap: 36px; padding-top: 64px; }
   .links { padding-top: 0; }
 }

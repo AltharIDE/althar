@@ -26,7 +26,8 @@ const FIRST: readonly Agent[] = [
 const RUNS = [...AGENTS].sort((a, b) => FIRST.indexOf(a.id) - FIRST.indexOf(b.id))
 
 /** Any agent that speaks ACP: a dashed ring with a plus where its mark would be. */
-function AnyMark({ size }: { size: number }) {
+/** Any agent at all, ACP's: a dashed ring round a plus. */
+export function AnyMark({ size }: { size: number }) {
   return (
     <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
       <circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2.4 2.2" />

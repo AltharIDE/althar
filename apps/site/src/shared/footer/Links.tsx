@@ -4,7 +4,11 @@ import { cx } from '../../lib/cx'
 import { useDownload } from '../../lib/download'
 import s from './Links.module.css'
 
-/** The footer's links, in two short groups. The download becomes the reader's own installer once known (Links). */
+/**
+ * The footer's links, in short groups: Althar's own, what to read, the docs and the comparisons, each named here rather
+ * than read from its content, so the footer every page carries doesn't carry the docs. The download becomes the
+ * reader's own installer once known (Links).
+ */
 export const GROUPS = [
   {
     name: 'Althar',
@@ -18,11 +22,29 @@ export const GROUPS = [
     name: 'Read',
     links: [
       { href: '/thesis', name: 'Thesis' },
-      { href: '/shifts', name: 'Shifts' },
       { href: '/changelog', name: 'Changelog' },
       { href: '/wallpaper', name: 'Wallpaper' },
       { href: '/office-hours', name: 'Office hours' },
       { href: '/privacy', name: 'Privacy' },
+    ],
+  },
+  {
+    name: 'Docs',
+    links: [
+      { href: '/docs', name: 'Install' },
+      { href: '/docs/agents', name: 'Agents' },
+      { href: '/docs/projects', name: 'Projects' },
+      { href: '/docs/coordinator', name: 'Coordinator' },
+      { href: '/docs/tasks', name: 'Tasks' },
+      { href: '/docs/homes', name: 'Homes' },
+      { href: '/docs/workers', name: 'Workers' },
+    ],
+  },
+  {
+    name: 'Compare',
+    links: [
+      { href: '/compare/t3-code', name: 'Althar vs T3 Code' },
+      { href: '/compare/conductor-alternatives', name: 'Conductor alternatives' },
     ],
   },
 ] as const

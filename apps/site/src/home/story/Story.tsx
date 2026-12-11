@@ -143,15 +143,18 @@ export function ReviewScene() {
   )
 }
 
-/** `paper`: on the page's paper, no white band, each group on a flat tint with room between them and no lines (the redesign, heroLab/). */
-export function Connect({ paper = false }: { paper?: boolean } = {}) {
+/**
+ * `paper`: on the page's paper, no white band, each group on a flat tint with room between them and no lines; `groups`:
+ * what it lists instead (both the redesign's, heroLab/).
+ */
+export function Connect({ paper = false, groups = GROUPS }: { paper?: boolean; groups?: typeof GROUPS } = {}) {
   const box = useRef<HTMLElement>(null)
   const [lit, setLit] = useState(Infinity)
-  const names = GROUPS.reduce((n, g) => n + g.items.length, 0)
+  const names = groups.reduce((n, g) => n + g.items.length, 0)
   // Each name lights as the list comes up the window.
   useScrolled(box, { enter: true }, (p) => setLit(Math.round(Math.min(1, Math.max(0, (p - 0.15) / 0.75)) * names)), 1)
   // Where each group's names start in the count.
-  const starts = GROUPS.map((_, i) => GROUPS.slice(0, i).reduce((n, g) => n + g.items.length, 0))
+  const starts = groups.map((_, i) => groups.slice(0, i).reduce((n, g) => n + g.items.length, 0))
   return (
     <section
       ref={box}
@@ -164,7 +167,7 @@ export function Connect({ paper = false }: { paper?: boolean } = {}) {
         <Head id="connections" quiet />
         {/* As the old home page had it: a console seamed by one hairline, the agents across its top, then code, issues and everything else, each name with its mark. */}
         <ol className={s.groups}>
-          {GROUPS.map((group, i) => (
+          {groups.map((group, i) => (
             <li key={group.name} className={cx(s.cell, group.wide && s.wide)}>
               <h3 className={s.plate}>
                 <b>{String(i + 1).padStart(2, '0')}</b> {group.name}

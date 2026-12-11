@@ -102,7 +102,7 @@ function useWanted(ref: RefObject<Element | null>) {
 
 /**
  * `statement`: what it says instead, its second part the beat (the redesign's slogan, heroLab/); `small`: set a size
- * down, for a page whose last section already says a lot.
+ * down and shorter, the scene close under the words, for a page whose last section already says a lot.
  */
 export function Footer({ statement = STATEMENT, small = false }: { statement?: readonly [string, string]; small?: boolean } = {}) {
   const box = useRef<HTMLElement>(null)
@@ -147,7 +147,7 @@ export function Footer({ statement = STATEMENT, small = false }: { statement?: r
   }
 
   return (
-    <footer ref={box} className={s.footer}>
+    <footer ref={box} className={cx(s.footer, small && s.short)}>
       {wanted && place && (
         <picture>
           <source type="image/avif" srcSet={srcSet(place.narrow, 'avif')} sizes={sizes} />

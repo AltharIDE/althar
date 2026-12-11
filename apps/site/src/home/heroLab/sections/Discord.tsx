@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { isOut, KIND_WORD, RELEASES, releaseUrl } from '../../../content/changelog'
 import { LINKS } from '../../../content/facts'
 import { cx } from '../../../lib/cx'
+import { type LatestRelease, releaseOnce } from '../../../lib/download'
 import { DiscordMark } from '../../../shared/Bar'
 import { KM } from '../../story/Altitude'
 import { COMMUNITY } from '../../story/scenes'
@@ -11,19 +12,24 @@ import st from '../../story/Story.module.css'
 import x from './Discord.module.css'
 
 /*
- * PROTOTYPE (heroLab): the community, four plain ways (round fifteen), each
- * showing something that's there, the lab's bar picking one (A to D). A,
+ * PROTOTYPE (heroLab): the community, eight plain ways, each showing
+ * something that's there, the lab's bar picking one (A to H). Round
+ * fifteen's four first. A,
  * Server: Althar's Discord as its window shows it, the rooms, #general and
  * who's in it. B, Releases: #announcements with the last releases as they
  * were posted, what each changed, from the changelog. C, Help: what people
  * ask in #help, each opening on the team's answer. D, Office hours: twenty
  * minutes with Balazs and Niko, the time where they are now, what to bring,
- * from the office hours page. The people asking are invented, as the demo
+ * from the office hours page. Then round sixteen's, quieter: E, Line: one
+ * line on the paper, the mark, the words and two links. F, Note: a few
+ * words from Balazs and Niko, signed. G, Latest: the last release as
+ * #announcements posted it, one slim card. H, Rooms: where to go for what,
+ * a row a room. The people asking are invented, as the demo
  * projects are; what they're told is true (story/scenes.tsx COMMUNITY). No
  * take says how many are on the server.
  */
 
-export type DiscordTake = 'a' | 'b' | 'c' | 'd'
+export type DiscordTake = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h'
 
 const TEAM = new Set(COMMUNITY.team)
 const LEAD = 'Ask how anything works, hear what ships first, and tell the people who build Althar what you need next.'
@@ -415,10 +421,170 @@ function OfficeHours() {
   )
 }
 
-export function Discord({ take }: { take: DiscordTake }) {
+/* ---- E: one line ---- */
+
+function Line() {
   return (
-    <section id="community" className={cx(st.scene, x.community)} aria-labelledby="community-h" data-km={KM.community}>
-      <div className={st.wrap}>{take === 'a' ? <Server /> : take === 'b' ? <Releases /> : take === 'c' ? <Help /> : <OfficeHours />}</div>
+    <div className={x.line}>
+      <span className={x.lineMark}>
+        <DiscordMark size={22} />
+      </span>
+      <div className={x.lineWords}>
+        <h2 id="community-h" className={x.lineTitle}>
+          Built in the open, <b>with you.</b>
+        </h2>
+        <p>Ask how anything works, hear what ships first, and say what should come next.</p>
+      </div>
+      <p className={x.lineWays}>
+        <a href={LINKS.discord}>
+          Join on Discord
+          <Icon name="chevron" size={14} />
+        </a>
+        <a href={LINKS.officeHours}>
+          Office hours
+          <Icon name="chevron" size={14} />
+        </a>
+      </p>
+    </div>
+  )
+}
+
+/* ---- F: a few words from the team ---- */
+
+function Note() {
+  return (
+    <div className={x.note}>
+      <span className={x.faces} aria-hidden="true">
+        <i>B</i>
+        <i>N</i>
+      </span>
+      <h2 id="community-h" className={x.noteSaid}>
+        “We read everything said on our Discord, and most of what we build next starts there. <b>Come and tell us what you need.</b>”
+      </h2>
+      <p className={x.signed}>Balazs and Niko, who build Althar</p>
+      <div className={x.ways}>
+        <Join quiet />
+        <Book />
+      </div>
+    </div>
+  )
+}
+
+/* ---- G: the last release, as posted ---- */
+
+/** The latest release's version and day, from GitHub; the changelog's newest until it answers. */
+function useLatest() {
+  const [latest, setLatest] = useState<LatestRelease | null>(null)
+  useEffect(() => {
+    let live = true
+    void releaseOnce().then((r) => live && setLatest(r))
+    return () => {
+      live = false
+    }
+  }, [])
+  const newest = POSTED[0]!
+  const version = latest?.tag_name?.replace(/^v/, '') ?? newest.version
+  const known = RELEASES.find((r) => r.version === version)
+  return { version, title: known?.title ?? null, date: latest?.published_at ?? newest.date }
+}
+
+function Latest() {
+  const latest = useLatest()
+  return (
+    <div className={x.latest}>
+      <Words
+        centred
+        title={
+          <>
+            Built in the open. <b>Built with you.</b>
+          </>
+        }
+        lead="Every release is posted on our Discord the day it ships. Ask about it, or say what should come next."
+        ways={
+          <>
+            <Join quiet />
+            <Book />
+          </>
+        }
+      />
+      <a className={x.posted} href={LINKS.discord}>
+        <Avatar who="Althar" size={36} />
+        <span className={x.postedWords}>
+          <span className={x.postedWhere}>
+            <Hash />
+            announcements
+            <time>{posted(latest.date)}</time>
+          </span>
+          <b>
+            Althar {latest.version} is out{latest.title ? `: ${latest.title}` : '.'}
+          </b>
+        </span>
+        <Icon name="chevron" size={16} />
+      </a>
+    </div>
+  )
+}
+
+/* ---- H: where to go for what ---- */
+
+const ROOMS = [
+  { room: 'announcements', what: 'Every release, the day it ships, and what changed', href: LINKS.discord },
+  { room: 'help', what: 'Ask how anything works; the people who build it answer', href: LINKS.discord },
+  { room: 'feature-requests', what: 'Say what Althar should do next', href: LINKS.discord },
+  { room: 'office-hours', what: 'Twenty minutes with Balazs and Niko, on a call', href: LINKS.officeHours, voice: true },
+]
+
+function Rooms() {
+  return (
+    <div className={x.rooms}>
+      <div className={x.roomsWords}>
+        <h2 id="community-h" className={cx(st.title, st.quiet)}>
+          Built in the open. <b>Built with you.</b>
+        </h2>
+        <p className={x.lead}>Althar’s Discord is where it’s talked about, asked about and decided on.</p>
+      </div>
+      <ul className={x.roomList}>
+        {ROOMS.map((room) => (
+          <li key={room.room}>
+            <a href={room.href}>
+              <span className={x.roomName}>
+                <Hash voice={room.voice} />
+                {room.room}
+              </span>
+              <span className={x.roomWhat}>{room.what}</span>
+              <Icon name="chevron" size={15} />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const TAKES: Record<DiscordTake, () => ReactNode> = {
+  a: Server,
+  b: Releases,
+  c: Help,
+  d: OfficeHours,
+  e: Line,
+  f: Note,
+  g: Latest,
+  h: Rooms,
+}
+
+export function Discord({ take }: { take: DiscordTake }) {
+  const Take = TAKES[take]
+  const quiet = take >= 'e'
+  return (
+    <section
+      id="community"
+      className={cx(st.scene, x.community, quiet && x.quietScene)}
+      aria-labelledby="community-h"
+      data-km={KM.community}
+    >
+      <div className={st.wrap}>
+        <Take />
+      </div>
     </section>
   )
 }
