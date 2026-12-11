@@ -1,13 +1,17 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type ProjectWorker, readyText, readyWordOf } from '@althar/contracts'
+import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Queries } from '../../../src/read/queries/queries'
+import { Runs } from '../../../src/workflow/runs/runs'
 import { Sessions } from '../../../src/sessions/sessions'
 import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { fromWorker } from '../../../src/workspace/workers/workerPush'
@@ -94,14 +98,17 @@ const placed = (taskId: string, threadId: string) =>
       WHERE task_id = ${taskId} AND state = 'accepted'`
   })
 
-/** A task with its pull request open, placed on the worker. */
-const onWorker = (working: string) =>
+/** A task with its pull request open, placed on the worker, with its thread. */
+const onWorkerWith = (working: string) =>
   Effect.gen(function* () {
     const { projectId, taskId, threadId } = yield* opened(working, '')
     yield* placed(taskId, threadId)
     const { path } = yield* worktreeOf(taskId)
-    return { projectId, taskId, path }
+    return { projectId, taskId, threadId, path }
   })
+
+/** A task with its pull request open, placed on the worker. */
+const onWorker = (working: string) => Effect.map(onWorkerWith(working), ({ projectId, taskId, path }) => ({ projectId, taskId, path }))
 
 const has = (cwd: string, ref: string) => {
   try {
@@ -166,6 +173,135 @@ describe('a task’s work pushed from its worker', () => {
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), retry)
         assert.strictEqual(has(path, `refs/althar/left/${branch}/commits`), here)
         assert.isUndefined((yield* cards(projectId))[0]?.notHome)
+      }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+    },
+  )
+
+  it.live('keeps the home’s branch on the squash-merge its next pull request is built on, taking only what the worker adds', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    const worker = pushing()
+    return Effect.gen(function* () {
+      const { taskId, path } = yield* onWorker(working)
+      const branch = git(path, 'branch', '--show-current')
+      const there = worker.checkoutOf(path)
+      // The lead's last commit on the worker, taken home; then its pull request squash-merged, as #1380 did.
+      const honest = commitThere(there, 'load.txt', 'honest\n', 'A worker’s load reads honestly')
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), honest)
+      // The task carries on: its branch starts again from the squash's commit, its last commit made again on it, as #1500's.
+      const squash = git(path, 'commit-tree', `${honest}~1^{tree}`, '-p', git(working, 'rev-parse', 'HEAD'), '-m', 'Its load (#1380)')
+      const next = git(path, 'commit-tree', `${honest}^{tree}`, '-p', squash, '-m', 'A worker’s load reads honestly')
+      git(path, 'checkout', '-q', '-B', branch, next)
+      // The worker, still on the history before, sends what the home has already: nothing moves, nothing is set aside.
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), next)
+      assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
+      // Its lead commits there again: only that comes, made again on the new history, with its words and files.
+      const waiting = commitThere(there, 'update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      // Git can't keep what the home's copy has first, its index for that taken by another: nothing moves, and the send
+      // is taken in again from where the home was once git is free, not counted as taken already.
+      const lock = `${git(path, 'rev-parse', '--path-format=absolute', '--git-path', 'althar-left-files')}.lock`
+      writeFileSync(lock, '')
+      try {
+        const refused = (yield* fromWorker(taskId)) as { readonly _tag?: string; readonly why?: string } | null
+        assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'push'])
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), next)
+        assert.strictEqual(has(path, `refs/althar/left/${branch}/sent`), waiting)
+      } finally {
+        rmSync(lock)
+      }
+      assert.isNull(yield* fromWorker(taskId))
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), next)
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD^{tree}'), git(there, 'rev-parse', `${waiting}^{tree}`))
+      assert.strictEqual(git(path, 'log', '-1', '--format=%s'), 'A worker with an update waiting says so')
+      assert.strictEqual(readFileSync(join(path, 'update.txt'), 'utf8'), 'waiting\n')
+      assert.strictEqual(git(path, 'status', '--porcelain'), '')
+      assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
+    }).pipe(Effect.provide(onRuntime(worker.platform, github)))
+  })
+
+  it.live(
+    'carries a task on after its pull request is squash-merged: the next goes up from the new history, and the worker’s later commits follow it there',
+    () => {
+      const { working, bare } = hosted()
+      // Each pull request's head as the host has it: its own branch's.
+      const github = makeFakeService({
+        pushUrl: () => bare,
+        headOf: (number) => has(bare, `refs/heads/${github.changes[number - 1]?.source ?? ''}`),
+        checksFor: () => PASSED,
+      })
+      github.addRepository(['meridian', 'api'])
+      const worker = pushing()
+      return Effect.gen(function* () {
+        const { projectId, taskId, threadId, path } = yield* onWorkerWith(working)
+        const branch = git(path, 'branch', '--show-current')
+        const there = worker.checkoutOf(path)
+        // The lead's commit on the worker goes up in its pull request, which the host squashes into main.
+        const load = commitThere(there, 'load.txt', 'its load\n', 'A worker’s row shows its load')
+        assert.isNull(yield* fromWorker(taskId))
+        yield* (yield* Changes).pushNow({ projectId })
+        yield* until(
+          Effect.sync(() => has(bare, `refs/heads/${branch}`)),
+          (head) => head === load,
+        )
+        const host = mkdtempSync(join(tmpdir(), 'althar-merge-'))
+        execFileSync('git', ['clone', '-q', bare, host])
+        const by = ['-c', 'user.name=Someone', '-c', 'user.email=someone@althar.test']
+        execFileSync('git', [...by, 'merge', '-q', '--squash', `origin/${branch}`], { cwd: host })
+        execFileSync('git', [...by, 'commit', '-q', '-m', 'A worker’s row shows its load (#1)'], { cwd: host })
+        // And someone else's change lands on main after it, which the worker's checkout never sees.
+        writeFileSync(join(host, 'theirs.txt'), 'someone else’s\n')
+        execFileSync('git', [...by, 'add', 'theirs.txt'], { cwd: host })
+        execFileSync('git', [...by, 'commit', '-q', '-m', 'Someone else’s change'], { cwd: host })
+        execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: host })
+        const main = git(host, 'rev-parse', 'HEAD')
+        github.mergeByHand(1)
+        yield* (yield* Changes).refresh(taskId)
+        yield* until(cards(projectId), (all) => all[0]?.phase === 'settled')
+        // The task carries on there, on the history the squash replaced; its next pull request opens from main as it is.
+        commitThere(there, 'load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
+        assert.isNull(yield* fromWorker(taskId))
+        yield* until(cards(projectId), (all) => all[0]?.unshipped != null)
+        yield* (yield* Runs).publish(taskId)
+        yield* until(
+          Effect.sync(() => github.changes),
+          (all) => all.length === 2,
+        )
+        const next = `${branch}-2`
+        assert.strictEqual(git(path, 'branch', '--show-current'), next)
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), main)
+        const opened = git(path, 'rev-parse', 'HEAD')
+        assert.strictEqual(has(bare, `refs/heads/${next}`), opened)
+        // The worker, still on the history before, commits again: only that comes, onto the new branch, someone else's
+        // change kept; nothing set aside, nothing parted.
+        commitThere(there, 'update.txt', 'waiting\n', 'A worker with an update waiting says so')
+        assert.isNull(yield* fromWorker(taskId))
+        assert.strictEqual(git(path, 'branch', '--show-current'), next)
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD~1'), opened)
+        assert.strictEqual(git(path, 'log', '-1', '--format=%s'), 'A worker with an update waiting says so')
+        assert.strictEqual(readFileSync(join(path, 'theirs.txt'), 'utf8'), 'someone else’s\n')
+        assert.strictEqual(readFileSync(join(path, 'update.txt'), 'utf8'), 'waiting\n')
+        assert.strictEqual(git(path, 'status', '--porcelain'), '')
+        assert.isNull(has(path, `refs/althar/left/${branch}/commits`))
+        assert.isNull(has(path, `refs/althar/left/${next}/commits`))
+        const [card] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
+        assert.isNull(card?.change?.diverged)
+        // Its change is its pull request's alone: what the squash took and what main took since are in neither its files
+        // nor the file it opens.
+        const queries = yield* Queries
+        assert.deepStrictEqual(
+          (yield* queries.thread(threadId)).task.files.map((file) => file.path),
+          ['load.txt', 'update.txt'],
+        )
+        const diff = yield* queries.fileDiff(taskId, 'load.txt')
+        assert.deepStrictEqual(
+          diff.lines.flatMap((line) => (line.kind === 'added' || line.kind === 'removed' ? [`${line.kind} ${line.text}`] : [])),
+          ['added read honestly'],
+        )
+        // And it goes up plainly, onto the pull request's head.
+        yield* (yield* Changes).push(taskId, git(path, 'rev-parse', 'HEAD'))
+        assert.strictEqual(has(bare, `refs/heads/${next}`), git(path, 'rev-parse', 'HEAD'))
       }).pipe(Effect.provide(onRuntime(worker.platform, github)))
     },
   )
@@ -245,18 +381,17 @@ describe('a task’s work pushed from its worker', () => {
       )
       assert.strictEqual(readyWordOf(yield* card), readyText.blocked)
       // Away: it can't push now.
-      worker.fails('away', 'hermes-box isn’t connected, so it can’t send the task’s work here now.')
+      worker.fails('away', 'hermes-box isn’t connected, so the lead’s work there can’t be reached.')
       assert.deepStrictEqual(said(yield* fromWorker(taskId)).slice(0, 3), ['NotHome', 'kept', 'hermes-box'])
-      assert.strictEqual(
-        (yield* card).notHome,
-        'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.',
-      )
+      // Its card says it comes in once it's back: nothing for the person to try.
+      assert.strictEqual((yield* card).notHome, 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.')
+      assert.isString((yield* card).notHomeAwaySince)
       // Back, but git there can't make what it sends: in git's own words there.
       worker.fails('refused', 'fatal: bad object HEAD')
       const refused = yield* fromWorker(taskId)
       assert.deepStrictEqual(said(refused).slice(0, 3), ['NotHome', 'push', 'hermes-box'])
       assert.include(said(refused)[3], 'fatal: bad object HEAD')
-      assert.include((yield* card).notHome, 'hermes-box couldn’t send the task’s work here.')
+      assert.include((yield* card).notHome, 'Couldn’t get the lead’s work from hermes-box.')
       assert.include((yield* card).notHome, 'fatal: bad object HEAD')
       // Nothing of the home's copy moved behind it.
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
@@ -305,7 +440,7 @@ describe('a task’s work pushed from its worker', () => {
       assert.deepStrictEqual([refused?._tag, refused?.why], ['NotHome', 'old'])
       assert.strictEqual(
         (yield* cards(projectId))[0]?.notHome,
-        'hermes-box runs an older release that can’t send the task’s work here. Update it in Settings › Computers.',
+        'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
       )
       assert.strictEqual(git(path, 'rev-parse', 'HEAD'), pushed)
     }).pipe(Effect.provide(onRuntime(older, github)))

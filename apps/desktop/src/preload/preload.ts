@@ -82,6 +82,11 @@ const maximized = new Set<(maximized: boolean) => void>()
 hear('althar:maximized', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of maximized) listener(on)
 })
+/* Whether the window is in full screen, where macOS draws no traffic lights. */
+const fullScreen = new Set<(full: boolean) => void>()
+hear('althar:full-screen', (_event, on: unknown) => {
+  if (typeof on === 'boolean') for (const listener of fullScreen) listener(on)
+})
 
 /* The desktop the window sits on and what it says of the window's own buttons and accent: as main handed it, then as it changes. */
 let chrome = chromeFromArgs(process.argv)
@@ -375,6 +380,11 @@ contextBridge.exposeInMainWorld('althar', {
   onMaximized: (listener: (maximized: boolean) => void): (() => void) => {
     maximized.add(listener)
     return () => void maximized.delete(listener)
+  },
+  fullScreen: (): Promise<boolean> => ask('althar:full-screen'),
+  onFullScreen: (listener: (full: boolean) => void): (() => void) => {
+    fullScreen.add(listener)
+    return () => void fullScreen.delete(listener)
   },
   pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ask('althar:pick-folder', purpose),
   pickFolders: (): Promise<ReadonlyArray<string>> => ask('althar:pick-folders'),

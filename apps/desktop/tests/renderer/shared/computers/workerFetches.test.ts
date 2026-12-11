@@ -43,7 +43,7 @@ describe('a worker that can’t fetch a project’s repository', () => {
     expect(computerWorkerOf(worker, (id) => id).cantFetch).toEqual([
       { repository: 'meridian/api', host: 'GitHub', problem, signIn: ['gh auth login', 'gh auth setup-git'] },
     ])
-    expect(loadWorkerOf(worker).detail).toBe('Can’t fetch meridian/api')
+    expect(loadWorkerOf(worker).why).toBe('Can’t fetch meridian/api')
   })
 
   it('is as it was where it fetches each, or hasn’t said, as an older worker doesn’t', () => {

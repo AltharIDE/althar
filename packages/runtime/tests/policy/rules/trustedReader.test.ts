@@ -260,15 +260,10 @@ describe('the coordinator, a trusted reader in its own copies', () => {
   })
 
   it("leaves a review's lead to the strict list: none of that is its", () => {
-    for (const command of [
-      'echo $(git describe --tags)',
-      'echo `git rev-parse HEAD`',
-      'uptime',
-      'uname -a',
-      'git tag -l "v*"',
-      'git tag --sort=-v:refname',
-    ])
+    for (const command of ['echo $(git describe --tags)', 'echo `git rev-parse HEAD`', 'uptime', 'uname -a'])
       assert.notStrictEqual(reviewLead(command), 'allowed', command)
+    // Listing tags only reads, for it as for the coordinator.
+    for (const command of ['git tag -l "v*"', 'git tag --sort=-v:refname']) assert.strictEqual(reviewLead(command), 'allowed', command)
   })
 
   it('still fetches nothing, writes nothing and leaves the code host alone outside a sandbox', () => {

@@ -160,10 +160,13 @@ or several is the lead's call where the person hasn't said.
 
 An aside is a chat: a task with a conversation and a copy of the default
 branch, and nothing else, kept off the board (`tasks.shelf`, "Scratch" in
-the code). It sits beside the coordinator's conversation, as a pill over it:
-**Coordinator** first, with Althar's mark, then each aside, the latest
-exchange first, a live dot while its agent is at it, and an × that clears
-it (`AsideTabs`). Its agent
+the code). It sits beside the coordinator's conversation, a pill's menu away:
+a pill floats over the conversation's top edge naming the one open
+(**Coordinator**, with Althar's mark, or the aside), with how many asides
+there are; its menu lists them all, the latest exchange first, a live dot
+while an agent is at it. While an aside is open, the way back to the
+coordinator sits beside the pill, and an × clears it (`AsidePill`). Opening
+one only changes the pill's name: nothing reorders. Its agent
 has the coordinator's tools, and its turns are signed Coordinator too, as
 the coordinator's are: an aside is a quick word with the coordinator that
 leaves its conversation as it was.

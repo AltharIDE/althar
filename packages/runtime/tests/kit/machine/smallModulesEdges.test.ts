@@ -930,7 +930,7 @@ describe('a helper copied from a task on a worker', () => {
     Effect.gen(function* () {
       assert.strictEqual(
         yield* onWorker(),
-        "Althar couldn't copy the task’s change for the helper: runner-1 runs an older release that can’t send the task’s work here. Update it in Settings › Computers.",
+        "Althar couldn't copy the task’s change for the helper: runner-1 runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.",
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } }))),
   )
@@ -940,7 +940,7 @@ describe('a helper copied from a task on a worker', () => {
       wandering.pushFails = true
       assert.include(
         yield* onWorker(true),
-        "Althar couldn't copy the task’s change for the helper: runner-1 couldn’t send the task’s work here. The worker is gone.",
+        "Althar couldn't copy the task’s change for the helper: Couldn’t get the lead’s work from runner-1. The worker is gone.",
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )

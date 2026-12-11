@@ -5,7 +5,7 @@ import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, Th
 import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
-import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
+import { type Aside, AsideMoves, AsidePill } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
 import { usePress } from '../../data/press'
@@ -20,8 +20,8 @@ import s from './Asides.module.css'
 
 /*
  * Asides (docs/decisions/tasks.md, "Asides"): the project's chats, the tasks
- * on Scratch, as pills over the coordinator's conversation, each with an ×
- * that clears it. One open shows its own conversation in the coordinator's
+ * on Scratch, a pill's menu away over the coordinator's conversation, the
+ * open one with an × that clears it. One open shows its own conversation in the coordinator's
  * place, with the composer every task has, its runs over it and its move to
  * the board (Make it a task). Clearing one and making one a task show at
  * once, the runtime catching up behind, and one it refuses comes back with a
@@ -501,8 +501,8 @@ export const passagesOf = (
   return found
 }
 
-/** The heading over the coordinator's conversation, flying an aside that left for the board to its card there. */
-export function AsidesBar({
+/** The pill floating over the coordinator's conversation, flying an aside that left for the board to its card there. */
+export function AsidesPill({
   scratch,
   open,
   first,
@@ -564,7 +564,7 @@ export function AsidesBar({
     return { ...one, ...(at === '' ? {} : { ago: at }), ...(words === undefined ? {} : { words }) }
   }
   return (
-    <AsideTabs
+    <AsidePill
       ref={strip}
       className={s.bar}
       mark={coordinatorSigned.mark}
@@ -585,9 +585,9 @@ export function AsidesBar({
 }
 
 /**
- * An aside that left Scratch for the board by itself flies from where the bar shows it
- * (the heading, or its word among the latest) to its card there, or to the
- * Board tab with the board closed; one cleared just goes.
+ * An aside that left Scratch for the board by itself while open flies from its
+ * pill to its card there, or to the Board tab with the board closed; one
+ * cleared just goes.
  */
 function useFlights(
   strip: RefObject<HTMLDivElement | null>,
@@ -595,7 +595,8 @@ function useFlights(
   board: ReadonlyArray<BoardTask>,
   moving?: ReadonlyMap<string, unknown>,
 ) {
-  // Where each pill was, last drawn, and the pill: once it leaves, it is gone from the page, and only then copied to fly.
+  // Where each pill was, last drawn, and a copy of it as it was: the pill itself is drawn again for the coordinator as the
+  // aside leaves, so the copy is what flies.
   const rects = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>())
   const was = useRef<ReadonlySet<string>>(new Set(scratch.map((task) => task.taskId)))
   useLayoutEffect(() => {
@@ -605,13 +606,13 @@ function useFlights(
       const left = board.find((task) => task.taskId === id)
       const from = rects.current.get(id)
       if (left === undefined || left.scratch === true || left.phase === 'settled' || from === undefined) continue
-      fly(from.node.cloneNode(true) as HTMLElement, from.rect, id)
+      fly(from.node, from.rect, id)
     }
     was.current = ids
     rects.current = new Map(
       [...(strip.current?.querySelectorAll<HTMLElement>('[data-aside]') ?? [])].map((node) => [
         node.dataset.aside ?? '',
-        { rect: node.getBoundingClientRect(), node },
+        { rect: node.getBoundingClientRect(), node: node.cloneNode(true) as HTMLElement },
       ]),
     )
   })
