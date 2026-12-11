@@ -7420,7 +7420,7 @@ Makes a task wait for other tasks, its blockers, or stop waiting for some: its p
 
 ### work_toward
 
-Points a running task at another branch to work toward, such as release/0.8.0, or back at its repository’s default with null, on the person’s word. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). It acts at once, with a line in the task’s thread.
+Points a task at another branch to work toward, such as release/0.8.0 (refs/heads/origin/topic for a branch named so on the host), or back at its repository’s default with null, on the person’s word, at whatever stage it is: drafted or planned, its worktree is made from it; a copy with no branch yet moves there. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). Any branch the host has works, fetched or not. It answers at once: the branch is fetched behind it and the task moves once its lead’s turn ends, never under it, your own task too, with a line in its thread however that goes.
 
 ```json
 {
