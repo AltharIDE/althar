@@ -150,18 +150,6 @@ export function Floor({ className }: { className?: string }) {
   return <span className={cx(b.floor, className)} aria-hidden="true" />
 }
 
-/** The type the work is set in, as a tile. */
-export function TypeTile({ at, className }: { at?: Place; className?: string }) {
-  return (
-    <Board at={at} className={className}>
-      <div className={b.type}>
-        <b>Aa</b>
-        <span>Instrument Serif</span>
-      </div>
-    </Board>
-  )
-}
-
 /** The colours the work keeps, taken from the wave, as swatches. */
 export function Swatches({ at, className }: { at?: Place; className?: string }) {
   return (

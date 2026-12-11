@@ -4,15 +4,15 @@ import { useSeen } from '../../bodies/kit/seen'
 import klimt from './art/klimt.webp'
 import redon from './art/redon.webp'
 import wheat from './art/wheat.webp'
-import { Board, Chip, Cursor, Floor, Note, Picture, Scrawl, Swatches, TypeTile } from './Board'
+import { Board, Chip, Cursor, Floor, Note, Picture, Scrawl, Swatches } from './Board'
 import { Piece } from './Piece'
 import w from './Wall.module.css'
 
 /*
  * PROTOTYPE (heroLab): the design section, as picked (round twenty-four's
  * Wall), right after the hero: a wall of work round the section's heading
- * (a poster, a record, a book, a label, a shop's page, the type and the
- * colours they keep; Piece.tsx), with what people said of it on it: chips
+ * (a poster, a record, a book, a bakery's mark, an app's screen, a shop's
+ * page and the colours they keep; Piece.tsx), with what people said of it on it: chips
  * in their colours, a note, arrows drawn by hand from what was said to what
  * it's about. Those nearest the foot stand out of focus. The arrows draw
  * themselves, and the chips come, once it's in view; the boards drift. A
@@ -40,7 +40,7 @@ export function Wall({ head }: { head: ReactNode }) {
         at={{ x: '16%', y: '3%', w: '15.5%', turn: 2.5, late: 4 }}
         className={w.p1}
       />
-      <TypeTile at={{ x: '36.5%', y: '4%', w: '9.5%', turn: -3, late: 6 }} className={w.type} />
+      <Piece kind="mark" at={{ x: '36%', y: '3.5%', w: '11%', turn: -3, late: 6 }} className={w.type} />
       <Swatches at={{ x: '50.5%', y: '5%', w: '17%', turn: 4, late: 2 }} className={w.sw} />
       <Piece kind="record" at={{ x: '71%', y: '2%', w: '14%', turn: -2.5, late: 7 }} className={w.rec} />
       <Note by="@ana" at={{ x: '89%', y: '14%', w: 'clamp(120px, 10.5%, 150px)', turn: 6, late: 3 }} className={w.edge}>
@@ -48,7 +48,7 @@ export function Wall({ head }: { head: ReactNode }) {
       </Note>
 
       {/* Beside it. */}
-      <Piece kind="label" at={{ x: '1%', y: '42%', w: '15%', turn: 4, late: 5 }} className={w.side} />
+      <Piece kind="app" at={{ x: '0.5%', y: '41%', w: '16%', turn: 4, late: 5 }} className={w.side} />
       <Piece kind="shop" at={{ x: '85%', y: '41%', w: '13%', turn: -4, late: 8 }} className={w.side} />
 
       {/* Under it, nearer, out of focus. */}
