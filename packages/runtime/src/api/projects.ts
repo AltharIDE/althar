@@ -599,6 +599,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             )
           }),
         ),
+      GetProjectPulse: ({ projectId }) => api(queries.pulse(projectId)),
       GetProjectNotes: ({ projectId }) =>
         api(
           Effect.gen(function* () {

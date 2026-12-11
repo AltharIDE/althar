@@ -44,6 +44,84 @@
   flex: none;
   color: var(--t-3);
 }
+/*
+ * leading the bar, before the tabs: the home the window is on, quiet as a tab among the tabs, in a tab's own box (28px
+ * high, 7px round, its glyph 15px and 10px in, 7px before the name); a hairline after it parts the home from its tabs
+ */
+.leading {
+  position: relative;
+  height: 28px;
+  padding: 0 9px 0 10px;
+  gap: 7px;
+  font-weight: 500;
+  color: var(--t-2);
+}
+.leading:is(:hover, [aria-expanded='true']) {
+  color: var(--t-1);
+}
+.leading[aria-expanded='true'] {
+  background: var(--line-2);
+}
+.leading:not([data-down]) > svg:first-child {
+  color: var(--t-3);
+}
+.leading:not([data-down]):is(:hover, [aria-expanded='true']) > svg:first-child {
+  color: var(--t-2);
+}
+.leading::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: -7px;
+  width: 1px;
+  height: 16px;
+  background: var(--line-2);
+}
+.chev {
+  flex: none;
+}
+.chip .chev {
+  color: var(--t-3);
+}
+.leading .chev {
+  margin-left: -2px;
+  color: var(--t-4);
+}
+/* something waits on the person in another home: the violet dot, on the chip's corner */
+.elsewhere {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--signal);
+  box-shadow: 0 0 0 2px var(--chrome);
+}
+/* what waits on the person in a home, after its name in the menu */
+.yours {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-2);
+}
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+/* why the window couldn't go to a home, at the menu's top */
+.menuProblem {
+  max-width: 280px;
+  margin: 0;
+  padding: 6px 10px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--danger);
+}
 
 .target {
   min-width: 0;

@@ -184,7 +184,11 @@ export const Finished = Schema.Struct({
 })
 
 /** A lead stopping to wait for the person: the question it needs answered before it can go on. */
-export const WaitingForPerson = Schema.Struct({ question: Schema.String })
+export const WaitingForPerson = Schema.Struct({
+  question: Schema.String,
+  /** An aside's lead that waits only for the person to make it a task: their doing so is its answer. */
+  make_it_a_task: Schema.optional(Schema.Boolean),
+})
 
 export const Shown = Schema.Struct({ pictures: Schema.Array(PictureGiven) })
 
@@ -411,6 +415,8 @@ export interface StuckInfo {
   readonly effort?: string
   readonly round: number
   readonly open: number
+  /** For a lead waiting on the person: whether it waits only for its aside to be made a task, which answers it (toBeTask.ts). */
+  readonly toBeTask?: boolean
   /** What Althar did about it before asking, where it did something. */
   readonly tried?: ReadonlyArray<Tried>
   /** For a usage limit: whose account, when it resets where it said, and who could take the step over. */

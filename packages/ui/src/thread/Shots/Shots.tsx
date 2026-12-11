@@ -4,6 +4,7 @@ import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Caret } from '../../primitives/Fold/Fold'
 import { ImageView, type ImageViewText } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './Shots.module.css'
 
@@ -73,6 +74,7 @@ export function Shots({ items, shown = 4, text, className, ...rest }: ShotsProps
               ) : (
                 <figure className={cx(s.shot, s.still)}>{inner}</figure>
               )}
+              <SavePicture image={it} />
             </li>
           )
         })}

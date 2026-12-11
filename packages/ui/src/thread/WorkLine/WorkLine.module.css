@@ -90,6 +90,11 @@ button.row:focus-visible {
   gap: 6px;
   margin: 2px 0 6px;
 }
+/* a shot and its Download over it */
+.held {
+  position: relative;
+  display: block;
+}
 .shot {
   display: block;
   width: 120px;

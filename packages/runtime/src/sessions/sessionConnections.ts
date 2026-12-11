@@ -4,8 +4,10 @@ import { dirname, join, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
+import { REMOTE_FETCH_MS } from '@althar/worker-protocol/agent-runs'
 import {
   AgentRequestFailed,
+  AgentExited,
   AgentStartFailed,
   OptionUnavailable,
   type Question,
@@ -85,6 +87,18 @@ import { workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
 import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
+
+/**
+ * How long an agent may take to start on a worker: a quarter of an hour, and the hour the worker gives a fetch from the
+ * code host (`REMOTE_FETCH_MS`) for each that may run first: each of the task's repositories as its folder opens there, and
+ * a reviewer's own copy of each besides. Never shorter than the worker's own deadlines, so a fetch still within them, on a
+ * connection that is well, never times the start out here.
+ */
+export const workerStartWithin = (thread: { readonly role: string; readonly repositories?: ReadonlyArray<unknown> }) => {
+  const repositories = Math.max(1, thread.repositories?.length ?? 1)
+  const fetches = thread.role === 'reviewer' ? 2 * repositories : repositories
+  return Duration.millis(15 * 60_000 + fetches * REMOTE_FETCH_MS)
+}
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -183,12 +197,18 @@ const modelRefused = (cause: Cause.Cause<unknown>, definition: AgentEntry['defin
  */
 const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 
+/** How much of what an exited agent wrote goes with why it didn't start. */
+const STDERR_KEPT = 2_000
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
-  return Option.isSome(found) && found.value instanceof AgentRequestFailed && found.value.raw !== undefined
-    ? redact(found.value.raw)
-    : undefined
+  if (Option.isNone(found)) return undefined
+  const error = found.value
+  if (error instanceof AgentRequestFailed) return error.raw === undefined ? undefined : redact(error.raw)
+  // One that exited as it started answered only on its stderr: its end, which says why.
+  if (error instanceof AgentExited) return error.stderr.trim() === '' ? undefined : redact(error.stderr).trim().slice(-STDERR_KEPT)
+  return undefined
 }
 
 /** The variables a launch inherits from Althar's own environment, as `process.ts` hands them on. */
@@ -439,11 +459,28 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // Trusted fully, by the person's word or as the team's, it runs as the team's code does: no longer untrusted or offline.
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
-      const selectedWorker = thread.role !== 'task' ? null : yield* taskWorker(thread.taskId)
+      const taskOn = thread.role === 'coordinator' ? null : yield* taskWorker(thread.taskId)
       // The worker as it is now, with what its own check found: whether its agents' sandbox starts there, and its tools.
-      const placedOn =
-        selectedWorker === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === selectedWorker)
-      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
+      const placedOn = taskOn === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === taskOn)
+      // A task's reviewer reads its work where the work is, on its worker; where it can't there, on the home, saying why.
+      const reviewsHome =
+        thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
+          ? undefined
+          : runtimeConfig.workers?.openReviewer === undefined
+            ? 'This home can’t start a reviewer on a worker.'
+            : thread.leads?.length !== 1
+              ? 'A task of several repositories is reviewed on the home.'
+              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+      const selectedWorker =
+        thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsHome === undefined) ? taskOn : null
+      if (taskOn !== null && reviewsHome !== undefined)
+        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: `Reviewing on the home, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
+          description: reviewsHome,
+        })
+      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
       // The session's own scope, from here, so whatever it is given goes with it.
@@ -459,7 +496,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.provideService(SqlClient.SqlClient, sessionsSql),
       )
       const heldSkills = turnedOff.agent.length === 0 ? {} : { heldSkills: turnedOff.agent }
-      const workerCanLoadSkills = thread.role === 'task' && definition.skills?.via.kind !== 'env'
+      const workerCanLoadSkills = thread.role !== 'coordinator' && definition.skills?.via.kind !== 'env'
       const setUp: { readonly skills: RunSkills | undefined; readonly failed?: string } =
         !offline && skillsConfig !== undefined && definition.skills !== null
           ? yield* runSkills(skillsConfig, definition, sessionId, foldersOf(thread), turnedOff.names).pipe(
@@ -740,7 +777,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           sessionId,
           taskId: thread.role === 'coordinator' ? null : thread.taskId,
         },
-        selectedWorker === null
+        // A reviewer's copy is its own: nothing of the task's work comes home before its tools.
+        selectedWorker === null || thread.role === 'reviewer'
           ? undefined
           : Effect.suspend(() =>
               remote === undefined
@@ -811,12 +849,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             const platform = runtimeConfig.workers
             if (
               platform === undefined ||
-              thread.role !== 'task' ||
-              thread.review !== null ||
+              thread.role === 'coordinator' ||
+              (thread.role === 'task' && thread.review !== null) ||
               (transport._tag === 'InProcess' && definition.source !== 'bundled')
             )
               return yield* refuse('This agent or task can’t run on a worker.')
-            if (thread.repositories.length === 0 || thread.repositories.some((repository) => repository.local === 1))
+            const leads = thread.role === 'reviewer' ? (thread.leads ?? []) : thread.repositories
+            if (leads.length === 0 || leads.some((repository) => repository.local === 1))
               return yield* refuse('A worker needs the task in a worktree of its own, not Local.')
             // It takes work only where its own check found its agents' sandbox starts, and this agent started there once;
             // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
@@ -831,7 +870,38 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                     try: () => workerSkillFiles(skills.folder),
                     catch: () => refuse('Althar couldn’t read the skills chosen for it.'),
                   })
-            if (thread.helper !== undefined) {
+            const [lead] = leads
+            const [copy] = thread.repositories
+            if (thread.role === 'reviewer') {
+              if (platform.openReviewer === undefined || lead === undefined || copy === undefined)
+                return yield* refuse('This home can’t start a reviewer on a worker.')
+              // Beside the task's folder there, opened as its lead's start opens it, in a copy of what this round reads.
+              const opening = yield* workerOpeningOf({
+                setups,
+                taskId: thread.taskId,
+                worktree: lead.worktree,
+                repositories: leads,
+                readiness: placedOn?.readiness,
+                worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
+              const directory = relative(copy.worktree, agentCwd).split(sep).join('/')
+              remote = yield* platform.openReviewer({
+                workerId: selectedWorker,
+                projectId: thread.projectId,
+                workspaceId: opening.workspaceId,
+                providerId: definition.id,
+                worktree: lead.worktree,
+                toolPort: toolServer.port,
+                copy: copy.worktree,
+                directory,
+                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
+                ...(assets.length === 0 ? {} : { skills: assets }),
+              })
+              if (remote.joined !== true) yield* opening.record(remote)
+              homeWorktree = copy.worktree
+              agentCwd = posix.join(remote.path, directory)
+            } else if (thread.helper !== undefined) {
               if (platform.openHelper === undefined) return yield* refuse('This home can’t start helpers on a worker.')
               const directory = relative(thread.worktree, agentCwd).split(sep).join('/')
               remote = yield* platform.openHelper({
@@ -1023,15 +1093,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         }
         // The whole answer, its code and all its data (failures.ts' rawOf), is the log's and the record's; the person reads words.
         const answer = answerOf(started.cause)
-        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again', started.cause).pipe(
+        // An error's words may quote a command or a worker: no credential in them reaches the log or the record.
+        const why = redact(Cause.pretty(started.cause))
+        yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again').pipe(
           Effect.annotateLogs({
+            cause: why,
             agent: definition.id,
             session: sessionId,
             thread: thread.threadId,
+            ...(selectedWorker === null ? {} : { worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn) }),
             ...(answer === undefined ? {} : { answer }),
           }),
         )
-        const reason = answer === undefined ? Cause.pretty(started.cause) : `${Cause.pretty(started.cause)}\nIt answered: ${answer}`
+        const reason = answer === undefined ? why : `${why}\nIt answered: ${answer}`
         // A folder gone from under it fails its start as a missing command would (ENOENT): said as the folder, never
         // that an agent that is there isn't installed.
         const folder = cwdOf(thread)
@@ -1261,7 +1335,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           }
           const { every, within } = runtimeConfig.programWait ?? PROGRAM_WAIT
           yield* Effect.logInfo('Waiting for the agent’s own program, which isn’t there yet').pipe(
-            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: check() ?? '' }),
+            Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: redact(check() ?? '') }),
           )
           // Looked for again every so often, for a bounded while; then started either way, and said as it stands.
           const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))
@@ -1492,7 +1566,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopping: false,
         context: null,
         recording: undefined,
-        stoppedByPerson: false,
+        stoppedBy: undefined,
         settleBetween: Effect.void,
         listeningBefore: yield* Deferred.make<ReadonlySet<number>>().pipe(
           Effect.tap((before) => Deferred.succeed(before, new Set<number>())),
@@ -1536,6 +1610,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         projectId: thread.projectId,
         threadId: thread.threadId,
         sessionId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: definition.name, leadId: definition.id } : {}),

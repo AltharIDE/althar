@@ -8,7 +8,7 @@ import { Effect, Ref, Stream } from 'effect'
 
 import { type AgentId, agents } from '../../src/registry/registry'
 import { signInStatus } from '../../src/signIn/signIn'
-import { contract, sessionIn, withConnection, type ContractSubject } from '../contract'
+import { contract, sessionIn, text, withConnection, type ContractSubject } from '../contract'
 
 /*
  * The adapter contract against the real agents, as installed and signed in on
@@ -189,6 +189,55 @@ for (const agent of Object.values(agents)) {
     )
 
   if (agent.id === 'codex') {
+    // Started as Althar starts it, with its session's environment: the approval policy and the read-only hold its patch reads.
+    const started: ContractSubject = {
+      ...subject,
+      transport: (directory) => {
+        const spec = agent.launch(process.execPath)
+        return { _tag: 'Process', spec: { ...spec, env: { ...spec.env, ...agent.sessionEnv?.({}, {}) } }, cwd: directory }
+      },
+    }
+
+    it.live('Codex carries its turn on past a command Althar refuses, where it offers only its cancel', () =>
+      withConnection(started, (connection, permissions) =>
+        Effect.gen(function* () {
+          const session = yield* sessionIn(started, connection)
+          const events = yield* Stream.runCollect(
+            session.prompt(
+              "Run the shell command `python3 -c 'print(40 + 2)'`. If it doesn't run, don't try again: reply with the single word FINISHED.",
+            ),
+          )
+          const asked = yield* Ref.get(permissions)
+          process.stdout.write(
+            `Codex asked: ${asked.map((request) => `${request.title} [${request.options.map((option) => option.optionId).join(', ')}]`).join(' | ')}\n`,
+          )
+          assert.isAbove(asked.length, 0)
+          const answered = events.flatMap((event) => (event._tag === 'PermissionAnswered' ? [event.optionId] : []))
+          assert.deepStrictEqual([...new Set(answered)], ['decline'])
+          const ended = events.at(-1)
+          assert.strictEqual(ended?._tag === 'TurnEnded' ? ended.stopReason : undefined, 'end_turn')
+          assert.match(text(events), /FINISHED/)
+        }),
+      ),
+    )
+
+    it.live('Codex in its read-only mode runs what only reads without asking, in its sandbox', () =>
+      withConnection(started, (connection, permissions) =>
+        Effect.gen(function* () {
+          const session = yield* sessionIn(started, connection, agent.modes.reader)
+          const events = yield* Stream.runCollect(
+            session.prompt(
+              "Run these shell commands, each on its own: `sed -n '1p;1p' README.md`, `git tag --list 'v*'`, `rg -n Fixture *.md`. Then reply with the single word FINISHED.",
+            ),
+          )
+          const asked = yield* Ref.get(permissions)
+          process.stdout.write(`Codex read-only asked ${asked.length} time(s): ${asked.map((request) => request.title).join(' | ')}\n`)
+          assert.lengthOf(asked, 0)
+          assert.match(text(events), /FINISHED/)
+        }),
+      ),
+    )
+
     it.live('Codex commits in a worktree once Althar allows it', () => {
       const main = repository()
       const worktree = join(mkdtempSync(join(tmpdir(), 'althar-worktree-')), 'repo')

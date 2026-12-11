@@ -4,13 +4,23 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MOST_AT_ONCE } from '@althar/contracts'
 import { fewerOf } from '@althar/ui/chrome'
 import { Button, Problem } from '@althar/ui/primitives'
-import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
+import {
+  AddWorkerByHandDialog,
+  AddWorkerDialog,
+  AgentsAtOnce,
+  Computers,
+  PairPhoneTile,
+  PhoneList,
+  SettingGroup,
+  SettingList,
+} from '@althar/ui/setup'
 
 import { reads } from '../../../data/reads'
 import { useServices } from '../../../data/Services'
 import { useNow } from '../../../shared/words/time'
 import { usePlaces } from '../../../shared/computers/usePlaces'
 import {
+  checkedAgents,
   checkedUnready,
   checkedWorker,
   computerWorkerOf,
@@ -23,7 +33,7 @@ import {
   useWorkerSignIn,
 } from '../../../shared/computers/useWorkers'
 import { awayFactsOf, awayLineOf, awayViewOf } from '../../../shared/computers/workerReach'
-import { useNewestWorkerRelease, usePressed, useWorkerUpdates, withIntents, workerUpdateOf } from '../../../shared/computers/workerUpdates'
+import { usePressed, useWorkerRelease, useWorkerUpdates, withIntents, workerUpdateOf } from '../../../shared/computers/workerUpdates'
 import { useAddWorker } from './useAddWorker'
 import { homesUi, useHomesUi } from '../../homes/useHomes'
 import { useWindowHome } from '../../homes/windowHome'
@@ -95,8 +105,8 @@ export function ComputersSection({
   const signing = useWorkerSignIn()
   const checking = useWorkerCheck()
   const reaching = useWorkerReach()
-  // Each worker's update, against the newest worker release: asked from here, or from the bar's Updates.
-  const newest = useNewestWorkerRelease()
+  // Each worker's update, against the release its home brings it to: asked from here, or from the bar's Updates.
+  const newest = useWorkerRelease(workersRead.data)
   const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
@@ -178,6 +188,7 @@ export function ComputersSection({
                   const line = one.connected ? undefined : awayLineOf(here.name, facts)
                   return {
                     ...shown,
+                    agents: checkedAgents(shown.agents, check, shown.name),
                     ...(one.connected
                       ? {}
                       : {
@@ -208,6 +219,7 @@ export function ComputersSection({
         {...(here.canManageWorkers ? { onAtOnce: workerAtOnce.set } : {})}
         onUpdate={updates.update}
         onCancelUpdate={updates.cancel}
+        onUpdateAnyway={(ids) => updates.update(ids, true)}
         {...(newest === null ? {} : { newest })}
         allProjects={allProjects}
         {...(here.canManageWorkers
@@ -238,7 +250,7 @@ export function ComputersSection({
             })}
         homeSettings={
           atOnce === null && folders === undefined ? null : (
-            <HomeSettings inset>
+            <HomeSettings>
               {atOnce !== null && (
                 <SettingList>
                   <AgentsAtOnce
@@ -263,7 +275,7 @@ export function ComputersSection({
       <SettingGroup
         title="Phones"
         headingLevel={2}
-        {...(here.canPair
+        {...(here.canPair && phones.devices !== null && phones.devices.length > 0
           ? {
               action: (
                 <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
@@ -276,7 +288,7 @@ export function ComputersSection({
         {!here.canPair ? (
           <p className={s.quiet}>{text.phonesElsewhere}</p>
         ) : phones.devices === null ? null : phones.devices.length === 0 ? (
-          <p className={s.quiet}>No phones paired with {here.name} yet.</p>
+          <PairPhoneTile onClick={() => setPairing(true)} />
         ) : (
           <PhoneList
             home={here.name}

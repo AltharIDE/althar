@@ -1,4 +1,4 @@
-import { ApiError, codedError, shipsToOpen, workerName } from '@althar/contracts'
+import { codedError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, Duration, Effect, Layer, Option, Schema } from 'effect'
@@ -27,9 +27,10 @@ import { Instance } from '../store/instance/instance'
 import { answeredIn, keepWaitsIn, quickIn } from '../workspace/tasks/kinds'
 import { MergeReviews } from '../workflow/reviews/mergeReviews'
 import { Reviews } from '../workflow/reviews/reviews'
-import { shelve } from '../workspace/tasks/scratch'
+import { Shelves } from '../workflow/tasks/shelves'
 import { taskShipRoute } from '../workflow/runs/shipRoute'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
+import { localRefusal, placementRefused } from '../workspace/workers/taskPlaces'
 import { Projects } from '../workspace/projects/projects'
 import { Plans } from '../workflow/plans/plans'
 import type { PlanUsage } from '../agents/accounts/planUsage'
@@ -48,7 +49,7 @@ import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import { cancelWaitingTurn, upNextMove } from '../workflow/busy/upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from '../workspace/tasks/waits'
-import { expected, words } from '../store/words/words'
+import { toolRefusalWords, words } from '../store/words/words'
 import { refusalWords } from '../store/tools/toolRefusal'
 import { whereaboutsOf } from '../store/plans/workerLookup'
 
@@ -295,7 +296,7 @@ export class TaskActions extends Context.Service<
     shape(taskId: string, preset: string, actorId: ActorId, word: boolean): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/TaskActions') {
-  static readonly layer: Layer.Layer<TaskActions, never, Store | ToolServer | Agents | RuntimeConfig> = Layer.effect(
+  static readonly layer: Layer.Layer<TaskActions, never, Store | Shelves | ToolServer | Agents | RuntimeConfig> = Layer.effect(
     TaskActions,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -305,6 +306,7 @@ export class TaskActions extends Context.Service<
       const changes = yield* Changes
       const sessions = yield* Sessions
       const runs = yield* Runs
+      const shelves = yield* Shelves
       const mergeReviews = yield* MergeReviews
       const reviews = yield* Reviews
       const projects = yield* Projects
@@ -475,7 +477,7 @@ export class TaskActions extends Context.Service<
                 return nothing(`${task.slug}’s lead isn’t in a turn, nor waiting to take one: there is nothing to stop.`)
               }
               yield* changes.leadStopped({ threadId: task.threadId }, 'interrupted')
-              yield* sessions.interrupt(task.threadId)
+              yield* sessions.interrupt(task.threadId, 'task_stop')
               return did(`Stopped the lead’s turn on ${task.slug}: it waits for the next message.`)
             }
             case 'hold': {
@@ -1027,13 +1029,8 @@ export class TaskActions extends Context.Service<
             if (error instanceof ToolRefused) return Effect.fail(error)
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
-            const said = words(error, (agentId) => agentId)
-            // What the runtime refused in the window's words (ApiError), as the window would say it.
-            return Effect.fail(
-              expected.has(said.reason) || error instanceof ApiError
-                ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` })
-                : error,
-            )
+            const message = toolRefusalWords(error, slug)
+            return Effect.fail(message === undefined ? error : new ToolRefused({ message }))
           }),
         )
 
@@ -1421,6 +1418,11 @@ export class TaskActions extends Context.Service<
             })
           // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
           if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          // Nor a preset that works Local, for a task on a worker: it moves to the home first.
+          if (preset.parts.workspace === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
+            const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
+            if (onWorker !== undefined) return yield* plainly(placementRefused(onWorker), task.slug)
+          }
           // Asked by a socket, nothing changes where any of its parts would take the person's word.
           const { end, follows } = yield* presetEnd(task, preset)
           if (!word && (yield* takesPersonsWord(task, preset, end))) return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
@@ -1484,7 +1486,14 @@ export class TaskActions extends Context.Service<
           const shelf = preset.parts.shelf === 'scratch' ? 'scratch' : null
           const [sits] = yield* (yield* SqlClient.SqlClient)<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${task.id}`
           if ((sits?.shelf ?? null) !== shelf) {
-            yield* plainly(shelve(task.id, shelf, actorId), task.slug)
+            yield* plainly(
+              shelves.shelve({
+                taskId: task.id,
+                shelf,
+                envelope: yield* envelope('task.shelve', { taskId: task.id, shelf }, undefined, actorId),
+              }),
+              task.slug,
+            )
             said.push(shelf === 'scratch' ? 'on Scratch' : 'on the board')
           }
           return { name: preset.name, said }
@@ -1719,7 +1728,14 @@ export class TaskActions extends Context.Service<
             }
             case 'shelf': {
               const shelf = asked.shelf === 'scratch' ? 'scratch' : null
-              yield* plainly(shelve(task.id, shelf, actorOf(access)), task.slug)
+              yield* plainly(
+                shelves.shelve({
+                  taskId: task.id,
+                  shelf,
+                  envelope: yield* envelope('task.shelve', { taskId: task.id, shelf }, undefined, actorOf(access)),
+                }),
+                task.slug,
+              )
               return shelf === 'scratch' ? `${task.slug} is on Scratch now.` : `${task.slug} is on the board now.`
             }
             case 'checked_by':
@@ -1817,6 +1833,7 @@ export class TaskActions extends Context.Service<
               toward: asked.toward === null || asked.toward.trim() === '' ? null : asked.toward.trim(),
               ...(asked.change === undefined ? {} : { change: asked.change }),
               byLead: access.role === 'lead' && access.taskId === task.id,
+              actorId: actorOf(access),
             }),
             task.slug,
           )
@@ -2405,7 +2422,7 @@ export class TaskActions extends Context.Service<
             roles: POOL,
             failed,
             description:
-              'Points a running task at another branch to work toward, such as release/0.8.0, or back at its repository’s default with null, on the person’s word. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). It acts at once, with a line in the task’s thread.',
+              'Points a task at another branch to work toward, such as release/0.8.0 (refs/heads/origin/topic for a branch named so on the host), or back at its repository’s default with null, on the person’s word, at whatever stage it is: drafted or planned, its worktree is made from it; a copy with no branch yet moves there. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). Any branch the host has works, fetched or not. It answers at once: the branch is fetched behind it and the task moves once its lead’s turn ends, never under it, your own task too, with a line in its thread however that goes.',
             input: {
               type: 'object',
               properties: {

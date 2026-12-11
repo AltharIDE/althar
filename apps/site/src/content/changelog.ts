@@ -35,6 +35,269 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.12.1',
+    date: '2026-12-11',
+    title: 'Knitted Christmas icons',
+    changes: [
+      { kind: 'new', text: 'Cranberry and Spruce: Jumper in red and in green, in Settings until 15 January.' },
+      {
+        kind: 'improved',
+        text: 'First snow and Silent night are knitted now, like Jumper and Fireside. Gingerbread and Cocoa are gone, and Althar shows Cobalt if you had one.',
+      },
+    ],
+  },
+  {
+    version: '0.12.0',
+    date: '2026-12-14',
+    title: 'Polish and fixes',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Quote what an agent said: select its words and press Quote, or Q, to put them in the composer.',
+      },
+      {
+        kind: 'new',
+        text: 'Your own instructions for the coordinator and every lead: for all projects in Settings, or for one in its settings.',
+      },
+      {
+        kind: 'new',
+        text: 'A CSV or TSV a task hands back opens as a table in the side panel.',
+      },
+      {
+        kind: 'new',
+        text: 'Download any picture in a conversation, and computer use’s latest frame, at full size.',
+      },
+      {
+        kind: 'new',
+        text: 'Six Christmas app icons in Settings, until 15 January.',
+      },
+      {
+        kind: 'new',
+        text: 'Remote homes, further along and still experimental: a window on another computer’s home changes every setting there, switches homes in place, and opens its files in your editor over SSH.',
+      },
+      {
+        kind: 'new',
+        text: 'Updated workers get a task’s code from your code host, with your home’s sign-in lent where it has one, and can review it and push its branch from there.',
+      },
+      {
+        kind: 'new',
+        text: 'A worker keeps each task’s folder, so its builds stay and a setup that passed usually isn’t run again.',
+      },
+      {
+        kind: 'new',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and on an updated one a lead carries on through a dropped connection or however long the home is away.',
+      },
+      {
+        kind: 'new',
+        text: 'A lead can ask a helper that has finished something more, where it worked.',
+      },
+      {
+        kind: 'new',
+        text: 'Teardown beside setup: run as each task’s folder goes, to stop what the setup started.',
+      },
+      {
+        kind: 'new',
+        text: 'Reviewers follow your repository’s REVIEW.md, from its default branch.',
+      },
+      {
+        kind: 'new',
+        text: 'When a bot is fixing a pull request’s failed checks, its lead waits for it first.',
+      },
+      {
+        kind: 'new',
+        text: 'Turn an agent off, and no work goes to it and plan usage leaves it out; or remove one of its accounts.',
+      },
+      {
+        kind: 'new',
+        text: '“When the work is done” offers keeping it on this computer, for Ship to push later.',
+      },
+      {
+        kind: 'new',
+        text: 'An `althar://new` link opens a project with a task drafted in its composer.',
+      },
+      {
+        kind: 'new',
+        text: 'The command line reaches Althar while it’s open, unless you turn it off in Settings.',
+      },
+      {
+        kind: 'new',
+        text: 'Plan usage shows Copilot CLI’s premium requests.',
+      },
+      {
+        kind: 'improved',
+        text: 'Tasks open, switch and scroll back sooner.',
+      },
+      {
+        kind: 'improved',
+        text: 'Worker lists answer at once, rather than waiting behind the home’s other work.',
+      },
+      {
+        kind: 'improved',
+        text: 'Needs you shows only what needs you, and says what.',
+      },
+      {
+        kind: 'improved',
+        text: 'A change’s card says whether its checks passed on the first push or after a few fixes.',
+      },
+      {
+        kind: 'improved',
+        text: 'A merge queue’s send-back names the jobs and tests that failed, and the lead puts it back on your word.',
+      },
+      {
+        kind: 'improved',
+        text: 'A refused merge says your code host’s reason.',
+      },
+      {
+        kind: 'improved',
+        text: 'Merge when checks pass is on a task’s Change card too.',
+      },
+      {
+        kind: 'improved',
+        text: 'On a GitHub branch without a merge queue, a merge you ask a lead or the coordinator for uses auto-merge where allowed, and waits for required checks that haven’t started.',
+      },
+      {
+        kind: 'improved',
+        text: 'A plan’s reviewer stays as planned, and Althar never picks one that’s signed out.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task follows the pull request its fork’s branch went to upstream.',
+      },
+      {
+        kind: 'improved',
+        text: 'The coordinator reads your code host’s branches, fresh after every merge or push.',
+      },
+      {
+        kind: 'improved',
+        text: 'Under Smart, a finished task’s folder is cleaned up sooner, and a disk without room is said plainly.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings says which of your Claude Code and Codex skills, hooks and plugins don’t load.',
+      },
+      {
+        kind: 'improved',
+        text: 'An answer given from another device says which.',
+      },
+      {
+        kind: 'improved',
+        text: 'Add a removed project’s folder again, and the project returns as you left it.',
+      },
+      {
+        kind: 'improved',
+        text: 'Undo in the composer brings back an attachment you took off.',
+      },
+      {
+        kind: 'improved',
+        text: 'Make it a task works every time, and opens the task.',
+      },
+      {
+        kind: 'improved',
+        text: 'A tab’s dot turns into its × as you hover it.',
+      },
+      {
+        kind: 'improved',
+        text: 'The terminal bar opens with nothing running, to start a terminal.',
+      },
+      {
+        kind: 'improved',
+        text: 'Closing the last window keeps Althar working in the tray on Windows and Linux.',
+      },
+      {
+        kind: 'improved',
+        text: 'Connect Trello by signing in in your browser.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker moves to its home’s release once its tasks are done, or with Update anyway, which stops what runs there. Update the home first: a 0.4.0 worker needs a 0.4.0 home or this app.',
+      },
+      {
+        kind: 'improved',
+        text: 'The load popover shows each worker’s CPU, memory and agents.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task on a worker gets main from its home to settle a conflict.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task waiting for room on this computer offers Runs on, to start it on a worker.',
+      },
+      {
+        kind: 'improved',
+        text: 'A worker’s preview opens a dev server listening on every address, and says why where it can’t.',
+      },
+      {
+        kind: 'improved',
+        text: 'A Stop given while a worker is away is kept, and done as it comes back.',
+      },
+      {
+        kind: 'improved',
+        text: 'Agents on a Linux home run with what a terminal there has, so MCP servers started with npx or uvx work.',
+      },
+      {
+        kind: 'improved',
+        text: 'Althar’s log says why an agent didn’t start, on a worker too.',
+      },
+      {
+        kind: 'improved',
+        text: 'Finished compactions, an agent’s own too, say their token counts where the agent reports them.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Codex reviewers’ reports reach Althar again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task whose work merged on your code host settles as done, and isn’t offered a merge into a main that’s behind.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A rename that only changes a name’s case no longer fails a task on a worker.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Untracked files no longer hold a Local task before it starts.',
+      },
+      {
+        kind: 'fixed',
+        text: 'What a finished turn left running no longer holds a task in Up next.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A check that failed waiting on others runs again once they pass.',
+      },
+      {
+        kind: 'fixed',
+        text: 'An artifact’s chat writes its own folder without asking.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Saving an artifact to a repository with no commits works.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Back from a task returns where you came from.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Needs you’s card for an artifact says what it asks.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A missing MCP server on a worker is said once, quietly.',
+      },
+      {
+        kind: 'fixed',
+        text: 'An errand whose goal was met another way closes rather than reminding you.',
+      },
+      {
+        kind: 'fixed',
+        text: 'OpenCode’s plan usage is read for the right account.',
+      },
+    ],
+  },
+  {
     version: '0.11.0',
     date: '2026-11-29',
     title: 'Introducing Althar Design',

@@ -203,4 +203,11 @@ export const TasksApi = RpcGroup.make(
    * its review, its ending, a worktree with its branch where it had none, and where it sits; its lead stays.
    */
   command('ShapeTask', { taskId: Schema.String, preset: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Pins a chat for the person who pins it, or unpins it: pinned, it heads their list and is never archived for its quiet.
+   * Each person's own, never a mark on the task others see.
+   */
+  command('PinTask', { taskId: Schema.String, pinned: Schema.Boolean }, Schema.Void, { socket: true }),
+  /** The tasks of a project the person asking has pinned, by id, the latest pinned first. */
+  call('GetPins', { projectId: Schema.String }, Schema.Array(Schema.String), { socket: true }),
 ).middleware(ClientAuthority)

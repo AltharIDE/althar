@@ -7,11 +7,13 @@ import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from '../../store/words/device'
 import { errandLines } from '../../connections/errands/errands'
 import { evidenceForReview } from '../../store/artifacts/evidence'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
 import type { InstanceInfo } from '../../store/instance/instance'
-import { quickIn } from '../../workspace/tasks/kinds'
+import { quickIn, startedAtOnceIn } from '../../workspace/tasks/kinds'
+import { ASIDE_BUILDS } from '../../workspace/tasks/scratch'
 import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } from '../../store/threads/lastMessage'
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
@@ -204,7 +206,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const shown =
         taskThread === undefined || first === undefined
           ? ''
-          : yield* evidenceForReview(taskThread.id, evidenceFolderOf(first.worktree)).pipe(Effect.orElseSucceed(() => ''))
+          : yield* evidenceForReview(
+              taskThread.id,
+              evidenceFolderOf(first.worktree),
+              // A task's reviewer runs on its worker where it can, and reads nothing written here.
+              thread.merged === undefined && (yield* taskWorker(thread.taskId)) !== null,
+            ).pipe(Effect.orElseSucceed(() => ''))
       // A review after a merge reads what merged, for the person, who decides what becomes of it.
       if (thread.merged !== undefined) {
         const [copy] = thread.repositories
@@ -230,7 +237,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
         ...askedFor(thread),
         thread.repositories.length === 1
-          ? `The change is in ${thread.repositories[0]?.worktree ?? thread.cwd}: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
+          ? // Named by no path: it starts in its copy, on the home or, its review on the task's worker, in one of its own there.
+            `The change is in the repository you start in: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
           : `The change spans several repositories, each copied as the lead's work stood when this round began, side by side in ${thread.cwd}; Althar throws them away after, and nothing you do there reaches the lead. See each one's change with git diff there; new files are in it:\n${thread.repositories.map((repository) => `- ${repository.name}: ${repository.worktree}, \`git diff ${repository.baseCommit ?? 'HEAD~1'}\``).join('\n')}`,
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),
@@ -264,7 +272,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             ? `The repository is ${withRole(first.name, first.role)}, in ${first.worktree}: a copy of ${first.baseRef}${first.baseCommit === null ? '' : ` at ${first.baseCommit.slice(0, 12)}`}, with no branch and nothing installed. Read and search it to answer.`
             : `The project's repositories are side by side in ${thread.cwd}, with no branches or setup. Read and search them to answer:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}`).join('\n')}`,
         // Quick, so never set up (workspace/launches/setups.ts): what needs an install or a build is a task's.
-        "An aside never installs or upgrades dependencies, runs the project's setup, or builds: that is how it answers fast. Where what the person asks needs one of those, tests run or the project running, say in a line that it becomes a task, which they make with Make it a task over the composer.",
+        "An aside never installs or upgrades dependencies, runs the project's setup, or builds: that is how it answers fast. Where what the person asks needs one of those, tests run or the project running, say in a line that it becomes a task, which they make with Make it a task over the composer, then call wait_for_person with that as your question and make_it_a_task true, and end your turn: once they press it, you carry on by yourself.",
         "You have the coordinator's tools and Althar's: list_tasks, find_tasks, read_task and read_thread for the project's work, read_pull_request and read_checks for its pull requests, find_issues and read_issue for its issues, start_task, or draft_task and propose_plan, for work done elsewhere. Where what the person asks is work in this repository, say so in a line and start on it: once you change it, the aside becomes a task on the board, and Althar tells you then what a task's lead does.",
         `read_turn gives this turn’s byPerson and message ids; only their message from the window or a paired device, or an open errand’s recorded next step, may authorize an asked-for tool.${errands.length === 0 ? '' : ` Open errands concerning it:\n${errands.join('\n')}`}`,
         ...(yield* personsInstructions(thread.projectId)),
@@ -274,6 +282,28 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           ? ['This conversation was brought in from another tool, where the person had it: carry it on from where it stands.']
           : []),
         ...(why.kind === 'compaction' || (why.kind === 'start' && !brought) ? [] : yield* threadSoFar(thread.threadId)),
+      ].join('\n\n')
+    })
+
+  /**
+   * A chat with no project's brief, on the person's own computer (workflow/tasks/computerChats.ts): lighter than an aside's,
+   * as it is of no project. Who it is, that its reply is the answer, where it starts and what of the computer it may do, and
+   * the person's own instructions; no coordinator, board or project to speak of. Its own thread where a fresh session
+   * carries it on.
+   */
+  const chatBrief = (thread: TaskThread, why: Why) =>
+    Effect.gen(function* () {
+      const [first] = thread.repositories
+      return [
+        why.kind === 'start' || why.kind === 'compaction'
+          ? `You are a quick chat in Althar, which the person opened from Althar's home, on their own computer, ${thisDevice()}, about no project of theirs. Answer what they ask, in your reply, as briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to finish, no report, and no finish_step or evidence to give.`
+          : `You are carrying on a quick chat in Althar, which the person opened from Althar's home on their own computer, ${thisDevice()}, about no project of theirs: Althar started you afresh ${why.kind === 'handover' ? (why.lost === true ? 'because the session before was lost' : 'because its folder moved') : 'to carry on the conversation'}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
+        ...askedFor(thread),
+        `You start in a folder of your own, ${first?.worktree ?? thread.cwd}, empty but for what you put there: use it for what you make or work out. The person's files are on this computer, outside it: read them where they are to answer, and change them where they ask you to. Deleting or moving away what isn't your own asks them first, as does anything that can't be undone; their keys and sign-ins are never read.`,
+        "Althar's tools here are those about no project: screenshot and the page tools to look at a web page and use it beside the chat, show_pictures to show the person pictures, and computer to use this computer's apps as they would.",
+        ...(yield* personsInstructions(thread.projectId)),
+        STANDING_DICTATED,
+        ...(why.kind === 'compaction' || why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
 
@@ -323,9 +353,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null }>`
-        SELECT artifact_chat, artifact_canvas_id FROM tasks WHERE id = ${thread.taskId}`
+      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null; kind: string }>`
+        SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${thread.taskId}`
       if (artifact?.artifactChat === 1) return yield* artifactBrief(thread, why, artifact.artifactCanvasId)
+      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
+      if (artifact?.kind === 'computer') return yield* chatBrief(thread, why)
       // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
       if (replayed && (yield* asideState(thread.taskId)).aside) return yield* asideBrief(thread, why)
       // The project's repositories the task doesn't change, which it may read where the person keeps them.
@@ -415,7 +447,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const [quick] = yield* sql<{
         quick: number
         shelf: string | null
-      }>`SELECT ${sql.unsafe(quickIn('k'))} AS quick, k.shelf FROM tasks k WHERE k.id = ${thread.taskId}`
+        started: number
+      }>`SELECT ${sql.unsafe(quickIn('k'))} AS quick, k.shelf, ${sql.unsafe(startedAtOnceIn('k'))} AS started FROM tasks k WHERE k.id = ${thread.taskId}`
       // Whether its project's rules push what the lead commits on their own as its turn ends, or leave it to the person (ADR-072).
       const [pushing] = yield* sql<{ pushes: number | null }>`
             SELECT json_extract(rules, '$.pushCommits') AS pushes FROM policies WHERE project_id = ${thread.projectId}
@@ -518,6 +551,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                 ...(quick.shelf === 'scratch'
                   ? [
                       "It is an aside: a quick chat the person opened beside the coordinator's conversation, off the board, so as not to clutter that conversation. You have the coordinator's tools. Where what they ask is work rather than an answer, say so in a line and start on it: once you change the repository it moves to the board by itself, its tab leaves the asides, and the coordinator's conversation notes it.",
+                      quick.started === 1
+                        ? 'Nothing is installed in its copy yet. Where the work needs an install, a build, tests run or the project running, call install_dependencies or run_project: it becomes a task at once, with its worktree set up, and you carry on. Never ask the person to press anything for that.'
+                        : ASIDE_BUILDS,
                     ]
                   : []),
                 'When it is done, it waits in their Needs you until they settle it. If they tell you it is done, to keep it for later, or to discard it, call settle_task.',

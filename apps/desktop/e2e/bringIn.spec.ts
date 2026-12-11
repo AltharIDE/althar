@@ -8,7 +8,7 @@ import { isoAfter } from '@althar/testing'
 import { expect, test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { chooseFolder, launch, openMadeProject, shown, still, toFirstProject } from './support'
+import { chooseFolder, launch, openAside, openMadeProject, shown, still, toFirstProject } from './support'
 
 /*
  * Moving to Althar from other tools (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"), in the
@@ -172,14 +172,11 @@ test('other tools’ worktrees, setup and conversations come in on the welcome, 
     await expect(shown(page, 'Done: retry.ts retries three times.').first()).toBeVisible()
     await still(page)
     await page.screenshot({ path: `${SHOTS}/task.png`, scale: 'css' })
-    // The conversation from the checkout is an aside beside the coordinator's.
+    // The conversation from the checkout is an aside beside the coordinator's, in the pill's menu.
     await page.keyboard.press('Escape')
-    await expect(
-      page
-        .getByRole('tablist', { name: 'Conversations' })
-        .filter({ visible: true })
-        .getByRole('tab', { name: /Gyroscope fixture flaky/ }),
-    ).toBeVisible()
+    await page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true }).getByRole('tab', { selected: true }).click()
+    await expect(page.getByRole('option', { name: /Gyroscope fixture flaky/ })).toBeVisible()
+    await page.keyboard.press('Escape')
 
     // The folder is Conductor's, as it was: on its branch, with what it holds; and nothing of either tool's changed.
     expect(git(lima, 'branch', '--show-current')).toBe('feature/checkout-retry')
@@ -236,11 +233,7 @@ test('a conversation brought in waits while Claude Code still has it open, and g
     await card.getByRole('checkbox', { name: /Gyroscope fixture flaky/ }).click()
     await page.getByRole('button', { name: 'Bring in 1 conversation' }).click()
     await openMadeProject(page)
-    await page
-      .getByRole('tablist', { name: 'Conversations' })
-      .filter({ visible: true })
-      .getByRole('tab', { name: /Gyroscope fixture flaky/ })
-      .click()
+    await openAside(page, /Gyroscope fixture flaky/)
     // Read while it's open elsewhere: nothing holds reading back.
     await expect(shown(page, 'It rounds too early.').first()).toBeVisible()
 

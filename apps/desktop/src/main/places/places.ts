@@ -10,6 +10,7 @@ import { answer, answerLocal } from '../ipc/ipc'
 import { locations as locationsOf } from './locations'
 import type { Logs } from '../diagnostics/logs'
 import { writeAppPreference } from '../preferences/preferences'
+import { answerPictureSaves } from './savePicture'
 import { isPlace, showPlace } from './storage'
 import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 
@@ -145,4 +146,7 @@ export const answerPlaces = ({
     const failed = await shell.openPath(folder)
     if (failed !== '') throw new Error(failed)
   })
+
+  // A picture in a thread, saved on this computer, whatever home the window is on (savePicture.ts).
+  answerPictureSaves()
 }

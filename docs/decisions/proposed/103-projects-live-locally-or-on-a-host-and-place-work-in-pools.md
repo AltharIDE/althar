@@ -5,6 +5,11 @@
 - **Status:** Proposed
 - **Date:** 2026-11-07
 - **Updated:** 2026-11-26
+- **Amended, 8 Dec 2026:** by [the shape](../../plans/shape.md). In Althar
+  Cloud an organization's projects live in its home there, which clients
+  reach through Althar Cloud's sync service; Postgres is never a project's
+  authority.
+  Where this proposal says otherwise, the shape holds.
 - **Owner:** Runtime and desktop maintainers
 - **Amends:** [ADR-048](../foundations.md#where-the-runtime-runs-and-who-may-reach-it),
   not replaces it: the local utility process, one writer per profile and
@@ -38,8 +43,8 @@ The same app can show local, self-hosted and Althar-hosted projects.
 
 | Part | Owns | Can run on |
 | --- | --- | --- |
-| Project home | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, or Althar hosting |
-| Worker | A task's agents, workspaces, commands, builds and runs | This computer, personal remote hosts, or managed cloud hosts |
+| Project home | Canonical state, conversations, always-on coordinator, scheduling and asks | This computer, another computer the person owns, an organization's own server, or Althar Cloud, with a home for each project there |
+| Worker | The tasks placed on it: each task's folder, its agents, commands, builds and runs, and the push of its branch | This computer, personal remote hosts, or managed cloud hosts |
 | Client | Presentation, the person's input, local editor and browser | Desktop, and later phone or web |
 
 A home can also be a worker. In fully local use these parts stay on one
@@ -61,7 +66,11 @@ flowchart TB
     UI -.-> Relay
     Phone -.-> Relay
     Relay -.-> Home
-    subgraph Authority[Project home: this computer, own host or Althar hosting]
+    Sync[Althar Cloud sync service: the only way to a home in the cloud]
+    UI -.-> Sync
+    Phone -.-> Sync
+    Sync -.-> Home
+    subgraph Authority[Project home: this computer, own host, or Althar Cloud with one per project]
         Home[TypeScript/Node home, coordinator and scheduler]
         DB[(SQLite and durable artifacts)]
         Home --> DB
@@ -79,8 +88,12 @@ flowchart TB
 ### One project authority, several clients
 
 The home is the only writer of its project record. Desktop clients, CLI
-clients and workers never open its SQLite file. Its profile can hold several
-projects, as now; this does not require a database or process per project.
+clients and workers never open its SQLite file. On the person's own computer
+or server, and on an organization's, its profile can hold several projects,
+as now, with no database or process per project. In Althar Cloud too, an
+organization's home holds its projects, the same runtime, and clients reach
+it through Althar Cloud's sync service, never directly
+([the shape](../../plans/shape.md)).
 Project ids are resolved with their home, rather than treated as local paths.
 
 Keep SQLite's exclusive lock and backups. Do not put it on a network share,
@@ -122,7 +135,9 @@ The home is the project writer and scheduler. A project and its home have
 an owner scope, and projects in a home initially share that scope. Keep
 ownership separate from the home ID, machine and endpoint. Moving the
 home preserves project and pool ownership. One computer can serve a
-personal home and attach as a client to a company home. Each connection
+personal home and attach as a client to a company home, one the
+organization runs on its own server. The company's projects in Althar
+Cloud are reached through its sync service instead. Each connection
 uses the identity and grants for its own home.
 
 A worker registration belongs to a pool. For private capacity the owner
@@ -173,7 +188,7 @@ choose its place again.
 | Capability | On the home today | On an enrolled worker today |
 | --- | --- | --- |
 | Task shape | Worktree or existing checkout, one or several repositories, private copies | Implement lead in separate worktrees for up to eight repositories |
-| Other roles | Coordinator, helpers, reviewers and pull request reviews | Helpers can join the lead’s checkout or use a separate copy on the same worker. The home runs the coordinator and reviews. |
+| Other roles | Coordinator, helpers, reviewers and pull request reviews | Helpers can join the lead’s checkout or use a separate copy on the same worker. A task's reviewer runs on its worker, beside the task's folder in a copy of what its round reads, where its agent runs there; else on the home. The home runs the coordinator, reviews after a merge and pull request reviews. |
 | Execution environment | Althar-managed setup, runs, skills, configured MCP and local platform tools | The Linux worker’s installed toolchain, provider account and project setup. Built-in and selected HTTP MCP tools connect through the home. Selected command-based MCP tools use executables registered on the worker. Codex and Claude leads and helpers can load selected skills. |
 | State and output | Task state, approvals, worktrees and managed runs | Agent messages, Git changes, managed command output, private HTTP and WebSocket previews, verified local Git copies and named files from an active checkout |
 | Assignment | The task's own home | An available worker granted access to the project that advertises the lead's provider |
@@ -234,12 +249,11 @@ own folder before a task's setup; anything else its lead installs into its own
 folders, asking the person before root, and records as the project's setup for
 workers. A worker task's model picker offers that worker's models only. A
 running task moves between the home and its workers, or between workers, from
-its menu, between its lead's turns: the worker's work comes home first, its
-lead starts afresh where it runs now with a handover, and where its model
-isn't offered there the person picks one that is. Where the worker can't bring
-its work home, the task stays where it runs unless the person says to move
-from what its last turn brought home. This is the handoff above,
-between turns rather than mid-attempt.
+its menu, between its lead's turns: the worker sends the task's commits home
+first (8 Dec, below), its lead starts afresh where it runs now with a handover,
+and where its model isn't offered there the person picks one that is. Where
+the worker can't send them, the task stays where it runs, its card saying
+why. This is the handoff above, between turns rather than mid-attempt.
 
 Pools express placement. Confidentiality also needs separate credentials,
 storage and caches; unrelated customers cannot share a personal host's
@@ -498,11 +512,11 @@ the supervisor/profile from agent processes with OS identities and scoped
 IPC. A command reader or bearer token readable by those processes is not
 that boundary.
 
-Managed cloud needs an isolated task environment and a tenant boundary.
-Choose containers on tenant-isolated machines or microVMs after measuring
-real builds and escape exposure; ordinary shared-kernel containers alone
-are not an assumed boundary for unrelated customers. Cache prepared images
-and dependencies, restore snapshots and add credentials after restoration.
+Managed cloud needs an isolated task environment and a tenant boundary:
+each organization's home runs on its own, and agents' tasks run in
+sandboxes of their own. How Althar Cloud provides them is its own choice. Cache prepared
+images and dependencies, restore snapshots and add credentials after
+restoration.
 Measure warm/cold allocation to first usable command and first useful agent
 response, p50/p95, queue time, idle memory and active process-tree memory.
 Include repository setup, caches, toolchains, provider startup and
@@ -557,26 +571,30 @@ awake to coordinate and respond to asks. If it goes offline, the worker
 follows the bounded lease and reconciliation rules, and the home can pick
 up retained results when it returns.
 
-The proposed second paid product is **hosting the home itself**. It keeps
-the coordinator and project record available when the person's device is
-offline. Home migration, recovery and export belong to that product.
+The proposed second paid product is **hosting a home**. In Althar Cloud an
+organization's projects, or a person's own, live in a home there, the same
+runtime, which keeps their coordinators and records available when the
+person's devices are offline. Clients reach it through Althar Cloud's sync service, never
+directly. Moving a project there and back, recovery and export belong to
+that product.
 
 Keep these independent: local/self-hosted single-player; optional **Connect**
-relay access to running homes; **Hosted** for a managed single-player home;
-cloud workers as optional compute; and multiplayer collaboration. This is
-a technical service boundary, not a relay pricing decision. Direct use and
-managed hosting do not require a relay. Hosting does not imply unlimited
-agent compute, model usage or artifacts. Service entitlements cannot change
-who owns a local record, grant person authority or force a self-hosted
-project through the relay.
+relay access to running homes; **Hosted** for projects in Althar Cloud,
+each with its own home; cloud workers as optional compute; and multiplayer
+collaboration. This is a technical service boundary, not a relay pricing
+decision. Direct use and managed hosting do not require a relay. Hosting
+does not imply unlimited agent compute, model usage or artifacts. Service
+entitlements cannot change who owns a local record, grant person authority
+or force a self-hosted project through the relay.
 
-Managed single-player initially keeps one home writer and isolated profile,
-using the same runtime and SQLite. Placement, backups and failover must
-fence the old writer before a replacement opens it. Multiplayer may later
-use doc 07's Postgres authority; it is not required to put one person's
-project on their own server. Choose US or EU placement for homes, backups,
-artifacts and eligible pools; respect that choice during recovery and
-overflow. A pool's own provider bill stays with its owner.
+A hosted project keeps one writer, its own home, isolated from other
+projects and using the same runtime and SQLite, whether one person works in
+it or an organization does. Backups and failover must fence the old writer
+before a replacement opens it. Postgres holds only Althar Cloud's accounts,
+organizations, access and billing, never a project's record: this replaces
+the multiplayer Postgres authority doc 07 once proposed
+([the shape](../../plans/shape.md)). How the cloud runs its homes is its
+own. A pool's own provider bill stays with its owner.
 
 ## What changes, by package
 
@@ -597,7 +615,7 @@ New hosts and protocols named here still have to be built.
 | `packages/runtime` control | [`src/runtime.ts`](../../../packages/runtime/src/runtime.ts), [`config.ts`](../../../packages/runtime/src/store/instance/config.ts), [`api/api.ts`](../../../packages/runtime/src/api/api.ts), [`instance.ts`](../../../packages/runtime/src/store/instance/instance.ts) and [`toolServer.ts`](../../../packages/runtime/src/agents/tools/toolServer.ts): host services, actor provenance, placement, fenced worker dispatch and result reconciliation. The current tool server is loopback HTTP with per-session role tokens, not a remote UI endpoint. |
 | `packages/runtime` execution/files | [`projects/projects.ts`](../../../packages/runtime/src/workspace/projects/projects.ts), [`local.ts`](../../../packages/runtime/src/workspace/worktrees/local.ts), [`sessions/sessions.ts`](../../../packages/runtime/src/sessions/sessions.ts), [`runs.ts`](../../../packages/runtime/src/workflow/runs/runs.ts), [`launches/launches.ts`](../../../packages/runtime/src/workspace/launches/launches.ts), [`projects/folders.ts`](../../../packages/runtime/src/workspace/projects/folders.ts), [`diffs.ts`](../../../packages/runtime/src/workspace/worktrees/diffs.ts), [`sentFiles.ts`](../../../packages/runtime/src/sessions/input/sentFiles.ts) and [`artifacts/artifacts.ts`](../../../packages/runtime/src/store/artifacts/artifacts.ts): move filesystem/process operations behind host-qualified execution and transfer interfaces. Today they assume local paths and processes. |
 | `packages/provider-adapters`, `packages/skills` | [`agentConnection.ts`](../../../packages/provider-adapters/src/connection/agentConnection.ts) and [`projection.ts`](../../../packages/skills/src/runs/projection.ts): run ACP beside the agent, host capability probes, supported headless auth and portable skill projection. Extend #684's `agentTools.ts`, `mcpSync.ts`, `skillSync.ts` and `agentServers.ts` when it lands; those files are still on its branch at this writing. |
-| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, managed home lifecycle and optional client relay. Preserve home and person authority across all three. |
+| Managed services | First, account linking, an outbound execution gateway, isolated worker allocation, bounded artifact transfer and metering. Later, a managed home for each hosted project, which clients reach through Althar Cloud's sync service, and the optional client relay. Preserve home and person authority across all three. |
 
 The desktop host waits for the first screen before connector fetches,
 seals through main, and asks main to draw screenshots. The headless host must
@@ -660,6 +678,18 @@ covers certificate and journal setup.
 What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a home's own runs do, while the folder itself and all of its work stay; a folder kept for a home that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the home's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the home reconciles them.
 
 **A worker that can't reach its home says why, 29 Nov 2026:** a worker calls its home on the addresses the home gave it, so only the worker can say which it reaches. Its release's `reach` command tries each on the home's worker port and says what came back, with its own network and whether it is on Tailscale; the window runs it over SSH (`worker-reach`). Adding a worker over SSH now ends with its connection: one that hasn't connected shortly after its check is asked why, and the step fails there with the likelier fix first, rather than ending done. The home keeps when each worker was last connected, so Computers tells a worker that never connected from one gone offline, and since when, and opens one that isn't connected on what it found. A code's `join` that reaches no address names each one and what to do, on the machine. A lead waiting on a worker that stays away gives up saying so, and where to look. The account-backed relay stays out of this.
+
+**A worker's git is the task's own copy, and its work comes home as git commits, 8 Dec 2026:** as T3 Code and Orca keep a remote task's worktree where it runs, a task on a worker keeps its work in the worker's checkout. Before the home ships, merges or pushes such a task, settles a conflict round on it, moves it, or ends its turn where the project pushes by itself, the worker sends the commits the home hasn't as a git bundle over its own connection (`git bundle create HEAD ^<what the home has>`, base64 between two lines, so any terminal between carries it), and the home fetches from that bundle into its worktree. Nothing goes to the code host on the way: the branch the pull request follows goes up from the home's copy after what holds it (Held for Ship, the person's word, a fork's own source), as a task's here does, so work the person hasn't let go up never reaches the host, where a public repository would show even a ref no pull request follows; and the worker needs no sign-in of its own for it. What the home's copy had of its own is kept under `refs/althar/left/` first (its commits, what is staged, and what its files have, untracked included), never lost; where it can't be kept, nothing moves. Nothing is copied home as a patch any more: the 15-second sync, the checkpoint before each lead tool and at each turn's end, and the card's "hasn't sent the task's last work home yet" are gone, which ends a big change running past a fixed deadline and a case-only rename failing on a Mac's disk. A folder whose work isn't all sent stays open on its worker until each of its repositories is, nothing running, or its task settles, so the worker never deletes the only copy. A send that fails says git's words on the task's card, beside Try again. A worker is said gone only once no stream of it has come back within a lease's time, so one run's stream ending never marks the whole worker disconnected. The comparison this follows is in [Aligning with T3 Code and Orca](../../research/aligning-with-t3-code-and-orca.md).
+
+**A run is its worker's, kept by one heartbeat, 9 Dec 2026:** as T3 Code's server and Orca's daemon own what runs there, a worker of protocol version 2 owns its runs, and losing contact with its home is no evidence they stopped. Its streams name one connection in their hellos (`connection_id`), and one heartbeat on the stream that waits for work keeps it: a run has no lease of its own, no renewal and no fence, and nothing per run expires, not even the week the 29 Nov entry kept a folder for: a home away however long finds its runs as it left them, and stops or settles each once back. A stream that ends, or a connection quiet for 15 seconds, ends no run: the worker keeps each task's folder with its leads, helpers, commands and terminals going and dials again. The home asks its next connection for each run it holds as away, whether or not that hello named it, since a stream that let go of one just after isn't named; the worker's answer, taken up or how it ended, is the last word. Each is taken up where it was, what each printed and was typed meanwhile sent on in order, a frame of its commands at a time however many it has, and a command's end stays with the worker until the home says it has it. This replaces, for agent runs, the lease grace and fence of [Worker protocol, failure and recovery](#worker-protocol-failure-and-recovery) and the 29 Nov entry's "the worker stops what ran in it": what the home holds while a worker is away is only that it is away. A run of version 2 is a task's folder; its agents run beside it as helpers. A worker of version 1 is served as before, one stream a connection and its runs on their leases, and shown one version behind. Diagnostics and project commands keep their leases and fences for now. A move off a worker with something running in the task's folder stops it and goes on, the first time. The protocol is in [the worker protocol's README](../../../packages/worker-protocol/README.md#an-agent-run-belongs-to-its-worker).
+
+**The home brings a worker to its own release as it connects, 9 Dec 2026:** as T3 Code pins an SSH host to the desktop's own version and installs it into a versioned folder on connect, a worker runs its home's release. The home names it (`AgentWorkerUpdate.release`: `HOST_VERSION` on a Linux home, the worker release built beside the app on This Mac, which a desktop release requires to be published) to each worker that connects on another, and again when the home updates, as its workers connect to it anew; the worker's updater gets that version exactly, signed by its key, into a folder of its own (`bundle-<sha256>`), switches to it and comes back on it, or goes back to the release before where it doesn't stay up. While work runs there it waits and takes no new task, and **Update anyway** (`UpdateWorker`'s `anyway`) tells it now, on the stream that waits for work, stopping that work and moving only once it is seen stopped, as Orca defers while terminals run. A worker of 0.3.4 or before, whose updater takes no release it is named (its hello says none, `takes_named_release`), is asked as it connects all the same and takes no new task meanwhile, so its updater, finding no run holding it, moves to the newest release, whose updater takes its home's; a desktop release names a host release of 0.3.5 or later, the first whose workers do. Its hourly timer, its listing of the newest release on GitHub, the protocol hold it read from its home's hello and the run lock its updater took are gone, so it never waited behind tasks that kept starting again, as on host 0.3.4, and home and worker run different releases for no longer than a connect, or the work it waits for. The comparison is in [Aligning with T3 Code and Orca](../../research/aligning-with-t3-code-and-orca.md).
+
+**A worker fetches a task's code from its code host, 9 Dec 2026:** as T3 Code's server and Orca's host run `git fetch origin` before `git worktree add`, a worker that says it can (its hello's `fetches_from_code_host`) fetches the project's repository from its code host itself into its copy of the project's history, with no sign-in of its own to set up: the home lends it the one it has for each fetch and check, its code host connection's, or, where no connection reaches the repository, what its own git signs in with over HTTPS (its credential helpers, `git credential fill`), as one header git sends (`http.extraHeader`), given to the worker's git in its environment for that command and never written down there, scoped to that host, never sent after a redirect, and with none of the worker's own git settings read meanwhile. Only where the home has nothing to lend, reaching the host by an SSH key alone, does the worker fetch with its own (the credential helpers and SSH keys of the account it runs as), over HTTPS where its code host's commands sign a computer's git in that way, so running them is what lets it. Each repository's branches go under a namespace of their own in the project's shared copy of the history, and the home waits for a start as long as the worker gives its fetches. It makes the task's worktree there with `origin` set; a lead's own fetch there later uses the worker's sign-in, which a private repository needs set up there. The home no longer streams what the host already has: it names where the worker fetches (the connected code host's HTTPS address of the repository, or the remote's own where no connection knows it) and the commits of the host the task builds on, and sends only what the host hasn't, as a thin git bundle on those commits, or nothing at all where the task's head is on the host and nothing is changed or staged. Work the person hasn't let go up stays off the host as the 8 Dec entry keeps it: the worker fetches and never pushes, and what isn't published goes from the home, over the worker's own connection. Whether a worker can fetch is its own check, `git ls-remote` of each repository of the projects it serves (`repository_check`, answered on any stream, within 30 seconds), never a push, which proves a sign-in only by writing. The home asks it behind the lists that show its workers, keeps what it found (ten minutes where it fetches, 30 seconds where it can't, so a sign-in shows soon), and a worker that can't fetch one of a project's repositories is not ready for that project's tasks: Runs on greys it out with "Can't fetch meridian/api", Any free worker passes over it, and a start there is refused before anything is sent (`PlacementRefused`, why `fetch`) with git's words and the commands that sign its git in, which each code host's adapter says (`Hosting.gitSignIn`: `gh auth login`, then `gh auth setup-git`, for GitHub); its sheet in Settings › Computers lists each such repository with those commands to copy. A repository with no remote a worker fetches from (a folder, or none), and a worker that doesn't say it fetches, take the whole of a task's code from the home as before. A commit the task builds on that the host no longer has fails the start with that said, rather than sending it, so the worker never builds on a guess. The protocol is in [the worker protocol's README](../../../packages/worker-protocol/README.md#a-worker-fetches-from-its-code-host).
+
+**A task on a worker is reviewed there, 9 Dec 2026:** as T3 Code and Orca keep a remote task's work where it runs, a task's review runs on the worker the task runs on rather than on the home. Its round starts as before: the worker's commits come home, and the home snapshots what the round reads into its review copy, which its record keeps. The reviewer then opens beside the task's folder on the worker (`openReviewer`), opening that folder as the lead's start does where nothing of the task is open there, and reads in a copy of its own there, made from the code host and what the host lacks, as a helper's copy is: it builds and runs what it reviews where the task's toolchain is, and nothing it does reaches the task's folder. Where its agent can't run on that worker (not signed in there, or not offered its model), the task has several repositories, or the worker starts no agent beside its run's own, it reviews on the home as before, and its thread says why. Its brief gives the lead's text evidence in its own words, since it can't open what the home writes; a picture of the lead's stays on the home. Reviews after a merge and pull request reviews still run on the home.
+
+**The computer a task runs on owns it, 9 Dec 2026:** as T3 Code's server and Orca's host keep a remote task's worktree where it runs and push from it, a task placed on a worker is that worker's until it moves. A worker that says it keeps task folders (its hello's `keeps_task_folders`) keeps one folder for each task, `<project>/<workspace>.task`, which every run of the task opens, rather than a folder of the run's own. The folder outlasts the task's runs and the restarts of the home and of the worker, and only the home's word removes it. The home names the folders each worker is to keep (`folders_keep`): those of the tasks placed there that are still at work, and any open now. It says so as a task opens there, settles or moves, and the worker removes each other folder of those projects that no run holds; a run holds its folder by a lock on it while it lasts. Opened again, the folder is brought to what the home sends in place: its checkout set to the home's commit, its ignored files and builds kept, so nothing that is there already is fetched again, and the project's setup isn't run again once one ran there to its end and passed. What the folder has that the home never had, as after a crash, a forced stop or a stop before its work came home, is set aside there first, never lost: the home names the commits it has of where the folder may be, the folder records the files and staged state the home last brought it to, and anything else there (a commit, or files and a staged state that aren't, as a pair, what the home last brought it to or what it sends now) is kept as a commit in the shape of git's stash, under `refs/althar/set-aside/<run>`, brought home under the same ref, and said in the task's thread with how to bring it back (`git stash apply`). The worker keeps it there until the home has it and deletes it, so one that a crash left before the home took it is taken at the next start. Before any git runs in the folder, the worker writes its git settings anew, so nothing an agent set there (a filter, a file system monitor) runs outside the agent's sandbox. Ship, a push to the task's pull request and the branch's first publication push the task's branch from that folder (`branch_push`). The home lends its sign-in for that push alone, as for a fetch (its connection's, or its own git's); where it has none to lend, the worker's own git signs in. A commit the home made of the work, as crediting rewrites it, is brought there first. The worker pushes from a scratch repository that reads the folder's objects and none of its settings or hooks, never forced unless leased (`--force-with-lease`). Where nothing of the task is open there, the folder opens for the push as it would for a command, and closes after. The home's copy still takes all of the work first, as the 8 Dec entry says, so the same commits go up from the home where the worker keeps no task folders (an older release), can't be reached, or can't reach the host (its network, or, with nothing lent, its own sign-in). Where the host refuses what was pushed, nothing goes from the home behind it, and the card says git's words. A task moved to another worker becomes that worker's: its folder there opens from the home's copy, and the worker it left lets its folder go. Moved home, the home's worktree is its folder. This replaces "the branch the pull request follows goes up from the home's copy" of the 8 Dec entry, and "the worker fetches and never pushes" of the fetch entry above. The protocol is in [the worker protocol's README](../../../packages/worker-protocol/README.md#a-worker-keeps-each-tasks-folder).
 
 Client enrollment, self-hosted projects and managed worker capacity can
 advance independently where they share the existing home and execution
@@ -725,9 +755,10 @@ flowchart TD
    sends a new task to another approved worker, unassigned pools stay unused,
    concurrent homes cannot overbook, a stale attempt cannot complete, and
    local verification includes uncommitted remote source without losing edits.
-6. **Hosted single-player.** Managed regional homes, recovery and export,
-   secrets, independent updates and entitlements. Use the person's own pools
-   first; distinguish coordinator availability, provider usage and worker
+6. **Hosted single-player.** A managed home for each project, reached
+   through Althar Cloud's sync service; recovery and export, secrets,
+   independent updates and entitlements. Use the person's own pools first;
+   distinguish coordinator availability, provider usage and worker
    capacity. Prove restore, key recovery, writer fencing, offline clients and
    a complete export back to a personal host. This does not wait for relay.
 

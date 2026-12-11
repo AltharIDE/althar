@@ -475,6 +475,27 @@ export const ProjectNote = Schema.Struct({
 export type ProjectNote = typeof ProjectNote.Type
 
 /**
+ * How a project has gone lately, as the head of its settings shows it: when it
+ * was made, and how many of its tasks merged on each day of the last 26 weeks,
+ * from the start of the day 182 days ago, as the home's clock has its days.
+ * A task merged is done with a pull request of its merged, on the day it
+ * became done; one with several counts once. Only the days one merged on are
+ * said, oldest first; what they add up to is the window's to work out.
+ */
+export const ProjectPulse = Schema.Struct({
+  /** When the project was made, an ISO time. */
+  since: Schema.String,
+  days: Schema.Array(
+    Schema.Struct({
+      /** `YYYY-MM-DD`, the home's day. */
+      day: Schema.String,
+      merged: Schema.Int,
+    }),
+  ),
+})
+export type ProjectPulse = typeof ProjectPulse.Type
+
+/**
  * Making, opening and removing a project, and what it is made of: folders, repositories, its mark and tracker.
  * Its rules, notes and vocabulary; what other tools left there; the code host's repositories and owners to clone or publish.
  */
@@ -690,6 +711,8 @@ export const ProjectsApi = RpcGroup.make(
   ),
   /** A project's rules. */
   call('GetProjectRules', { projectId: Schema.String }, ProjectRulesView, { socket: true }),
+  /** How a project has gone lately: when it was made, and its tasks merged on each day of the last 26 weeks. */
+  call('GetProjectPulse', { projectId: Schema.String }, ProjectPulse, { socket: true }),
   /** A project's notes, oldest first: the decisions the coordinator keeps for it. */
   call('GetProjectNotes', { projectId: Schema.String }, Schema.Array(ProjectNote), { socket: true }),
   /**

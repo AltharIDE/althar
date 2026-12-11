@@ -28,9 +28,14 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -121,10 +126,11 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
       yield* Effect.promise(() => pending.then(() => undefined).catch(() => undefined))
       const dropped = yield* until(Effect.sync(standing), (worker) => worker?.connected === false)
       // Offline, it still holds the workspace, and the task with it: taking it out now would leave it held for good.
-      // And since when, as it connected, then dropped.
-      const { seen, ...away } = dropped ?? { seen: undefined }
+      const { seen: _since, ...away } = dropped ?? { seen: undefined }
       assert.deepStrictEqual(away, { workerId, connected: false, busy: true, providers: [], projectIds: [projectId], workspaceId })
-      assert.isNumber(seen?.leftAt)
+      // And since when, as it connected, then dropped: said once no stream of it has come back within a lease's time.
+      const left = yield* until(Effect.sync(standing), (worker) => worker?.seen?.leftAt !== undefined)
+      assert.isNumber(left?.seen?.leftAt)
       assert.strictEqual(
         yield* Effect.flip(home.revoke!(workerId)),
         'It went offline during a task. Start it again so it can stop that work, then remove it.',

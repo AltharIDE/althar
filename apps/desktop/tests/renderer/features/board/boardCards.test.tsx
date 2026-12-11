@@ -898,3 +898,34 @@ describe('a card whose task runs on a worker', () => {
     expect(onOpen).toHaveBeenCalledWith('th-c1')
   })
 })
+
+describe('a card of a change whose last work is still on its worker', () => {
+  const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+  const passed = change({ draft: false, checks: { outcome: 'passed', passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] } })
+
+  // #1380's card carried its worker's whole line under its pull request: why is the task's to say, once.
+  it('says it isn’t ready to accept, with nothing to press until the work comes home, and leaves why to the task', () => {
+    const { unmount } = render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed }))} />)
+    expect(screen.getByText('Ready to accept')).toBeTruthy()
+    expect(screen.getByText('Accept and merge')).toBeTruthy()
+    unmount()
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notHome: away }))} />)
+    expect(screen.getByText('Not ready to accept')).toBeTruthy()
+    expect(screen.queryByText(away)).toBeNull()
+    expect(screen.queryByText('Accept and merge')).toBeNull()
+  })
+
+  it('holds what waits for Ship the same, and says nothing of it on a task with nothing to ship', () => {
+    const held = { phase: 'ready', branch: 'althar/add-a-retry', held: { since: NOW, commits: 2 } } as const
+    const ships = render(<BoardCard {...readyCardOf(task(held))} />)
+    expect(screen.getByText('Ship')).toBeTruthy()
+    ships.unmount()
+    const waits = render(<BoardCard {...readyCardOf(task({ ...held, notHome: away }))} />)
+    expect(screen.getByText('Not ready to accept')).toBeTruthy()
+    expect(screen.queryByText(away)).toBeNull()
+    expect(screen.queryByText('Ship')).toBeNull()
+    waits.unmount()
+    render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notHome: away }))} />)
+    expect(screen.queryByText(away)).toBeNull()
+  })
+})

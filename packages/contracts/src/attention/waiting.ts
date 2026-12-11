@@ -57,7 +57,10 @@ export const issuesWordOf = (issues: { readonly drafts: number; readonly changes
 export const readyText = {
   /** A conflict its lead couldn't resolve, or that wasn't asked of it, or the checks on the merge it couldn't fix: the person's now. */
   mergeConflict: 'Merge conflict',
-  /** A pull request with a conflict or a failed check in its way: not yet ready to accept. */
+  /**
+   * A pull request with a conflict or a failed check in its way, or a change whose lead's last work on its worker hasn't
+   * come home: not yet ready to accept.
+   */
   blocked: 'Not ready to accept',
   /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */
   readyOnPush: 'Ready once pushed',
@@ -105,6 +108,7 @@ export interface ReadyTask {
   readonly reviewing?: Reviewing
   readonly handedBack?: string | null | undefined
   readonly conflictUnsent?: string | null | undefined
+  readonly notHome?: string | null | undefined
   readonly unshipped?: unknown
   readonly nothingBuilt?: boolean | undefined
   readonly held?: unknown
@@ -113,20 +117,31 @@ export interface ReadyTask {
 }
 
 /**
+ * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come home: a change, or commits
+ * held for Ship, whose card says it hasn't. A task with nothing to ship or merge waits on nothing.
+ */
+export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held'>): boolean =>
+  task.notHome != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
+
+/**
  * A ready task in a word, as its card, its header, the home, the edge, the
  * bar and a notification all say it. What a review after a merge found
- * comes first; then a review drafted; what waits for Ship; a task that isn't
- * a change, finished. A change: its lead's answer, unread, where no open pull
- * request says more; a conflict that is the person's (its lead couldn't
- * resolve it, or wasn't asked); nothing built; commits for a new pull
- * request; its open pull request with something in its way, or what a push
- * puts right, or checks still running that Althar gave up waiting on; else
- * ready to accept. Each says what the person is asked, never a state alone:
- * its lead's answer, unread, comes before checks that only run.
+ * comes first; then a review drafted; a change, or what waits for Ship,
+ * whose lead's last work on its worker hasn't come home; what waits for
+ * Ship; a task that isn't a change, finished. A change: its lead's answer,
+ * unread, where no open pull request says more; a conflict that is the
+ * person's (its lead couldn't resolve it, or wasn't asked); nothing built;
+ * commits for a new pull request; its open pull request with something in
+ * its way, or what a push puts right, or checks still running that Althar
+ * gave up waiting on; else ready to accept. Each says what the person is
+ * asked, never a state alone: its lead's answer, unread, comes before checks
+ * that only run.
  */
 export const readyWordOf = (task: ReadyTask): string => {
   if (task.afterMerge?.state === 'found') return foundWords(task.afterMerge.findings)
   if (task.kind === 'review' && !isAnswered(task.reviewing)) return kindWords.drafted
+  // Its lead's last work still on its worker: nothing of it ships or merges until it comes home.
+  if (waitsToComeHome(task)) return readyText.blocked
   if (task.held !== undefined) return kindWords.notShipped
   if (task.kind === 'plain' || task.kind === 'review') return kindWords.finished
   const latest = task.change ?? null

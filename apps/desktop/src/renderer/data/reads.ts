@@ -24,6 +24,10 @@ export const keys = {
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
   board: (projectId: string) => ['board', projectId] as const,
+  /** This computer as its home says it: what it runs on, and where the person's chats with no project go. */
+  machine: ['machine'] as const,
+  /** The chats of a place the person pinned, by task, the latest pinned first. */
+  pins: (projectId: string) => ['pins', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
@@ -33,6 +37,8 @@ export const keys = {
   notes: (projectId: string) => ['notes', projectId] as const,
   /** A project's repositories' agent settings that run something, with what the person decided of each. */
   agentSettings: (projectId: string) => ['agentSettings', projectId] as const,
+  /** A project's merged work by day, for the head of its settings: read again as a card changes, while it shows. */
+  pulse: (projectId: string) => ['pulse', projectId] as const,
   /** The person's instructions: every project's, then the project's where one is named. */
   instructions: (projectId: string | null) => ['instructions', projectId] as const,
   vocabulary: (projectId: string) => ['vocabulary', projectId] as const,
@@ -161,6 +167,11 @@ export const reads = (client: Client) => ({
     }),
   board: (projectId: string) =>
     queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
+  // Its disk and git change slowly, and where its chats go never: read once a minute at most, and kept for the window's life.
+  machine: () =>
+    queryOptions({ queryKey: keys.machine, queryFn: () => client.getMachine(), staleTime: 60_000, gcTime: Number.POSITIVE_INFINITY }),
+  // Nothing on the feed says another window pinned one: read as the home opens, and again after a pin of this window's.
+  pins: (projectId: string) => queryOptions({ queryKey: keys.pins(projectId), queryFn: () => client.getPins({ projectId }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
@@ -181,6 +192,7 @@ export const reads = (client: Client) => ({
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
   agentSettings: (projectId: string) =>
     queryOptions({ queryKey: keys.agentSettings(projectId), queryFn: () => client.getAgentSettings({ projectId }) }),
+  pulse: (projectId: string) => queryOptions({ queryKey: keys.pulse(projectId), queryFn: () => client.getProjectPulse({ projectId }) }),
   instructions: (projectId: string | null) =>
     queryOptions({
       queryKey: keys.instructions(projectId),

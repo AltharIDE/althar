@@ -6,7 +6,8 @@ import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, isAside, 
 
 import type { Client } from '../../../../src/renderer/data/client'
 import { lanesOf } from '../../../../src/renderer/features/board/lanes'
-import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
+import { asidesOf, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
+import { asideTitle } from '../../../../src/renderer/shared/tasks/asideTitle'
 import { fakeClient } from '../../../fixtures'
 import { makeQueryClient } from '../../../../src/renderer/data/reads'
 
@@ -84,13 +85,26 @@ const boardOf = (tasks: ReadonlyArray<BoardTask>, cursor = 1) => ({ cursor, task
 const LEAD: PlanStep = { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'high', skipped: false }
 
 /** The pane's asides as the project's screen has them: the person's moves over the board, and the asides drawn from that. */
-const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep }) => {
+const useScreen = (
+  client: Client,
+  props: { board: BoardSnapshot; lead: PlanStep; onTask?: (threadId: string) => void; onTaskRefused?: (threadId: string) => void },
+) => {
   const [cache] = useState(makeQueryClient)
   const moves = useAsideMoves(client, props.board, 'p1')
   const tasks = moves.over?.tasks ?? []
   // Scratch as its lanes have it: an aside that waits on the person is under Needs you instead.
   const scratch = tasks.filter(isAside)
-  const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves })
+  const asides = useAsides({
+    client,
+    cache,
+    projectId: 'p1',
+    lead: props.lead,
+    scratch,
+    tasks,
+    moves,
+    onTask: props.onTask ?? (() => {}),
+    onTaskRefused: props.onTaskRefused ?? (() => {}),
+  })
   return {
     moves,
     asides,
@@ -275,6 +289,67 @@ describe('moves on asides', () => {
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
     expect(result.current.moves.over?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
+  })
+
+  // The board lists one waiting on the person under Needs you, not on Scratch, so the moves can't look for it there alone.
+  it.each(['waiting', 'running', 'ready'] as const)('makes one a task and opens it, and clears one, while it is %s', (phase) => {
+    for (const move of ['task', 'clear'] as const) {
+      const { client } = fakeClient()
+      const onTask = vi.fn()
+      const { result } = renderHook(() => {
+        const moves = useAsideMoves(client, boardOf([{ ...said, phase }]), 'p1')
+        const [cache] = useState(makeQueryClient)
+        const tasks = moves.over?.tasks ?? []
+        return useAsides({
+          client,
+          cache,
+          projectId: 'p1',
+          lead: LEAD,
+          scratch: phase === 'waiting' ? [] : tasks.filter((task) => task.scratch === true),
+          tasks,
+          moves,
+          onTask,
+          onTaskRefused: vi.fn(),
+        })
+      })
+      act(() => result.current.pick('a1'))
+      expect(result.current.open.kind).toBe('aside')
+      act(() => (move === 'task' ? result.current.makeTask('a1') : result.current.clear(['a1'])))
+      expect(result.current.open.kind).toBe('coordinator')
+      if (move === 'task') {
+        expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+        expect(onTask).toHaveBeenCalledWith('th-a1')
+      } else expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+    }
+  })
+
+  it('makes the open one a task though the board’s read no longer has it', () => {
+    const { client } = fakeClient()
+    const onTask = vi.fn()
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD, onTask }), {
+      initialProps: { board: boardOf([said]) },
+    })
+    act(() => result.current.asides.pick('a1'))
+    rerender({ board: boardOf([], 2) })
+    act(() => result.current.asides.makeTask('a1'))
+    expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+    expect(onTask).toHaveBeenCalledWith('th-a1')
+  })
+
+  it('refused, goes back from the task to the aside, with why, unless another is open since', async () => {
+    const { client } = fakeClient({
+      shelveTask: vi.fn(async () => {
+        throw new ApiError({ reason: 'conflict', message: 'Still starting' })
+      }),
+    })
+    const onTaskRefused = vi.fn()
+    const { result } = renderHook(() => useScreen(client, { board: boardOf([said]), lead: LEAD, onTaskRefused }))
+    act(() => result.current.asides.pick('a1'))
+    act(() => result.current.asides.makeTask('a1'))
+    expect(result.current.asides.open.kind).toBe('coordinator')
+    await waitFor(() => expect(onTaskRefused).toHaveBeenCalledWith('th-a1'))
+    expect(result.current.asides.open).toEqual({ kind: 'aside', taskId: 'a1', threadId: 'th-a1' })
+    expect(result.current.moves.failed).toBe('Couldn’t make “Hi” a task. Still starting')
   })
 
   it.each(['clear', 'task'] as const)(

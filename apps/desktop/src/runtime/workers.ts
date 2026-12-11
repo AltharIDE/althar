@@ -109,10 +109,8 @@ export const workersForProfile = (
       openHelper: (input) => (execution?.openHelper === undefined ? Effect.fail(notYet(input.providerId)) : execution.openHelper(input)),
       startCommand: (input) => (execution?.startCommand === undefined ? Effect.fail(notYet(input.command)) : execution.startCommand(input)),
       readFile: (input) => (execution?.readFile === undefined ? Effect.fail(unloaded()) : execution.readFile(input)),
-      captureCheckouts: (input) =>
-        execution?.captureCheckouts === undefined ? Effect.fail(unloaded()) : execution.captureCheckouts(input),
-      checkpointWorktree: (input) =>
-        execution?.checkpointWorktree === undefined ? Effect.fail(unloaded()) : execution.checkpointWorktree(input),
+      // Not loaded, nothing of any task is on a worker: the home's copy is all of it.
+      pushFrom: (input) => (execution?.pushFrom === undefined ? Effect.succeed('here' as const) : execution.pushFrom(input)),
       bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
@@ -129,6 +127,7 @@ export const workersForProfile = (
       unbar: (input) => execution?.unbar?.(input),
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),
+      away: (worktree) => execution?.away?.(worktree),
       reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
       settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }

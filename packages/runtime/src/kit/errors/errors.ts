@@ -175,7 +175,12 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
-}) {}
+}) {
+  /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
+  override get message() {
+    return this.summary
+  }
+}
 
 /** The agent didn't take the effort it was asked for, or offers none; it carries on as it was. */
 export class EffortUnchanged extends Schema.TaggedError<EffortUnchanged>()('EffortUnchanged', {
@@ -284,6 +289,19 @@ export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused'
    * its host before RouteShip took it no further than ready.
    */
   why: Schema.Literals(['held', 'working', 'nothing', 'not_shipping', 'merging']),
+}) {}
+
+/**
+ * A task's work on its worker didn't reach its code host: its worker pushes the task's branch there itself (its checkout is
+ * the task's own copy of the work), and nothing of the home's copy behind it is shipped, merged or pushed, nor its folder
+ * removed, until it has. The worker by its name, and why: it isn't connected (`kept`), its release can't push (`old`), it
+ * isn't signed in to the host for git (`sign_in`), or the host refused (`push`), in what git said there (`said`).
+ */
+export class NotHome extends Schema.TaggedError<NotHome>()('NotHome', {
+  taskId: Schema.String,
+  name: Schema.String,
+  why: Schema.Literals(['kept', 'old', 'sign_in', 'push']),
+  said: Schema.optional(Schema.String),
 }) {}
 
 /**
@@ -474,7 +492,8 @@ export class FileRefused extends Schema.TaggedError<FileRefused>()('FileRefused'
  * And a finished task isn't done while what its agents left running, such as
  * a page, wouldn't stop. Its folder isn't removed by hand while something
  * runs from it, and doesn't come back where something else is in its place.
- * Its team doesn't change without a lead in its plan to change.
+ * Its team doesn't change without a lead in its plan to change. A chat with no
+ * project stays a chat: its place has no board for it to go on.
  */
 export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused', {
   taskId: Schema.String,
@@ -488,6 +507,7 @@ export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused'
     'folder_in_way',
     'no_lead',
     'pull_open',
+    'no_board',
   ]),
 }) {}
 

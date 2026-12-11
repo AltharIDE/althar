@@ -35,6 +35,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
+  NotHome,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -139,6 +140,12 @@ const ASKED_ELSEWHERE = new Set(['worker', 'project_here', 'worker_file', 'task_
 
 const madeByHand = (code: SentCode) => MADE.has(code._tag) || (code._tag === 'NotFound' && ASKED_ELSEWHERE.has(code.what ?? ''))
 
+/**
+ * The codes only a home of an earlier release sends, which none of this runtime's errors make: a task's last work on its
+ * worker not copied home yet (`unsent`), as that home copied it, where this one has its worker push it.
+ */
+const saidByAnOlderHome = (code: SentCode) => code._tag === 'NotHome' && code.why === 'unsent'
+
 /** A product's id by its name, as a connection's error names it: none for The service. */
 const productId = (name: string) => Object.values(products).find((info) => info.name === name)?.product ?? 'nothing'
 
@@ -175,6 +182,10 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
+    case 'NotHome':
+      return code.why === 'unsent'
+        ? []
+        : [new NotHome({ taskId: 't', why: code.why, name: code.name, ...(code.said === undefined ? {} : { said: code.said }) })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({
@@ -308,7 +319,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
 describe('an error with a code', () => {
   it('says each pinned sentence as a client released before codes read it, and sends its code with it', () => {
     // Each pinned code but those a handler or a client makes of the code itself is made of one of the runtime's errors.
-    for (const { code } of PINNED_SENTENCES) assert.strictEqual(errorsOf(code).length === 0, madeByHand(code), JSON.stringify(code))
+    for (const { code } of PINNED_SENTENCES)
+      assert.strictEqual(errorsOf(code).length === 0, madeByHand(code) || saidByAnOlderHome(code), JSON.stringify(code))
     for (const { code, said: before } of PINNED_SENTENCES)
       for (const error of errorsOf(code)) {
         const name = JSON.stringify(error)
@@ -349,6 +361,7 @@ describe('an error with a code', () => {
     for (const why of ShipRefused.fields.why.literals) assert.isDefined(codeOf(new ShipRefused({ taskId: 't', why })), why)
     for (const why of CantMerge.fields.why.literals) assert.isDefined(codeOf(new CantMerge({ taskId: 't', why, detail: '' })), why)
     for (const why of NoChangeToOpen.fields.why.literals) assert.isDefined(codeOf(new NoChangeToOpen({ taskId: 't', why })), why)
+    for (const why of NotHome.fields.why.literals) assert.isDefined(codeOf(new NotHome({ taskId: 't', why, name: 'hermes-box' })), why)
     for (const what of literalsIn(ChangedSinceSeen.fields.what.ast) as ReadonlyArray<'branch'>)
       assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
     assert.isNotEmpty(literalsIn(ChangedSinceSeen.fields.what.ast))

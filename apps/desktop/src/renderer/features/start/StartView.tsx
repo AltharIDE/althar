@@ -27,6 +27,7 @@ import { BareBar } from '../tabs/TabsFrame'
 import s from './Start.module.css'
 import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useCloudSignIn } from '../../shared/account/useCloudSignIn'
+import { useFeature } from '../../shared/window/features'
 import { useFirstProject } from './useFirstProject'
 import { useHomeWelcome } from './useHomeWelcome'
 import type { StartModel } from './useStart'
@@ -284,7 +285,7 @@ function Door({ onPassed }: { onPassed: () => void }) {
 }
 
 /**
- * A first run: the door before the welcome, until it has been passed on this computer, then the welcome. A first screen
+ * A first run: the door before the welcome, while accounts are on and until it has been passed on this computer, then the welcome. A first screen
  * shown again, or one with no projects read because the runtime didn't answer, goes straight to the welcome.
  */
 function FirstRun({
@@ -296,8 +297,12 @@ function FirstRun({
   accounts: AccountSignInModel
   onProject: (projectId: string) => void
 }) {
-  const [passed, setPassed] = useState(() => doorPassed() || model.projects === null || model.projects.length > 0)
-  if (!passed)
+  // The door is the person's Althar account's, behind its feature flag: off, a first run starts at the welcome, as before
+  // accounts, and the door isn't marked passed, so a first run with accounts on meets it. Turned on once the welcome
+  // shows, it waits for that first run; turned off at the door, the welcome goes on.
+  const accountsOn = useFeature('accounts')
+  const [passed, setPassed] = useState(() => !accountsOn || doorPassed() || model.projects === null || model.projects.length > 0)
+  if (!passed && accountsOn)
     return (
       <Door
         onPassed={() => {

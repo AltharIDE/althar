@@ -14,9 +14,10 @@ import { agentTools, fakeClient, fakeHost, installedSkill, onLinuxHome, remoteCo
 import { withServices } from '../../../../render'
 
 /*
- * Settings › MCP servers and Settings › Skills: the person's own as tiles, opening in place; with none, where they will come
- * from; adding and removing in the person's agents' own files; and what is read saying while it is under way and in words
- * where it failed.
+ * Settings › MCP servers and Settings › Skills: the person's own as modules, opening in place of the page; with none, one
+ * line, and where they will come from under its ⓘ; those often added, each a press from the form; adding and removing in
+ * the person's agents' own files; the switch that keeps their agents outside Althar the same; and what is read saying
+ * while it is under way and in words where it failed.
  */
 
 function Settings({ at }: { at: Section }) {
@@ -47,16 +48,34 @@ const main = () => within(screen.getByRole('main'))
 describe('Settings › MCP servers', () => {
   it('says, with none, what will be here and where they come from, offers the ones often added, and keeps the sync switch below', async () => {
     withServices(<Settings at="mcp-servers" />, fakeClient({ getAgentTools: vi.fn(async () => tools()) }).client)
-    expect(await main().findByRole('heading', { name: 'No MCP servers yet' })).toBeTruthy()
-    // Each agent's own file, which Althar reads.
+    expect(await main().findByText('No MCP servers yet')).toBeTruthy()
+    // Each agent's own file, which Althar reads, under the line's ⓘ.
+    await userEvent.hover(main().getByRole('button', { name: 'Where your agents keep their servers' }))
     for (const file of ['~/.claude.json', '~/.codex/config.toml', '~/.config/opencode/opencode.json'])
-      expect(main().getByText(file)).toBeTruthy()
+      expect(await screen.findByText(file)).toBeTruthy()
+    const often = within(main().getByRole('region', { name: 'Often added' }))
     for (const name of ['github', 'linear', 'figma', 'notion', 'playwright'])
-      expect(main().getByRole('button', { name: `Add ${name}` })).toBeTruthy()
-    expect(main().getByRole('button', { name: 'Another server' })).toBeTruthy()
+      expect(often.getByRole('button', { name: `Add ${name}` })).toBeTruthy()
+    expect(often.getByRole('button', { name: 'Another server' })).toBeTruthy()
     expect(main().getByRole('switch', { name: 'Same servers everywhere' })).toBeTruthy()
-    // Nothing changed yet: the tile for what sync changed isn't there.
-    expect(main().queryByRole('button', { name: /^What it changed/ })).toBeNull()
+    // Nothing changed yet: what sync changed isn't there to show.
+    expect(main().queryByRole('button', { name: /what it changed/i })).toBeNull()
+  })
+
+  it('offers only the servers often added that the person hasn’t, and adds another from their section once none are left', async () => {
+    const often = ['github', 'linear', 'figma', 'notion', 'playwright']
+    const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: [row('github')] })) })
+    const { unmount } = withServices(<Settings at="mcp-servers" />, client)
+    const offered = within(await main().findByRole('region', { name: 'Often added' }))
+    expect(offered.queryByRole('button', { name: 'Add github' })).toBeNull()
+    expect(offered.getByRole('button', { name: 'Add linear' })).toBeTruthy()
+    unmount()
+    const every = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: often.map((name) => row(name)) })) })
+    withServices(<Settings at="mcp-servers" />, every.client)
+    await main().findByRole('button', { name: /^playwright/ })
+    expect(main().queryByRole('region', { name: 'Often added' })).toBeNull()
+    await userEvent.click(within(main().getByRole('region', { name: 'Your servers' })).getByRole('button', { name: 'Add a server' }))
+    expect(await screen.findByRole('dialog', { name: 'Add an MCP server' })).toBeTruthy()
   })
 
   it('puts what failed first, then what waits on the person, then the rest, a round switch each', async () => {
@@ -78,7 +97,7 @@ describe('Settings › MCP servers', () => {
     await main().findByRole('button', { name: /^notion/ })
     const names = main()
       .getAllByRole('button', { name: /^(context7|linear|notion)/ })
-      .map((one) => /^(context7|linear|notion)/.exec(one.textContent ?? '')?.[1])
+      .map((one) => /(context7|linear|notion)/.exec(one.textContent ?? '')?.[1])
     expect(names).toEqual(['notion', 'linear', 'context7'])
     expect(main().getByText('Failed to start')).toBeTruthy()
     expect(main().getByText('Codex isn’t signed in')).toBeTruthy()
@@ -109,11 +128,14 @@ describe('Settings › MCP servers', () => {
       })),
     })
     withServices(<Settings at="mcp-servers" />, client)
-    await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
+    // Which of the person's agents have it, at its end.
+    expect((await main().findByRole('button', { name: /^linear/ })).textContent).toContain('Claude Code')
+    await userEvent.click(main().getByRole('button', { name: /^linear/ }))
     expect(await main().findByText('23 tools')).toBeTruthy()
     expect(client.getServerDetail).toHaveBeenCalledWith({ name: 'linear', repository: null })
     expect(main().getByText('~/.claude.json')).toBeTruthy()
-    await userEvent.click(main().getByRole('button', { name: 'Back' }))
+    // The way back is named for the page it goes back to.
+    await userEvent.click(main().getByRole('button', { name: 'MCP servers' }))
     await waitFor(() => expect(document.activeElement).toBe(main().getByRole('button', { name: /^linear/ })))
   })
 
@@ -315,6 +337,88 @@ describe('Settings › MCP servers', () => {
     await waitFor(() => expect(client.removeServer).toHaveBeenCalledWith({ name: 'linear' }))
   })
 
+  it('removes a server from its module, asking first, and offers none for a repository’s own', async () => {
+    const { client } = fakeClient({
+      getAgentTools: vi.fn(async () =>
+        tools({
+          servers: [
+            row('linear', { here: { claude: 'in', codex: 'added', opencode: 'missing' } }),
+            row('postgres', { repository: 'p_kestrel' }),
+          ],
+        }),
+      ),
+      removeServer: vi.fn().mockRejectedValueOnce(new Error('Its file is locked.')).mockResolvedValue(undefined),
+    })
+    withServices(<Settings at="mcp-servers" />, client)
+    await main().findByRole('button', { name: /^postgres/ })
+    expect(main().queryByRole('button', { name: 'Remove postgres…' })).toBeNull()
+    await userEvent.click(main().getByRole('button', { name: 'Remove linear…' }))
+    const asked = await screen.findByRole('dialog', { name: 'Remove linear?' })
+    expect(asked.textContent).toContain('It comes out of Claude Code and Codex.')
+    // What couldn't be done is said in the question, which stays to try again.
+    await userEvent.click(within(asked).getByRole('button', { name: 'Remove' }))
+    expect(await within(asked).findByText('Its file is locked.')).toBeTruthy()
+    await userEvent.click(within(asked).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(client.removeServer).toHaveBeenLastCalledWith({ name: 'linear' })
+  })
+
+  it('says what Same servers everywhere writes before it turns on, turns at once, and asks on the way off whether what it added stays', async () => {
+    const off = {
+      ...agentTools.serverSync,
+      targets: [{ agent: 'codex' as const, where: '~/.codex/config.toml', adds: ['linear'], out: [] }],
+    }
+    const { client } = fakeClient({
+      getAgentTools: vi.fn(async () => tools({ servers: [row('linear')], serverSync: off })),
+      // Held: the switch shows the press before the runtime answers.
+      setToolSync: vi.fn(() => new Promise<void>(() => {})),
+    })
+    const { unmount } = withServices(<Settings at="mcp-servers" />, client)
+    await userEvent.click(await main().findByRole('switch', { name: 'Same servers everywhere' }))
+    const asked = within(await screen.findByRole('dialog', { name: 'Give your agents the same servers?' }))
+    expect(asked.getByText('~/.codex/config.toml')).toBeTruthy()
+    expect(asked.getByText('Adds linear')).toBeTruthy()
+    expect(client.setToolSync).not.toHaveBeenCalled()
+    await userEvent.click(asked.getByRole('button', { name: 'Turn on' }))
+    expect(client.setToolSync).toHaveBeenCalledWith({ kind: 'server', on: true, takeBack: false })
+    expect(main().getByRole('switch', { name: 'Same servers everywhere' }).getAttribute('aria-checked')).toBe('true')
+    unmount()
+    const on = fakeClient({ getAgentTools: vi.fn(async () => tools({ serverSync: { ...off, on: true } })) })
+    withServices(<Settings at="mcp-servers" />, on.client)
+    await userEvent.click(await main().findByRole('switch', { name: 'Same servers everywhere' }))
+    const leaving = within(await screen.findByRole('dialog', { name: 'Stop giving them the same servers?' }))
+    await userEvent.click(leaving.getByRole('button', { name: 'Take them out' }))
+    expect(on.client.setToolSync).toHaveBeenCalledWith({ kind: 'server', on: false, takeBack: true })
+  })
+
+  it('opens what Same servers everywhere changed in place of the page, undoes one, and goes back to it', async () => {
+    const since = [
+      {
+        id: 'c1',
+        at: '2026-11-06T10:42:00.000Z',
+        name: 'notion',
+        kind: 'copied' as const,
+        from: 'claude' as const,
+        to: ['codex' as const],
+        undone: false,
+      },
+      { id: 'c2', at: '2026-11-05T09:00:00.000Z', name: 'figma', kind: 'tookOut' as const, from: 'codex' as const, to: [], undone: true },
+    ]
+    const { client } = fakeClient({
+      getAgentTools: vi.fn(async () => tools({ serverSync: { ...agentTools.serverSync, on: true, since } })),
+    })
+    withServices(<Settings at="mcp-servers" />, client)
+    expect(await main().findByText(/· You added notion to Claude Code\.$/)).toBeTruthy()
+    await userEvent.click(main().getByRole('button', { name: 'Show what it changed' }))
+    expect(await main().findByRole('heading', { name: 'What it changed' })).toBeTruthy()
+    // One undone is struck through, and has nothing to undo.
+    expect(main().getAllByRole('button', { name: 'Undo' })).toHaveLength(1)
+    await userEvent.click(main().getByRole('button', { name: 'Undo' }))
+    expect(client.undoToolSync).toHaveBeenCalledWith({ id: 'c1' })
+    await userEvent.click(main().getByRole('button', { name: 'MCP servers' }))
+    await waitFor(() => expect(document.activeElement).toBe(main().getByRole('button', { name: 'Show what it changed' })))
+  })
+
   it('adds a server to the agents pressed, in their own files, and says in words what couldn’t be done', async () => {
     const { client } = fakeClient({
       getAgentTools: vi.fn(async () => tools()),
@@ -344,7 +448,7 @@ describe('Settings › MCP servers', () => {
     withServices(<Settings at="mcp-servers" />, client)
     expect(await main().findByText(/^Your agents’ MCP servers couldn’t be read: Althar's runtime didn't answer/)).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Try again' }))
-    expect(await main().findByRole('heading', { name: 'No MCP servers yet' })).toBeTruthy()
+    expect(await main().findByText('No MCP servers yet')).toBeTruthy()
   })
 
   it('says where this Althar reads no agent’s settings, and nothing else', async () => {
@@ -404,9 +508,10 @@ describe('Settings › Skills', () => {
       <Settings at="skills" />,
       fakeClient({ getAgentTools: vi.fn(async () => tools()), listSkills: vi.fn(async () => ({ enabled: true, skills: [] })) }).client,
     )
-    expect(await main().findByRole('heading', { name: 'No skills yet' })).toBeTruthy()
+    expect(await main().findByText('No skills yet')).toBeTruthy()
+    await userEvent.hover(main().getByRole('button', { name: 'Where your agents keep their skills' }))
     for (const folder of ['~/.claude/skills', '~/.agents/skills', '~/.config/opencode/skills'])
-      expect(main().getByText(folder)).toBeTruthy()
+      expect(await screen.findByText(folder)).toBeTruthy()
     expect(main().getByRole('button', { name: 'Add from GitHub' })).toBeTruthy()
     expect(main().getByRole('switch', { name: 'Same skills everywhere' })).toBeTruthy()
     // Althar ships none of its own.
@@ -417,8 +522,26 @@ describe('Settings › Skills', () => {
     const own = row('impeccable', { about: 'Design that holds up.', home: '~/.claude/skills/impeccable' })
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ skills: [own] })) })
     withServices(<Settings at="skills" />, client)
-    await userEvent.click(await main().findByRole('switch', { name: 'impeccable' }))
+    // What it is, under its name.
+    expect((await main().findByRole('button', { name: /^impeccable/ })).textContent).toContain('Design that holds up.')
+    await userEvent.click(main().getByRole('switch', { name: 'impeccable' }))
     expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'skill', name: 'impeccable', roles: [], projectId: null, repository: null })
+  })
+
+  it('turns Same skills everywhere on at once, and asks on the way off whether its links stay', async () => {
+    const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools()), setToolSync: vi.fn(() => new Promise<void>(() => {})) })
+    const { unmount } = withServices(<Settings at="skills" />, client)
+    await userEvent.click(await main().findByRole('switch', { name: 'Same skills everywhere' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(client.setToolSync).toHaveBeenCalledWith({ kind: 'skill', on: true, takeBack: false })
+    expect(main().getByRole('switch', { name: 'Same skills everywhere' }).getAttribute('aria-checked')).toBe('true')
+    unmount()
+    const on = fakeClient({ getAgentTools: vi.fn(async () => tools({ skillSync: { ...agentTools.skillSync, on: true } })) })
+    withServices(<Settings at="skills" />, on.client)
+    await userEvent.click(await main().findByRole('switch', { name: 'Same skills everywhere' }))
+    const leaving = within(await screen.findByRole('dialog', { name: 'Stop linking them everywhere?' }))
+    await userEvent.click(leaving.getByRole('button', { name: 'Leave them' }))
+    expect(on.client.setToolSync).toHaveBeenCalledWith({ kind: 'skill', on: false, takeBack: false })
   })
 
   it('shows Update ready on one added from GitHub with a newer version, and reviews the update as an update of the one installed', async () => {
@@ -475,12 +598,28 @@ describe('Settings › Skills', () => {
     withServices(<Settings at="skills" />, client)
     await userEvent.click(await main().findByRole('button', { name: /^impeccable/ }))
     expect(main().queryByRole('button', { name: 'Remove…' })).toBeNull()
-    await userEvent.click(main().getByRole('button', { name: 'Back' }))
+    await userEvent.click(main().getByRole('button', { name: 'Skills' }))
     await userEvent.click(await main().findByRole('button', { name: /^release-notes/ }))
     await userEvent.click(await main().findByRole('button', { name: 'Remove…' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith({ id: 'release-notes' }))
+  })
+
+  it('removes one added from GitHub from its module, asking first, and offers none for the person’s own folder skills', async () => {
+    const from = { repo: 'acme/agent-skills', subpath: 'skills/release-notes', ref: 'main', sha: 'a'.repeat(40) }
+    const added = row('release-notes', { from, home: 'Althar’s store' })
+    const folder = row('impeccable', { home: '~/.claude/skills/impeccable' })
+    const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ skills: [added, folder] })) })
+    withServices(<Settings at="skills" />, client)
+    await main().findByRole('button', { name: /^impeccable/ })
+    expect(main().queryByRole('button', { name: 'Remove impeccable…' })).toBeNull()
+    await userEvent.click(main().getByRole('button', { name: 'Remove release-notes…' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Remove release-notes?' }))
+    expect(client.uninstallSkill).not.toHaveBeenCalled()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith({ id: 'release-notes' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('adds one from GitHub only once its card is read, and shuts the dialog once it is added', async () => {
@@ -528,7 +667,7 @@ describe('Settings › Skills', () => {
     withServices(<Settings at="skills" />, client)
     expect(await main().findByText(/^Your skills couldn’t be read: /)).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Try again' }))
-    expect(await main().findByRole('heading', { name: 'No skills yet' })).toBeTruthy()
+    expect(await main().findByText('No skills yet')).toBeTruthy()
   })
 
   it('says in words where the store itself couldn’t be read at first, not staying on its loading state, and reads it again on request', async () => {
@@ -607,12 +746,17 @@ describe('the person’s own setup', () => {
     ]
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ setup })) })
     withServices(<Settings at="agents" />, client)
-    await userEvent.click(await main().findByRole('tab', { name: /^Claude Code/ }))
+    await userEvent.click(await main().findByRole('button', { name: /^Claude Code/ }))
     const group = await main().findByRole('region', { name: 'Didn’t load as written' })
+    expect(within(group).getByText('review-agent.md')).toBeTruthy()
     expect(within(group).getByText('Its frontmatter can’t be read, so Claude Code leaves it out.')).toBeTruthy()
+    // A row each, its first sentence under its name, the rest and its file under its ⓘ.
     expect(within(group).getByText('hooks.PreToolUse[0]')).toBeTruthy()
+    expect(within(group).getByText('Its matcher “Bashh” matches no tool, so it never runs.')).toBeTruthy()
+    await userEvent.hover(within(group).getByRole('button', { name: 'More about hooks.pretooluse[0]' }))
+    expect(await screen.findByText(/Claude Code calls it “Bash”\./)).toBeTruthy()
+    expect(within(group).queryByText('config.toml')).toBeNull()
     expect(within(group).queryByText('Invalid configuration.')).toBeNull()
-    expect(within(group).getAllByRole('listitem')).toHaveLength(2)
     expect(client.checkSetup).toHaveBeenCalledTimes(1)
   })
 
@@ -624,7 +768,7 @@ describe('the person’s own setup', () => {
       getAgentTools: vi.fn(async () => tools({ setup: [part()] })),
     })
     withServices(<Settings at="agents" />, client, fakeHost({ homes: studio.homes }))
-    await userEvent.click(await main().findByRole('tab', { name: /^Claude Code/ }))
+    await userEvent.click(await main().findByRole('button', { name: /^Claude Code/ }))
     await waitFor(() => expect(client.status).toHaveBeenCalled())
     expect(main().queryByRole('region', { name: 'Didn’t load as written' })).toBeNull()
     expect(client.getAgentTools).not.toHaveBeenCalled()
@@ -634,6 +778,7 @@ describe('the person’s own setup', () => {
   it('shows nothing while all of it loads, nor where an older home says nothing of it', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools()) })
     withServices(<Settings at="agents" />, client)
+    await userEvent.click(await main().findByRole('button', { name: /^Claude Code/ }))
     await waitFor(() => expect(client.getAgentTools).toHaveBeenCalled())
     await waitFor(() => expect(client.checkSetup).toHaveBeenCalled())
     expect(screen.queryByRole('region', { name: 'Didn’t load as written' })).toBeNull()

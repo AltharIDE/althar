@@ -3,7 +3,13 @@ import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
 import { until } from '@althar/testing/effect'
-import { AgentRunOutcome, AgentWorkerUpdateOutcome, WORKER_VERSION_REFUSED, type AgentWorkerHello } from '@althar/worker-protocol'
+import {
+  AgentRunOutcome,
+  AgentWorkerUpdateOutcome,
+  WORKER_PROTOCOL_VERSION,
+  WORKER_VERSION_REFUSED,
+  type AgentWorkerHello,
+} from '@althar/worker-protocol'
 import { isWorkerBusy, WORKER_UPDATE_LOST, WORKER_UPDATE_UNSUPPORTED, withWorkerUpdateTiming } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
@@ -28,11 +34,16 @@ const projectId = `proj_${'2'.repeat(32)}`
 const workspaceId = `ws_${'4'.repeat(32)}`
 const journalId = `wjn_${'3'.repeat(32)}`
 
-const hello = (workerId: string, release: string, updatesOnRequest = true): AgentWorkerHello => ({
+const hello = (workerId: string, release: string, updatesOnRequest = true, sideBySide = false): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
-  sideBySide: false,
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
+  sideBySide,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: updatesOnRequest,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -80,42 +91,70 @@ const said = (outcome: AgentWorkerUpdateOutcome, more: { version?: string; messa
   },
 })
 
-/** A home listening for workers, with one enrolled, and a way to connect it. */
-const aHome = Effect.gen(function* () {
-  const root = workerTestDirectory()
-  const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
-  mkdirSync(paths.profile, { mode: 0o700 })
-  const certificate = workerCertificates(root)
-  yield* configureWorkers(paths, {
-    version: 1,
-    address: '127.0.0.1',
-    port: 0,
-    ca: certificate('home-ca.pem'),
-    certificate: certificate('home.pem'),
-    key: certificate('home.key'),
-  })
-  const workerId = yield* Effect.promise(async () => {
-    const ledger = await openWorkerStore(paths.profile, homeId, Date.now)
-    try {
-      return ledger.enroll(await workerCertificate(certificate('enrolled.pem')), projectId)
-    } finally {
-      ledger.close()
-    }
-  })
-  const listener = yield* listenWorkers(paths, homeId)
-  if (listener === undefined) return yield* Effect.die('The worker listener was not started')
-  const home = workerExecution(
-    () => listener.agentWorkers,
-    () => listener,
-  )
-  const connect = () =>
-    Effect.acquireRelease(
-      Effect.sync(() => testAgentWorker(listener.port, certificate)),
-      (worker) => Effect.sync(() => worker.close()),
+/** A home listening for workers, bringing them to `release` where it names one, with one enrolled, and a way to connect it. */
+const homeOf = (release?: string) =>
+  Effect.gen(function* () {
+    const root = workerTestDirectory()
+    const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees'), ...(release === undefined ? {} : { release }) }
+    mkdirSync(paths.profile, { mode: 0o700 })
+    const certificate = workerCertificates(root)
+    yield* configureWorkers(paths, {
+      version: 1,
+      address: '127.0.0.1',
+      port: 0,
+      ca: certificate('home-ca.pem'),
+      certificate: certificate('home.pem'),
+      key: certificate('home.key'),
+    })
+    const workerId = yield* Effect.promise(async () => {
+      const ledger = await openWorkerStore(paths.profile, homeId, Date.now)
+      try {
+        return ledger.enroll(await workerCertificate(certificate('enrolled.pem')), projectId)
+      } finally {
+        ledger.close()
+      }
+    })
+    const listener = yield* listenWorkers(paths, homeId)
+    if (listener === undefined) return yield* Effect.die('The worker listener was not started')
+    const home = workerExecution(
+      () => listener.agentWorkers,
+      () => listener,
     )
-  const standing = () => home.enrolled?.()?.find((one) => one.workerId === workerId)
-  return { workerId, listener, home, connect, standing }
-})
+    const connect = () =>
+      Effect.acquireRelease(
+        Effect.sync(() => testAgentWorker(listener.port, certificate)),
+        (worker) => Effect.sync(() => worker.close()),
+      )
+    const standing = () => home.enrolled?.()?.find((one) => one.workerId === workerId)
+    return { workerId, listener, home, connect, standing }
+  })
+const aHome = homeOf()
+
+it.live('brings a worker that connects on another release to its own, and updates one at work anyway where asked', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { workerId, home, connect, standing } = yield* homeOf('0.3.1')
+      assert.strictEqual(home.release?.(), '0.3.1')
+      const worker = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => worker.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      // Named at once as it connects, nobody asking: its own release, between runs.
+      const told = yield* Effect.promise(() => worker.read())
+      assert.deepInclude(told?.case === 'update' ? told.value : undefined, { release: '0.3.1', anyway: false })
+      assert.deepInclude(standing(), { busy: true, update: { state: 'started' } })
+      worker.send(said(AgentWorkerUpdateOutcome.WAITING))
+      yield* until(Effect.sync(standing), (one) => one?.update?.state === 'waiting')
+      // The person says to update anyway: told again now, whatever runs there.
+      yield* home.update!(workerId, true)
+      const anyway = yield* Effect.promise(() => worker.read())
+      assert.deepInclude(anyway?.case === 'update' ? anyway.value : undefined, { release: '0.3.1', anyway: true })
+      worker.close()
+      yield* until(Effect.sync(standing), (one) => one?.connected === false)
+      const back = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.1'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, release: '0.3.1', update: { state: 'done', version: '0.3.1' } })
+    }),
+  ),
+)
 
 it.live('asks an idle worker at once, keeps work off it while it updates, and is done when it comes back on a new release', () =>
   Effect.scoped(
@@ -164,9 +203,9 @@ it.live('asks a worker at work once its run ends, on its next stream, and says w
       const started = yield* Effect.promise(() => worker.read())
       if (started?.case !== 'start') return yield* Effect.die('The home did not start the run')
 
-      // At work: asked, but nothing reaches it on this stream; the run ends it.
+      // At work: asked, but nothing reaches it on this stream, and it waits for the run, which ends it.
       yield* home.update!(workerId)
-      assert.deepInclude(standing(), { busy: true, update: { state: 'asked' } })
+      assert.deepInclude(standing(), { busy: true, update: { state: 'waiting' } })
       // Not told yet, it can still be taken back; asked again, it is.
       yield* home.cancelUpdate!(workerId)
       assert.notProperty(standing(), 'update')
@@ -214,10 +253,11 @@ it.live('asks one waiting on its own work again on the same healthy stream, soon
       assert.strictEqual((yield* Effect.promise(() => worker.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
       yield* home.update!(workerId)
       assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'update')
-      // Something of its own runs: waiting, free for the home's tasks meanwhile, and said so for the window.
+      // Something of its own runs: waiting, and said so for the window. It updates before its next task, so it takes none
+      // of the home's meanwhile.
       worker.send(said(AgentWorkerUpdateOutcome.WAITING, { version: '0.3.1' }))
       const waiting = yield* until(Effect.sync(standing), (one) => one?.update?.state === 'waiting')
-      assert.deepInclude(waiting, { connected: true, busy: false })
+      assert.deepInclude(waiting, { connected: true, busy: true })
       // Nothing else happens on its stream, and still it's told again.
       assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'update')
       worker.send(said(AgentWorkerUpdateOutcome.WAITING))
@@ -234,14 +274,85 @@ it.live('tells no worker the home holds for a task, until it lets go of it', () 
       const { workerId, home, connect, standing } = yield* aHome
       const worker = yield* connect()
       assert.strictEqual((yield* Effect.promise(() => worker.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
-      // Reserved for a start, its workspace on its way: asked, not told.
+      // Reserved for a start, its workspace on its way: asked, not told, so it waits.
       const release = home.reserve!(workerId, workspaceId)
       if (release === undefined) return yield* Effect.die('The worker could not be reserved')
       yield* home.update!(workerId)
-      assert.deepInclude(standing(), { update: { state: 'asked' } })
+      assert.deepInclude(standing(), { update: { state: 'waiting' } })
       // Let go without a run: told now.
       release()
       assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'update')
+      assert.deepInclude(standing(), { busy: true, update: { state: 'started' } })
+    }),
+  ),
+)
+
+/** A run's end, as its worker says it. */
+const exitOf = (runId: string) => ({
+  case: 'exit' as const,
+  value: {
+    $typeName: 'althar.worker.v1.AgentRunExit' as const,
+    problem: '',
+    workerBusy: false,
+    runId,
+    outcome: AgentRunOutcome.STOPPED,
+  },
+})
+
+/** The home's next frame on a stream, or `quiet` where none comes within a moment. */
+it.live('says an update a run holds back as waiting, and starts nothing new there meanwhile', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { workerId, listener, home, connect, standing } = yield* aHome
+      // A worker that runs tasks side by side: one stream at work on a task, another waiting beside it.
+      const working = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => working.hello(hello(workerId, '0.3.0', true, true))))?.case, 'hello')
+      const beside = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => beside.hello(hello(workerId, '0.3.0', true, true))))?.case, 'hello')
+      void listener.agentWorkers.start(workerId, { projectId, workspaceId, providerId: 'codex' }).catch(() => undefined)
+      assert.strictEqual((yield* Effect.promise(() => working.read()))?.case, 'start')
+
+      yield* home.update!(workerId)
+      // Nothing is being got while the run holds it: it waits, and says so.
+      assert.deepInclude(standing(), { connected: true, busy: true, update: { state: 'waiting' } })
+      // It updates before its next task: a start meanwhile waits for it, as it does once its update has started, and
+      // nothing reaches the stream waiting beside the run.
+      assert.isTrue(listener.agentWorkers.list(projectId)[0]?.busy)
+      const refused = yield* Effect.promise(() =>
+        listener.agentWorkers.start(workerId, { projectId, workspaceId: `ws_${'5'.repeat(32)}`, providerId: 'codex' }).then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+      )
+      assert.isTrue(isWorkerBusy(refused))
+      // Refused before anything was sent: the stream beside it hears nothing, and the update still waits.
+      assert.deepInclude(standing(), { update: { state: 'waiting' } })
+      // Taken back, it takes tasks again.
+      yield* home.cancelUpdate!(workerId)
+      assert.isFalse(listener.agentWorkers.list(projectId)[0]?.busy)
+    }),
+  ),
+)
+
+it.live('tells a worker asked to update as soon as the run it waited on ends, on the stream waiting beside it', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { workerId, listener, home, connect, standing } = yield* aHome
+      const working = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => working.hello(hello(workerId, '0.3.0', true, true))))?.case, 'hello')
+      const beside = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => beside.hello(hello(workerId, '0.3.0', true, true))))?.case, 'hello')
+      const pending = listener.agentWorkers.start(workerId, { projectId, workspaceId, providerId: 'codex' })
+      const started = yield* Effect.promise(() => working.read())
+      if (started?.case !== 'start') return yield* Effect.die('The home did not start the run')
+      yield* home.update!(workerId)
+      assert.deepInclude(standing(), { update: { state: 'waiting' } })
+
+      // The run ends, and no stream says hello again: the one waiting beside it is told now, not at a retry or a next
+      // stream that may never come.
+      working.send(exitOf(started.value.runId))
+      yield* Effect.promise(() => pending.then(() => undefined).catch(() => undefined))
+      assert.strictEqual((yield* Effect.promise(() => beside.read()))?.case, 'update')
       assert.deepInclude(standing(), { busy: true, update: { state: 'started' } })
     }),
   ),
@@ -301,16 +412,22 @@ it.live('says which of a worker and its home to update where the protocol it spe
       // Updated past its home: refused in words that say the home is the one to update, and said in its list.
       const ahead = yield* connect()
       const refused = yield* Effect.promise(() =>
-        ahead.hello({ ...hello(workerId, '0.4.0'), version: 2 }).then(
+        ahead.hello({ ...hello(workerId, '0.4.0'), version: WORKER_PROTOCOL_VERSION + 1 }).then(
           () => undefined,
           (error: unknown) => error,
         ),
       )
       assert.include(refused, { details: WORKER_VERSION_REFUSED.home })
       assert.deepInclude(standing(), { connected: false, behind: 'home' })
-      // Back on its home's version, it connects, and nothing is said of it.
+      // A version behind its home, it connects all the same, and is said to be the one to update.
+      const older = yield* connect()
+      assert.strictEqual((yield* Effect.promise(() => older.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      assert.deepInclude(standing(), { connected: true, behind: 'worker' })
+      older.close()
+      // On its home's own version, on a connection of its own, nothing is said of it.
       const back = yield* connect()
-      assert.strictEqual((yield* Effect.promise(() => back.hello(hello(workerId, '0.3.0'))))?.case, 'hello')
+      const current = { ...hello(workerId, '0.3.0'), version: WORKER_PROTOCOL_VERSION, connectionId: 'wcn_' + 'a'.repeat(32) }
+      assert.strictEqual((yield* Effect.promise(() => back.hello(current)))?.case, 'hello')
       assert.deepInclude(standing(), { connected: true })
       assert.notProperty(standing(), 'behind')
     }),

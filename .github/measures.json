@@ -30,10 +30,10 @@
     },
     "runtime-live-sleeps": {
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
-      "baseline": 179,
+      "baseline": 178,
       "detail": {
-        "it.live": 3402,
-        "it.effect": 667
+        "it.live": 3581,
+        "it.effect": 713
       }
     },
     "runtime-node-attempt-writers": {
@@ -82,11 +82,11 @@
     },
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",
-      "baseline": 214
+      "baseline": 213
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 140
+      "baseline": 138
     },
     "client-decisions-by-words": {
       "what": "Places the window, its main process and the command line decide by what an error says rather than its code, in apps/desktop/src and apps/cli/src, tests and stories apart: an error's `reason`, `why` or `message` (of a `failure`, an `error`, `e`, `cause` and the like) compared with words, a template, a constant or another value, searched (includes, a regex's test), looked for among others (a list's includes, a set's has), or switched on; a reason or why taken out of one and compared; and what a client says of an error (`messageOf`, `errorWords`) searched. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of the release before codes by the reason, why and words it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",
@@ -94,7 +94,7 @@
     },
     "runtime-unnamed-forks": {
       "what": "Forks in packages/runtime/src that don't start by name through the registry of background work (kit/background/background.ts): Effect.forkScoped, forkIn, forkChild and forkDetach, and Effect.runFork and runForkWith, called or passed to pipe, in code and comments alike, the registry's own file apart. A loop starts with `run` or `every` there, by name, so a test can wait until it settles and tick it (docs/plans/refactor.md, 2.1). A one-off fork, as a request's, counts as much as a loop: it has no name either.",
-      "baseline": 128
+      "baseline": 127
     },
     "runtime-live-listeners": {
       "what": "Listeners on Live in packages/runtime/src: `live.listen`, a loop's, `live.subscribe` or `live.events`, the service's own too, in code and comments alike, store/instance/live.ts apart. Live says what happens now, and a crash between a change and a listener's reaction to it loses the reaction: what follows from a change is owed with it on FollowUps instead (docs/plans/refactor.md, 2.2). Those left look while work runs (a stall, with what Runs looks at now beside it, a place among the agents at work, an overlap, the wait on a review's turn), send it to a window's watch, or follow what the coordinator drafts as it writes. One that moves to FollowUps lowers it; a new one raises it.",

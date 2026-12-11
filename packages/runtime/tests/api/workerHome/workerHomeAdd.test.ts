@@ -31,9 +31,14 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: true,
   reportsSignIn: true,
   signedIn: ['codex'],
@@ -170,6 +175,7 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
           $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
           wantedAgents: [],
           relayNames: [],
+          homeAddresses: [],
           sequence: 1,
           reportsSignIn: true,
           signedIn: ['codex', 'claude'],
@@ -188,6 +194,7 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
           $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
           wantedAgents: [],
           relayNames: [],
+          homeAddresses: [],
           sequence: 2,
           reportsSignIn: false,
           signedIn: [],
@@ -252,6 +259,7 @@ it.live('tells its workers its names for them at Althar’s relay with each hear
               $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
               wantedAgents: [],
               relayNames: [],
+              homeAddresses: [],
               sequence,
               reportsSignIn: false,
               signedIn: [],

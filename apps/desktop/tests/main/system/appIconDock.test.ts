@@ -82,13 +82,13 @@ describe('the icon on the Dock', () => {
     if (set === undefined || read === undefined) throw new Error('No icon channels were answered')
 
     vi.setSystemTime(new Date(ENDS.getTime() - 1))
-    await set({}, 'cocoa')
-    expect(electron.shown).toEqual(['cocoa'])
-    expect(await read({})).toBe('cocoa')
+    await set({}, 'spruce')
+    expect(electron.shown).toEqual(['spruce'])
+    expect(await read({})).toBe('spruce')
 
     vi.setSystemTime(ENDS)
     expect(await read({})).toBe('cobalt')
     await expect(Promise.resolve().then(() => set({}, 'jumper'))).rejects.toThrow('Althar has no icon jumper.')
-    expect(electron.shown).toEqual(['cocoa'])
+    expect(electron.shown).toEqual(['spruce'])
   })
 })

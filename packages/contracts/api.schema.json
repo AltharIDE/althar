@@ -3962,6 +3962,29 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHomeAwaySince": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -8655,7 +8678,8 @@
                     "folder_in_use",
                     "folder_in_way",
                     "no_lead",
-                    "pull_open"
+                    "pull_open",
+                    "no_board"
                   ],
                   "type": "string"
                 },
@@ -8672,7 +8696,8 @@
                           "folder_in_use",
                           "folder_in_way",
                           "no_lead",
-                          "pull_open"
+                          "pull_open",
+                          "no_board"
                         ]
                       }
                     }
@@ -8786,6 +8811,48 @@
             }
           },
           "required": ["_tag", "why", "files", "detail"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotHome"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsent", "kept", "old", "sign_in", "push"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsent", "kept", "old", "sign_in", "push"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
           "type": "object"
         },
         {
@@ -11681,6 +11748,16 @@
                 }
               ]
             },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "model": {
               "anyOf": [
                 {
@@ -11723,6 +11800,29 @@
                 }
               ]
             },
+            "repository": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "signIn": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "why": {
               "anyOf": [
                 {
@@ -11749,7 +11849,10 @@
                     "sandbox",
                     "disk",
                     "git",
-                    "model"
+                    "model",
+                    "on_worker",
+                    "kept_there",
+                    "fetch"
                   ],
                   "type": "string"
                 },
@@ -11780,7 +11883,10 @@
                           "sandbox",
                           "disk",
                           "git",
-                          "model"
+                          "model",
+                          "on_worker",
+                          "kept_there",
+                          "fetch"
                         ]
                       }
                     }
@@ -11810,6 +11916,7 @@
                       "TaskRefused",
                       "ShipRefused",
                       "CantMerge",
+                      "NotHome",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
@@ -15326,6 +15433,29 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHomeAwaySince": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -15985,6 +16115,30 @@
     "HomeWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
+        "activity": {
+          "anyOf": [
+            {
+              "enum": ["idle", "working", "updating"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["idle", "working", "updating"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "anyProject": {
           "type": "boolean"
         },
@@ -16088,6 +16242,9 @@
         "ssh": {
           "type": "string"
         },
+        "takesNamedRelease": {
+          "type": "boolean"
+        },
         "task": {
           "anyOf": [
             {
@@ -16163,6 +16320,9 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "release": {
+          "type": "string"
         },
         "workers": {
           "items": {
@@ -17733,6 +17893,26 @@
     "Machine": {
       "additionalProperties": true,
       "properties": {
+        "chats": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "computer": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": ["projectId", "computer"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cores": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -20106,6 +20286,34 @@
       "required": ["id", "body", "createdAt", "keptBy"],
       "type": "object"
     },
+    "ProjectPulse": {
+      "additionalProperties": true,
+      "properties": {
+        "days": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "day": {
+                "type": "string"
+              },
+              "merged": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": ["day", "merged"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "required": ["since", "days"],
+      "type": "object"
+    },
     "ProjectRepository": {
       "additionalProperties": true,
       "properties": {
@@ -20677,6 +20885,12 @@
     "ProjectWorker": {
       "additionalProperties": true,
       "properties": {
+        "access": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAccess"
+          },
+          "type": "array"
+        },
         "busy": {
           "type": "boolean"
         },
@@ -21345,6 +21559,34 @@
     "RelayWorkerName": {
       "maxLength": 253,
       "type": "string"
+    },
+    "RepositoryAccess": {
+      "additionalProperties": true,
+      "properties": {
+        "fetches": {
+          "type": "boolean"
+        },
+        "host": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "signIn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["projectId", "repository", "fetches"],
+      "type": "object"
     },
     "RepositoryAgentSettings": {
       "additionalProperties": true,
@@ -25787,6 +26029,29 @@
             }
           ]
         },
+        "notHome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notHomeAwaySince": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nothingBuilt": {
           "anyOf": [
             {
@@ -28133,6 +28398,29 @@
                 }
               ]
             },
+            "notHome": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notHomeAwaySince": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "nothingBuilt": {
               "anyOf": [
                 {
@@ -29847,6 +30135,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "cpuPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
         "freeDiskMib": {
           "maximum": 4294967295,
           "minimum": 0,
@@ -30224,6 +30517,12 @@
         {
           "additionalProperties": true,
           "properties": {
+            "for": {
+              "items": {
+                "$ref": "#/$defs/WorkerUpdateWait"
+              },
+              "type": "array"
+            },
             "state": {
               "enum": ["waiting"],
               "type": "string"
@@ -30275,6 +30574,37 @@
           "type": "object"
         }
       ]
+    },
+    "WorkerUpdateWait": {
+      "additionalProperties": true,
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["work", "commands", "unsent"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["work", "commands", "unsent"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["taskId", "title", "why"],
+      "type": "object"
     },
     "WorksIn": {
       "enum": ["worktree", "checkout"],
@@ -33653,6 +33983,31 @@
         "$ref": "#/$defs/PhoneAccess"
       }
     },
+    "GetPins": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": ["projectId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
     "GetPlaces": {
       "admin": false,
       "error": {
@@ -33721,6 +34076,28 @@
           "$ref": "#/$defs/ProjectNote"
         },
         "type": "array"
+      }
+    },
+    "GetProjectPulse": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": ["projectId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/ProjectPulse"
       }
     },
     "GetProjectRules": {
@@ -36466,6 +36843,34 @@
         "type": "null"
       }
     },
+    "PinTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId", "pinned"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "PlaceInTask": {
       "admin": false,
       "error": {
@@ -36919,6 +37324,31 @@
           }
         },
         "required": ["commandId", "taskId", "heads"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "PushFromWorker": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId"],
         "type": "object"
       },
       "socket": false,
@@ -42023,6 +42453,9 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "anyway": {
+            "type": "boolean"
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },

@@ -1,9 +1,10 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { memo, useCallback } from 'react'
 
 import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../board/useBoard'
+import { useCoordinatorShown } from '../../shared/composer/openCoordinator'
 import { useLastRoom } from '../tabs/TabsFrame'
 import { useConnections } from '../connections/useConnections'
 import { useProjectSettings } from '../projectSettings/useProjectSettings'
@@ -26,6 +27,7 @@ export const ProjectScreen = memo(function ProjectScreen({
   visit: number
 }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const ways = useSettingsWays()
   /** The address, changed in place: what a reload opens on. */
   const address = useCallback(
@@ -53,6 +55,9 @@ export const ProjectScreen = memo(function ProjectScreen({
   const opening = room ?? last
   // Removed, the project is gone: back to the home.
   const settings = useProjectSettings(projectId, () => void navigate({ to: '/' }))
+  const model = useProject(projectId)
+  // Words said to its coordinator from elsewhere wait for it while it is shown, and are given back where it can't take them.
+  useCoordinatorShown(projectId, model.coordinator === null && model.error !== null)
   return (
     <ProjectView
       {...(opening === null ? {} : { room: opening })}
@@ -61,10 +66,14 @@ export const ProjectScreen = memo(function ProjectScreen({
       onAutomationChange={keepAutomation}
       visit={visit}
       ways={ways}
-      model={useProject(projectId)}
+      model={model}
       board={useBoard(projectId)}
       connections={useConnections()}
       onTask={(threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })}
+      onTaskRefused={(threadId) => {
+        if (router.history.location.pathname === `/threads/${threadId}`)
+          void navigate({ to: '/projects/$projectId', params: { projectId }, search: {} })
+      }}
       settings={{
         model: settings,
         ...(section === undefined ? {} : { section }),

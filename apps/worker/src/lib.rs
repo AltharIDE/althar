@@ -21,6 +21,8 @@ mod agent_preview;
 mod agent_readiness;
 #[cfg(any(target_os = "linux", test))]
 mod agent_refs;
+#[cfg(any(target_os = "linux", test))]
+mod agent_remote;
 #[cfg(target_os = "linux")]
 mod agent_reservation;
 #[cfg(any(target_os = "linux", test))]
@@ -49,6 +51,8 @@ pub mod cleanup;
 pub mod diagnostic;
 pub mod grpc;
 #[cfg(target_os = "linux")]
+pub mod home_addresses;
+#[cfg(target_os = "linux")]
 pub mod project;
 #[cfg(target_os = "linux")]
 pub mod relay;
@@ -60,7 +64,7 @@ pub mod wire {
     include!(concat!(env!("OUT_DIR"), "/althar.worker.v1.rs"));
 }
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_HELLO_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

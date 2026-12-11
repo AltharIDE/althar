@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -31,6 +32,8 @@ import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
+// The worker release built from the same commit as this app (apps/host's package): the one its workers run.
+import hostPackage from '../../../host/package.json'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -135,6 +138,18 @@ const appFetch: Fetch = async (input, init) => {
   )
 }
 
+/*
+ * What the person calls this computer, for the place their chats with no project go: on a Mac, the name System Settings
+ * gives it, else its host name, as elsewhere. Read off the thread from the moment the runtime starts.
+ */
+const computerName = new Promise<string>((resolve) => {
+  if (process.platform !== 'darwin') return resolve(hostname())
+  execFile('scutil', ['--get', 'ComputerName'], { timeout: 2_000 }, (error, stdout) => {
+    const name = error === null ? stdout.trim() : ''
+    resolve(name === '' ? hostname() : name)
+  })
+})
+
 /** OpenRouter's public list of models, with each one's scores and prices (ADR-015). */
 const MODEL_LIST = 'https://openrouter.ai/api/v1/models'
 
@@ -176,6 +191,8 @@ const options = {
     ? {}
     : { storage: { profile, logs: process.env.ALTHAR_LOGS } }),
   accountsRoot: join(profile, 'accounts'),
+  // The person's Althar account, only where its feature flag is on, as the main process says (main/preferences/featureFlags.ts).
+  accounts: process.env.ALTHAR_ACCOUNTS === '1',
   // Pictures agents hand back and what commands print, by digest; the main process serves the pictures from here.
   artifactsRoot: join(profile, 'artifacts'),
   // Agents the person asked Althar to download, kept in the profile, never on their PATH.
@@ -326,7 +343,8 @@ const program = Effect.gen(function* () {
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
   const workerHome = yield* workersForProfile(
-    { profile, worktrees: options.worktreeRoot },
+    // Its workers, brought to the worker release built beside this app as they connect: one release for both.
+    { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
       parent.postMessage({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
     },
@@ -334,6 +352,11 @@ const program = Effect.gen(function* () {
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
   const workerOptions = { workers: workerHome.execution }
+  // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
+  // tests' is named as a test says, else Test Mac, never the computer running them.
+  const ownComputer = {
+    name: fake === undefined ? yield* Effect.promise(() => computerName) : (process.env.ALTHAR_COMPUTER_NAME ?? 'Test Mac'),
+  }
   const host = yield* startup(
     'services',
     startHost(
@@ -342,6 +365,7 @@ const program = Effect.gen(function* () {
           ? {
               ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
               ...workerOptions,
+              ownComputer,
               ...signIns,
               secrets,
               fetch: appFetch,
@@ -351,7 +375,7 @@ const program = Effect.gen(function* () {
               ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
               ...fakeHost,
             }
-          : { ...options, ...fake, ...workerOptions },
+          : { ...options, ...fake, ...workerOptions, ownComputer },
       ),
     ).pipe(
       Effect.catchTags({
@@ -492,6 +516,8 @@ const tellOnline = (online: boolean) => void ready.then((host) => Effect.runProm
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
 const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
+/** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
+const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
 /** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
 const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
 
@@ -533,6 +559,7 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  if (data?.type === 'accounts' && typeof data.on === 'boolean') tellAccounts(data.on)
   if (data?.type === 'command-line' && typeof data.on === 'boolean') tellCommandLine(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
   // The person chose another place for new tasks' folders, or the default again (null).

@@ -49,20 +49,20 @@ const startWhileOut = async (out: string, { asks = false, waits = false }: { rea
   await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   if (waits) {
     await projectSettings(page, 'Tasks')
-    await page.getByRole('button', { name: 'moves to the strongest model with usage left', exact: true }).click()
-    await page.getByRole('menuitemradio', { name: 'Wait for the reset' }).click()
-    await expect(page.getByRole('listitem', { name: 'Limits' })).toContainText('When an account runs out, the work waits for the reset')
+    const limit = page.getByRole('combobox', { name: 'When an account runs out' })
+    await limit.click()
+    await page.getByRole('option', { name: 'Wait for the reset' }).click()
+    await expect(limit).toHaveText('Wait for the reset')
     await backToWork(page)
   }
   if (asks) {
     await projectSettings(page, 'Tasks')
-    await page.getByRole('button', { name: 'moves to the strongest model with usage left', exact: true }).click()
-    await page.getByRole('menuitemradio', { name: 'Ask me' }).click()
-    const limits = page.getByRole('listitem', { name: 'Limits' })
-    await expect(limits).toContainText(
-      'When an account runs out, the work waits for you to move it to a model with usage left, or to wait for the reset.',
-    )
-    await limits.scrollIntoViewIfNeeded()
+    const limit = page.getByRole('combobox', { name: 'When an account runs out' })
+    await limit.click()
+    await page.getByRole('option', { name: 'Ask me' }).click()
+    await expect(limit).toHaveText('Ask me')
+    await expect(page.getByText('Move it to a model with usage left, or wait for the reset')).toBeVisible()
+    await limit.scrollIntoViewIfNeeded()
     await page.screenshot({ path: 'test-results/limit-ask-rules.png', animations: 'disabled' })
     await backToWork(page)
   }

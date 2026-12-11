@@ -102,6 +102,12 @@ export interface LaunchSpec {
 export interface PermissionMeanings {
   readonly rejectAndContinue: ReadonlyArray<string>
   readonly rejectAndStop: ReadonlyArray<string>
+  /**
+   * The id it takes for a refusal that skips the action and carries the turn on, whether or not the request offers it:
+   * Codex offers only `cancel`, which ends its turn, for most commands and every file change, and Althar's patch of
+   * codex-acp takes `decline` for each. A refusal never ends a turn where the agent can carry on past it.
+   */
+  readonly carryOn?: string
   /** How far each allow option reaches, when it is not just this action. */
   readonly allowScopes: Readonly<Record<string, 'once' | 'turn' | 'session'>>
   /**
@@ -173,8 +179,10 @@ export interface AgentDefinition<Id extends string = string> {
   readonly signIn: {
     /** Without one (the agent has no status command), Althar can't tell, and the first session says. */
     readonly status?: (node: string) => LaunchSpec
-    /** Run when `status` failed and read nothing (an older version that rejects its flags); read the same way. */
+    /** Run when `statusRejected` says an older version rejected `status`'s flags, and for nothing else; read the same way. */
     readonly statusFallback?: (node: string) => LaunchSpec
+    /** Whether what `status` printed is an older version rejecting its flags. */
+    readonly statusRejected?: (output: string, exitCode: number | null) => boolean
     /** True when signed in, false when not, undefined when the output can't tell. */
     readonly read: (output: string, exitCode: number | null) => boolean | undefined
     /**
@@ -910,13 +918,11 @@ const openCodeSkills = (folder: string, own: Readonly<Record<string, string>>): 
  * search initially off (`web_search = "disabled"`), then enabled by sessionEnv
  * only for a project's own reviews with web access on; and hooks
  * off (`features.hooks`), since codex-acp trusts every session's folder, so a
- * repository's `.codex` config would otherwise apply. It isn't held to
- * reading: codex-acp 2.1.1 starts every turn with its mode's approval policy
- * (`on-request` for `read-only`), and no session option changes it, so
- * Codex runs a command its read-only sandbox contains without asking, and
- * Althar's reader rules never see it. It may run the pull request's
- * scripts there, with no network and no writes: any agent leads a review
- * (the person's note of 11 Nov), and its OS sandbox holds what it runs.
+ * repository's `.codex` config would otherwise apply. Its read-only sandbox,
+ * not Althar's reader rules, holds what it runs (`ALTHAR_READ_ONLY_SANDBOXED`):
+ * a command the sandbox contains runs without asking. It may run the pull
+ * request's scripts there, with no network and no writes: any agent leads a
+ * review (the person's note of 11 Nov), and its OS sandbox holds what it runs.
  */
 const codexReviewing = (own: Readonly<Record<string, string>>): Readonly<Record<string, string>> => ({
   CODEX_CONFIG: JSON.stringify({
@@ -1454,13 +1460,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      * In `workspace-write` the person, through Althar, is the reviewer.
      */
     /*
-     * Its read-only sandbox has no network (`networkAccess: false` in
-     * codex-acp 2.1.1): what would reach it asks, and an offline reader's
-     * ask meets Althar's rules, which refuse it. But in that mode it asks
-     * only to go beyond the sandbox: a command the sandbox contains runs
-     * without asking (codexReviewing says why no session option changes
-     * that): as a review's lead it may run the pull request's code there,
-     * offline and writing nothing, which the person's note of 11 Nov allows.
+     * In its read-only mode, which a reviewer, a review's lead and the
+     * permission judge take, its sandbox writes nothing and reaches no network
+     * (`ALTHAR_READ_ONLY_SANDBOXED`, set by `sessionEnv`, which Althar's
+     * patch of codex-acp reads): a command the sandbox contains runs without
+     * asking, and only one that has to go beyond it asks, which Althar's
+     * reader rules answer. As a review's lead it may run the pull request's
+     * code there, offline and writing nothing, which the person's note of
+     * 11 Nov allows.
      */
     modes: { ask: 'workspace-write', readOnly: 'read-only', reader: 'read-only' },
     options: { mode: 'mode', model: 'model', effort: 'reasoning_effort' },
@@ -1494,6 +1501,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       // Every command Codex doesn't read as safe reaches Althar, so the irreversible list holds inside its sandbox too
       // (ADR-097); everything else is answered at once. The adapter's patch puts it on the turn's approval policy.
       ALTHAR_APPROVAL_POLICY: 'untrusted',
+      // A role that only reads, in its read-only mode, is held by its sandbox instead: it writes nothing and reaches no
+      // network, so nothing on the irreversible list can run there, and it asks only to go beyond it, which Althar's reader
+      // rules answer. Asked about every read, a reviewer waited on dozens a minute. Not on Windows, where Codex's sandbox
+      // isn't one Althar holds a reader to.
+      ...(process.platform === 'win32' ? {} : { ALTHAR_READ_ONLY_SANDBOXED: '1' }),
       CODEX_CONFIG: JSON.stringify(
         codexHolding(
           {
@@ -1517,12 +1529,16 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     skills: { layout: 'agents', capabilities: [], via: { kind: 'directory' } },
     /*
      * From codex-acp's ApprovalOptionId. `decline` skips a command and carries
-     * on; `cancel` stops the turn and is the only rejection offered for a file
-     * edit. Allowing a permission profile reaches the rest of the turn.
+     * on; `cancel` stops the turn. Codex itself offers only `cancel` for a
+     * command its policy proposes a rule for, as most are, and for a file
+     * edit, so Althar's patch of codex-acp offers and takes `decline` for
+     * every command and file change (`carryOn`): a refusal never ends its
+     * turn. Allowing a permission profile reaches the rest of the turn.
      */
     permissions: {
       rejectAndContinue: ['decline'],
       rejectAndStop: ['cancel'],
+      carryOn: 'decline',
       allowScopes: { allow_once: 'once', allow_permissions_turn: 'turn', allow_permissions_turn_strict_auto_review: 'turn' },
     },
     /*
@@ -1604,6 +1620,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       status: () => ({ command: 'opencode', args: ['auth', 'list', '--standalone', '--format', 'json'] }),
       // 1.x rejects --standalone and --format json (exit 1), and prints a count line instead. Run only where the first failed: on 2.x, without `--standalone`, the background service would answer for another home.
       statusFallback: () => ({ command: 'opencode', args: ['auth', 'list'] }),
+      // Its help on stderr and exit 1, no line that names the flag (seen 3 November 2026, 1.18.31 and 1.19.5); 2.x's own failures (its server not started) are not this.
+      statusRejected: (output, exitCode) =>
+        exitCode === 1 && !/did not finish activating/i.test(output) && (output.includes('show help') || !/\[[\s\S]*\]/.test(output)),
       /* OpenCode runs its free models without signing in, so no credentials means "can't tell", not "signed out". */
       read: (output) => {
         const first = output.indexOf('[')

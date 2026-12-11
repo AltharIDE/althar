@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { ProjectWorker, ToolNeed, WorkerReadiness } from '@althar/contracts'
-import { Clock, Effect } from 'effect'
+import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../store/instance/instance'
@@ -189,16 +189,12 @@ export const toolsToInstall = (lacking: ReadonlyArray<ToolNeed> | undefined) =>
     .filter((need) => need.installs)
     .map((need) => ({ name: need.name, version: need.version ?? (need.name === 'node' ? 'lts' : 'latest') }))
 
-/** What each project's checkout here said it needs, and when: read again after a while, as its files change. */
-const read = new Map<string, { readonly at: number; readonly needs: ReadonlyArray<Need> }>()
-const READ_AGAIN = 30_000
-
-/** A project's needs, from each of its repositories' checkouts on this computer (each in its folder within, where it has one). */
+/**
+ * A project's needs, from each of its repositories' checkouts on this computer (each in its folder within, where it has one),
+ * read from their files now: what keeps them between reads is its reader's (read/queries/workers.ts).
+ */
 export const checkoutNeeds = (projectId: string) =>
   Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis
-    const kept = read.get(projectId)
-    if (kept !== undefined && now - kept.at < READ_AGAIN) return kept.needs
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
     // Every repository's, each in its folder, as its setup runs there.
@@ -206,9 +202,7 @@ export const checkoutNeeds = (projectId: string) =>
       SELECT l.path, b.folder FROM repository_bindings b
       JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
       WHERE b.project_id = ${projectId} AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid`
-    const needs = yield* Effect.promise(() => needsInAll(found.map((one) => (one.folder === null ? one.path : join(one.path, one.folder)))))
-    read.set(projectId, { at: now, needs })
-    return needs
+    return yield* Effect.promise(() => needsInAll(found.map((one) => (one.folder === null ? one.path : join(one.path, one.folder)))))
   })
 
 /** Each worker with what the project needs that it lacks, by its own check; one that hasn't checked, as it is. */

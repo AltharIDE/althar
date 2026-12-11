@@ -47,6 +47,7 @@ import { ComputerTools } from './coordinator/tools/computerTools'
 import { Canvases } from './coordinator/canvases/canvases'
 import { CanvasSaves } from './coordinator/canvases/canvasSaves'
 import { Elsewhere } from './workflow/tasks/elsewhere'
+import { Shelves } from './workflow/tasks/shelves'
 import { Situations } from './workflow/tasks/situations'
 import { PlanUsage } from './agents/accounts/planUsage'
 import { Permissions } from './policy/permissions/permissions'
@@ -70,6 +71,7 @@ import { CloudAccount } from './connections/cloudAccount'
 import { Secrets } from './connections/secrets'
 import { Sessions } from './sessions/sessions'
 import { LeftBehind } from './workflow/tasks/leftBehind'
+import { computerChats } from './workflow/tasks/computerChats'
 import { Setups } from './workspace/launches/setups'
 import { shippedSkillsLayer } from './agents/tools/skills'
 import { Limits } from './agents/accounts/limits'
@@ -84,6 +86,7 @@ import { MergeLine } from './coordinator/mergeLine'
 import { ToolServer } from './agents/tools/toolServer'
 import { WorktreeRepair } from './workspace/worktrees/repair'
 import { WorkerSnapshots } from './api/workerHome/workerSnapshots'
+import { WorkerFetches } from './workspace/workers/workerFetch'
 import { ApiCommands } from './api/clients/apiCommands'
 import { ClientIdentities } from './api/clients/identities'
 import { RefuseForbidden } from './store/records/records'
@@ -230,6 +233,7 @@ export const layer = (options: RuntimeLayerOptions) => {
     startupLayer('sessions', Sessions.layer),
     Launches.layer,
     WorkerSnapshots.layer,
+    WorkerFetches.layer,
   ).pipe(
     Layer.provideMerge(Fetches.layer),
     Layer.provideMerge(
@@ -259,7 +263,7 @@ export const layer = (options: RuntimeLayerOptions) => {
   // Runs drive a task's steps; plans start runs when their time comes; the person steers a task's course; the coordinator plans tasks and passes messages on.
   // Finished tasks' folders go after their wait, or when the person cleans up, and come back when needed (ADR-056).
   // Worktrees whose link to their repository broke are repaired as Althar starts, or as git fails in one (decisions: workspaces-and-runs, A worktree whose link broke).
-  const work = Layer.mergeAll(Tasks.layer, FolderCleanup.layer, WorktreeRepair.layer).pipe(
+  const work = Layer.mergeAll(Tasks.layer, Shelves.layer, FolderCleanup.layer, WorktreeRepair.layer).pipe(
     Layer.provideMerge(Plans.layer.pipe(Layer.provideMerge(startupLayer('runs', Runs.layer).pipe(Layer.provideMerge(shown))))),
   )
   // Signing accounts in inside Althar, with each agent's own login (ADR-012).
@@ -296,12 +300,17 @@ export const layer = (options: RuntimeLayerOptions) => {
         fillFeedHistory,
         // The skills an older Althar shipped come out of the person's store on the first start after it stopped.
         startupLayer('skills', shippedSkillsLayer),
+        // The person's chats with no project, where this computer is theirs alone (workflow/tasks/computerChats.ts).
+        startupLayer('computer', computerChats(options.database)),
       ).pipe(Layer.provideMerge(automating)),
     ),
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
       // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
-      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
+      return Effect.andThen(
+        Context.get(services, FollowUps).resume,
+        Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+      )
     }),
   )
 }

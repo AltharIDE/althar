@@ -1,42 +1,61 @@
-import type { AfterMergeRule, ProjectRepository, ProjectRulesView, WorksIn } from '@althar/contracts'
-import type { ReactNode } from 'react'
-import { TaskEnd } from '@althar/ui/foundations'
-import { BranchSelect, LinkButton, Segmented, Select, Problem } from '@althar/ui/primitives'
+import {
+  type AccountStrategy,
+  type AfterMergeRule,
+  type AgentStatus,
+  type ProjectRepository,
+  type ProjectRulesView,
+  rotatesAccounts,
+  type WorksIn,
+} from '@althar/contracts'
+import { type ReactNode, useState } from 'react'
+import { LimitPolicy, TaskEnd } from '@althar/ui/foundations'
+import {
+  BranchSelect,
+  Button,
+  LinkButton,
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  Problem,
+  Segmented,
+  Select,
+  Switch,
+} from '@althar/ui/primitives'
+import { projectRulesText } from '@althar/ui/screens'
 import {
   newProjectDefaultsText,
   PullRequestPreview,
   PULL_REQUEST_PREVIEW_SAMPLE,
-  RepositoryFiles,
   repositoryFilesWords,
   SettingGroup,
   SettingList,
-  SettingPreviews,
+  SettingMore,
+  SettingNote,
   SettingRow,
   SettingSwitch,
 } from '@althar/ui/setup'
 
 import { device } from '../../shared/words/device'
 import { useWorkToward } from '../../shared/repositories/useWorkToward'
-import { endOf, OWN, TaskRules } from '../rules/RulesSection'
-import type { RulesModel } from '../rules/useRules'
+import { agentAccountsOf, endOf, OWN, TaskRules } from '../rules/RulesSection'
+import type { RulesEdit, RulesModel } from '../rules/useRules'
 import { useReviewSeal } from '../settings/tasks/useReviewSeal'
-import s from './ProjectSettings.module.css'
 import { HEADING } from './sections'
+import s from './TasksSection.module.css'
 import type { ProjectSettingsModel, RuleSwitch } from './useProjectSettings'
 
 /*
- * How a project's tasks start, go and end (ADR-091, ADR-093): where new tasks
- * start and the branch they work toward in each repository; what happens when
- * an agent's account runs out, and what an explicitly requested review
- * after merge brings back; then what a finished task makes, drawn as GitHub
- * shows it and following this project's own values: its pull request, how its
- * branch and title are named, and the switches every task follows (what it
- * pushes, posts, resolves and moves along), each with one line on when it acts.
- * One that didn't hold says why under it. Whether skill and OpenSpec files a
- * task commits may stay in its repositories' commits, and be pushed, are three
- * switches below, each off until turned on. Then the review and triage bots
- * its leads hear, each off until the person trusts it. Allowing everything and what agents
- * may do without asking are rules, so they are with the rules.
+ * How a project's tasks start, work and finish (ADR-091, ADR-093), each setting a row named plainly, with one short
+ * line at most and the rest under its ⓘ. Start: where new tasks start, and the branch they work toward, one row for
+ * every repository, a repository set apart only where it differs. While they work: what happens when an agent's
+ * account runs out, and, where an agent has several, which this project may use and how one is picked; then what an
+ * explicitly requested review after merge brings back. When they finish: the pull request a finished task opens,
+ * drawn as GitHub shows it and following this project's own values, then the Finished sentence (how it ends, how its
+ * branch and title are named) and the switches every task follows, what it pushes, posts, resolves and moves along.
+ * What few change is folded under them: the review and triage bots its leads hear, each off until the person trusts
+ * it, and whether the skill and OpenSpec files a task commits may stay in its commits, and be pushed. One that didn't
+ * hold says why at its row. Allowing everything and what agents may do without asking are rules, so they are with the
+ * rules.
  */
 
 /** What a task ends with that no pull request is opened for: its repositories' host isn't connected, or isn't one Althar knows. */
@@ -70,46 +89,69 @@ export const branchesOf = (rules: ProjectRulesView): string => {
 }
 
 export const text = {
-  start: 'Where tasks start',
-  go: 'How they go',
-  pullRequests: 'Pull requests and issues',
+  start: 'Start',
+  work: 'While they work',
+  finish: 'When they finish',
   worksIn: {
     title: 'New tasks start in',
     local: 'Local',
     worktree: 'Worktree',
-    /** One line for both, which stays put as the choice flips: what each gives up. */
-    line: 'Local works in your own checkout, with your builds, simulators and services: one task at a time, beside your own edits. A worktree gives each task a copy of its own, side by side, that builds from cold.',
+    /** As the choice stands: what it gives. */
+    line: { checkout: 'Your checkout, one task at a time', worktree: 'A worktree each, side by side' } satisfies Record<WorksIn, string>,
+    /** What each gives up, under its ⓘ. */
+    more: 'Local has your builds, simulators and services, beside your own edits. A worktree builds from cold.',
   },
   workToward: {
     title: 'Work toward',
-    /** In a project of several repositories, one row each. */
+    /** A repository set apart, in a row of its own. */
     titleIn: (repository: string) => `Work toward in ${repository}`,
-    line: 'New tasks start from this branch, and their pull requests go into it. Run runs it too.',
+    more: 'New tasks start from this branch, and their pull requests go into it. Run runs it too. Tasks already made keep theirs.',
     /** Under its list: what changing it leaves as it is. */
     keeps: 'Tasks already made keep theirs. A name it doesn’t have is made from the default branch.',
+    /** In a project of several repositories, as one branch stands for all of them, or each has its own. */
+    all: (count: number) => `In all ${count} repositories`,
+    each: 'Each repository its own',
+    apart: 'Set one apart',
+    together: 'The same in all',
+  },
+  limit: {
+    title: 'When an account runs out',
+    more: 'An agent’s account ran out of usage mid-task. Where it has several, the work first goes on with its next, as the account strategy says.',
+  },
+  accounts: {
+    /** Which of an agent's accounts this project may use. */
+    title: (agent: string) => `${agent} accounts`,
+    /** Its menu's trigger: how many of them it may use. */
+    count: (on: number, all: number) => `${on} of ${all}`,
+  },
+  afterMerge: {
+    title: 'A review after it merges',
+    more: 'A review someone asks for after a task merges. What it brings back to you; the rest stays in the task’s thread.',
   },
   conflicts: {
     title: 'Resolve merge conflicts automatically',
+    more: 'The lead merges the default branch in and settles what conflicts, on every open task, as the default branch moves.',
     /** Looks at every open task now, rather than as each default branch moves. */
     look: 'Look for conflicts now',
     looking: 'Looking…',
   },
   pushCommits: {
-    title: 'Push the lead’s commits automatically',
-    line: 'When a lead’s turn ends, what it committed goes up to its pull request, even after you’ve looked. If someone else pushed there, it waits for you.',
+    title: 'Push the lead’s commits as it works',
+    more: 'When a lead’s turn ends, what it committed goes up to its pull request, even after you’ve looked. If someone else pushed there, it waits for you.',
   },
   postScreenshots: {
-    title: 'Post screenshots to pull requests automatically',
-    line: 'A task’s Outputs screenshots go in one comment on its pull request, updated as they change. Off, you post them from Outputs.',
+    title: 'Post screenshots on its pull request',
+    more: 'A task’s Outputs screenshots go in one comment on its pull request, updated as they change. Off, you post them from Outputs.',
   },
   moveIssues: {
     title: 'Move issues along with their tasks',
-    line: 'To In Progress, In Review, then Done',
+    more: 'To In Progress as a task starts, then In Review and Done with its pull request.',
   },
   linkIssues: {
     title: 'Link pull requests on their issues',
-    line: 'As a task’s pull request opens, its issue links to it. On ClickUp, that’s a comment on the task.',
+    more: 'As a task’s pull request opens, its issue links to it. On ClickUp, that’s a comment on the task.',
   },
+  more: 'Review bots and repository files',
   repositoryFiles: 'Repository files',
   bots: {
     title: 'Review bots',
@@ -130,130 +172,191 @@ export const text = {
 /** The repository files' words, with this device named as the rest of the window names it. */
 const filesText = repositoryFilesWords(device.this)
 
-/** A switch's note: when it acts, what it does now where it can, and why it didn't hold where it didn't. */
-function SwitchNote({ line, now, failed }: { line?: string; now?: ReactNode; failed: string | null }) {
-  return (
-    <>
-      {line}
-      {now !== undefined && (
-        <>
-          {line === undefined ? '' : ' '}
-          {now}
-        </>
-      )}
-      {failed !== null && (
-        <Problem as="span" size="small" className={s.failedLine}>
-          {failed}
-        </Problem>
-      )}
-    </>
+const FILES = ['writeSkills', 'writeOpenSpec', 'pushProtected'] as const
+
+const LIMITS = [LimitPolicy.Move, LimitPolicy.Wait, LimitPolicy.Ask] as const
+const limitOf = { move: LimitPolicy.Move, wait: LimitPolicy.Wait, ask: LimitPolicy.Ask } as const
+const usageLimitOf = { [LimitPolicy.Move]: 'move', [LimitPolicy.Wait]: 'wait', [LimitPolicy.Ask]: 'ask' } as const
+
+const STRATEGIES = ['first', 'most_room', 'least_room', 'random', 'in_order'] as const satisfies ReadonlyArray<AccountStrategy>
+
+/** Why a setting didn't hold, as its row's line. */
+const failure = (message: string | null): ReactNode =>
+  message === null ? undefined : (
+    <Problem as="span" size="small">
+      {message}
+    </Problem>
   )
-}
-
-/** Turned on, conflicts are looked for as default branches move; this looks at every open task now. */
-function LookNow({ model }: { model: ProjectSettingsModel }) {
-  if (model.looked === 'asked') return <>{text.conflicts.looking}</>
-  return <LinkButton onClick={model.lookForConflicts}>{text.conflicts.look}</LinkButton>
-}
-
-/** A switch, in the order they are shown: its rule, its words, and how it stands. */
-interface Shown {
-  readonly rule: RuleSwitch
-  readonly words: { readonly title: string; readonly line?: string }
-  readonly on: boolean
-  readonly set: (on: boolean) => void
-}
 
 /** A repository as Work toward reads it: its default branch, the branch kept, and the remote's branches. */
 type Toward = Pick<ProjectRepository, 'id' | 'name' | 'defaultBranch' | 'workToward' | 'branches' | 'host'>
 
-/** The branch a repository's new tasks work toward: a row each, its default first in the list. */
+/**
+ * The branch new tasks work toward: one row for every repository, its branch for all of them while they share one.
+ * Set apart, or once one differs, a row each in under it.
+ */
 function WorkToward({ projectId, repositories }: { projectId: string; repositories: ReadonlyArray<Toward> }) {
   const toward = useWorkToward(projectId)
-  return repositories.map((repository) => {
+  const each = repositories.map((repository) => {
     const fallback = repository.defaultBranch ?? 'main'
-    const branches = repository.branches ?? [fallback]
-    const shown = toward.shown(repository.id, repository.workToward ?? null) ?? fallback
-    const title = repositories.length > 1 ? text.workToward.titleIn(repository.name) : text.workToward.title
-    return (
+    return {
+      repository,
+      fallback,
+      branch: toward.shown(repository.id, repository.workToward ?? null) ?? fallback,
+      failed: toward.failed?.repositoryId === repository.id ? toward.failed.message : null,
+    }
+  })
+  const [first] = each
+  const same = each.every((one) => one.branch === first?.branch)
+  // Opened on a project whose repositories already differ, they stay apart as the person brings them together.
+  const [apart, setApart] = useState(!same)
+  if (first === undefined) return null
+  const several = each.length > 1
+  const open = several && (apart || !same)
+  const keep = (one: (typeof each)[number], next: string) => toward.change(one.repository.id, next === one.fallback ? null : next)
+  return (
+    <>
       <SettingRow
-        key={repository.id}
-        title={title}
+        title={text.workToward.title}
+        more={text.workToward.more}
         note={
-          <SwitchNote line={text.workToward.line} failed={toward.failed?.repositoryId === repository.id ? toward.failed.message : null} />
+          several ? (
+            <>
+              {same ? text.workToward.all(each.length) : text.workToward.each}
+              {same && (
+                <>
+                  {' · '}
+                  <LinkButton onClick={() => setApart(!open)}>{open ? text.workToward.together : text.workToward.apart}</LinkButton>
+                </>
+              )}
+            </>
+          ) : (
+            failure(first.failed)
+          )
         }
       >
-        {() => (
-          <BranchSelect
-            label={title}
-            variant="filled"
-            value={shown}
-            branches={branches}
-            defaultBranch={fallback}
-            onChange={(next) => toward.change(repository.id, next === fallback ? null : next)}
-            onCreate={(name) => toward.create(repository.id, name)}
-            note={text.workToward.keeps}
-            className={s.branch}
-          />
-        )}
+        {() =>
+          same ? (
+            <BranchSelect
+              label={text.workToward.title}
+              variant="quiet"
+              value={first.branch}
+              branches={[...new Set(each.flatMap((one) => one.repository.branches ?? [one.fallback]))]}
+              defaultBranch={first.fallback}
+              onChange={(next) => each.forEach((one) => keep(one, next))}
+              onCreate={(name) => each.forEach((one) => toward.create(one.repository.id, name))}
+              note={text.workToward.keeps}
+            />
+          ) : null
+        }
       </SettingRow>
-    )
-  })
+      {open &&
+        each.map((one) => (
+          <SettingRow key={one.repository.id} indent title={one.repository.name} note={failure(one.failed)}>
+            {() => (
+              <BranchSelect
+                label={text.workToward.titleIn(one.repository.name)}
+                variant="quiet"
+                value={one.branch}
+                branches={one.repository.branches ?? [one.fallback]}
+                defaultBranch={one.fallback}
+                onChange={(next) => keep(one, next)}
+                onCreate={(name) => toward.create(one.repository.id, name)}
+                note={text.workToward.keeps}
+              />
+            )}
+          </SettingRow>
+        ))}
+    </>
+  )
 }
 
 /**
- * The review and triage bots a project's leads may hear (code-hosts § Review
- * and triage bots): those it trusts, then those Althar recognised on its
- * tasks' pull requests, each a switch, off until the person turns it on.
- * Until one has spoken, a line says they show up here.
+ * Where an agent has several accounts: how new conversations pick among them, then, for each such agent, which of
+ * its accounts this project may use. The last one on stays on: work has to run on something.
  */
-function ReviewBots({ model, rules }: { model: ProjectSettingsModel; rules: ProjectRulesView }) {
-  const bots = [...rules.trustedBots.map((bot) => ({ ...bot, on: true })), ...rules.suggestedBots.map((bot) => ({ ...bot, on: false }))]
-  const failed = model.ruleFailed?.rule === 'trustedBots' ? model.ruleFailed.message : null
-  if (bots.length === 0) return <p className={s.quiet}>{text.bots.none}</p>
+function Accounts({
+  rules,
+  agents,
+  change,
+}: {
+  rules: ProjectRulesView
+  agents: ReadonlyArray<AgentStatus>
+  change: (edit: RulesEdit) => void
+}) {
+  const several = agentAccountsOf(agents)
+  if (several.length === 0) return null
+  const strategies = newProjectDefaultsText.accountStrategy
+  const words = projectRulesText.accounts
   return (
-    <SettingList>
-      {bots.map((bot, index) => (
-        <SettingSwitch
-          key={bot.login}
-          title={bot.name}
-          // Why a switch didn't hold, said once, under the first.
-          note={<SwitchNote line={text.bots.account(bot.login)} failed={index === 0 ? failed : null} />}
-          checked={bot.on}
-          onChange={(on) => model.setTrustsBot(bot.login, on)}
-        />
-      ))}
-    </SettingList>
+    <>
+      <SettingRow title={strategies.title} note={strategies.options[rules.accountStrategy].note}>
+        {() => (
+          <Select<AccountStrategy>
+            label={strategies.title}
+            value={rules.accountStrategy}
+            onChange={(accountStrategy) => change({ accountStrategy, rotateAccounts: rotatesAccounts(accountStrategy) })}
+            options={STRATEGIES.map((value) => ({ value, label: strategies.options[value].label }))}
+            width={230}
+          />
+        )}
+      </SettingRow>
+      {several.map((agent) => {
+        const every = agent.accounts.map((account) => account.id)
+        // Those named that are still there; with none, as when the one named was removed, every one, as work runs.
+        const named = (rules.onlyAccounts?.[agent.id] ?? every).filter((id) => every.includes(id))
+        const on = named.length === 0 ? every : named
+        const allow = (ids: ReadonlyArray<string>) =>
+          change((now) => {
+            const { [agent.id]: _, ...others } = now.onlyAccounts ?? {}
+            const only = ids.length === every.length ? others : { ...others, [agent.id]: ids }
+            return { onlyAccounts: Object.keys(only).length === 0 ? null : only }
+          })
+        return (
+          <SettingRow
+            key={agent.id}
+            title={text.accounts.title(agent.name)}
+            note={agent.accounts
+              .filter((account) => on.includes(account.id))
+              .map((account) => account.label)
+              .join(', ')}
+          >
+            {() => (
+              <Menu
+                label={words.label(agent.name)}
+                width={280}
+                trigger={
+                  <Button variant="quiet" size="small">
+                    {text.accounts.count(on.length, every.length)}
+                  </Button>
+                }
+              >
+                <MenuGroup label={words.uses}>
+                  {agent.accounts.map((account) => {
+                    const checked = on.includes(account.id)
+                    return (
+                      <MenuCheckboxItem
+                        key={account.id}
+                        checked={checked}
+                        disabled={checked && on.length === 1}
+                        keepOpen
+                        onCheckedChange={(now) => allow(every.filter((id) => (id === account.id ? now : on.includes(id))))}
+                      >
+                        {account.label}
+                      </MenuCheckboxItem>
+                    )
+                  })}
+                </MenuGroup>
+              </Menu>
+            )}
+          </SettingRow>
+        )
+      })}
+    </>
   )
 }
 
-/** What an explicitly requested review after merge brings back, as Settings › Tasks words it for new projects. */
-function AfterMerge({ model, rule }: { model: ProjectSettingsModel; rule: AfterMergeRule }) {
-  const words = newProjectDefaultsText.afterMergeReview
-  return (
-    <SettingRow
-      title={words.title}
-      note={
-        <SwitchNote
-          line={words.options[rule].note}
-          failed={model.ruleFailed?.rule === 'afterMergeReview' ? model.ruleFailed.message : null}
-        />
-      }
-    >
-      {() => (
-        <Select<AfterMergeRule>
-          label={words.title}
-          value={rule}
-          onChange={model.setAfterMergeReview}
-          options={(['major', 'all', 'none'] as const).map((option) => ({ value: option, label: words.options[option].label }))}
-          width={250}
-        />
-      )}
-    </SettingRow>
-  )
-}
-
-/** The pull request a finished task opens, as GitHub shows it, following this project's values. */
+/** The pull request a finished task opens, as GitHub shows it, following this project's values; where none opens, why. */
 function PullRequest({
   rules,
   repositories,
@@ -271,25 +374,109 @@ function PullRequest({
   // What a task ends with is what the runtime does: a pull request only where a host Althar knows is there to open it.
   const finish = repositories == null ? { kind: 'end' as const, end: endOf(rules.end) } : finishOf(rules.end, repositories)
   return (
-    <>
-      <SettingPreviews>
-        <PullRequestPreview
-          end={finish.kind === 'end' ? finish.end : TaskEnd.PushOnly}
-          screenshots={rules.postScreenshots}
-          issues={rules.moveIssues}
-          seal={seal?.on ?? true}
-          sample={{ ...PULL_REQUEST_PREVIEW_SAMPLE, base }}
-        />
-      </SettingPreviews>
-      {finish.kind !== 'end' && (
-        <p className={s.finishNote}>
-          {text.onBranch}. {finish.kind === 'unconnected' ? text.unconnected(finish.host) : text.unknown}.{' '}
-          {finish.kind === 'unconnected' && <LinkButton onClick={onCode}>{text.connect(finish.host)}</LinkButton>}
-        </p>
+    <div className={s.pullRequest}>
+      <PullRequestPreview
+        end={finish.kind === 'end' ? finish.end : TaskEnd.PushOnly}
+        screenshots={rules.postScreenshots}
+        issues={rules.moveIssues}
+        seal={seal?.on ?? true}
+        sample={{ ...PULL_REQUEST_PREVIEW_SAMPLE, base }}
+      />
+      {finish.kind === 'unconnected' && (
+        <SettingNote
+          tone="yours"
+          action={
+            <Button variant="quiet" size="small" onClick={onCode}>
+              {text.connect(finish.host)}
+            </Button>
+          }
+        >
+          {text.onBranch}. {text.unconnected(finish.host)}.
+        </SettingNote>
       )}
-    </>
+      {finish.kind === 'unknown' && (
+        <SettingNote>
+          {text.onBranch}. {text.unknown}.
+        </SettingNote>
+      )}
+    </div>
   )
 }
+
+/**
+ * The review and triage bots a project's leads may hear (code-hosts § Review
+ * and triage bots): those it trusts, then those Althar recognised on its
+ * tasks' pull requests, each a switch, off until the person turns it on.
+ * Until one has spoken, a note says they show up here.
+ */
+function ReviewBots({ model, rules }: { model: ProjectSettingsModel; rules: ProjectRulesView }) {
+  const bots = [...rules.trustedBots.map((bot) => ({ ...bot, on: true })), ...rules.suggestedBots.map((bot) => ({ ...bot, on: false }))]
+  const failed = model.ruleFailed?.rule === 'trustedBots' ? model.ruleFailed.message : null
+  return (
+    <SettingGroup title={text.bots.title} note={text.bots.note} headingLevel={4}>
+      {bots.length === 0 ? (
+        <SettingNote>{text.bots.none}</SettingNote>
+      ) : (
+        <SettingList>
+          {bots.map((bot, index) => (
+            <SettingSwitch
+              key={bot.login}
+              title={bot.name}
+              // Why a switch didn't hold, said once, under the first.
+              note={(index === 0 ? failure(failed) : undefined) ?? text.bots.account(bot.login)}
+              checked={bot.on}
+              onChange={(on) => model.setTrustsBot(bot.login, on)}
+            />
+          ))}
+        </SettingList>
+      )}
+    </SettingGroup>
+  )
+}
+
+/** Whether the skill and OpenSpec files a task commits may stay in its commits, and be pushed: each where it stands, what it allows under its ⓘ. */
+function RepositoryFiles({ model, rules }: { model: ProjectSettingsModel; rules: ProjectRulesView }) {
+  const failed = model.ruleFailed?.rule === 'repositoryFiles' ? model.ruleFailed.message : null
+  return (
+    <SettingGroup title={text.repositoryFiles} note={filesText.line} headingLevel={4}>
+      <SettingList>
+        {FILES.map((file) => {
+          const on = rules.repositoryFiles[file]
+          return (
+            <SettingRow
+              key={file}
+              title={filesText.title[file]}
+              note={on ? filesText.on[file] : filesText.off[file]}
+              more={filesText.allows[file]}
+              // Pushing them only matters once one of the two above is on.
+              indent={file === 'pushProtected'}
+            >
+              {(ids) => <Switch checked={on} onChange={(next) => model.setRepositoryFile(file, next)} {...ids} />}
+            </SettingRow>
+          )
+        })}
+      </SettingList>
+      {failed !== null && <Problem size="small">{failed}</Problem>}
+    </SettingGroup>
+  )
+}
+
+/** Turned on, conflicts are looked for as default branches move; this looks at every open task now. */
+function LookNow({ model }: { model: ProjectSettingsModel }) {
+  if (model.looked === 'asked') return <>{text.conflicts.looking}</>
+  return <LinkButton onClick={model.lookForConflicts}>{text.conflicts.look}</LinkButton>
+}
+
+/** A switch, in the order they are shown: its rule, its words, and how it stands. */
+interface Shown {
+  readonly rule: RuleSwitch
+  readonly words: { readonly title: string; readonly more: string }
+  readonly on: boolean
+  readonly set: (on: boolean) => void
+}
+
+/** Where a change to the rules' own sentences was last made from here, so why it didn't hold is said there. */
+type ChangedAt = 'limits' | 'finished'
 
 export function TasksSection({
   model,
@@ -302,13 +489,31 @@ export function TasksSection({
   seed: string
   /** Opens Code and issues, where its host is connected. */
   onCode: () => void
-  /** The project's rules as the rules section has them, whose Finished and Limits sentences say what a task does when it is done and when an account runs out. */
+  /** The project's rules as the rules section has them: how a task ends, how its branches and titles are named, and what happens when an account runs out. */
   rulesModel: RulesModel
   /** Its repositories, for what new tasks work toward in each; null until they are read. */
   repositories?: ReadonlyArray<Toward> | null
 }) {
+  const [changedAt, setChangedAt] = useState<ChangedAt | null>(null)
   const rules = model.rules
   if (rules === null) return null
+  const changeFrom = (where: ChangedAt) => (edit: RulesEdit) => {
+    setChangedAt(where)
+    rulesModel.change(edit)
+  }
+  const rulesFailed = (where: ChangedAt) => (changedAt === where ? rulesModel.error : null)
+  const finished: RulesModel = {
+    ...rulesModel,
+    change: changeFrom('finished'),
+    setPattern: (kind, pattern) => {
+      setChangedAt('finished')
+      rulesModel.setPattern(kind, pattern)
+    },
+  }
+  const failed = (rule: RuleSwitch | 'worksIn' | 'afterMergeReview') => (model.ruleFailed?.rule === rule ? model.ruleFailed.message : null)
+  const limits = projectRulesText.limits.limit
+  const limit = limitOf[rules.usageLimit]
+  const afterMerge = newProjectDefaultsText.afterMergeReview
   const switches: ReadonlyArray<Shown> = [
     { rule: 'pushCommits', words: text.pushCommits, on: rules.pushCommits, set: model.setPushCommits },
     { rule: 'postScreenshots', words: text.postScreenshots, on: rules.postScreenshots, set: model.setPostScreenshots },
@@ -316,13 +521,16 @@ export function TasksSection({
     { rule: 'moveIssues', words: text.moveIssues, on: rules.moveIssues, set: model.setMoveIssues },
     { rule: 'linkIssues', words: text.linkIssues, on: rules.linkIssues, set: model.setLinkIssues },
   ]
+  // Why looking for conflicts now didn't happen, under its switch.
+  const lookFailed = model.looked !== null && model.looked !== 'asked' ? model.looked.failed : null
   return (
     <>
       <SettingGroup title={text.start} headingLevel={HEADING.part}>
         <SettingList>
           <SettingRow
             title={text.worksIn.title}
-            note={<SwitchNote line={text.worksIn.line} failed={model.ruleFailed?.rule === 'worksIn' ? model.ruleFailed.message : null} />}
+            note={failure(failed('worksIn')) ?? text.worksIn.line[rules.worksIn]}
+            more={text.worksIn.more}
           >
             {() => (
               <Segmented<WorksIn>
@@ -339,49 +547,63 @@ export function TasksSection({
           {repositories != null && repositories.length > 0 && <WorkToward projectId={seed} repositories={repositories} />}
         </SettingList>
       </SettingGroup>
-      <SettingGroup title={text.go} headingLevel={HEADING.part}>
-        <TaskRules model={rulesModel} headingLevel={4} show="limits" />
+      <SettingGroup title={text.work} headingLevel={HEADING.part}>
         <SettingList>
-          <AfterMerge model={model} rule={rules.afterMergeReview} />
+          <SettingRow title={text.limit.title} note={failure(rulesFailed('limits')) ?? limits[limit].note} more={text.limit.more}>
+            {() => (
+              <Select<LimitPolicy>
+                label={text.limit.title}
+                value={limit}
+                onChange={(next) => changeFrom('limits')({ usageLimit: usageLimitOf[next] })}
+                options={LIMITS.map((value) => ({ value, label: limits[value].title }))}
+                width={300}
+              />
+            )}
+          </SettingRow>
+          <Accounts rules={rules} agents={rulesModel.agents} change={changeFrom('limits')} />
+          <SettingRow
+            title={text.afterMerge.title}
+            note={failure(failed('afterMergeReview')) ?? afterMerge.options[rules.afterMergeReview].note}
+            more={text.afterMerge.more}
+          >
+            {() => (
+              <Select<AfterMergeRule>
+                label={text.afterMerge.title}
+                value={rules.afterMergeReview}
+                onChange={model.setAfterMergeReview}
+                options={(['major', 'all', 'none'] as const).map((option) => ({ value: option, label: afterMerge.options[option].label }))}
+                width={250}
+              />
+            )}
+          </SettingRow>
         </SettingList>
       </SettingGroup>
-      <SettingGroup title={text.pullRequests} headingLevel={HEADING.part}>
+      <SettingGroup title={text.finish} headingLevel={HEADING.part}>
         <PullRequest rules={rules} repositories={repositories} onCode={onCode} />
-        <TaskRules model={rulesModel} headingLevel={4} show="finished" />
         <SettingList>
+          {/* The Finished sentence, as the rules say it, as the first of the rows: the section says what it is. */}
+          <div className={s.finished}>
+            <TaskRules model={finished} headingLevel={4} show="finished" />
+            {failure(rulesFailed('finished'))}
+          </div>
           {switches.map((one) => (
             <SettingSwitch
               key={one.rule}
               title={one.words.title}
+              more={one.words.more}
               note={
-                <SwitchNote
-                  {...(one.words.line === undefined ? {} : { line: one.words.line })}
-                  {...(one.rule === 'resolveConflicts' && one.on ? { now: <LookNow model={model} /> } : {})}
-                  failed={
-                    model.ruleFailed?.rule === one.rule
-                      ? model.ruleFailed.message
-                      : one.rule === 'resolveConflicts' && model.looked !== null && model.looked !== 'asked'
-                        ? model.looked.failed
-                        : null
-                  }
-                />
+                failure(failed(one.rule) ?? (one.rule === 'resolveConflicts' ? lookFailed : null)) ??
+                (one.rule === 'resolveConflicts' && one.on ? <LookNow model={model} /> : undefined)
               }
               checked={one.on}
               onChange={one.set}
             />
           ))}
         </SettingList>
-      </SettingGroup>
-      <SettingGroup title={text.bots.title} note={text.bots.note} headingLevel={HEADING.part}>
-        <ReviewBots model={model} rules={rules} />
-      </SettingGroup>
-      <SettingGroup title={text.repositoryFiles} headingLevel={HEADING.part}>
-        <RepositoryFiles
-          value={rules.repositoryFiles}
-          onChange={model.setRepositoryFile}
-          text={filesText}
-          {...(model.ruleFailed?.rule === 'repositoryFiles' ? { error: model.ruleFailed.message } : {})}
-        />
+        <SettingMore label={text.more}>
+          <ReviewBots model={model} rules={rules} />
+          <RepositoryFiles model={model} rules={rules} />
+        </SettingMore>
       </SettingGroup>
     </>
   )

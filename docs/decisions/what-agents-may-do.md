@@ -189,7 +189,11 @@ heredocs and scripts included.
   session and on every turn by Althar's patch of codex-acp. Its turn takes
   the `untrusted` approval policy, so every command its own safe list doesn't
   cover, a merge, a release or a post among them, reaches Althar and meets
-  the list; what its safe list covers runs unasked.
+  the list; what its safe list covers runs unasked. A role that only reads
+  (a reviewer, a review's lead, the permission judge) runs in Codex's
+  `read-only` sandbox instead, offline, and asks only for what its sandbox
+  won't run (`ALTHAR_READ_ONLY_SANDBOXED`, not on Windows): asked about every
+  read, one reviewer asked 24 times in 45 seconds.
 - **What runs outside:** on macOS, Electron and Chromium can't start inside
   Claude Code's or Codex's sandbox at all, so an end-to-end run has to cross.
   The commands a project runs anyway (its tests, its build, dev servers) run
@@ -339,6 +343,13 @@ goes to the judge. How the judge works:
   it there (Claude Code, through Althar's patch of claude-agent-acp). No turn
   follows to explain it, so no second reply lands in the coordinator's chat.
   Other agents are told at the turn's end.
+- **A refusal never ends the agent's turn.** It takes the option its
+  registry entry says carries the turn on (`rejectAndContinue`, or
+  `carryOn` where the agent offers only one that stops it: Codex offers only
+  its `cancel` for most commands and every file change, and takes `decline`
+  all the same). A turn the agent ends itself is never said to be the
+  person's: a review stopped that way says so, with the refusal before it,
+  and offers to review again.
 - **An ask that waits while the person is away** records where it reached
   them, and its card says how long it has waited. After three minutes on a
   paired device, the lead goes on without it: the call is refused, saying the
@@ -539,6 +550,24 @@ nobody having seen them. Now nothing of them runs until the person trusts them
 
 Anything else that blocks, refuses or asks is a bug.
 
+## A chat on the person's own computer
+
+A chat with no project ([tasks](tasks.md#chats-with-no-project)) works on
+the computer itself, as the person asked: their files, their settings,
+their tools. Its place's rules allow everything whatever the person chose
+for new projects, so the sandbox holds as for any lead, its copy the
+folder it writes unasked, and what crosses it meets the irreversible list:
+writing a file the person asked for in Documents goes ahead, deleting or
+moving away one asks, and secret files and the keychain stay refused.
+
+There is such a chat only where the host says the computer is the person's
+alone (`HostConfig.ownComputer`), as the desktop app's home does. A shared
+or cloud home, which serves an organization's people or runs on a server
+or a worker, keeps no place for one: what is asked there goes to a
+project's coordinator, under the project's rules, so no one of its people
+has the run of the machine through it. The capability is the host's to
+give, never read from what kind of home it is.
+
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
@@ -548,3 +577,4 @@ Anything else that blocks, refuses or asks is a bug.
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 24 Nov 2026: a repository's own agent settings run only once the person trusts them, as they are; adding a project asks ([trusting a repository's agent settings](#trusting-a-repositorys-agent-settings)).
 - 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).
+- 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud home ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).

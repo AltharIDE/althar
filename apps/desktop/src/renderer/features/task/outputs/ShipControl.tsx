@@ -35,7 +35,18 @@ export type ShipModel = Pick<
   'ship' | 'shipChoice' | 'chooseShipRoute' | 'shipPressed' | 'routeShip' | 'shipRerouted' | 'skipReview'
 >
 
-export function ShipControl({ snapshot, model, disabled = false }: { snapshot: ThreadSnapshot; model: ShipModel; disabled?: boolean }) {
+export function ShipControl({
+  snapshot,
+  model,
+  disabled = false,
+  waiting = false,
+}: {
+  snapshot: ThreadSnapshot
+  model: ShipModel
+  disabled?: boolean
+  /** At its merge stop, waiting on its checks: sunk into the card. */
+  waiting?: boolean
+}) {
   const { task } = snapshot
   const named = useModelNames()
   const mine = useShipRoute()
@@ -74,6 +85,7 @@ export function ShipControl({ snapshot, model, disabled = false }: { snapshot: T
         about={about}
         readyAlready={readyAlready}
         underWay={{ label, at: kitStop(under.at) }}
+        waiting={waiting && under.at === 'merge'}
         {...(task.skipReview === true ? { onSkipReview: () => void model.skipReview() } : {})}
       />
     )

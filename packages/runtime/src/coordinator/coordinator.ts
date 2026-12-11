@@ -90,7 +90,7 @@ import { localTakenFor, worksLocal } from '../workspace/worktrees/local'
 import { Projects } from '../workspace/projects/projects'
 import { Helpers } from './helpers'
 import { ReviewRefused, Reviews } from '../workflow/reviews/reviews'
-import { shelve } from '../workspace/tasks/scratch'
+import { asideFact, shelve } from '../workspace/tasks/scratch'
 import { asidesAmong, findTasks, foundWords } from '../workspace/tasks/search'
 import { changeOf, diffWords, touchedWords } from '../workspace/worktrees/otherTasks'
 import { taskFindingsOf } from '../workspace/worktrees/taskFindings'
@@ -116,6 +116,7 @@ import { Tasks } from '../workflow/tasks/tasks'
 import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
+import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
 import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
@@ -421,7 +422,6 @@ const DiffAsked = Schema.Struct({
 })
 const Noted = Schema.Struct({ note: Schema.String })
 const Dropped = Schema.Struct({ id: Schema.String })
-const Passed = Schema.Struct({ task: Schema.String, message: Schema.String, now: Schema.optional(Schema.Boolean) })
 /** A why a move only says in the threads, passed over where it isn't text (saidOn), never refused. */
 const Why = { why: Schema.optional(Schema.Unknown) }
 const Relead = Schema.Struct({
@@ -1556,6 +1556,7 @@ export class Coordinator extends Context.Service<
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
           yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+          yield* asideFact(created.taskId, 'task.started_at_once')
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)
@@ -2494,13 +2495,15 @@ export class Coordinator extends Context.Service<
           return `${task.slug} comes from ${added.key} too${part}: ${added.title}. Its card and thread show it, its pull request names it, and as it merges Althar ${asked.part_of === true ? 'comments on it with what landed and leaves it open' : 'closes it, where the project moves issues'}.${begun === undefined ? '' : ' Althar moves it to In Progress now, where the project moves issues.'}`
         })
 
-      const message = (access: ToolAccess, { task: reference, message: body, now }: typeof Passed.Type) =>
+      const message = (access: ToolAccess, { task: reference, message: body, now, answers_question: answers }: typeof Passed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, reference)
           if (task.id === access.taskId)
             return yield* new ToolRefused({ message: `${task.slug} is your own task: there is nobody else to pass this to.` })
           // From a lead, signed with its task's title, so the other lead knows who asks.
           const from = yield* ownTitle(access)
+          const { answered, open } = yield* passAnswer(access, task, passedOn(body, from), answers === true)
+          if (answered) return `Passed the person's answer on to ${task.slug}'s lead: its question is closed, and it carries on.`
           const lead = yield* sessions.running(task.threadId)
           // Its thread says it once the lead has it: a lead mid-turn reads it only once that turn ends (sessions/sessions.ts).
           yield* sessions.send({
@@ -2512,7 +2515,7 @@ export class Coordinator extends Context.Service<
           })
           const started = Option.isNone(lead) && (yield* sessions.startLast(task.threadId))
           return Option.isSome(lead) || started
-            ? `Passed on to ${task.slug}'s lead.`
+            ? `Passed on to ${task.slug}'s lead.${open}`
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })
 
@@ -3459,7 +3462,7 @@ export class Coordinator extends Context.Service<
         defineTool({
           name: 'start_task',
           roles: POOL,
-          description: `Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most ${TITLE_LENGTH} characters) and what the lead needs to know. It starts with no branch; if its lead changes the repository, Althar puts that on a branch of its own, which stays on ${thisDevice()}. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it.${LEAD_STARTING}`,
+          description: `Starts something small at once, without a plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead you pick, as list_models writes it, and an effort it lists where it matters; no review, nothing published, and no wait. Give it a title (at most ${TITLE_LENGTH} characters) and what the lead needs to know. It starts as an aside, with nothing installed and no branch; where its lead needs an install, a build or a run, it becomes a task by itself. If its lead changes the repository, Althar puts that on a branch of its own, which stays on ${thisDevice()}. Should the person want what it made as a real change, reviewed and in a pull request, they ask its lead, which makes it one; pass that on with message_lead. A change worth reviewing, or that should end in a pull request from the start, is draft_task and propose_plan instead; to try what a task has built, ask its lead with message_lead. One a task's lead starts goes through the countdown, as a plan does, so the person can hold it.${LEAD_STARTING}`,
           input: {
             type: 'object',
             properties: {
@@ -3698,11 +3701,7 @@ export class Coordinator extends Context.Service<
           roles: POOL,
           description:
             "Passes a message to a task's lead, starting it if it stopped: after its current turn, or at once with now. It waits for an agent place and available usage. From a task's lead, it is signed with your task's title, and its thread says it came from you: for what another task should know or change, such as a task you started.",
-          input: {
-            type: 'object',
-            properties: { task: { type: 'string' }, message: { type: 'string' }, now: { type: 'boolean' } },
-            required: ['task', 'message'],
-          },
+          input: PASSED_INPUT,
           decode: Passed,
           call: (asked, access) => message(access, asked),
         }),

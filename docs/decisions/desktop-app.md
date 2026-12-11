@@ -151,6 +151,49 @@ step to step, with a track of its steps along its head (`features/start`).
 
 Its scenes are demo data, not the person's own.
 
+## The home
+
+The home is where the person asks first: a composer in its middle, what
+needs them under it, and at its side the projects and their chats with no
+project (`features/home`, the kit's `Home`). Of six directions prototyped
+on one branch (a stream, a desk, a quiet room, a centred composer among
+them), the person kept the centred composer and its ideas.
+
+- **Ideas over the composer.** While the composer is empty, a line over it
+  says "Ask Althar to …" and one idea, and every so often, never often, the
+  idea morphs into the next, letter by letter, from a large pool: one of
+  the computer itself with no project (its own words for the system it
+  runs on, This Mac or This PC), one of a project's code with one. Pressing
+  an idea puts it in the composer to go on with. Nothing to press swaps
+  them (`Ideas`, `features/home/ideas.ts`).
+- **Where it goes, then who answers.** The composer's lower row picks the
+  place (`PlacePick`): No project, a chat on this computer, or a project,
+  to its coordinator, with the model picker beside it for a chat. The
+  last place used is picked again. A home that isn't the person's own
+  computer offers only the projects.
+- **Asked of a project,** the words go to its coordinator as its own
+  composer would send them, and the person is taken to its conversation,
+  where they show at once and the coordinator starts on them.
+- **Asked of no project,** a chat starts, open in the middle at once with
+  the person's words, its lead getting ready behind them
+  ([tasks](tasks.md#chats-with-no-project)).
+- **The chats at the side** (`ChatList`): pinned first, then the latest;
+  a live dot while one's lead works, a violet one while it waits on the
+  person; archived ones folded under them. Pin and Archive are on each
+  row's hover and on the chat open's bar, and show at once.
+- **A chat open** takes the middle by the address (`/?chat=`), so the Home
+  tab keeps it, under its bar (`ChatBar`), on the conversation's edges:
+  the way back home, its title, which renames it in place as a task's
+  does, then Pin and its options (Rename, Make it a task in a project,
+  Archive). Back is the crumb, Escape from the chat, or the Home tab
+  pressed on the home. Its composer takes the focus as it opens. A chat
+  reached another way (a thread link, a notification, ⌘K, a call in Needs
+  you) opens there too, a link opened in a window that holds none of it
+  once its thread is read.
+- **With no project,** the person's chats keep the home: once there is a
+  chat, open or archived, the window opens on the home rather than the
+  welcome, so removing the last project takes none of them away.
+
 ## A thread reads in rounds
 
 A task's thread reads as what was asked, what the lead did, and its handoff.
@@ -850,6 +893,59 @@ A slash at the start of a composer opens its commands on the composer's top edge
 
 Each screen offers what it can already do with a press, at the moment, and does it as that press does: nothing new happens through a command that couldn't happen without it. A task's composer (an aside's and an artifact's chat are tasks) offers `/goal`, `/model`, `/compact`, `/interrupt` while its lead works, `/ship` while it is held for Ship, `/done` and `/keep` where it finished, `/change` where it can be made one, `/board` or `/scratch` for a chat, `/run` where it has a worktree, and `/rename`. The coordinator's offers `/aside` (its words the aside's first), `/model`, `/compact`, `/interrupt`, `/clear`, and `/goal`, which says the objective to the coordinator for a task toward it ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). A slash that names none of them is sent as words, as is any slash inside ordinary words. The kit's `Composer` takes the commands as data (`commands`), and draws, filters and does them; the screens build them (`shared/composer/composerCommands.ts`).
 
+## Homes in one window
+
+A person with several homes (this computer, another computer, a server, a
+WSL distro) moves between them in the window they're in, rather than in a
+window for each. Projects in Althar Cloud aren't one more home here: the
+window reaches them through Althar Cloud, an organization at a time
+([the shape](../plans/shape.md)). The person found a window per home a poor
+way to work and asked to swap in place. Of three directions prototyped
+(switching the window, Home as every home's, one window holding every home),
+they picked switching the window, with what waits in the other homes said on
+Home.
+
+- **The home leads the bar.** Where the window has another home to go to, the
+  home it's on is the first thing in its bar, before its tabs: its glyph and
+  name, a dropped connection said in it with Reconnect beside it, and a violet
+  dot while something waits on the person in another home. With one home the
+  bar is as before, the plug at its end for connecting the first.
+- **Its menu goes to another home where the window is.** The menu (Computers,
+  ⌘⇧H or Ctrl+Shift+H) lists every home with how many calls wait there, else
+  how many tasks run there, else when it was last opened. Picking one shows
+  at once: the menu closes and the chip names where the window is going
+  until the home's window has come.
+- **Each home keeps its own window underneath.** The home's window takes the
+  place of the one the person was in, at its size and where it was,
+  maximized or full screen as it was, and the window it was on is parked:
+  hidden, still on its home and connected, its tabs, drafts and scroll as they
+  were, so going back is as quick. Each home keeps its storage partition,
+  connection and cache apart, as before; one page holding every home would
+  have had to give that up. Closing the window closes every home parked
+  behind it; a home's window that can't connect offers Go back instead, which
+  gives the place back to the window it came from. A home's new window takes
+  the place once it has drawn, so the place never shows an empty page, and
+  only while it's still the person's latest pick there: one overtaken by a
+  quicker pick waits parked, drawn, and Go back returns to where the person
+  was, never to a home they didn't stay on. On macOS, a window taking a
+  full-screen window's place goes full screen, and the one it replaced leaves
+  full screen before it hides, as a hidden window can't leave its own space,
+  unless the person has come back to it by then.
+- **Two side by side is still a press away.** Picked with ⌘, Ctrl or Shift
+  held, or with Open in a new window in Manage homes, a home opens in a window
+  of its own beside this one.
+- **What waits elsewhere is on Home.** Over Home, a line names each other home
+  where something waits on the person, with how many, each a press from going
+  there. The counts are what main hears from the windows on those homes,
+  parked ones included, so a home no window is on says nothing until it's
+  opened.
+- **Connecting a home goes there.** Connecting or pairing a home from a window
+  takes that window to it, on its welcome.
+- **A notification goes where its thread is.** One on this computer's thread
+  brings a window on this computer forward, a parked one taking its place
+  back; one on a home's thread, that home's. A second launch of Althar brings
+  forward the window as it is, on whichever home it's on.
+
 ## A link drafts a task
 
 A link can open Althar on a project with a task written in its composer, waiting for the person to send it: from an issue, a README, a chat or a script, `althar://new?project=acme/api&text=Fix%20the%20flaky%20checkout%20test`. It is the phone app's scheme and shape, but the phone doesn't follow all of it yet: its `/new` screen reads only `project`, and only as an id, so a link by id opens its new task on that project, while the link's words, and a project named by its repository, wait for the phone to read the link with `draftLinkIn` and ask `FindProjects` as the desktop does.
@@ -873,6 +969,8 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 22 Nov 2026: Althar's own tab shows what's new after an update, and what's coming next, from the site's notes and roadmap; the version line opens it in the window ([Althar's own tab](#althars-own-tab)).
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
+- 7 Dec 2026: homes switch in place: the home a window is on leads its bar, its menu takes the window to another home where it is, each home's window parked behind the one shown, and Home names the other homes where something waits ([Homes in one window](#homes-in-one-window)).
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
+- 11 Dec 2026: the home asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back home, the chat's title and its options ([The home](#the-home)).

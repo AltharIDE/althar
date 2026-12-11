@@ -5,17 +5,16 @@ import { Logo } from '../../foundations/Logo/Logo'
 import { cx } from '../../lib/dom/cx'
 import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
-import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Switch } from '../../primitives/Switch/Switch'
-import { SettingGroup } from '../Preferences/Preferences'
+import { SettingGroup, SettingList, SettingRow } from '../Preferences/Preferences'
 import s from './AboutAlthar.module.css'
 
 /*
- * The head of About Althar: Althar's mark, its name and version under a
- * small Early access label, an update ready under them where there is one
- * and Check for updates where there isn't, and at the end the ways out: the website, what's new there, the community,
- * and Report a problem where the app can report. Monochrome: nothing here
- * needs the person.
+ * The head of About Althar, on a white panel of its own as a project's General has its own at its head: Althar's mark,
+ * its name and version under a small Early access label, and at the end an update ready where there is one and Check
+ * for updates where there isn't. Along its foot, the ways out: the website, what's new there, the community, and
+ * Report a problem where the app can report. Monochrome: nothing here needs the person.
  */
 
 export interface AboutHeaderText {
@@ -78,21 +77,27 @@ export function AboutHeader({
   const t = { ...aboutHeaderText, ...text }
   return (
     <header className={cx(s.header, className)}>
-      <Logo size={36} />
-      <span className={s.words}>
-        <span className={s.stage}>{t.stage}</span>
-        <strong className={s.name}>{version === undefined ? 'Althar' : t.name(version)}</strong>
-        {update ??
-          (onCheck !== undefined && (
-            <LinkButton onClick={onCheck} disabled={checking}>
-              {checking ? t.checking : t.check}
-            </LinkButton>
-          ))}
-      </span>
-      <span className={s.ways}>
+      <div className={s.head}>
+        <span className={s.logo}>
+          <Logo size={30} />
+        </span>
+        <span className={s.words}>
+          <span className={s.stage}>{t.stage}</span>
+          <strong className={s.name}>{version === undefined ? 'Althar' : t.name(version)}</strong>
+        </span>
+        <span className={s.update}>
+          {update ??
+            (onCheck !== undefined && (
+              <Button size="small" icon="reload" busy={checking} disabled={checking} onClick={onCheck}>
+                {checking ? t.checking : t.check}
+              </Button>
+            ))}
+        </span>
+      </div>
+      <div className={s.ways}>
         <Out href={website}>{t.website}</Out>
         {onNotes !== undefined ? (
-          <Button size="small" onClick={onNotes}>
+          <Button variant="quiet" size="small" onClick={onNotes}>
             {t.notes}
           </Button>
         ) : (
@@ -102,11 +107,11 @@ export function AboutHeader({
           {t.community}
         </Out>
         {onReport !== undefined && (
-          <Button size="small" onClick={onReport}>
+          <Button variant="quiet" size="small" className={s.report} onClick={onReport}>
             {t.report}
           </Button>
         )}
-      </span>
+      </div>
     </header>
   )
 }
@@ -136,7 +141,7 @@ function DiscordMark() {
   )
 }
 
-/* ---- help improve Althar: usage data and crash reports, side by side ---------------- */
+/* ---- help improve Althar: usage data and crash reports ------------------------------ */
 
 export interface HelpImproveText {
   title: string
@@ -163,42 +168,34 @@ export interface HelpImproveProps {
   onCrashes: (on: boolean) => void
   /** DO_NOT_TRACK is set where Althar started: both off, whatever was chosen, and not turned on here. */
   doNotTrack?: boolean
+  /** The name's rank in the page's outline. */
+  headingLevel?: HeadingLevel
   text?: Partial<HelpImproveText>
 }
 
-/** Whether Althar sends anonymous usage data and crash reports: a switch each, side by side, under the one line on what they send. */
-export function HelpImprove({ usage, onUsage, crashes, onCrashes, doNotTrack = false, text }: HelpImproveProps) {
+/**
+ * Whether Althar sends anonymous usage data and crash reports: a row and a switch each, and under their panel the one
+ * line on what both send, which each switch is described by: always in sight, never under an ⓘ.
+ */
+export function HelpImprove({ usage, onUsage, crashes, onCrashes, doNotTrack = false, headingLevel, text }: HelpImproveProps) {
   const t = { ...helpImproveText, ...text }
-  const id = useId()
-  const note = `${id}-n`
-  return (
-    <SettingGroup title={t.title} note={<span id={note}>{doNotTrack ? t.doNotTrack : t.note}</span>}>
-      <div className={s.pair}>
-        <Pair title={t.usage} on={usage && !doNotTrack} onChange={onUsage} disabled={doNotTrack} note={note} />
-        <Pair title={t.crashes} on={crashes && !doNotTrack} onChange={onCrashes} disabled={doNotTrack} note={note} />
-      </div>
-    </SettingGroup>
+  const note = `${useId()}-n`
+  const one = (title: string, on: boolean, onChange: (on: boolean) => void) => (
+    <SettingRow title={title}>
+      {({ labelledBy }) => (
+        <Switch checked={on && !doNotTrack} onChange={onChange} disabled={doNotTrack} labelledBy={labelledBy} describedBy={note} />
+      )}
+    </SettingRow>
   )
-}
-
-function Pair({
-  title,
-  on,
-  onChange,
-  disabled,
-  note,
-}: {
-  title: string
-  on: boolean
-  onChange: (on: boolean) => void
-  disabled: boolean
-  note: string
-}) {
-  const id = useId()
   return (
-    <div className={s.one}>
-      <span id={id}>{title}</span>
-      <Switch checked={on} onChange={onChange} disabled={disabled} labelledBy={id} describedBy={note} />
-    </div>
+    <SettingGroup title={t.title} {...(headingLevel === undefined ? {} : { headingLevel })}>
+      <SettingList>
+        {one(t.usage, usage, onUsage)}
+        {one(t.crashes, crashes, onCrashes)}
+      </SettingList>
+      <p id={note} className={s.foot}>
+        {doNotTrack ? t.doNotTrack : t.note}
+      </p>
+    </SettingGroup>
   )
 }
