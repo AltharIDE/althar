@@ -18,8 +18,13 @@
   color: var(--t-1);
   text-wrap: balance;
 }
+/* pressed, it gives a little under the pointer before the composer takes it */
 .pressable {
   cursor: pointer;
+  transition: transform var(--press) var(--ease-out);
+}
+.pressable:active {
+  transform: scale(0.985);
 }
 .pressable:focus-visible {
   outline-offset: 6px;
@@ -45,4 +50,14 @@
 .ghost {
   position: absolute;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable,
+  .lead {
+    transition: none;
+  }
+  .pressable:active {
+    transform: none;
+  }
 }

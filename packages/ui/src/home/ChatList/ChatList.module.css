@@ -23,6 +23,10 @@
 .add {
   margin-left: auto;
 }
+.lists {
+  display: flex;
+  flex-direction: column;
+}
 .rows {
   display: flex;
   flex-direction: column;
@@ -51,6 +55,10 @@
 }
 button.row:hover {
   background: var(--n-1);
+}
+/* pressed, it answers before it opens */
+button.row:active:not([aria-current='true']) {
+  background: var(--pressed-paper);
 }
 /* the chat shown in the middle */
 .row[aria-current='true'] {
@@ -147,6 +155,7 @@ button.row:hover {
   font-size: 12px;
   color: var(--t-3);
   text-align: left;
+  transition: color var(--fast) var(--ease);
 }
 .archivedLine:hover {
   color: var(--t-1);
@@ -157,23 +166,30 @@ button.row:hover {
   color: var(--t-3);
 }
 
-.note,
-.empty {
-  margin: 6px 12px 0;
-  font-size: 11.5px;
+/* when a chat goes by itself: scaffolding under the list, read when the pointer or the focus is in it */
+.note {
+  margin: 10px 12px 0;
+  font-size: 11px;
   line-height: 1.45;
+  color: var(--t-4);
+  transition: color var(--fast) var(--ease);
+}
+.list:is(:hover, :focus-within) .note {
   color: var(--t-3);
 }
 .empty {
-  margin-top: 2px;
+  margin: 2px 12px 0;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--t-2);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .row,
   .actions,
-  .withActions .end {
+  .withActions .end,
+  .archivedLine,
+  .note {
     transition: none;
   }
 }

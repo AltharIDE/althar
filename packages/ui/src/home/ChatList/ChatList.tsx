@@ -1,8 +1,9 @@
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
+import { ListMotion } from '../../lib/motion/ListMotion'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -19,8 +20,10 @@ import s from './ChatList.module.css'
  * waits on the person. A pinned chat has the pin for its glyph; the order
  * is the consumer's (pinned first, then the latest). Hovered or focused, a
  * row shows Pin and Archive over its end. The chats put away fold into one
- * line at the end, and a note under them says when a chat goes there by
- * itself.
+ * line at the end, and a note under them, quieter than the list until the
+ * pointer or the focus is in it, says when a chat goes there by itself. A
+ * chat pinned, unpinned or put away slides to where it goes, as a list
+ * moves as a whole.
  */
 
 export interface ChatListText {
@@ -102,6 +105,7 @@ export function ChatList({ chats, archived = [], open, onOpen, onNew, onPin, onA
   const t = { ...chatListText, ...text }
   const titleId = useId()
   const none = chats.length === 0 && archived.length === 0
+  const lists = useRef<HTMLDivElement>(null)
   return (
     <section aria-labelledby={titleId} className={cx(s.list, className)} {...rest}>
       <header className={s.head}>
@@ -113,34 +117,36 @@ export function ChatList({ chats, archived = [], open, onOpen, onNew, onPin, onA
       {none ? (
         <p className={s.empty}>{t.empty}</p>
       ) : (
-        <>
-          {chats.length > 0 && (
-            <ul className={s.rows}>
-              {chats.map((chat) => (
-                <Row key={chat.id} chat={chat} current={chat.id === open} t={t} ways={{ onOpen, onPin, onArchive }} />
-              ))}
-            </ul>
-          )}
-          {archived.length > 0 && (
-            <Disclosure className={s.archived} defaultOpen={archived.some((chat) => chat.id === open)}>
-              <DisclosureTrigger>
-                <button type="button" className={s.archivedLine} aria-label={`${t.archived} ${archived.length}`}>
-                  {t.archived}
-                  <span className={s.count}>{archived.length}</span>
-                  <Caret />
-                </button>
-              </DisclosureTrigger>
-              <Fold bleed={false}>
-                <ul className={s.rows}>
-                  {archived.map((chat) => (
-                    <Row key={chat.id} chat={chat} current={chat.id === open} t={t} ways={{ onOpen }} />
-                  ))}
-                </ul>
-              </Fold>
-            </Disclosure>
-          )}
+        <ListMotion within={lists} version={[...chats.map((chat) => chat.id), '', ...archived.map((chat) => chat.id)]}>
+          <div ref={lists} className={s.lists}>
+            {chats.length > 0 && (
+              <ul className={s.rows}>
+                {chats.map((chat) => (
+                  <Row key={chat.id} chat={chat} current={chat.id === open} t={t} ways={{ onOpen, onPin, onArchive }} />
+                ))}
+              </ul>
+            )}
+            {archived.length > 0 && (
+              <Disclosure className={s.archived} defaultOpen={archived.some((chat) => chat.id === open)}>
+                <DisclosureTrigger>
+                  <button type="button" className={s.archivedLine} aria-label={`${t.archived} ${archived.length}`}>
+                    {t.archived}
+                    <span className={s.count}>{archived.length}</span>
+                    <Caret />
+                  </button>
+                </DisclosureTrigger>
+                <Fold bleed={false}>
+                  <ul className={s.rows}>
+                    {archived.map((chat) => (
+                      <Row key={chat.id} chat={chat} current={chat.id === open} t={t} ways={{ onOpen }} />
+                    ))}
+                  </ul>
+                </Fold>
+              </Disclosure>
+            )}
+          </div>
           <p className={s.note}>{t.note}</p>
-        </>
+        </ListMotion>
       )}
     </section>
   )
@@ -169,7 +175,7 @@ function Row({ chat, current, t, ways }: { chat: ChatListItem; current: boolean;
     </>
   )
   return (
-    <li className={cx(s.item, actions && s.withActions)}>
+    <li className={cx(s.item, actions && s.withActions)} data-move={chat.id}>
       {onOpen ? (
         <button
           type="button"
