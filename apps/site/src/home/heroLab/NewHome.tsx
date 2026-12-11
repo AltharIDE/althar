@@ -13,12 +13,13 @@ import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
-import { LabBar, type NavPick, type TexturePick, useLab } from './LabBar'
+import { LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
 import { type LabLook, LabNav } from './nav/LabNav'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
 import { Reviewed } from './sections/Reviewed'
+import type { StepsLink } from './sections/Steps'
 import { Join, Texture, type TextureKind } from './sections/Texture'
 import { COPY } from './Title'
 
@@ -42,6 +43,16 @@ const SLOGAN = [COPY.title, COPY.beat] as const
 
 /** The lab's nav, by its key: morph (the site's Nav), and four new looks (nav/LabNav). */
 const LOOKS: Record<Exclude<NavPick, 'a'>, LabLook> = { b: 'rail', c: 'tabs', d: 'command', e: 'dock' }
+/** How the review's drawn steps are linked, by its key. */
+const LINKS: Record<LinkPick, StepsLink> = {
+  l: 'apart',
+  m: 'wire',
+  n: 'ground',
+  o: 'joins',
+  p: 'carried',
+  q: 'track',
+  r: 'stepper',
+}
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -68,7 +79,7 @@ export function NewHome() {
           <Join kind={texture} n={2} name="Phone" />
           <Pocket tilt={lab.tilt === 'k' ? 'scene' : 'cards'} />
           <Join kind={texture} n={3} name="Review" />
-          <Reviewed look={lab.steps} />
+          <Reviewed look={lab.steps} link={LINKS[lab.link]} />
           <Join kind={texture} n={4} name="Community" />
           <Discord />
           <Join kind={texture} n={5} name="Connections" />

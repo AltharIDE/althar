@@ -119,6 +119,13 @@ function SlabOf({ s, k, name, className, children }: { s: Slab; k: Kit; name: st
   )
 }
 
+/** The point of a slab's outline farthest toward the page's right (1) or left (-1), halfway up its side: where a wire from the next drawing or the last meets it. */
+function sideOf(s: Slab, dir: 1 | -1): Pt {
+  const r = Math.min(ROUND * s.w, 2.4)
+  const k = s.w / 2 - r + r / Math.SQRT2
+  return at(s.x + dir * k, s.y - dir * k, (s.z ?? 0) + s.h / 2)
+}
+
 /** A mark lying on a slab's top, `size` across, at its middle. */
 function Lying({ s, size, children }: { s: Slab; size: number; children: ReactNode }) {
   return (
@@ -141,9 +148,22 @@ function Pin({ u, v, z, className }: { u: number; v: number; z: number; classNam
   )
 }
 
+const REVIEW = { a: sized({ x: 1, y: 10.5, w: 6.6, h: 1.3 }), b: sized({ x: 10.5, y: 1, w: 6.6, h: 1.3 }) }
+const LOOP = sized({ x: 5, y: 5, w: 7.4, h: 1.4 })
+/** The loop's orbit: its middle, and its radii seen from above. */
+const ORBIT = { mid: at(LOOP.x, LOOP.y, LOOP.h / 2), rx: 7 * Math.SQRT2 * C, ry: 7 * Math.SQRT2 * S }
+const DESK = sized({ x: 5, y: 5, w: 12.5, h: 0.55 })
+
+/** Where a wire from one drawing to the next may leave it (out) and come into the next (in): the reviewer's slab, the orbit's ends, your desk. */
+const ENDS: Record<IsoKind, { in?: Pt; out?: Pt }> = {
+  review: { out: sideOf(REVIEW.b, 1) },
+  loop: { in: [ORBIT.mid[0] - ORBIT.rx, ORBIT.mid[1]], out: [ORBIT.mid[0] + ORBIT.rx, ORBIT.mid[1]] },
+  yours: { in: sideOf(DESK, -1) },
+}
+const asAttr = (p?: Pt) => p && `${p[0].toFixed(3)},${p[1].toFixed(3)}`
+
 function Review({ k }: { k: Kit }) {
-  const a = sized({ x: 1, y: 10.5, w: 6.6, h: 1.3 })
-  const b = sized({ x: 10.5, y: 1, w: 6.6, h: 1.3 })
+  const { a, b } = REVIEW
   const [ax, ay] = at(a.x, a.y, topOf(a) + 0.4)
   const [bx, by] = at(b.x, b.y, topOf(b) + 0.4)
   const mid = (ax + bx) / 2
@@ -169,12 +189,10 @@ function Review({ k }: { k: Kit }) {
 }
 
 function Loop({ k }: { k: Kit }) {
-  const s = sized({ x: 5, y: 5, w: 7.4, h: 1.4 })
-  const [cx0, cy0] = at(s.x, s.y, s.h / 2)
+  const s = LOOP
   // A circle round it in its own plane, seen from above: its far half behind it, its near half in front.
-  const r = 7
-  const rx = r * Math.SQRT2 * C
-  const ry = r * Math.SQRT2 * S
+  const [cx0, cy0] = ORBIT.mid
+  const { rx, ry } = ORBIT
   return (
     <>
       <path className={cx(i.orbit, i.behind)} d={`M${cx0 - rx} ${cy0} A${rx} ${ry} 0 0 1 ${cx0 + rx} ${cy0}`} />
@@ -193,7 +211,7 @@ function Loop({ k }: { k: Kit }) {
 }
 
 function Yours({ k }: { k: Kit }) {
-  const desk = sized({ x: 5, y: 5, w: 12.5, h: 0.55 })
+  const desk = DESK
   const pr = sized({ x: 5, y: 5, w: 6.2, h: 1.2, z: topOf(desk) })
   const [px, py] = at(pr.x + 1.9, pr.y - 1.9, topOf(pr))
   const landing = squareOf(5, 5, 7.2, ROUND * 7.2)
@@ -228,7 +246,14 @@ const VIEW: Record<IsoKind, string> = {
 export function Iso({ kind, on = false, className }: { kind: IsoKind; on?: boolean; className?: string }) {
   const k: Kit = { id: useId().replace(/:/g, '') }
   return (
-    <svg className={cx(i.iso, className)} viewBox={VIEW[kind]} data-on={on || undefined} aria-hidden="true">
+    <svg
+      className={cx(i.iso, className)}
+      viewBox={VIEW[kind]}
+      data-on={on || undefined}
+      data-in={asAttr(ENDS[kind].in)}
+      data-out={asAttr(ENDS[kind].out)}
+      aria-hidden="true"
+    >
       <defs>
         <filter id={`${k.id}-blur`} x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur stdDeviation={0.45} />

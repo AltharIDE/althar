@@ -5,7 +5,7 @@ import { KM } from '../../story/Altitude'
 import st from '../../story/Story.module.css'
 import { ReviewGraph, useBeat } from './ReviewGraph'
 import r from './Reviewed.module.css'
-import { Steps, type StepsLook } from './Steps'
+import { Steps, type StepsLink, type StepsLook } from './Steps'
 
 /*
  * PROTOTYPE (heroLab): copy and pasting, no more, as picked (round sixteen's
@@ -17,7 +17,7 @@ import { Steps, type StepsLook } from './Steps'
  * graph's: under it, or, Beside, stacked by the heading.
  */
 
-export function Reviewed({ look }: { look: StepsLook }) {
+export function Reviewed({ look, link }: { look: StepsLook; link: StepsLink }) {
   const clock = useRef<HTMLDivElement>(null)
   const at = useBeat(clock)
   const words = (
@@ -45,7 +45,7 @@ export function Reviewed({ look }: { look: StepsLook }) {
         <div ref={clock} className={r.frame}>
           <ReviewGraph tone="light" at={at} />
         </div>
-        {look !== '4' && <Steps look={look} at={at} />}
+        {look !== '4' && <Steps look={look} at={at} link={link} />}
       </div>
     </section>
   )

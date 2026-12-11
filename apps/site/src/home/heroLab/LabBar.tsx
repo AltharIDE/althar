@@ -7,9 +7,10 @@ import type { StepsLook } from './sections/Steps'
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
  * the review's three steps under its graph (1 to 4), a texture under the
- * page (F to I), the nav (A to E) and the phone app's tilt (J, K), by its
- * buttons or those keys. The address keeps them all
- * (`?steps=2&texture=g&nav=a&tilt=j`), so a reload or a
+ * page (F to I), the nav (A to E), the phone app's tilt (J, K) and how
+ * Drawn's three steps are linked (L to R), by its buttons or those keys. The
+ * address keeps them all (`?steps=2&texture=g&nav=a&tilt=j&link=m`), so a
+ * reload or a
  * shared link opens on them. Short of room, it goes onto another line, a
  * group whole; over the dock, it stands above it.
  */
@@ -58,6 +59,18 @@ const GROUPS = {
       },
     ],
   },
+  link: {
+    name: 'Link',
+    options: [
+      { id: 'l', name: 'Apart', note: 'Drawn’s three steps as they are, each in its own frame' },
+      { id: 'm', name: 'Wire', note: 'The drawings’ own wire carried on from one to the next, lit as the change goes along it' },
+      { id: 'n', name: 'Ground', note: 'The three frames one surface, a light under the step at work moving along it' },
+      { id: 'o', name: 'Joins', note: 'A node in each gap between the frames, lighting as the change is handed through it' },
+      { id: 'p', name: 'Carried', note: 'The change itself, a small tile, lifted over into the next drawing as it’s handed on' },
+      { id: 'q', name: 'Track', note: 'One ground with a groove along it under the drawings, filling as far as the graph has got' },
+      { id: 'r', name: 'Stepper', note: 'The three numbered on a rail along the frames’ tops, filling as the change is handed on' },
+    ],
+  },
 } as const
 
 type Key = keyof typeof GROUPS
@@ -67,13 +80,16 @@ export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
 export type TexturePick = 'f' | 'g' | 'h' | 'i'
 /** The phone app's tilt: the cards alone, or the whole scene. */
 export type TiltPick = 'j' | 'k'
+/** How Drawn's three steps are linked: apart, a wire, one ground, joins, carried, a track, a stepper. */
+export type LinkPick = 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r'
 interface Picked {
   steps: StepsLook
   texture: TexturePick
   nav: NavPick
   tilt: TiltPick
+  link: LinkPick
 }
-const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j' }
+const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j', link: 'l' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -123,7 +139,7 @@ export function LabBar(lab: ReturnType<typeof useLab>) {
     <div
       className={cx(s.bar, lab.nav === 'e' && s.raised)}
       role="group"
-      aria-label="Directions for the review’s steps, the page’s texture, the nav and the phone app’s tilt (prototype)"
+      aria-label="Directions for the review’s steps, the page’s texture, the nav, the phone app’s tilt and how the steps are linked (prototype)"
     >
       {KEYS.map((k) => (
         <span key={k} className={s.group}>
