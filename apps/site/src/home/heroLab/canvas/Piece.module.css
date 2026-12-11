@@ -1,0 +1,44 @@
+/* PROTOTYPE (heroLab): the work on the wall (Piece.tsx). Its type is sized by the board it's on (cqi: the board's sheet is its container). */
+
+.poster img, .record img, .book img, .label img, .shop img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* The poster: the wave over a band of foam, its title in Prussian, or in persimmon for its other way. */
+.poster { --ink: #1f3a5f; display: grid; grid-template-rows: minmax(0, 1fr) auto; aspect-ratio: 4 / 5; background: #efe6d2; }
+.poster[data-tone='persimmon'] { --ink: #b8391c; background: #f6ecd9; }
+.band { display: grid; gap: 2cqi; padding: 6cqi 8cqi 7cqi; color: var(--ink); }
+.band b { font-family: var(--heading); font-size: 15cqi; font-weight: 700; line-height: 0.86; letter-spacing: -0.045em; }
+.band span { font-size: 5cqi; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* The record: its name over the picture, in white; side B says so in its corner. */
+.record { position: relative; aspect-ratio: 1; background: #000; }
+.record img { position: absolute; inset: 0; }
+.sleeve { position: absolute; top: 9cqi; left: 9cqi; display: grid; gap: 2cqi; color: #fff; }
+.sleeve span { font-size: 5cqi; font-weight: 600; letter-spacing: 0.24em; text-transform: uppercase; opacity: 0.85; }
+.sleeve b { font-family: var(--beat); font-size: 15cqi; font-style: italic; font-weight: 400; line-height: 0.95; letter-spacing: -0.01em; }
+/* Side B's sky is all cloud: its name sits low, on the dark of the forest, and says which side it is up in the corner. */
+.record[data-side='b']::after { content: ''; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, rgba(8, 22, 44, 0.6)); }
+.record[data-side='b'] .sleeve { z-index: 1; top: auto; bottom: 8cqi; }
+.side { position: absolute; top: 7cqi; right: 7cqi; padding: 1.5cqi 3.5cqi; border-radius: 99px; font-size: 4.6cqi; font-style: normal; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #1f3a5f; background: rgba(255, 255, 255, 0.85); }
+
+/* The book: the print, a spine's shadow down its left, its title on a plate. */
+.book { position: relative; aspect-ratio: 420 / 624; }
+.book::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0, 0, 0, 0.22), rgba(255, 255, 255, 0.12) 3%, transparent 7%); }
+.plate { position: absolute; right: 9cqi; bottom: 8cqi; left: 9cqi; display: grid; gap: 2cqi; padding: 6cqi 6cqi 5cqi; text-align: center; color: #3a2416; background: #f4ecdc; box-shadow: 0 2px 8px rgba(40, 20, 10, 0.18); }
+.plate b { font-family: var(--beat); font-size: 10.5cqi; font-style: italic; font-weight: 400; line-height: 1; text-wrap: balance; }
+.plate span { font-size: 4.6cqi; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.75; }
+
+/* The label: an oval of paper over the apples, a double rule round it. */
+.label { position: relative; aspect-ratio: 4 / 3; }
+.label img { position: absolute; inset: 0; }
+.tag { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; align-content: center; gap: 1.4cqi; width: 58cqi; aspect-ratio: 1.45; translate: -50% -50%; border-radius: 50%; text-align: center; color: #2f3a1c; background: #f7f0de; box-shadow: inset 0 0 0 1.6cqi #f7f0de, inset 0 0 0 2cqi #2f3a1c, inset 0 0 0 2.8cqi #f7f0de, inset 0 0 0 3.2cqi #2f3a1c, 0 4px 14px rgba(30, 30, 10, 0.3); }
+.tag span { font-size: 3.6cqi; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; }
+.tag b { font-family: var(--beat); font-size: 10cqi; font-style: italic; font-weight: 400; line-height: 0.95; color: #a3361b; }
+.tag i { font-size: 3.4cqi; font-style: normal; font-weight: 500; letter-spacing: 0.06em; opacity: 0.8; }
+
+/* The shop: the vase on its own, its name and price under it. */
+.shop img { height: auto; aspect-ratio: 4 / 5; }
+.buy { display: flex; align-items: center; justify-content: space-between; gap: 4cqi; padding: 5cqi 6cqi 6cqi; }
+.buy span { display: grid; gap: 0.6cqi; }
+.buy b { font-size: 7cqi; font-weight: 600; letter-spacing: -0.01em; color: var(--t-1); }
+.buy i { font-size: 5.6cqi; font-style: normal; color: var(--t-3); }
+.buy em { padding: 2cqi 4cqi; border-radius: 99px; font-size: 6cqi; font-style: normal; font-weight: 600; color: #fff; background: #141417; }

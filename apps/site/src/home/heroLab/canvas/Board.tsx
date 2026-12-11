@@ -1,5 +1,5 @@
 import { BrandMark } from '@althar/ui/foundations'
-import { type CSSProperties, type ReactNode, useId } from 'react'
+import { type CSSProperties, type ReactNode, type Ref, useId } from 'react'
 
 import { cx } from '../../../lib/cx'
 import { OPUS } from '../../bodies/kit/world'
@@ -7,9 +7,10 @@ import b from './Board.module.css'
 
 /*
  * PROTOTYPE (heroLab): the pieces of a canvas, as the design section's wall
- * lays them out (Wall.tsx): a board (a picture or a page an agent
- * drew, tilted a little as if laid down by hand, its name over it once
- * selected), a named cursor (you, a teammate, the agent), a sticky note, a
+ * lays them out (Wall.tsx): a board (a piece of work, tilted a little as if
+ * laid down by hand, its name over it once selected; pointed at, it
+ * straightens, comes forward into focus and, where it has one, shows its
+ * other way), a named cursor (you, a teammate, the agent), a sticky note, a
  * comment's chip, an arrow drawn by hand and the floor of rounded diamonds
  * it all stands on, fading at its edges.
  */
@@ -42,25 +43,29 @@ const placed = (at?: Place, style?: CSSProperties): CSSProperties | undefined =>
       } as CSSProperties)
     : style
 
-export function Board({
-  children,
-  name,
-  selected = false,
-  at,
-  className,
-  style,
-}: {
+export interface BoardProps {
   children: ReactNode
+  /** Its other way, shown while it's pointed at. */
+  then?: ReactNode
   name?: string
   selected?: boolean
   at?: Place
   className?: string
   style?: CSSProperties
-}) {
+}
+
+export function Board({ children, then, name, selected = false, at, className, style }: BoardProps) {
   return (
     <figure className={cx(b.board, className)} data-selected={selected || undefined} style={placed(at, style)}>
       {name && <figcaption className={b.label}>{name}</figcaption>}
-      <div className={b.sheet}>{children}</div>
+      <div className={b.sheet}>
+        {children}
+        {then && (
+          <div className={b.then} aria-hidden="true">
+            {then}
+          </div>
+        )}
+      </div>
       {selected && (
         <span className={b.handles} aria-hidden="true">
           <i />
@@ -78,9 +83,21 @@ export function Picture({ src, ratio }: { src: string; ratio: string }) {
   return <img className={b.picture} src={src} alt="" style={{ aspectRatio: ratio }} loading="lazy" />
 }
 
-export function Cursor({ who, at, className, style }: { who: Who; at?: Place; className?: string; style?: CSSProperties }) {
+export function Cursor({
+  who,
+  at,
+  className,
+  style,
+  ref,
+}: {
+  who: Who
+  at?: Place
+  className?: string
+  style?: CSSProperties
+  ref?: Ref<HTMLSpanElement>
+}) {
   return (
-    <span className={cx(b.cursor, className)} data-who={who} style={placed(at, style)} aria-hidden="true">
+    <span ref={ref} className={cx(b.cursor, className)} data-who={who} style={placed(at, style)} aria-hidden="true">
       <svg viewBox="0 0 24 24">
         <path d="M4.6 3.3 19.6 11l-6.7 2.1-3.5 6.5Z" />
       </svg>
@@ -133,7 +150,7 @@ export function Floor({ className }: { className?: string }) {
   return <span className={cx(b.floor, className)} aria-hidden="true" />
 }
 
-/** The type a direction is set in, as a tile. */
+/** The type the work is set in, as a tile. */
 export function TypeTile({ at, className }: { at?: Place; className?: string }) {
   return (
     <Board at={at} className={className}>
@@ -145,15 +162,15 @@ export function TypeTile({ at, className }: { at?: Place; className?: string }) 
   )
 }
 
-/** The colours a direction keeps, as swatches. */
+/** The colours the work keeps, taken from the wave, as swatches. */
 export function Swatches({ at, className }: { at?: Place; className?: string }) {
   return (
     <Board at={at} className={className}>
       <div className={b.swatches}>
         {[
-          ['Cobalt', '#2B3BFF'],
-          ['Ink', '#141417'],
-          ['Paper', '#F6F4EE'],
+          ['Prussian', '#1F3A5F'],
+          ['Foam', '#EFE6D2'],
+          ['Persimmon', '#E0592F'],
         ].map(([name, hex]) => (
           <span key={name} style={{ '--sw': hex } as CSSProperties}>
             <i />

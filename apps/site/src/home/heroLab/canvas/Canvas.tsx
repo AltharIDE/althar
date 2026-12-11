@@ -24,7 +24,7 @@ function Head() {
         {SOON}
       </p>
       <h2 id="canvas-h" className={pk.title}>
-        The IDE for <em>creative folks.</em>
+        A home for <em>creative folks.</em>
       </h2>
       <p className={pk.line}>{LINE}</p>
     </div>

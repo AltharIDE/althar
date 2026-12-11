@@ -1,89 +1,112 @@
-import { type ReactNode, useRef } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 
 import { useSeen } from '../../bodies/kit/seen'
-import light from '../light.webp'
-import { Iso } from '../sections/Iso'
+import klimt from './art/klimt.webp'
+import redon from './art/redon.webp'
+import wheat from './art/wheat.webp'
 import { Board, Chip, Cursor, Floor, Note, Picture, Scrawl, Swatches, TypeTile } from './Board'
-import payouts from './payouts.webp'
-import signin from './signin.webp'
+import { Piece } from './Piece'
 import w from './Wall.module.css'
 
 /*
  * PROTOTYPE (heroLab): the design section, as picked (round twenty-four's
- * Wall), right after the hero: what a project's
- * canvases hold, laid out round the section's heading as a wall of boards
- * (the pages its agents drew, the type, the colours, the light, the review's
- * drawings), with what people said of them on it: chips in their colours, a
- * note, arrows drawn by hand from what was said to what it's about. Those
- * nearest the foot stand out of focus. The arrows draw themselves, and the
- * chips come, once it's in view; the boards drift.
+ * Wall), right after the hero: a wall of work round the section's heading
+ * (a poster, a record, a book, a label, a shop's page, the type and the
+ * colours they keep; Piece.tsx), with what people said of it on it: chips
+ * in their colours, a note, arrows drawn by hand from what was said to what
+ * it's about. Those nearest the foot stand out of focus. The arrows draw
+ * themselves, and the chips come, once it's in view; the boards drift. A
+ * board pointed at straightens and comes forward, and the poster and the
+ * record show their other way; your cursor follows the pointer over the
+ * wall, where a mouse has one, and goes back to rest once it leaves.
  */
 
 export function Wall({ head }: { head: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
+  const you = useRef<HTMLSpanElement>(null)
   const seen = useSeen(box, 0.25)
+  useFollow(box, you)
   return (
     <div ref={box} className={w.stage} data-seen={seen || undefined}>
       <Floor className={w.floor} />
       <div className={w.head}>{head}</div>
 
       {/* Over the heading. */}
-      <Board at={{ x: '0%', y: '7%', w: '12.5%', turn: -5, late: 1 }} className={w.edge}>
-        <Picture src={signin} ratio="532 / 600" />
-      </Board>
-      <Board name="Payouts launch page · v2" selected at={{ x: '16%', y: '3%', w: '18%', turn: 2.5, late: 4 }} className={w.p1}>
-        <Picture src={payouts} ratio="540 / 440" />
-      </Board>
-      <TypeTile at={{ x: '39%', y: '2%', w: '9.5%', turn: -3, late: 6 }} className={w.type} />
-      <Swatches at={{ x: '53%', y: '4%', w: '14.5%', turn: 4, late: 2 }} className={w.sw} />
-      <Board at={{ x: '72%', y: '2%', w: '15%', turn: -2.5, late: 7 }} className={w.lt}>
-        <Picture src={light} ratio="4 / 3.4" />
-      </Board>
-      <Note by="@ana" at={{ x: '89%', y: '13%', w: 'clamp(120px, 11%, 160px)', turn: 6, late: 3 }} className={w.edge}>
-        Pick B. It reads fastest.
+      <Piece kind="book" at={{ x: '0%', y: '7%', w: '12%', turn: -5, late: 1 }} className={w.edge} />
+      <Piece
+        kind="poster"
+        name="Surf Club poster · v2"
+        selected
+        at={{ x: '16%', y: '3%', w: '15.5%', turn: 2.5, late: 4 }}
+        className={w.p1}
+      />
+      <TypeTile at={{ x: '36.5%', y: '4%', w: '9.5%', turn: -3, late: 6 }} className={w.type} />
+      <Swatches at={{ x: '50.5%', y: '5%', w: '17%', turn: 4, late: 2 }} className={w.sw} />
+      <Piece kind="record" at={{ x: '71%', y: '2%', w: '14%', turn: -2.5, late: 7 }} className={w.rec} />
+      <Note by="@ana" at={{ x: '89%', y: '14%', w: 'clamp(120px, 10.5%, 150px)', turn: 6, late: 3 }} className={w.edge}>
+        Side B. Trust me.
       </Note>
 
       {/* Beside it. */}
-      <Board at={{ x: '1%', y: '42%', w: '15%', turn: 4, late: 5 }} className={w.side}>
-        <div className={w.drawing}>
-          <Iso kind="review" />
-        </div>
-      </Board>
-      <Board at={{ x: '84%', y: '44%', w: '15%', turn: -4, late: 8 }} className={w.side}>
-        <div className={w.drawing}>
-          <Iso kind="yours" />
-        </div>
-      </Board>
+      <Piece kind="label" at={{ x: '1%', y: '42%', w: '15%', turn: 4, late: 5 }} className={w.side} />
+      <Piece kind="shop" at={{ x: '85%', y: '41%', w: '13%', turn: -4, late: 8 }} className={w.side} />
 
       {/* Under it, nearer, out of focus. */}
       <Board at={{ x: '7%', y: '76%', w: '17%', turn: -3, blur: 2, late: 2.5 }} className={w.n1}>
-        <Picture src={payouts} ratio="540 / 400" />
+        <Picture src={wheat} ratio="540 / 400" />
       </Board>
       <Board at={{ x: '40%', y: '82%', w: '14%', turn: 3, blur: 5, late: 6.5 }} className={w.n2}>
-        <Picture src={light} ratio="4 / 3" />
+        <Picture src={redon} ratio="4 / 3" />
       </Board>
       <Board at={{ x: '68%', y: '77%', w: '13%', turn: 5, blur: 3, late: 4.5 }} className={w.n3}>
-        <Picture src={signin} ratio="532 / 540" />
+        <Picture src={klimt} ratio="1 / 1" />
       </Board>
 
       {/* What was said, and to what. */}
-      <Chip tone="lilac" at={{ x: '20%', y: '33%', turn: -2 }} className={w.c1}>
-        More air above the heading?
+      <Chip tone="lilac" at={{ x: '20%', y: '37%', turn: -2 }} className={w.c1}>
+        Bigger title?
       </Chip>
-      <Scrawl w={60} h={70} d="M16 64 C10 44 16 22 40 6" at={{ x: '27%', y: '25.5%', w: '4%' }} className={w.a1} />
-      <Chip tone="cobalt" at={{ x: '58%', y: '30%', turn: 2 }} className={w.c2}>
-        Let’s try it in cobalt
+      <Scrawl w={60} h={70} d="M16 64 C10 44 16 22 40 6" at={{ x: '24.5%', y: '30%', w: '3.6%' }} className={w.a1} />
+      <Chip tone="cobalt" at={{ x: '56%', y: '30%', turn: 2 }} className={w.c2}>
+        Try it in persimmon
       </Chip>
-      <Scrawl w={70} h={60} d="M50 54 C58 36 50 18 30 6" at={{ x: '61%', y: '23%', w: '4.4%' }} className={w.a2} />
-      <Chip tone="mint" at={{ x: '82%', y: '69%', turn: -3 }} className={w.c3}>
+      <Scrawl w={70} h={60} d="M50 54 C58 36 50 18 30 6" at={{ x: '60%', y: '22.5%', w: '4.4%' }} className={w.a2} />
+      <Chip tone="mint" at={{ x: '82%', y: '76%', turn: -3 }} className={w.c3}>
         Keep this one
       </Chip>
-      <Scrawl w={60} h={50} d="M52 8 C40 10 30 20 20 40" at={{ x: '78.5%', y: '72%', w: '3.8%' }} className={w.a3} />
+      <Scrawl w={40} h={50} d="M12 46 C6 32 10 18 24 6" at={{ x: '84.5%', y: '70.5%', w: '2.6%' }} className={w.a3} />
       <Scrawl w={110} h={70} d="M6 10 C40 6 70 26 92 58" at={{ x: '17%', y: '60%', w: '6.4%' }} className={w.a4} />
 
-      <Cursor who="you" at={{ x: '33%', y: '24%' }} className={w.you} />
-      <Cursor who="ana" at={{ x: '93%', y: '31%', late: 3 }} className={w.ana} />
-      <Cursor who="agent" at={{ x: '79%', y: '35%', late: 5 }} className={w.agent} />
+      <Cursor ref={you} who="you" at={{ x: '31%', y: '26%' }} className={w.you} />
+      <Cursor who="ana" at={{ x: '94%', y: '33%', late: 3 }} className={w.ana} />
+      <Cursor who="agent" at={{ x: '88%', y: '55%', late: 5 }} className={w.agent} />
     </div>
   )
+}
+
+/** Your cursor follows the pointer over the wall, where a mouse has one, standing in for it, and goes back once it leaves. */
+function useFollow(box: RefObject<HTMLDivElement | null>, you: RefObject<HTMLSpanElement | null>) {
+  useEffect(() => {
+    const stage = box.current
+    const cursor = you.current
+    if (!stage || !cursor || !matchMedia('(hover: hover) and (pointer: fine)').matches) return
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      const r = stage.getBoundingClientRect()
+      stage.dataset.follow = ''
+      cursor.dataset.follow = ''
+      cursor.style.transform = `translate(${e.clientX - r.left - cursor.offsetLeft}px, ${e.clientY - r.top - cursor.offsetTop}px)`
+    }
+    const leave = () => {
+      delete stage.dataset.follow
+      delete cursor.dataset.follow
+      cursor.style.transform = ''
+    }
+    stage.addEventListener('pointermove', move)
+    stage.addEventListener('pointerleave', leave)
+    return () => {
+      stage.removeEventListener('pointermove', move)
+      stage.removeEventListener('pointerleave', leave)
+    }
+  }, [box, you])
 }
