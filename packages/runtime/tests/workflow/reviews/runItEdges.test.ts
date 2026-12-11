@@ -471,16 +471,20 @@ describe('moving a running task, and pointing it at another branch, as the perso
       writeFileSync(join(path, 'RELEASE.md'), 'Docs for the retry\n')
       git(path, 'add', 'RELEASE.md')
       git(path, ...as, 'commit', '-q', '-m', 'Docs')
-      const said = yield* (yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0', change: 'Docs' })
-      assert.lengthOf(said, 1)
-      assert.include(said[0] ?? '', 'works toward release/0.8.0 now, but rebasing onto it stopped on conflicts in RELEASE.md.')
+      // Answered at once; moved behind the call, as its lead isn't at work.
+      assert.deepStrictEqual(yield* (yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0', change: 'Docs' }), [
+        'Moving to work toward release/0.8.0: the task’s thread says how it went.',
+      ])
       // Stopped there, for the lead, who is told what to resolve and how to carry on.
+      const [told] = yield* until(
+        sql<{ body: string }>`
+          SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'The task works toward another branch now%'`,
+        (rows) => rows.length === 1,
+      )
       assert.strictEqual(git(path, 'diff', '--name-only', '--diff-filter=U'), 'RELEASE.md')
-      const [told] = yield* sql<{ body: string }>`
-        SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'The task works toward another branch now%'`
-      assert.strictEqual(
-        told?.body,
-        `The task works toward another branch now (${said[0] ?? ''}) Resolve the conflicts in RELEASE.md, then carry on: where a rebase stopped, \`git add\` them and \`git rebase --continue\`.`,
+      assert.match(
+        told?.body ?? '',
+        /^The task works toward another branch now \(\S+ works toward release\/0\.8\.0 now, but rebasing onto it stopped on conflicts in RELEASE\.md\.\) Resolve the conflicts in RELEASE\.md, then carry on: where a rebase stopped, `git add` them and `git rebase --continue`\.$/,
       )
     }).pipe(Effect.provide(withQueries(github)))
   })

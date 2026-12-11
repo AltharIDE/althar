@@ -35,6 +35,18 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.12.1',
+    date: '2026-12-11',
+    title: 'Knitted Christmas icons',
+    changes: [
+      { kind: 'new', text: 'Cranberry and Spruce: Jumper in red and in green, in Settings until 15 January.' },
+      {
+        kind: 'improved',
+        text: 'First snow and Silent night are knitted now, like Jumper and Fireside. Gingerbread and Cocoa are gone, and Althar shows Cobalt if you had one.',
+      },
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-14',
     title: 'Polish and fixes',

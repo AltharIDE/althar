@@ -304,9 +304,14 @@ export const freeSlug = (slug: string, taken: ReadonlyArray<string>) => {
   for (let n = 2; ; n += 1) if (!taken.includes(`${slug}-${n}`)) return `${slug}-${n}`
 }
 
-/** A branch as it is named, without `refs/heads/` or the remote it was spelled with: `origin`, `upstream`, or one of `remotes`. */
+/**
+ * A branch as it is named, without `refs/heads/` or the remote it was spelled with: `origin`, `upstream`, or one of
+ * `remotes`. One named whole, `refs/heads/origin/topic`, is that branch on the host, word for word, never `topic`.
+ */
 export const branchName = (named: string, remotes: ReadonlyArray<string> = []) => {
-  const plain = named.trim().replace(/^refs\/(heads|remotes\/[^/]+)\//, '')
+  const trimmed = named.trim()
+  if (trimmed.startsWith('refs/heads/')) return trimmed.slice('refs/heads/'.length)
+  const plain = trimmed.replace(/^refs\/remotes\/[^/]+\//, '')
   return onRemote(plain, remotes)?.branch ?? plain
 }
 
@@ -336,12 +341,13 @@ export const towardIn = (
 /**
  * Whether a repository has a branch to work toward: on the remote a task
  * there starts from, fetched now, else here, else on that remote as last
- * fetched, as when it can't be reached.
+ * fetched, as when it can't be reached or was fetched just before (`fetch`
+ * false).
  */
-export const hasBranch = (repository: string, branch: string, remote = 'origin') =>
+export const hasBranch = (repository: string, branch: string, remote = 'origin', fetch = true) =>
   Effect.gen(function* () {
     if (!(yield* gitOutcome(repository, 'check-ref-format', '--branch', branch).pipe(Effect.map((one) => one.code === 0)))) return false
-    if (yield* fetchBranch(repository, branch, remote)) {
+    if (fetch && (yield* fetchBranch(repository, branch, remote))) {
       const there = yield* commitOf(repository, `refs/remotes/${remote}/${branch}`).pipe(Effect.option)
       if (Option.isSome(there)) return true
       return yield* branchExists(repository, branch)
