@@ -6,7 +6,6 @@
 
 export * from './ChatList/ChatList'
 export * from './EdgeSheet/EdgeSheet'
-export * from './HomeRest/HomeRest'
 export * from './Ideas/Ideas'
 export * from './Island/Island'
 export * from './NeedLine/NeedLine'
