@@ -102,7 +102,8 @@ import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './
 import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
-import { type StandIn, isBack, standInOf } from './standIn'
+import { leavePaused, saySkipped } from './pausedAccounts'
+import { type StandIn, backSaid, isBack, standInOf } from './standIn'
 import { stopProcesses, treeOfCommand } from '../kit/machine/stopping'
 import { teamLeadOf } from './teamLead'
 import { type OutputSoFar, addItem, keepAltharCall, moveToEnd, toolItem } from '../store/threads/threads'
@@ -1267,18 +1268,6 @@ export class Sessions extends Context.Service<
           return waiting !== undefined
         })
 
-      /** What the thread says as the lead a session stood in for takes it back from it. */
-      const backSaid = (standsIn: StandIn, standIn: Running) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [on] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${standIn.sessionId}`
-          return backWords({
-            given: yield* limits.named(standsIn.agentId, standsIn.model, standsIn.accountId),
-            standIn: yield* limits.named(standIn.entry.definition.id, on?.model ?? null, standIn.account.id),
-            ...(standsIn.why === undefined ? {} : { why: standsIn.why }),
-          })
-        }).pipe(Effect.orElseSucceed(() => undefined))
-
       /** Pending intent has a feed revision of its own; it never changes what the agent has actually accepted. */
       const setLeadChoice = (
         running: Running,
@@ -1570,7 +1559,7 @@ export class Sessions extends Context.Service<
         shownWhereRead,
         signedIn: signedRemote(yield* Effect.serviceOption(Connections)),
         leaveOff: (running) => leaveOne(running, true),
-        leavePaused: (running) => leavePaused(running),
+        leavePaused: (running) => leavePaused(running, switchOn, () => threads.get(running.thread.threadId) === running),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
           return taskBrief
@@ -1699,41 +1688,6 @@ export class Sessions extends Context.Service<
             SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND state = 'queued' AND held_for_person = 1`,
           (rows) => rows.map((one) => one.id),
         )
-
-      /**
-       * Where a session starts on another account because one is paused (DEV-327), the thread says so, once: the one its last
-       * session was on, or, where the project stays on the agent's first account, that one, as the next one allowed counts as
-       * the first. A thread already on the account it starts on says nothing.
-       */
-      const saySkipped = (
-        thread: { readonly projectId: ProjectId; readonly threadId: string },
-        sessionId: string,
-        agentId: string,
-        account: { readonly id: string },
-        model: string | undefined,
-      ) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [before] = yield* sql<{ accountId: string | null }>`
-            SELECT account_id FROM provider_sessions
-            WHERE thread_id = ${thread.threadId} AND agent_id = ${agentId} AND id != ${sessionId}
-            ORDER BY started_at DESC, rowid DESC LIMIT 1`
-          if (before?.accountId === account.id) return
-          const left = before?.accountId != null && (yield* limits.pausedAccount(before.accountId)) ? before.accountId : undefined
-          const first =
-            left !== undefined || (yield* limits.rotates(thread.projectId))
-              ? undefined
-              : Option.getOrUndefined(yield* limits.first(agentId, thread.projectId))
-          const paused = left ?? (first?.paused === true ? first.id : undefined)
-          if (paused === undefined) return
-          const from = yield* limits.named(agentId, model ?? null, paused)
-          const to = yield* limits.named(agentId, model ?? null, account.id)
-          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-            source: 'runtime',
-            severity: 'info',
-            title: `${from.agent} is paused, so ${to.agent} takes ${left === undefined ? 'the work as the first account' : 'over'}.`,
-          })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a paused account was skipped', cause)))
 
       const startLocked = (
         input: {
@@ -2779,50 +2733,6 @@ export class Sessions extends Context.Service<
           return queued
         }).pipe(
           Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off an agent turned off', cause), false)),
-        )
-
-      /**
-       * A live session on an account the person paused (DEV-327), its turn over: what waits is handed, from its next turn, to
-       * the agent's next allowed account on the same model, in a new session from a brief as when an account runs out, and
-       * the thread names both accounts. Where no other account of the agent is open, nothing moves (its agent, with every
-       * account paused, is off, which `leaveOne` handles). Whether the move was begun.
-       */
-      const leavePaused = (running: Running) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const agentId = running.entry.definition.id
-          const held = yield* accounts.get(running.account.id).pipe(Effect.catchTag('NotFound', () => Effect.succeed(undefined)))
-          if (held === undefined || !held.paused) return undefined
-          const [now] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${running.sessionId}`
-          const model = now?.model ?? undefined
-          const next = yield* limits
-            .pick({
-              agentId,
-              projectId: running.thread.projectId,
-              threadId: running.thread.threadId,
-              ...(model === undefined ? {} : { model }),
-            })
-            .pipe(Effect.catchTag('NotFound', () => Effect.succeed(undefined)))
-          if (next === undefined || next.id === held.id || next.paused) return undefined
-          const from = yield* limits.named(agentId, model ?? null, held.id)
-          const to = yield* limits.named(agentId, model ?? null, next.id)
-          return switchOn({
-            threadId: running.thread.threadId,
-            agentId,
-            accountId: next.id,
-            ...(model === undefined ? {} : { model }),
-            said: `${from.agent} is paused, so ${to.agent} takes over.`,
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.suspend(() => {
-                if (threads.get(running.thread.threadId) === running) running.handover = 'none'
-                return Effect.logWarning('Could not move a session off a paused account', cause)
-              }),
-            ),
-            Effect.asVoid,
-          )
-        }).pipe(
-          Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off a paused account', cause), undefined)),
         )
 
       /**

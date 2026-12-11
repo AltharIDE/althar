@@ -58,7 +58,7 @@ import {
 } from '../connections/issues/issues'
 import { asideIn, quickIn } from '../workspace/tasks/kinds'
 import { DRAFT_THEN_PRESET, PICK_A_PRESET } from '../agents/models/presetBrief'
-import { presetModels } from '../agents/models/presetModels'
+import { presetModelsIn } from '../agents/models/presetModels'
 import { Limits } from '../agents/accounts/limits'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import { DRAFTING_MS } from '../workspace/tasks/needsYou'
@@ -140,7 +140,6 @@ import {
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
 import { describeModels, usableModels } from '../agents/models/usableModels'
-import { agentsTakingNoWork } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
 /**
@@ -3312,10 +3311,7 @@ export class Coordinator extends Context.Service<
             Effect.gen(function* () {
               const all = yield* presetsIn(access.projectId)
               // Its lead as list_models names it, not by the id a preset was written with.
-              const models = presetModels(
-                yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])),
-                yield* agentsTakingNoWork,
-              )
+              const models = yield* presetModelsIn(access.projectId)
               return all
                 .map(
                   (one) =>
@@ -3358,10 +3354,7 @@ export class Coordinator extends Context.Service<
                 return yield* new ToolRefused({
                   message: `“${asked.preset}” isn’t a built-in preset: Chat, Change, Small change, Review a PR or Prototype. The person changes their own in Settings.`,
                 })
-              const models = presetModels(
-                yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])),
-                yield* agentsTakingNoWork,
-              )
+              const models = yield* presetModelsIn(access.projectId)
               if (asked.reset === true) {
                 const back = yield* resetPreset(now.id)
                 return `${back.name} is back to the built-in: ${describePreset(back.parts, models)}.`
