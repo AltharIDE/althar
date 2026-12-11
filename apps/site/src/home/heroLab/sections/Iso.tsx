@@ -14,23 +14,16 @@ import i from './Iso.module.css'
  * little, on its own, as the features' drawings do, and holds still where
  * motion is reduced.
  *
- * Drawn five ways, the lab's bar picking one (J to N), four of them rounded
- * as the rest of the page is. Print: sharp, in the footer's engraving, ink
- * lines, the near faces hatched. Soft: the print, its corners rounded. Tile:
- * rounded white tiles, as the app's cards are, their sides shaded, a soft
- * shadow under them. Clay: rounder and thicker, shaded with no lines, the
- * one at work in cobalt. Line: rounded outlines in the icons' weight and
- * nothing else.
+ * Drawn as tiles, rounded as the rest of the page is: white, as the app's
+ * cards are, their sides shaded where they turn from the light, a hairline
+ * round them and a soft shadow under them.
  */
 
 export type IsoKind = 'review' | 'loop' | 'yours'
-export type IsoStyle = 'print' | 'soft' | 'tile' | 'clay' | 'line'
 
-/** How round each style's corners are, as a share of a slab's side, and how much taller than drawn its slabs stand. */
-const ROUND: Record<IsoStyle, number> = { print: 0, soft: 0.13, tile: 0.2, clay: 0.3, line: 0.18 }
-const TALL: Record<IsoStyle, number> = { print: 1, soft: 1, tile: 1.1, clay: 1.55, line: 1 }
-const SHADOWED: IsoStyle[] = ['tile', 'clay']
-const HATCHED: IsoStyle[] = ['print', 'soft']
+/** How round a slab's corners are, as a share of its side, and how much taller than drawn it stands. */
+const ROUND = 0.2
+const TALL = 1.1
 
 const C = Math.cos(Math.PI / 6)
 const S = 0.5
@@ -53,26 +46,18 @@ interface Slab {
   h: number
   z?: number
 }
-/** What a drawing is drawn with: its style, and the prefix its patterns and gradients are named by. */
+/** What a drawing is drawn with: the prefix its gradients and its shadow's blur are named by. */
 interface Kit {
-  style: IsoStyle
   id: string
 }
 
-/** A slab as the style stands it: taller for clay. */
-const sized = (s: Slab, k: Kit): Slab => ({ ...s, h: s.h * TALL[k.style] })
+/** A slab as it stands, a little taller than drawn. */
+const sized = (s: Slab): Slab => ({ ...s, h: s.h * TALL })
 const topOf = (s: Slab) => (s.z ?? 0) + s.h
 
 /** A square of side w round (x, y) in its plane, its corners rounded by r, as points round it. */
 function squareOf(x: number, y: number, w: number, r: number): Pt[] {
   const [x0, x1, y0, y1] = [x - w / 2, x + w / 2, y - w / 2, y + w / 2]
-  if (r <= 0)
-    return [
-      [x1, y0],
-      [x1, y1],
-      [x0, y1],
-      [x0, y0],
-    ]
   const corners: [number, number, number][] = [
     [x1 - r, y0 + r, -90],
     [x1 - r, y1 - r, 0],
@@ -87,10 +72,10 @@ function squareOf(x: number, y: number, w: number, r: number): Pt[] {
   )
 }
 
-/** A slab: its top, its near sides (split where they turn, at its nearest corner), and its outline, in the kit's style. */
+/** A slab: its shadow, its top, its near sides shaded darker past where they turn, at its nearest corner, and its outline. */
 function SlabOf({ s, k, name, className, children }: { s: Slab; k: Kit; name: string; className?: string; children?: ReactNode }) {
   const z = s.z ?? 0
-  const r = Math.min(ROUND[k.style] * s.w, 2.4)
+  const r = Math.min(ROUND * s.w, 2.4)
   const square = squareOf(s.x, s.y, s.w, r)
   const n = square.length
   const pt = (j: number, zz: number) => at(square[j]![0], square[j]![1], zz)
@@ -106,43 +91,29 @@ function SlabOf({ s, k, name, className, children }: { s: Slab; k: Kit; name: st
     return out
   }
   const front = walk(1).includes(iN) ? walk(1) : walk(-1)
-  const cut = front.indexOf(iN)
   // A band of the side: along the foot, and back along the top.
   const band = (js: number[]) => poly([...js.map((j) => pt(j, z)), ...[...js].reverse().map((j) => pt(j, z + s.h))])
   const top = poly(square.map((_, j) => pt(j, z + s.h)))
   const [xL, xN, xR] = [flat[iL]![0], flat[iN]![0], flat[iR]![0]]
   const turn = Math.max(0.06, r * C * 0.8) / (xR - xL)
   const grad = `${k.id}-${name}`
-  const hatched = HATCHED.includes(k.style)
   return (
     <g className={className}>
-      {SHADOWED.includes(k.style) && z === 0 && (
+      {z === 0 && (
         <polygon className={i.shadow} points={poly(square.map(([u, v]) => at(u + 0.5, v - 0.1, 0)))} filter={`url(#${k.id}-blur)`} />
       )}
-      {hatched ? (
-        <>
-          <polygon className={i.face} points={band(front.slice(0, cut + 1))} />
-          <polygon points={band(front.slice(0, cut + 1))} fill={`url(#${k.id}-soft)`} />
-          <polygon className={i.face} points={band(front.slice(cut))} />
-          <polygon points={band(front.slice(cut))} fill={`url(#${k.id}-dense)`} />
-        </>
-      ) : (
-        <>
-          <linearGradient id={grad} gradientUnits="userSpaceOnUse" x1={xL} x2={xR} y1={0} y2={0}>
-            <stop offset={0} className={i.near} />
-            <stop offset={Math.max(0, (xN - xL) / (xR - xL) - turn)} className={i.near} />
-            <stop offset={Math.min(1, (xN - xL) / (xR - xL) + turn)} className={i.far} />
-            <stop offset={1} className={i.far} />
-          </linearGradient>
-          <polygon className={i.side} points={band(front)} fill={`url(#${grad})`} />
-        </>
-      )}
+      <linearGradient id={grad} gradientUnits="userSpaceOnUse" x1={xL} x2={xR} y1={0} y2={0}>
+        <stop offset={0} className={i.near} />
+        <stop offset={Math.max(0, (xN - xL) / (xR - xL) - turn)} className={i.near} />
+        <stop offset={Math.min(1, (xN - xL) / (xR - xL) + turn)} className={i.far} />
+        <stop offset={1} className={i.far} />
+      </linearGradient>
+      <polygon points={band(front)} fill={`url(#${grad})`} />
       <polygon className={i.top} points={top} />
       {children}
       <g className={i.edges}>
         <polygon points={top} />
         <polygon points={band(front)} />
-        {r === 0 && <line x1={pt(iN, z)[0]} y1={pt(iN, z)[1]} x2={pt(iN, z + s.h)[0]} y2={pt(iN, z + s.h)[1]} />}
       </g>
     </g>
   )
@@ -166,14 +137,13 @@ function Pin({ u, v, z, className }: { u: number; v: number; z: number; classNam
       <ellipse cx={fx} cy={fy} rx={0.42} ry={0.24} className={i.pinFoot} />
       <line x1={fx} y1={fy} x2={hx} y2={hy} />
       <circle cx={hx} cy={hy} r={0.62} />
-      <circle cx={hx - 0.2} cy={hy - 0.22} r={0.2} className={i.shine} />
     </g>
   )
 }
 
 function Review({ k }: { k: Kit }) {
-  const a = sized({ x: 1, y: 10.5, w: 6.6, h: 1.3 }, k)
-  const b = sized({ x: 10.5, y: 1, w: 6.6, h: 1.3 }, k)
+  const a = sized({ x: 1, y: 10.5, w: 6.6, h: 1.3 })
+  const b = sized({ x: 10.5, y: 1, w: 6.6, h: 1.3 })
   const [ax, ay] = at(a.x, a.y, topOf(a) + 0.4)
   const [bx, by] = at(b.x, b.y, topOf(b) + 0.4)
   const mid = (ax + bx) / 2
@@ -199,7 +169,7 @@ function Review({ k }: { k: Kit }) {
 }
 
 function Loop({ k }: { k: Kit }) {
-  const s = sized({ x: 5, y: 5, w: 7.4, h: 1.4 }, k)
+  const s = sized({ x: 5, y: 5, w: 7.4, h: 1.4 })
   const [cx0, cy0] = at(s.x, s.y, s.h / 2)
   // A circle round it in its own plane, seen from above: its far half behind it, its near half in front.
   const r = 7
@@ -223,10 +193,10 @@ function Loop({ k }: { k: Kit }) {
 }
 
 function Yours({ k }: { k: Kit }) {
-  const desk = sized({ x: 5, y: 5, w: 12.5, h: 0.55 }, k)
-  const pr = sized({ x: 5, y: 5, w: 6.2, h: 1.2, z: topOf(desk) }, k)
+  const desk = sized({ x: 5, y: 5, w: 12.5, h: 0.55 })
+  const pr = sized({ x: 5, y: 5, w: 6.2, h: 1.2, z: topOf(desk) })
   const [px, py] = at(pr.x + 1.9, pr.y - 1.9, topOf(pr))
-  const landing = squareOf(5, 5, 7.2, ROUND[k.style] * 7.2)
+  const landing = squareOf(5, 5, 7.2, ROUND * 7.2)
   return (
     <>
       <SlabOf s={desk} k={k} name="desk" className={i.desk} />
@@ -247,26 +217,21 @@ function Yours({ k }: { k: Kit }) {
   )
 }
 
+/** Each drawing's box: the same size for all three, so they're drawn at one scale, each centred on what it draws. */
 const VIEW: Record<IsoKind, string> = {
-  review: '-15 -9.5 30 20',
-  loop: '-13.5 -6 27 19',
-  yours: '-13 -6.5 26 18',
+  review: '-16.75 -3 34 14',
+  loop: '-17 -2.45 34 14',
+  yours: '-16.75 -2.2 34 14',
 }
 
-/** One of the steps, drawn in `look`; `on`: it's the step the graph beside it is at, lit as the graph lights its card. */
-export function Iso({ kind, look, on = false, className }: { kind: IsoKind; look: IsoStyle; on?: boolean; className?: string }) {
-  const k: Kit = { style: look, id: useId().replace(/:/g, '') }
+/** One of the steps; `on`: it's the step the graph beside it is at, lit as the graph lights its card. */
+export function Iso({ kind, on = false, className }: { kind: IsoKind; on?: boolean; className?: string }) {
+  const k: Kit = { id: useId().replace(/:/g, '') }
   return (
-    <svg className={cx(i.iso, className)} viewBox={VIEW[kind]} data-style={look} data-on={on || undefined} aria-hidden="true">
+    <svg className={cx(i.iso, className)} viewBox={VIEW[kind]} data-on={on || undefined} aria-hidden="true">
       <defs>
-        <pattern id={`${k.id}-soft`} width={0.7} height={0.7} patternUnits="userSpaceOnUse" patternTransform="rotate(60)">
-          <line x1={0} y1={0} x2={0} y2={0.7} className={i.hatch} />
-        </pattern>
-        <pattern id={`${k.id}-dense`} width={0.42} height={0.42} patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
-          <line x1={0} y1={0} x2={0} y2={0.42} className={i.hatch} />
-        </pattern>
         <filter id={`${k.id}-blur`} x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation={look === 'clay' ? 0.7 : 0.45} />
+          <feGaussianBlur stdDeviation={0.45} />
         </filter>
       </defs>
       {kind === 'review' ? <Review k={k} /> : kind === 'loop' ? <Loop k={k} /> : <Yours k={k} />}

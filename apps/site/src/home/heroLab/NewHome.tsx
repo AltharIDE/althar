@@ -4,7 +4,7 @@ import '@fontsource/instrument-serif/400-italic.css'
 import { Icon } from '@althar/ui/foundations'
 
 import { Footer } from '../../shared/footer/Footer'
-import { Nav, type NavLook, NavSpace } from '../../shared/Nav'
+import { Nav, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
 import { GROUPS } from '../bodies/desktop/Connections'
 import { Altitude } from '../story/Altitude'
@@ -13,9 +13,9 @@ import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
-import { type DrawnPick, LabBar, type NavPick, type TexturePick, useLab } from './LabBar'
+import { LabBar, type NavPick, type TexturePick, useLab } from './LabBar'
+import { type LabLook, LabNav } from './nav/LabNav'
 import { Discord } from './sections/Discord'
-import type { IsoStyle } from './sections/Iso'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
 import { Reviewed } from './sections/Reviewed'
@@ -34,26 +34,14 @@ import { COPY } from './Title'
  * scenes kept: the connections on the page's paper, the notch, the app's
  * screens (sections/Gallery) and the download; then the footer, saying the
  * slogan. Under the sections from the features to the screens, the texture
- * the bar has on (sections/Texture).
+ * the bar has on (sections/Texture); over it all, the nav the bar has on,
+ * the lens's row (Nav's morph) or one of the lab's own (nav/LabNav).
  */
 
 const SLOGAN = [COPY.title, COPY.beat] as const
 
-/** The lab's nav, by its key: morph, and four new looks. */
-const LENS: Record<NavPick, NavLook> = { a: 'morph', b: 'notch', c: 'tuck', d: 'where', e: 'corners' }
-/** The sections' names, for the nav that says where you are (Where), by their ids or their headings'. */
-const PLACES: Record<string, string> = {
-  'grid-h': 'Features',
-  phone: 'Phone',
-  review: 'Review',
-  community: 'Community',
-  connections: 'Connections',
-  edge: 'Notch',
-  gallery: 'Inside',
-  end: 'Download',
-}
-/** The style the review's steps are drawn in, by its key. */
-const DRAWN: Record<DrawnPick, IsoStyle> = { j: 'print', k: 'soft', l: 'tile', m: 'clay', n: 'line' }
+/** The lab's nav, by its key: morph (the site's Nav), and four new looks (nav/LabNav). */
+const LOOKS: Record<Exclude<NavPick, 'a'>, LabLook> = { b: 'rail', c: 'tabs', d: 'command', e: 'dock' }
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -71,7 +59,7 @@ export function NewHome() {
   const texture = TEXTURE[lab.texture]
   return (
     <div className={s.page} id="top">
-      <Nav look={LENS[lab.nav]} places={PLACES} />
+      {lab.nav === 'a' ? <Nav look="morph" /> : <LabNav look={LOOKS[lab.nav]} />}
       <HeroB nav={<NavSpace />} />
       <main id="main" tabIndex={-1} className={st.story}>
         <Texture kind={texture}>
@@ -80,7 +68,7 @@ export function NewHome() {
           <Join kind={texture} n={2} name="Phone" />
           <Pocket />
           <Join kind={texture} n={3} name="Review" />
-          <Reviewed look={lab.steps} drawn={DRAWN[lab.drawn]} />
+          <Reviewed look={lab.steps} />
           <Join kind={texture} n={4} name="Community" />
           <Discord />
           <Join kind={texture} n={5} name="Connections" />

@@ -1,0 +1,48 @@
+/* PROTOTYPE (heroLab): the nav as the app's bar of tabs (Tabs.tsx), as the app draws it (@althar/ui ProjectTabs), its row on the page's measure (Home.module.css). */
+
+.band {
+  position: fixed; inset: 0 0 auto; z-index: 40; height: 46px;
+  background: color-mix(in srgb, var(--chrome) 84%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.8);
+  backdrop-filter: blur(18px) saturate(1.8);
+  box-shadow: inset 0 -1px var(--line-2);
+  transition: background-color var(--ln-turn), box-shadow var(--ln-turn);
+  animation: band-in 420ms ease-out 120ms backwards;
+}
+@keyframes band-in { from { opacity: 0; } }
+.band[data-tone='light'] { background: rgba(12, 18, 96, 0.66); box-shadow: inset 0 -1px rgba(255, 255, 255, 0.16); }
+.band[data-tone='ink'] { background: rgba(16, 16, 22, 0.76); box-shadow: inset 0 -1px rgba(255, 255, 255, 0.1); }
+
+.row {
+  display: flex; align-items: center; gap: 2px; height: 100%;
+  max-width: calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)); margin: 0 auto; padding: 0 calc(var(--gut, 64px) - 8px);
+}
+.mark {
+  --live: var(--ln-point); flex: none; display: inline-flex; align-items: center; gap: 8px; margin-right: 18px; padding: 0 8px;
+  color: var(--ln-ink); font-weight: 650; font-size: 14.5px; letter-spacing: -0.01em; text-decoration: none;
+}
+.tabs { display: flex; align-items: center; gap: 2px; margin-right: auto; }
+
+/* A tab: its icon and its name, a wash where it's pointed at; the page being read a sheet lifted off the band. */
+.tab {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border-radius: 8px;
+  color: var(--ln-ink-2); font: 500 13px var(--font); letter-spacing: -0.005em; text-decoration: none; white-space: nowrap;
+  transition: color var(--ln-turn), background-color 140ms ease, box-shadow 140ms ease;
+}
+.tab svg { flex: none; opacity: 0.85; }
+.tab:hover, .tab:focus-visible { color: var(--ln-ink); background-color: var(--ln-wash); }
+.tab[aria-current='page'] { color: var(--ln-ink); background-color: var(--ln-lift); box-shadow: var(--ln-lift-edge); }
+.tab[aria-current='page'] svg { opacity: 1; }
+.icon { justify-content: center; width: 32px; padding: 0; }
+
+.way {
+  flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; margin-left: 6px; padding: 0 13px 0 11px; border-radius: 8px;
+  background: var(--ln-way); color: var(--ln-way-ink); font: 600 13px var(--font); text-decoration: none;
+  box-shadow: 0 1px 2px rgba(20, 20, 28, 0.16);
+  transition: color var(--ln-turn), background-color var(--ln-turn), transform 160ms ease;
+}
+.way:active { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .band { animation: none; }
+}

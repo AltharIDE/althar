@@ -1,5 +1,5 @@
 import { Brand, BrandMark, Logo } from '@althar/ui/foundations'
-import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useId, useRef, useState } from 'react'
 
 import { LINKS } from '../content/facts'
 import { DiscordMark } from './DiscordMark'
@@ -52,94 +52,13 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/**
- * How the redesign's lab (home/heroLab) tries the nav at every width: the lens as it is; morph, a row across the page at
- * the top that gathers into the lens once read on; notch, a graphite capsule hanging from the window's top edge, as the
- * Mac's notch is, drawn in to the mark and the download as you read and opening again when pointed at; and three on
- * morph's row: tuck, gone as you read on and back as the lens as soon as you turn back up; where, the lens saying which
- * section you're in, a hairline along its foot for how far down the page; corners, the row leaving only the mark and
- * the download, each at its corner, once read on.
- */
-export type NavLook = 'lens' | 'morph' | 'notch' | 'tuck' | 'where' | 'corners'
-const LOOK: Record<NavLook, string | undefined> = {
-  lens: undefined,
-  morph: s.lookD,
-  notch: s.lookN,
-  tuck: cx(s.lookD, s.lookT),
-  where: cx(s.lookD, s.lookW),
-  corners: cx(s.lookD, s.lookK),
-}
+/** How the redesign's lab (home/heroLab) tries the nav: the lens as it is, or morph, a row across the page at the top that gathers into the lens once read on. */
+export type NavLook = 'lens' | 'morph'
+const LOOK: Record<NavLook, string | undefined> = { lens: undefined, morph: s.lookD }
 
-/** Whether to tuck the nav away, while `on`: once read past the first screen and going on down; back as soon as you turn up. */
-function useTucked(on: boolean) {
-  const [tucked, setTucked] = useState(false)
-  useEffect(() => {
-    if (!on) return
-    let last = window.scrollY
-    const move = () => {
-      const y = window.scrollY
-      if (Math.abs(y - last) < 6) return
-      setTucked(y > last && y > 420)
-      last = y
-    }
-    window.addEventListener('scroll', move, { passive: true })
-    return () => window.removeEventListener('scroll', move)
-  }, [on])
-  return on && tucked
-}
-
-/**
- * Which section has the window's middle, by `places` (a section's id or the id of the heading it's labelled by, to its
- * name), while `on`; and how far down the page, written to `wrap` as --read, a frame at a time.
- */
-function useWhere(on: boolean, places: Record<string, string> | undefined, wrap: RefObject<HTMLDivElement | null>) {
-  const [name, setName] = useState<string | null>(null)
-  useEffect(() => {
-    if (!on || !places) return
-    const io = new IntersectionObserver(
-      (seen) => {
-        for (const e of seen) {
-          if (!e.isIntersecting) continue
-          const el = e.target as HTMLElement
-          // A section with no name of its own (one inside another) leaves the name as it was.
-          const named = places[el.id] ?? places[el.getAttribute('aria-labelledby') ?? '']
-          if (named) setName(named)
-        }
-      },
-      // A band a hundredth of the window tall at its middle: a line of no height is crossed by nothing.
-      { rootMargin: '-49.5% 0px -49.5% 0px' },
-    )
-    for (const section of document.querySelectorAll('main section')) io.observe(section)
-    let frame = 0
-    const read = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const most = document.documentElement.scrollHeight - window.innerHeight
-        wrap.current?.style.setProperty('--read', String(most > 0 ? Math.min(1, window.scrollY / most) : 0))
-      })
-    }
-    read()
-    window.addEventListener('scroll', read, { passive: true })
-    return () => {
-      io.disconnect()
-      window.removeEventListener('scroll', read)
-      cancelAnimationFrame(frame)
-    }
-  }, [on, places, wrap])
-  return on ? name : null
-}
-
-/**
- * `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, the
- * lab's (NavLook); `places`, for its where, the names of the page's sections.
- */
-export function Nav({
-  opening = false,
-  look = 'lens',
-  places,
-}: { opening?: boolean; look?: NavLook; places?: Record<string, string> } = {}) {
+/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, the lab's (NavLook). */
+export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; look?: NavLook } = {}) {
   const here = useHere()
-  const wrap = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLElement>(null)
   const sheetEl = useRef<HTMLDivElement>(null)
   const row = useRef<HTMLDivElement>(null)
@@ -157,8 +76,6 @@ export function Nav({
   const held = useStill()
   // The reader's own installer once known, the releases page until then. It reads Download either way: the capsule keeps its width.
   const download = useDownload()
-  const tucked = useTucked(look === 'tuck')
-  const where = useWhere(look === 'where', places, wrap)
 
   useEffect(() => {
     if (!row.current || !drop.current) return
@@ -213,14 +130,12 @@ export function Nav({
   const close = () => setOpen(false)
   return (
     <div
-      ref={wrap}
       className={cx(
         s.wrap,
         LOOK[look],
         opening && s.opening,
         held && s.still,
         scrolled && s.scrolled,
-        tucked && !open && s.tucked,
         under && s.lit,
         under === 'ink' && s.ink,
         open && s.open,
@@ -236,7 +151,6 @@ export function Nav({
         <span className={s.glass} aria-hidden="true" />
         <span className={s.tint} aria-hidden="true" />
         <span className={s.graphite} aria-hidden="true" />
-        {look === 'where' && <span className={s.read} aria-hidden="true" />}
         <div
           ref={row}
           className={s.row}
@@ -255,13 +169,6 @@ export function Nav({
             <Logo size={18} />
             <span>Althar</span>
           </a>
-          {look === 'where' && where && (
-            <span className={s.where} aria-hidden="true">
-              <span key={where} className={s.place}>
-                {where}
-              </span>
-            </span>
-          )}
           <nav className={s.links} aria-label="Site">
             {PAGES.map((p, i) => (
               <a key={p.href} href={p.href} data-drop aria-current={here(p.href) ? 'page' : undefined} style={nth(1 + i)}>

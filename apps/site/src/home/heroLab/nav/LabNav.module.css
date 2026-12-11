@@ -1,0 +1,7 @@
+/* PROTOTYPE (heroLab): a laptop's width and up, the lab's nav; short of it, the lens (LabNav.tsx). */
+.wide { display: contents; }
+.narrow { display: none; }
+@media (max-width: 900px) {
+  .wide { display: none; }
+  .narrow { display: contents; }
+}

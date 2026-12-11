@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 
+import { cx } from '../../lib/cx'
 import s from './LabBar.module.css'
 import type { StepsLook } from './sections/Steps'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the review's three steps under its graph (1 to 4), the style its steps are
- * drawn in (J to N), a texture under the page (F to I) and the nav (A to E),
- * by its buttons or those keys. The address keeps them all
- * (`?steps=2&drawn=l&texture=g&nav=a`), so a reload or a shared link opens
- * on them. Short of room, it goes onto another line, a group whole.
+ * the review's three steps under its graph (1 to 4), a texture under the
+ * page (F to I) and the nav (A to E), by its buttons or those keys. The
+ * address keeps them all (`?steps=2&texture=g&nav=a`), so a reload or a
+ * shared link opens on them. Short of room, it goes onto another line, a
+ * group whole; over the dock, it stands above it.
  */
 
 const GROUPS = {
@@ -17,19 +18,9 @@ const GROUPS = {
     name: 'Steps',
     options: [
       { id: '1', name: 'Words', note: 'As it was: three columns of a name and two lines' },
-      { id: '2', name: 'Drawn', note: 'Each step an isometric drawing in print, framed as the features are, a name and a line under it' },
+      { id: '2', name: 'Drawn', note: 'Each step an isometric drawing as tiles, in a short frame, a name and a line under it' },
       { id: '3', name: 'In step', note: 'The names on a rail under the graph, each lit while the graph is at it' },
       { id: '4', name: 'Beside', note: 'The drawings stacked down beside the heading, nothing under the graph' },
-    ],
-  },
-  drawn: {
-    name: 'Drawn',
-    options: [
-      { id: 'j', name: 'Print', note: 'Sharp, in the footer’s engraving: ink lines, the near faces hatched' },
-      { id: 'k', name: 'Soft', note: 'The print, its corners rounded' },
-      { id: 'l', name: 'Tile', note: 'Rounded white tiles, as the app’s cards are, their sides shaded, a soft shadow' },
-      { id: 'm', name: 'Clay', note: 'Rounder and thicker, shaded with no lines, the one at work in cobalt' },
-      { id: 'n', name: 'Line', note: 'Rounded outlines in the icons’ weight' },
     ],
   },
   texture: {
@@ -47,30 +38,27 @@ const GROUPS = {
       { id: 'a', name: 'Morph', note: 'A row across the page at the top, gathering into the lens once you read on' },
       {
         id: 'b',
-        name: 'Notch',
-        note: 'Graphite hanging from the top edge, as the Mac’s notch is, drawn in to the mark and Download as you read',
+        name: 'Rail',
+        note: 'The app’s rail down the left, in the page’s margin: the pages as icons, each naming itself pointed at',
       },
-      { id: 'c', name: 'Tuck', note: 'Morph’s row, gone as you read on, back as the lens as soon as you scroll up' },
-      { id: 'd', name: 'Where', note: 'Morph’s lens saying which section you’re in, a hairline for how far down the page' },
-      { id: 'e', name: 'Corners', note: 'Morph’s row leaving only the mark and Download, each at its corner, once you read on' },
+      { id: 'c', name: 'Tabs', note: 'The app’s own bar of tabs across the top, the page you’re on a sheet lifted off it' },
+      { id: 'd', name: 'Command', note: 'One field for the whole site: ⌘K or / from anywhere, type, Enter' },
+      { id: 'e', name: 'Dock', note: 'A dock over the window’s foot and nothing across the top; on a phone, an app’s tabs' },
     ],
   },
 } as const
 
 type Key = keyof typeof GROUPS
-/** The nav, in one of the lab's looks: morph, notch, tuck, where or corners. */
+/** The nav, in one of the lab's looks: morph, rail, tabs, command or dock. */
 export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
 /** The texture under the page: plain, grain, rules or hatch. */
 export type TexturePick = 'f' | 'g' | 'h' | 'i'
-/** The style the review's steps are drawn in: print, soft, tile, clay or line. */
-export type DrawnPick = 'j' | 'k' | 'l' | 'm' | 'n'
 interface Picked {
   steps: StepsLook
-  drawn: DrawnPick
   texture: TexturePick
   nav: NavPick
 }
-const FIRST: Picked = { steps: '2', drawn: 'l', texture: 'f', nav: 'a' }
+const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -92,7 +80,8 @@ export function useLab() {
   useEffect(() => {
     const url = new URL(window.location.href)
     for (const k of KEYS) url.searchParams.set(k, picked[k])
-    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket', 'review']) url.searchParams.delete(old)
+    for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket', 'review', 'drawn'])
+      url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
   }, [picked])
 
@@ -117,9 +106,9 @@ export function useLab() {
 export function LabBar(lab: ReturnType<typeof useLab>) {
   return (
     <div
-      className={s.bar}
+      className={cx(s.bar, lab.nav === 'e' && s.raised)}
       role="group"
-      aria-label="Directions for the review’s steps and their drawings, the page’s texture and the nav (prototype)"
+      aria-label="Directions for the review’s steps, the page’s texture and the nav (prototype)"
     >
       {KEYS.map((k) => (
         <span key={k} className={s.group}>

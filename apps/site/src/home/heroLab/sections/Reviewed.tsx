@@ -3,7 +3,6 @@ import { useRef } from 'react'
 import { cx } from '../../../lib/cx'
 import { KM } from '../../story/Altitude'
 import st from '../../story/Story.module.css'
-import type { IsoStyle } from './Iso'
 import { ReviewGraph, useBeat } from './ReviewGraph'
 import r from './Reviewed.module.css'
 import { Steps, type StepsLook } from './Steps'
@@ -18,7 +17,7 @@ import { Steps, type StepsLook } from './Steps'
  * graph's: under it, or, Beside, stacked by the heading.
  */
 
-export function Reviewed({ look, drawn }: { look: StepsLook; drawn: IsoStyle }) {
+export function Reviewed({ look }: { look: StepsLook }) {
   const clock = useRef<HTMLDivElement>(null)
   const at = useBeat(clock)
   const words = (
@@ -38,7 +37,7 @@ export function Reviewed({ look, drawn }: { look: StepsLook; drawn: IsoStyle }) 
         {look === '4' ? (
           <div className={r.beside}>
             {words}
-            <Steps look={look} at={at} drawn={drawn} />
+            <Steps look={look} at={at} />
           </div>
         ) : (
           words
@@ -46,7 +45,7 @@ export function Reviewed({ look, drawn }: { look: StepsLook; drawn: IsoStyle }) 
         <div ref={clock} className={r.frame}>
           <ReviewGraph tone="light" at={at} />
         </div>
-        {look !== '4' && <Steps look={look} at={at} drawn={drawn} />}
+        {look !== '4' && <Steps look={look} at={at} />}
       </div>
     </section>
   )

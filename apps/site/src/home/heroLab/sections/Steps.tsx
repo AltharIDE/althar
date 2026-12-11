@@ -1,20 +1,19 @@
 import type { CSSProperties } from 'react'
 
 import { cx } from '../../../lib/cx'
-import { Iso, type IsoKind, type IsoStyle } from './Iso'
+import { Iso, type IsoKind } from './Iso'
 import x from './Steps.module.css'
 
 /*
  * PROTOTYPE (heroLab): what the review's graph shows, said in three steps
  * under it or beside its words, four ways, the lab's bar picking one (1 to
  * 4). 1, Words: as it was, three columns of a name and two lines. 2, Drawn:
- * each step an isometric drawing in print (Iso), framed as the features'
- * drawings are, its name and one short line under it. 3, In step: the
+ * each step an isometric drawing as tiles (Iso), in a short frame as the
+ * features' drawings are, its name and one short line under it. 3, In step: the
  * names on a rail under the graph, each lit while the graph is at it, its
  * part of the rail filling as it goes. 4, Beside: the drawings stacked down
  * beside the heading, a name and a line by each, and nothing under the
  * graph. Where the graph keeps time (its beat), the step it's at is lit.
- * The drawings in the style the bar has on (Iso's, J to N).
  */
 
 export type StepsLook = '1' | '2' | '3' | '4'
@@ -51,8 +50,8 @@ const BEAT = 780
 
 const stateOf = (step: (typeof STEPS)[number], at: number) => (at >= step.to ? 'done' : at >= step.from ? 'now' : 'next')
 
-/** `at`: the beat the graph is on; `drawn`: the style of the drawings. */
-export function Steps({ look, at, drawn, className }: { look: StepsLook; at: number; drawn: IsoStyle; className?: string }) {
+/** `at`: the beat the graph is on. */
+export function Steps({ look, at, className }: { look: StepsLook; at: number; className?: string }) {
   if (look === '1')
     return (
       <ul className={cx(x.words, className)}>
@@ -70,7 +69,7 @@ export function Steps({ look, at, drawn, className }: { look: StepsLook; at: num
         {STEPS.map((s) => (
           <li key={s.title}>
             <div className={x.frame} data-on={stateOf(s, at) === 'now' || undefined}>
-              <Iso kind={s.kind} look={drawn} on={stateOf(s, at) === 'now'} className={x.iso} />
+              <Iso kind={s.kind} on={stateOf(s, at) === 'now'} className={x.iso} />
             </div>
             <b>{s.title}</b>
             <span>{s.line}</span>
@@ -100,7 +99,7 @@ export function Steps({ look, at, drawn, className }: { look: StepsLook; at: num
     <ol className={cx(x.beside, className)}>
       {STEPS.map((s) => (
         <li key={s.title} data-on={stateOf(s, at) === 'now' || undefined}>
-          <Iso kind={s.kind} look={drawn} on={stateOf(s, at) === 'now'} className={x.small} />
+          <Iso kind={s.kind} on={stateOf(s, at) === 'now'} className={x.small} />
           <span className={x.words2}>
             <b>{s.title}</b>
             <span>{s.line}</span>

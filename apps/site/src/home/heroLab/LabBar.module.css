@@ -54,6 +54,9 @@
 }
 .option[aria-pressed='true'] kbd { background: var(--n-4); }
 
+/* Over the dock, it stands above it. */
+.raised { bottom: 80px; }
+
 /* Short of room for every name, only the pressed option in each group is named; the rest by their keys, named as you point at them. */
 @media (max-width: 1499px) {
   .option { padding: 0 6px; }
@@ -64,4 +67,5 @@
   .bar { bottom: 10px; padding-left: 6px; }
   .name { display: none; }
   .bar { column-gap: 12px; }
+  .raised { bottom: 80px; }
 }

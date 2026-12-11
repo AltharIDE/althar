@@ -1,0 +1,43 @@
+/* PROTOTYPE (heroLab): the lens's glass and colours (shared/Nav.module.css), for the lab's other navs. */
+
+.toned {
+  --ln-turn: 440ms cubic-bezier(0.65, 0, 0.35, 1);
+  --ln-ink: var(--t-1); --ln-ink-2: var(--t-2); --ln-point: var(--live); --ln-wash: rgba(20, 20, 28, 0.06);
+  --ln-way: var(--t-1); --ln-way-ink: #fff; --ln-rule: rgba(20, 20, 28, 0.1);
+  /* The page being read: a sheet lifted off the glass, as the app's tab with the window is. */
+  --ln-lift: #fff; --ln-lift-edge: 0 0 0 0.5px rgba(20, 20, 28, 0.1), 0 1px 2px rgba(40, 32, 20, 0.12);
+  color: var(--ln-ink);
+}
+.toned[data-tone] {
+  --ln-ink: #fff; --ln-ink-2: rgba(255, 255, 255, 0.78); --ln-point: #fff; --ln-wash: rgba(255, 255, 255, 0.12);
+  --ln-way: #fff; --ln-way-ink: var(--live); --ln-rule: rgba(255, 255, 255, 0.2);
+  --ln-lift: rgba(255, 255, 255, 0.16); --ln-lift-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.24);
+}
+.toned[data-tone='ink'] { --ln-way-ink: #141417; }
+
+.glass, .tint, .graphite { position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; }
+.glass {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.46));
+  -webkit-backdrop-filter: blur(20px) saturate(2) brightness(1.04);
+  backdrop-filter: blur(20px) saturate(2) brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    0 0 0 0.5px rgba(20, 20, 28, 0.12), 0 8px 24px -12px rgba(40, 32, 20, 0.3);
+}
+.tint {
+  background: linear-gradient(to bottom, rgba(16, 22, 110, 0.62), rgba(10, 14, 80, 0.7));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 10px 30px -12px rgba(10, 14, 90, 0.5);
+  opacity: 0; transition: opacity var(--ln-turn);
+}
+.graphite {
+  background: linear-gradient(to bottom, rgba(30, 30, 38, 0.72), rgba(14, 14, 20, 0.8));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 10px 30px -12px rgba(0, 0, 0, 0.5);
+  opacity: 0; transition: opacity var(--ln-turn);
+}
+[data-tone='light'] > .tint { opacity: 1; }
+[data-tone='ink'] > .graphite { opacity: 1; }
+[data-tone] :focus-visible { outline-color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tint, .graphite { transition: none; }
+}
