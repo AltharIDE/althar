@@ -1160,6 +1160,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         defineTool({
           name: 'show_pictures',
           roles: POOL,
+          inChat: true,
           failed,
           description: `Shows the person pictures in your thread, at any time, with a step open or none: when they ask to see something, show it this way rather than naming the files. Each is a PNG, JPEG, GIF or WebP file in your folder (a lead's worktree and its scratch folder; the coordinator's copies), by its path, with a caption saying what it shows; up to ${SHOWN_MOST} at once, in the order given, each up to 20 MB. Althar keeps a copy, so they stay once the worktree is gone; the files needn't be committed. What shows your step's work still goes in finish_step's evidence when you finish it.`,
           input: {

@@ -124,6 +124,10 @@ export class Queries extends Context.Service<
      * its card out, and the calls that wait. What the Dock's badge and the notifications go by; it works no card out.
      */
     readonly waiting: Effect.Effect<Waiting, unknown>
+    /** This device's place for the person's chats with no project, by its id; null where the home keeps none (home.ts). */
+    readonly computerPlace: Effect.Effect<string | null, SqlError.SqlError>
+    /** The tasks a person pinned in a project, latest first: theirs alone (home.ts). */
+    pins(actorId: string, projectId: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** The projects a link names, newest first: the one whose id it is, else each with the repository it names (links.ts). */
     projectsNamed(named: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** A project's pulse, as the head of its settings shows it: when it was made, and its tasks merged each day of the last 26 weeks. */

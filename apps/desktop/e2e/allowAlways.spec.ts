@@ -104,7 +104,7 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
 
     // On the home, its card offers the same: always allow, from beside Allow once.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
-    const needs = page.getByRole('region', { name: /needs? you/ })
+    const needs = page.getByRole('region', { name: 'Needs you' })
     const status = needs.getByRole('article', { name: 'Run git status -s' })
     const tests = needs.getByRole('article', { name: 'Run npm test' })
     await expect(status.getByText('git status -s', { exact: true })).toBeVisible()

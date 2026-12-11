@@ -697,7 +697,7 @@ CREATE TRIGGER finder_link_update AFTER UPDATE ON external_links BEGIN
 
 CREATE VIEW finder_conversation_source AS SELECT t.id AS source_id, t.project_id, t.id AS thread_id, NULL AS task_id, NULL AS item_id,
       p.name || '’s conversation' AS title, '' AS body, '' AS ref, NULL AS url, t.created_at AS changed_at, '' AS state
-    FROM threads t JOIN projects p ON p.id = t.project_id WHERE t.kind = 'coordinator';
+    FROM threads t JOIN projects p ON p.id = t.project_id WHERE t.kind = 'coordinator' AND p.kind = 'repository';
 
 CREATE TABLE finder_dirty (
   source TEXT NOT NULL,
@@ -1100,6 +1100,17 @@ CREATE INDEX permission_requests_by_tool_call ON permission_requests (provider_s
 
 CREATE INDEX permission_requests_open ON permission_requests (provider_session_id) WHERE state = 'open';
 
+CREATE TABLE pins (
+  actor_id TEXT NOT NULL REFERENCES actors (id),
+  task_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  pinned_at TEXT NOT NULL CHECK (pinned_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  PRIMARY KEY (actor_id, task_id),
+  FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id) ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX pins_latest ON pins (actor_id, project_id, pinned_at);
+
 CREATE TABLE plan_usage_readings (
   account_id TEXT NOT NULL REFERENCES agent_accounts (id),
   agent_id TEXT NOT NULL,
@@ -1248,13 +1259,17 @@ CREATE TABLE "projects" (
   ink TEXT NOT NULL DEFAULT 'clay' CHECK (ink IN ('clay', 'ochre', 'sand', 'olive', 'moss', 'teal', 'slate', 'indigo', 'plum', 'rose', 'brick', 'umber')),
   tracker_connection_id TEXT REFERENCES connections (id),
   tracker_container_id TEXT CHECK (tracker_container_id IS NULL OR tracker_connection_id IS NOT NULL),
-  tracker_container_name TEXT CHECK ((tracker_container_name IS NULL) = (tracker_container_id IS NULL))
+  tracker_container_name TEXT CHECK ((tracker_container_name IS NULL) = (tracker_container_id IS NULL)),
+  kind TEXT NOT NULL DEFAULT 'repository' CHECK (kind IN ('repository', 'computer')),
+  device_id TEXT REFERENCES devices (id) CHECK ((device_id IS NOT NULL) = (kind = 'computer'))
 ) STRICT;
 
 CREATE TRIGGER finder_project_name AFTER UPDATE OF name ON projects WHEN new.name != old.name BEGIN
     INSERT INTO finder_dirty (source, source_id) SELECT 'conversation', id FROM threads WHERE project_id = new.id AND kind = 'coordinator'
       ON CONFLICT(source, source_id) DO NOTHING;
   END;
+
+CREATE UNIQUE INDEX projects_computer ON projects (device_id) WHERE kind = 'computer';
 
 CREATE TABLE provider_sessions (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'sess_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),

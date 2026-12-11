@@ -8611,7 +8611,8 @@
                     "folder_in_use",
                     "folder_in_way",
                     "no_lead",
-                    "pull_open"
+                    "pull_open",
+                    "no_board"
                   ],
                   "type": "string"
                 },
@@ -8628,7 +8629,8 @@
                           "folder_in_use",
                           "folder_in_way",
                           "no_lead",
-                          "pull_open"
+                          "pull_open",
+                          "no_board"
                         ]
                       }
                     }
@@ -17824,6 +17826,26 @@
     "Machine": {
       "additionalProperties": true,
       "properties": {
+        "chats": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "computer": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": ["projectId", "computer"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cores": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -33748,6 +33770,31 @@
         "$ref": "#/$defs/PhoneAccess"
       }
     },
+    "GetPins": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": ["projectId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
     "GetPlaces": {
       "admin": false,
       "error": {
@@ -36604,6 +36651,34 @@
           }
         },
         "required": ["commandId", "kind", "name", "way"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "PinTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId", "pinned"],
         "type": "object"
       },
       "socket": true,
