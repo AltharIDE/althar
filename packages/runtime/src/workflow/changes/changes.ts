@@ -989,6 +989,8 @@ export class Changes extends Context.Service<
       const {
         arrive,
         checksSent,
+        nudgeOf,
+        nudgeReceived,
         fixesOf,
         fixingOn,
         handsOf,
@@ -1168,10 +1170,11 @@ export class Changes extends Context.Service<
        * pushed or asked to be, no rerun since, no line for the person. Not
        * where the person spoke since, when they are at it together.
        */
-      const unsettledChecks = (taskId: string) =>
+      const unsettledChecks = (taskId: string, byTurn?: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const left: Array<{
+            readonly key: string
             readonly link: LinkRow
             readonly snapshot: Snapshot
             readonly told: { readonly at: string; readonly id: string }
@@ -1183,12 +1186,12 @@ export class Changes extends Context.Service<
             const snapshot = yield* decodeSnapshot(link.snapshot)
             if (snapshot.headSha === null) continue
             const told = yield* toldOf(link, snapshot.headSha)
-            if (told === undefined) continue
+            if (told === undefined || (byTurn !== undefined && (yield* checksSent(link.id, told.at, byTurn)).length === 0)) continue
             const [reran] = yield* sql<{ one: number }>`
               SELECT 1 AS one FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
                 AND kind = 'checks_rerun' AND json_extract(payload, '$.sha') = ${snapshot.headSha} AND observed_at >= ${told.at} LIMIT 1`
             if (reran !== undefined || (yield* askedOf(taskId, snapshot.url)).length > 0) continue
-            left.push({ link, snapshot, told })
+            left.push({ key: `${link.id}:${told.id}`, link, snapshot, told })
           }
           return left
         })
@@ -1248,10 +1251,7 @@ export class Changes extends Context.Service<
           yield* touchCard(link.taskId)
         })
 
-      /*
-       * Tasks whose failing checks wait for a lead that ended its turn but is
-       * still at work, by thread: so they are waited for once.
-       */
+      /** Each failure waits once for its lead to finish. A later failure can start its own wait. */
       const holdingChecks = new Set<string>()
 
       /**
@@ -1267,7 +1267,7 @@ export class Changes extends Context.Service<
        * be asked, once. One the person stopped was theirs to stop (`taken`),
        * and one another agent took over from carries on in that one.
        */
-      const lookAtChecks = (event: LiveEvent, waited: boolean): Effect.Effect<void, unknown, Store> =>
+      const lookAtChecks = (event: LiveEvent, waited?: ReadonlySet<string>): Effect.Effect<void, unknown, Store> =>
         Effect.gen(function* () {
           const gone = event._tag === 'SessionEnded' && event.state === 'lost'
           if (!gone && (event._tag !== 'TurnEnded' || event.state === 'interrupted' || event.errorClass === 'usage_limit')) return
@@ -1286,18 +1286,32 @@ export class Changes extends Context.Service<
           const [asking] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'question' AND state = 'open' LIMIT 1`
           if (asking !== undefined || (yield* roundUnderWay(taskId))) return
-          if ((yield* unsettledChecks(taskId)).length === 0) return
+          const byTurn = event._tag === 'TurnEnded' ? event.turnId : undefined
           // Not at once: a lead may say what it did just after its turn, and one at work still is waited for. Its agent going
           // meanwhile is looked at as it goes.
-          if (!waited && !gone) {
-            if (holdingChecks.has(event.threadId)) return
-            holdingChecks.add(event.threadId)
+          if (waited === undefined && !gone) {
+            if ((yield* unsettledChecks(taskId)).length === 0) return
+            // A poll keeps its send under this lock. The ending turn must have heard the failure it's being asked about.
+            const holding = new Set<string>()
+            for (const { key, link, told } of yield* locked(taskId)(unsettledChecks(taskId, byTurn))) {
+              // An old ending must not reserve the wait for a reminder it could not have heard.
+              const nudge = yield* nudgeOf(link, `nudged:${told.id}`, told.at)
+              if (nudge !== undefined && byTurn !== undefined && !(yield* nudgeReceived(nudge, byTurn))) continue
+              if (holdingChecks.has(key)) continue
+              holdingChecks.add(key)
+              holding.add(key)
+            }
+            if (holding.size === 0) return
             return yield* followUps.later(
               'Changes.checksAfterTurn',
               Effect.sleep(reportsWithin).pipe(
                 Effect.andThen(sessions.untilIdle(event.threadId, busyUpTo)),
-                Effect.ensuring(Effect.sync(() => holdingChecks.delete(event.threadId))),
-                Effect.flatMap((done) => (done === 'gone' ? Effect.void : lookAtChecks(event, true))),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    for (const key of holding) holdingChecks.delete(key)
+                  }),
+                ),
+                Effect.flatMap((done) => (done === 'gone' ? Effect.void : lookAtChecks(event, holding))),
                 Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks after the lead was done', cause)),
                 provide,
               ),
@@ -1306,26 +1320,31 @@ export class Changes extends Context.Service<
           }
           yield* locked(taskId)(
             Effect.gen(function* () {
-              for (const { link, snapshot, told } of yield* unsettledChecks(taskId)) {
+              for (const { key, link, snapshot, told } of yield* unsettledChecks(taskId, byTurn)) {
+                if (waited !== undefined && !waited.has(key)) continue
                 const failing = snapshot.checks?.failing ?? []
                 // Asked once for each time it was told, it is asked to finish, started again where its agent went; asked, and
                 // ending so again, or not started again, they are the person's.
-                if (yield* heard(link, 'checks_nudged', `nudged:${told.id}`, { sha: snapshot.headSha })) {
+                const nudgeKey = `nudged:${told.id}`
+                const nudge = yield* nudgeOf(link, nudgeKey, told.at)
+                if (nudge === undefined) {
                   const name = nameOf(snapshot)
                   const asked = yield* tellLead(
                     link,
                     [gone ? checksGoneForLead(name, failing) : checksUnsettledForLead(name, failing)],
                     true,
+                    'turn',
+                    { key: nudgeKey, sha: snapshot.headSha },
                   ).pipe(
-                    Effect.as(true),
                     Effect.catchCause((cause) =>
                       Effect.as(Effect.logWarning('Could not start the lead again to see its checks through', cause), false),
                     ),
                   )
                   if (asked) continue
-                }
+                } else if (byTurn !== undefined && !(yield* nudgeReceived(nudge, byTurn))) continue
                 const why = unsettledLine(failing, gone ? 'gone' : 'ended')
                 yield* heard(link, 'checks_handed', `handed:${snapshot.headSha}:${yield* timestamp}`, { sha: snapshot.headSha, why })
+                yield* withdrawChecks(link.id)
                 yield* sayOn(link, why)
                 yield* touchCard(taskId)
               }
@@ -1347,7 +1366,7 @@ export class Changes extends Context.Service<
                 look(event, false).pipe(
                   Effect.catchCause((cause) => Effect.logWarning('Could not look at a conflict the lead was resolving', cause)),
                 ),
-                lookAtChecks(event, false).pipe(
+                lookAtChecks(event).pipe(
                   Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks the lead was to fix', cause)),
                 ),
               ),

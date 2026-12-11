@@ -16,7 +16,7 @@ import { FIX_ROUNDS } from '../../../src/workflow/changes/changeRecords'
 import { Queries } from '../../../src/read/queries/queries'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { callTool, fakeConnectors, HOST, hosted, items, onTestClock, runtime, until } from '../../support/support'
+import { callTool, endTurn, fakeConnectors, HOST, hosted, items, onTestClock, runtime, settle, until } from '../../support/support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, pushByHand } from '../../support/changesSupport'
 
@@ -420,6 +420,92 @@ describe('a change whose checks Althar sees through', () => {
       const started = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId}`
       assert.lengthOf(started, 2)
       toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
+  it.live('does not use an earlier turn ending to nudge the lead about a later check failure', () => {
+    const { working, bare } = hosted()
+    let state: 'running' | 'failed' = 'running'
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare), checksFor: () => [{ ...failing, state }] })
+    github.addRepository(['meridian', 'api'])
+    // The turn that actually hears the failure is interrupted, so its ending must not send a nudge either.
+    const agent = script({ lead: [did, [{ end: 'cancelled' }], [{ end: 'cancelled' }]] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
+      const threadId = running!.threadId
+      const sql = yield* SqlClient.SqlClient
+      const turns = sql<{ id: string; state: string }>`SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY rowid`
+      const [original] = yield* until(turns, (all) => all[0]?.state === 'completed')
+      state = 'failed'
+      const [, interrupted] = yield* until(turns, (all) => all[1]?.state === 'interrupted')
+      yield* settle()
+      // The first turn's follow-up reaches Changes after the checks were delivered to the second turn.
+      yield* endTurn({ threadId, turnId: original!.id, state: 'completed' })
+      yield* settle()
+
+      const nudges = sql`SELECT id FROM observations WHERE kind = 'checks_nudged'`
+      assert.isEmpty(yield* nudges)
+      // Model dispatch being refused after preparing its delivery row. The same input is then received by the retry.
+      const [input] = yield* sql<{
+        id: string
+      }>`SELECT user_input_id AS id FROM turn_delivery_inputs WHERE delivery_id = ${interrupted!.id}`
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM record_events WHERE aggregate_id = ${interrupted!.id} AND type = 'turn_delivery.prompt_sent'`
+          yield* sql`UPDATE user_inputs SET state = 'queued' WHERE id = ${input!.id}`
+        }),
+      )
+      yield* (yield* Sessions).wake(threadId)
+      yield* until(turns, (all) => all[2]?.state === 'interrupted')
+      yield* endTurn({ threadId, turnId: interrupted!.id, state: 'failed', errorClass: 'turn_in_progress' })
+      yield* settle()
+      assert.isEmpty(yield* nudges)
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
+  it.live('does not hand checks to the person on an ending from before their reminder was received', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare), checksFor: () => [failing] })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({ lead: [did, [], [{ end: 'cancelled' }]] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const [opened] = yield* until(cards(projectId), (all) => all[0]?.change != null)
+      const threadId = opened!.threadId
+      const sql = yield* SqlClient.SqlClient
+      const turns = sql<{ id: string; state: string }>`SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY rowid`
+      const [, failed, reminder] = yield* until(turns, (all) => all[2]?.state === 'interrupted')
+      yield* settle()
+      // The end of the turn that caused the reminder is given again. Its agent was never given that reminder in this turn.
+      yield* endTurn({ threadId, turnId: failed!.id, state: 'completed' })
+      yield* settle()
+
+      const handed = sql`SELECT id FROM observations WHERE kind = 'checks_handed'`
+      assert.isEmpty(yield* handed)
+      played(agent)
+      assert.include(toldLead(agent)[2], 'Your turn ended')
+
+      // The input can be committed before the observation is recorded, as if the runtime stopped between those writes.
+      const nudges = sql<{ inputId: string }>`SELECT json_extract(payload, '$.inputId') AS input_id
+        FROM observations WHERE kind = 'checks_nudged'`
+      const originals = yield* nudges
+      assert.lengthOf(originals, 1)
+      assert.isString(originals[0]?.inputId)
+      yield* sql`DELETE FROM observations WHERE kind = 'checks_nudged'`
+      yield* endTurn({ threadId, turnId: failed!.id, state: 'completed' })
+      yield* settle()
+      assert.deepStrictEqual(yield* nudges, originals)
+      assert.lengthOf(yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE 'Your turn ended%'`, 1)
+
+      // A stale end cannot take the wait from the next ending that did hear the reminder.
+      yield* endTurn({ threadId, turnId: failed!.id, state: 'completed' })
+      yield* endTurn({ threadId, turnId: reminder!.id, state: 'completed' })
+      yield* settle()
+      assert.lengthOf(yield* handed, 1)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
