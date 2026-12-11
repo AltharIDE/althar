@@ -13,10 +13,11 @@ import w from './Wall.module.css'
 /*
  * PROTOTYPE (heroLab): the design section, as picked (round twenty-four's
  * Wall), right after the hero: a wall of work round the section's heading
- * (a poster, a record, a bakery's mark, an app's screen and the colours
- * they keep, drawn here, Piece.tsx; a dreamscape in felt, a heron watering
- * the office's plants, lunch beside a parked car, a glass card, a chair and
- * a lamp, made with ChatGPT and sent by the person), with what people said of it on it: chips
+ * (lunch beside a parked car, a glass card, a chair and a lamp, a heron
+ * watering the office's plants, sent by the person; a poster, an app's
+ * screen and the colours they keep, drawn here, Piece.tsx; nearer, out of
+ * focus, a record's sleeve, a bakery's mark and a dreamscape in felt), with
+ * what people said of it on it: chips
  * in their colours, a note, arrows drawn by hand from what was said to what
  * it's about. Those nearest the foot stand out of focus. The arrows draw
  * themselves, and the chips come, once it's in view; the boards drift. A
@@ -36,8 +37,8 @@ export function Wall({ head }: { head: ReactNode }) {
       <div className={w.head}>{head}</div>
 
       {/* Over the heading. */}
-      <Board at={{ x: '0%', y: '6%', w: '12.5%', turn: -5, late: 1 }} className={w.edge}>
-        <Picture src={dream} ratio="3 / 4" />
+      <Board at={{ x: '0%', y: '5%', w: '12.5%', turn: -5, late: 1 }} className={w.edge}>
+        <Picture src={cafe} ratio="735 / 980" />
       </Board>
       <Piece
         kind="poster"
@@ -46,29 +47,29 @@ export function Wall({ head }: { head: ReactNode }) {
         at={{ x: '16%', y: '3%', w: '15.5%', turn: 2.5, late: 4 }}
         className={w.p1}
       />
-      <Piece kind="mark" at={{ x: '36%', y: '3.5%', w: '11%', turn: -3, late: 6 }} className={w.type} />
+      <Board at={{ x: '35.5%', y: '3%', w: '12%', turn: -3, late: 6 }} className={w.type}>
+        <Picture src={card} ratio="1 / 1" />
+      </Board>
       <Swatches at={{ x: '50.5%', y: '5%', w: '17%', turn: 4, late: 2 }} className={w.sw} />
-      <Piece kind="record" at={{ x: '71%', y: '2%', w: '14%', turn: -2.5, late: 7 }} className={w.rec} />
+      <Board at={{ x: '70.5%', y: '3%', w: '16%', turn: -2.5, late: 7 }} className={w.rec}>
+        <Picture src={chair} ratio="4 / 3" />
+      </Board>
       <Note by="@ana" at={{ x: '89%', y: '14%', w: 'clamp(120px, 10.5%, 150px)', turn: 6, late: 3 }} className={w.edge}>
-        Side B. Trust me.
+        The blue lamp, though.
       </Note>
 
       {/* Beside it. */}
-      <Piece kind="app" at={{ x: '0.5%', y: '42%', w: '19%', turn: 3, late: 5 }} className={w.side} />
+      <Piece kind="app" at={{ x: '0%', y: '40.5%', w: '22.5%', turn: 3, late: 5 }} className={w.app} />
       <Board at={{ x: '85%', y: '39%', w: '13%', turn: -4, late: 8 }} className={w.side}>
         <Picture src={heron} ratio="2 / 3" />
       </Board>
 
       {/* Under it, nearer, out of focus. */}
-      <Board at={{ x: '7%', y: '76%', w: '17%', turn: -3, blur: 2, late: 2.5 }} className={w.n1}>
-        <Picture src={cafe} ratio="540 / 400" />
+      <Piece kind="record" at={{ x: '8%', y: '76%', w: '14%', turn: -3, blur: 2, late: 2.5 }} className={w.n1} />
+      <Board at={{ x: '41%', y: '79%', w: '11%', turn: 3, blur: 4, late: 6.5 }} className={w.n2}>
+        <Picture src={dream} ratio="3 / 4" />
       </Board>
-      <Board at={{ x: '40%', y: '80%', w: '13%', turn: 3, blur: 4, late: 6.5 }} className={w.n2}>
-        <Picture src={card} ratio="1 / 1" />
-      </Board>
-      <Board at={{ x: '66%', y: '77%', w: '15%', turn: 4, blur: 2.5, late: 4.5 }} className={w.n3}>
-        <Picture src={chair} ratio="4 / 3" />
-      </Board>
+      <Piece kind="mark" at={{ x: '67%', y: '77%', w: '11.5%', turn: 4, blur: 2.5, late: 4.5 }} className={w.n3} />
 
       {/* What was said, and to what. */}
       <Chip tone="lilac" at={{ x: '20%', y: '37%', turn: -2 }} className={w.c1}>
@@ -83,7 +84,6 @@ export function Wall({ head }: { head: ReactNode }) {
         Keep this one
       </Chip>
       <Scrawl w={40} h={50} d="M12 46 C6 32 10 18 24 6" at={{ x: '84.5%', y: '70.5%', w: '2.6%' }} className={w.a3} />
-      <Scrawl w={110} h={70} d="M6 10 C40 6 70 26 92 58" at={{ x: '17%', y: '60%', w: '6.4%' }} className={w.a4} />
 
       <Cursor ref={you} who="you" at={{ x: '31%', y: '26%' }} className={w.you} />
       <Cursor who="ana" at={{ x: '94%', y: '33%', late: 3 }} className={w.ana} />

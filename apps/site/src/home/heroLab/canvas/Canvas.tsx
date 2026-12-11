@@ -11,18 +11,13 @@ import { Wall } from './Wall'
  * placeholder, as the hero's line is.
  */
 
-const SOON = 'Canvases'
 const LINE =
   'Your agents draw the page, the mockup or three directions to choose from, right beside the conversation. Point at a spot and say what you’d change, or pick one, and it’s drawn again.'
 
-/** The section's heading: the pill, the words and the line, standing in the middle of the wall. */
+/** The section's heading: the words and the line, standing in the middle of the wall. */
 function Head() {
   return (
     <div className={cx(pk.head, c.head)}>
-      <p className={pk.soon}>
-        <i aria-hidden="true" />
-        {SOON}
-      </p>
       <h2 id="canvas-h" className={pk.title}>
         A home for <em>creative folks.</em>
       </h2>
