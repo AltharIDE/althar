@@ -21,6 +21,8 @@
 .computers {
   container-type: inline-size;
   display: grid;
+  /* the page's own space between sections, as its other sections have it */
+  gap: 30px;
   min-width: 0;
 }
 /* Settings' own groups, the rule between them fainter */
@@ -237,8 +239,11 @@
   font-size: 11.5px;
   text-overflow: ellipsis;
 }
-.settings.settings {
-  padding: 2px 20px;
+/* the home's own settings under its glance, each on its own panel: never a card in a card */
+.settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
 }
 .foot.foot {
   align-items: center;

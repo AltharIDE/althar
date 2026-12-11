@@ -736,7 +736,7 @@ function HomeSheet({
               </SheetFact>
             </div>
           </div>
-          {settings !== undefined && settings !== null && <div className={cx(tt.sheet, s.settings)}>{settings}</div>}
+          {settings !== undefined && settings !== null && <div className={s.settings}>{settings}</div>}
         </div>
       </ControlDetail>
     </div>

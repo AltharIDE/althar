@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { AgentStatus } from '@althar/contracts'
+
 import type { Section } from '../../../../../src/renderer/features/settings/setting/sections'
 import { SettingsPage } from '../../../../../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../../../../../src/renderer/features/start/useStart'
@@ -12,7 +14,7 @@ import { withServices } from '../../../../render'
 /*
  * Settings › Agents: the agents as modules, each opening in place of the page, with More agents giving way to it; a sign-in
  * under way lasting from the page to the agent and from one section to another; and an agent turned off saying so rather
- * than that it needs the person.
+ * than that it needs the person. Those Althar runs that aren't on the home are under More agents, to install.
  */
 
 function Settings() {
@@ -72,5 +74,57 @@ describe('the agents, as modules', () => {
     await waitFor(async () => expect(within(await agentsList()).getByRole('button', { name: /^OpenCode\s*Off/ })).toBeTruthy())
     expect(within(await agentsList()).queryByRole('button', { name: /^OpenCode\s*Signed out/ })).toBeNull()
     expect(screen.getByRole('switch', { name: 'Use OpenCode' }).getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('puts the agents not on this Mac under More agents, the easiest to have first, each with its way to have it', async () => {
+    const codex = agents.find((agent) => agent.id === 'codex')!
+    const away = (id: string, name: string, more: Partial<AgentStatus>): AgentStatus => ({
+      ...codex,
+      id,
+      name,
+      installed: false,
+      accounts: [],
+      download: null,
+      guide: null,
+      ...more,
+    })
+    const status = vi.fn(async () => ({
+      apiVersion: 1,
+      appVersion: '0.0.0',
+      agents: [
+        ...agents,
+        away('mistral-vibe', 'Mistral Vibe', { guide: 'https://github.com/mistralai/mistral-vibe' }),
+        away('antigravity', 'Google Antigravity', { download: null, noBuild: true }),
+        away('copilot', 'GitHub Copilot CLI', {
+          download: { size: '38 MB', installing: false, pinned: null },
+          guide: 'https://gh.io/copilot-install',
+        }),
+      ],
+    }))
+    // The download runs on until the test ends, so the module is seen downloading.
+    const { client } = fakeClient({ status, installAgent: vi.fn(() => new Promise<void>(() => {})) })
+    withServices(<Settings />, client)
+    const toInstall = await screen.findByRole('list', { name: 'Agents to install' })
+    expect(within(await agentsList()).queryByRole('button', { name: /^Mistral Vibe/ })).toBeNull()
+    expect(
+      within(toInstall)
+        .getAllByRole('button', { name: /^(GitHub|Mistral|Google)/ })
+        .map((one) => one.textContent),
+    ).toEqual(['GitHub Copilot CLIAbout 38 MB', 'Mistral VibeMistral AI', 'Google AntigravityGoogle · no build for this Mac'])
+    // Its maker's guide, where Althar doesn't download it; nothing to press where there is no build.
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    await userEvent.click(within(toInstall).getByRole('button', { name: 'How to install Mistral Vibe' }))
+    expect(open).toHaveBeenCalledWith('https://github.com/mistralai/mistral-vibe', '_blank')
+    open.mockRestore()
+    expect(within(toInstall).queryByRole('button', { name: /(Download|How to install) Google Antigravity/ })).toBeNull()
+    // Althar's own download, pressed right there: it says so at once.
+    await userEvent.click(within(toInstall).getByRole('button', { name: 'Download GitHub Copilot CLI' }))
+    expect(client.installAgent).toHaveBeenCalledWith({ agentId: 'copilot' })
+    expect(within(toInstall).getByRole('button', { name: /^GitHub Copilot CLI\s*Downloading…/ })).toBeTruthy()
+    expect(within(toInstall).getByRole('button', { name: 'Download GitHub Copilot CLI' }).getAttribute('aria-busy')).toBe('true')
+    // Pressed, one opens in place to its page.
+    await userEvent.click(within(toInstall).getByRole('button', { name: /^Mistral Vibe/ }))
+    expect(screen.getByRole('region', { name: 'Mistral Vibe isn’t on this Mac' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'More agents' })).toBeNull()
   })
 })

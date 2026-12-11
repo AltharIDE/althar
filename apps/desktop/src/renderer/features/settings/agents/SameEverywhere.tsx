@@ -5,7 +5,6 @@ import { Button, Dialog, Problem, VisuallyHidden } from '@althar/ui/primitives'
 import {
   serverTilesText,
   SettingDrill,
-  SettingGroup,
   SettingItem,
   SettingItems,
   SettingList,
@@ -21,8 +20,8 @@ import c from './ToolSections.module.css'
 import { toolText } from './ToolItem'
 
 /*
- * The person's agents outside Althar, at the foot of MCP servers and of Skills: Same servers everywhere (or skills),
- * a switch whose why is under its ⓘ. Turning the servers' on says first what each agent gets and what it leaves alone;
+ * Same servers everywhere (or skills), on its own panel under the person's servers (or skills), in their section: a
+ * switch whose why is under its ⓘ. Turning the servers' on says first what each agent gets and what it leaves alone;
  * the skills' only link, so theirs turns on at once. Turning either off asks whether what it copied or linked stays.
  * While it has changed something in the servers, What it changed counts it, and opens in place of the page to each
  * change with its Undo, or Put it back for one taken out.
@@ -66,7 +65,7 @@ export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEv
     onSync(false, takeBack)
   }
   return (
-    <SettingGroup title={toolText.outside} headingLevel={2}>
+    <>
       <SettingList>
         <SettingSwitch
           title={words.same}
@@ -164,7 +163,7 @@ export function SameEverywhere({ kind, sync, agents, onSync, onChanges }: SameEv
           }
         />
       )}
-    </SettingGroup>
+    </>
   )
 }
 

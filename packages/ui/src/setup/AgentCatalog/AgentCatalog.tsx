@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { Button } from '../../primitives/Button/Button'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
@@ -8,6 +8,7 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { SettingGroup } from '../Preferences/Preferences'
 import { SettingItem, SettingItems } from '../SettingParts/SettingItem'
 import s from './AgentCatalog.module.css'
+import { CatalogPicker } from './CatalogPicker'
 
 export interface AcpConnectionDraft {
   readonly id: string
@@ -62,10 +63,12 @@ export interface AgentCatalogProps {
   onGuide: (url: string) => void
   /** The rank of the section's name. */
   headingLevel?: HeadingLevel
+  /** First in the section, over the commands added: the agents the app runs that aren't on the computer yet, to install. */
+  children?: ReactNode
 }
 
 const text = {
-  intro: 'Connect another coding agent from the ACP registry, or by its own command.',
+  intro: 'Install one of the agents Althar runs, or connect another from the ACP registry or by its own command.',
   checks: 'A check sends short prompts on the agent’s own account, so sign in with its own tools first.',
 }
 
@@ -91,9 +94,9 @@ export function AgentCatalog({
   onRemove,
   onGuide,
   headingLevel = 2,
+  children,
 }: AgentCatalogProps) {
   const [browse, setBrowse] = useState(false)
-  const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<AcpConnectionDraft | null>(null)
   const add = (item?: CatalogAgent) => {
     setBrowse(false)
@@ -137,6 +140,7 @@ export function AgentCatalog({
         </>
       }
     >
+      {children}
       {error != null && <Problem>{error}</Problem>}
       {connections.length > 0 && (
         <SettingItems label="Added agent connections">
@@ -189,57 +193,16 @@ export function AgentCatalog({
             ],
       )}
       {browse && active && (
-        <Dialog
-          title="Connect an agent"
-          width={620}
-          tall
+        <CatalogPicker
+          items={items}
+          refreshing={refreshing}
+          problem={problem}
           onClose={() => setBrowse(false)}
-          actions={
-            <>
-              <Button variant="quiet" onClick={() => add()}>
-                Use a custom command
-              </Button>
-              <Button busy={refreshing} onClick={onRefresh}>
-                Refresh registry
-              </Button>
-            </>
-          }
-        >
-          <Field aria-label="Search agents" placeholder="Search agents" value={query} onChange={(event) => setQuery(event.target.value)} />
-          {refreshing && (
-            <p className={s.note} role="status">
-              Refreshing the agent registry…
-            </p>
-          )}
-          {problem != null && <Problem size="small">{problem}</Problem>}
-          <ul className={s.results} aria-label="Agent catalog">
-            {items
-              .filter((item) => `${item.name} ${item.description}`.toLowerCase().includes(query.toLowerCase()))
-              .map((item) => (
-                <li key={item.id} className={s.row}>
-                  <div className={s.words}>
-                    <strong>{item.name}</strong>
-                    <span>{item.description}</span>
-                    {item.version !== null && <span>{item.version}</span>}
-                    {item.command === null && <span>{item.problem ?? 'No distribution for this device'}</span>}
-                  </div>
-                  <div className={s.actions}>
-                    {item.guide !== null && (
-                      <Button variant="quiet" size="small" onClick={() => onGuide(item.guide!)}>
-                        Setup
-                      </Button>
-                    )}
-                    <Button size="small" disabled={item.command === null} onClick={() => add(item)}>
-                      Connect {item.name}
-                    </Button>
-                  </div>
-                </li>
-              ))}
-          </ul>
-          {items.every((item) => !`${item.name} ${item.description}`.toLowerCase().includes(query.toLowerCase())) && (
-            <p className={s.note}>No agents match this search. Use a custom command to connect another.</p>
-          )}
-        </Dialog>
+          onConnect={add}
+          onCustom={() => add()}
+          onRefresh={onRefresh}
+          onGuide={onGuide}
+        />
       )}
       {draft !== null && (
         <ConnectionForm

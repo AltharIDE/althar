@@ -45,9 +45,9 @@ import { useAgentTools } from './useAgentTools'
 import { useSkills } from './useSkills'
 
 /*
- * Settings › MCP servers and Settings › Skills (ADR-097), on the settings system: the person's own as modules, a
- * repository's own in a section of its own, then (for servers) those often added, each a press from the form filled
- * in, and their agents outside Althar. A module's switch gives it to every role or none; pressed, it opens in place of
+ * Settings › MCP servers and Settings › Skills (ADR-097), on the settings system: the person's own as modules, and
+ * under them in their section, Same servers (or skills) everywhere; then (for servers) those often added, each a press
+ * from the form filled in, and a repository's own in a section of its own. A module's switch gives it to every role or none; pressed, it opens in place of
  * the page, and back returns to it; Remove… is on its hover where it is the person's own. Each read says while it is
  * under way, and says in words where it failed.
  */
@@ -267,6 +267,13 @@ export function ServersSection({ start, whose = 'Your agents’' }: { start: Sta
           ) : (
             <SettingItems label={toolText.servers.title}>{yours.map(item)}</SettingItems>
           )}
+          <SameEverywhere
+            kind="server"
+            sync={sync}
+            agents={people.agents}
+            onSync={(on, takeBack) => model.setSync('server', on, takeBack)}
+            onChanges={() => setOpen(CHANGES)}
+          />
         </SettingGroup>
         {starters.length > 0 && (
           <SettingGroup
@@ -315,13 +322,6 @@ export function ServersSection({ start, whose = 'Your agents’' }: { start: Sta
             </SettingItems>
           </SettingGroup>
         ))}
-        <SameEverywhere
-          kind="server"
-          sync={sync}
-          agents={people.agents}
-          onSync={(on, takeBack) => model.setSync('server', on, takeBack)}
-          onChanges={() => setOpen(CHANGES)}
-        />
       </>
     )
   const holders = asking === null ? [] : holdersOf(asking.here, people.agents)
@@ -497,6 +497,7 @@ export function SkillsSection({ start, whose = 'Your' }: { start: StartModel; wh
           ) : (
             <SettingItems label={toolText.skills.title}>{yours.map(item)}</SettingItems>
           )}
+          <SameEverywhere kind="skill" sync={sync} agents={people.agents} onSync={(on, takeBack) => model.setSync('skill', on, takeBack)} />
         </SettingGroup>
         {repositoriesOf(all).map((project) => (
           <SettingGroup
@@ -510,7 +511,6 @@ export function SkillsSection({ start, whose = 'Your' }: { start: StartModel; wh
             </SettingItems>
           </SettingGroup>
         ))}
-        <SameEverywhere kind="skill" sync={sync} agents={people.agents} onSync={(on, takeBack) => model.setSync('skill', on, takeBack)} />
       </>
     )
   return (

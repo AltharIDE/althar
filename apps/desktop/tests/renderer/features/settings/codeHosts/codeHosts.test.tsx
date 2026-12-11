@@ -115,6 +115,61 @@ describe('code hosts and trackers', () => {
     expect(await screen.findByRole('heading', { name: 'GitLab', level: 2 })).toBeTruthy()
   })
 
+  it('offers every service the home can connect that isn’t connected, after those that are, and connects one in place', async () => {
+    const [github, linearProduct] = connectionList.products
+    if (github === undefined || linearProduct === undefined) throw new Error('no products')
+    const products = [
+      github,
+      { ...github, product: 'gitlab' as const, service: 'gitlab' as const, name: 'GitLab', hostedUrl: 'https://gitlab.com' },
+      {
+        ...github,
+        product: 'bitbucket_cloud' as const,
+        service: 'bitbucket' as const,
+        name: 'Bitbucket',
+        hostedUrl: 'https://bitbucket.org',
+      },
+      linearProduct,
+      { ...linearProduct, product: 'clickup' as const, service: 'clickup' as const, name: 'ClickUp', hostedUrl: 'https://app.clickup.com' },
+    ]
+    const { client } = fakeClient({
+      listConnections: vi.fn(async () => ({
+        ...connectionList,
+        products,
+        connections: [githubConnection],
+        places: [
+          ...connectionList.places,
+          {
+            product: 'bitbucket_cloud' as const,
+            webUrl: 'https://bitbucket.org',
+            project: 'meridian',
+            remote: null,
+            repositories: ['northwind/meridian'],
+          },
+        ],
+      })),
+    })
+    withServices(<Settings />, client)
+    const hosts = await region('Code hosts')
+    // What is connected, on its own; then the rest, first where a project's code already is.
+    expect(within(await hosts.findByRole('list', { name: 'Code hosts' })).getByText('Connected as you')).toBeTruthy()
+    const offered = within(hosts.getByRole('list', { name: 'Code hosts to connect' }))
+    expect(offered.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Bitbucketmeridian’s code is here'),
+      expect.stringContaining('GitLab'),
+    ])
+    // Nothing connected among the trackers: every one is offered, as the section's one list.
+    const trackers = await region('Trackers')
+    expect(
+      within(trackers.getByRole('list', { name: 'Trackers' }))
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Connect Linear', 'Connect ClickUp'])
+    await userEvent.click(offered.getByRole('button', { name: 'Connect GitLab' }))
+    expect(await screen.findByRole('heading', { name: 'GitLab', level: 2 })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Back to code hosts and trackers' }))
+    expect(await screen.findByRole('list', { name: 'Code hosts to connect' })).toBeTruthy()
+  })
+
   it('says when the list can’t be read, with the way to read it again', async () => {
     const { client } = fakeClient({
       listConnections: vi.fn(async () => Promise.reject(new ApiError({ reason: 'X', message: 'No list.' }))),

@@ -595,8 +595,11 @@ describe('the Settings tab', () => {
   it('offers to download an agent that isn’t on this Mac, in its page', async () => {
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
     withServices(<Settings />, client, fakeHost())
-    // Its module says where it isn't, last, with no switch to turn it.
-    expect(await screen.findByRole('button', { name: /^OpenCode\s*Not on this Mac/ })).toBeTruthy()
+    // Its module is under More agents, with no switch to turn it: about how big its download is, and the download at its end.
+    const toInstall = await screen.findByRole('list', { name: 'Agents to install' })
+    expect(within(toInstall).getByRole('button', { name: /^OpenCode\s*About 45 MB/ })).toBeTruthy()
+    expect(within(toInstall).getByRole('button', { name: 'Download OpenCode' })).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: 'Agents' })).queryByRole('button', { name: /^OpenCode/ })).toBeNull()
     expect(screen.queryByRole('switch', { name: 'Use OpenCode' })).toBeNull()
     await openAgent('OpenCode')
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
@@ -696,7 +699,9 @@ describe('the Settings tab', () => {
     // One with no mark and nothing to download: only its maker's page.
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     await allAgents()
-    expect(screen.getByRole('button', { name: /^OpenCode\s*Not on this Mac/ })).toBeTruthy()
+    // Back under More agents, its module says the download stopped, and offers it again.
+    expect(screen.getByRole('button', { name: /^OpenCode\s*Didn’t download/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Download OpenCode' }).textContent).toBe('Try again')
     await openAgent('Aider')
     expect(screen.queryByRole('button', { name: 'Download Aider' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Install it yourself' }))
@@ -739,7 +744,7 @@ describe('the Settings tab', () => {
     expect(await infoOf(within(hosts), 'About code hosts')).toContain('Althar opens pull requests there')
     expect(within(screen.getByRole('region', { name: 'Trackers' })).getByRole('list', { name: 'Trackers' })).toBeTruthy()
     // Where the projects' code is, said once each kind is said.
-    expect(within(hosts).getByText('Not connected · kestrel’s code is here')).toBeTruthy()
+    expect(within(hosts).getByText('kestrel’s code is here')).toBeTruthy()
     // Connect walks in here, in place of the page, with its way back to it.
     await userEvent.click(within(hosts).getByRole('button', { name: 'Connect GitHub' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
@@ -766,7 +771,7 @@ describe('the Settings tab', () => {
     const { client } = fakeClient()
     withServices(<Settings at="this-mac" />, client, host)
     const page = screen.getByRole('main')
-    const battery = await within(page).findByRole('switch', { name: 'On battery too' })
+    const battery = await within(page).findByRole('switch', { name: 'Stay awake on battery' })
     // Nothing to add to while it is off.
     await waitFor(() => expect((battery as HTMLButtonElement).disabled).toBe(true))
     await userEvent.click(within(page).getByRole('switch', { name: 'Keep this Mac awake while work runs' }))
@@ -824,9 +829,11 @@ describe('the Settings tab', () => {
     await userEvent.click(within(phones).getByRole('button', { name: 'Remove' }))
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Remove Balázs’s iPhone?' })).getByRole('button', { name: 'Remove' }))
     expect(client.revokeConnectionDevice).toHaveBeenCalledWith({ deviceId: phone.deviceId })
-    expect(await within(phones).findByText('No phones paired with This Mac yet.')).toBeTruthy()
+    // With none left, a tile to pair one in place of the list, and no second way to it in the section's head.
+    const pair = await within(phones).findByRole('button', { name: /^Pair a phone\s*Answer your tasks/ })
+    expect(within(phones).queryByRole('button', { name: 'Pair a phone…' })).toBeNull()
 
-    await userEvent.click(within(phones).getByRole('button', { name: 'Pair a phone…' }))
+    await userEvent.click(pair)
     expect(await screen.findByRole('dialog', { name: /Pair a phone with/ })).toBeTruthy()
   })
 
@@ -839,7 +846,7 @@ describe('the Settings tab', () => {
     withServices(<Settings at="computers" />, client)
     const phones = await within(screen.getByRole('main')).findByRole('region', { name: 'Phones' })
     expect(await within(phones).findByText('This connection can’t list devices.')).toBeTruthy()
-    expect(within(phones).queryByText(/No phones paired/)).toBeNull()
+    expect(within(phones).queryByRole('button', { name: /^Pair a phone\s*Answer/ })).toBeNull()
   })
 
   it('lists the home and its workers, opens one out, and takes one out at once once the person says so', async () => {

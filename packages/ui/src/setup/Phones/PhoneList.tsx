@@ -4,6 +4,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { AddTile } from '../ToolTiles/ToolParts'
 import s from './PhoneList.module.css'
 
 /*
@@ -29,6 +30,23 @@ export interface PhoneListProps {
   /** Takes a phone off; left out, the rows have no Remove. */
   readonly onRemove?: (id: string) => void
   readonly dense?: boolean
+}
+
+/**
+ * Where a home has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
+ * a phone is for.
+ */
+export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: { title?: string; line?: string } }) {
+  return (
+    <div className={s.empty}>
+      <AddTile onClick={onClick} className={s.pair}>
+        <span className={s.pairWords}>
+          <span>{text?.title ?? 'Pair a phone'}</span>
+          <span className={s.pairLine}>{text?.line ?? 'Answer your tasks from anywhere'}</span>
+        </span>
+      </AddTile>
+    </div>
+  )
 }
 
 /** Asks before a phone is taken off. */

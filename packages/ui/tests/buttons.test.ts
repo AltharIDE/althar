@@ -64,6 +64,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'setup/ToolTiles/ToolParts.tsx':
     'a dashed tile, the whole of which adds one; a role’s round switch with its name under it; a project’s mark and name, pressed in or out',
   'setup/ToolTiles/AddServerDialog.tsx': 'an agent’s mark and name, pressed in or out, as a project’s are',
+  'setup/AgentCatalog/CatalogPicker.tsx':
+    'an agent from the registry as a module, its mark, name and what it is, the whole of which connects it',
   'setup/SettingParts/SettingItem.tsx': 'a kept thing’s module on a settings page, the whole of which opens it',
   'setup/SettingParts/SettingInfo.tsx': 'the ⓘ beside a name, which says the rest on hover or focus',
   'setup/RepositoryMap/RepositoryMap.tsx':

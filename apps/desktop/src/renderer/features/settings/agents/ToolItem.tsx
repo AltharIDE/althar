@@ -28,8 +28,7 @@ export const toolText = {
     startersNote: 'Each fills the form in; you choose which agents get it.',
     another: 'Another server',
     addOne: 'Add',
-    sameNote:
-      'Althar writes each server into Claude Code’s, Codex’s and OpenCode’s own settings, so each has them when you use it on its own. A server you add to one later goes to the others.',
+    sameNote: 'Each of your agents gets every server in its own settings, so it has them when you use it on its own too.',
   },
   skills: {
     title: 'Your skills',
@@ -39,10 +38,8 @@ export const toolText = {
     whereLabel: 'Where your agents keep their skills',
     fileNote: 'Read from its .claude/skills folder.',
     back: 'Skills',
-    sameNote:
-      'Althar links each skill into Claude Code’s, Codex’s and OpenCode’s skill folders, so each has them when you use it on its own. A skill you add to one later goes to the others.',
+    sameNote: 'Each of your agents gets every skill in its own skill folder, so it has them when you use it on its own too.',
   },
-  outside: 'Outside Althar',
   /** Every agent the person has, at a module's end. */
   every: 'Every agent',
   remove: (name: string) => `Remove ${name}…`,

@@ -1,9 +1,8 @@
 import { type ComponentProps, type ReactNode, useState } from 'react'
 
 import { type AgentStatus, isAgentDefault } from '@althar/contracts'
-import { BrandMark, Icon } from '@althar/ui/foundations'
 import { Button, Problem, Switch } from '@althar/ui/primitives'
-import { AgentInstall, SettingDrill, SettingItem, SettingItems, SettingNote } from '@althar/ui/setup'
+import { AgentInstall, SettingDrill, SettingGroup, SettingItem, SettingItems, SettingNote } from '@althar/ui/setup'
 
 import { canCall } from '../../../data/client'
 import { useModels, useSetAgentOff } from '../../../data/models'
@@ -20,6 +19,7 @@ import s from './AgentsSection.module.css'
 type StartModel = ComponentProps<typeof StartError>['model']
 /** Signing an agent's accounts in, as its accounts take it. */
 type AccountSignInModel = ComponentProps<typeof AgentAccounts>['signIn']
+import { AgentsToInstall, markOf, present } from './AgentsToInstall'
 import { ModelsView } from './ModelsView'
 import { OwnSetupSection } from './ToolSections'
 
@@ -28,8 +28,9 @@ import { OwnSetupSection } from './ToolSections'
  * its name, how its accounts stand in a line under it, how many of its models work may use, and whether Althar uses it
  * at all, as a switch at its end. One with an account to sign in again has a dot, unless the person turned it off. Pressed,
  * it opens in place of the page (SettingDrill): its accounts, a module each, where it is signed in; its models; and what of
- * the person's own setup it didn't load. One that isn't on the home opens to its download. Those on the home come first,
- * then the others Althar runs. Which is open is the page's (useOpenedAgent), so More agents, under them, gives way to it.
+ * the person's own setup it didn't load. Only those on the home are here: the others Althar runs are under More agents, to
+ * install (AgentsToInstall), and open to their download. Which is open is the page's (useOpenedAgent), so More agents,
+ * under them, gives way to it.
  */
 
 export const text = {
@@ -40,8 +41,9 @@ export const text = {
   offLine: (agent: string) => `No work goes to ${agent}: its models leave every picker, and its steps go to the next agent with room.`,
   turnOn: 'Turn on',
   unchecked: 'Couldn’t be checked',
-  notHere: (where: string) => `Not on ${where}`,
-  downloading: 'Downloading…',
+  /** None of the agents Althar runs is on the home yet: they are all under More agents. */
+  none: (where: string) => `No agent on ${where} yet`,
+  more: 'More agents',
   signingIn: 'Signing in…',
   noAccounts: 'No accounts yet',
   accounts: (count: number) => `${count} accounts`,
@@ -70,18 +72,13 @@ export function useOpenedAgent(section: Section, asked: string | undefined, sign
   return [opened, setOpened] as const
 }
 
-/** It is on the home, or needs nothing there: Copilot reached directly is signed in from here alone. */
-const present = (agent: AgentStatus) => agent.installed || agent.id === 'copilot-direct'
-
 /** An account to sign in again: the agent needs the person, unless they turned it off. */
 const signedOut = (agent: AgentStatus) => agent.accounts.filter((account) => account.signIn === 'signed_out')
 
 /** The one line under its name: what it waits on, else how its accounts stand. */
-const detailOf = (agent: AgentStatus, off: boolean, where: string, signing: boolean): string => {
+const detailOf = (agent: AgentStatus, off: boolean, signing: boolean): string => {
   if (off) return text.off
   if (agent.problem !== null) return text.unchecked
-  if (agent.download?.installing === true) return text.downloading
-  if (!present(agent)) return text.notHere(where)
   if (signing) return text.signingIn
   const out = signedOut(agent)
   if (out.length > 1) return text.signedOutMany(out.length)
@@ -89,12 +86,6 @@ const detailOf = (agent: AgentStatus, off: boolean, where: string, signing: bool
   if (agent.accounts.length === 0) return text.noAccounts
   const [only] = agent.accounts
   return only === undefined || agent.accounts.length > 1 ? text.accounts(agent.accounts.length) : text.account(only.name, only.paidBy)
-}
-
-/** Its mark, on the module's round: its brand's, else a plug. */
-const markOf = (agent: AgentStatus) => {
-  const brand = brandOf(agent.id)
-  return brand === undefined ? <Icon name="plug" size={15} /> : <BrandMark brand={brand} size={16} />
 }
 
 export function AgentsSection({
@@ -134,10 +125,10 @@ export function AgentsSection({
     setChecking(true)
     void start.recheck().finally(() => setChecking(false))
   }
-  // Those on this computer first, then the others Althar runs, each in the registry's order.
+  // Those on the home, in the registry's order, with any that couldn't be checked; the rest are under More agents.
   const all = start.status?.agents ?? []
-  const agents = [...all.filter((agent) => agent.installed), ...all.filter((agent) => !agent.installed)]
-  if (agents.length === 0)
+  const agents = all.filter((agent) => present(agent) || agent.problem !== null)
+  if (all.length === 0)
     return (
       <>
         <StartError model={start} />
@@ -157,7 +148,7 @@ export function AgentsSection({
     return text.models(models.filter((model) => !(offered?.blocked.includes(model.id) ?? false)).length, models.length)
   }
 
-  const open = agents.find((agent) => agent.id === opened)
+  const open = all.find((agent) => agent.id === opened)
   if (open !== undefined) {
     const off = isOff(open.id)
     const brand = brandOf(open.id)
@@ -238,37 +229,47 @@ export function AgentsSection({
       {!signsIn && behind}
       <StartError model={start} />
       {agents.map((agent) => failed(agent))}
-      <SettingItems label={settingsText.agents}>
-        {agents.map((agent) => {
-          const off = isOff(agent.id)
-          const yours = !off && signedOut(agent).length > 0
-          const models = present(agent) && agent.problem === null ? modelsOf(agent) : undefined
-          const use = switchOf(agent)
-          return (
-            <SettingItem
-              key={agent.id}
-              className={off || !present(agent) ? s.quieter : undefined}
-              mark={markOf(agent)}
-              name={agent.name}
-              detail={
-                <span className={yours ? s.yours : undefined}>{detailOf(agent, off, where, accounts.signingIn?.agentId === agent.id)}</span>
-              }
-              {...(models === undefined && !yours
-                ? {}
-                : {
-                    aside: (
-                      <span className={s.aside}>
-                        {models}
-                        {yours && <span className={s.dot} aria-hidden="true" />}
-                      </span>
-                    ),
-                  })}
-              {...(use === undefined ? {} : { control: use })}
-              onOpen={() => onOpen(agent.id)}
-            />
-          )
-        })}
-      </SettingItems>
+      {agents.length === 0 ? (
+        <SettingNote>{text.none(where)}</SettingNote>
+      ) : (
+        <SettingItems label={settingsText.agents}>
+          {agents.map((agent) => {
+            const off = isOff(agent.id)
+            const yours = !off && signedOut(agent).length > 0
+            const models = present(agent) && agent.problem === null ? modelsOf(agent) : undefined
+            const use = switchOf(agent)
+            return (
+              <SettingItem
+                key={agent.id}
+                className={off ? s.quieter : undefined}
+                mark={markOf(agent)}
+                name={agent.name}
+                detail={
+                  <span className={yours ? s.yours : undefined}>{detailOf(agent, off, accounts.signingIn?.agentId === agent.id)}</span>
+                }
+                {...(models === undefined && !yours
+                  ? {}
+                  : {
+                      aside: (
+                        <span className={s.aside}>
+                          {models}
+                          {yours && <span className={s.dot} aria-hidden="true" />}
+                        </span>
+                      ),
+                    })}
+                {...(use === undefined ? {} : { control: use })}
+                onOpen={() => onOpen(agent.id)}
+              />
+            )
+          })}
+        </SettingItems>
+      )}
+      {/* Where the home doesn't show its catalog to this window, More agents is only those to install, here. */}
+      {!canCall(client, 'GetAgentCatalog') && (
+        <AgentsToInstall start={start} onOpen={onOpen}>
+          {(list) => <SettingGroup title={text.more}>{list}</SettingGroup>}
+        </AgentsToInstall>
+      )}
     </>
   )
 }

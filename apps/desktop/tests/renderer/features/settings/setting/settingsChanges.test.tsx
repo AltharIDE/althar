@@ -172,7 +172,7 @@ describe('the Settings tab', () => {
     )
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: pinned })) })
     withServices(<Settings />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*Not on this Mac/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*About 45 MB/ }))
     expect(within(screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })).getByText(/1\.3\.0/)).toBeTruthy()
   })
 

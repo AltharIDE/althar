@@ -16,6 +16,10 @@
 .yours {
   color: var(--signal);
 }
+/* a download that stopped, under More agents: why is in its page */
+.failedLine {
+  color: var(--danger);
+}
 .aside {
   display: inline-flex;
   align-items: center;
@@ -33,4 +37,10 @@
   display: inline-flex;
   align-items: center;
   gap: 14px;
+}
+/* the way to have an agent not on the home, under More agents: one width, so the chevrons before it stand in a line */
+.get {
+  display: flex;
+  justify-content: flex-end;
+  width: 132px;
 }

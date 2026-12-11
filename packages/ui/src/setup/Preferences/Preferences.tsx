@@ -212,12 +212,17 @@ export interface KeepAwakeText {
   title: string
   note: string
   battery: string
+  /** On a settings page, on battery as a row of its own beside it: named whole, with what it costs. */
+  batteryRow: string
+  batteryNote: string
 }
 
 export const keepAwakeText: KeepAwakeText = {
   title: `Keep ${device.this} awake while work runs`,
   note: 'The display can still sleep.',
   battery: 'On battery too',
+  batteryRow: 'Stay awake on battery',
+  batteryNote: 'Drains the battery faster.',
 }
 
 export interface KeepAwakeProps {
@@ -233,12 +238,12 @@ export interface KeepAwakeProps {
 export function KeepAwake({ on, onChange, onBattery, onBatteryChange, text }: KeepAwakeProps) {
   const t = { ...keepAwakeText, ...text }
   const page = useInSettingsPage()
-  // On a settings page, on battery is a row of its own set in under it, as a row that depends on another is there.
+  // On a settings page, on battery is a row of its own under it, named whole so it reads without the one above; it waits on it.
   if (page)
     return (
       <>
         <SettingSwitch title={t.title} note={t.note} checked={on} onChange={onChange} />
-        <SettingSwitch title={t.battery} checked={onBattery} onChange={onBatteryChange} disabled={!on} indent />
+        <SettingSwitch title={t.batteryRow} note={t.batteryNote} checked={onBattery} onChange={onBatteryChange} disabled={!on} />
       </>
     )
   return (

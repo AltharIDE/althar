@@ -40,7 +40,7 @@ describe('settings on Windows', () => {
 
     // An agent not here says so in the PC's words.
     await userEvent.click(sections().getByRole('button', { name: /^Agents/ }))
-    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*Not on this PC/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*About 45 MB/ }))
     expect(screen.getByRole('region', { name: 'OpenCode isn’t on this PC' })).toBeTruthy()
 
     await userEvent.click(sections().getByRole('button', { name: 'Notifications' }))

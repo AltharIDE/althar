@@ -16,6 +16,7 @@ import {
 import { PartPending } from '../../shared/window/Pending'
 import { ReadFailed } from '../../shared/window/ReadFailed'
 import { ConnectFlow } from './ConnectFlow'
+import s from './Connections.module.css'
 import { type Connecting, connectionsOf, servicesOf, text as connectionsText } from './ConnectionsView'
 import { useConnect } from './useConnect'
 import type { ConnectionsModel } from './useConnections'
@@ -23,9 +24,10 @@ import { hostOf, hostsCode, SERVICES } from './ways'
 
 /*
  * Settings › Code hosts and trackers: the code hosts, then the trackers, each a section whose ⓘ says what that kind is
- * for. Each service is a module: its mark, its name, and where Althar stands there, with Connect at its end while it
- * isn't connected; once it is, a module for each connection, by where it reaches where that isn't the hosted service,
- * saying who Althar is there, or in violet that it is signed out, with Sign in again; Disconnect on hover. Adding another
+ * for. What is connected comes first, a module for each connection, by where it reaches where that isn't the hosted
+ * service, saying who Althar is there, or in violet that it is signed out, with Sign in again; Disconnect on hover. Then,
+ * on a panel of their own, every other service the home can connect, as the list of its products says: its mark, its
+ * name, where a project's code already is on it (those first), and Connect at its end. Adding another
  * of a connected service, a company's own server or another of Linear's workspaces, is the section's action. Connect,
  * Sign in again and Add open the service's walk in, in place of the page, as a module opens; it comes back as the walk
  * ends. On another computer's home they are that home's, connected there from here; an older home that can't connect
@@ -37,16 +39,19 @@ export const text = {
     hosts: {
       title: 'Code hosts',
       note: 'Where your projects’ code is. Connected, Althar opens pull requests there and follows their checks and review comments.',
+      offered: 'Code hosts to connect',
     },
     trackers: {
       title: 'Trackers',
       note: 'Where your issues are. Connected, an issue can become a task, and a task’s issue moves along with it.',
+      offered: 'Trackers to connect',
     },
   },
-  notConnected: 'Not connected',
   connected: (login: string) => `Connected as ${login}`,
   signedOut: (login: string) => `Signed out as ${login}`,
   connect: 'Connect',
+  /** Over the services to connect, after those connected. */
+  another: 'Connect another',
   /** Connect's name for a screen reader, saying which it connects. */
   connectOne: (service: string) => `Connect ${service}`,
   signInAgain: 'Sign in again',
@@ -136,80 +141,104 @@ function KindSection({
       title: one.service.name,
     })
   }
+  const connect = (service: ServiceOption) => {
+    if (isService(service.id)) onWalk({ connecting: { service: service.id }, title: service.name })
+  }
+  const connected = services.filter((service) => connections.some((connection) => connection.service === service.id))
+  // What isn't connected yet, offered after what is: first where a project's code already is.
+  const offered = services
+    .filter((service) => !connected.includes(service))
+    .toSorted((one, other) => Number(other.what !== undefined) - Number(one.what !== undefined))
   return (
     <SettingGroup title={words.title} note={words.note} {...(adds.length === 0 ? {} : { action: <AddAction adds={adds} onAdd={add} /> })}>
-      <SettingItems label={words.title}>
-        {services.flatMap((service) => {
-          const picture = service.brand === undefined ? { icon: 'plug' as const } : { mark: <BrandMark brand={service.brand} size={16} /> }
-          const mine = connections.filter((connection) => connection.service === service.id)
-          if (mine.length === 0)
-            return [
-              <SettingItem
-                key={service.id}
-                {...picture}
-                name={service.name}
-                detail={service.what === undefined ? text.notConnected : `${text.notConnected} · ${service.what}`}
-                control={
-                  <Button
-                    size="small"
-                    aria-label={text.connectOne(service.name)}
-                    onClick={() => {
-                      if (isService(service.id)) onWalk({ connecting: { service: service.id }, title: service.name })
-                    }}
-                  >
-                    {text.connect}
-                  </Button>
-                }
-              />,
-            ]
-          return mine.map((connection) => {
-            const where = whereOf(connection)
-            const name = where === undefined ? service.name : `${service.name} · ${where}`
-            const which = where ?? service.name
-            return (
-              <SettingItem
-                key={connection.id}
-                {...picture}
-                name={name}
-                detail={
-                  connection.needsSignIn === true ? (
-                    <ControlLine tone="yours">{text.signedOut(connection.account)}</ControlLine>
-                  ) : (
-                    text.connected(connection.account)
-                  )
-                }
-                actions={
-                  <Button
-                    variant="quiet"
-                    size="small"
-                    aria-label={text.disconnectOne(which)}
-                    onClick={() => void model.disconnect(connection.id)}
-                  >
-                    {text.disconnect}
-                  </Button>
-                }
-                {...(connection.needsSignIn === true
-                  ? {
-                      control: (
-                        <Button
-                          size="small"
-                          variant="signal"
-                          aria-label={text.signInAgainTo(which)}
-                          onClick={() => {
-                            if (isService(service.id)) onWalk({ connecting: { service: service.id, again: connection.id }, title: name })
-                          }}
-                        >
-                          {text.signInAgain}
-                        </Button>
-                      ),
-                    }
-                  : {})}
-              />
-            )
-          })
-        })}
-      </SettingItems>
+      {connected.length > 0 && (
+        <SettingItems label={words.title}>
+          {connected.flatMap((service) =>
+            connections
+              .filter((connection) => connection.service === service.id)
+              .map((connection) => (
+                <Connected key={connection.id} service={service} connection={connection} model={model} onWalk={onWalk} />
+              )),
+          )}
+        </SettingItems>
+      )}
+      {offered.length > 0 && connected.length > 0 && (
+        <p className={s.offeredLabel} aria-hidden="true">
+          {text.another}
+        </p>
+      )}
+      {offered.length > 0 && (
+        <SettingItems label={connected.length === 0 ? words.title : words.offered}>
+          {offered.map((service) => (
+            <SettingItem
+              key={service.id}
+              {...pictureOf(service)}
+              name={service.name}
+              {...(service.what === undefined ? {} : { detail: service.what })}
+              control={
+                <Button size="small" aria-label={text.connectOne(service.name)} onClick={() => connect(service)}>
+                  {text.connect}
+                </Button>
+              }
+            />
+          ))}
+        </SettingItems>
+      )}
     </SettingGroup>
+  )
+}
+
+const pictureOf = (service: ServiceOption) =>
+  service.brand === undefined ? { icon: 'plug' as const } : { mark: <BrandMark brand={service.brand} size={16} /> }
+
+/** A connection to a service: who Althar is there, or that it is signed out, with Sign in again; Disconnect on hover. */
+function Connected({
+  service,
+  connection,
+  model,
+  onWalk,
+}: {
+  service: ServiceOption
+  connection: ServiceConnection
+  model: ConnectionsModel
+  onWalk: (walking: Walking) => void
+}) {
+  const where = whereOf(connection)
+  const name = where === undefined ? service.name : `${service.name} · ${where}`
+  const which = where ?? service.name
+  return (
+    <SettingItem
+      {...pictureOf(service)}
+      name={name}
+      detail={
+        connection.needsSignIn === true ? (
+          <ControlLine tone="yours">{text.signedOut(connection.account)}</ControlLine>
+        ) : (
+          text.connected(connection.account)
+        )
+      }
+      actions={
+        <Button variant="quiet" size="small" aria-label={text.disconnectOne(which)} onClick={() => void model.disconnect(connection.id)}>
+          {text.disconnect}
+        </Button>
+      }
+      {...(connection.needsSignIn === true
+        ? {
+            control: (
+              <Button
+                size="small"
+                variant="signal"
+                aria-label={text.signInAgainTo(which)}
+                onClick={() => {
+                  if (isService(service.id)) onWalk({ connecting: { service: service.id, again: connection.id }, title: name })
+                }}
+              >
+                {text.signInAgain}
+              </Button>
+            ),
+          }
+        : {})}
+    />
   )
 }
 

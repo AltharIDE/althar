@@ -75,6 +75,7 @@ import { useTaskFolders } from './computer/useTaskFolders'
 import { ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
 import { AgentsSection, useOpenedAgent } from './agents/AgentsSection'
+import { AgentsToInstall } from './agents/AgentsToInstall'
 import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
@@ -230,10 +231,13 @@ export function SettingsPage({
         computer={worker ?? null}
         onComputer={onComputer ?? (() => onSection('computers'))}
       />
-      {/* More agents, where the home lets this window read them: another computer's home doesn't, so they aren't offered. */}
+      {/* More agents, where the home lets this window read them: those Althar runs to install, then the catalog's. Another
+          computer's home doesn't, so Agents lists only those to install there. */}
       {catalog && (
         <div hidden={section !== 'agents' || agentShown}>
-          <AgentCatalogSection start={start} active={section === 'agents' && !agentShown} />
+          <AgentCatalogSection start={start} active={section === 'agents' && !agentShown}>
+            <AgentsToInstall start={start} onOpen={openAgent} />
+          </AgentCatalogSection>
         </div>
       )}
     </SettingsLayout>

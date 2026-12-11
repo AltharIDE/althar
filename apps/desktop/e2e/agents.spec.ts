@@ -13,8 +13,8 @@ import { launch, openFirstProject, pastTheTour, still } from './support'
  * Codex scripted, on this computer, and the rest of the registry as it is,
  * none of them here (ALTHAR_FAKE_EVERY_AGENT). The first screen gives those
  * on this computer their rows and the rest a tile each under them; Settings
- * has a module for each, on this computer first, and says for one that isn't
- * how to have it.
+ * has a module for each on this computer, and the rest under More agents, each
+ * with its way to have it.
  */
 
 const here = deviceWords(process.platform).this
@@ -46,27 +46,29 @@ test('shows every agent: those on this computer first, the rest to download or i
     await still(page)
     await page.screenshot({ path: 'test-results/agents-start.png', animations: 'disabled' })
 
-    // Settings, once there is a project: a module for each, those on this computer first.
+    // Settings, once there is a project: a module for each on this computer, the rest under More agents to install.
     await openFirstProject(electronApp, page, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
     const settings = page.getByRole('main')
-    const agents = settings.getByRole('list', { name: 'Agents' })
+    const agents = settings.getByRole('list', { name: 'Agents', exact: true })
     const modules = agents.getByRole('listitem')
-    await expect(modules).toHaveCount(11)
+    await expect(modules).toHaveCount(3)
     await expect(modules.first().getByRole('button').first()).toHaveAccessibleName(/^Claude Code/)
     await expect(modules.nth(1).getByRole('button').first()).toHaveAccessibleName(/^Codex/)
-    // The rest, after them and quieter, say they aren't here.
-    await expect(agents.getByRole('button', { name: new RegExp(`^Junie\\s*Not on ${here}`, 'i') })).toBeVisible()
-    await expect(agents.getByRole('button', { name: /^Codex/ })).not.toHaveAccessibleName(/not on/i)
+    const toInstall = settings.getByRole('list', { name: 'Agents to install' })
+    await expect(toInstall.getByRole('listitem')).toHaveCount(8)
+    await expect(toInstall.getByRole('button', { name: 'Download GitHub Copilot CLI' })).toBeVisible()
+    await expect(toInstall.getByRole('button', { name: 'How to install Junie' })).toBeVisible()
+    await page.screenshot({ path: 'test-results/agents-settings.png', animations: 'disabled' })
     await agents.getByRole('button', { name: /^Claude Code/ }).click()
     await expect(settings.getByRole('heading', { name: 'Claude Code', level: 2 })).toBeVisible()
     await page.screenshot({ path: 'test-results/agents-settings-claude-code.png', animations: 'disabled' })
     await settings.getByRole('button', { name: 'All agents' }).click()
 
     // One Althar can fetch: its size and where from, and the download.
-    await agents.getByRole('button', { name: /^Google Antigravity/ }).click()
+    await toInstall.getByRole('button', { name: /^Google Antigravity/ }).click()
     await expect(settings.getByText(/Google Antigravity 1\.3\.0, from Google/)).toBeVisible()
     await expect(settings.getByRole('button', { name: 'Download Google Antigravity' })).toBeVisible()
     // Nothing yet of the models it may use: it says once it is here.
@@ -76,7 +78,7 @@ test('shows every agent: those on this computer first, the rest to download or i
     await settings.getByRole('button', { name: 'All agents' }).click()
 
     // One only its own installer puts here: its maker's page on installing it.
-    await agents.getByRole('button', { name: /^Junie/ }).click()
+    await toInstall.getByRole('button', { name: /^Junie/ }).click()
     await expect(settings.getByRole('heading', { name: 'Junie', level: 2 })).toBeVisible()
     await expect(settings.getByRole('button', { name: 'Install it yourself' })).toBeVisible()
     await page.screenshot({ path: 'test-results/agents-settings-junie.png', animations: 'disabled' })
