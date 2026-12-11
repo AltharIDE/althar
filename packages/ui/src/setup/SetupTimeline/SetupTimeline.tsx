@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
@@ -49,6 +49,10 @@ export const setupTimelineText = {
   byPerson: 'Yours: an agent asks before it changes it',
   unrecorded: 'An agent records one as it first sets a task up',
   again: 'Let an agent record it again',
+  /** Asked before it is handed back: every line goes with it, with nothing to undo. */
+  sure: 'Clear this setup? The next task’s agent records it again.',
+  clear: 'Clear it',
+  keep: 'Keep it',
 }
 
 export type SetupTimelineText = typeof setupTimelineText
@@ -221,6 +225,18 @@ function Adding({ part, t, onAdd }: { part: SetupPart; t: SetupTimelineText; onA
 export function SetupTimeline({ setup, onChange, onClear, error, text }: SetupTimelineProps) {
   const t = { ...setupTimelineText, ...text }
   const ids = useId()
+  // Handing it back takes every line with it, so it asks first, where the button was.
+  const [asking, setAsking] = useState(false)
+  const clearing = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (asking) clearing.current?.focus()
+  }, [asking])
+  // Escape, from either of its buttons, keeps it.
+  const stay = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    setAsking(false)
+  }
   const parts = { copy: setup?.copy ?? [], commands: setup?.commands ?? [], teardown: setup?.teardown ?? [] }
   const set = (part: SetupPart, lines: ReadonlyArray<string>) => onChange({ ...parts, [part]: lines.filter((one) => one !== '') })
   const step = (part: SetupPart) => {
@@ -279,11 +295,31 @@ export function SetupTimeline({ setup, onChange, onClear, error, text }: SetupTi
             {error}
           </Problem>
         )}
-        {setup !== null && (
-          <Button variant="quiet" size="small" icon="reload" onClick={onClear}>
-            {t.again}
-          </Button>
-        )}
+        {setup !== null &&
+          (asking ? (
+            <span className={s.sure}>
+              <span className={s.sureWords}>{t.sure}</span>
+              <Button
+                ref={clearing}
+                variant="danger"
+                size="small"
+                onKeyDown={stay}
+                onClick={() => {
+                  setAsking(false)
+                  onClear()
+                }}
+              >
+                {t.clear}
+              </Button>
+              <Button variant="quiet" size="small" onKeyDown={stay} onClick={() => setAsking(false)}>
+                {t.keep}
+              </Button>
+            </span>
+          ) : (
+            <Button variant="quiet" size="small" icon="reload" onClick={() => setAsking(true)}>
+              {t.again}
+            </Button>
+          ))}
       </div>
     </div>
   )

@@ -218,6 +218,7 @@ describe('a project’s settings', () => {
     )
     // Handing it back: the call is made for an agent to record it again.
     await userEvent.click(screen.getByRole('button', { name: 'Let an agent record it again' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear it' }))
     await waitFor(() =>
       expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: repositories[0]?.id, setup: null }),
     )

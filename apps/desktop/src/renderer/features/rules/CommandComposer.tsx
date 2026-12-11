@@ -62,6 +62,9 @@ const doing = (decision: Decision, pattern: string, exact: boolean): ReactNode =
   )
 }
 
+/** A line of several commands, joined or piped, or one run inside another: a rule by how a command starts reads each alone. */
+const joined = (pattern: string): boolean => /&&|\|\||[;|&\n`]|\$\(/.test(pattern)
+
 /** The strongest of the broader rules there that also catch it. */
 const broaderOf = (rules: ReadonlyArray<CommandRule>, pattern: string): CommandRule | undefined =>
   rules
@@ -146,10 +149,10 @@ export function CommandComposer({
   const same = pattern !== '' && added === null
   const problem = added !== null && 'problem' in added ? added.problem : null
   const changes = rules.commands.find((rule) => rule.pattern === pattern && isExact(rule) === exact && rule.decision !== decision)
-  const strongest = pattern === '' ? undefined : broaderOf(rules.commands, pattern)
-  // A broader rule that says as much or more already decides it: adding it would change nothing.
-  const idle = strongest !== undefined && RANK[strongest.decision] >= RANK[decision]
-  const ready = added !== null && problem === null && !idle
+  // A broader rule beside it, said as a hint and never a refusal: the runtime reads a rule by how a command starts one
+  // command of a line at a time, so where the line joins several, the broader rule decides only its first and says nothing.
+  const strongest = pattern === '' || joined(pattern) ? undefined : broaderOf(rules.commands, pattern)
+  const ready = added !== null && problem === null
   return (
     <form
       className={s.composer}

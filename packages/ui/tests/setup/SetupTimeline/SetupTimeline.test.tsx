@@ -91,7 +91,16 @@ describe('a repository’s setup', () => {
     const { onClear } = show(SETUP, 'Couldn’t keep the setup.')
     expect(screen.getByText('Recorded by an agent as it set a task up; yours once you change it')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t keep the setup.')
+    // Asked first: Keep it, or Escape, leaves it as it is.
     await userEvent.click(screen.getByRole('button', { name: 'Let an agent record it again' }))
+    expect(screen.getByText('Clear this setup? The next task’s agent records it again.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Let an agent record it again' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Clear it' })).toBeNull()
+    expect(onClear).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Let an agent record it again' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear it' }))
     expect(onClear).toHaveBeenCalledOnce()
   })
 

@@ -89,6 +89,34 @@ describe('the running section', () => {
     expect(client.orderRunnables).toHaveBeenCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] })
   })
 
+  it('puts a refused order back, and keeps it back once the error goes, while a second try shows at once', async () => {
+    const refuse = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ reason: 'Conflict', message: 'Its order changed elsewhere.' }))
+      .mockResolvedValue({})
+    const { client } = show({ runnables }, fakeClient({ orderRunnables: refuse }).client)
+    await userEvent.click(screen.getByRole('button', { name: 'Make Storybook what Run starts' }))
+    // Refused: what is kept shows again, with why.
+    await waitFor(() => expect(listed()[0]?.textContent).toContain('bun run dev'))
+    expect(await screen.findByText('Its order changed elsewhere.')).toBeTruthy()
+    // Tried again: shown at once, the error gone with it, and not undone by the first's answer.
+    await userEvent.click(screen.getByRole('button', { name: 'Make Storybook what Run starts' }))
+    expect(listed()[0]?.textContent).toContain('Storybook')
+    await waitFor(() => expect(client.orderRunnables).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('Its order changed elsewhere.')).toBeNull())
+    expect(listed()[0]?.textContent).toContain('Storybook')
+  })
+
+  it('doesn’t bring a refused order back when another press clears the error', async () => {
+    const refuse = vi.fn().mockRejectedValue(new ApiError({ reason: 'Conflict', message: 'Its order changed elsewhere.' }))
+    show({ runnables: many }, fakeClient({ orderRunnables: refuse }).client)
+    await userEvent.click(screen.getByRole('button', { name: 'Make Lab 3 what Run starts' }))
+    expect(await screen.findByText('Its order changed elsewhere.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Take out Lab 4' }))
+    await waitFor(() => expect(screen.queryByText('Its order changed elsewhere.')).toBeNull())
+    expect(listed()[0]?.textContent).toContain('Lab 0')
+  })
+
   it('moves one up a place at once', async () => {
     const { client } = show({ runnables: many })
     await userEvent.click(screen.getByRole('button', { name: 'Move Lab 3 up' }))
@@ -180,6 +208,7 @@ describe('the running section', () => {
     show({ repositories }, client)
     await userEvent.click(screen.getByRole('button', { name: /^kestrel-api/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Let an agent record it again' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clear it' }))
     // Handed back at once.
     expect(screen.getByText('An agent records one as it first sets a task up')).toBeTruthy()
     expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_api', setup: null })

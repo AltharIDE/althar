@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { KeptSetup, ProjectRepository, Runnable, WorksIn } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
@@ -105,14 +105,23 @@ export function RunningSection({
   const { runs } = dialogs
   // As the person left it: one taken out gone at once.
   const kept = runs.shown ?? []
-  // The order it was put in shows until what it runs is read again, or says what went wrong, so one moved doesn't jump back while it is kept.
-  const given = [...kept.map((one) => one.id), runs.error ?? ''].join('\n')
-  const [put, setPut] = useState<{ readonly given: string; readonly ids: ReadonlyArray<string> } | null>(null)
-  const ordered = put?.given === given ? put.ids.flatMap((id) => kept.filter((one) => one.id === id)) : kept
+  // The order it was put in shows at once, each by its own answer: refused, it goes back to what is kept; kept, it shows
+  // until what it runs is read again in that order. A later order takes over from an earlier one still under way.
+  const [put, setPut] = useState<{ readonly at: number; readonly ids: ReadonlyArray<string> } | null>(null)
+  const puts = useRef(0)
+  const keptIds = kept.map((one) => one.id)
+  if (put !== null && put.ids.filter((id) => keptIds.includes(id)).join('\n') === keptIds.join('\n')) setPut(null)
+  const ordered =
+    put === null
+      ? kept
+      : [...put.ids.flatMap((id) => kept.filter((one) => one.id === id)), ...kept.filter((one) => !put.ids.includes(one.id))]
   const ids = ordered.map((one) => one.id)
   const order = (next: ReadonlyArray<string>) => {
-    setPut({ given, ids: next })
-    void runs.order(next)
+    const at = ++puts.current
+    setPut({ at, ids: next })
+    void runs.order(next).then((kept) => {
+      if (!kept) setPut((now) => (now?.at === at ? null : now))
+    })
   }
   const shown = all ? ordered : ordered.slice(0, SHOWN)
   const several = new Set(kept.map((one) => one.repository)).size > 1

@@ -398,7 +398,7 @@ describe('a project’s rules', () => {
     )
   })
 
-  it('can’t add a rule that a broader one already decides, and says which wins', async () => {
+  it('says where a broader rule already decides one, without refusing it, and which wins', async () => {
     const { client } = fakeClient({
       getProjectRules: rulesOf({
         commands: [
@@ -411,12 +411,10 @@ describe('a project’s rules', () => {
     await compose('git push')
     const add = screen.getByRole('button', { name: /Add the command/ })
     expect(screen.getByText(/which wins/).textContent).toBe('git says Never, which wins: this would change nothing')
-    expect(add).toHaveProperty('disabled', true)
     await userEvent.click(screen.getByRole('radio', { name: /^Never/ }))
     expect(screen.getByText(/already says Never/).textContent).toBe('git already says Never: this would change nothing')
-    expect(add).toHaveProperty('disabled', true)
-    await userEvent.keyboard('{Enter}')
-    expect(client.setProjectRules).not.toHaveBeenCalled()
+    // A hint, not a refusal: the person may keep it all the same.
+    expect(add).toHaveProperty('disabled', false)
     // Narrower and stronger, it does change something.
     const field = screen.getByRole('textbox', { name: 'The command' })
     await userEvent.clear(field)
@@ -424,6 +422,24 @@ describe('a project’s rules', () => {
     await userEvent.click(screen.getByRole('radio', { name: /^Ask me/ }))
     expect(screen.getByText(/^Wins over/).textContent).toBe('Wins over npm, which says Go ahead')
     expect(add).toHaveProperty('disabled', false)
+  })
+
+  it('adds a whole line of several commands that a broader rule decides only the first of, saying nothing of it', async () => {
+    const { client } = fakeClient({ getProjectRules: rulesOf({ commands: [{ pattern: 'npm run', decision: 'allow' }] }) })
+    withServices(<Rules />, client)
+    await compose('npm run lint && npm install', 'Go ahead')
+    await userEvent.click(screen.getByRole('radio', { name: 'The whole line' }))
+    expect(screen.queryByText(/npm run already says/)).toBeNull()
+    const add = screen.getByRole('button', { name: /Add the command/ })
+    expect(add).toHaveProperty('disabled', false)
+    await userEvent.click(add)
+    await waitFor(() =>
+      expect(client.setProjectRules).toHaveBeenCalledWith(
+        expect.objectContaining({
+          commands: expect.arrayContaining([{ pattern: 'npm run lint && npm install', decision: 'allow', match: 'exact' }]),
+        }),
+      ),
+    )
   })
 
   it('leaves a command being added on Escape or Cancel, keeping nothing, with the focus back on Add a command', async () => {

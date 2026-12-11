@@ -217,6 +217,16 @@
   padding-left: 44px;
 }
 
+.sure {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.sureWords {
+  font-size: 12px;
+  color: var(--t-2);
+}
 .by {
   font-size: 12px;
   color: var(--t-3);
