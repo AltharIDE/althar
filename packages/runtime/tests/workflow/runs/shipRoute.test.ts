@@ -345,7 +345,7 @@ describe('how far a Ship goes', () => {
       git(working, 'switch', '-q', 'main')
       // An existing name from an earlier retarget must also survive the refusal.
       git(task.path, 'branch', `${BRANCH}-2`, before)
-      const asked = yield* changes.askToward(task.taskId, 'release', null, (yield* Instance).personId, true)
+      const asked = yield* changes.askToward(task.taskId, 'release', null, (yield* Instance).personId)
       const refused = yield* Effect.flip(changes.retarget(task.taskId, null, { ask: asked?.id ?? '', commitLeft: false, fetched: false }))
       assert.match(String(refused), /still works toward main: its commits conflict with release in change.txt/)
       assert.strictEqual(git(task.path, 'branch', '--show-current'), BRANCH)

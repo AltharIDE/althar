@@ -15,6 +15,7 @@ import { Changes } from '../../../src/workflow/changes/changes'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { hasBranch, Projects, startCommitOf } from '../../../src/workspace/projects/projects'
+import { setToward } from '../../../src/workspace/projects/towards'
 import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
@@ -378,6 +379,59 @@ describe('asks to work toward a branch, one after another and as things stand', 
     }).pipe(Effect.provide(runtimeWith(github, held)))
   })
 
+  it.live('answers its own lead at once in its turn, and moves only once that turn ends', () => {
+    const { working, bare, github } = onGitHub()
+    const held = holds()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Icons' })
+      const icons = (yield* workspacesOf(task.taskId))[1] ?? assert.fail('no change')
+      const cut = cutOnHost(working, bare, 'release/0.12')
+      git(working, 'update-ref', 'refs/remotes/origin/release/0.12', cut)
+      const sessions = yield* Sessions
+      const body = 'Refine the icons. [lead:slowly]'
+      yield* sessions.send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: task.threadId, body }),
+        threadId: task.threadId,
+        body,
+      })
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      const said = yield* callTool(task.lead, 'work_toward', { toward: 'release/0.12', change: 'Icons' }).pipe(
+        Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.succeed('no answer: it waited') }),
+      )
+      assert.strictEqual(said, 'Moving to work toward release/0.12 once your turn ends: the task’s thread says how it went.')
+      assert.strictEqual((yield* workspacesOf(task.taskId))[1]?.toward, null)
+      held.open('[lead:slowly]')
+      yield* until(workspacesOf(task.taskId), (rows) => rows[1]?.toward === 'release/0.12')
+      assert.strictEqual(git(icons.path, 'rev-parse', 'HEAD'), cut)
+    }).pipe(Effect.provide(runtimeWith(github, held)))
+  })
+
+  it.live('lets a plan’s choice take the place of an ask still waiting, even one to stay where it is', () => {
+    const { working, github } = onGitHub()
+    const held = holds()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const sessions = yield* Sessions
+      const body = 'Keep going. [lead:slowly]'
+      yield* sessions.send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: task.threadId, body }),
+        threadId: task.threadId,
+        body,
+      })
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      const coordinator = yield* coordinatorOf(task.projectId)
+      yield* callTool(coordinator, 'work_toward', { task: yield* slugOf(task.taskId), toward: 'release/0.8.0' })
+      // The plan says to stay on main, after the ask.
+      yield* setToward(task.taskId, null)
+      held.open('[lead:slowly]')
+      yield* until(workspacesOf(task.taskId), (rows) => rows[0]?.towardAsked === null)
+      yield* settle()
+      assert.strictEqual((yield* workspacesOf(task.taskId))[0]?.toward, null)
+      assert.notInclude(git(task.path, 'log', '--format=%s'), 'Release notes')
+    }).pipe(Effect.provide(runtimeWith(github, held)))
+  })
+
   it.live('leaves a folder taken off its branch as it is, and says why', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
@@ -429,7 +483,7 @@ describe('asks to work toward a branch, one after another and as things stand', 
       const before = (yield* workspacesOf(task.taskId))[0] ?? assert.fail('no workspace')
       // The move made, as Runs makes it, and Althar stopped before the pull request opened.
       const changes = yield* Changes
-      const asked = yield* changes.askToward(task.taskId, 'release/0.8.0', null, (yield* Instance).personId, true)
+      const asked = yield* changes.askToward(task.taskId, 'release/0.8.0', null, (yield* Instance).personId)
       const moved = yield* changes.retarget(task.taskId, null, { ask: asked?.id ?? '', commitLeft: false, fetched: false })
       assert.lengthOf(moved.opens, 1)
       const sql = yield* SqlClient.SqlClient

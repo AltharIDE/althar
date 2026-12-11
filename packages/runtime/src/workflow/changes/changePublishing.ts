@@ -8,7 +8,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { findBasesAgain } from '../../workspace/worktrees/baseAgain'
 import { withFolder } from '../../workspace/worktrees/bringBack'
-import { leftIn } from '../../workspace/worktrees/local'
+import { holdingCheckoutsOf, leftIn } from '../../workspace/worktrees/local'
 import { offScratch, touchCard } from '../../store/threads/cards'
 import { withContributorGit } from './changeHost'
 import {
@@ -1990,7 +1990,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * task has the change, and that git takes the name. Null where it works toward that already, with nothing else asked;
    * else the ask's id and the branch as it is said.
    */
-  const askToward = (taskId: string, asked: string | null, changeName: string | null, actorId: ActorId, atOnce: boolean) =>
+  const askToward = (taskId: string, asked: string | null, changeName: string | null, actorId: ActorId) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const rows = yield* towardRows(taskId, changeName)
@@ -2016,7 +2016,6 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               const revision = yield* change('workspaces', row.id, {
                 towardAsked: named === '' ? '' : `refs/heads/${named}`,
                 towardAskedId: id,
-                towardAtOnce: atOnce ? 1 : 0,
               })
               yield* fact({
                 projectId: row.projectId,
@@ -2054,7 +2053,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* sql`
-        UPDATE workspaces SET toward_asked = NULL, toward_asked_id = NULL, toward_at_once = 0, revision = revision + 1
+        UPDATE workspaces SET toward_asked = NULL, toward_asked_id = NULL, revision = revision + 1
         WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND name IS ${changeName} AND toward_asked_id = ${ask}`
     })
 
@@ -2067,7 +2066,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.flatMap(
       SqlClient.SqlClient,
       (sql) => sql`
-        UPDATE workspaces SET toward_asked = NULL, toward_asked_id = NULL, toward_at_once = 0
+        UPDATE workspaces SET toward_asked = NULL, toward_asked_id = NULL
         WHERE id = ${workspaceId} AND toward_asked_id = ${ask}`,
     )
 
@@ -2081,6 +2080,14 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
    * nothing is fetched again, so a hold on its lead's turns lasts only as long as git here takes.
    */
   const retarget = (
+    taskId: string,
+    changeName: string | null,
+    request: { readonly ask: string; readonly commitLeft: boolean; readonly fetched: boolean },
+  ) =>
+    // Its checkouts held, as giving one back holds them, from the look at where each folder is until git is done with it.
+    holdingCheckoutsOf(taskId, retargetHeld(taskId, changeName, request))
+
+  const retargetHeld = (
     taskId: string,
     changeName: string | null,
     request: { readonly ask: string; readonly commitLeft: boolean; readonly fetched: boolean },

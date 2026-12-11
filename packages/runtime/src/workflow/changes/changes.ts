@@ -317,15 +317,14 @@ export class Changes extends Context.Service<
     >
     /**
      * Asks a task's change to work toward another branch, or its default with null, and nothing more, reading nothing of
-     * the remote: its workspaces keep what was asked, by the ask's id, for Runs to move them behind the call, at once
-     * where its lead asked (`atOnce`). Null where it works toward that already; else the ask and the branch as it is said.
+     * the remote: its workspaces keep what was asked, by the ask's id, for Runs to move them behind the call, once its
+     * lead's turn ends. Null where it works toward that already; else the ask and the branch as it is said.
      */
     askToward(
       taskId: string,
       toward: string | null,
       change: string | null,
       actorId: ActorId,
-      atOnce: boolean,
     ): Effect.Effect<{ readonly id: string; readonly branch: string } | null, unknown>
     /** Whether each branch an ask names is on its remote, fetched now; `BranchNotFound` where it isn't. */
     checkToward(taskId: string, change: string | null, ask: string): Effect.Effect<void, unknown>
@@ -1932,7 +1931,7 @@ export class Changes extends Context.Service<
           ),
         retarget: (taskId, change, request) => provide(locked(taskId)(retarget(taskId, change, request))),
         // Only written down, no git: never behind a move under way, which goes on to what was asked last once it is done.
-        askToward: (taskId, toward, change, actorId, atOnce) => provide(askToward(taskId, toward, change, actorId, atOnce)),
+        askToward: (taskId, toward, change, actorId) => provide(askToward(taskId, toward, change, actorId)),
         checkToward: (taskId, change, ask) => provide(checkToward(taskId, change, ask)),
         towardSettled: (taskId, change, ask) => provide(towardSettled(taskId, change, ask)),
         joinChanges: (taskId, change, into, actorId) => provide(locked(taskId)(joinChanges(taskId, change, into, actorId))),

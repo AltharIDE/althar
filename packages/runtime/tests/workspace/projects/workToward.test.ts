@@ -227,7 +227,7 @@ describe('one task pointed at another branch', () => {
       const changes = yield* Changes
       // One it made there and didn't commit is its own: that is committed first.
       writeFileSync(join(root, 'util.ts'), 'export {}\n')
-      const asked = yield* changes.askToward(task.taskId, RELEASE, null, (yield* Instance).personId, true)
+      const asked = yield* changes.askToward(task.taskId, RELEASE, null, (yield* Instance).personId)
       const request = { ask: asked?.id ?? '', commitLeft: false, fetched: false }
       const refused = yield* Effect.flip(changes.retarget(task.taskId, null, request))
       const name = (yield* spotsOf(task.taskId))[0]?.name ?? ''
