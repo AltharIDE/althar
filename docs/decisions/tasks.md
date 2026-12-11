@@ -309,17 +309,25 @@ what follows.
   asking: installing, running, taking a worktree or an output leave it
   where it is, and moving it to a board is refused (`no_board`). The
   window offers no board, change or run for it.
-- **Made a task** by the person's Make it a task over its composer, in a
-  project they pick: the chat goes to that project's coordinator as a
-  message, its title and what the person said in it quoted, the chat is
-  archived, and the project's conversation opens on it.
+- **Made a task** by the person's Make it a task, from its bar's options,
+  in a project they pick: the project's conversation opens at once, and the
+  chat goes to its coordinator as a message, its title and everything the
+  person said in it quoted, read from its whole thread. The chat shows
+  among the archived at once, but is archived only once the coordinator
+  has taken the message; where it hasn't, or nothing the person said is
+  found, it is back as it was, with a line saying why, and the words wait
+  in the project's composer.
 - **Pinned** by its row's or its own Pin: the person's own mark, never
   the task's, so another person in the same project sees none of it
   (`pins`, `PinTask`, `GetPins`). Pinned ones head the list, the last
   pinned first, and are never archived for being quiet.
 - **Archived** by its row's or its own Archive, as an aside is cleared
   (settled as Done), or by itself once it has been quiet a week, unpinned,
-  with its lead at no turn (`ComputerChats.archive`, hourly). Archived
+  its lead at no turn and nothing of it waiting on the person
+  (`ComputerChats.archive`, hourly). That is read again in the transaction
+  that settles it (`Tasks.putAway`), so a chat said to, pinned or asking
+  since the sweep found it stays as it is, and a quiet one is settled
+  without stopping anything or letting anything go. Archived
   chats fold under the list; written to, one is open again
   (`Tasks.bringBack`).
 - **Its calls** wait in Needs you, on the home and the edge, under the

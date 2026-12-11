@@ -188,7 +188,11 @@ them), the person kept the centred composer and its ideas.
   Archive). Back is the crumb, Escape from the chat, or the Home tab
   pressed on the home. Its composer takes the focus as it opens. A chat
   reached another way (a thread link, a notification, ⌘K, a call in Needs
-  you) opens there too.
+  you) opens there too, a link opened in a window that holds none of it
+  once its thread is read.
+- **With no project,** the person's chats keep the home: once there is a
+  chat, open or archived, the window opens on the home rather than the
+  welcome, so removing the last project takes none of them away.
 
 ## A thread reads in rounds
 
