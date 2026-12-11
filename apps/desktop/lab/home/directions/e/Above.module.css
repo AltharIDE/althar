@@ -1,9 +1,0 @@
-/* Over E's composer: a greeting by the time of day. */
-.greeting {
-  margin: 0;
-  font: 560 30px/1.2 var(--font-display);
-  letter-spacing: -0.025em;
-  text-align: center;
-  color: var(--t-1);
-  text-wrap: balance;
-}
