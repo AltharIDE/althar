@@ -24,7 +24,7 @@ import { enrolledName } from '../../workspace/workers/homeWorkers'
 import { unstartedIn } from '../../workspace/tasks/waits'
 import { placedOn } from '../../store/plans/placedOn'
 import { refusalWords } from '../../store/tools/toolRefusal'
-import { pushFailedOf } from '../../workspace/workers/workerPush'
+import { awaySinceOf, awayWords, pushFailedOf } from '../../workspace/workers/workerPush'
 import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../../workflow/runs/runRecords'
 import { localTakenFor } from '../../workspace/worktrees/local'
 import { planTowardChoices } from '../../workspace/projects/towards'
@@ -1071,7 +1071,12 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         // Not looked at for a conflict, whatever its host says: why, beside Look again.
         ...(round?.state === 'unchecked' ? { conflictUnchecked: round.why } : {}),
         // Its lead's work on its worker that couldn't go up, and why, beside Try again: nothing of it ships or merges until it does.
-        ...(unpushed === undefined ? {} : { notHome: refusalWords(unpushed) }),
+        // Its worker away, nothing to try: it comes home by itself once it's back, and its card says so.
+        ...(unpushed === undefined
+          ? {}
+          : unpushed.why === 'kept'
+            ? { notHome: awayWords(unpushed.name), notHomeAwaySince: awaySinceOf(taskId) ?? '' }
+            : { notHome: refusalWords(unpushed) }),
         // When the person kept it, whatever it reads as: its kept row says when, and a saved card is checked by it.
         ...(task.keptAt === null ? {} : { keptAt: task.keptAt }),
         ...(task.state === 'abandoned' ? { discarded: true as const } : {}),

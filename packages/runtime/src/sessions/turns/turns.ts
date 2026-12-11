@@ -373,6 +373,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
+  const movingNow = (running: Running) => running.moving === true
+
   const undoing = new Map<string, Deferred.Deferred<void>>()
 
   const idleDue = (running: Running) => Effect.map(Clock.currentTimeMillis, (now) => idleCompactionDue(running, now, compactionIdle))
@@ -396,6 +399,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if (autoCompact && !(yield* idleCanStart)) return false
       // A model or effort chosen from here is kept for the turn after this one: it is the lead as it stands now that goes out.
       running.leadHeld = true
+      // A move held for while it got here (an idle compaction's look waits) takes it: nothing is delivered under it.
+      if (movingNow(running)) return false
       if (!autoCompact) yield* inputBatches.ready(thread.threadId)
       // From here to its prompt going out is the turn getting ready, which its timings keep (times.ts).
       const readying = yield* Clock.currentTimeMillis

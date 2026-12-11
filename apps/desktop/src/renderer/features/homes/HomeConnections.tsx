@@ -313,7 +313,7 @@ export function Chip({
           {going !== null || connecting ? (
             <Spinner size="small" />
           ) : (
-            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : 'home'} size={13} />
+            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : 'home'} size={15} />
           )}
           <span className={s.chipName}>{going ?? name}</span>
           {going === null && down && <span className={s.chipDown}>Disconnected</span>}

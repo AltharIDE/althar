@@ -184,7 +184,9 @@ describe('adding something to run', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'New aside' }))
       await screen.findByRole('textbox', { name: 'Ask on the side' })
     } else {
-      await userEvent.click(await screen.findByRole('tab', { name: 'Retry' }))
+      // Opened from the pill over the conversation, whose menu lists them all.
+      await userEvent.click(await screen.findByRole('tab', { name: 'Coordinator', selected: true }))
+      await userEvent.click(await screen.findByRole('option', { name: /^Retry/ }))
       await screen.findByText('The aside answered.')
     }
     await pick('Add something to run')
