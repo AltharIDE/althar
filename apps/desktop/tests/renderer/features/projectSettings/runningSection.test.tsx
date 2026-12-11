@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type Runnable } from '@althar/contracts'
@@ -115,6 +116,38 @@ describe('the running section', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Take out Lab 4' }))
     await waitFor(() => expect(screen.queryByText('Its order changed elsewhere.')).toBeNull())
     expect(listed()[0]?.textContent).toContain('Lab 0')
+  })
+
+  it('keeps the latest of two orders under way until a read after its answer, whatever reads come between', async () => {
+    // Each order answers when the test says, and what it runs is read again when the test says: late, out of step.
+    const answers: Array<() => void> = []
+    const client = fakeClient({ orderRunnables: vi.fn(() => new Promise<void>((done) => answers.push(() => done()))) }).client
+    let readAgain: (read: ReadonlyArray<Runnable>) => void = () => {}
+    function Read() {
+      const [read, setRead] = useState(runnables)
+      readAgain = setRead
+      return <RunningSection projectId="p1" project="kestrel" runnables={read} repositories={null} worktrees={null} onWorksIn={vi.fn()} />
+    }
+    withServices(<Read />, client)
+    const devFirst = runnables
+    const storybookFirst = [runnables[1]!, runnables[0]!]
+    await userEvent.click(screen.getByRole('button', { name: 'Make Storybook what Run starts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Make bun run dev what Run starts' }))
+    // The second shows, though it matches what was read before either.
+    expect(listed()[0]?.textContent).toContain('bun run dev')
+    // The first's answer, and the read after it: the second is still under way, so it still shows.
+    await act(async () => answers[0]?.())
+    act(() => readAgain(storybookFirst))
+    expect(listed()[0]?.textContent).toContain('bun run dev')
+    // The second's answer: it shows until a read after it.
+    await act(async () => answers[1]?.())
+    expect(listed()[0]?.textContent).toContain('bun run dev')
+    // Read after it: what it runs shows as read, here as the second order put it.
+    act(() => readAgain(devFirst))
+    expect(listed()[0]?.textContent).toContain('bun run dev')
+    // And a later read, from elsewhere, shows as read: nothing put is left over it.
+    act(() => readAgain(storybookFirst))
+    expect(listed()[0]?.textContent).toContain('Storybook')
   })
 
   it('moves one up a place at once', async () => {

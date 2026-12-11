@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { KeptSetup, ProjectRepository, Runnable, WorksIn } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
@@ -105,12 +105,23 @@ export function RunningSection({
   const { runs } = dialogs
   // As the person left it: one taken out gone at once.
   const kept = runs.shown ?? []
-  // The order it was put in shows at once, each by its own answer: refused, it goes back to what is kept; kept, it shows
-  // until what it runs is read again in that order. A later order takes over from an earlier one still under way.
-  const [put, setPut] = useState<{ readonly at: number; readonly ids: ReadonlyArray<string> } | null>(null)
+  // The order it was put in shows at once, and only the latest order's answer settles it. Refused, what is kept shows
+  // again. Kept, it shows until what it runs is read after that answer: the runtime sends a read after the write it
+  // follows on the one connection, so the first read past the answer has it. Never by a read that only happens to match,
+  // which may be one from before, nor by an earlier order's answer while a later one is under way.
+  const [put, setPut] = useState<{
+    readonly at: number
+    readonly ids: ReadonlyArray<string>
+    /** Once its answer says it is kept: the read as it stood then, to wait past. */
+    readonly keptWith?: ReadonlyArray<Runnable> | null
+  } | null>(null)
   const puts = useRef(0)
-  const keptIds = kept.map((one) => one.id)
-  if (put !== null && put.ids.filter((id) => keptIds.includes(id)).join('\n') === keptIds.join('\n')) setPut(null)
+  // The read as it stands, for an answer that comes later.
+  const read = useRef(runnables)
+  useEffect(() => {
+    read.current = runnables
+  }, [runnables])
+  if (put?.keptWith !== undefined && runnables !== put.keptWith) setPut(null)
   const ordered =
     put === null
       ? kept
@@ -120,7 +131,7 @@ export function RunningSection({
     const at = ++puts.current
     setPut({ at, ids: next })
     void runs.order(next).then((kept) => {
-      if (!kept) setPut((now) => (now?.at === at ? null : now))
+      setPut((now) => (now?.at !== at ? now : kept ? { ...now, keptWith: read.current } : null))
     })
   }
   const shown = all ? ordered : ordered.slice(0, SHOWN)
