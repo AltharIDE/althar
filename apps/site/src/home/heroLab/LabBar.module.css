@@ -1,4 +1,4 @@
-/* PROTOTYPE (heroLab): the bar that swaps the hero's foot and the features, along the window's foot, over everything. */
+/* PROTOTYPE (heroLab): the bar that swaps the lab's directions, along the window's foot, over everything. */
 
 .bar {
   position: fixed;
@@ -19,6 +19,7 @@
   font: 500 13px/1 var(--font);
   white-space: nowrap;
 }
+.group { display: flex; align-items: center; gap: 4px; }
 .name { margin-right: 8px; font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); }
 .option {
   display: inline-flex;

@@ -1,0 +1,128 @@
+/*
+ * PROTOTYPE (heroLab): one task's step graph in the features' drawn language (ReviewGraph.tsx): the dot ground, cards on
+ * a hairline, the step at work lit with the light under it, lines that draw themselves. Every size in em, from the
+ * drawing's own width (--W ems across). Its colours are registered, so they move from the paper's to the night's.
+ */
+
+@property --g-ink { syntax: '<color>'; inherits: true; initial-value: #141417; }
+@property --g-ink2 { syntax: '<color>'; inherits: true; initial-value: #45454c; }
+@property --g-ink3 { syntax: '<color>'; inherits: true; initial-value: #6f6f77; }
+@property --g-card { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --g-edge { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 28, 0.09); }
+@property --g-dot { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 28, 0.13); }
+@property --g-band { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 28, 0.07); }
+@property --g-track { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 28, 0.2); }
+@property --g-fall { syntax: '<color>'; inherits: true; initial-value: rgba(64, 44, 20, 0.2); }
+@property --g-amber { syntax: '<color>'; inherits: true; initial-value: #a86a14; }
+@property --g-green { syntax: '<color>'; inherits: true; initial-value: #2e8c46; }
+@property --g-violet { syntax: '<color>'; inherits: true; initial-value: #7a3ff0; }
+@property --g-glow { syntax: '<color>'; inherits: true; initial-value: rgba(52, 66, 255, 0.14); }
+
+.box {
+  --g-ink: #141417; --g-ink2: #45454c; --g-ink3: #6f6f77; --g-card: #ffffff;
+  --g-edge: rgba(20, 20, 28, 0.09); --g-dot: rgba(20, 20, 28, 0.13); --g-band: rgba(20, 20, 28, 0.07);
+  --g-track: rgba(20, 20, 28, 0.2); --g-fall: rgba(64, 44, 20, 0.2);
+  --g-amber: #a86a14; --g-green: #2e8c46; --g-violet: #7a3ff0; --g-glow: rgba(52, 66, 255, 0.14);
+  --g-cobalt: #3442ff; --g-cobalt-l: #8a93ff;
+  --g-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  position: relative; width: 100%; container-type: inline-size;
+  transition: --g-ink 700ms ease, --g-ink2 700ms ease, --g-ink3 700ms ease, --g-card 700ms ease, --g-edge 700ms ease, --g-dot 700ms ease,
+    --g-band 700ms ease, --g-track 700ms ease, --g-fall 700ms ease, --g-amber 700ms ease, --g-green 700ms ease, --g-violet 700ms ease, --g-glow 700ms ease;
+}
+.box[data-tone='dark'] {
+  --g-ink: #efebe4; --g-ink2: #a39d93; --g-ink3: #78726a; --g-card: #1d1a16;
+  --g-edge: rgba(255, 244, 232, 0.11); --g-dot: rgba(255, 238, 220, 0.14); --g-band: rgba(255, 244, 232, 0.07);
+  --g-track: rgba(255, 244, 232, 0.22); --g-fall: rgba(0, 0, 0, 0.7);
+  --g-amber: #e0a050; --g-green: #6fca88; --g-violet: #a685f7; --g-glow: rgba(66, 80, 255, 0.3);
+}
+
+.stage {
+  position: absolute; inset: 0; overflow: visible;
+  font-size: calc(100cqw / var(--W)); line-height: 1.3; letter-spacing: -0.006em; color: var(--g-ink);
+  background-image: radial-gradient(circle, var(--g-dot) 0.055em, transparent 0.075em);
+  background-size: 1.4em 1.4em; background-position: 0.7em 0.7em;
+  user-select: none; pointer-events: none;
+}
+
+/* What you asked, along the top. */
+.strip { position: absolute; top: 0; right: 1em; display: flex; align-items: center; gap: 0.55em; margin: 0; overflow: hidden; font-size: 0.8em; white-space: nowrap; color: var(--g-ink3); }
+.strip i { flex: none; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--g-ink3); }
+.strip b { flex: none; font-weight: 600; color: var(--g-ink2); }
+.strip span { overflow: hidden; text-overflow: ellipsis; }
+
+/* The agents' column and the lanes' lines. */
+.gutter { position: absolute; left: 0; top: 0; bottom: 0; box-shadow: inset -1px 0 0 var(--g-band); }
+.lane { position: absolute; left: 1.3em; display: grid; gap: 0.25em; }
+.lane .who { font-size: 0.86em; font-weight: 550; color: var(--g-ink); }
+.lane small { padding-left: 1.75em; font-size: 0.72em; color: var(--g-ink3); }
+.bands { position: absolute; right: 0; bottom: 0; background: repeating-linear-gradient(to bottom, var(--g-band) 0 1px, transparent 1px var(--lane)); }
+.who { display: inline-flex; align-items: center; gap: 0.45em; min-width: 0; white-space: nowrap; }
+.who svg { flex: none; width: 1.15em; height: 1.15em; }
+
+/* The light under the step at work, moving to the next as it starts. */
+.glow { position: absolute; width: 26em; height: 15em; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, var(--g-glow), transparent); opacity: 0; transition: left 800ms var(--g-ease), top 800ms var(--g-ease), opacity 600ms ease; }
+.glow[data-on] { opacity: 1; }
+
+/* The lines: each faint until its step hands on, then drawn in cobalt, a light running along the one into the step at work. */
+.lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.track { fill: none; stroke: var(--g-track); stroke-width: 0.08; stroke-dasharray: 0.28 0.32; }
+.drawn { fill: none; stroke: var(--g-cobalt); stroke-width: 0.11; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 700ms var(--g-ease); }
+.drawn[data-on] { stroke-dashoffset: 0; }
+.packet { fill: var(--g-cobalt); }
+[data-tone='dark'] .drawn { stroke: var(--g-cobalt-l); }
+[data-tone='dark'] .packet { fill: #c3c8ff; }
+
+/* A step's card: its number, how it stands and its time; its name; who and what came of it. */
+.card {
+  position: absolute; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0.6em 0.8em 0.62em; border-radius: 0.72em;
+  background: var(--g-card); box-shadow: 0 0 0 1px var(--g-edge), 0 0.1em 0.25em rgba(64, 44, 20, 0.05), 0 1.2em 2.2em -1em var(--g-fall);
+  transition: box-shadow 450ms ease, opacity 450ms ease, transform 500ms var(--g-ease), background-color 700ms ease;
+}
+.card[data-state='next'] { opacity: 0.5; background: transparent; box-shadow: inset 0 0 0 1px var(--g-track); }
+.card[data-state='now'] {
+  transform: translateY(-0.18em);
+  box-shadow: 0 0 0 1px rgba(52, 66, 255, 0.55), 0 0 2.4em -0.5em rgba(52, 66, 255, 0.5), 0 1.2em 2.2em -1em var(--g-fall);
+}
+[data-tone='dark'] .card[data-state='now'] { box-shadow: 0 0 0 1px rgba(160, 168, 255, 0.55), 0 0 2.4em -0.4em rgba(86, 98, 255, 0.6), 0 1.2em 2.2em -1em var(--g-fall); }
+.top { display: flex; align-items: center; gap: 0.5em; margin: 0; font: 500 0.68em/1 var(--mono); color: var(--g-ink3); }
+.corner { margin-left: auto; }
+.card[data-state='now'] .corner { color: var(--g-cobalt); }
+[data-tone='dark'] .card[data-state='now'] .corner { color: var(--g-cobalt-l); }
+.check, .spin, .wait { flex: none; width: 1.05em; height: 1.05em; }
+.check { position: relative; }
+.check::after { content: ''; position: absolute; left: 0.34em; top: 0.12em; width: 0.3em; height: 0.6em; border: solid var(--g-green); border-width: 0 0.13em 0.13em 0; rotate: 45deg; animation: tick 380ms var(--g-ease) both; }
+.spin { border-radius: 50%; border: 0.13em solid var(--g-track); border-top-color: var(--g-cobalt); animation: spin 900ms linear infinite; }
+[data-tone='dark'] .spin { border-top-color: var(--g-cobalt-l); }
+.wait { scale: 0.5; border-radius: 50%; box-shadow: inset 0 0 0 0.2em var(--g-track); }
+.label { align-self: center; font-size: 0.98em; font-weight: 600; letter-spacing: -0.012em; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 0.5em; margin: 0; font-size: 0.74em; color: var(--g-ink2); }
+.outcome { opacity: 0; transform: translateY(0.2em); transition: opacity 400ms ease, transform 450ms var(--g-ease); white-space: nowrap; }
+.outcome[data-on] { opacity: 1; transform: none; }
+.outcome[data-warn] { color: var(--g-amber); }
+/* The end: it's yours. */
+.yours { position: absolute; right: 0.4em; top: -1.9em; padding: 0.3em 0.6em; border-radius: 999px; font-size: 0.68em; font-weight: 600; color: #fff; background: var(--g-violet); box-shadow: 0 0.5em 1.2em -0.5em var(--g-violet); opacity: 0; transform: translateY(0.4em) scale(0.92); transition: opacity 400ms ease, transform 500ms var(--g-ease); }
+.yours[data-on] { opacity: 1; transform: none; }
+
+/* What the first review found, coming out of it in amber, then settled. */
+.findings { position: absolute; display: grid; gap: 0.45em; margin: 0; padding: 0; list-style: none; }
+.findings li { display: flex; align-items: center; gap: 0.5em; padding: 0.42em 0.65em; border-radius: 0.55em; font-size: 0.72em; color: var(--g-ink2); background: color-mix(in srgb, var(--g-amber) 9%, var(--g-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-amber) 30%, transparent); opacity: 0; transform: translateY(-0.5em); transition: opacity 400ms ease calc(var(--i) * 120ms), transform 500ms var(--g-ease) calc(var(--i) * 120ms), background-color 500ms ease, box-shadow 500ms ease; }
+.findings li[data-on] { opacity: 1; transform: none; }
+.findings li[data-settled] { background: color-mix(in srgb, var(--g-green) 8%, var(--g-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-green) 28%, transparent); }
+.findings i { flex: none; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--g-amber); transition: background-color 500ms ease; }
+.findings li[data-settled] i { background: var(--g-green); }
+.findings code { flex: none; font: 500 0.95em var(--mono); color: var(--g-ink); }
+.findings span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Upright, on a phone: what you asked over two lines, the cards a step a row. */
+.box[data-upright] .strip { align-items: flex-start; right: 1em; white-space: normal; font-size: 0.82em; line-height: 1.35; }
+.box[data-upright] .strip i { margin-top: 0.4em; }
+.box[data-upright] .strip span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.box[data-upright] .glow { width: 30em; height: 12em; }
+
+@keyframes spin { to { rotate: 360deg; } }
+@keyframes tick { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(0 0 0 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .box, .card, .glow, .drawn, .outcome, .yours, .findings li { transition: none; }
+  .spin, .check::after { animation: none; }
+}

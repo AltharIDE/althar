@@ -52,8 +52,16 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it. */
-export function Nav({ opening = false }: { opening?: boolean } = {}) {
+/**
+ * How the redesign's lab (home/heroLab) tries the nav at every width: the lens as it is; split, the mark, the pages and
+ * the download each a capsule of their own; morph, a row across the page at the top that gathers into the lens once
+ * read on; ink, the lens in graphite.
+ */
+export type NavLook = 'lens' | 'split' | 'morph' | 'ink'
+const LOOK: Record<NavLook, string | undefined> = { lens: undefined, split: s.lookC, morph: s.lookD, ink: s.lookE }
+
+/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, the lab's (NavLook). */
+export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; look?: NavLook } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)
   const sheetEl = useRef<HTMLDivElement>(null)
@@ -128,6 +136,7 @@ export function Nav({ opening = false }: { opening?: boolean } = {}) {
     <div
       className={cx(
         s.wrap,
+        LOOK[look],
         opening && s.opening,
         held && s.still,
         scrolled && s.scrolled,
