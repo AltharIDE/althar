@@ -42,7 +42,7 @@ export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: {
       <AddTile onClick={onClick} className={s.pair}>
         <span className={s.pairWords}>
           <span>{text?.title ?? 'Pair a phone'}</span>
-          <span className={s.pairLine}>{text?.line ?? 'Answer your tasks from anywhere'}</span>
+          <span className={s.pairLine}>{text?.line ?? 'Answer your tasks on the go'}</span>
         </span>
       </AddTile>
     </div>

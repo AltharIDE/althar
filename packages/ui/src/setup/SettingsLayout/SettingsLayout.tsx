@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { cx } from '../../lib/dom/cx'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -35,6 +35,7 @@ export interface SettingsLayoutProps {
 }
 
 export function SettingsLayout({ side, banner, section, title, lede, action, children, headingLevel = 1, className }: SettingsLayoutProps) {
+  const named = useId()
   return (
     <InSettingsPage.Provider value>
       <div className={cx(s.page, className)}>
@@ -42,16 +43,17 @@ export function SettingsLayout({ side, banner, section, title, lede, action, chi
         <div className={s.columns}>
           <aside className={s.side}>{side}</aside>
           <main className={s.main}>
-            <div className={s.sheet} key={section} data-section={section}>
+            {/* A region named by its title, as a panel was: a page is found by its name. */}
+            <section className={s.sheet} key={section} data-section={section} aria-labelledby={named}>
               <header className={s.head}>
-                <Heading level={headingLevel} className={s.title}>
+                <Heading level={headingLevel} id={named} className={s.title}>
                   {title}
                 </Heading>
                 {lede !== undefined && <SettingInfo text={{ label: `About ${title}` }}>{lede}</SettingInfo>}
                 {action !== undefined && <div className={s.action}>{action}</div>}
               </header>
               <div className={s.body}>{children}</div>
-            </div>
+            </section>
           </main>
         </div>
       </div>

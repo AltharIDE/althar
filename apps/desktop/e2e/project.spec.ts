@@ -57,8 +57,9 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await expect(page.getByRole('heading', { name: 'Refunds v2', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeVisible()
 
-    // Drawn in another ink: the header's mark takes it, and it is kept.
-    await page.getByRole('radio', { name: /^Rose/ }).click()
+    // Drawn in another ink: the header's mark takes it, and it is kept. Its dot may be off the strip's window, where a
+    // click lands on what is beside it, so it is chosen from the keys, as the strip's radios are.
+    await page.getByRole('radio', { name: /^Rose/ }).press('Space')
     await expect(page.getByRole('radio', { name: /^Rose/ })).toBeChecked()
     await expect(
       page.locator('header', { has: page.getByRole('heading', { name: 'Refunds v2', level: 1 }) }).locator('[data-ink]'),

@@ -192,7 +192,8 @@ describe('a window on another computer’s home', () => {
         </ServicesProvider>,
       )
       const phones = await within(screen.getByRole('main')).findByRole('region', { name: 'Phones' })
-      expect(within(phones).queryByRole('button', { name: 'Pair a phone…' }) !== null).toBe(pairs)
+      // Where it may pair: a tile to pair one, as none is paired yet.
+      expect(within(phones).queryByRole('button', { name: /^Pair a phone/ }) !== null).toBe(pairs)
       if (pairs) await waitFor(() => expect(fake.client.listClientDevices).toHaveBeenCalled())
       else {
         expect(within(phones).getByText('Pair and remove devices from a window over SSH, or on the home itself.')).toBeTruthy()
