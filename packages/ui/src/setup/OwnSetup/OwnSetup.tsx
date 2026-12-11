@@ -1,18 +1,20 @@
-import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Path } from '../../primitives/Path/Path'
-import { SettingGroup } from '../Preferences/Preferences'
+import { SettingGroup, SettingList, SettingRow } from '../Preferences/Preferences'
+import { cutNote } from '../SettingParts/SettingInfo'
 import s from './OwnSetup.module.css'
 
 /*
  * Settings › Agents, under an agent's accounts: the parts of the person's own
  * setup that agent doesn't load, or loads without part of what they set (a
  * settings file, a hook, an agent, a command, a plugin, a config.toml), each
- * with why, in the agent's own words where it said. One broken file is one
- * row. Nothing shows while everything loads: it is there to act on, and the
- * person changes their own file; Althar never does, and tasks go on without
- * the part. A skill's is on its own tile.
+ * a row by its name, with why, in the agent's own words where it said: on a
+ * settings page, its first sentence under the name and the rest, with the
+ * file it is in, under its ⓘ. One broken file is one row. Nothing shows
+ * while everything loads: it is there to act on, and the person changes
+ * their own file; Althar never does, and tasks go on without the part. A
+ * skill's is on its own module, in Skills.
  */
 
 export interface OwnSetupPartView {
@@ -48,32 +50,29 @@ export function OwnSetup({ parts, headingLevel = 3, className, text }: OwnSetupP
   if (parts.length === 0) return null
   return (
     <SettingGroup title={t.title} note={t.note} headingLevel={headingLevel} className={cx(s.group, className)}>
-      <ul className={s.list}>
+      <SettingList>
         {parts.map((part) => {
-          // A file is named by where it is; a part of one (a hook, a plugin) by itself, then its file.
-          const isFile = part.where.endsWith(`/${part.name}`)
+          // Its first sentence under its name; the rest, and the file it is in, under its ⓘ on a settings page.
+          const rest = cutNote(part.why).more
           return (
-            <li key={part.id} className={s.row}>
-              <Icon name="problem" size={13} className={s.mark} />
-              <span className={s.head}>
-                {isFile ? (
+            <SettingRow
+              key={part.id}
+              title={part.name}
+              note={part.why}
+              more={
+                <>
+                  {rest !== null && <>{rest} </>}
                   <code className={s.path}>
                     <Path path={part.where} dirClassName={s.dir} nameClassName={s.name} />
                   </code>
-                ) : (
-                  <>
-                    <code className={cx(s.name, s.own)}>{part.name}</code>
-                    <code className={s.path}>
-                      <Path path={part.where} dirClassName={s.dir} nameClassName={s.dir} />
-                    </code>
-                  </>
-                )}
-              </span>
-              <span className={s.why}>{part.why}</span>
-            </li>
+                </>
+              }
+            >
+              {() => null}
+            </SettingRow>
           )
         })}
-      </ul>
+      </SettingList>
     </SettingGroup>
   )
 }

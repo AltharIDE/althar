@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { HOMES_DOCS } from '../../shared/window/links'
 import { device } from '../../shared/words/device'
 import { Icon } from '@althar/ui/foundations'
-import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Problem, Spinner } from '@althar/ui/primitives'
+import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Spinner } from '@althar/ui/primitives'
+import { SetupFailed, SetupHostKey, type SetupStepState, SetupSteps } from '@althar/ui/setup'
 import { Snippet } from '@althar/ui/thread'
 
 import { SETUP_STEPS, type HomeSetup, type HomesHost, type SetupAction } from '../../../homes/homes'
@@ -192,7 +193,7 @@ export const troubleOf = (code: string, setup: HomeSetup): Trouble => {
 }
 
 type Phase = 'idle' | HomeSetup['phase']
-type StepState = 'later' | 'now' | 'done' | 'failed'
+type StepState = SetupStepState
 
 /**
  * The setup as the dialog draws it: main's, shown as pressed at once (a press predicts what main does next, until main
@@ -335,42 +336,30 @@ export function InstallSteps({ install }: { install: Install }) {
           Setting up {install.host} stopped partway. Nothing’s lost: it picks up where it got to.
         </p>
       )}
-      <ol className={s.steps} aria-live="polite" aria-label={`Setting up ${install.target}`}>
-        {SETUP_STEPS.map((step, index) => {
+      <SetupSteps
+        label={`Setting up ${install.target}`}
+        steps={SETUP_STEPS.map((_step, index) => {
           const state = install.stepState(index)
-          const said = detail(index, state)
-          return (
-            <li key={step} data-state={state}>
-              <span className={s.tick}>
-                {state === 'done' ? (
-                  <Icon name="check" size={10} />
-                ) : state === 'failed' ? (
-                  <Icon name="close" size={10} />
-                ) : state === 'now' && install.phase === 'trust' ? (
-                  <Icon name="lock" size={10} />
-                ) : state === 'now' ? (
-                  <Spinner size="small" />
-                ) : null}
-              </span>
-              <span className={s.stepWords}>
-                <span className={s.stepLabel}>{LABELS[index]}</span>
-                {said !== null && <span className={s.stepDetail}>{said}</span>}
-                {index === 2 && state === 'now' && mb > 0 && (
-                  <span className={s.bar} data-paused={install.phase === 'reconnecting' || undefined}>
-                    <span style={{ transform: `scaleX(${install.progress})` }} />
-                  </span>
-                )}
+          return {
+            label: LABELS[index],
+            state,
+            asks: install.phase === 'trust',
+            detail: detail(index, state),
+            progress:
+              index === 2 && state === 'now' && mb > 0
+                ? { fraction: install.progress, paused: install.phase === 'reconnecting' }
+                : undefined,
+            children: (
+              <>
                 {state === 'now' && install.phase === 'trust' && install.hostKey !== undefined && (
-                  <AskCard icon="lock" kicker="First time on this server" what={`Is this ${install.host}’s key?`} className={s.ask}>
-                    <span className={s.fingerprint}>
-                      <code>{install.hostKey.fingerprint}</code>
-                      <CopyButton value={install.hostKey.fingerprint} ghost />
-                    </span>
-                    <span className={s.note}>
-                      On the server, <Code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</Code> prints it. Your provider’s console shows
-                      it too.
-                    </span>
-                  </AskCard>
+                  <SetupHostKey
+                    kicker="First time on this server"
+                    what={`Is this ${install.host}’s key?`}
+                    fingerprint={install.hostKey.fingerprint}
+                  >
+                    On the server, <Code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</Code> prints it. Your provider’s console shows it
+                    too.
+                  </SetupHostKey>
                 )}
                 {state === 'failed' && install.problem !== null && <Failed problem={install.problem} />}
                 {index === 5 && state === 'failed' && install.problem === null && install.phase === 'done' && install.stranger && (
@@ -384,15 +373,13 @@ export function InstallSteps({ install }: { install: Install }) {
                   />
                 )}
                 {index === 5 && state === 'failed' && install.problem === null && install.phase === 'done' && !install.stranger && (
-                  <Problem as="span" size="small">
-                    Set up, but its identity couldn’t be read yet.
-                  </Problem>
+                  <SetupFailed title="Set up, but its identity couldn’t be read yet." />
                 )}
-              </span>
-            </li>
-          )
+              </>
+            ),
+          }
         })}
-      </ol>
+      />
       {install.warning !== undefined && install.at >= 4 && <LeftToDo command={install.warning} />}
       {install.log.length > 0 && (
         <Disclosure>
@@ -415,17 +402,9 @@ export function InstallSteps({ install }: { install: Install }) {
   )
 }
 
-/** Where a step failed, under it: the kit's Problem, what to do, and the command that does it. */
+/** Where a step failed, under it: what happened, what to do, and the command that does it. */
 function Failed({ problem }: { problem: Trouble }) {
-  return (
-    <span className={s.failed}>
-      <Problem as="span" size="small">
-        {problem.title}
-      </Problem>
-      <span className={s.note}>{problem.body}</span>
-      {problem.command !== undefined && <Snippet cmd={problem.command} />}
-    </span>
-  )
+  return <SetupFailed title={problem.title} body={problem.body} command={problem.command} />
 }
 
 /** What's still to do on the server once it runs: offered, not waited on, so a quiet ask in ink. */

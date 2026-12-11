@@ -16,10 +16,25 @@ import { backToWork, launch, openFirstProject, projectSettings, say, startTask }
 /** The project's rules, a section of its settings. */
 const openRules = (page: Page) => projectSettings(page, 'Rules')
 
-/** One sentence of the rules, by its word in the margin. */
+/** One sentence of the Tasks, by its word in the margin. */
 const sentence = (page: Page, label: string) => page.getByRole('listitem', { name: label })
 
-/** Opens a built-in word's menu and picks what it should be. */
+/** A rule's control, by what it is about: what it says is where the rule puts it. */
+const rule = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true })
+
+/** Picks where a rule puts what it is about. */
+const pick = async (page: Page, name: string, option: string) => {
+  await rule(page, name).click()
+  await page.getByRole('option', { name: option, exact: true }).click()
+}
+
+/** The switch that lets agents do anything without asking but what can't be undone. */
+const allowAll = (page: Page) => page.getByRole('switch', { name: 'Do anything without asking' })
+
+/** The commands with a rule of their own. */
+const commands = (page: Page) => page.getByRole('list', { name: 'Commands' })
+
+/** Opens a Tasks sentence's built-in word's menu and picks what it should be. */
 const choose = async (page: Page, word: string, option: string) => {
   await page.getByRole('button', { name: word, exact: true }).click()
   await page.getByRole('menuitemradio', { name: option }).click()
@@ -34,26 +49,27 @@ test('changes a project’s rules from its settings, and keeps them', async () =
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     await expect(page.getByRole('heading', { name: 'Rules', level: 2 })).toBeVisible()
-    // A new project allows everything but what can't be undone (ADR-097): what asks, then the sentences once asked about more.
-    await expect(page.getByRole('heading', { name: 'What asks' })).toBeVisible()
+    // A new project allows everything but what can't be undone (ADR-097): what still asks, then every rule once switched off.
+    await expect(page.getByRole('heading', { name: 'What still asks' })).toBeVisible()
+    await expect(allowAll(page)).toBeChecked()
     await page.screenshot({ path: 'test-results/rules-what-asks.png', animations: 'disabled' })
-    await page.getByRole('button', { name: 'Ask about more' }).click()
-    await expect(sentence(page, 'The rest')).toContainText('Everything else: allowed. What Althar can’t read comes to you.')
-    await choose(page, 'allowed', 'The coordinator decides')
-    await expect(sentence(page, 'The rest')).toContainText('the coordinator decides. What it can’t settle')
+    await allowAll(page).click()
+    await expect(rule(page, 'Anything else')).toHaveText('Go ahead')
+    await pick(page, 'Anything else', 'Coordinator decides')
+    await expect(rule(page, 'Anything else')).toHaveText('Coordinator decides')
     await page.screenshot({ path: 'test-results/rules-top.png', animations: 'disabled' })
 
-    // A new project asks about every kind; force pushes move to Never, and only there.
-    await expect(sentence(page, 'Ask me').getByRole('button', { name: 'force pushing' })).toBeVisible()
-    await choose(page, 'force pushing', 'Never')
-    await expect(sentence(page, 'Never')).toContainText('Agents never force push.')
-    await expect(sentence(page, 'Ask me').getByRole('button', { name: 'force pushing' })).toHaveCount(0)
+    // A new project asks about every kind; force pushes move to Never.
+    await expect(rule(page, 'Force push')).toHaveText('Ask me')
+    await pick(page, 'Force push', 'Never')
+    await expect(rule(page, 'Force push')).toHaveText('Never')
 
-    // A command, added where its sentence ends.
-    await page.getByRole('button', { name: 'Add a command to Ask me' }).click()
-    await page.getByRole('textbox', { name: 'A command, as it starts' }).fill('terraform *')
+    // A command, added through the composer, where it lands in the list.
+    await page.getByRole('button', { name: 'Add a command' }).click()
+    await page.getByRole('textbox', { name: 'The command' }).fill('terraform *')
     await page.keyboard.press('Enter')
-    await expect(sentence(page, 'Ask me').getByText('terraform *', { exact: true })).toBeVisible()
+    await expect(commands(page).getByText('terraform *', { exact: true })).toBeVisible()
+    await expect(rule(page, 'terraform *')).toHaveText('Ask me')
     await page.screenshot({ path: 'test-results/rules.png', animations: 'disabled', fullPage: true })
 
     // How a task ends is the project's Tasks, not its rules: the sentence is there, with the pull request it makes.
@@ -66,10 +82,9 @@ test('changes a project’s rules from its settings, and keeps them', async () =
     await backToWork(page)
     await expect(page.getByRole('textbox', { name: 'Tell the coordinator something' })).toBeVisible()
     await openRules(page)
-    await expect(sentence(page, 'The rest')).toContainText('the coordinator decides')
-    await expect(sentence(page, 'Never').getByRole('button', { name: 'force push', exact: true })).toBeVisible()
-    await expect(sentence(page, 'Ask me').getByRole('button', { name: 'force pushing' })).toHaveCount(0)
-    await expect(sentence(page, 'Ask me').getByText('terraform *', { exact: true })).toBeVisible()
+    await expect(rule(page, 'Anything else')).toHaveText('Coordinator decides')
+    await expect(rule(page, 'Force push')).toHaveText('Never')
+    await expect(commands(page).getByText('terraform *', { exact: true })).toBeVisible()
     await projectSettings(page, 'Tasks')
     await expect(sentence(page, 'Finished')).toContainText('A finished task pushes its branch alone')
   } finally {
@@ -85,10 +100,10 @@ test('the coordinator answers a task permission, leaves always-ask items to the 
     // On the project first: its settings are a view of it.
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
-    // Asked about more than what can't be undone, the rest can go to the coordinator (ADR-097).
-    await page.getByRole('button', { name: 'Ask about more' }).click()
-    await choose(page, 'allowed', 'The coordinator decides')
-    await expect(sentence(page, 'The rest')).toContainText('the coordinator decides')
+    // Asked about more than what can't be undone, anything else can go to the coordinator (ADR-097).
+    await allowAll(page).click()
+    await pick(page, 'Anything else', 'Coordinator decides')
+    await expect(rule(page, 'Anything else')).toHaveText('Coordinator decides')
     await backToWork(page)
     await startTask(page, 'Verify the checkout')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()

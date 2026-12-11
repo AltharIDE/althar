@@ -1,5 +1,5 @@
 import { HalftoneMark } from '@althar/ui/foundations'
-import { AsideTabs, CanvasLine, CanvasPanel, ThreadShellProvider } from '@althar/ui/thread'
+import { AsidePill, CanvasLine, CanvasPanel, ThreadShellProvider } from '@althar/ui/thread'
 import { useRef } from 'react'
 
 import { Tabs } from './Tabs'
@@ -266,7 +266,7 @@ export function CanvasAtWork({ active = true }: { active?: boolean } = {}) {
           <div className={s.beside} data-fade="">
             <ThreadShellProvider value={{ openCanvas: none, openedCanvas: OPENED }}>
               <div className={s.talk}>
-                <AsideTabs
+                <AsidePill
                   className={s.asides}
                   mark={<HalftoneMark size={15} rise={false} />}
                   asides={ASIDES}

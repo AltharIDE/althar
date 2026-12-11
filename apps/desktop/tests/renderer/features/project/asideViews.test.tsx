@@ -8,7 +8,7 @@ import {
   AsideConversation,
   AsideMoveFailed,
   AsideQuote,
-  AsidesBar,
+  AsidesPill,
   passagesOf,
   useAsideMoves,
 } from '../../../../src/renderer/features/project/Asides'
@@ -17,7 +17,7 @@ import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { servicesFor, withServices } from '../../../render'
 
 describe('the conversations above a project', () => {
-  it('opens and clears recent or older asides, and keeps the open older one among the tabs', async () => {
+  it('opens and clears recent or older asides from the pill, the open older one on it', async () => {
     const now = Date.parse('2026-11-12T12:00:00Z')
     const recent: BoardTask = {
       ...card(),
@@ -36,7 +36,7 @@ describe('the conversations above a project', () => {
       onClear = vi.fn(),
       onNew = vi.fn()
     render(
-      <AsidesBar
+      <AsidesPill
         scratch={[recent, older, forgotten]}
         board={[recent, older, forgotten]}
         open={{ kind: 'aside', taskId: 'older', threadId: older.threadId }}
@@ -48,7 +48,10 @@ describe('the conversations above a project', () => {
       />,
     )
     expect(screen.getByRole('tab', { name: 'Webhook' }).getAttribute('aria-selected')).toBe('true')
-    await userEvent.click(screen.getByRole('tab', { name: 'Retry' }))
+    // The others are in the pill's menu, and nothing beside it but the way back: opening one moves nothing.
+    expect(screen.queryByRole('tab', { name: 'Retry' })).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Webhook' }))
+    await userEvent.click(await screen.findByRole('option', { name: /Retry/ }))
     expect(onPick).toHaveBeenLastCalledWith('recent')
     await userEvent.click(screen.getByRole('tab', { name: 'Coordinator' }))
     expect(onPick).toHaveBeenLastCalledWith(null)
@@ -114,13 +117,13 @@ describe('the conversations above a project', () => {
       onNew: vi.fn(),
       now,
     }
-    const view = render(<AsidesBar {...props} />)
+    const view = render(<AsidesPill {...props} />)
     await userEvent.keyboard('{Meta>}j{/Meta}')
     const field = await screen.findByRole('combobox', { name: 'Search conversations' })
     // Before what was said is read, the titles are found, and nothing else.
     await userEvent.type(field, 'webhook')
     expect(screen.queryByRole('option', { name: /Stripe API version/ })).toBeNull()
-    view.rerender(<AsidesBar {...props} passages={passages} />)
+    view.rerender(<AsidesPill {...props} passages={passages} />)
     const found = await screen.findByRole('option', { name: /Stripe API version/ })
     expect(found.textContent).toContain('webhook handlers expect?')
     await userEvent.clear(field)
@@ -138,72 +141,76 @@ describe('an aside moved to the board', () => {
     vi.restoreAllMocks()
   })
 
-  it.each(['card', 'tab', 'neither'] as const)('flies to its %s when one is present and removes the temporary copy', async (target) => {
-    vi.useFakeTimers()
-    vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => {
-      draw(0)
-      return 1
-    })
-    vi.stubGlobal('CSS', { escape: (text: string) => text })
-    const finished = Promise.withResolvers<void>()
-    const animate = vi.fn(() => ({ finished: finished.promise }))
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate')
-    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate })
-    try {
-      const one: BoardTask = {
-        ...card(),
-        taskId: 'a1',
-        title: 'Retry',
-        scratch: true,
-        state: 'active',
-        createdAt: '2026-11-12T11:00:00Z',
-        settledAt: null,
-        changed: null,
-        here: [],
+  it.each(['card', 'tab', 'neither'] as const)(
+    'flies the open one from its pill to its %s when one is present and removes the temporary copy',
+    async (target) => {
+      vi.useFakeTimers()
+      vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => {
+        draw(0)
+        return 1
+      })
+      vi.stubGlobal('CSS', { escape: (text: string) => text })
+      const finished = Promise.withResolvers<void>()
+      const animate = vi.fn(() => ({ finished: finished.promise }))
+      const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate')
+      Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate })
+      try {
+        const one: BoardTask = {
+          ...card(),
+          taskId: 'a1',
+          title: 'Retry',
+          scratch: true,
+          state: 'active',
+          createdAt: '2026-11-12T11:00:00Z',
+          settledAt: null,
+          changed: null,
+          here: [],
+        }
+        const bar = (moved: boolean) => (
+          <>
+            <AsidesPill
+              scratch={moved ? [] : [one]}
+              board={[moved ? { ...one, scratch: false } : one]}
+              // Open on the pill, until it leaves for the board and the pane goes back to the coordinator (useAsides).
+              open={moved ? { kind: 'coordinator' } : { kind: 'aside', taskId: 'a1', threadId: one.threadId }}
+              first={null}
+              onPick={vi.fn()}
+              onClear={vi.fn()}
+              onNew={vi.fn()}
+              now={Date.parse(one.createdAt)}
+            />
+            {target === 'card' ? (
+              <div data-move="a1">On the board</div>
+            ) : target === 'tab' ? (
+              <button type="button" role="tab">
+                Board
+              </button>
+            ) : null}
+          </>
+        )
+        const view = render(bar(false))
+        view.rerender(bar(true))
+        if (target === 'neither') {
+          expect(animate).not.toHaveBeenCalled()
+          expect(document.querySelector('[data-aside="a1"]')).toBeNull()
+        } else {
+          expect(animate).toHaveBeenCalledOnce()
+          expect(document.body.querySelector(':scope > [data-aside="a1"]')).not.toBeNull()
+          await act(async () => finished.resolve())
+          expect(document.querySelector('[data-aside="a1"]')).toBeNull()
+          const destination = target === 'card' ? screen.getByText('On the board') : screen.getByRole('tab', { name: 'Board' })
+          expect(destination.hasAttribute('data-arrived')).toBe(true)
+          act(() => {
+            vi.runOnlyPendingTimers()
+          })
+          expect(destination.hasAttribute('data-arrived')).toBe(false)
+        }
+      } finally {
+        if (original === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+        else Object.defineProperty(HTMLElement.prototype, 'animate', original)
       }
-      const bar = (moved: boolean) => (
-        <>
-          <AsidesBar
-            scratch={moved ? [] : [one]}
-            board={[moved ? { ...one, scratch: false } : one]}
-            open={{ kind: 'coordinator' }}
-            first={null}
-            onPick={vi.fn()}
-            onClear={vi.fn()}
-            onNew={vi.fn()}
-            now={Date.parse(one.createdAt)}
-          />
-          {target === 'card' ? (
-            <div data-move="a1">On the board</div>
-          ) : target === 'tab' ? (
-            <button type="button" role="tab">
-              Board
-            </button>
-          ) : null}
-        </>
-      )
-      const view = render(bar(false))
-      view.rerender(bar(true))
-      if (target === 'neither') {
-        expect(animate).not.toHaveBeenCalled()
-        expect(document.querySelector('[data-aside="a1"]')).toBeNull()
-      } else {
-        expect(animate).toHaveBeenCalledOnce()
-        expect(document.body.querySelector(':scope > [data-aside="a1"]')).not.toBeNull()
-        await act(async () => finished.resolve())
-        expect(document.querySelector('[data-aside="a1"]')).toBeNull()
-        const destination = target === 'card' ? screen.getByText('On the board') : screen.getByRole('tab', { name: 'Board' })
-        expect(destination.hasAttribute('data-arrived')).toBe(true)
-        act(() => {
-          vi.runOnlyPendingTimers()
-        })
-        expect(destination.hasAttribute('data-arrived')).toBe(false)
-      }
-    } finally {
-      if (original === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'animate')
-      else Object.defineProperty(HTMLElement.prototype, 'animate', original)
-    }
-  })
+    },
+  )
 
   it('respects reduced motion and never animates an aside that was cleared', () => {
     const original = window.matchMedia
@@ -229,11 +236,11 @@ describe('an aside moved to the board', () => {
       onNew: vi.fn(),
       now: Date.parse(one.createdAt),
     }
-    const view = render(<AsidesBar {...props} scratch={[one]} board={[one]} />)
-    view.rerender(<AsidesBar {...props} scratch={[]} board={[{ ...one, scratch: false }]} />)
+    const view = render(<AsidesPill {...props} scratch={[one]} board={[one]} />)
+    view.rerender(<AsidesPill {...props} scratch={[]} board={[{ ...one, scratch: false }]} />)
     expect(document.querySelector('[data-aside="a1"]')).toBeNull()
-    view.rerender(<AsidesBar {...props} scratch={[one]} board={[one]} />)
-    view.rerender(<AsidesBar {...props} scratch={[]} board={[{ ...one, phase: 'settled' }]} />)
+    view.rerender(<AsidesPill {...props} scratch={[one]} board={[one]} />)
+    view.rerender(<AsidesPill {...props} scratch={[]} board={[{ ...one, phase: 'settled' }]} />)
     expect(document.querySelector('[data-aside="a1"]')).toBeNull()
   })
 })

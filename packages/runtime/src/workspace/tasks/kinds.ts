@@ -145,3 +145,15 @@ export const handedOf = (
   if (pictures.length === 0 && paths.length === 0) return null
   return { pictures, files: paths.map((path) => ({ path, add: null })) }
 }
+
+/**
+ * Whether a chat with no project is at rest, to be put away once it has been quiet long enough (workflow/tasks/computerChats.ts),
+ * as SQL over a task row aliased `task`: no one has pinned it, its lead is at no turn nor has one waiting to go to it, and
+ * nothing of it waits on the person, a call or a card.
+ */
+export const quietChat = (task: string) =>
+  `(NOT EXISTS (SELECT 1 FROM pins qn WHERE qn.task_id = ${task}.id)
+    AND NOT EXISTS (SELECT 1 FROM turn_deliveries qd JOIN threads qt ON qt.id = qd.thread_id
+      WHERE qt.task_id = ${task}.id AND qd.state IN ('pending', 'delivered'))
+    AND NOT EXISTS (SELECT 1 FROM attention_requests qa WHERE qa.task_id = ${task}.id AND qa.state = 'open')
+    AND ${issueCardsWaiting(task)} = 0)`

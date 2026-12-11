@@ -24,6 +24,7 @@ import {
   treeOf,
   workTreeOf,
 } from '../../../src/kit/git/git'
+import { AfterOpen } from '../../../src/kit/background/startup'
 
 /*
  * How a git command runs in a folder: where it is the document portal's FUSE
@@ -145,6 +146,15 @@ describe('a repository’s default branch', () => {
       assert.strictEqual(yield* defaultBranch(path), 'develop')
       run(path, 'branch', 'master')
       assert.strictEqual(yield* defaultBranch(path), 'master')
+    }),
+  )
+
+  // A remote is asked only once the window has opened, which a project made as the runtime starts would wait for forever.
+  effect.live('is read without asking a remote where there is none, before the window opens', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      const named = yield* defaultBranch(path).pipe(Effect.provideService(AfterOpen, Effect.never), Effect.timeout('5 seconds'))
+      assert.strictEqual(named, 'main')
     }),
   )
 })

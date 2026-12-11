@@ -270,6 +270,7 @@ export const callAccess = {
   DropRunnable: project('project.manage'),
   OrderRunnables: project('project.manage'),
   GetProjectRules: project('project.view'),
+  GetProjectPulse: project('project.view'),
   SetProjectRules: project('rules.loosen'),
   GetSettingChanges: project('project.view'),
   GetVocabulary: project('project.view'),
@@ -429,6 +430,9 @@ export const callAccess = {
   WorkToward: task('tasks.steer'),
   SkipReview: task('tasks.steer'),
   ShapeTask: task('tasks.steer'),
+  // A pin is the person's own, on a task they can see: it changes nothing anyone else reads.
+  PinTask: task('project.view'),
+  GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
   AnswerBotHold: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),

@@ -18,12 +18,14 @@ export const makeThreadMoves = (threads: ReadonlyMap<string, Running>) => ({
         if (running.nextLead?.agentId === running.entry.definition.id) running.nextLead = undefined
       }
     }),
-  // Read and held in one step, with nothing between: a turn that begins after this sees the hold at its dispatch.
+  // Read and held in one step, with nothing between: a turn that begins after this sees the hold at its dispatch, and one
+  // being delivered already (its lead taken up, `leadHeld`, its prompt not out yet) counts as under way, so the two never
+  // run together.
   holdForMove: (threadId: string) =>
     Effect.sync(() => {
       const running = threads.get(threadId)
       if (running === undefined) return 'none' as const
-      if (running.turnRunning) return 'turn' as const
+      if (running.turnRunning || running.leadHeld) return 'turn' as const
       running.moving = true
       return 'held' as const
     }),

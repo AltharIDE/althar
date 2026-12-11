@@ -1203,7 +1203,7 @@ describe('a task’s pull request', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' }))
   })
 
-  it('says plainly a branch rewritten since it was pushed, replaces its commits only once confirmed, or asks the lead to merge', async () => {
+  it('says a branch parted from its pull request on one line of its card, with the one press that asks the lead to merge', async () => {
     const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       mergeNote: vi.fn(async () => 'Your branch was rewritten after it was pushed. Merge, never rebase.'),
@@ -1219,45 +1219,23 @@ describe('a task’s pull request', () => {
       ),
     })
     withServices(<Task />, client)
-    expect(
-      await screen.findByText('This branch was rewritten since it was pushed: 5 new commits replace 4 on the pull request.'),
-    ).toBeTruthy()
+    const card = within(await screen.findByRole('article', { name: 'Add a retry' }))
+    expect(await card.findByText('Its branch has parted from it')).toBeTruthy()
+    // Nothing else of it: no sentence under the card, no force push offered, nothing to push.
+    expect(screen.queryByText(/rewritten since it was pushed/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Push/ })).toBeNull()
-    // Replacing names what goes, and pushes only on the second press, from the head it saw.
-    await userEvent.click(screen.getByRole('button', { name: 'Replace the pull request’s commits' }))
-    expect(client.replacePullRequest).not.toHaveBeenCalled()
-    expect(screen.getByText(/^Replace the 4 commits on PR #12 with the 5 commits here\?/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Replace them' }))
-    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', replaces: 'abc123', url }))
-    // Or the lead merges instead: Althar fetches what was pushed, and the note goes to it.
-    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge instead' }))
+    await userEvent.click(card.getByRole('button', { name: 'Ask the lead to merge' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith(
         expect.objectContaining({ body: 'Your branch was rewritten after it was pushed. Merge, never rebase.' }),
       ),
     )
+    expect(client.replacePullRequest).not.toHaveBeenCalled()
   })
 
-  it('offers to merge a rewritten branch from a contributor’s fork', async () => {
-    const { client } = fakeClient({
-      getThread: vi.fn(async () =>
-        snapshot({
-          task: {
-            ...snapshot().task,
-            phase: 'ready',
-            changes: [change({ localHead: 'def456', maintainerEdit: true, diverged: { kind: 'rewritten', local: 5, onPullRequest: 4 } })],
-            commits: 5,
-          },
-        }),
-      ),
-    })
-    withServices(<Task />, client)
-    expect(await screen.findByRole('button', { name: 'Ask the lead to merge instead' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Replace the pull request’s commits' })).toBeNull()
-  })
-
-  it('says a push refused for commits pushed from elsewhere in a sentence, and offers to bring them in', async () => {
+  it('says a push refused for commits pushed from elsewhere on its card’s line, and offers to bring them in', async () => {
     const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
@@ -1273,20 +1251,16 @@ describe('a task’s pull request', () => {
     )
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 1 commit' }))
-    expect(
-      await screen.findByText(
-        'The pull request has commits pushed from elsewhere that aren’t on this branch, so it won’t take a plain push.',
-      ),
-    ).toBeTruthy()
+    expect(await screen.findByText('Its branch has parted from it')).toBeTruthy()
     expect(screen.queryByText(/fast-forwards/)).toBeNull()
     expect(screen.queryByText(/didn’t take the push/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull()
     // What fails after is said on the card, not hidden behind the refusal.
     vi.mocked(client.mergeNote).mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub no longer takes it.' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in the pull request’s commits' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     expect(await within(screen.getByRole('article', { name: 'Add a retry' })).findByText('GitHub no longer takes it.')).toBeTruthy()
     expect(client.send).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in the pull request’s commits' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
     await waitFor(() => expect(client.send).toHaveBeenCalledWith(expect.objectContaining({ body: 'Merge them.' })))
     expect(await screen.findByRole('button', { name: 'Push 1 commit' })).toBeTruthy()

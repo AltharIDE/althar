@@ -458,6 +458,8 @@ export const runtime = (
     readonly workers?: RuntimeOptions['workers']
     /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
     readonly release?: boolean
+    /** This computer as the person's own, which keeps a place for their chats with no project; none unless a test says. */
+    readonly ownComputer?: RuntimeOptions['ownComputer']
   } = {},
 ) =>
   Runtime.layer({
@@ -525,6 +527,7 @@ export const runtime = (
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
     ...(more.release === undefined ? {} : { release: more.release }),
+    ...(more.ownComputer === undefined ? {} : { ownComputer: more.ownComputer }),
   })
 
 /** A disk with half of its 1 TB free: room enough that no finished task's folder goes for want of space. */

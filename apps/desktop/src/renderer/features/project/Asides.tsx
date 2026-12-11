@@ -5,23 +5,23 @@ import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, Th
 import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
-import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
+import { type Aside, AsideMoves, AsidePill } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
 import { usePress } from '../../data/press'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
+import { asideTitle } from '../../shared/tasks/asideTitle'
 import { coordinatorSigned } from '../../shared/thread/signed'
 import { ago } from '../../shared/words/time'
-import { TaskView } from '../task/TaskView'
-import { useTask } from '../task/useTask'
+import { TaskAside } from '../task/TaskAside'
 import s from './Asides.module.css'
 
 /*
  * Asides (docs/decisions/tasks.md, "Asides"): the project's chats, the tasks
- * on Scratch, as pills over the coordinator's conversation, each with an ×
- * that clears it. One open shows its own conversation in the coordinator's
+ * on Scratch, a pill's menu away over the coordinator's conversation, the
+ * open one with an × that clears it. One open shows its own conversation in the coordinator's
  * place, with the composer every task has, its runs over it and its move to
  * the board (Make it a task). Clearing one and making one a task show at
  * once, the runtime catching up behind, and one it refuses comes back with a
@@ -243,17 +243,6 @@ export const asidesOf = (
           },
         ]
   return { recent: [...ahead, ...recent.filter((one) => one.id !== first)], older: shown.filter(old).map(asideOf) }
-}
-
-/** The longest a task's title may be (the runtime's TITLE_LENGTH). */
-const TITLE = 60
-
-/** A title for an aside from the person's words: their first line, cut at a word to fit a task's title. */
-export const asideTitle = (words: string) => {
-  const line = words.trim().split('\n')[0]?.trim() ?? ''
-  if (line.length <= TITLE) return line
-  const cut = line.slice(0, TITLE - 1)
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), TITLE / 2)).trimEnd()}…`
 }
 
 /** The person's words to start an aside with, under what they quoted of the coordinator, quoted as a composer quotes it. */
@@ -501,8 +490,8 @@ export const passagesOf = (
   return found
 }
 
-/** The heading over the coordinator's conversation, flying an aside that left for the board to its card there. */
-export function AsidesBar({
+/** The pill floating over the coordinator's conversation, flying an aside that left for the board to its card there. */
+export function AsidesPill({
   scratch,
   open,
   first,
@@ -564,7 +553,7 @@ export function AsidesBar({
     return { ...one, ...(at === '' ? {} : { ago: at }), ...(words === undefined ? {} : { words }) }
   }
   return (
-    <AsideTabs
+    <AsidePill
       ref={strip}
       className={s.bar}
       mark={coordinatorSigned.mark}
@@ -585,9 +574,9 @@ export function AsidesBar({
 }
 
 /**
- * An aside that left Scratch for the board by itself flies from where the bar shows it
- * (the heading, or its word among the latest) to its card there, or to the
- * Board tab with the board closed; one cleared just goes.
+ * An aside that left Scratch for the board by itself while open flies from its
+ * pill to its card there, or to the Board tab with the board closed; one
+ * cleared just goes.
  */
 function useFlights(
   strip: RefObject<HTMLDivElement | null>,
@@ -595,7 +584,8 @@ function useFlights(
   board: ReadonlyArray<BoardTask>,
   moving?: ReadonlyMap<string, unknown>,
 ) {
-  // Where each pill was, last drawn, and the pill: once it leaves, it is gone from the page, and only then copied to fly.
+  // Where each pill was, last drawn, and a copy of it as it was: the pill itself is drawn again for the coordinator as the
+  // aside leaves, so the copy is what flies.
   const rects = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>())
   const was = useRef<ReadonlySet<string>>(new Set(scratch.map((task) => task.taskId)))
   useLayoutEffect(() => {
@@ -605,13 +595,13 @@ function useFlights(
       const left = board.find((task) => task.taskId === id)
       const from = rects.current.get(id)
       if (left === undefined || left.scratch === true || left.phase === 'settled' || from === undefined) continue
-      fly(from.node.cloneNode(true) as HTMLElement, from.rect, id)
+      fly(from.node, from.rect, id)
     }
     was.current = ids
     rects.current = new Map(
       [...(strip.current?.querySelectorAll<HTMLElement>('[data-aside]') ?? [])].map((node) => [
         node.dataset.aside ?? '',
-        { rect: node.getBoundingClientRect(), node },
+        { rect: node.getBoundingClientRect(), node: node.cloneNode(true) as HTMLElement },
       ]),
     )
   })
@@ -671,28 +661,26 @@ export function AsideConversation({
   /** Why the person's last move on an aside failed, over the composer; null for none. */
   failed: ReactNode
 }) {
-  const model = useTask(threadId)
-  const task = model.snapshot?.task
-  // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
-  const first = model.snapshot?.items.find((item) => item.kind === 'user_message')
-  const asked = task?.request ?? (first?.kind === 'user_message' ? first.content.text : null)
-  const quoted = asked?.startsWith('> ') === true
-  const askedAt = first?.createdAt ?? task?.startedAt ?? null
   return (
-    <TaskView
-      model={model}
+    <TaskAside
+      threadId={threadId}
       onBack={onBack}
       onOpenTask={onOpenTask}
-      aside={{
-        bar:
-          task === undefined || task.scratch !== true || task.phase === 'settled' || !movable ? null : (
-            <AsideMoves
-              onMakeTask={() => onMakeTask(task.id)}
-              {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
-            />
-          ),
-        notice: failed,
+      bar={(snapshot) => {
+        const { task } = snapshot
+        // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
+        const first = snapshot.items.find((item) => item.kind === 'user_message')
+        const asked = task.request ?? (first?.kind === 'user_message' ? first.content.text : null)
+        const quoted = asked?.startsWith('> ') === true
+        const askedAt = first?.createdAt ?? task.startedAt ?? null
+        return task.scratch !== true || task.phase === 'settled' || !movable ? null : (
+          <AsideMoves
+            onMakeTask={() => onMakeTask(task.id)}
+            {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
+          />
+        )
       }}
+      notice={failed}
     />
   )
 }

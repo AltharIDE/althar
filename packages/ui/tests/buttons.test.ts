@@ -40,7 +40,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'chrome/ProjectTabs/ProjectTabs.tsx': 'a tab, whose shape joins the bar below it',
   'chrome/StatusLine/StatusLine.tsx': 'an item of the status line, words in a row, and its X in its mark’s place',
   'chrome/TerminalView/TerminalView.tsx': 'find’s match-case, whole-word and regex toggles, glyphs in a row as an editor’s are',
-  'setup/RepositorySetups/RepositorySetups.tsx': 'a repository’s tab, whose shape joins the card below it',
+  'setup/SetupTimeline/SetupTimeline.tsx':
+    'a line of a setup, its words, pressed to change them in place; a step’s foot, a line of the list, that adds another',
   'board/NextLine/NextLine.tsx': 'a row’s grip in the lane’s margin, held to drag the row',
   'chrome/WindowButtons/WindowButtons.tsx': 'the traffic lights, whose shape is the system’s own',
   'chrome/WorkStatus/WorkStatus.tsx': 'a row of what needs you, in the count’s preview; the bare count, the words of the chip it sits in',
@@ -63,8 +64,15 @@ const PLAIN: Readonly<Record<string, string>> = {
   'setup/ToolTiles/ToolParts.tsx':
     'a dashed tile, the whole of which adds one; a role’s round switch with its name under it; a project’s mark and name, pressed in or out',
   'setup/ToolTiles/AddServerDialog.tsx': 'an agent’s mark and name, pressed in or out, as a project’s are',
+  'setup/AgentCatalog/CatalogPicker.tsx':
+    'an agent from the registry as a module, its mark, name and what it is, the whole of which connects it',
+  'setup/SettingParts/SettingItem.tsx': 'a kept thing’s module on a settings page, the whole of which opens it',
+  'setup/SettingParts/SettingInfo.tsx': 'the ⓘ beside a name, which says the rest on hover or focus',
+  'setup/RepositoryMap/RepositoryMap.tsx':
+    'a repository’s module on the map, its picture, name and folder, the whole of which opens its page',
   /* opens and closes what is below it */
   'thread/Reasoning/Reasoning.tsx': 'the row that folds the reasoning',
+  'setup/SettingParts/SettingMore.tsx': 'the quiet line at a section’s foot that folds what few people change',
   'screens/WhatsNew/Releases.tsx': 'a release’s row, which folds its notes under it',
   'outputs/Usage/Usage.tsx': 'the card’s head, which folds its lines',
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',
@@ -87,6 +95,10 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/ArtifactTile/ArtifactTile.tsx': 'an answer to what its chat asks, one of a row of small chips on the tile',
   'thread/ThreadNavigator/ThreadNavigator.tsx': 'a message’s navigation mark, drawn as a compact tick rather than a labelled action',
   'composer/ModelPick/ModelPick.tsx': 'the picker and its options',
+  'composer/PlacePick/PlacePick.tsx': 'the picker of where the home’s ask goes, its mark and name, as the model picker’s is',
+  'home/ChatList/ChatList.tsx':
+    'a chat’s row, its title, state and when, the whole of which opens it; the archived line, which folds the archived',
+  'home/Ideas/Ideas.tsx': 'an idea, a sentence of words drawn apart to glide, the whole of which puts it in the composer',
   'composer/ModelBrowser/ModelBrowser.tsx': 'the rail and a model’s row',
   'outputs/ChangeView/ChangeView.tsx': 'a file in the list of what changed',
   'setup/ConnectCard/ConnectCard.tsx': 'the ways in to a service, as large options',
@@ -116,6 +128,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'composer/Behind/Behind.tsx': 'the chip over a task’s composer, its parts parted by hairlines, which opens all of it',
   'composer/DictationPill/DictationPill.tsx': 'the words carried in the pill, stretched across it, which open it',
   'composer/Running/Running.tsx': 'the running pill, and its actions on the sunk bar',
+  'setup/ProjectPulse/InkStrip.tsx':
+    'an ink’s dot on the strip, round, in the wheel’s copies either side of the one to choose from, which the pointer turns to',
   'setup/ControlCenter/ControlCenter.tsx': 'a module, the whole of which opens it out, and a round switch',
   'setup/Computers/Computers.tsx': 'a home’s or a worker’s module, as Control Center draws one, the whole of which opens it',
   'setup/Computers/Cloud.tsx':

@@ -125,9 +125,7 @@ export const useHomeWelcome = (
   // A home from before windows made projects there says neither what it is nor what it finds: it's asked to update.
   const makes = canCall(client, 'FindHomeFolders')
   const status = useQuery(read.status()).data ?? null
-  const machine =
-    useQuery({ queryKey: ['machine'], queryFn: () => client.getMachine(), staleTime: 60_000, enabled: canCall(client, 'GetMachine') })
-      .data ?? null
+  const machine = useQuery({ ...read.machine(), enabled: canCall(client, 'GetMachine') }).data ?? null
   const list = useQuery({ ...read.connections(), enabled: canCall(client, 'ListConnections') }).data ?? null
   const found = useFound(makes)
   const off = useAgentsOff()

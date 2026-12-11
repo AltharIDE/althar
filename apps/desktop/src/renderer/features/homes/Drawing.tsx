@@ -1,19 +1,8 @@
-import { useId, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
 import { Icon, ProjectInk, ProjectMark } from '@althar/ui/foundations'
-import {
-  Caret,
-  Code,
-  CopyButton,
-  Disclosure,
-  DisclosureTrigger,
-  Field,
-  Fold,
-  LiveDot,
-  Problem,
-  Segmented,
-  Spinner,
-} from '@althar/ui/primitives'
+import { Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, LiveDot, Problem } from '@althar/ui/primitives'
+import { SetupBoard, SetupField, SetupMethod, type SetupStage } from '@althar/ui/setup'
 
 import { device } from '../../shared/words/device'
 import { OptionFields } from './ConnectHome'
@@ -22,9 +11,10 @@ import type { Flow } from './useFlow'
 import s from './Connect.module.css'
 
 /*
- * Connect a home's drawing: this computer and the home being made, joined by a line drawn as the connection stands
- * (drafted, being reached, found, connecting, connected, or broken where it failed), the home's card filling in as it's
- * typed and found; the two ways a server becomes a home; and the fields it asks for.
+ * Connect a home's drawing, on the kit's setup walk (SetupBoard, which Add a worker draws too): this computer and the
+ * home being made, joined by a line drawn as the connection stands (drafted, being reached, found, connecting,
+ * connected, or broken where it failed), the home's card filling in as it's typed and found; the two ways a server
+ * becomes a home; and the fields it asks for.
  */
 
 export type View = 'intro' | 'setup' | 'form'
@@ -36,98 +26,50 @@ const SAMPLE = [
   { id: 'prj_atlas', ink: ProjectInk.Indigo },
 ]
 
-export function Board({ flow, view, stage, how }: { flow: Flow; view: View; stage: string; how: string }) {
-  return (
-    <div className={s.board} data-stage={stage}>
-      <div className={s.card} data-here="">
-        <span className={s.glyph}>
-          <Icon name="computer" size={15} />
-        </span>
-        <span className={s.words}>
-          <span className={s.name}>{device.This}</span>
-          <span className={s.where}>Can sleep</span>
-        </span>
-      </div>
-      <Wire stage={stage} how={how} />
-      <HomeCard flow={flow} view={view} />
-    </div>
-  )
-}
-
-/** The line between the two: how the connection stands, with how it's made over it. */
-function Wire({ stage, how }: { stage: string; how: string }) {
-  const broken = stage === 'refused'
-  return (
-    <div className={s.wire} aria-hidden="true">
-      <span className={s.how}>{how}</span>
-      <svg className={s.line} viewBox="0 0 100 12" preserveAspectRatio="none">
-        {broken ? (
-          <>
-            <line x1="0" y1="6" x2="40" y2="6" vectorEffect="non-scaling-stroke" />
-            <line x1="60" y1="6" x2="100" y2="6" vectorEffect="non-scaling-stroke" />
-          </>
-        ) : (
-          <line x1="0" y1="6" x2="100" y2="6" vectorEffect="non-scaling-stroke" />
-        )}
-        {(stage === 'connecting' || stage === 'intro') && (
-          <line className={s.comet} x1="0" y1="6" x2="100" y2="6" vectorEffect="non-scaling-stroke" />
-        )}
-      </svg>
-      <span className={s.node}>
-        {stage === 'checking' && <Spinner size="small" />}
-        {broken && <Icon name="close" size={11} />}
-        {stage === 'connected' && <Icon name="check" size={12} />}
-      </span>
-    </div>
-  )
-}
-
-function HomeCard({ flow, view }: { flow: Flow; view: View }) {
+export function Board({ flow, view, stage, how }: { flow: Flow; view: View; stage: SetupStage; how: string }) {
   const intro = view === 'intro'
   const found = flow.found !== null && view === 'form'
   const name = view === 'form' ? flow.name.trim() : 'Your server'
   const where = view === 'setup' ? 'Not set up yet' : view === 'form' ? flow.where : ''
   return (
-    <div className={s.card} data-home="" data-found={found || intro || undefined}>
-      <div className={s.head}>
-        <span className={s.glyph}>
-          <Icon name="home" size={15} />
-        </span>
-        <span className={s.words}>
-          <span className={s.name} data-empty={name === '' || undefined} title={name}>
-            {name === '' ? 'New home' : name}
-          </span>
-          {!intro && (
-            <span className={s.where} data-empty={where === '' || view === 'setup' || undefined} title={where}>
-              {where === '' ? (flow.method === 'ssh' ? 'user@host' : 'From its pairing code') : where}
-            </span>
-          )}
-        </span>
-        {flow.stage === 'connected' && view === 'form' && (
+    <SetupBoard
+      stage={stage}
+      how={how}
+      className={s.drawing}
+      here={{ icon: 'computer', name: device.This, where: 'Can sleep' }}
+      there={{
+        icon: 'home',
+        name: name === '' ? 'New home' : name,
+        unnamed: name === '',
+        ...(intro
+          ? {}
+          : {
+              where: where === '' ? (flow.method === 'ssh' ? 'user@host' : 'From its pairing code') : where,
+              nowhere: where === '' || view === 'setup',
+            }),
+        found: found || intro,
+        aside: flow.stage === 'connected' && view === 'form' && (
           <span className={s.live}>
             <LiveDot />
             Open
           </span>
-        )}
-      </div>
-      {intro && (
-        <span className={s.shelf}>
-          {SAMPLE.map((one) => (
-            <ProjectMark key={one.id} seed={one.id} ink={one.ink} size={26} running />
-          ))}
-        </span>
-      )}
-      <div className={s.reveal} data-on={found || undefined}>
-        <div className={s.revealInner}>
-          {flow.found !== null && (
-            <div className={s.identity}>
-              <Chunked homeId={flow.found.homeId} className={s.homeId} />
-              <CopyButton value={flow.found.homeId} ghost className={s.copyId} />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+        ),
+        under: intro && (
+          <span className={s.shelf}>
+            {SAMPLE.map((one) => (
+              <ProjectMark key={one.id} seed={one.id} ink={one.ink} size={26} running />
+            ))}
+          </span>
+        ),
+        revealed: found,
+        reveal: flow.found !== null && (
+          <div className={s.identity}>
+            <Chunked homeId={flow.found.homeId} className={s.homeId} />
+            <CopyButton value={flow.found.homeId} ghost className={s.copyId} />
+          </div>
+        ),
+      }}
+    />
   )
 }
 
@@ -240,28 +182,15 @@ function RouteCard({
 
 export function MethodSwitch({ flow, onChange }: { flow: Flow; onChange: (next: Flow['method']) => void }) {
   return (
-    <Segmented
+    <SetupMethod
       label="Connection method"
       value={flow.method}
       onChange={onChange}
-      className={s.method}
       options={[
         { value: 'pair', label: 'Pairing code', disabled: flow.busy },
         { value: 'ssh', label: 'SSH', disabled: flow.busy },
       ]}
     />
-  )
-}
-
-function Labelled({ label, htmlFor, children, under }: { label: string; htmlFor: string; children: ReactNode; under?: ReactNode }) {
-  return (
-    <div className={s.field}>
-      <label className={s.label} htmlFor={htmlFor}>
-        {label}
-      </label>
-      {children}
-      {under}
-    </div>
   )
 }
 
@@ -279,40 +208,22 @@ export function HostField({
   problem?: string | null
   readOnly?: boolean
 }) {
-  const id = useId()
-  const said = flow.problem ?? problem ?? null
   return (
-    <Labelled
+    <SetupField
       label="SSH host"
-      htmlFor={id}
-      under={
-        said !== null ? (
-          <Problem size="small" id={`${id}-under`}>
-            {said}
-          </Problem>
-        ) : help !== undefined ? (
-          <p className={s.help} id={`${id}-under`}>
-            {help}
-          </p>
-        ) : null
-      }
-    >
-      <Field
-        id={id}
-        value={flow.ssh.target}
-        invalid={said !== null}
-        aria-describedby={said !== null || help !== undefined ? `${id}-under` : undefined}
-        readOnly={readOnly || flow.stage === 'connecting'}
-        placeholder="user@host, or a Host from your SSH config"
-        spellCheck={false}
-        autoComplete="off"
-        maxLength={4096}
-        className={s.mono}
-        // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog is opened to type a host; its first field takes the keys.
-        autoFocus={focus}
-        onChange={(event) => flow.ssh.setTarget(event.currentTarget.value)}
-      />
-    </Labelled>
+      help={help}
+      problem={flow.problem ?? problem ?? null}
+      mono
+      value={flow.ssh.target}
+      readOnly={readOnly || flow.stage === 'connecting'}
+      placeholder="user@host, or a Host from your SSH config"
+      spellCheck={false}
+      autoComplete="off"
+      maxLength={4096}
+      // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog is opened to type a host; its first field takes the keys.
+      autoFocus={focus}
+      onChange={(event) => flow.ssh.setTarget(event.currentTarget.value)}
+    />
   )
 }
 
@@ -332,56 +243,35 @@ export function Options({ flow }: { flow: Flow }) {
 }
 
 export function CodeField({ flow, focus, help }: { flow: Flow; focus: boolean; help: ReactNode }) {
-  const id = useId()
-  const problem = flow.method === 'pair' && flow.pair.info === null ? flow.pair.problem : null
   return (
-    <Labelled
+    <SetupField
       label="Pairing code"
-      htmlFor={id}
-      under={
-        problem !== null ? (
-          <Problem size="small" id={`${id}-under`}>
-            {problem}
-          </Problem>
-        ) : (
-          <p className={s.help} id={`${id}-under`}>
-            {help}
-          </p>
-        )
-      }
-    >
-      <Field
-        id={id}
-        type="password"
-        value={flow.pair.code}
-        maxLength={PAIRING_CODE_MAX_LENGTH}
-        disabled={flow.pair.pending}
-        invalid={problem !== null}
-        aria-describedby={`${id}-under`}
-        autoComplete="off"
-        spellCheck={false}
-        // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog is opened to paste a code; its first field takes the keys.
-        autoFocus={focus}
-        onChange={(event) => flow.pair.setCode(event.currentTarget.value)}
-      />
-    </Labelled>
+      help={help}
+      problem={flow.method === 'pair' && flow.pair.info === null ? flow.pair.problem : null}
+      type="password"
+      value={flow.pair.code}
+      maxLength={PAIRING_CODE_MAX_LENGTH}
+      disabled={flow.pair.pending}
+      autoComplete="off"
+      spellCheck={false}
+      // oxlint-disable-next-line jsx-a11y/no-autofocus -- the dialog is opened to paste a code; its first field takes the keys.
+      autoFocus={focus}
+      onChange={(event) => flow.pair.setCode(event.currentTarget.value)}
+    />
   )
 }
 
 export function NameField({ flow }: { flow: Flow }) {
-  const id = useId()
   return (
-    <Labelled label="Name" htmlFor={id}>
-      <Field
-        id={id}
-        value={flow.name}
-        maxLength={120}
-        disabled={flow.stage === 'connecting' || flow.stage === 'connected'}
-        autoComplete="off"
-        placeholder="My server"
-        onChange={(event) => flow.setName(event.currentTarget.value)}
-      />
-    </Labelled>
+    <SetupField
+      label="Name"
+      value={flow.name}
+      maxLength={120}
+      disabled={flow.stage === 'connecting' || flow.stage === 'connected'}
+      autoComplete="off"
+      placeholder="My server"
+      onChange={(event) => flow.setName(event.currentTarget.value)}
+    />
   )
 }
 

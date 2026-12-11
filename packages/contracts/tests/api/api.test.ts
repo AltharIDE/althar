@@ -809,6 +809,7 @@ describe('the calls a socket may make', () => {
     // unsent, trying again, models' defaults, and installing an agent the home runs.
     for (const tag of [
       'GetProjectRules',
+      'GetProjectPulse',
       'GetProjectNotes',
       'GetAutomations',
       'SeeTask',

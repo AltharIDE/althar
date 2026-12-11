@@ -25,6 +25,38 @@
 .going > button:first-child b {
   color: var(--t-2);
 }
+/* waiting on its checks at its merge stop: sunk into the card, no paper and no lift, its words quiet; only its chevron is live */
+.sunk {
+  border-radius: 7px;
+  background: var(--sunk);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 2px rgb(0 0 0 / 0.04);
+}
+.sunk.sunk > button,
+.sunk.sunk > * > button {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.sunk.sunk > button:first-child {
+  cursor: not-allowed;
+  color: var(--t-4);
+}
+.sunk.sunk > button:first-child b {
+  font-weight: 500;
+  color: var(--t-3);
+}
+.sunk.sunk > button:last-child,
+.sunk.sunk > :last-child > button {
+  border-left: 1px solid var(--line);
+  color: var(--t-3);
+}
+.sunk.sunk > button:last-child:hover,
+.sunk.sunk > :last-child > button:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
 
 /* the route line: small, its stops apart, the ones it skips faded */
 .line {

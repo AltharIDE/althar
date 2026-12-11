@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -51,7 +51,8 @@ export const checkoutThere = (worktree: string) => {
 
 /** A commit of the lead's in the checkout there: a file it wrote, committed. */
 export const commitThere = (checkout: string, file: string, text: string, message: string) => {
-  execFileSync('sh', ['-c', `printf '%s' "$1" > "$2"`, 'sh', text, file], { cwd: checkout })
+  // Written as it is, not through a shell, which on Windows takes a trailing newline off what it's given.
+  writeFileSync(join(checkout, file), text)
   git(checkout, 'add', '-A')
   git(checkout, 'commit', '-q', '-m', message)
   return git(checkout, 'rev-parse', 'HEAD')

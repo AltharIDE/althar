@@ -5,6 +5,8 @@ import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import { branchNameable } from '../../primitives/BranchSelect/BranchSelect'
 import { Button } from '../../primitives/Button/Button'
+import { HoverCard } from '../../primitives/HoverCard/HoverCard'
+import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Popover } from '../../primitives/Popover/Popover'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -111,6 +113,9 @@ export interface RunPlaceText {
   needsConnection: string
   connect: string
   connectHost: (host: string) => string
+  /** What picking does, under the ⓘ at the field's end, for whoever wonders. */
+  picking: string
+  pickingLabel: string
 }
 
 export const runPlaceText: RunPlaceText = {
@@ -133,6 +138,9 @@ export const runPlaceText: RunPlaceText = {
   needsConnection: 'Pull requests need a connection',
   connect: 'Connect',
   connectHost: (host) => `Connect ${host}`,
+  picking:
+    'Picking a branch here also makes it what new tasks start from and their pull requests go into. Picking a task or a pull request only moves Run.',
+  pickingLabel: 'What picking a branch does',
 }
 
 export interface RunPlaceProps {
@@ -142,7 +150,7 @@ export interface RunPlaceProps {
   places: readonly RunPlace[]
   /** What the remote has to run on, pull requests first; null while Althar asks it. */
   remote: readonly BranchChoice[] | null
-  /** A line at its foot: what picking a branch does. */
+  /** A line at its foot, where something is worth saying: what Run runs there, or what the remote said. */
   note?: string
   /** Why it lists less than it might, as the remote out of reach: at its foot, said as a problem, in place of the note. */
   problem?: string
@@ -502,6 +510,9 @@ function Places({
           }}
           onKeyDown={onKeyDown}
         />
+        <HoverCard card={t.picking} placement="below" align="end" width={260}>
+          <IconButton icon="info" label={t.pickingLabel} size="small" tooltip={false} className={s.info} />
+        </HoverCard>
       </div>
       <span aria-live="polite">
         {typed && <VisuallyHidden>{rows.length === 0 ? t.none(words.trim()) : t.count(rows.length)}</VisuallyHidden>}

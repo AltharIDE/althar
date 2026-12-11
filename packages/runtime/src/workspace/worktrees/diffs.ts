@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 
 import { NotFound } from '../../kit/errors/errors'
-import { git, gitExactly } from '../../kit/git/git'
+import { git, gitExactly, gitOutcome } from '../../kit/git/git'
+import { sameWorkOn } from '../../kit/git/sameContent'
 
 /*
  * What a task changed, from its base to its worktree as it stands, read from
@@ -121,13 +122,17 @@ export const baseOf = (worktree: string, baseRef: string | null, started: string
         Effect.flatMap((met) =>
           met === started
             ? Effect.succeed(met)
-            : Effect.all([
-                git(worktree, 'merge-base', '--is-ancestor', met, started),
-                git(worktree, 'merge-base', '--is-ancestor', started, 'HEAD'),
-              ]).pipe(
-                Effect.as(started),
-                Effect.orElseSucceed(() => met),
-              ),
+            : Effect.gen(function* () {
+                const [before, on] = yield* Effect.all([
+                  gitOutcome(worktree, 'merge-base', '--is-ancestor', met, started),
+                  gitOutcome(worktree, 'merge-base', '--is-ancestor', started, 'HEAD'),
+                ])
+                if (before.code !== 0) return met
+                if (on.code === 0) return started
+                // Started on a squash-merge's commit, its head still on the history that commit replaced: from the commit
+                // there that holds what it started from, as its card counts it (read/queries/worktrees.ts `forkOf`).
+                return (yield* sameWorkOn(worktree, started, 'HEAD', [baseRef]))?.from ?? met
+              }),
         ),
         Effect.orElseSucceed(() => started),
       )

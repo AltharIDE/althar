@@ -3,10 +3,18 @@ import { type DragEvent, useEffect, useState } from 'react'
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { type IconName, modKey } from '@althar/ui/foundations'
-import { OtherHomes, type ProjectRef } from '@althar/ui/home'
-import { Problem } from '@althar/ui/primitives'
+import { ChatList, OtherHomes, type ProjectRef } from '@althar/ui/home'
+import { LinkButton, Problem } from '@althar/ui/primitives'
 import { PermissionAnswers } from '@althar/ui/thread'
-import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
+import {
+  type ChatBarProject,
+  Home,
+  type HomeEvent as HomeLine,
+  type HomeNeed,
+  type HomeOpenChat,
+  type HomeProject,
+  type HomeRun,
+} from '@althar/ui/screens'
 
 import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -14,7 +22,8 @@ import { useAgentsOff } from '../../data/models'
 import { useServices } from '../../data/Services'
 import { shortFolder } from '../../shared/words/folders'
 import { taskStatusOf } from '../../shared/tasks/taskStatus'
-import { queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { canPick, queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { draftKey, focusDraft } from '../../shared/composer/drafts'
 import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
 import type { DoneHere } from '../../shared/tasks/standing'
 import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
@@ -27,30 +36,45 @@ import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
 import { useModelNames } from '../../shared/models/modelNames'
 import { useOtherHomes } from '../../shared/computers/otherHomes'
+import { placeRefs, useChatPlace } from '../../shared/computers/chatPlace'
+import { TITLE } from '../../shared/tasks/asideTitle'
+import { ChatOpen } from './ChatOpen'
+import { useChats } from './useChats'
+import { HomeAsk } from './HomeAsk'
+import { useAsk } from './useAsk'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
- * Across every project, what waits on you, answered where it is when a click
- * will do and opened as its task when it needs reading; what is in progress;
- * and what the loop did since you last left. Beside them, the projects, each
- * with its mark. The window's bar has nothing of the home's own, only
- * Althar's settings, as every screen has them: how much needs you is the
- * stream's first word, and which agents are signed in is for settings, not
- * the home. A task that waits on you is in
- * what needs you, not again in what is in progress; one that waits for a
- * free agent stands still in its project's row, which says what it waits
- * for. There is no composer: coordinators belong to projects. A new project
- * starts in a tab of its own, from the projects' +, or with folders dropped
- * on the home. Each project's row has a menu, on hover: its conversation,
- * its settings, and taking it out of Althar, asked first as its settings
- * ask it; once asked, it goes from the home at once, and comes back, with
- * why, where it didn't go.
+ * In its middle, the place to ask (HomeAsk): asked of a project, the words
+ * go to its coordinator and the person to its conversation; asked of no
+ * project, a chat on this computer starts, open in the middle at once, in
+ * the place the home keeps for them (`Machine.chats`, useChats). Under it,
+ * across every project, what waits on you, answered where it is when a
+ * click will do and opened as its task when it needs reading, and what the
+ * loop did since you last left. Beside them, the projects, each with its
+ * mark, and under them the person's chats: pinned, archived, open. A chat
+ * open takes the middle's place, by the address's `chat`, under its bar: the
+ * way back home, its title, which renames it, Pin, and its options, Make it
+ * a task and Archive; the Home tab, pressed from the home, is the way back
+ * too. The
+ * window's bar has nothing of the home's own, only Althar's settings, as
+ * every screen has them: how much needs you is the stream's first word,
+ * and which agents are signed in is for settings, not the home. A task
+ * that waits on you is in what needs you, not again in what is in
+ * progress; one that waits for a free agent stands still in its project's
+ * row, which says what it waits for. A new project starts in a tab of its
+ * own, from the projects' +, or with folders dropped on the home. Each
+ * project's row has a menu, on hover: its conversation, its settings, and
+ * taking it out of Althar, asked first as its settings ask it; once asked,
+ * it goes from the home at once, and comes back, with why, where it didn't
+ * go.
  */
 
 export const text = {
   ...needText,
   lastWork: (when: string) => `Last task ${when}`,
   noWork: 'No tasks yet',
+  dismiss: 'Dismiss',
   /** Before the person ever left the home here, it shows the last day. */
   firstLook: 'the last day',
   event: {
@@ -108,9 +132,15 @@ export const lineOf = (
   }
 }
 
+const nothing = () => undefined
+
 export function HomeView({
   model,
   start,
+  chat,
+  onOpenChat = nothing,
+  onBack = nothing,
+  onLeaveChat = nothing,
   onProject,
   onTalk,
   onTask,
@@ -119,6 +149,14 @@ export function HomeView({
 }: {
   model: HomeModel
   start: StartModel
+  /** The chat open in the middle, by its task: the address's `chat`. */
+  chat?: string | undefined
+  /** Opens a chat in the middle, by its task. */
+  onOpenChat?: (taskId: string) => void
+  /** Back to the home from the chat open. */
+  onBack?: () => void
+  /** The chat open let go, as the person goes elsewhere: the home is bare when they come back. */
+  onLeaveChat?: () => void
   onProject: (projectId: string) => void
   /** Open a project's conversation with its coordinator. */
   onTalk: (projectId: string) => void
@@ -153,16 +191,58 @@ export function HomeView({
     [],
   )
   const agents = start.status?.agents ?? []
+  const pickable = agents.filter(canPick)
   const named = useModelNames()
   const name = (id: string | null) => agents.find((agent) => agent.id === id)?.name ?? id ?? ''
 
   const projects = home?.projects ?? []
   const refs = new Map(projects.map((project) => [project.id, refOf(project)]))
+  const places: ReadonlyArray<ChatBarProject> = projects.map((project) => ({ id: project.id, project: refOf(project) }))
+
+  // Where the person's chats on no project go: this computer's own place, where the home has one.
+  const chatPlace = useChatPlace()
+  const chats = useChats({ place: chatPlace?.projectId ?? null, open: chat, onOpen: onOpenChat, onBack })
+  const ask = useAsk({ projects: places.map((one) => one.id), chats: chatPlace, agents: pickable, onStart: chats.start, onTalk })
+  const listed = chats.listed(new Date(now))
+  const opened = chats.open
+  // Make it a task: the person goes to the project's conversation, and the home is bare when they come back; the chat goes to
+  // its coordinator, and is put away once it is taken (useChats).
+  const makeTask = (taskId: string, projectId: string) => {
+    const project = projects.find((one) => one.id === projectId)
+    if (project === undefined) return
+    chats.makeTask(taskId, project, () => {
+      onLeaveChat()
+      onTalk(projectId)
+    })
+  }
+  // The chat open, as its bar says it: one starting shows what it will have, waiting; one archived only its title, renamed still.
+  const openChat = ((): HomeOpenChat | undefined => {
+    if (opened === null) return undefined
+    if (opened.kind === 'starting') return { title: opened.title, onPin: nothing, onArchive: nothing, waiting: true }
+    const renaming = { onRename: (title: string) => chats.rename(opened.taskId, title), maxLength: TITLE }
+    if (opened.archived) return { title: opened.title, ...renaming }
+    return {
+      title: opened.title,
+      ...renaming,
+      pinned: opened.pinned,
+      onPin: (pinned) => chats.pin(opened.taskId, pinned),
+      projects: places,
+      onMakeTask: (projectId) => makeTask(opened.taskId, projectId),
+      onArchive: () => chats.archive(opened.taskId),
+    }
+  })()
+  const chatFailed =
+    chats.failed === null ? null : (
+      <Problem as="div" className={s.chatsFailure} action={<LinkButton onClick={chats.dismiss}>{text.dismiss}</LinkButton>}>
+        {chats.failed}
+      </Problem>
+    )
   // Each task where its board puts it: one being merged is in progress until it settles; one kept for later waits on its board.
   const { working, waiting, needs } = homeGlanceOf(home, {
     answered,
     merging: model.merging,
     mergedHere,
+    places: placeRefs(chatPlace),
     agentName: name,
     modelName: (agentId, model) => named(agentId, model).name,
   })
@@ -283,6 +363,55 @@ export function HomeView({
         {/* Unread is not empty: nothing shows until the home is read. */}
         {home !== null && (
           <Home
+            {...(ask.nowhere
+              ? {}
+              : {
+                  ask: (
+                    <HomeAsk
+                      model={ask}
+                      projects={places}
+                      chats={chatPlace}
+                      agents={pickable}
+                      agentsKnown={start.status !== null}
+                      notice={
+                        chats.startFailed === null ? null : (
+                          <Problem as="div" action={<LinkButton onClick={chats.dismissStart}>{text.dismiss}</LinkButton>}>
+                            {chats.startFailed}
+                          </Problem>
+                        )
+                      }
+                    />
+                  ),
+                })}
+            {...(chatPlace === null
+              ? {}
+              : {
+                  chats: (
+                    <>
+                      <ChatList
+                        chats={listed.chats}
+                        archived={listed.archived}
+                        {...(chat === undefined ? {} : { open: chat })}
+                        onOpen={onOpenChat}
+                        onNew={() => {
+                          ask.pick(null)
+                          onBack()
+                          focusDraft(draftKey.home)
+                        }}
+                        onPin={chats.pin}
+                        onArchive={(taskId) => chats.archive(taskId)}
+                      />
+                      {opened === null && chatFailed}
+                    </>
+                  ),
+                })}
+            {...(opened === null
+              ? {}
+              : {
+                  open: <ChatOpen chat={opened} onBack={onBack} onOpenTask={onTask} notice={chatFailed} />,
+                  ...(openChat === undefined ? {} : { openChat }),
+                  onBack,
+                })}
             waiting={waiting}
             needs={waits}
             running={runs}
