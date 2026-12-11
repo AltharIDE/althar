@@ -207,15 +207,23 @@ it is kept current with it. Null means the default branch.
 **A task changes its target at any time, at any stage,** from its folder's
 row or `work_toward`, to any branch its repository's host has, whether this
 computer has fetched it or not: the branch is fetched by name into its
-remote-tracking ref, whatever the clone's own fetch takes. Its lead's own
-`work_toward` moves it at once, in its turn. Anyone else's (the person's,
-the coordinator's) is answered at once and kept on the workspace
-(`workspaces.toward_asked`): the branch is fetched behind the call, so one
-the host hasn't got is said straight away, and the task moves once its
-lead's turn ends, never under it, a restart taking the move up again. The
-task's thread says how it went, or why it stayed, in plain words. What its
-branch hasn't committed goes in a work-in-progress commit first, said in the
-same line.
+remote-tracking ref, whatever the clone's own fetch takes, and one named
+whole (`refs/heads/origin/topic`) is that branch, never `topic`. The call
+reads nothing of the remote and answers at once: the ask is kept on the
+workspace with an id of its own (`workspaces.toward_asked`,
+`toward_asked_id`), a later ask taking its place, and moved behind the call.
+Anyone else's (the person's, the coordinator's) is fetched straight away, so
+a branch the host hasn't got is said at once, and moved once its lead's turn
+ends, the lead's next turn held from starting until it has, as a move to a
+worker holds it. The lead's own moves at once in its turn, which waits on it
+a minute and a half at most. A restart takes a waiting ask up again, and a
+pull request still to open into the new branch (`toward_opening`, marked
+with the move). The task's thread says how it went, or why it stayed, in
+plain words. Only a folder as the task left it moves: on its branch, or
+detached where it started, never a checkout given back, and never over a
+file git ignores there that the new branch tracks. What its branch hasn't
+committed goes in a work-in-progress commit first, where its lead didn't
+ask, said in the same line.
 
 - **Not started yet,** drafted or planned, its worktree is made from the new
   target.

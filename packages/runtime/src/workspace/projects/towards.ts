@@ -47,7 +47,13 @@ export const setToward = (taskId: string, toward: string | null) =>
         next.filter(({ spot, toward: branch }) => branch !== spot.toward),
         ({ spot, toward: branch }) =>
           Effect.gen(function* () {
-            const revision = yield* change('workspaces', spot.id, { toward: branch })
+            // The latest word: an ask still waiting to be moved to (workflow/runs/runCheckouts.ts) goes, so it can't move it back.
+            const revision = yield* change('workspaces', spot.id, {
+              toward: branch,
+              towardAsked: null,
+              towardAskedId: null,
+              towardAtOnce: 0,
+            })
             yield* fact({
               projectId: spot.projectId,
               aggregateType: 'workspace',

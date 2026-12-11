@@ -297,29 +297,40 @@ export class Changes extends Context.Service<
     leaveWorktree(taskId: string, actorId: ActorId): Effect.Effect<void, unknown>
     retarget(
       taskId: string,
-      toward: string | null,
-      change?: string | null,
-      /** What it hasn't committed committed first, as a work in progress, rather than refused: where its lead didn't ask. */
-      commitLeft?: boolean,
+      change: string | null,
+      request: {
+        /** The ask it moves to (`askToward`): one a later ask took the place of moves nothing, `superseded`. */
+        readonly ask: string
+        /** What it hasn't committed committed first, as a work in progress, rather than refused: where its lead didn't ask. */
+        readonly commitLeft: boolean
+        /** The branch fetched just now (`checkToward`): nothing is fetched again. */
+        readonly fetched: boolean
+      },
     ): Effect.Effect<
-      { readonly said: ReadonlyArray<string>; readonly opens: ReadonlyArray<string>; readonly conflicts: ReadonlyArray<string> },
+      {
+        readonly said: ReadonlyArray<string>
+        readonly opens: ReadonlyArray<string>
+        readonly conflicts: ReadonlyArray<string>
+        readonly superseded: boolean
+      },
       unknown
     >
     /**
-     * Asks a task's change to work toward another branch, or its default with null, and nothing more: its workspaces keep
-     * what was asked, for Runs to move them behind the call. Null where it works toward that already; else the branch, as
-     * each of its repositories names it.
+     * Asks a task's change to work toward another branch, or its default with null, and nothing more, reading nothing of
+     * the remote: its workspaces keep what was asked, by the ask's id, for Runs to move them behind the call, at once
+     * where its lead asked (`atOnce`). Null where it works toward that already; else the ask and the branch as it is said.
      */
     askToward(
       taskId: string,
       toward: string | null,
       change: string | null,
       actorId: ActorId,
-    ): Effect.Effect<ReadonlyArray<string> | null, unknown>
-    /** Whether each branch a task's change was asked to work toward is on its remote, fetched now; `BranchNotFound` where it isn't. */
-    checkToward(taskId: string, change: string | null): Effect.Effect<void, unknown>
-    /** A change's ask to work toward a branch let go, done or given up, unless another came after it. */
-    towardSettled(taskId: string, change: string | null, asked: string): Effect.Effect<void, unknown>
+      atOnce: boolean,
+    ): Effect.Effect<{ readonly id: string; readonly branch: string } | null, unknown>
+    /** Whether each branch an ask names is on its remote, fetched now; `BranchNotFound` where it isn't. */
+    checkToward(taskId: string, change: string | null, ask: string): Effect.Effect<void, unknown>
+    /** An ask to work toward a branch let go, done or given up, unless a later one took its place. */
+    towardSettled(taskId: string, change: string | null, ask: string): Effect.Effect<void, unknown>
     /**
      * Merges the task's branch into each of its repositories' default
      * branches on this Mac, up to the commit the person saw in each, where it
@@ -1919,11 +1930,11 @@ export class Changes extends Context.Service<
               }),
             ),
           ),
-        retarget: (taskId, toward, change, commitLeft) => provide(locked(taskId)(retarget(taskId, toward, change ?? null, commitLeft))),
+        retarget: (taskId, change, request) => provide(locked(taskId)(retarget(taskId, change, request))),
         // Only written down, no git: never behind a move under way, which goes on to what was asked last once it is done.
-        askToward: (taskId, toward, change, actorId) => provide(askToward(taskId, toward, change, actorId)),
-        checkToward: (taskId, change) => provide(checkToward(taskId, change)),
-        towardSettled: (taskId, change, asked) => provide(towardSettled(taskId, change, asked)),
+        askToward: (taskId, toward, change, actorId, atOnce) => provide(askToward(taskId, toward, change, actorId, atOnce)),
+        checkToward: (taskId, change, ask) => provide(checkToward(taskId, change, ask)),
+        towardSettled: (taskId, change, ask) => provide(towardSettled(taskId, change, ask)),
         joinChanges: (taskId, change, into, actorId) => provide(locked(taskId)(joinChanges(taskId, change, into, actorId))),
         dropChange: (taskId, change, actorId) => provide(locked(taskId)(dropChange(taskId, change, actorId))),
         leaveWorktree: (taskId, actorId) => provide(locked(taskId)(leaveWorktree(taskId, actorId))),

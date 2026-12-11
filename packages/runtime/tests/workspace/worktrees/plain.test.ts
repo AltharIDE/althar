@@ -1257,38 +1257,86 @@ describe('making a quick task a change', () => {
 })
 
 describe('a prototype pointed at another branch while its lead works', () => {
-  // As on 10 Dec: a prototype started from main, nothing of it committed, pointed at a release branch cut since.
-  it.live('answers at once, and moves its copy, which has no branch yet, there as its lead’s turn ends', () => {
+  // As on 10 Dec: a prototype started from main, nothing of it committed, its lead at work, pointed at a release branch
+  // cut on its host since, which this clone has never fetched.
+  it.live('answers at once, and moves its copy, which has no branch yet, to the branch on its host as its lead’s turn ends', () => {
     const held = holds()
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const place = yield* opened
-      gitIn(place.path, 'switch', '-q', '-c', 'release/0.12')
-      gitIn(place.path, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'Cut 0.12')
-      const cut = gitIn(place.path, 'rev-parse', 'HEAD')
-      gitIn(place.path, 'switch', '-q', 'main')
+      const host = mkdtempSync(join(tmpdir(), 'althar-host-'))
+      gitIn(host, 'init', '-q', '--bare', '-b', 'main')
+      gitIn(place.path, 'remote', 'add', 'origin', host)
+      gitIn(place.path, 'push', '-q', 'origin', 'main')
+      // Cut on the host from another clone, as cascade.yml cuts a release: nothing of it here.
+      const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+      gitIn(elsewhere, 'clone', '-q', host, '.')
+      gitIn(elsewhere, 'switch', '-q', '-c', 'release/0.12')
+      gitIn(elsewhere, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '--allow-empty', '-m', 'Cut 0.12')
+      gitIn(elsewhere, 'push', '-q', 'origin', 'release/0.12')
+      const cut = gitIn(host, 'rev-parse', 'release/0.12')
+      assert.isNull(gitIn(place.path, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/release/0.12'))
       const task = yield* started(place, 'Prototype: refine the Christmas app icons', 'Try a few directions. [lead:slowly]')
       const sessions = yield* Sessions
       yield* until(sessions.busy(task.threadId), (busy) => busy)
       const access: ToolAccess = { role: 'coordinator', ...place, sessionId: 'none', taskId: null }
       assert.strictEqual(
-        yield* callTool(access, 'work_toward', { task: task.slug, toward: 'release/0.12' }),
+        yield* callTool(access, 'work_toward', { task: task.slug, toward: 'release/0.12' }).pipe(
+          Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.succeed('no answer: it waited') }),
+        ),
         'Moving to work toward release/0.12 once its lead’s turn ends: the task’s thread says how it went.',
       )
+      // Fetched behind the call while its lead works, and nothing moved under it.
+      yield* until(
+        Effect.sync(() => gitIn(place.path, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/release/0.12')),
+        (fetched) => fetched === cut,
+      )
+      assert.notStrictEqual(gitIn((yield* worktreeOf(task.id)).path, 'rev-parse', 'HEAD'), cut)
       held.open('[lead:slowly]')
       yield* until(
         sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${task.id}`,
         (rows) => rows[0]?.toward === 'release/0.12',
       )
       const worktree = yield* worktreeOf(task.id)
-      // Still a copy with no branch, detached where the release branch is.
+      // Still a copy with no branch, detached where the release branch is on its host.
       assert.isNull(worktree.branchedAt)
       assert.strictEqual(worktree.baseCommit, cut)
       assert.strictEqual(gitIn(worktree.path, 'rev-parse', 'HEAD'), cut)
       assert.isNull(gitIn(worktree.path, 'symbolic-ref', '-q', 'HEAD'))
       assert.isTrue(existsSync(join(scratchOf(worktree.path), '.gitignore')))
       const said = (yield* notices(task.threadId)).map((notice) => notice.title)
+      assert.include(said, 'Moving to work toward release/0.12 once its lead’s turn ends.')
       assert.isTrue(said.some((title) => title?.endsWith(' works toward release/0.12 now: its copy starts from it.')))
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { holds: held })))))
   })
+
+  it.live('never moves its copy over a file git ignores there that the new branch tracks, and says why', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const place = yield* opened
+      const as = ['-c', 'user.name=T', '-c', 'user.email=t@t.test']
+      writeFileSync(join(place.path, '.gitignore'), 'local.env\n')
+      gitIn(place.path, 'add', '.gitignore')
+      gitIn(place.path, ...as, 'commit', '-q', '-m', 'Ignore local settings')
+      gitIn(place.path, 'switch', '-q', '-c', 'release/0.12')
+      writeFileSync(join(place.path, 'local.env'), 'theirs\n')
+      gitIn(place.path, 'add', '-f', 'local.env')
+      gitIn(place.path, ...as, 'commit', '-q', '-m', 'Track local settings')
+      gitIn(place.path, 'switch', '-q', 'main')
+      const task = yield* started(place, 'Look at the settings', 'Look, and say. [lead:finish] [lead:terse]')
+      yield* cardOnce(task.id, (one) => one.phase === 'ready')
+      const worktree = yield* worktreeOf(task.id)
+      writeFileSync(join(worktree.path, 'local.env'), 'mine\n')
+      const access: ToolAccess = { role: 'coordinator', ...place, sessionId: 'none', taskId: null }
+      yield* callTool(access, 'work_toward', { task: task.slug, toward: 'release/0.12' })
+      yield* until(
+        Effect.map(notices(task.threadId), (all) => all.filter((notice) => notice.title?.startsWith('Didn’t move') === true)),
+        (all) => all.length === 1,
+      )
+      assert.strictEqual(readFileSync(join(worktree.path, 'local.env'), 'utf8'), 'mine\n')
+      assert.strictEqual(gitIn(worktree.path, 'rev-parse', 'HEAD'), worktree.baseCommit)
+      const [now] = yield* sql<{ toward: string | null }>`SELECT toward FROM workspaces WHERE task_id = ${task.id}`
+      assert.isNull(now?.toward ?? null)
+    }).pipe(Effect.provide(withQueries())),
+  )
 })
