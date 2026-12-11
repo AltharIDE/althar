@@ -1,0 +1,28 @@
+/* PROTOTYPE (heroLab): what the community's directions share (Community.tsx): the section's room, its heading, its words and the way in. */
+
+.community { position: relative; padding: 112px 0 32px; }
+.split { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 72px; align-items: start; }
+.head { display: grid; gap: 18px; align-content: start; }
+.title { font-family: var(--head); font-size: clamp(34px, 3.6vw, 50px); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; color: var(--t-1); text-wrap: balance; }
+.title em { font-family: var(--beat); font-size: 1.1em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; color: var(--cobalt); }
+.line { max-width: 27em; font-size: 17px; line-height: 1.5; letter-spacing: -0.01em; color: var(--t-2); text-wrap: pretty; }
+.ways { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 10px; }
+
+/* The way in: Discord's own button, dark on the paper as the nav's Download is. */
+.join { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px 0 14px; border-radius: 999px; background: #141417; color: #fff; font: 600 15px var(--font); text-decoration: none; transition: background 160ms ease, transform 160ms var(--ease); }
+.join:hover { background: #2a2a31; }
+.join:active { transform: scale(0.98); }
+.more { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; color: var(--t-1); text-decoration: none; }
+.more svg { color: var(--t-3); transition: transform 160ms var(--ease); }
+.more:hover { color: var(--cobalt); }
+.more:hover svg { color: currentColor; transform: translateX(2px); }
+.join:focus-visible, .more:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+
+@media (max-width: 899px) {
+  .community { padding: 84px 0 16px; }
+  .split { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .line { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .join, .more svg { transition: none; }
+}

@@ -8,13 +8,12 @@ import t from './Texture.module.css'
  * Grain: the paper's tooth, a fine grain over the whole page, as print has
  * it. H, Rules: the page drawn as a sheet, hairlines down the measure's
  * sides, a rule across at each section's head with a cross where they meet,
- * and the section's number by it. I, Hatch: the footer's engraving lent to
- * the frames the drawings stand in, their flat tint ruled in fine diagonal
- * lines (--hatch, read by the features' frames, the review's and its
- * steps').
+ * and the section's number by it. I, Folio: the rules' numbers without
+ * their drawing, each section's number and name over it at the measure's
+ * edge, as a book's running head, and no line.
  */
 
-export type TextureKind = 'plain' | 'grain' | 'rules' | 'hatch'
+export type TextureKind = 'plain' | 'grain' | 'rules' | 'folio'
 
 /** The sections the texture lies under, from the features to the page's last screens. */
 export function Texture({ kind, children }: { kind: TextureKind; children: ReactNode }) {
@@ -27,8 +26,17 @@ export function Texture({ kind, children }: { kind: TextureKind; children: React
   )
 }
 
-/** Where one section ends and the next begins, ruled, with the next's number and name: drawn only where the texture is Rules. */
+/** Where one section ends and the next begins, ruled, with the next's number and name, where the texture is Rules; only the number and name, where it's Folio. */
 export function Join({ kind, n, name }: { kind: TextureKind; n: number; name: string }) {
+  if (kind === 'folio')
+    return (
+      <div className={t.folio} aria-hidden="true">
+        <span>
+          <b>{n}</b>
+          {name}
+        </span>
+      </div>
+    )
   if (kind !== 'rules') return null
   return (
     <div className={t.join} aria-hidden="true">

@@ -1,0 +1,30 @@
+/* PROTOTYPE (heroLab): the community as the server's channels (Channels.tsx). */
+
+.channels { align-items: center; }
+.list { margin: 0; padding: 0; list-style: none; border-bottom: 1px solid rgba(20, 20, 23, 0.1); }
+.list li { border-top: 1px solid rgba(20, 20, 23, 0.1); }
+.list a {
+  display: grid; grid-template-columns: 28px 168px minmax(0, 1fr) auto; align-items: baseline; gap: 16px;
+  margin: 0 -14px; padding: 22px 14px; border-radius: 12px; color: var(--t-1); text-decoration: none;
+  transition: background 160ms ease;
+}
+.glyph { display: inline-grid; place-items: center; width: 28px; font: 500 22px/1 var(--mono); color: var(--t-3); transform: translateY(2px); transition: color 160ms ease; }
+.glyph svg { transform: translateY(1px); }
+.list b { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; }
+.what { font-size: 16px; color: var(--t-2); }
+.list a > svg { align-self: center; color: var(--t-3); transition: transform 160ms var(--ease), color 160ms ease; }
+@media (hover: hover) {
+  .list a:hover { background: rgba(20, 20, 23, 0.035); }
+  .list a:hover .glyph, .list a:hover > svg { color: var(--cobalt); }
+  .list a:hover > svg { transform: translateX(3px); }
+}
+.list a:focus-visible { outline: 2px solid var(--cobalt); outline-offset: -2px; }
+
+@media (max-width: 899px) {
+  .list a { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 12px; padding: 18px 14px; }
+  .what { grid-column: 2; grid-row: 2; font-size: 15px; }
+  .list a > svg { grid-column: 3; grid-row: 1 / span 2; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .list a, .glyph, .list a > svg { transition: none; }
+}

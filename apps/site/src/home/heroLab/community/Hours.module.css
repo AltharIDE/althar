@@ -1,0 +1,34 @@
+/* PROTOTYPE (heroLab): the community as the office hours, a booking card beside the words (Hours.tsx). */
+
+.hours { align-items: center; }
+.card { justify-self: end; width: min(100%, 520px); padding: 24px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.07), 0 4px 10px -6px rgba(20, 24, 60, 0.12), 0 30px 60px -30px rgba(20, 24, 60, 0.35); }
+.top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding-bottom: 20px; border-bottom: 1px solid rgba(20, 20, 23, 0.08); }
+.top div { display: grid; gap: 2px; }
+.top b { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
+.top div span { font-size: 14px; color: var(--t-2); }
+.faces { display: flex; }
+.faces i { display: grid; place-items: center; width: 38px; height: 38px; border: 2.5px solid #fff; border-radius: 50%; color: #fff; font: 600 15px var(--font); font-style: normal; }
+.faces i + i { margin-left: -10px; }
+.long { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; background: rgba(20, 20, 23, 0.05); font-size: 13px; font-weight: 600; color: var(--t-2); }
+.month { margin: 18px 0 10px; font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
+.days { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.days button { display: grid; justify-items: center; gap: 2px; padding: 10px 0 11px; border: 0; border-radius: 12px; background: rgba(20, 20, 23, 0.04); color: var(--t-1); font: inherit; cursor: pointer; transition: background 140ms ease, color 140ms ease; }
+.days small { font-size: 12px; font-weight: 500; color: var(--t-3); }
+.days b { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+.days button:hover { background: rgba(20, 20, 23, 0.08); }
+.days button[aria-pressed='true'] { background: var(--cobalt); color: #fff; }
+.days button[aria-pressed='true'] small { color: rgba(255, 255, 255, 0.75); }
+.days button:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-height: 44px; margin-top: 14px; }
+.times a { display: grid; place-items: center; height: 44px; border-radius: 11px; box-shadow: inset 0 0 0 1px rgba(52, 66, 255, 0.35); color: var(--cobalt); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; text-decoration: none; transition: background 140ms ease, color 140ms ease; }
+.times a:hover { background: var(--cobalt); color: #fff; }
+.times a:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.zone { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-size: 13px; color: var(--t-3); }
+
+@media (max-width: 899px) {
+  .card { justify-self: stretch; padding: 18px; }
+  .times a { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .days button, .times a { transition: none; }
+}

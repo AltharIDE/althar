@@ -27,8 +27,10 @@
 .label { position: absolute; left: calc(var(--side) + 16px); top: 12px; display: flex; gap: 10px; font: 500 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
 .label b { font-weight: 500; color: var(--cobalt); }
 
-/* I, Hatch: the frames' flat tint ruled, as an engraving shades a ground. */
-.body[data-texture='hatch'] { --hatch: 7%; }
+/* I, Folio: each section's number and name over it at the measure's edge, as a book's running head: the number in the italic serif, no line. */
+.folio { position: relative; z-index: 3; height: 0; pointer-events: none; }
+.folio span { position: absolute; top: 40px; left: max(var(--gut), calc(50% - var(--wrap) / 2)); display: flex; align-items: baseline; gap: 12px; font: 500 11px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--t-3); }
+.folio b { font: italic 400 26px/1 var(--beat); letter-spacing: 0; color: var(--cobalt); }
 
 @media (max-width: 699px) {
   .body { --side: 10px; }

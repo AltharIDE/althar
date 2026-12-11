@@ -1,0 +1,26 @@
+/* PROTOTYPE (heroLab): the community as what was asked in it and what became of it (Shipped.tsx). */
+
+.shipped { align-items: center; }
+.thread { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.item { position: relative; display: grid; gap: 10px; }
+/* The message, as the server shows it: a face, the name, where and when, what was said. */
+.msg { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 14px; padding: 18px 22px 20px 18px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.07), 0 10px 24px -18px rgba(20, 24, 60, 0.3); }
+.face { grid-row: 1 / span 2; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; font: 600 15px var(--font); font-style: normal; text-transform: uppercase; }
+.who { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.who b { font-size: 15px; font-weight: 600; }
+.who span { font-size: 13px; color: var(--t-3); }
+.said { margin: 0; font-size: 16px; line-height: 1.45; color: var(--t-1); text-wrap: pretty; }
+/* What became of it: hung under the message by a hairline that turns the corner, Althar's mark, what and when. */
+.then { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 6px 68px; font-size: 14px; color: var(--t-2); }
+.then::before { content: ''; position: absolute; left: -32px; top: -14px; width: 22px; height: 26px; border: solid rgba(20, 20, 23, 0.18); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 10px; }
+.mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; background: rgba(20, 20, 23, 0.08); color: var(--t-2); }
+.then b { font-weight: 600; color: var(--t-1); }
+.then[data-shipped] .mark { background: var(--cobalt); color: #fff; }
+.then[data-shipped] > span:last-child { color: var(--cobalt); }
+
+@media (max-width: 699px) {
+  .msg { padding: 16px; gap: 2px 12px; }
+  .said { font-size: 15px; }
+  .then { margin-left: 50px; }
+  .then::before { left: -30px; width: 20px; }
+}

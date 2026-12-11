@@ -1,0 +1,50 @@
+/* PROTOTYPE (heroLab): the community as the people in it, their cursors on a canvas round the heading (Cursors.tsx). */
+
+/* The canvas: a well in the paper, dotted as a design canvas is. */
+.canvas {
+  position: relative; display: grid; place-items: center; min-height: 520px; padding: 72px 24px; overflow: hidden; border-radius: 28px;
+  background: radial-gradient(circle, rgba(20, 20, 23, 0.13) 1px, transparent 1.4px) 0 0 / 22px 22px, rgba(48, 36, 18, 0.035);
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.06);
+}
+.middle { position: relative; z-index: 2; max-width: 560px; text-align: center; }
+.middle > div { justify-items: center; }
+.middle h2 { font-size: clamp(36px, 4.2vw, 58px); }
+.middle p { margin: 0 auto; }
+.middle > div > div { justify-content: center; }
+
+/* A cursor: its arrow in its owner's colour, its name, and what it says where it says something; drifting. */
+.cursor, .you { --who: #141417; position: absolute; z-index: 1; width: 0; height: 0; pointer-events: none; }
+.cursor { animation: roam var(--s) ease-in-out infinite; }
+.cursor:nth-of-type(2n) { animation-direction: reverse; }
+.cursor svg, .you svg { position: absolute; top: -3px; left: -4px; width: 24px; height: 24px; overflow: visible; filter: drop-shadow(0 2px 3px rgba(10, 10, 30, 0.22)); }
+.cursor path, .you path { fill: var(--who); stroke: #fff; stroke-width: 1.7; stroke-linejoin: round; }
+.tag { position: absolute; top: 19px; left: 14px; display: grid; gap: 2px; padding: 4px 9px 5px; border-radius: 4px 12px 12px 12px; color: #fff; background: var(--who); box-shadow: 0 8px 16px -10px rgba(10, 10, 30, 0.55); white-space: nowrap; }
+.tag b { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; }
+.tag i { padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.22); font: 500 10px var(--mono); font-style: normal; letter-spacing: 0.06em; text-transform: uppercase; }
+/* Saying something, the name goes small over the words, as a cursor's chat shows it. */
+.tag[data-said] { padding: 6px 12px 8px; }
+.tag[data-said] b { font-size: 11px; opacity: 0.78; }
+.tag span { font-size: 14.5px; font-weight: 500; letter-spacing: -0.01em; }
+
+/* Yours: hidden till the pointer's over the canvas, then where it is. */
+.you { --who: #141417; z-index: 3; top: 0; left: 0; opacity: 0; transition: opacity 200ms ease; }
+.you[data-on] { opacity: 1; }
+
+@keyframes roam {
+  0%, 100% { translate: 0 0; }
+  35% { translate: var(--dx) var(--dy); }
+  70% { translate: calc(var(--dx) * -0.5) calc(var(--dy) * 0.7); }
+}
+
+@media (max-width: 899px) {
+  .canvas { min-height: 0; padding: 120px 18px 132px; border-radius: 22px; }
+  .cursor:not([data-small]) { display: none; }
+  .cursor:nth-of-type(1) { left: 6% !important; top: 4% !important; }
+  .cursor:nth-of-type(3) { left: 74% !important; top: 89% !important; }
+  .cursor:nth-of-type(4) { left: 6% !important; top: 80% !important; }
+  .tag span { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cursor { animation: none; }
+  .you { transition: none; }
+}

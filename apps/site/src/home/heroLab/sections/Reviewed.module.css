@@ -15,7 +15,7 @@
 .review .title b { color: var(--r-beat); white-space: nowrap; }
 .lead { max-width: 34em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--r-ink2); text-wrap: pretty; }
 /* The graph on a flat tint, as the features' drawings are framed. */
-.frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); }
+.frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: var(--r-frame); }
 
 @media (max-width: 699px) {
   .review { padding: 96px 0 32px; }

@@ -14,8 +14,8 @@ import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
 import { Canvas } from './canvas/Canvas'
-import { LabBar, type TexturePick, useLab } from './LabBar'
-import { Discord } from './sections/Discord'
+import { Community, type CommunityKind } from './community/Community'
+import { LabBar, type CommunityPick, type TexturePick, useLab } from './LabBar'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
 import { Reach } from './reach/Reach'
@@ -30,7 +30,8 @@ import { COPY } from './Title'
  * (sections/DownloadMenu), the agents drifting by at its foot; then the
  * features (features/Grid), the phone app coming soon (sections/Pocket),
  * the review's graph on the paper, its three steps drawn under it
- * (sections/Reviewed), the community as one line (sections/Discord), the
+ * (sections/Reviewed), the community, five ways on the lab's bar
+ * (community/Community), the
  * connections on the page's paper (the story's, its lead cut to a line),
  * where Althar stays in reach on the system the page is read on
  * (reach/Reach), the app's screens (sections/Gallery) and the download;
@@ -44,7 +45,9 @@ const SLOGAN = [COPY.title, COPY.beat] as const
 /** What connecting does, in a line as long as its heading: the list under it names them all. */
 const CONNECT_LEAD = 'Connect each once, and every agent can use it.'
 /** The lab's texture, by its key. */
-const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
+const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'folio' }
+/** The community's section, by its key. */
+const COMMUNITY: Record<CommunityPick, CommunityKind> = { a: 'line', b: 'channels', c: 'shipped', d: 'cursors', e: 'hours' }
 
 /** What it works with, as the old page lists it, and beside the agents any that speaks ACP, beside any MCP server any skill. */
 const WORKS_WITH: typeof GROUPS = GROUPS.map((group) =>
@@ -73,7 +76,7 @@ export function NewHome() {
           <Join kind={texture} n={4} name="Review" />
           <Reviewed />
           <Join kind={texture} n={5} name="Community" />
-          <Discord />
+          <Community kind={COMMUNITY[lab.community]} />
           <Join kind={texture} n={6} name="Connections" />
           <Connect paper groups={WORKS_WITH} lead={CONNECT_LEAD} />
           <Join kind={texture} n={7} name="Notch" />
