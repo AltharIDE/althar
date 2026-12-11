@@ -217,7 +217,7 @@ export const TaskLineCodexDeclined: Story = {
     </Side>
   ),
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText(/Codex still runs them/)).toBeVisible()
+    await expect(within(canvasElement).getByText('Not trusted: Codex runs them all the same.')).toBeVisible()
   },
 }
 

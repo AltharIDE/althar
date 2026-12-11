@@ -79,7 +79,7 @@ export const repositoryTrustText: RepositoryTrustText = {
   answered: {
     trusted: 'Trusted: its next session starts with them.',
     without: 'Its leads start without them.',
-    loadsAnyway: (agents) => `Not trusted, but ${agents} still runs them: it can’t start without them yet.`,
+    loadsAnyway: (agents) => `Not trusted: ${agents} runs them all the same.`,
   },
   decidedLoadsAnyway: {
     declined: (agents) => `Not trusted: ${agents} runs them either way`,
