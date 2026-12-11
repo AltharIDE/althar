@@ -42,6 +42,7 @@ import {
   NotFound,
   ProjectRefused,
   RepositoriesNeeded,
+  TaskRefused,
 } from '../../kit/errors/errors'
 import { forkOf, onRemote } from '../../kit/git/forks'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -485,6 +486,12 @@ export class Projects extends Context.Service<
       readonly bringBack?: boolean
       /** The ink the person chose; without it, the runtime's pick. */
       readonly ink?: ProjectInk
+      /**
+       * Not a project of the person's but this computer's place for their chats with no project, in the repository Althar made
+       * for it: one for this device, found again where it is made already, kept out of what lists their projects, and with
+       * everything allowed in its rules, as the person works on their own computer.
+       */
+      readonly place?: 'computer'
     }): Effect.Effect<OpenedProject, NotARepository | FolderRefused | GitFailed | ProjectRefused | Failure>
     /**
      * Creates a task, its thread, and its worktree. A draft is a task the
@@ -530,11 +537,17 @@ export class Projects extends Context.Service<
       readonly occurrence?: string
       /** The id the window made for it (an aside's, keyed by it from the moment + is pressed); refused where it is taken. */
       readonly taskId?: string
-      /** Made on Scratch, an aside, in the transaction that makes it: never on the board, even for a moment. */
+      /**
+       * Made on Scratch, an aside, in the transaction that makes it: never on the board, even for a moment. In this computer's
+       * place for chats, the only kind there is: one for the board is refused.
+       */
       readonly shelf?: 'scratch'
       /** With `shelf`, an artifact's own chat rather than an aside: about the canvas by its id, or one it draws first with null. */
       readonly artifact?: { readonly canvasId: string | null }
-    }): Effect.Effect<CreatedTask, NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused>
+    }): Effect.Effect<
+      CreatedTask,
+      NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused | TaskRefused
+    >
     /**
      * Starts another change in a task (a task is a conversation plus parts,
      * "A task holds as many changes as it needs"): a branch of its own, in a
@@ -643,7 +656,7 @@ export class Projects extends Context.Service<
       /**
        * The project already opened at a folder on this device; with `removed`, one removed from Althar there, which adding
        * the folder again brings back: the one with the folder, else the one known by its root removed last. One opened before
-       * folders were kept is known by its repository's root.
+       * folders were kept is known by its repository's root. This computer's place for chats is no project a folder opens.
        */
       const knownAt = (path: string, kind: Reading['kind'], removed = false) =>
         Effect.gen(function* () {
@@ -653,13 +666,13 @@ export class Projects extends Context.Service<
             SELECT p.id AS project_id, p.slug, p.name, t.id AS thread_id FROM project_folders f
             JOIN projects p ON p.id = f.project_id
             JOIN threads t ON t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}
-            WHERE f.path = ${path} AND f.device_id = ${instance.deviceId} AND ${where}`
+            WHERE f.path = ${path} AND f.device_id = ${instance.deviceId} AND p.kind = 'repository' AND ${where}`
           if (byFolder !== undefined || kind !== 'repository') return byFolder
           const [byRoot] = yield* sql<{ projectId: ProjectId; slug: string; name: string; threadId: ThreadId }>`
             SELECT p.id AS project_id, p.slug, p.name, t.id AS thread_id FROM repository_locations l
             JOIN projects p ON p.id = l.project_id
             JOIN threads t ON t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}
-            WHERE l.path = ${path} AND l.device_id = ${instance.deviceId} AND ${where}
+            WHERE l.path = ${path} AND l.device_id = ${instance.deviceId} AND p.kind = 'repository' AND ${where}
               AND NOT EXISTS (SELECT 1 FROM project_folders f WHERE f.project_id = p.id)
             ${removed ? sql`ORDER BY p.archived_at DESC, p.rowid DESC` : sql``}`
           return byRoot
@@ -686,6 +699,7 @@ export class Projects extends Context.Service<
         readonly projectId?: string
         readonly bringBack?: boolean
         readonly ink?: ProjectInk
+        readonly place?: 'computer'
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -693,15 +707,31 @@ export class Projects extends Context.Service<
           const { envelope } = input
           const path = real(input.path)
           const reading = yield* readFolder(path)
+          // This computer's place for chats is this device's one, wherever its folder is; it is made once.
+          const [placed] =
+            input.place === 'computer'
+              ? yield* sql<{ projectId: ProjectId; slug: string; name: string; threadId: ThreadId }>`
+                  SELECT p.id AS project_id, p.slug, p.name, t.id AS thread_id FROM projects p
+                  JOIN threads t ON t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}
+                  WHERE p.kind = 'computer' AND p.device_id = ${instance.deviceId}`
+              : []
+          if (placed !== undefined)
+            return {
+              projectId: placed.projectId,
+              slug: placed.slug,
+              name: placed.name,
+              repository: path,
+              coordinatorThreadId: placed.threadId,
+            }
           // A project made on purpose is new, wherever its folder is; opening a folder finds the project it is already.
-          const known = yield* knownAt(path, reading.kind)
+          const known = input.place === 'computer' ? undefined : yield* knownAt(path, reading.kind)
           if (known !== undefined && input.projectId === undefined) {
             return { projectId: known.projectId, slug: known.slug, name: known.name, repository: path, coordinatorThreadId: known.threadId }
           }
           // A folder that was a project removed from Althar, and is no other's now, brings that project back as it was: its
           // tasks, their threads and worktrees, and its settings, under its own id and name (DEV-108). Made on purpose, only where
           // the window follows it there (`bringBack`): an older window's gets the new project it asked for.
-          const bringsBack = known === undefined && (input.projectId === undefined || input.bringBack === true)
+          const bringsBack = known === undefined && input.place === undefined && (input.projectId === undefined || input.bringBack === true)
           const removed = bringsBack ? yield* knownAt(path, reading.kind, true) : undefined
           if (removed !== undefined)
             return yield* commands.execute({
@@ -785,7 +815,15 @@ export class Projects extends Context.Service<
                   projectId,
                   inks.map((row) => row.ink),
                 )
-              yield* sql`INSERT INTO projects ${sql.insert({ id: projectId, name, slug, ink, createdByActorId: envelope.actorId, createdAt })}`
+              yield* sql`INSERT INTO projects ${sql.insert({
+                id: projectId,
+                name,
+                slug,
+                ink,
+                createdByActorId: envelope.actorId,
+                createdAt,
+                ...(input.place === 'computer' ? { kind: 'computer', deviceId: instance.deviceId } : {}),
+              })}`
               // A project removed from Althar that isn't brought back here, as where an older window makes one on purpose at its
               // folder, lets go of the folder for this one: it is known by its repositories' roots from then on.
               yield* sql`DELETE FROM project_folders WHERE device_id = ${instance.deviceId} AND path = ${path}
@@ -834,7 +872,7 @@ export class Projects extends Context.Service<
               const coordinatorThreadId = yield* newId(Ids.thread)
               yield* sql`INSERT INTO threads ${sql.insert({ id: coordinatorThreadId, projectId, kind: 'coordinator', ownerActorId: instance.personId, createdAt })}`
               // Its rules start from what the person chose for new projects; a project made earlier keeps its own.
-              yield* seedRules(projectId)
+              yield* seedRules(projectId, input.place)
               yield* fact({
                 projectId,
                 aggregateType: 'project',
@@ -1053,6 +1091,7 @@ export class Projects extends Context.Service<
           const bindings = yield* sql<{
             projectId: ProjectId
             projectSlug: string
+            projectKind: 'repository' | 'computer'
             id: string
             slug: string
             name: string
@@ -1061,7 +1100,8 @@ export class Projects extends Context.Service<
             changeTarget: string | null
             workToward: string | null
           }>`
-            SELECT p.id AS project_id, p.slug AS project_slug, b.id, b.slug, b.display_name AS name, b.default_base_ref AS base,
+            SELECT p.id AS project_id, p.slug AS project_slug, p.kind AS project_kind, b.id, b.slug, b.display_name AS name,
+              b.default_base_ref AS base,
               l.path AS repository, b.change_target, b.work_toward
             FROM projects p
             JOIN repository_bindings b ON b.project_id = p.id AND b.detached_at IS NULL
@@ -1070,6 +1110,9 @@ export class Projects extends Context.Service<
             ORDER BY b.created_at, b.rowid`
           const [first] = bindings
           if (first === undefined) return yield* new NotFound({ kind: 'project', id: input.projectId })
+          // This computer's place has chats and no board: a task there would have nowhere to go.
+          if (first.projectKind === 'computer' && input.shelf !== 'scratch')
+            return yield* new TaskRefused({ taskId: input.taskId ?? '', why: 'no_board' })
           // An aside without a selection can read the whole project; a task names the repositories it changes.
           const named = (input.repositories ?? []).map((name) => name.trim().toLowerCase()).filter((name) => name !== '')
           const matches = (binding: (typeof bindings)[number], name: string) => binding.slug === name || binding.name.toLowerCase() === name

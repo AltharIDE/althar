@@ -913,17 +913,26 @@ const COMMON_DEFAULTS = ['main', 'master', 'trunk', 'develop']
  * The repository's default branch: what origin says (as git last saw it, or
  * by asking it), else the first of the usual names that exists here, else
  * `main`. Never the branch the person happens to have checked out, which may
- * be a feature branch the push rules would then protect instead.
+ * be a feature branch the push rules would then protect instead. A
+ * repository without that remote, as the place for chats with no project
+ * is, isn't asked over the network: an `ls-remote` waits for the window to
+ * open, and a project made at startup would wait for it forever.
  */
 export const defaultBranch = (cwd: string, remote = 'origin') =>
   git(cwd, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`).pipe(
     Effect.map((ref) => ref.slice(remote.length + 1)),
     Effect.catch(() =>
-      gitWithin(15_000, cwd, 'ls-remote', '--symref', remote, 'HEAD').pipe(
-        Effect.flatMap((output) => {
-          const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(output)?.[1]
-          return branch === undefined ? Effect.fail(new GitFailed({ args: ['ls-remote'], cwd, stderr: 'no HEAD' })) : Effect.succeed(branch)
-        }),
+      Effect.flatMap(git(cwd, 'remote'), (remotes) =>
+        remotes.split('\n').includes(remote)
+          ? gitWithin(15_000, cwd, 'ls-remote', '--symref', remote, 'HEAD').pipe(
+              Effect.flatMap((output) => {
+                const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(output)?.[1]
+                return branch === undefined
+                  ? Effect.fail(new GitFailed({ args: ['ls-remote'], cwd, stderr: 'no HEAD' }))
+                  : Effect.succeed(branch)
+              }),
+            )
+          : Effect.fail(new GitFailed({ args: ['remote'], cwd, stderr: `no ${remote}` })),
       ),
     ),
     Effect.catch(() =>

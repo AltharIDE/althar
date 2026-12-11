@@ -251,7 +251,8 @@ export class Tasks extends Context.Service<
     /**
      * The person wrote to a task kept for later: it is no longer, so what its
      * lead does next ends in Needs you. Or to a review whose review was posted,
-     * which has no round to open again: it opens again here.
+     * which has no round to open again: it opens again here; and so does a chat
+     * with no project that was put away, as it is one of the person's chats again.
      */
     bringBack(taskId: string): Effect.Effect<void, unknown>
     /** Does something in the task's turn: never beside its stopping, resuming, abandoning or reopening. */
@@ -818,14 +819,16 @@ export class Tasks extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const back = yield* sql.withTransaction(
             Effect.gen(function* () {
-              const [task] = yield* sql<{ projectId: ProjectId; state: string; keptAt: string | null; review: number }>`
+              const [task] = yield* sql<{ projectId: ProjectId; state: string; keptAt: string | null; review: number; chat: number }>`
                 SELECT k.project_id, k.state, k.kept_at,
-                  EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS review
-                FROM tasks k WHERE k.id = ${taskId}`
+                  EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS review,
+                  k.shelf = 'scratch' AND p.kind = 'computer' AS chat
+                FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${taskId}`
               if (task === undefined) return false
               // A review posted has no round to open again (Runs.openRound does for any other): it opens here, and what its lead
-              // drafts or says next waits on the person, in Needs you.
-              if (task.state === 'done' && task.review === 1) {
+              // drafts or says next waits on the person, in Needs you. A chat with no project, put away once it was quiet
+              // (workflow/tasks/computerChats.ts), is back among the person's chats as they write to it.
+              if (task.state === 'done' && (task.review === 1 || task.chat === 1)) {
                 const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null, keptAt: null }, by: 'Tasks.bringBack' })
                 yield* fact({
                   projectId: task.projectId,

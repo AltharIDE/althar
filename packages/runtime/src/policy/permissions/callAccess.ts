@@ -429,6 +429,9 @@ export const callAccess = {
   WorkToward: task('tasks.steer'),
   SkipReview: task('tasks.steer'),
   ShapeTask: task('tasks.steer'),
+  // A pin is the person's own, on a task they can see: it changes nothing anyone else reads.
+  PinTask: task('project.view'),
+  GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),
   FixAfterMerge: task('tasks.steer'),

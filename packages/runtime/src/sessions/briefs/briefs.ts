@@ -286,6 +286,28 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
     })
 
   /**
+   * A chat with no project's brief, on the person's own computer (workflow/tasks/computerChats.ts): lighter than an aside's,
+   * as it is of no project. Who it is, that its reply is the answer, where it starts and what of the computer it may do, and
+   * the person's own instructions; no coordinator, board or project to speak of. Its own thread where a fresh session
+   * carries it on.
+   */
+  const chatBrief = (thread: TaskThread, why: Why) =>
+    Effect.gen(function* () {
+      const [first] = thread.repositories
+      return [
+        why.kind === 'start' || why.kind === 'compaction'
+          ? `You are a quick chat in Althar, which the person opened from Althar's home, on their own computer, ${thisDevice()}, about no project of theirs. Answer what they ask, in your reply, as briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to finish, no report, and no finish_step or evidence to give.`
+          : `You are carrying on a quick chat in Althar, which the person opened from Althar's home on their own computer, ${thisDevice()}, about no project of theirs: Althar started you afresh ${why.kind === 'handover' ? (why.lost === true ? 'because the session before was lost' : 'because its folder moved') : 'to carry on the conversation'}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
+        ...askedFor(thread),
+        `You start in a folder of your own, ${first?.worktree ?? thread.cwd}, empty but for what you put there: use it for what you make or work out. The person's files are on this computer, outside it: read them where they are to answer, and change them where they ask you to. Deleting or moving away what isn't your own asks them first, as does anything that can't be undone; their keys and sign-ins are never read.`,
+        "Althar's tools here are those about no project: screenshot and the page tools to look at a web page and use it beside the chat, show_pictures to show the person pictures, and computer to use this computer's apps as they would.",
+        ...(yield* personsInstructions(thread.projectId)),
+        STANDING_DICTATED,
+        ...(why.kind === 'compaction' || why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
+      ].join('\n\n')
+    })
+
+  /**
    * An artifact's own chat's brief (ADR-104, "Talking to an artifact"): the artifact is what the conversation is about, and
    * changing it is publishing a new version of it. Light, as an aside's is, with the artifact named, or what to draw where it
    * draws a new one; never a task's, nor anything that waits on the person.
@@ -331,9 +353,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null }>`
-        SELECT artifact_chat, artifact_canvas_id FROM tasks WHERE id = ${thread.taskId}`
+      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null; kind: string }>`
+        SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${thread.taskId}`
       if (artifact?.artifactChat === 1) return yield* artifactBrief(thread, why, artifact.artifactCanvasId)
+      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
+      if (artifact?.kind === 'computer') return yield* chatBrief(thread, why)
       // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
       if (replayed && (yield* asideState(thread.taskId)).aside) return yield* asideBrief(thread, why)
       // The project's repositories the task doesn't change, which it may read where the person keeps them.
