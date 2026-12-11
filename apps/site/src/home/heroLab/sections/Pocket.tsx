@@ -26,9 +26,6 @@ const NOTES = [
   { at: '9m ago', title: 'Atlas asks to run a command', body: 'bun run tiles:preview' },
 ] as const
 
-/** The notifications tilted alone, each toward the phone, or the phone and they turned together as one scene. */
-export type PocketTilt = 'cards' | 'scene'
-
 function Note({ note, className }: { note: (typeof NOTES)[number]; className?: string }) {
   return (
     <div className={cx(x.note, className)} aria-hidden="true">
@@ -46,7 +43,7 @@ function Note({ note, className }: { note: (typeof NOTES)[number]; className?: s
   )
 }
 
-export function Pocket({ tilt = 'cards' }: { tilt?: PocketTilt }) {
+export function Pocket() {
   return (
     <section id="phone" className={x.pocket} aria-labelledby="phone-h" data-km={KM.pocket}>
       <div className={x.wrap}>
@@ -60,13 +57,11 @@ export function Pocket({ tilt = 'cards' }: { tilt?: PocketTilt }) {
           </h2>
           <p className={x.line}>{LINE}</p>
         </div>
-        <div className={x.desk} style={{ backgroundImage: `url(${light})` }} data-tilt={tilt}>
-          <div className={x.stage}>
-            <Phone screen="deck" className={x.deskPhone} />
-            <Note note={NOTES[0]} className={x.n1} />
-            <Note note={NOTES[1]} className={x.n2} />
-            <Note note={NOTES[2]} className={x.n3} />
-          </div>
+        <div className={x.desk} style={{ backgroundImage: `url(${light})` }}>
+          <Phone screen="deck" className={x.deskPhone} />
+          <Note note={NOTES[0]} className={x.n1} />
+          <Note note={NOTES[1]} className={x.n2} />
+          <Note note={NOTES[2]} className={x.n3} />
         </div>
       </div>
     </section>

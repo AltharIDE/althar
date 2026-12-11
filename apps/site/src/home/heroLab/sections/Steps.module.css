@@ -1,117 +1,29 @@
-/* PROTOTYPE (heroLab): the review's three steps four ways (Steps.tsx), in the review's own colours (Reviewed.module.css). */
+/* PROTOTYPE (heroLab): the review's three steps (Steps.tsx), in the review's own colours (Reviewed.module.css). */
 
-/* 1, Words: as it was. */
-.words { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin: 36px 0 0; padding: 0 8px; list-style: none; }
-.words li { display: grid; gap: 6px; }
-.words b { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--r-ink); }
-.words span { font-size: 15px; line-height: 1.5; color: var(--r-ink2); text-wrap: pretty; }
-
-/* 2, Drawn: in a short frame, as the features' drawings are, a name and a line under each. */
-.drawn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 28px 0 0; padding: 0; list-style: none; }
+/* Each drawing over its name and a line, the three on one ground. A column is the list's width less its two gaps, over three; the ground two fifths of one high. */
+.linked { --col: calc((100cqw - 56px) / 3); position: relative; container-type: inline-size; margin-top: 28px; }
+.drawn { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 0; padding: 0; list-style: none; }
 .drawn li { display: grid; align-content: start; gap: 4px; }
-.frame { box-sizing: border-box; display: grid; place-items: center; width: 100%; overflow: hidden; aspect-ratio: 5 / 2; padding: 12px 8%; border-radius: 18px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 500ms ease; }
-.frame[data-on] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-beat) 35%, transparent); }
+.frame { box-sizing: border-box; display: grid; place-items: center; width: 100%; overflow: hidden; aspect-ratio: 5 / 2; padding: 12px 8%; }
 .iso { width: 100%; height: 100%; min-height: 0; }
 .drawn b { margin-top: 12px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--r-ink); }
 .drawn li > span { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; }
 
-/*
- * Drawn's three linked (the lab's Link). A column is the list's width less
- * its two gaps, over three; a frame's height two fifths of it.
- */
-.linked { --col: calc((100cqw - 56px) / 3); position: relative; container-type: inline-size; margin-top: 28px; }
-.linked > .drawn { position: relative; z-index: 1; margin-top: 0; }
-
-/* Wire: the drawings' own dashes carried across, grey till the change goes along it, cobalt and running once it has. */
-.wires { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.wireTrack, .wireLit { fill: none; stroke-width: calc(var(--u) * 0.12); stroke-linecap: round; stroke-dasharray: calc(var(--u) * 0.45) calc(var(--u) * 0.5); }
-.wireTrack { stroke: color-mix(in srgb, var(--r-ink) 26%, transparent); }
-.wireLit { stroke: var(--r-beat); opacity: 0; transition: opacity 500ms ease; animation: wire 1.5s linear infinite; }
-.wires [data-on] .wireLit { opacity: 1; }
-.packet { fill: var(--r-beat); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--r-beat) 70%, transparent)); }
-@keyframes wire { to { stroke-dashoffset: calc(var(--u) * -0.95); } }
-
-/* Carried: no wire, the arc it took left faint once it has; the change a small white tile, as the drawings' slabs are. */
-.wires[data-carried] .wireTrack { opacity: 0; }
-.wires[data-carried] .wireLit { stroke: color-mix(in srgb, var(--r-beat) 45%, transparent); stroke-dasharray: 0.01px calc(var(--u) * 0.55); stroke-width: calc(var(--u) * 0.14); animation: none; transition: opacity 900ms ease 600ms; }
-.tileTop { fill: var(--r-lift); stroke: var(--r-beat); stroke-width: calc(var(--u) * 0.06); stroke-linejoin: round; }
-.tileLeft { fill: color-mix(in srgb, var(--r-shade) 7%, var(--r-lift)); stroke: color-mix(in srgb, var(--r-ink) 22%, transparent); stroke-width: calc(var(--u) * 0.06); stroke-linejoin: round; }
-.tileRight { fill: color-mix(in srgb, var(--r-shade) 19%, var(--r-lift)); stroke: color-mix(in srgb, var(--r-ink) 22%, transparent); stroke-width: calc(var(--u) * 0.06); stroke-linejoin: round; }
-.tile { filter: drop-shadow(0 calc(var(--u) * 0.5) calc(var(--u) * 0.45) rgba(30, 30, 60, 0.18)); }
-.carry { animation: carry 1.4s ease forwards; }
-@keyframes carry { 0% { opacity: 0; } 8%, 84% { opacity: 1; } 100% { opacity: 0; } }
-
-/* Track: a groove along the one ground, under the drawings, filling as far as the graph has got. */
-.groove { position: absolute; top: 57%; left: 22px; right: 22px; border-top: 1.5px dashed color-mix(in srgb, var(--r-ink) 20%, transparent); }
-.groove i { position: absolute; top: -1.5px; left: 0; width: max(0px, calc(var(--col) * (var(--reach) + 0.5) + 28px * var(--reach) - 22px)); border-top: 1.5px dashed var(--r-beat); opacity: 0; transition: width 1100ms cubic-bezier(0.4, 0, 0.2, 1), opacity 500ms ease; }
-.groove i[data-on] { opacity: 1; }
-.linked[data-link='track'] .pool { opacity: 0; }
-.linked[data-link='track'] .pool[data-on] { opacity: 0.8; }
-
-/* Stepper: the three numbered on a rail along the frames' tops, the rail filling as the change is handed on. */
-.linked[data-link='stepper'] { padding-top: 13px; }
-.stepper { position: absolute; top: 13px; left: 0; right: 0; z-index: 2; }
-.stretch { position: absolute; top: -0.75px; left: calc(var(--col) * (var(--n) + 0.5) + 28px * var(--n) + 17px); width: calc(var(--col) + 28px - 34px); height: 1.5px; border-radius: 1px; background: linear-gradient(var(--r-beat), var(--r-beat)) left / 0% 100% no-repeat, color-mix(in srgb, var(--r-ink) 16%, transparent); transition: background-size 900ms cubic-bezier(0.4, 0, 0.2, 1); }
-.stretch[data-on] { background-size: 100% 100%, auto; }
-.node { position: absolute; top: 0; left: calc(var(--col) * (var(--n) + 0.5) + 28px * var(--n)); display: grid; place-items: center; width: 26px; height: 26px; translate: -50% -50%; border-radius: 50%; font: 600 12px/1 var(--mono); color: color-mix(in srgb, var(--r-ink) 55%, transparent); background: var(--r-lift); box-shadow: 0 0 0 1px color-mix(in srgb, var(--r-ink) 14%, transparent), 0 4px 10px -6px rgba(20, 20, 40, 0.3); transition: color 400ms ease, background-color 400ms ease, box-shadow 400ms ease; }
-.node[data-state='now'] { color: #fff; background: var(--r-beat); box-shadow: 0 0 0 4px color-mix(in srgb, var(--r-beat) 16%, transparent); }
-.node[data-state='done'] { color: var(--r-beat); box-shadow: 0 0 0 1px color-mix(in srgb, var(--r-beat) 45%, transparent); }
-
-/* One ground: the three frames one surface, the light under the step at work going along it. */
+/* The one ground, the light under the step at work going along it. */
 .ground { position: absolute; top: 0; left: 0; right: 0; height: calc(var(--col) * 0.4); overflow: hidden; border-radius: 18px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); }
 .pool { position: absolute; top: 56%; left: calc(var(--col) * (var(--reach) + 0.5) + 28px * var(--reach)); width: calc(var(--col) * 0.95); aspect-ratio: 2 / 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--r-beat) 17%, transparent), transparent); opacity: 0; transition: left 1100ms cubic-bezier(0.4, 0, 0.2, 1), opacity 600ms ease; }
 .pool[data-on] { opacity: 1; }
-@media (min-width: 700px) {
-  .linked:is([data-link='ground'], [data-link='track']) .frame { background: none; box-shadow: none; }
-}
 
-/* Joins: a node in each gap, half on each frame, lighting as the change is handed through it. */
-.join { position: absolute; z-index: 2; top: calc(var(--col) * 0.2); left: calc(var(--col) * (var(--n) + 1) + 28px * var(--n) + 14px); display: grid; place-items: center; width: 34px; height: 34px; translate: -50% -50%; border-radius: 50%; color: color-mix(in srgb, var(--r-ink) 50%, transparent); background: var(--r-lift); box-shadow: 0 0 0 1px color-mix(in srgb, var(--r-ink) 13%, transparent), 0 6px 14px -8px rgba(20, 20, 40, 0.3); transition: color 400ms ease, box-shadow 400ms ease; }
-.join svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.join[data-on] { color: var(--r-beat); box-shadow: 0 0 0 1px color-mix(in srgb, var(--r-beat) 45%, transparent), 0 6px 14px -8px rgba(30, 40, 160, 0.4); }
-.join[data-now]::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--r-beat); animation: ring 1.2s ease-out 2; }
-@keyframes ring { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(1.8); } }
-
-/* 3, In step: the names on a rail, each part filling while the graph is at its step. */
-.rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 32px 0 0; padding: 0 2px; list-style: none; }
-.rail li { display: grid; align-content: start; gap: 5px; }
-.track { display: block; height: 2px; overflow: hidden; border-radius: 2px; background: var(--r-track); }
-.track i { display: block; height: 100%; background: var(--r-beat); transform: scaleX(0); transform-origin: left; }
-.rail li[data-state='now'] .track i { transform: none; transition: transform var(--d) linear; }
-.rail li[data-state='done'] .track i { transform: none; }
-.no { margin-top: 14px; font: 500 11.5px var(--mono); letter-spacing: 0.04em; color: var(--r-ink2); transition: color 400ms ease; }
-.rail li[data-state='now'] .no { color: var(--r-beat); }
-.rail b { font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--r-ink); transition: opacity 400ms ease; }
-.line { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; transition: opacity 400ms ease; }
-.rail li[data-state='next'] b, .rail li[data-state='next'] .line { opacity: 0.5; }
-
-/* 4, Beside: the drawings stacked down beside the heading, a name and a line by each. */
-.beside { position: relative; display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.beside li { display: grid; grid-template-columns: 176px minmax(0, 1fr); align-items: center; gap: 26px; }
-.small { width: 176px; }
-.words2 { display: grid; gap: 3px; }
-.words2 b { font-size: 16px; font-weight: 600; letter-spacing: -0.012em; color: var(--r-ink); }
-.words2 span { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; }
-
-@media (max-width: 1000px) {
-  .words { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-}
 @media (max-width: 699px) {
-  .drawn, .rail { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .frame { padding: 10px 6%; }
-  /* A step a row: each joined to the last by a short wire down between them, lit once it's reached. */
-  .wires, .ground, .join, .stepper { display: none; }
-  .linked[data-link='stepper'] { padding-top: 0; }
-  .linked:not([data-link='apart']) .drawn { gap: 40px; }
-  .linked:not([data-link='apart']) .drawn li + li { position: relative; }
-  .linked:not([data-link='apart']) .drawn li + li::before { content: ''; position: absolute; top: -32px; left: 50%; height: 24px; border-left: 1.5px dashed color-mix(in srgb, var(--r-ink) 26%, transparent); transition: border-color 500ms ease; }
-  .linked:not([data-link='apart']) .drawn li[data-reached]::before { border-color: var(--r-beat); }
-  .beside li { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
-  .small { width: 120px; }
+  /* A step a row, each in its own frame, joined to the last by a short wire down between them, lit once it's reached. */
+  .ground { display: none; }
+  .drawn { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .frame { padding: 10px 6%; border-radius: 18px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 500ms ease; }
+  .frame[data-on] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-beat) 35%, transparent); }
+  .drawn li + li { position: relative; }
+  .drawn li + li::before { content: ''; position: absolute; top: -32px; left: 50%; height: 24px; border-left: 1.5px dashed color-mix(in srgb, var(--r-ink) 26%, transparent); transition: border-color 500ms ease; }
+  .drawn li[data-reached]::before { border-color: var(--r-beat); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rail li[data-state='now'] .track i { transition: none; }
-  .wireLit, .join[data-now]::after { animation: none; }
-  .groove i, .stretch { transition: none; }
   .pool { transition: opacity 600ms ease; }
 }

@@ -1,0 +1,138 @@
+/* PROTOTYPE (heroLab): Althar where each system keeps what runs in the background (Tray.tsx), at the size it is. */
+
+.frame { border-radius: 20px; box-shadow: var(--scene-frame, 0 0 0 1px rgba(20, 20, 23, 0.08), 0 40px 90px -40px rgba(40, 30, 10, 0.45)); }
+.corner {
+  /* Where the pointer starts, Althar's mark, two places it reads on the list, and where it goes: each system's own. */
+  --sx: 250px; --sy: 430px; --mx: 403px; --my: 17px; --ax: 300px; --ay: 236px; --bx: 318px; --by: 330px; --ex: 420px; --ey: 120px;
+  --press: rgba(255, 255, 255, 0.22);
+  --loop: 7500ms;
+  position: relative; width: 620px; height: 600px; overflow: hidden;
+  background: #0b0c12 url(/wallpaper/aurora-dark-mac.jpg) right top / 1500px auto no-repeat;
+  font: 500 13px/1 var(--font); color: rgba(255, 255, 255, 0.9);
+}
+.corner[data-system='linux'] { --sx: 300px; --sy: 440px; --mx: 471px; --ax: 380px; --bx: 400px; --ex: 480px; --ey: 130px; --press: rgba(255, 255, 255, 0.2); }
+.corner[data-system='windows'] {
+  --sx: 220px; --sy: 250px; --mx: 390px; --my: 577px; --ax: 300px; --ay: 300px; --bx: 330px; --by: 410px; --ex: 380px; --ey: 470px;
+  --press: rgba(255, 255, 255, 0.1);
+  background-position: right bottom;
+}
+
+/* ---- the bars ---- */
+.bar { position: absolute; inset: 0 0 auto; z-index: 3; height: 32px; background: rgba(10, 10, 16, 0.3); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+.corner[data-system='linux'] .bar { background: #000; font-weight: 600; }
+.corner[data-system='windows'] .bar { inset: auto 0 0; height: 48px; background: rgba(30, 30, 36, 0.82); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.menus { position: absolute; left: 14px; top: 0; height: 32px; display: flex; align-items: center; gap: 20px; }
+.status { position: absolute; top: 0; right: 14px; height: 100%; display: flex; align-items: center; gap: 16px; }
+.corner[data-system='linux'] .status { right: 8px; gap: 6px; }
+.corner[data-system='windows'] .status { right: 6px; gap: 4px; }
+
+.mark { position: relative; display: grid; place-items: center; width: 30px; height: 22px; border-radius: 5px; --logo-point: #9aa6ff; }
+.mark i { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #a78bfa; box-shadow: 0 0 0 1.5px rgba(10, 10, 16, 0.8); }
+.corner[data-system='linux'] .mark { height: 24px; border-radius: 99px; }
+.corner[data-system='windows'] .mark { width: 32px; height: 40px; border-radius: 6px; }
+.corner[data-system='windows'] .mark i { top: 9px; right: 5px; }
+
+/* A few strokes for each of the system's own. */
+.control { position: relative; width: 16px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; }
+.control::after { content: ''; position: absolute; left: 3px; right: 3px; top: 4px; height: 1.5px; background: currentColor; }
+.wifi { width: 16px; height: 12px; border-radius: 16px 16px 0 0; background: radial-gradient(circle at 50% 100%, currentColor 2px, transparent 2.5px, transparent 4px, currentColor 4.5px, currentColor 5.5px, transparent 6px, transparent 7.5px, currentColor 8px); }
+.battery { position: relative; width: 24px; height: 11px; border-radius: 3px; box-shadow: inset 0 0 0 1px currentColor; opacity: 0.85; }
+.battery::after { content: ''; position: absolute; left: 2px; top: 2px; bottom: 2px; width: 14px; border-radius: 1.5px; background: currentColor; }
+.volume { position: relative; width: 16px; height: 12px; }
+.volume::before { content: ''; position: absolute; left: 0; top: 2px; width: 7px; height: 8px; background: currentColor; clip-path: polygon(0 25%, 45% 25%, 100% 0, 100% 100%, 45% 75%, 0 75%); }
+.volume::after { content: ''; position: absolute; left: 6px; top: 1px; width: 9px; height: 10px; border-radius: 50%; box-shadow: inset -1.5px 0 0 currentColor; }
+.power { position: relative; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; -webkit-mask: linear-gradient(#000, #000) center top / 6px 5px no-repeat exclude, linear-gradient(#000, #000); mask: linear-gradient(#000, #000) center top / 6px 5px no-repeat exclude, linear-gradient(#000, #000); }
+.power::after { content: ''; position: absolute; left: 6.25px; top: -1px; width: 1.5px; height: 7px; border-radius: 1px; background: currentColor; }
+.clock { width: 68px; text-align: right; }
+
+/* GNOME's top bar: its workspaces at the left, the date in the middle, the tray and the system's pill at the right. */
+.spaces { position: absolute; left: 12px; top: 0; height: 32px; display: flex; align-items: center; gap: 6px; }
+.spaces i { width: 7px; height: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.45); }
+.spaces i:first-child { width: 26px; background: #fff; }
+.date { position: absolute; left: 150px; top: 0; height: 32px; display: flex; align-items: center; }
+.pill { display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 10px; border-radius: 99px; }
+
+/* Windows' taskbar: its apps from the middle, then the hidden icons' ^, the tray, the clock and the bell. */
+.apps { position: absolute; left: 20px; top: 0; height: 48px; display: flex; align-items: center; gap: 4px; }
+.apps i { position: relative; width: 40px; height: 40px; border-radius: 6px; }
+.start::before { content: ''; position: absolute; inset: 11px; background: conic-gradient(from 90deg at 50% 50%, #4cc2ff 0 25%, #3aa8f5 0 50%, #2f93e8 0 75%, #45b5fb 0); -webkit-mask: linear-gradient(#000, #000) 0 0 / 8px 8px no-repeat, linear-gradient(#000, #000) 100% 0 / 8px 8px no-repeat, linear-gradient(#000, #000) 0 100% / 8px 8px no-repeat, linear-gradient(#000, #000) 100% 100% / 8px 8px no-repeat; mask: linear-gradient(#000, #000) 0 0 / 8px 8px no-repeat, linear-gradient(#000, #000) 100% 0 / 8px 8px no-repeat, linear-gradient(#000, #000) 0 100% / 8px 8px no-repeat, linear-gradient(#000, #000) 100% 100% / 8px 8px no-repeat; }
+.search::before { content: ''; position: absolute; left: 12px; top: 12px; width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1.6px currentColor; }
+.search::after { content: ''; position: absolute; left: 23px; top: 23px; width: 6px; height: 1.6px; border-radius: 1px; background: currentColor; rotate: 45deg; transform-origin: 0 50%; }
+.app::before { content: ''; position: absolute; inset: 10px; border-radius: 5px; background: linear-gradient(135deg, #f3c35a, #e48a2f); }
+.app[data-on]::before { background: linear-gradient(135deg, #3a3a44, #16161c); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.app[data-on] { background: rgba(255, 255, 255, 0.06); }
+.app[data-on]::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 16px; height: 3px; translate: -50% 0; border-radius: 2px; background: #6cc4ff; }
+.chevron { position: relative; width: 24px; height: 40px; }
+.chevron::after { content: ''; position: absolute; left: 8px; top: 18px; width: 7px; height: 7px; border-top: 1.5px solid currentColor; border-left: 1.5px solid currentColor; rotate: 45deg; }
+.corner[data-system='windows'] .pill { gap: 8px; height: 40px; border-radius: 6px; }
+.corner[data-system='windows'] .clock { display: grid; gap: 3px; width: 76px; font-size: 12px; text-align: right; }
+.bell { position: relative; width: 28px; height: 40px; }
+.bell::before { content: ''; position: absolute; left: 7px; top: 13px; width: 14px; height: 13px; border-radius: 7px 7px 2px 2px; box-shadow: inset 0 0 0 1.5px currentColor; }
+.bell::after { content: ''; position: absolute; left: 11.5px; top: 27px; width: 5px; height: 2.5px; border-radius: 0 0 3px 3px; background: currentColor; }
+
+/* ---- the terminal behind, in the system's own window ---- */
+.term { position: absolute; z-index: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border-radius: 8px; background: #0c0c0c; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 30px 80px rgba(0, 0, 0, 0.5); font: 12.5px/1.65 var(--mono); color: rgba(255, 255, 255, 0.82); }
+.term[data-system='linux'] { border-radius: 12px; background: #1e1e1e; }
+.termBar { position: relative; display: flex; align-items: end; height: 36px; padding: 0 0 0 8px; background: #1f1f1f; font: 500 12px var(--font); color: rgba(255, 255, 255, 0.85); }
+.tab { display: flex; align-items: center; height: 30px; padding: 0 64px 0 12px; border-radius: 8px 8px 0 0; background: #0c0c0c; }
+.plus { display: flex; align-items: center; height: 30px; padding: 0 12px; font-size: 16px; opacity: 0.7; }
+.controls { position: absolute; top: 0; right: 0; display: flex; height: 32px; }
+.controls i { position: relative; width: 44px; }
+.min::after { content: ''; position: absolute; left: 17px; top: 16px; width: 10px; height: 1px; background: currentColor; }
+.max::after { content: ''; position: absolute; left: 17px; top: 11px; width: 9px; height: 9px; border: 1px solid currentColor; border-radius: 1.5px; }
+.close::before, .close::after { content: ''; position: absolute; left: 16px; top: 16px; width: 12px; height: 1px; background: currentColor; rotate: 45deg; }
+.close::after { rotate: -45deg; }
+.term[data-system='linux'] .termBar { justify-content: center; align-items: center; height: 42px; padding: 0; background: #303030; font-weight: 700; }
+.shut { position: absolute; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); }
+.shut::before, .shut::after { content: ''; position: absolute; left: 6px; top: 10.5px; width: 10px; height: 1.4px; background: currentColor; rotate: 45deg; }
+.shut::after { rotate: -45deg; }
+.termBody { display: grid; align-content: start; padding: 14px 16px; white-space: pre; }
+.termBody b { font-weight: 500; color: #8bd5a0; }
+.term[data-system='windows'] .termBody b { color: #e5e5e5; }
+.termBody em { display: inline-block; width: 8px; height: 15px; vertical-align: -3px; background: rgba(255, 255, 255, 0.8); }
+
+/* ---- the list, opening from the mark: down from a bar along the top, up from Windows' taskbar ---- */
+.drop {
+  --dy: -10px;
+  position: absolute; top: 38px; right: 12px; z-index: 4; width: 400px;
+  overflow: hidden; border-radius: 12px; background: var(--n-1);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 22px 60px rgba(0, 0, 0, 0.45);
+  transform-origin: 82% 0; opacity: 0; transform: translateY(var(--dy)) scale(0.96);
+}
+.corner[data-system='linux'] .drop { top: 40px; border-radius: 16px; }
+.corner[data-system='windows'] .drop { --dy: 10px; top: auto; bottom: 60px; border-radius: 8px; transform-origin: 78% 100%; }
+.cursor { position: absolute; left: 0; top: 0; z-index: 5; transform-origin: 1px 1px; transform: translate(var(--sx), var(--sy)); opacity: 0; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35)); }
+
+/* One loop while it's on screen: the pointer comes to the mark and clicks, the list opens, the pointer reads down it,
+   goes back and clicks again, the list closes, and it rests a moment. */
+.cursor, .mark, .drop { animation-duration: var(--loop); animation-iteration-count: infinite; animation-play-state: paused; animation-fill-mode: both; }
+.cursor { animation-name: point; }
+.mark { animation-name: press; }
+.drop { animation-name: drop; }
+.corner[data-on] :is(.cursor, .mark, .drop) { animation-play-state: running; }
+@keyframes point {
+  0% { opacity: 0; transform: translate(var(--sx), var(--sy)); animation-timing-function: ease-out; }
+  6% { opacity: 1; transform: translate(calc(var(--sx) + 10px), calc(var(--sy) - 30px)); animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1); }
+  22% { transform: translate(var(--mx), var(--my)); animation-timing-function: ease; }
+  24% { transform: translate(var(--mx), var(--my)) scale(0.85); animation-timing-function: ease; }
+  26% { transform: translate(var(--mx), var(--my)); animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1); }
+  40% { transform: translate(var(--ax), var(--ay)); animation-timing-function: ease-in-out; }
+  56% { transform: translate(var(--bx), var(--by)); animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1); }
+  70% { transform: translate(var(--mx), var(--my)); animation-timing-function: ease; }
+  72% { transform: translate(var(--mx), var(--my)) scale(0.85); animation-timing-function: ease; }
+  74% { opacity: 1; transform: translate(var(--mx), var(--my)); animation-timing-function: ease-in; }
+  86%, 100% { opacity: 0; transform: translate(var(--ex), var(--ey)); }
+}
+@keyframes press {
+  0%, 23.5% { background: transparent; }
+  24.5%, 72% { background: var(--press); }
+  73%, 100% { background: transparent; }
+}
+@keyframes drop {
+  0%, 25% { opacity: 0; transform: translateY(var(--dy)) scale(0.96); animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.08); }
+  31%, 72.5% { opacity: 1; transform: none; animation-timing-function: ease-in; }
+  76%, 100% { opacity: 0; transform: translateY(calc(var(--dy) * 0.6)) scale(0.98); }
+}
+.corner[data-still] :is(.cursor, .mark, .drop) { animation: none; }
+.corner[data-still] .drop { opacity: 1; transform: none; }
+.corner[data-still] .mark { background: var(--press); }

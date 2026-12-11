@@ -29,14 +29,10 @@
 
 /* The phone standing in Aurora's light, as the hero's window does, what it would tell you beside it. */
 .desk { position: relative; height: 680px; margin-top: 60px; overflow: hidden; border-radius: 22px; background-color: #f1efe8; background-position: center 78%; background-size: cover; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
-.stage { position: absolute; inset: 0; }
-.desk[data-tilt='scene'] { perspective: 1800px; }
-.desk[data-tilt='scene'] .stage { transform-style: preserve-3d; transform: rotateX(10deg) rotateY(-14deg); }
-.desk[data-tilt='scene'] .note { --pre: translateZ(var(--z)); --post: translateZ(0px); }
 .desk .deskPhone { position: absolute; left: 50%; top: 64px; width: 340px; translate: -50% 0; }
-.n1 { --rx: 7deg; --ry: 15deg; --z: 110px; left: 6%; top: 128px; }
-.n2 { --rx: 7deg; --ry: -15deg; --z: 70px; right: 6%; top: 262px; animation-delay: -2.7s; }
-.n3 { --rx: 7deg; --ry: 15deg; --z: 140px; left: 9%; top: 396px; animation-delay: -5.3s; }
+.n1 { --rx: 7deg; --ry: 15deg; left: 6%; top: 128px; }
+.n2 { --rx: 7deg; --ry: -15deg; right: 6%; top: 262px; animation-delay: -2.7s; }
+.n3 { --rx: 7deg; --ry: 15deg; left: 9%; top: 396px; animation-delay: -5.3s; }
 
 @media (max-width: 1180px) {
   .n3 { display: none; }
@@ -47,9 +43,7 @@
   .desk { height: 620px; }
   .n2 { display: none; }
   /* Narrower, what it tells you lands on the phone itself, as it would. */
-  .n1 { --rx: 14deg; --ry: 0deg; --z: 34px; left: 50%; top: 112px; width: 306px; translate: -50% 0; }
-  /* Brought forward, it rises toward the camera: set lower, so it clears the island. */
-  .desk[data-tilt='scene'] .n1 { top: 124px; }
+  .n1 { --rx: 14deg; --ry: 0deg; left: 50%; top: 112px; width: 306px; translate: -50% 0; }
 }
 @media (max-width: 699px) {
   .pocket { padding-top: 104px; }
@@ -60,7 +54,6 @@
   .desk .deskPhone { top: 44px; width: min(290px, 76%); }
   /* Where a phone drops its banner: under the island, the screen's width less its edges. */
   .n1 { top: 86px; width: 256px; }
-  .desk[data-tilt='scene'] .n1 { top: 96px; }
   .note { grid-template-columns: 30px minmax(0, 1fr); gap: 9px; padding: 8px 12px 8px 8px; border-radius: 16px; font-size: 12.5px; }
   .app { width: 30px; height: 30px; border-radius: 8px; }
 }

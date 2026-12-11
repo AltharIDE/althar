@@ -42,14 +42,14 @@ const REVIEW_S = 10.8
 const SETTLING = 1.2
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
 
-/** `quiet`: the heading set as the menu bar's is (EdgeTour), smaller and plain, its beat in the same face. */
-function Head({ id, className, white, quiet }: { id: Id; className?: string; white?: boolean; quiet?: boolean }) {
+/** `quiet`: the heading set as the menu bar's is (EdgeTour), smaller and plain, its beat in the same face; `lead`: in place of the scene's own. */
+function Head({ id, className, white, quiet, lead }: { id: Id; className?: string; white?: boolean; quiet?: boolean; lead?: string }) {
   return (
     <div className={cx(s.head, className)} aria-hidden={white || undefined}>
       <h2 id={white ? undefined : `${id}-h`} className={cx(s.title, quiet && s.quiet)}>
         {SCENE[id].title}
       </h2>
-      <p className={s.lead}>{SCENE[id].lead}</p>
+      <p className={s.lead}>{lead ?? SCENE[id].lead}</p>
     </div>
   )
 }
@@ -145,9 +145,9 @@ export function ReviewScene() {
 
 /**
  * `paper`: on the page's paper, no white band, each group on a flat tint with room between them and no lines; `groups`:
- * what it lists instead (both the redesign's, heroLab/).
+ * what it lists instead; `lead`: a line in place of its own (all three the redesign's, heroLab/).
  */
-export function Connect({ paper = false, groups = GROUPS }: { paper?: boolean; groups?: typeof GROUPS } = {}) {
+export function Connect({ paper = false, groups = GROUPS, lead }: { paper?: boolean; groups?: typeof GROUPS; lead?: string } = {}) {
   const box = useRef<HTMLElement>(null)
   const [lit, setLit] = useState(Infinity)
   const names = groups.reduce((n, g) => n + g.items.length, 0)
@@ -164,7 +164,7 @@ export function Connect({ paper = false, groups = GROUPS }: { paper?: boolean; g
       data-km={KM.connections}
     >
       <div className={s.wrap}>
-        <Head id="connections" quiet />
+        <Head id="connections" quiet lead={lead} />
         {/* As the old home page had it: a console seamed by one hairline, the agents across its top, then code, issues and everything else, each name with its mark. */}
         <ol className={s.groups}>
           {groups.map((group, i) => (

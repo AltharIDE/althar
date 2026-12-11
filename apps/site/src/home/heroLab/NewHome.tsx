@@ -8,19 +8,18 @@ import { Nav, NavSpace } from '../../shared/Nav'
 import s from '../Home.module.css'
 import { GROUPS } from '../bodies/desktop/Connections'
 import { Altitude } from '../story/Altitude'
-import { Connect, End, Notch } from '../story/Story'
+import { Connect, End } from '../story/Story'
 import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
 import { Canvas } from './canvas/Canvas'
-import { LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
-import { type LabLook, LabNav } from './nav/LabNav'
+import { LabBar, type TexturePick, useLab } from './LabBar'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
 import { Pocket } from './sections/Pocket'
+import { Reach } from './reach/Reach'
 import { Reviewed } from './sections/Reviewed'
-import type { StepsLink } from './sections/Steps'
 import { Join, Texture, type TextureKind } from './sections/Texture'
 import { COPY } from './Title'
 
@@ -30,30 +29,20 @@ import { COPY } from './Title'
  * (HeroB), its download's menu of every system's build
  * (sections/DownloadMenu), the agents drifting by at its foot; then the
  * features (features/Grid), the phone app coming soon (sections/Pocket),
- * the review's graph on the paper, its three steps under it or beside its
- * words, as the lab's bar has them (sections/Reviewed), the
- * community as one line (sections/Discord), and of the story as it was, the
- * scenes kept: the connections on the page's paper, the notch, the app's
- * screens (sections/Gallery) and the download; then the footer, saying the
- * slogan. Under the sections from the features to the screens, the texture
- * the bar has on (sections/Texture); over it all, the nav the bar has on,
- * the lens's row (Nav's morph) or one of the lab's own (nav/LabNav).
+ * the review's graph on the paper, its three steps drawn under it
+ * (sections/Reviewed), the community as one line (sections/Discord), the
+ * connections on the page's paper (the story's, its lead cut to a line),
+ * where Althar stays in reach on the system the page is read on
+ * (reach/Reach), the app's screens (sections/Gallery) and the download;
+ * then the footer, saying the slogan. Under the sections from the features
+ * to the screens, the texture the bar has on (sections/Texture); over it
+ * all, the nav, the lens's row (Nav's morph).
  */
 
 const SLOGAN = [COPY.title, COPY.beat] as const
 
-/** The lab's nav, by its key: morph (the site's Nav), and four new looks (nav/LabNav). */
-const LOOKS: Record<Exclude<NavPick, 'a'>, LabLook> = { b: 'rail', c: 'tabs', d: 'command', e: 'dock' }
-/** How the review's drawn steps are linked, by its key. */
-const LINKS: Record<LinkPick, StepsLink> = {
-  l: 'apart',
-  m: 'wire',
-  n: 'ground',
-  o: 'joins',
-  p: 'carried',
-  q: 'track',
-  r: 'stepper',
-}
+/** What connecting does, in a line as long as its heading: the list under it names them all. */
+const CONNECT_LEAD = 'Connect each once, and every agent can use it.'
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -71,7 +60,7 @@ export function NewHome() {
   const texture = TEXTURE[lab.texture]
   return (
     <div className={s.page} id="top">
-      {lab.nav === 'a' ? <Nav look="morph" /> : <LabNav look={LOOKS[lab.nav]} />}
+      <Nav look="morph" />
       <HeroB nav={<NavSpace />} />
       <main id="main" tabIndex={-1} className={st.story}>
         <Texture kind={texture}>
@@ -80,15 +69,15 @@ export function NewHome() {
           <Join kind={texture} n={2} name="Features" />
           <Grid />
           <Join kind={texture} n={3} name="Phone" />
-          <Pocket tilt={lab.tilt === 'k' ? 'scene' : 'cards'} />
+          <Pocket />
           <Join kind={texture} n={4} name="Review" />
-          <Reviewed look={lab.steps} link={LINKS[lab.link]} />
+          <Reviewed />
           <Join kind={texture} n={5} name="Community" />
           <Discord />
           <Join kind={texture} n={6} name="Connections" />
-          <Connect paper groups={WORKS_WITH} />
+          <Connect paper groups={WORKS_WITH} lead={CONNECT_LEAD} />
           <Join kind={texture} n={7} name="Notch" />
-          <Notch />
+          <Reach system={lab.system} />
           <Join kind={texture} n={8} name="Inside" />
           <Gallery />
         </Texture>

@@ -16,7 +16,36 @@
 .row::-webkit-scrollbar { display: none; }
 .row li { scroll-snap-align: start; }
 .shot { margin: 0; }
-.frame { aspect-ratio: 16 / 11; }
+.frame { position: relative; aspect-ratio: 16 / 11; }
+
+/* Over each screen, the way to open it larger: the whole of it, its sign in the corner once pointed at. */
+.open { position: absolute; inset: 0; z-index: 2; display: flex; align-items: start; justify-content: end; padding: 14px; border: 0; border-radius: inherit; cursor: zoom-in; background: none; }
+.open:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+.expand { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--t-1); background: rgba(255, 255, 255, 0.92); box-shadow: 0 0 0 0.5px rgba(20, 20, 23, 0.12), 0 6px 16px -8px rgba(20, 20, 40, 0.45); opacity: 0; scale: 0.9; transition: opacity 160ms ease, scale 160ms ease; }
+.open:hover .expand, .open:focus-visible .expand { opacity: 1; scale: 1; }
+@media (hover: none) {
+  .expand { opacity: 1; scale: 1; }
+}
+
+/* Opened: the whole window over the page, as large as the window lets it be, its name and line under it. */
+.box { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; color: #fff; background: none; overflow: hidden; }
+.box[open] { display: grid; place-items: center; animation: come 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.box::backdrop { background: rgba(14, 14, 18, 0.72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); animation: fade 220ms ease; }
+:global(html):has(.box[open]) { overflow: hidden; }
+.scrim { position: absolute; inset: 0; z-index: 0; border: 0; background: none; cursor: zoom-out; }
+.big { position: relative; z-index: 1; display: grid; justify-items: center; gap: 16px; margin: 0; pointer-events: none; }
+.big img { display: block; width: auto; height: auto; max-width: min(1440px, calc(100vw - 160px)); max-height: calc(100dvh - 150px); border-radius: 14px; background: rgba(255, 255, 255, 0.06); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 120px -30px rgba(0, 0, 0, 0.7); pointer-events: auto; }
+.big figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 12px; max-width: min(900px, calc(100vw - 48px)); text-align: center; }
+.big figcaption b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.big figcaption span { font-size: 14px; color: rgba(255, 255, 255, 0.7); }
+.big .count { font: 500 12px var(--mono); color: rgba(255, 255, 255, 0.45); }
+.box .arrow { position: absolute; z-index: 2; color: #fff; background: rgba(255, 255, 255, 0.12); }
+.box .arrow:hover { background: rgba(255, 255, 255, 0.2); }
+.prev { top: 50%; left: 24px; translate: 0 -50%; }
+.next { top: 50%; right: 24px; translate: 0 -50%; }
+.shut { top: 20px; right: 24px; }
+@keyframes come { from { opacity: 0; transform: scale(0.98); } }
+@keyframes fade { from { opacity: 0; } }
 .frame img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
 .live { display: contents; }
 .still { display: none; }
@@ -25,8 +54,19 @@
 .shot figcaption span { font-size: 14px; line-height: 1.45; color: var(--t-2); }
 @media (max-width: 699px) {
   .gallery { padding-top: 80px; }
+  .pan { width: 100vw; overflow-x: auto; padding: 0 12px; box-sizing: border-box; scrollbar-width: none; overscroll-behavior-x: contain; pointer-events: auto; }
+  .pan::-webkit-scrollbar { display: none; }
+  .big img { width: auto; max-width: none; height: min(58dvh, 520px); max-height: none; border-radius: 10px; }
+  .prev, .next { top: auto; bottom: 22px; translate: none; }
+  .prev { left: calc(50% - 52px); }
+  .next { right: calc(50% - 52px); }
+  .shut { top: 14px; right: 14px; }
   .top { flex-direction: column; align-items: start; }
   .row { gap: 14px; margin-top: 32px; }
   .live { display: none; }
   .frame .still { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .box[open], .box::backdrop { animation: none; }
+  .expand { transition: none; }
 }

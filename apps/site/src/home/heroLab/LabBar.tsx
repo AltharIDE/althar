@@ -1,30 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
-import { cx } from '../../lib/cx'
+import { detectOs, type Os } from '../../shared/OsMark'
 import s from './LabBar.module.css'
-import type { StepsLook } from './sections/Steps'
 
 /*
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
- * the review's three steps under its graph (1 to 4), a texture under the
- * page (F to I), the nav (A to E), the phone app's tilt (J, K) and how
- * Drawn's three steps are linked (L to R), by its buttons or those keys. The
- * address keeps them all (`?steps=2&texture=g&nav=a&tilt=j&link=m`), so a
- * reload or a
- * shared link opens on them. Short of room, it goes onto another line, a
- * group whole; over the dock, it stands above it.
+ * a texture under the page (F to I) and the system the page is read on, for
+ * where Althar stays in reach (M, N, W, L: a Mac, a Mac without a notch,
+ * Windows, Linux), by its buttons or those keys. The system starts as the
+ * one the page is read on. The address keeps them (`?texture=f&system=w`),
+ * so a reload or a shared link opens on them. Short of room, it goes onto
+ * another line, a group whole.
  */
 
 const GROUPS = {
-  steps: {
-    name: 'Steps',
-    options: [
-      { id: '1', name: 'Words', note: 'As it was: three columns of a name and two lines' },
-      { id: '2', name: 'Drawn', note: 'Each step an isometric drawing as tiles, in a short frame, a name and a line under it' },
-      { id: '3', name: 'In step', note: 'The names on a rail under the graph, each lit while the graph is at it' },
-      { id: '4', name: 'Beside', note: 'The drawings stacked down beside the heading, nothing under the graph' },
-    ],
-  },
   texture: {
     name: 'Texture',
     options: [
@@ -34,63 +23,34 @@ const GROUPS = {
       { id: 'i', name: 'Hatch', note: 'The footer’s engraving lent to the frames: their tint ruled in fine diagonals' },
     ],
   },
-  nav: {
-    name: 'Nav',
+  system: {
+    name: 'System',
     options: [
-      { id: 'a', name: 'Morph', note: 'A row across the page at the top, gathering into the lens once you read on' },
-      {
-        id: 'b',
-        name: 'Rail',
-        note: 'The app’s rail down the left, in the page’s margin: the pages as icons, each naming itself pointed at',
-      },
-      { id: 'c', name: 'Tabs', note: 'The app’s own bar of tabs across the top, the page you’re on a sheet lifted off it' },
-      { id: 'd', name: 'Command', note: 'One field for the whole site: ⌘K or / from anywhere, type, Enter' },
-      { id: 'e', name: 'Dock', note: 'A dock over the window’s foot and nothing across the top; on a phone, an app’s tabs' },
-    ],
-  },
-  tilt: {
-    name: 'Tilt',
-    options: [
-      { id: 'j', name: 'Cards', note: 'The phone app’s notifications tipped back and turned toward the phone, the phone straight on' },
-      {
-        id: 'k',
-        name: 'Scene',
-        note: 'The phone and its notifications turned together, as one photograph of them, they floating in front',
-      },
-    ],
-  },
-  link: {
-    name: 'Link',
-    options: [
-      { id: 'l', name: 'Apart', note: 'Drawn’s three steps as they are, each in its own frame' },
-      { id: 'm', name: 'Wire', note: 'The drawings’ own wire carried on from one to the next, lit as the change goes along it' },
-      { id: 'n', name: 'Ground', note: 'The three frames one surface, a light under the step at work moving along it' },
-      { id: 'o', name: 'Joins', note: 'A node in each gap between the frames, lighting as the change is handed through it' },
-      { id: 'p', name: 'Carried', note: 'The change itself, a small tile, lifted over into the next drawing as it’s handed on' },
-      { id: 'q', name: 'Track', note: 'One ground with a groove along it under the drawings, filling as far as the graph has got' },
-      { id: 'r', name: 'Stepper', note: 'The three numbered on a rail along the frames’ tops, filling as the change is handed on' },
+      { id: 'm', name: 'Mac', note: 'Round the notch, over the browser' },
+      { id: 'n', name: 'No notch', note: 'A Mac without a notch: in the menu bar' },
+      { id: 'w', name: 'Windows', note: 'In the system tray, beside the clock' },
+      { id: 'l', name: 'Linux', note: 'In the tray at the end of the top bar' },
     ],
   },
 } as const
 
 type Key = keyof typeof GROUPS
-/** The nav, in one of the lab's looks: morph, rail, tabs, command or dock. */
-export type NavPick = 'a' | 'b' | 'c' | 'd' | 'e'
 /** The texture under the page: plain, grain, rules or hatch. */
 export type TexturePick = 'f' | 'g' | 'h' | 'i'
-/** The phone app's tilt: the cards alone, or the whole scene. */
-export type TiltPick = 'j' | 'k'
-/** How Drawn's three steps are linked: apart, a wire, one ground, joins, carried, a track, a stepper. */
-export type LinkPick = 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r'
+/** The system the page is read on: a Mac, a Mac without a notch, Windows, Linux. */
+export type SystemPick = 'm' | 'n' | 'w' | 'l'
 interface Picked {
-  steps: StepsLook
   texture: TexturePick
-  nav: NavPick
-  tilt: TiltPick
-  link: LinkPick
+  /** Unpicked, the one the page is read on. */
+  system?: SystemPick
 }
-const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j', link: 'l' }
+const FIRST: Picked = { texture: 'f' }
+/** The page's own system, as the lab's key: a Mac's has a notch, as most now do. */
+const SYSTEM: Record<Os, SystemPick> = { mac: 'm', windows: 'w', linux: 'l' }
 const KEYS = Object.keys(GROUPS) as Key[]
+
+/** The system never changes under the page: nothing to watch. */
+const unwatched = () => () => {}
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
 const asked = (key: Key) => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(key))
@@ -108,11 +68,20 @@ export function useLab() {
     }, FIRST),
   )
 
+  // The system the page is read on: none in the prerender, so the page there is a Mac's, and the browser's own once it's in it.
+  const os = useSyncExternalStore(unwatched, detectOs, () => null)
+  const system = picked.system ?? (os ? SYSTEM[os] : 'm')
+
   useEffect(() => {
     const url = new URL(window.location.href)
-    for (const k of KEYS) url.searchParams.set(k, picked[k])
+    for (const k of KEYS) {
+      const v = picked[k]
+      if (v) url.searchParams.set(k, v)
+      else url.searchParams.delete(k)
+    }
     for (const old of ['features', 'frame', 'foot', 'phone', 'systems', 'menu', 'discord', 'pocket', 'review', 'drawn', 'canvas'])
       url.searchParams.delete(old)
+    for (const old of ['steps', 'nav', 'tilt', 'link']) url.searchParams.delete(old)
     window.history.replaceState(null, '', url)
   }, [picked])
 
@@ -120,8 +89,8 @@ export function useLab() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const at = e.target as HTMLElement | null
-      // Typing, or moving through a control of the page's own, keeps its keys.
-      if (at?.closest('input, textarea, [contenteditable], [role="radiogroup"], [role="tablist"]')) return
+      // Typing, moving through a control of the page's own, or looking through a screen opened larger keeps its keys.
+      if (at?.closest('input, textarea, [contenteditable], [role="radiogroup"], [role="tablist"], dialog')) return
       const key = e.key.toLowerCase()
       if (!groupOf(key)) return
       setPicked((was) => withPick(was, key))
@@ -131,16 +100,12 @@ export function useLab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  return { ...picked, pick: (v: string) => setPicked((was) => withPick(was, v)) }
+  return { ...picked, system, pick: (v: string) => setPicked((was) => withPick(was, v)) }
 }
 
 export function LabBar(lab: ReturnType<typeof useLab>) {
   return (
-    <div
-      className={cx(s.bar, lab.nav === 'e' && s.raised)}
-      role="group"
-      aria-label="Directions for the review’s steps, the page’s texture, the nav, the phone app’s tilt and how the steps are linked (prototype)"
-    >
+    <div className={s.bar} role="group" aria-label="Directions for the page’s texture and the system it’s read on (prototype)">
       {KEYS.map((k) => (
         <span key={k} className={s.group}>
           <span className={s.name}>{GROUPS[k].name}</span>

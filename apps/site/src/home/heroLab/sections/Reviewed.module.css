@@ -16,15 +16,7 @@
 .lead { max-width: 34em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--r-ink2); text-wrap: pretty; }
 /* The graph on a flat tint, as the features' drawings are framed. */
 .frame { margin-top: 52px; padding: 26px 30px 30px; border-radius: 22px; background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--r-ink) var(--hatch, 0%), transparent) 0 1px, transparent 1px 6px), var(--r-frame); }
-/* Beside (Steps' 4): the words at the left, the steps drawn down beside them. */
-.beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 56px; }
-.beside .words { justify-items: start; max-width: none; margin: 0; text-align: left; }
-/* Its beat on a line of its own, as the column is half the measure. */
-.beside .title b { display: block; }
 
-@media (max-width: 1000px) {
-  .beside { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-}
 @media (max-width: 699px) {
   .review { padding: 96px 0 32px; }
   .lead { font-size: 16px; }
