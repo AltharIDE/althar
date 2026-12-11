@@ -273,6 +273,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
             : undefined
     case 'NoRoom':
       return `The disk where task folders go has ${bytesWords(code.free)} free, and this task’s folder needs about ${bytesWords(code.needed)}. Free some space there, then try again.`
+    case 'SchedulePassed':
+      return 'That time has passed. Pick one still to come.'
     case 'SessionRunning':
       return 'An agent is already working on this task.'
     case 'NoSession':

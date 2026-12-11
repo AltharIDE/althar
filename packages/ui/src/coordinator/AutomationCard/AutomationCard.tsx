@@ -44,6 +44,12 @@ export interface AutomationTime {
   at: string
 }
 
+/** The one date and time "Once…" sets: the date as 2026-12-04, the time on a 24-hour clock, 09:00. */
+export interface AutomationOnce {
+  date: string
+  at: string
+}
+
 /** Who a picker is for: the lead of each run, or its reviewer. */
 export interface AutomationPick {
   role: 'lead' | 'review'
@@ -70,6 +76,12 @@ export interface AutomationCardText {
   endsMenu: string
   /** The When menu's last item: days and a time of the person's own. */
   another: string
+  /** The When menu's item for one time only: a date and a time. */
+  once: string
+  /** Its date field's name, and what it says under it where Done is pressed with none, or with a time gone by. */
+  date: string
+  noDate: string
+  passed: string
   days: string
   /** Each day's toggle, from Monday, and its whole name. */
   dayShort: readonly string[]
@@ -79,6 +91,8 @@ export interface AutomationCardText {
   set: string
   cancel: string
   noDays: string
+  /** Under the time, where Done is pressed with none. */
+  noTime: string
   /** When's note: when it runs next. */
   next: (next: string) => string
   /** Said before an old value, struck through, to a screen reader. */
@@ -118,6 +132,10 @@ export const automationCardText: AutomationCardText = {
   whenMenu: 'When it runs',
   endsMenu: 'What each run ends in',
   another: 'Another time…',
+  once: 'Once…',
+  date: 'Date',
+  noDate: 'Set a date first',
+  passed: 'That time has passed',
   days: 'Days',
   dayShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   dayNames: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
@@ -126,6 +144,7 @@ export const automationCardText: AutomationCardText = {
   set: 'Done',
   cancel: 'Cancel',
   noDays: 'Pick a day first',
+  noTime: 'Set a time first',
   next: (next) => `next ${next}`,
   was: 'was',
   none: 'None',
@@ -185,6 +204,11 @@ export type AutomationCardProps = RootProps<
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
     onTimeChange?: (time: AutomationTime) => void
+    /** A date and a time to run once, from "Once…", starting from these. Without it, the menu doesn't offer one. */
+    once?: AutomationOnce
+    onOnceChange?: (once: AutomationOnce) => void
+    /** A note under When, said where the schedule is set: a one-time schedule whose time has passed. */
+    whenNote?: string
     /** Who leads each run, and reviews it: the consumer's model picker. */
     picker: (pick: AutomationPick) => ReactNode
     leadWas?: string
@@ -247,16 +271,14 @@ function Pick({
   value,
   options,
   onChange,
-  another,
-  onAnother,
+  others = [],
 }: {
   label: string
   value: string
   options: readonly AutomationChoice[]
   onChange?: (value: string) => void
-  /** A last item that opens something of its own. */
-  another?: string
-  onAnother?: () => void
+  /** Last items that each open something of their own. */
+  others?: readonly { readonly label: string; readonly onOpen: () => void }[]
 }) {
   const shown = options.find((option) => option.value === value)?.label ?? value
   // Picking "Another time…" takes focus on to what it opens, not back to the button.
@@ -284,20 +306,116 @@ function Pick({
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>
-      {another !== undefined && onAnother !== undefined && (
+      {others.length > 0 && (
         <>
           <MenuSeparator />
-          <MenuItem
-            onSelect={() => {
-              away.current = true
-              onAnother()
-            }}
-          >
-            {another}
-          </MenuItem>
+          {others.map((other) => (
+            <MenuItem
+              key={other.label}
+              onSelect={() => {
+                away.current = true
+                other.onOpen()
+              }}
+            >
+              {other.label}
+            </MenuItem>
+          ))}
         </>
       )}
     </Menu>
+  )
+}
+
+/** A date and a time to run once, set in place under When: both, and Done, which takes only a time still to come. */
+function Once({
+  start,
+  onSet,
+  onCancel,
+  t,
+}: {
+  start: AutomationOnce
+  onSet: (once: AutomationOnce) => void
+  onCancel: () => void
+  t: AutomationCardText
+}) {
+  const [date, setDate] = useState(start.date)
+  const [at, setAt] = useState(start.at)
+  // Why Done didn't take them, said at the field it is about.
+  const [wrong, setWrong] = useState<'noDate' | 'noTime' | 'passed' | null>(null)
+  const dateField = useRef<HTMLInputElement>(null)
+  const timeField = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    dateField.current?.focus()
+  }, [])
+  const done = () => {
+    const found = date === '' ? 'noDate' : at === '' ? 'noTime' : new Date(`${date}T${at}`) <= new Date() ? 'passed' : null
+    if (found === null) {
+      onSet({ date, at })
+      return
+    }
+    setWrong(found)
+    const field = found === 'noTime' ? timeField : dateField
+    field.current?.focus()
+  }
+  const now = new Date()
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  return (
+    <li
+      className={s.another}
+      /* its Escape, not a panel's round it */
+      data-own-escape=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <Field
+        ref={dateField}
+        type="date"
+        aria-label={t.date}
+        className={s.date}
+        min={today}
+        value={date}
+        invalid={wrong === 'noDate' || wrong === 'passed'}
+        aria-describedby={wrong === 'noDate' || wrong === 'passed' ? errorId : undefined}
+        onChange={(event) => {
+          setDate(event.target.value)
+          setWrong(null)
+        }}
+        required
+      />
+      <span className={s.at} aria-hidden="true">
+        {t.at}
+      </span>
+      <Field
+        ref={timeField}
+        type="time"
+        aria-label={t.time}
+        className={s.time}
+        value={at}
+        invalid={wrong === 'noTime'}
+        aria-describedby={wrong === 'noTime' ? errorId : undefined}
+        onChange={(event) => {
+          setAt(event.target.value)
+          setWrong(null)
+        }}
+        required
+      />
+      <span className={s.anotherEnd}>
+        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
+        <Button size="small" onClick={done}>
+          {t.set}
+        </Button>
+      </span>
+      {wrong !== null && (
+        <span className={s.anotherError}>
+          <FieldError id={errorId}>{t[wrong]}</FieldError>
+        </span>
+      )}
+    </li>
   )
 }
 
@@ -510,6 +628,9 @@ export function AutomationCard({
   whenWas,
   time,
   onTimeChange,
+  once,
+  onOnceChange,
+  whenNote,
   picker,
   leadWas,
   review,
@@ -529,7 +650,7 @@ export function AutomationCard({
 }: AutomationCardProps) {
   const t = { ...automationCardText, ...text }
   const [limitsShown, setLimitsShown] = useState(false)
-  const [another, setAnother] = useState(false)
+  const [another, setAnother] = useState<'time' | 'once' | null>(null)
   const kept = stage === 'kept'
   return (
     <div className={cx(l.launch, s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
@@ -562,7 +683,10 @@ export function AutomationCard({
               value={whenValue}
               options={when}
               {...(onWhenChange === undefined ? {} : { onChange: onWhenChange })}
-              {...(onTimeChange === undefined || time === undefined ? {} : { another: t.another, onAnother: () => setAnother(true) })}
+              others={[
+                ...(onTimeChange === undefined || time === undefined ? [] : [{ label: t.another, onOpen: () => setAnother('time') }]),
+                ...(onOnceChange === undefined || once === undefined ? [] : [{ label: t.once, onOpen: () => setAnother('once') }]),
+              ]}
             />
           }
           why={
@@ -573,17 +697,29 @@ export function AutomationCard({
             ) : undefined
           }
         />
-        {another && time !== undefined && onTimeChange !== undefined && (
+        {another === 'time' && time !== undefined && onTimeChange !== undefined && (
           <AnotherTime
             start={time}
             t={t}
-            onCancel={() => setAnother(false)}
+            onCancel={() => setAnother(null)}
             onSet={(chosen) => {
-              setAnother(false)
+              setAnother(null)
               onTimeChange(chosen)
             }}
           />
         )}
+        {another === 'once' && once !== undefined && onOnceChange !== undefined && (
+          <Once
+            start={once}
+            t={t}
+            onCancel={() => setAnother(null)}
+            onSet={(chosen) => {
+              setAnother(null)
+              onOnceChange(chosen)
+            }}
+          />
+        )}
+        {whenNote !== undefined && another === null && <li className={s.whenNote}>{whenNote}</li>}
         <Row
           icon="agents"
           label={t.lead}
@@ -669,6 +805,8 @@ export interface AutomationNoteText {
   /** After its name: it is on, and when it runs next where that is known. */
   on: (next: string | null) => string
   paused: string
+  /** One that ran once, its time come: nothing of it starts again on its own. */
+  finished: string
   deleted: string
   open: string
   turnOff: string
@@ -678,6 +816,7 @@ export interface AutomationNoteText {
 export const automationNoteText: AutomationNoteText = {
   on: (next) => (next === null ? 'is on.' : `is on. It runs next ${next}.`),
   paused: 'is paused.',
+  finished: 'is finished.',
   deleted: 'was deleted.',
   open: 'Open in Automations',
   turnOff: 'Turn off',
@@ -688,8 +827,8 @@ export type AutomationNoteProps = RootProps<
   'p',
   {
     name: string
-    /** On, paused, or deleted since. */
-    state: 'on' | 'paused' | 'deleted'
+    /** On, paused, finished (it ran once), or deleted since. */
+    state: 'on' | 'paused' | 'finished' | 'deleted'
     /** When it runs next, in words: tomorrow at 9:00. */
     next?: string
     /** Opens it in the project's Automations. */
@@ -700,10 +839,10 @@ export type AutomationNoteProps = RootProps<
   }
 >
 
-/** An automation the conversation made, once it is on, paused or deleted: one line, with what can still be done to it. */
+/** An automation the conversation made, once it is on, paused, finished or deleted: one line, with what can still be done to it. */
 export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn, text, className, ...rest }: AutomationNoteProps) {
   const t = { ...automationNoteText, ...text }
-  const words = state === 'on' ? t.on(next ?? null) : state === 'paused' ? t.paused : t.deleted
+  const words = state === 'on' ? t.on(next ?? null) : state === 'paused' ? t.paused : state === 'finished' ? t.finished : t.deleted
   return (
     <p className={cx(s.folded, className)} data-rhythm={Rhythm.Fold} {...rest}>
       <Icon name="automation" size={14} className={s.glyph} />

@@ -43,6 +43,7 @@ import {
   QuestionUnanswered,
   RetryRefused,
   RulesChanged,
+  SchedulePassed,
   SessionRunning,
   ShipRefused,
   TaskRefused,
@@ -197,6 +198,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       ]
     case 'ChangedSinceSeen':
       return [new ChangedSinceSeen({ taskId: 't', ...(code.what === undefined ? {} : { what: code.what }) })]
+    case 'SchedulePassed':
+      return [new SchedulePassed({ at: '2026-10-21T09:00' })]
     case 'SessionRunning':
       return [new SessionRunning({ threadId: 't' })]
     case 'NoSession':

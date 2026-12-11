@@ -1000,6 +1000,10 @@ Changes one of the project's automations, by its id or its name, as the person a
           "type": "integer",
           "minimum": 0,
           "maximum": 59
+        },
+        "once_on": {
+          "type": "string",
+          "description": "Once only, on this date, such as \"2026-12-04\", with at."
         }
       }
     },
@@ -3684,7 +3688,7 @@ Links this task’s pull request to the issue it came from, at once, where its t
 
 ### list_automations
 
-The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.
+The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, waiting for the person to turn it on, or finished, for one that ran once), and how its last run went.
 
 ```json
 {
@@ -4632,7 +4636,7 @@ The project: its repositories, how many tasks it has, its rules, and its notes.
 
 ### propose_automation
 
-Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
+Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or once at a later time ("do this tomorrow at 9"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, every hour at a minute, never more often, or once on a date at a time, after which it is finished); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
 
 ```json
 {
@@ -4649,7 +4653,7 @@ Proposes an automation, when the person asks for work that should start by itsel
     },
     "when": {
       "type": "object",
-      "description": "Days and a time, or every hour at a minute past.",
+      "description": "Days and a time; every hour at a minute past; or once, a date and a time. One kind only.",
       "properties": {
         "days": {
           "type": "array",
@@ -4676,6 +4680,10 @@ Proposes an automation, when the person asks for work that should start by itsel
           "minimum": 0,
           "maximum": 59,
           "description": "Instead of days and a time: every hour, at these minutes past."
+        },
+        "once_on": {
+          "type": "string",
+          "description": "Instead of days: once only, on this date where the computer is, such as \"2026-12-04\", at the time in at. A time still to come."
         }
       }
     },

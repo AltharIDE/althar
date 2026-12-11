@@ -117,6 +117,11 @@ export const AutomationSummary = Schema.Struct({
   work: Schema.Literals(['task', 'review']),
   reviewRequested: Schema.optional(Schema.Literal(true)),
   state: AutomationState,
+  /**
+   * It runs once, and its time has come: it never fires again on its own. Its `state` then reads as `paused`, by nobody,
+   * which is what a client from before this says of it. Absent otherwise.
+   */
+  finished: Schema.optional(Schema.Literal(true)),
   pausedBy: Schema.NullOr(Schema.Literals(['person', 'itself'])),
   /** Why it paused itself, in a sentence. */
   pauseReason: Schema.NullOr(Schema.String),
@@ -184,6 +189,8 @@ export const AutomationCard = Schema.Struct({
   /** What the coordinator asks of the person, where it asks: to resume it, or to run it now; `done` once they did. */
   ask: Schema.NullOr(Schema.Struct({ what: Schema.Literals(['resume', 'run']), done: Schema.Boolean })),
   state: AutomationState,
+  /** As the summary's: it ran once and is done, its `state` reading as `paused`. */
+  finished: Schema.optional(Schema.Literal(true)),
   nextAt: Schema.NullOr(Schema.String),
   /** Which of its definitions the card shows, by number, which Turn on and Run now send; absent on a card from before it was said. */
   revision: Schema.optional(Schema.Int),

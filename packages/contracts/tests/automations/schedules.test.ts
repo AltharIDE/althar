@@ -8,6 +8,7 @@ import {
   daysWords,
   HeardSchedule,
   isKnownSchedule,
+  onceWords,
   Schedule,
   scheduleInLine,
   scheduleWords,
@@ -56,6 +57,24 @@ describe('schedules', () => {
     assert.strictEqual(scheduleWords({ every: 'hour', minute: 5 }), 'Every hour at :05')
     assert.strictEqual(timeWords('22:30'), '22:30')
     assert.strictEqual(scheduleInLine({ every: 'week', days: [5], at: '16:00' }), 'every Friday at 16:00')
+  })
+
+  it('says one that runs once by its date, with its year where that isn’t this one', () => {
+    assert.strictEqual(scheduleWords({ every: 'once', at: '2026-12-04T09:00' }), 'Once, on Friday 4 December at 9:00')
+    assert.strictEqual(scheduleInLine({ every: 'once', at: '2026-12-06T22:30' }), 'once, on Sunday 6 December at 22:30')
+    assert.strictEqual(onceWords('2026-12-04T09:00', 2026), 'Once, on Friday 4 December at 9:00')
+    assert.strictEqual(onceWords('2026-12-04T09:00', 2026, true), 'Once, on Fri 4 Dec at 9:00')
+    assert.strictEqual(onceWords('2025-01-03T09:00', 2026), 'Once, on Friday 3 January 2025 at 9:00')
+  })
+
+  it('takes one that runs once on a day the calendar has, at a time of day', () => {
+    const decode = Schema.decodeUnknownExit(Schedule)
+    const once = (at: unknown) => decode({ every: 'once', at })._tag === 'Success'
+    assert.isTrue(once('2026-12-04T09:00') && once('2024-02-29T23:59'))
+    assert.isFalse(once('2026-02-29T09:00') || once('2026-13-01T09:00') || once('2026-12-04T24:00'))
+    assert.isFalse(once('2026-12-04T9:00') || once('2026-12-04') || once('09:00') || once('1999-01-01T09:00'))
+    const heard = Schema.decodeUnknownSync(HeardSchedule)
+    assert.deepStrictEqual(heard({ every: 'once', at: '2026-12-04T09:00' }), { every: 'once', at: '2026-12-04T09:00' })
   })
 
   it('takes only times of day, at least a day, and minutes past the hour', () => {

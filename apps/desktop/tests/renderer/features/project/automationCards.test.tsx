@@ -254,6 +254,37 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(client.changeAutomation).not.toHaveBeenCalled()
   })
 
+  it('finished: folded to one line saying so, with nothing to turn on, whether it ran or was asked to resume', async () => {
+    const done = { state: 'paused', finished: true, nextAt: null } as const
+    const { client } = fakeClient({
+      getCoordinator: talking(items.automation(done, 'ia1'), items.automation({ ...done, ask: { what: 'resume', done: false } }, 'ia2')),
+    })
+    withServices(<Project />, client)
+    expect(await screen.findAllByText(/is finished\./)).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Open in Automations' })).toHaveLength(2)
+  })
+
+  it('finished, and changed by the coordinator since: what it was, and that it holds only for a run started by hand', async () => {
+    const was = definition({ schedule: { every: 'once', at: '2026-09-29T09:00' } })
+    const { client } = fakeClient({
+      getCoordinator: talking(
+        items.automation({ state: 'paused', finished: true, nextAt: null, was, definition: { ...was, minutes: 30 } }, 'ia1'),
+      ),
+    })
+    withServices(<Project />, client)
+    expect(await screen.findByText('Finished: this holds only for a run you start.')).toBeTruthy()
+  })
+
+  it('proposed to run once at a time that has passed: says so, and isn’t turned on', async () => {
+    const definitionGone = definition({ schedule: { every: 'once', at: '2026-09-28T09:00' } })
+    const { client } = fakeClient({ getCoordinator: talking(items.automation({ definition: definitionGone }, 'ia1')) })
+    withServices(<Project />, client)
+    expect(await screen.findByText('That time has passed. Pick another to turn it on.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+  })
+
   it('deleted: a line saying so', async () => {
     const { client } = fakeClient({ getCoordinator: talking(items.automation({ state: 'deleted' }, 'ia8')) })
     withServices(<Project />, client)

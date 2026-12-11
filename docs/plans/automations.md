@@ -253,6 +253,9 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
+- **Once** (11 December 2026): `{ every: 'once', at }`, a local date and time.
+  It fires once, as any slot, then the automation is finished: see
+  [Automations](../decisions/scheduling.md#automations).
 - **A kind of schedule a newer Althar has:** a home sends and takes only the
   kinds it knows, and a window of an older release reads a newer home's as
   one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A

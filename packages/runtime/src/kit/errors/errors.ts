@@ -438,6 +438,9 @@ export class DraftChanged extends Schema.TaggedError<DraftChanged>()('DraftChang
   what: Schema.Literals(['review', 'issue', 'automation']),
 }) {}
 
+/** An automation to run once, made, changed or turned on for a time that has passed: it can't be set in the past. */
+export class SchedulePassed extends Schema.TaggedError<SchedulePassed>()('SchedulePassed', { at: Schema.String }) {}
+
 /**
  * A document the window asked for that Althar won't read: a file that isn't
  * markdown, one outside the task's worktrees, or one too large to show.

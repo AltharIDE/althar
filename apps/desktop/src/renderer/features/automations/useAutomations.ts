@@ -15,7 +15,7 @@ import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
+import { FIRST_SCHEDULE, needsYou, rescheduled, type Starter } from './words'
 
 /*
  * A project's automations, as its Automations tab shows them, and one, as
@@ -185,7 +185,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
       const write = ++scopeWrite.current
       if (choice !== null) setScope(choice)
       shown((was) => ({
-        ...was,
+        ...rescheduled(was, definition),
         definition,
         name: definition.name,
         prompt: definition.prompt,

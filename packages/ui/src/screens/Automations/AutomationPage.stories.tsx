@@ -338,6 +338,28 @@ export const Deleting: Story = {
 }
 
 /** Paused itself: a violet band says why, with Run it now and Turn it back on. */
+/** One that ran once is finished: no switch, a check on its chip, and Run again. */
+export const Finished: Story = {
+  render: () => (
+    <Page
+      status="Finished"
+      statusTone="off"
+      tone="quiet"
+      paused={false}
+      finished
+      on={false}
+      onSwitch={undefined}
+      text={{ runNow: 'Run again' }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Finished')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+    await expect(c.queryByRole('switch', { name: 'On' })).toBeNull()
+  },
+}
+
 export const PausedItself: Story = {
   args: {
     name: 'Sunday end-to-end',
