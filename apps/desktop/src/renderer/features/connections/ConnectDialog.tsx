@@ -16,7 +16,7 @@ import { serviceName, serviceOfProduct } from './ways'
  * project: a dialog. Opened on one service, it is that service's walk in, at
  * a sign-in card's width, a step at a time, and it closes as the walk ends.
  * Opened on all of them, it is the code hosts and trackers in two columns,
- * as Settings shows them, and Connect on one walks in to it in their place,
+ * each saying what it is for, and Connect on one walks in to it in their place,
  * coming back to them as the walk ends. The walk's way back, before the
  * title, steps it back, as Escape does; at its start it goes back to the
  * list, and opened on one service, Escape there closes it. While a walk is

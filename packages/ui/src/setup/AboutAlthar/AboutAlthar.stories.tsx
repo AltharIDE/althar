@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { UpdateReady } from '../../chrome/UpdateReady/UpdateReady'
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
 import { AboutHeader, HelpImprove } from './AboutAlthar'
 
 const meta = {
@@ -14,16 +15,20 @@ const meta = {
     community: 'https://discord.gg/QA2g8MwKda',
     onReport: fn(),
   },
-  render: (args) => (
-    <div style={{ width: 720 }}>
-      <AboutHeader {...args} />
-    </div>
-  ),
+  // On a settings page, as About Althar draws it.
+  decorators: [
+    (Story) => (
+      <InSettingsPage.Provider value>
+        <div style={{ width: 720 }}>{Story()}</div>
+      </InSettingsPage.Provider>
+    ),
+  ],
+  render: (args) => <AboutHeader {...args} />,
 } satisfies Meta<typeof AboutHeader>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Althar's name and version under Early access, and the ways out: the website, what's new, Discord, and Report a problem. */
+/** Althar's name and version under Early access on a panel of their own, and along its foot the ways out: the website, what's new, Discord, and Report a problem. */
 export const Header: Story = {
   play: async ({ canvasElement, args }) => {
     const view = within(canvasElement)
@@ -48,7 +53,7 @@ export const WhatsNewInTheWindow: Story = {
   },
 }
 
-/** No update ready: Check for updates under the name, and Checking… while it looks. */
+/** No update ready: Check for updates at the head's end, and Checking… while it looks. */
 export const CheckForUpdates: Story = {
   args: { onCheck: fn() },
   play: async ({ canvasElement, args }) => {
@@ -65,7 +70,7 @@ export const Checking: Story = {
   },
 }
 
-/** An update ready: its line under the name, in Check for updates' place. Where the app can't report, no Report a problem. */
+/** An update ready: its line at the head's end, in Check for updates' place. Where the app can't report, no Report a problem. */
 export const UpdateWaiting: Story = {
   args: { update: <UpdateReady version="0.9.1" onRestart={fn()} />, onReport: undefined, onCheck: fn() },
   play: async ({ canvasElement }) => {
@@ -76,13 +81,9 @@ export const UpdateWaiting: Story = {
   },
 }
 
-/** Usage data and crash reports, a switch each, side by side under the one line on what they send. */
+/** Usage data and crash reports, a row and a switch each, with the one line on what they send under their panel, which describes both. */
 export const HelpImproveAlthar: Story = {
-  render: () => (
-    <div style={{ width: 720 }}>
-      <HelpImprove usage onUsage={fn()} crashes={false} onCrashes={fn()} />
-    </div>
-  ),
+  render: () => <HelpImprove usage onUsage={fn()} crashes={false} onCrashes={fn()} />,
   play: async ({ canvasElement }) => {
     const view = within(canvasElement)
     await expect(view.getByRole('switch', { name: 'Usage data' })).toHaveAttribute('aria-checked', 'true')
@@ -92,11 +93,7 @@ export const HelpImproveAlthar: Story = {
 
 /** DO_NOT_TRACK set: both off, and not turned on here, and the line says why. */
 export const DoNotTrack: Story = {
-  render: () => (
-    <div style={{ width: 720 }}>
-      <HelpImprove usage onUsage={fn()} crashes onCrashes={fn()} doNotTrack />
-    </div>
-  ),
+  render: () => <HelpImprove usage onUsage={fn()} crashes onCrashes={fn()} doNotTrack />,
   play: async ({ canvasElement }) => {
     const usage = within(canvasElement).getByRole('switch', { name: 'Usage data' })
     await expect(usage).toBeDisabled()

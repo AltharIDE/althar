@@ -270,6 +270,7 @@ export const callAccess = {
   DropRunnable: project('project.manage'),
   OrderRunnables: project('project.manage'),
   GetProjectRules: project('project.view'),
+  GetProjectPulse: project('project.view'),
   SetProjectRules: project('rules.loosen'),
   GetSettingChanges: project('project.view'),
   GetVocabulary: project('project.view'),

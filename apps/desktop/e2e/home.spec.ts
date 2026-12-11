@@ -99,6 +99,11 @@ test('comes back to what runs and what waits across projects, with the projects 
     await expect(quick).toHaveCount(0)
     await expect(tabs.getByRole('button', { name: /^Settings/ })).toHaveAttribute('aria-current', 'page')
     const section = (name: string) => page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name }).click()
+    await page
+      .getByRole('main')
+      .getByRole('list', { name: 'Agents' })
+      .getByRole('button', { name: /^Claude Code/ })
+      .click()
     await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toBeVisible()
     await page.screenshot({ path: 'test-results/settings-agents.png', animations: 'disabled' })
     // The icon is the Dock's, so where there is no Dock (Linux, as CI runs) there is none to choose.
