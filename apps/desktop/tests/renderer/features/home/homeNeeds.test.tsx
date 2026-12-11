@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type HomeCall, type HomeTask } from '@althar/contracts'
 
-import { refOf } from '../../../../src/renderer/features/home/glance'
+import { ProjectInk } from '@althar/ui/foundations'
+
+import { homeGlanceOf, refOf } from '../../../../src/renderer/features/home/glance'
 import { HomeView } from '../../../../src/renderer/features/home/HomeView'
 import { briefOf, needLineOf, needsOf } from '../../../../src/renderer/features/home/needs'
 import { useHome } from '../../../../src/renderer/features/home/useHome'
@@ -17,7 +19,8 @@ import { withServices } from '../../../render'
  * ready task's line by its commits, its branch or a review's findings, a
  * pull request merged or closed, calls answered here put back in their
  * place, a never kept, and the home's own lines for what it can't place or
- * open, and its read failing.
+ * open, and its read failing; and a call of a chat with no project, under
+ * the computer's name.
  */
 
 const task = (overrides: Partial<HomeTask> = {}): HomeTask => ({
@@ -264,7 +267,6 @@ describe('the home', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Accept and merge/ })).toBeNull())
     const merging = screen.getByRole('article', { name: 'Name it better' })
     expect(within(merging).getByRole('status').textContent).toContain('Merging')
-    expect(screen.queryByRole('heading', { name: '1 thing needs you' })).toBeNull()
     await act(async () => refuse(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: Pull Request is not mergeable' })))
     // On its line, with a way to merge it again.
     const line = await screen.findByRole('article', { name: 'Name it better' })
@@ -279,6 +281,8 @@ describe('the home', () => {
     const { client } = fakeClient({
       getHome: vi.fn(async () =>
         home({
+          // What the loop did is said under what waits on the person.
+          calls: [call('a1', '2026-10-07T09:10:00.000Z')],
           events: [
             { kind: 'answered', id: 'e1', at, count: 2 },
             { kind: 'dealt', id: 'e2', at, projectId: 'gone', task: about, about: 'limit', title: 'Moved to Codex.', description: null },
@@ -301,6 +305,18 @@ describe('the home', () => {
     })
     withServices(<Home />, client)
     expect((await screen.findByRole('alert')).textContent).toBe('The runtime is restarting.')
-    expect(within(document.body).queryByRole('region', { name: /needs? you/ })).toBeNull()
+    expect(within(document.body).queryByRole('region', { name: 'Needs you' })).toBeNull()
+  })
+})
+
+describe('a call of a chat with no project', () => {
+  it('waits on the person among the projects’ calls, under the computer’s name, where the home keeps such chats', () => {
+    const place = { seed: 'proj_here', ink: ProjectInk.Slate, name: 'This Mac' }
+    const asked = home({ calls: [call('a', '2026-10-07T09:10:00.000Z', { projectId: 'proj_here' })] })
+    const modelName = () => ''
+    expect(homeGlanceOf(asked, { agentName, modelName }).needs).toEqual([])
+    const [need] = homeGlanceOf(asked, { places: new Map([['proj_here', place]]), agentName, modelName }).needs
+    expect(need?.id).toBe('a')
+    expect(need?.project).toEqual(place)
   })
 })

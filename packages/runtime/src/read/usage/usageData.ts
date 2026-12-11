@@ -205,11 +205,12 @@ export class UsageData extends Context.Service<
           switch (heard.type) {
             case 'project.opened': {
               // Archiving a project doesn't make the next one the first. Use the ledger order when projects were made together.
+              // This computer's place for chats is made by Althar, not the person, so it is no project made, nor counts as one.
               const projects = yield* sql<{ repositories: number; others: number }>`
                 SELECT (SELECT count(*) FROM repository_bindings b WHERE b.project_id = p.id AND b.detached_at IS NULL) AS repositories,
-                  EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_type = 'project' AND e.type = 'project.opened'
-                    AND e.sequence < ${heard.sequence}) AS others
-                FROM projects p WHERE p.id = ${heard.aggregateId}`
+                  EXISTS (SELECT 1 FROM record_events e JOIN projects o ON o.id = e.aggregate_id AND o.kind = 'repository'
+                    WHERE e.aggregate_type = 'project' AND e.type = 'project.opened' AND e.sequence < ${heard.sequence}) AS others
+                FROM projects p WHERE p.id = ${heard.aggregateId} AND p.kind = 'repository'`
               return projects.flatMap(({ repositories, others }) => [
                 { name: 'project_made', properties: { repositories } } as const,
                 ...(others === 0 ? [{ name: 'first_screen_done', properties: { repositories } } as const] : []),

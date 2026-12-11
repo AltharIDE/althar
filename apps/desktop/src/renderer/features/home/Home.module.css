@@ -18,3 +18,8 @@
   /* Some say what git said, line by line. */
   white-space: pre-line;
 }
+
+/* Why a move on a chat didn't go through, under the chats at the side. */
+.chatsFailure {
+  margin: 0 12px;
+}

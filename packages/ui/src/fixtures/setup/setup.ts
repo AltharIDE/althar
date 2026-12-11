@@ -1,5 +1,5 @@
 import { Brand } from '../../foundations/brands/brands'
-import { ChangeTarget, HostReach, RepositoryRole, RuntimeState } from '../../foundations/vocabulary'
+import { ChangeTarget, HostReach, RuntimeState } from '../../foundations/vocabulary'
 import type { AccountEntry, FoundFolder } from '../../setup/Accounts/Accounts'
 import type { AgentTab } from '../../setup/AgentTabs/AgentTabs'
 import type { CoAuthorCommit } from '../../setup/CoAuthor/CoAuthor'
@@ -146,36 +146,9 @@ export const MAP_HOSTS: MapHost[] = [
 ]
 
 export const MAP_KESTREL: MapRepository[] = [
-  {
-    id: 'app',
-    name: 'kestrel-app',
-    where: '~/code/kestrel-app',
-    branch: 'main',
-    toward: { branch: 'main', defaultBranch: 'main', branches: ['main', 'next'] },
-    role: RepositoryRole.Frontend,
-    tasks: 2,
-    remote: { host: 'github', path: 'kestrel/app', href: 'https://github.com/kestrel/app' },
-  },
-  {
-    id: 'api',
-    name: 'kestrel-api',
-    where: '~/code/kestrel-api',
-    branch: 'refunds-v2',
-    toward: { branch: 'main', defaultBranch: 'main', branches: ['main', 'release/2.4', 'refunds-v2'] },
-    role: RepositoryRole.Service,
-    tasks: 1,
-    remote: { host: 'github', path: 'kestrel/api', href: 'https://github.com/kestrel/api' },
-  },
-  {
-    id: 'infra',
-    name: 'kestrel-infra',
-    where: '~/code/kestrel-infra',
-    branch: 'trunk',
-    toward: { branch: 'trunk', defaultBranch: 'trunk', branches: ['trunk'] },
-    role: RepositoryRole.Infrastructure,
-    tasks: 0,
-    remote: { host: 'gitlab', path: 'kestrel-ops/infra', href: 'https://gitlab.com/kestrel-ops/infra' },
-  },
+  { id: 'app', name: 'kestrel-app', where: '~/code/kestrel-app', remote: { host: 'github', path: 'kestrel/app' } },
+  { id: 'api', name: 'kestrel-api', where: '~/code/kestrel-api', remote: { host: 'github', path: 'kestrel/api' } },
+  { id: 'infra', name: 'kestrel-infra', where: '~/code/kestrel-infra', remote: { host: 'gitlab', path: 'kestrel-ops/infra' } },
 ]
 
 /* Halyard's one repository: a fork, pushing to yours, its pull requests opening on theirs. */
@@ -184,10 +157,7 @@ export const MAP_HALYARD: MapRepository[] = [
     id: 'halyard',
     name: 'halyard-api',
     where: '~/code/halyard-api',
-    branch: 'main',
-    role: RepositoryRole.Service,
-    tasks: 1,
-    remote: { host: 'github', path: 'balazs/halyard-api', href: 'https://github.com/balazs/halyard-api' },
+    remote: { host: 'github', path: 'balazs/halyard-api' },
     fork: { upstream: 'halyard/api', target: ChangeTarget.Upstream },
   },
 ]

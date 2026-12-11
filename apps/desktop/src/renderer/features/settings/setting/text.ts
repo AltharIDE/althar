@@ -44,10 +44,19 @@ export const text = {
   on: 'On',
   off: 'Off',
   everyTask: 'Every task',
+  conversations: 'Conversations',
   newProjects: 'New projects start with',
   newProjectsNote: 'Changing one here leaves the projects you have as they are.',
   pageBesideConversations: 'Pages beside conversations',
   dictation: 'Dictation',
+  /* Pull requests' sections. */
+  fromTeam: 'From your team',
+  commits: 'Commits',
+  reviews: 'Reviews',
+  /* Work on this Mac's sections. */
+  whileWork: 'While work runs',
+  inBackground: 'Althar in the background',
+  taskFolders: 'Task folders',
   /* The quick settings' cards. */
   awake: 'Keep awake',
   awakeOn: 'While work runs',
@@ -131,7 +140,8 @@ export const text = {
   accentIllegible: `${capital(device.the)}’s accent colour wouldn’t be readable here, so Althar keeps its own.`,
   icon: 'App icon',
   edge: 'In other apps',
-  edgeNote: 'Where what needs you shows',
+  /** What In other apps is for, under its ⓘ. */
+  edgeNote: 'Where what needs you, and what runs, shows while you work in another app.',
   examples: 'An example, until work is under way',
   /* The editor. */
   /* Dictation. */

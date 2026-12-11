@@ -354,6 +354,28 @@ Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agen
 - find_issues
 - list_models
 
+## A chat with no project, on the person’s own computer
+
+- screenshot
+- show_pictures
+- page_state
+- page_open
+- page_move
+- page_viewport
+- page_snapshot
+- page_screenshot
+- page_logs
+- page_click
+- page_hover
+- page_type
+- page_press
+- page_scroll
+- page_select
+- page_wait
+- page_evaluate
+- page_dialog
+- computer
+
 ## Each tool
 
 ### accept_task

@@ -33,20 +33,43 @@ function Tasks() {
 
 const rulesOf = (rules: Partial<ProjectRulesView>) => vi.fn(async () => ({ ...projectRules, ...rules }))
 
-/** One sentence of the rules, by its word in the margin. */
+/** A rule's control, by what it is about: what it says is where the rule puts it. */
+const rule = (name: string) => screen.getByRole('combobox', { name })
+
+/** Picks where a rule puts what it is about. */
+const pick = async (name: string, option: string) => {
+  await userEvent.click(await screen.findByRole('combobox', { name }))
+  await userEvent.click(await screen.findByRole('option', { name: option }))
+}
+
+/** One of a Tasks sentence, by its word in the margin. */
 const sentence = (label: string) => screen.getByRole('listitem', { name: label })
 
-/** What a sentence says, without its word in the margin. */
+/** What a Tasks sentence says, without its word in the margin. */
 const says = (label: string) => sentence(label).querySelector('p')?.textContent
 
-/** Opens a built-in word's menu and picks what it should be. */
+/** Opens a Tasks sentence's built-in word's menu and picks what it should be. */
 const choose = async (word: HTMLElement, option: string) => {
   await userEvent.click(word)
   await userEvent.click(await screen.findByRole('menuitemradio', { name: option }))
 }
 
+/** The commands with a rule of their own, as the list shows them, in order. */
+const commandsShown = () =>
+  within(screen.getByRole('list', { name: 'Commands' }))
+    .queryAllByRole('listitem')
+    .map((item) => item.querySelector('code')?.textContent)
+
+/** Opens the composer, types a command and picks what happens when an agent runs it. */
+const compose = async (command: string, outcome?: 'Ask me' | 'Go ahead' | 'Never') => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Add a command' }))
+  await screen.findByRole('heading', { name: 'New command' })
+  await userEvent.paste(command)
+  if (outcome !== undefined) await userEvent.click(screen.getByRole('radio', { name: new RegExp(`^${outcome}`) }))
+}
+
 describe('a project’s rules', () => {
-  it('reads as sentences in the order a request meets them, each kind of request in one', async () => {
+  it('reads as rows, each kind of request where it sits, and the commands with a rule of their own in the order they are checked', async () => {
     const { client } = fakeClient({
       getProjectRules: rulesOf({
         // On two lists, as an older screen could leave it: Never comes first, so it reads there alone.
@@ -54,35 +77,34 @@ describe('a project’s rules', () => {
         alwaysAsk: ['force-push', 'deploy'],
         alwaysAllow: ['outside'],
         commands: [
-          { pattern: 'npm publish', decision: 'never' },
-          { pattern: 'psql', decision: 'ask' },
           { pattern: 'bun test', decision: 'allow' },
+          { pattern: 'psql', decision: 'ask' },
           { pattern: 'pnpm replay --env staging refunds', decision: 'allow', match: 'exact' },
+          { pattern: 'npm publish', decision: 'never' },
         ],
       }),
     })
     withServices(<Rules />, client)
-    await screen.findByRole('heading', { name: 'Always', level: 3 })
+    await screen.findByRole('heading', { name: 'An agent wants to', level: 3 })
     expect(screen.queryByRole('heading', { name: 'Rules' })).toBeNull()
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
       'Agents may',
-      'Always',
-      'Never',
-      'Ask me',
-      'Go ahead',
-      'The rest',
-      'Sandbox',
+      'An agent wants to',
+      'Commands',
+      'Outside the sandbox',
       'Last 14 days',
     ])
-    expect(says('Never')).toBe('Agents never force push, and never run npm publish.')
-    expect(says('Ask me')).toBe('They ask you before deploying or publishing, and before running psql.')
-    expect(says('Go ahead')).toBe('They go ahead with writing outside the task, bun test and exactly pnpm replay --env staging refunds.')
-    expect(says('The rest')).toBe(
-      'Everything else, like pushing to the default branch, pushing several branches or tags, deleting other branches and posting for you: allowed. What Althar can’t read comes to you.',
-    )
+    expect(rule('Force push').textContent).toBe('Never')
+    expect(rule('Deploy or publish').textContent).toBe('Ask me')
+    expect(rule('Write outside the task’s folder').textContent).toBe('Go ahead')
+    // On no list, it goes ahead as anything else does.
+    expect(rule('Post for you').textContent).toBe('Go ahead')
+    expect(rule('Anything else').textContent).toBe('Go ahead')
+    expect(commandsShown()).toEqual(['npm publish', 'psql', 'bun test', 'pnpm replay --env staging refunds'])
+    expect(rule('pnpm replay --env staging refunds').textContent).toBe('Go ahead')
+    expect(within(screen.getByRole('list', { name: 'Commands' })).getByText('The whole line')).toBeTruthy()
     // How a task ends and what a usage limit does are the project's Tasks, not its rules.
     expect(screen.queryByRole('listitem', { name: 'Finished' })).toBeNull()
-    expect(screen.queryByRole('listitem', { name: 'Limits' })).toBeNull()
   })
 
   it('says in the Tasks how a finished task ends, and what a usage limit does, as sentences', async () => {
@@ -94,13 +116,10 @@ describe('a project’s rules', () => {
     )
   })
 
-  it('moves a kind to one sentence, writing it on one list and off the others, against the revision it read', async () => {
+  it('moves a kind where it is picked, writing it on one list and off the others, against the revision it read', async () => {
     const { client } = fakeClient({ getProjectRules: rulesOf({ never: ['deploy'], alwaysAllow: ['deploy'] }) })
     withServices(<Rules />, client)
-    await choose(
-      await within(await screen.findByRole('listitem', { name: 'Ask me' })).findByRole('button', { name: 'force pushing' }),
-      'Never',
-    )
+    await pick('Force push', 'Never')
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
@@ -110,36 +129,58 @@ describe('a project’s rules', () => {
         expectedRevision: 1,
       }),
     )
-    // Focus goes with the word to its sentence.
-    await waitFor(() => expect(document.activeElement).toBe(within(sentence('Never')).getByRole('button', { name: 'force push' })))
-    // With the rest: on no list.
-    await choose(within(sentence('Ask me')).getByRole('button', { name: 'writing outside the task' }), 'The rest')
+    expect(rule('Force push').textContent).toBe('Never')
+    await pick('Write outside the task’s folder', 'Go ahead')
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith(
-        expect.objectContaining({ alwaysAsk: ['default-branch', 'many-branches', 'delete-branch'], never: ['force-push', 'deploy'] }),
+        expect.objectContaining({ alwaysAsk: ['default-branch', 'many-branches', 'delete-branch'], alwaysAllow: ['outside'] }),
       ),
     )
   })
 
-  it('changes what happens to the rest, and says while everything is allowed that what asks, goes ahead and the rest is off', async () => {
-    const { client } = fakeClient()
+  it('puts a kind back with anything else, where anything else doesn’t go ahead', async () => {
+    const { client } = fakeClient({ getProjectRules: rulesOf({ permissions: 'ask' }) })
     withServices(<Rules />, client)
-    await choose(
-      await within(await screen.findByRole('listitem', { name: 'The rest' })).findByRole('button', { name: 'allowed' }),
-      'The coordinator decides',
+    // Left with anything else, it asks as anything else does.
+    expect((await screen.findByRole('combobox', { name: 'Post for you' })).textContent).toBe('As anything else')
+    await pick('Deploy or publish', 'As anything else')
+    await waitFor(() =>
+      expect(client.setProjectRules).toHaveBeenLastCalledWith({
+        projectId: 'p1',
+        never: [],
+        alwaysAsk: ['default-branch', 'force-push', 'many-branches', 'delete-branch', 'outside'],
+        alwaysAllow: [],
+        expectedRevision: 1,
+      }),
     )
-    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', permissions: 'coordinator' }))
-    expect(says('The rest')).toContain('the coordinator decides. What it can’t settle, and what Althar can’t read, comes to you.')
-    expect(screen.queryByText('Off while everything is allowed.')).toBeNull()
-    // Allowing everything is the switch over the sentences, not what the rest gets.
-    await userEvent.click(screen.getByRole('switch', { name: 'Allow everything' }))
-    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', allowEverything: true }))
-    // With everything allowed, the sentences give way to what asks (ADR-097).
-    expect(await screen.findByRole('heading', { name: 'What asks' })).toBeTruthy()
-    expect(screen.queryByRole('listitem', { name: 'The rest' })).toBeNull()
   })
 
-  it('says what asks with everything allowed: each kind that can’t be undone asks or is never allowed, and the person’s own commands', async () => {
+  it('changes what happens to anything else, and lets leads reach the web or not', async () => {
+    const { client } = fakeClient()
+    withServices(<Rules />, client)
+    await pick('Anything else', 'Coordinator decides')
+    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', permissions: 'coordinator' }))
+    expect(rule('Anything else').textContent).toBe('Coordinator decides')
+    // Sites go in without asking only while anything else does.
+    expect(screen.getByText('2 sites, asking while anything else does')).toBeTruthy()
+    await userEvent.click(screen.getByRole('switch', { name: 'Reach the web' }))
+    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', leadsReachWeb: false }))
+  })
+
+  it('gives the rows way to what still asks once everything is allowed, and back', async () => {
+    const { client } = fakeClient()
+    withServices(<Rules />, client)
+    await userEvent.click(await screen.findByRole('switch', { name: 'Do anything without asking' }))
+    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', allowEverything: true }))
+    expect(await screen.findByRole('heading', { name: 'What still asks' })).toBeTruthy()
+    expect(screen.getByText('Only what can’t be undone asks')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: 'Anything else' })).toBeNull()
+    await userEvent.click(screen.getByRole('switch', { name: 'Do anything without asking' }))
+    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', allowEverything: false }))
+    expect(await screen.findByRole('heading', { name: 'An agent wants to' })).toBeTruthy()
+  })
+
+  it('says what still asks with everything allowed: each kind that can’t be undone asks or is never allowed, and the person’s own commands', async () => {
     const { client } = fakeClient({
       getProjectRules: rulesOf({
         allowEverything: true,
@@ -148,14 +189,11 @@ describe('a project’s rules', () => {
       }),
     })
     withServices(<Rules />, client)
-    expect(await screen.findByRole('heading', { name: 'What asks' })).toBeTruthy()
-    expect(screen.getByText('Lost work and history')).toBeTruthy()
-    expect(screen.getByText('Speaking for you')).toBeTruthy()
-    expect(says('Ask me')).toBe('Agents ask you before running fly deploy.')
-    expect(screen.queryByRole('switch', { name: 'Allow everything' })).toBeNull()
-    const publishing = screen.getByText('Publishing and merging').closest('li')
-    if (publishing === null) throw new Error('Publishing and merging has no row')
-    await choose(within(publishing).getByRole('button', { name: 'Asks you' }), 'Never')
+    expect(await screen.findByRole('heading', { name: 'What still asks' })).toBeTruthy()
+    expect(rule('Rewrite or remove git history').textContent).toBe('Ask me')
+    expect(rule('Post for you').textContent).toBe('Ask me')
+    expect(commandsShown()).toEqual(['fly deploy'])
+    await pick('Deploy or publish', 'Never')
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -166,34 +204,25 @@ describe('a project’s rules', () => {
     )
   })
 
-  it('asks about more than what can’t be undone, where the person says so: the sentences, from Never to the rest', async () => {
-    const { client } = fakeClient({ getProjectRules: rulesOf({ allowEverything: true }) })
-    withServices(<Rules />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask about more' }))
-    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith(expect.objectContaining({ allowEverything: false })))
-  })
-
-  it('says what leads run outside their sandbox and the hosts they reach, and that hosts wait while the rest asks', async () => {
-    const { client } = fakeClient({ getProjectRules: rulesOf({}) })
-    withServices(<Rules />, client)
-    await screen.findByRole('heading', { name: 'Sandbox', level: 3 })
-    expect(says('Sandbox')).toBe(
-      'Leads run bunx playwright, node scripts/e2e.ts, ps and env -i outside their sandbox from the start. They reach github.com and registry.npmjs.org without asking. What stays in their sandbox runs without asking; what leaves it meets these rules.',
-    )
-    await choose(screen.getByRole('button', { name: 'allowed' }), 'Ask me')
-    await waitFor(() => expect(says('Sandbox')).toContain('registry.npmjs.org without asking, once everything else is allowed.'))
-  })
-
-  it('says how each kind of ask and refusal went in the last 14 days, for the person to drop one that gets worked around', async () => {
+  it('says how asks and refusals went in the last 14 days, as figures', async () => {
     const { client } = fakeClient({ getProjectRules: rulesOf({}) })
     withServices(<Rules />, client)
     await screen.findByRole('heading', { name: 'Last 14 days', level: 3 })
-    expect(says('Last 14 days')).toBe(
-      'Writing outside the task’s worktree: asked you 13 times, and you allowed all 13.Commands Althar couldn’t read: refused 5 times, and agents found another way 4 times.',
-    )
+    expect(screen.getByText('asked you, 13 allowed').textContent).toBe('13 asked you, 13 allowed')
+    expect(screen.getByText('refused, 4 done another way').textContent).toBe('5 refused, 4 done another way')
+    expect(screen.getByText('Most refused: commands althar couldn’t read, 5 times.')).toBeTruthy()
+    // Each kind, under the heading.
+    expect(screen.getByText(/Commands Althar couldn’t read: refused 5 times, and agents found another way 4 times\./)).toBeTruthy()
   })
 
-  it('adds a host by its name and takes a command out, each kept as the person’s edit against the revision it read', async () => {
+  it('says nothing asked or was refused where nothing did, and that no command has a rule of its own', async () => {
+    const { client } = fakeClient({ getProjectRules: rulesOf({ tally: [] }) })
+    withServices(<Rules />, client)
+    expect(await screen.findAllByText('Nothing asked you or was refused.')).not.toHaveLength(0)
+    expect(screen.getByText('No command has a rule of its own.')).toBeTruthy()
+  })
+
+  it('opens a sandbox list by its count, says where a site goes, adds it to its group, and refuses what isn’t one', async () => {
     let kept: ProjectRulesView = { ...projectRules, revision: 4 }
     const { client } = fakeClient({ getProjectRules: vi.fn(async () => kept) })
     vi.mocked(client.setProjectRules).mockImplementation(async ({ projectId, expectedRevision, ...change }) => {
@@ -202,16 +231,30 @@ describe('a project’s rules', () => {
       return kept
     })
     withServices(<Rules />, client)
-    await screen.findByRole('heading', { name: 'Sandbox', level: 3 })
-    await userEvent.click(screen.getByRole('button', { name: 'Add a host leads reach without asking' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'A host' }), 'not a host{Enter}')
-    expect(screen.getByRole('textbox', { name: 'A host', description: /isn’t a host/ })).toBeTruthy()
-    await userEvent.clear(screen.getByRole('textbox', { name: 'A host' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'A host' }), '*.example.com{Enter}')
-    expect(screen.getByRole('textbox', { name: 'A host', description: /Name each host on its own/ })).toBeTruthy()
+    expect(await screen.findByText('2 sites')).toBeTruthy()
+    expect(screen.getByText('4 commands')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Show sites without asking' }))
+    expect(await screen.findByRole('heading', { name: 'Sites without asking' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Commands' })).toBeNull()
+    const field = screen.getByRole('textbox', { name: 'Add a site, such as registry.npmjs.org' })
+    // What isn't a site is said once Enter is pressed.
+    await userEvent.type(field, 'not a host')
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    await userEvent.keyboard('{Enter}')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('Not a site: a name such as registry.npmjs.org')).toBeTruthy()
+    await userEvent.clear(field)
+    await userEvent.type(field, '*.example.com{Enter}')
+    expect(screen.getByText('One site at a time, such as pkgs.example.com')).toBeTruthy()
     expect(client.setProjectRules).not.toHaveBeenCalled()
-    await userEvent.clear(screen.getByRole('textbox', { name: 'A host' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'A host' }), 'HTTPS://PyPI.org/simple{Enter}')
+    // Where a site goes is said before it goes.
+    await userEvent.clear(field)
+    await userEvent.type(field, 'HTTPS://PyPI.org/simple')
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.getByText('Python')).toBeTruthy()
+    expect(screen.getByText(/^Goes in/)).toBeTruthy()
+    await userEvent.keyboard('{Enter}')
+    expect(within(screen.getByRole('region', { name: 'Python' })).getByText('pypi.org')).toBeTruthy()
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
@@ -219,60 +262,88 @@ describe('a project’s rules', () => {
         expectedRevision: 4,
       }),
     )
-    await waitFor(() => expect(within(sentence('Sandbox')).getByText('pypi.org')).toBeTruthy())
-    await userEvent.click(screen.getByRole('button', { name: 'Remove env -i' }))
+    expect((field as HTMLInputElement).value).toBe('')
+    // One there already is said as there, and isn't added again.
+    await userEvent.type(field, 'github.com')
+    expect(screen.getByText(/^Already in/).textContent).toBe('Already in GitHub')
+    await userEvent.keyboard('{Enter}')
+    expect(client.setProjectRules).toHaveBeenCalledTimes(1)
+    // Back on the page, the count has it, and the focus is where the list was opened.
+    await userEvent.click(screen.getByRole('button', { name: 'Rules' }))
+    expect(await screen.findByText('3 sites')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show sites without asking' })))
+  })
+
+  it('takes a command out of full access, and refuses a line that starts with bun, which stays in the sandbox', async () => {
+    let kept: ProjectRulesView = { ...projectRules, revision: 4 }
+    const { client } = fakeClient({ getProjectRules: vi.fn(async () => kept) })
+    vi.mocked(client.setProjectRules).mockImplementation(async ({ projectId, expectedRevision, ...change }) => {
+      expect(expectedRevision).toBe(kept.revision)
+      kept = { ...withChange(kept, change), projectId, revision: kept.revision + 1 }
+      return kept
+    })
+    withServices(<Rules />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Show full access' }))
+    expect(await screen.findByRole('heading', { name: 'Full access' })).toBeTruthy()
+    // Each by what it runs: a test, a server, this Mac.
+    expect(within(screen.getByRole('region', { name: 'Tests' })).getByText('playwright')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'This Mac' })).getAllByRole('listitem')).toHaveLength(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Take out env -i' }))
+    expect(screen.queryByRole('button', { name: 'Take out env -i' })).toBeNull()
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
         sandbox: { commands: { added: [], removed: ['env -i'] } },
+        expectedRevision: 4,
+      }),
+    )
+    const field = screen.getByRole('textbox', { name: 'Add a command, as it starts' })
+    await userEvent.type(field, 'bun run test:e2e{Enter}')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('A line that starts with bun always runs in the sandbox; bunx ones can go')).toBeTruthy()
+    expect(client.setProjectRules).toHaveBeenCalledTimes(1)
+    // What it runs goes in its group: a bunx line can go.
+    await userEvent.clear(field)
+    await userEvent.type(field, 'bunx   vitest run{Enter}')
+    await waitFor(() =>
+      expect(client.setProjectRules).toHaveBeenLastCalledWith({
+        projectId: 'p1',
+        sandbox: { commands: { added: ['bunx vitest run'], removed: ['env -i'] } },
         expectedRevision: 5,
       }),
     )
-    expect(screen.queryByRole('button', { name: 'Remove env -i' })).toBeNull()
-    // Claude Code keeps a line that starts with bun in its sandbox, whatever the list says.
-    const calls = vi.mocked(client.setProjectRules).mock.calls.length
-    await userEvent.click(screen.getByRole('button', { name: 'Add a command leads run outside their sandbox' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'A command, as it starts' }), 'bun run test:e2e{Enter}')
-    expect(screen.getByRole('textbox', { name: 'A command, as it starts', description: /keeps bun commands/ })).toBeTruthy()
-    expect(client.setProjectRules).toHaveBeenCalledTimes(calls)
+    expect(within(screen.getByRole('region', { name: 'Tests' })).getByText('vitest')).toBeTruthy()
   })
 
-  it('takes a command out at once, and adds one where its sentence ends', async () => {
-    const { client } = fakeClient({ getProjectRules: rulesOf({ commands: [{ pattern: 'npm publish', decision: 'never' }] }) })
+  it('adds a command through the composer, by how it starts, where it lands in the list', async () => {
+    const { client } = fakeClient()
     withServices(<Rules />, client)
-    await userEvent.click(
-      await within(await screen.findByRole('listitem', { name: 'Never' })).findByRole('button', { name: 'Remove npm publish' }),
-    )
-    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', commands: [], expectedRevision: 1 }))
-    expect(says('Never')).toBe('Nothing is refused outright.')
-    // Focus goes to the sentence's +, as nothing is left to take out.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a command to Never' })))
-
-    await userEvent.click(screen.getByRole('button', { name: 'Add a command to Ask me' }))
-    await userEvent.paste('terraform   *')
+    await compose('gh  pr merge')
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'The command' }))
+    // Asks, until another is picked.
+    expect(screen.getByText(/^Asks you before/).textContent).toBe('Asks you before gh pr merge and anything after it')
+    await userEvent.click(screen.getByRole('radio', { name: /^Never/ }))
+    expect(screen.getByText(/^Refuses/).textContent).toBe('Refuses gh pr merge and anything after it, every time')
     await userEvent.keyboard('{Enter}')
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
-        commands: [{ pattern: 'terraform *', decision: 'ask' }],
+        commands: [{ pattern: 'gh pr merge', decision: 'never' }],
         expectedRevision: 1,
       }),
     )
-    expect(screen.queryByRole('textbox', { name: 'A command, as it starts' })).toBeNull()
-    expect(within(sentence('Ask me')).getByText('terraform *')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'New command' })).toBeNull()
+    expect(commandsShown()).toEqual(['gh pr merge'])
+    expect(rule('gh pr merge').textContent).toBe('Never')
   })
 
   it('adds a whole line exactly, as it is typed', async () => {
     const { client } = fakeClient()
     withServices(<Rules />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a command to Go ahead' }))
-    await userEvent.paste('git  status --short')
-    await userEvent.click(screen.getByRole('combobox', { name: 'How it matches' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'Exactly' }))
-    expect(screen.getByText('Holds for this line alone')).toBeTruthy()
-    // Back in the field once the match is chosen, to go on.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'A command, as it starts' })))
-    await userEvent.keyboard('{Enter}')
+    await compose('git  status --short', 'Go ahead')
+    await userEvent.click(screen.getByRole('radio', { name: 'The whole line' }))
+    expect(screen.getByText(/^Runs exactly/).textContent).toBe('Runs exactly git  status --short without asking')
+    await userEvent.click(screen.getByRole('button', { name: /Add the command/ }))
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
@@ -280,9 +351,10 @@ describe('a project’s rules', () => {
         expectedRevision: 1,
       }),
     )
+    expect(within(screen.getByRole('list', { name: 'Commands' })).getByText('The whole line')).toBeTruthy()
   })
 
-  it('never lets a command go ahead that comes first elsewhere, and says why', async () => {
+  it('never lets a command go ahead that comes first elsewhere, says why, and moves the same words from where they were', async () => {
     const { client } = fakeClient({
       getProjectRules: rulesOf({
         commands: [
@@ -293,41 +365,26 @@ describe('a project’s rules', () => {
       }),
     })
     withServices(<Rules />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a command to Go ahead' }))
-    const field = screen.getByRole('textbox', { name: 'A command, as it starts' })
-    await userEvent.click(field)
-    await userEvent.paste('bun test')
-    await userEvent.keyboard('{Enter}')
+    await compose('bun test', 'Go ahead')
+    const field = screen.getByRole('textbox', { name: 'The command' })
+    const add = screen.getByRole('button', { name: /Add the command/ })
     expect(screen.getByRole('alert').textContent).toBe('“bun test” is already under Never. Take it out there first.')
     expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(add).toHaveProperty('disabled', true)
     await userEvent.clear(field)
-    await userEvent.click(field)
     await userEvent.paste('npm  test')
-    await userEvent.keyboard('{Enter}')
     expect(screen.getByRole('alert').textContent).toContain('is already under Ask me')
     // Already there: nothing to change.
     await userEvent.clear(field)
-    await userEvent.click(field)
     await userEvent.paste('cargo build')
+    expect(screen.getByText(/already says Go ahead$/).textContent).toBe('cargo build already says Go ahead')
+    expect(add).toHaveProperty('disabled', true)
     await userEvent.keyboard('{Enter}')
     expect(client.setProjectRules).not.toHaveBeenCalled()
-    expect(screen.queryByRole('textbox', { name: 'A command, as it starts' })).toBeNull()
-  })
-
-  it('moves the same words from another sentence: never takes the place of what went ahead', async () => {
-    const { client } = fakeClient({
-      getProjectRules: rulesOf({
-        commands: [
-          { pattern: 'bun test', decision: 'never' },
-          { pattern: 'npm test', decision: 'ask' },
-          { pattern: 'cargo build', decision: 'allow' },
-        ],
-      }),
-    })
-    withServices(<Rules />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a command to Never' }))
-    await userEvent.paste('cargo build')
-    await userEvent.keyboard('{Enter}')
+    // Never takes the place of what went ahead.
+    await userEvent.click(screen.getByRole('radio', { name: /^Never/ }))
+    expect(screen.getByText('Its rule now says Go ahead; this changes it')).toBeTruthy()
+    await userEvent.click(add)
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p1',
@@ -341,6 +398,80 @@ describe('a project’s rules', () => {
     )
   })
 
+  it('says where a broader rule already decides one, without refusing it, and which wins', async () => {
+    const { client } = fakeClient({
+      getProjectRules: rulesOf({
+        commands: [
+          { pattern: 'git', decision: 'never' },
+          { pattern: 'npm', decision: 'allow' },
+        ],
+      }),
+    })
+    withServices(<Rules />, client)
+    await compose('git push')
+    const add = screen.getByRole('button', { name: /Add the command/ })
+    expect(screen.getByText(/which wins/).textContent).toBe('git says Never, which wins: this would change nothing')
+    await userEvent.click(screen.getByRole('radio', { name: /^Never/ }))
+    expect(screen.getByText(/already says Never/).textContent).toBe('git already says Never: this would change nothing')
+    // A hint, not a refusal: the person may keep it all the same.
+    expect(add).toHaveProperty('disabled', false)
+    // Narrower and stronger, it does change something.
+    const field = screen.getByRole('textbox', { name: 'The command' })
+    await userEvent.clear(field)
+    await userEvent.paste('npm publish')
+    await userEvent.click(screen.getByRole('radio', { name: /^Ask me/ }))
+    expect(screen.getByText(/^Wins over/).textContent).toBe('Wins over npm, which says Go ahead')
+    expect(add).toHaveProperty('disabled', false)
+  })
+
+  it('adds a whole line of several commands that a broader rule decides only the first of, saying nothing of it', async () => {
+    const { client } = fakeClient({ getProjectRules: rulesOf({ commands: [{ pattern: 'npm run', decision: 'allow' }] }) })
+    withServices(<Rules />, client)
+    await compose('npm run lint && npm install', 'Go ahead')
+    await userEvent.click(screen.getByRole('radio', { name: 'The whole line' }))
+    expect(screen.queryByText(/npm run already says/)).toBeNull()
+    const add = screen.getByRole('button', { name: /Add the command/ })
+    expect(add).toHaveProperty('disabled', false)
+    await userEvent.click(add)
+    await waitFor(() =>
+      expect(client.setProjectRules).toHaveBeenCalledWith(
+        expect.objectContaining({
+          commands: expect.arrayContaining([{ pattern: 'npm run lint && npm install', decision: 'allow', match: 'exact' }]),
+        }),
+      ),
+    )
+  })
+
+  it('leaves a command being added on Escape or Cancel, keeping nothing, with the focus back on Add a command', async () => {
+    const { client } = fakeClient()
+    withServices(<Rules />, client)
+    await compose('rm')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('heading', { name: 'New command' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a command' })))
+    await compose('rm')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('heading', { name: 'New command' })).toBeNull()
+    expect(client.setProjectRules).not.toHaveBeenCalled()
+  })
+
+  it('changes a command’s rule where it stands, and takes one out at once', async () => {
+    const { client } = fakeClient({ getProjectRules: rulesOf({ commands: [{ pattern: 'npm publish', decision: 'never' }] }) })
+    withServices(<Rules />, client)
+    await pick('npm publish', 'Ask me')
+    await waitFor(() =>
+      expect(client.setProjectRules).toHaveBeenLastCalledWith({
+        projectId: 'p1',
+        commands: [{ pattern: 'npm publish', decision: 'ask' }],
+        expectedRevision: 1,
+      }),
+    )
+    expect(rule('npm publish').textContent).toBe('Ask me')
+    await userEvent.click(screen.getByRole('button', { name: 'Take out npm publish' }))
+    expect(screen.getByText('No command has a rule of its own.')).toBeTruthy()
+    await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith(expect.objectContaining({ commands: [] })))
+  })
+
   it('keeps every command added quickly, each saved against the rules the last one left, and shows them all meanwhile', async () => {
     let kept: ProjectRulesView = { ...projectRules }
     const { client } = fakeClient({ getProjectRules: vi.fn(async () => kept) })
@@ -352,14 +483,13 @@ describe('a project’s rules', () => {
     })
     withServices(<Rules />, client)
     for (const command of ['bun test', 'bun install', 'git fetch']) {
-      await userEvent.click(await screen.findByRole('button', { name: 'Add a command to Go ahead' }))
-      await userEvent.paste(command)
+      await compose(command, 'Go ahead')
       await userEvent.keyboard('{Enter}')
     }
-    expect(says('Go ahead')).toBe('They go ahead with bun test, bun install and git fetch.')
+    expect(commandsShown()).toEqual(['bun install', 'bun test', 'git fetch'])
     await waitFor(() => expect(client.setProjectRules).toHaveBeenCalledTimes(3))
-    await waitFor(() => expect(kept.commands.map((rule) => rule.pattern)).toEqual(['bun test', 'bun install', 'git fetch']))
-    expect(says('Go ahead')).toBe('They go ahead with bun test, bun install and git fetch.')
+    await waitFor(() => expect(kept.commands.map((each) => each.pattern)).toEqual(['bun test', 'bun install', 'git fetch']))
+    expect(commandsShown()).toEqual(['bun install', 'bun test', 'git fetch'])
   })
 
   it('keeps each project’s changes to its own rules when the screen goes from one project to another', async () => {
@@ -387,11 +517,11 @@ describe('a project’s rules', () => {
       )
     }
     withServices(<Switching />, client)
-    await choose(await screen.findByRole('button', { name: 'force pushing' }), 'Never')
+    await pick('Force push', 'Never')
     await waitFor(() => expect(client.setProjectRules).toHaveBeenCalledTimes(1))
     await userEvent.click(screen.getByRole('button', { name: 'Another project' }))
-    await waitFor(() => expect(says('Never')).toBe('Nothing is refused outright.'))
-    await choose(screen.getByRole('button', { name: 'deleting other branches' }), 'Never')
+    await waitFor(() => expect(rule('Deploy or publish').textContent).toBe('Ask me'))
+    await pick('Delete other branches', 'Never')
     await waitFor(() =>
       expect(client.setProjectRules).toHaveBeenLastCalledWith({
         projectId: 'p2',
@@ -422,19 +552,9 @@ describe('a project’s rules', () => {
       return kept
     })
     withServices(<Rules />, client)
-    await choose(await screen.findByRole('button', { name: 'force pushing' }), 'Never')
-    await waitFor(() => expect(says('Go ahead')).toBe('They go ahead with git status.'))
-    expect(says('Never')).toBe('Agents never force push.')
-  })
-
-  it('says nothing is let through by a rule yet, and how one gets there; Escape leaves a command being added', async () => {
-    const { client } = fakeClient()
-    withServices(<Rules />, client)
-    expect(await screen.findByText('Nothing goes ahead by a rule yet.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Add a command to Go ahead' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'A command, as it starts' }), 'rm{Escape}')
-    expect(screen.queryByRole('textbox', { name: 'A command, as it starts' })).toBeNull()
-    expect(client.setProjectRules).not.toHaveBeenCalled()
+    await pick('Force push', 'Never')
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Commands' }) && commandsShown()).toEqual(['git status']))
+    expect(rule('Force push').textContent).toBe('Never')
   })
 
   it('names the revision it read when it changes a list, and reads the rules again when they had moved on', async () => {
@@ -444,7 +564,7 @@ describe('a project’s rules', () => {
       new ApiError({ reason: 'RulesChanged', message: "The project's rules changed meanwhile, so that change wasn't made." }),
     )
     withServices(<Both />, client)
-    await choose(await screen.findByRole('button', { name: 'force pushing' }), 'Never')
+    await pick('Force push', 'Never')
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: 3 })))
     expect(await screen.findByText("The project's rules changed meanwhile, so that change wasn't made.")).toBeTruthy()
     await waitFor(() => expect(getProjectRules.mock.calls.length).toBeGreaterThan(1))
@@ -464,8 +584,8 @@ describe('a project’s rules', () => {
       return { ...withChange(projectRules, change), projectId, revision }
     })
     withServices(<Rules />, client)
-    await choose(await screen.findByRole('button', { name: 'force pushing' }), 'The rest')
-    await choose(screen.getByRole('button', { name: 'deploying or publishing' }), 'The rest')
+    await pick('Force push', 'Go ahead')
+    await pick('Deploy or publish', 'Go ahead')
     await waitFor(() => expect(client.setProjectRules).toHaveBeenCalledTimes(2))
     expect(vi.mocked(client.setProjectRules).mock.calls.map(([change]) => change.expectedRevision)).toEqual([3, 4])
     expect(vi.mocked(client.setProjectRules).mock.calls[1]?.[0].alwaysAsk).toEqual([
@@ -583,7 +703,7 @@ describe('a project’s rules', () => {
       setProjectRules: vi.fn(async () => Promise.reject(new ApiError({ reason: 'SqlError', message: 'The disk is full.' }))),
     })
     withServices(<Rules />, client)
-    await choose(await screen.findByRole('button', { name: 'allowed' }), 'Ask me')
+    await pick('Anything else', 'Ask me')
     expect((await screen.findByRole('alert')).textContent).toContain('disk is full')
   })
 })

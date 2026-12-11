@@ -1,0 +1,190 @@
+/* The chats at the home's side, under the projects: their list's sibling, its heading, glyph column and edges. */
+.list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* as the projects' list heads itself */
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 6px 6px 12px;
+}
+.title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--t-1);
+}
+.add {
+  margin-left: auto;
+}
+.lists {
+  display: flex;
+  flex-direction: column;
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A chat: its glyph in the projects' mark column, its title where their names start, when at its end. */
+.item {
+  position: relative;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--t-1);
+  text-align: left;
+  transition: background var(--fast) var(--ease);
+}
+button.row:hover {
+  background: var(--n-1);
+}
+/* pressed, it answers before it opens */
+button.row:active:not([aria-current='true']) {
+  background: var(--pressed-paper);
+}
+/* the chat shown in the middle */
+.row[aria-current='true'] {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+.row:focus-visible,
+.archivedLine:focus-visible {
+  outline: 1.5px solid var(--signal);
+  outline-offset: -1.5px;
+}
+.glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  color: var(--t-3);
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* when, or the dot: as wide as the actions that show over it, so a long title never runs under them */
+.end {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 50px;
+}
+.when {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--t-3);
+}
+
+/*
+ * Pin and Archive, over a row's end: hidden at rest, shown as the row is
+ * hovered or has the focus. What they cover fades as they show, so nothing
+ * moves beside them; always there where nothing hovers.
+ */
+.actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  translate: 0 -50%;
+  transition: opacity var(--fast) var(--ease);
+}
+.withActions .end {
+  transition: opacity var(--fast) var(--ease);
+}
+.withActions:is(:hover, :focus-within) .actions {
+  opacity: 1;
+}
+.withActions:is(:hover, :focus-within) .end {
+  opacity: 0;
+}
+.withActions:hover button.row {
+  background: var(--n-1);
+}
+.withActions:hover button.row[aria-current='true'] {
+  background: var(--paper);
+}
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+  .withActions .end {
+    opacity: 0;
+  }
+}
+
+/* the chats put away: one quiet line, opening to their rows */
+.archived {
+  margin-top: 6px;
+}
+.archivedLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--t-3);
+  text-align: left;
+  transition: color var(--fast) var(--ease);
+}
+.archivedLine:hover {
+  color: var(--t-1);
+}
+.count {
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+
+/* when a chat goes by itself: a small line set apart under the list, in the quietest grey that still reads */
+.note {
+  margin: 10px 12px 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--t-3);
+}
+.empty {
+  margin: 2px 12px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .actions,
+  .withActions .end,
+  .archivedLine {
+    transition: none;
+  }
+}

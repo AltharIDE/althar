@@ -333,4 +333,94 @@ describe('opening the home', () => {
     expect(await screen.findByRole('complementary', { name: 'Projects' })).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('keeps the person’s chats with no project once the last project is gone: the home, not the welcome, and a chat opens', async () => {
+    const place = 'proj_here'
+    const chat = { ...card(), taskId: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready', threadId: 'th_c1' }
+    const { client } = fakeClient({
+      listProjects: vi.fn(async () => ({ cursor: 3, projects: [] })),
+      getMachine: vi.fn(async () => ({
+        system: 'macOS 26.1',
+        cores: 8,
+        memory: 32 * 1024 ** 3,
+        disk: null,
+        git: '2.43.0',
+        chats: { projectId: place, computer: 'This Mac' },
+      })),
+      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [chat as never], calls: [], settledTotal: 0 })),
+      getPins: vi.fn(async () => []),
+      getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
+        snapshot({
+          threadId,
+          project: { id: place, name: 'This Mac' },
+          task: { ...snapshot().task, id: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready' },
+          items: [items.you('Why is my Mac slow?'), items.says('Spotlight is indexing a large folder.')],
+        }),
+      ),
+    })
+    const services = servicesFor(client)
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([startRoute]),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+      context: { client, cache: services.cache },
+    })
+    render(
+      <ServicesProvider value={services}>
+        <RouterProvider router={router} />
+      </ServicesProvider>,
+    )
+    const chats = within(await screen.findByRole('region', { name: 'Chats' }))
+    await userEvent.click(chats.getByRole('button', { name: /^Why is my Mac slow\?/ }))
+    expect(await screen.findByText('Spotlight is indexing a large folder.')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
+  })
+})
+
+describe('a chat’s thread reached in a window that holds none of it', () => {
+  it('opens on the home, among the chats, once its thread is read', async () => {
+    const place = 'proj_here'
+    const { client } = fakeClient({
+      listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
+      getMachine: vi.fn(async () => ({
+        system: 'macOS 26.1',
+        cores: 8,
+        memory: 32 * 1024 ** 3,
+        disk: null,
+        git: '2.43.0',
+        chats: { projectId: place, computer: 'This Mac' },
+      })),
+      getBoard: vi.fn(async ({ projectId }: { projectId: string }) => ({
+        cursor: 1,
+        tasks:
+          projectId === place
+            ? [{ ...card(), taskId: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready', threadId: 'th_c1' } as never]
+            : [],
+        calls: [],
+        settledTotal: 0,
+      })),
+      getPins: vi.fn(async () => []),
+      getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
+        snapshot({
+          threadId,
+          project: { id: place, name: 'This Mac' },
+          task: { ...snapshot().task, id: 'c1', title: 'Why is my Mac slow?', scratch: true, phase: 'ready' },
+          items: [items.you('Why is my Mac slow?'), items.says('Spotlight is indexing a large folder.')],
+        }),
+      ),
+    })
+    const services = servicesFor(client)
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([startRoute, taskRoute]),
+      history: createMemoryHistory({ initialEntries: ['/threads/th_c1'] }),
+      context: { client, cache: services.cache },
+    })
+    render(
+      <ServicesProvider value={services}>
+        <RouterProvider router={router} />
+      </ServicesProvider>,
+    )
+    await waitFor(() => expect(router.state.location.search).toEqual({ chat: 'c1' }))
+    expect(router.state.location.pathname).toBe('/')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Why is my Mac slow?' })).toBeTruthy()
+  })
 })
