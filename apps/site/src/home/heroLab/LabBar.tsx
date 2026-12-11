@@ -8,9 +8,9 @@ import type { StepsLook } from './sections/Steps'
  * PROTOTYPE (heroLab): the bar along the window's foot that swaps, in place,
  * the review's three steps under its graph (1 to 4), a texture under the
  * page (F to I), the nav (A to E), the phone app's tilt (J, K) and how
- * Drawn's three steps are linked (L to R), by its buttons or those keys. The
- * address keeps them all (`?steps=2&texture=g&nav=a&tilt=j&link=m`), so a
- * reload or a
+ * Drawn's three steps are linked (L to R) and the design section (S to U),
+ * by its buttons or those keys. The address keeps them all
+ * (`?steps=2&texture=g&nav=a&tilt=j&link=m&canvas=s`), so a reload or a
  * shared link opens on them. Short of room, it goes onto another line, a
  * group whole; over the dock, it stands above it.
  */
@@ -71,6 +71,14 @@ const GROUPS = {
       { id: 'r', name: 'Stepper', note: 'The three numbered on a rail along the frames’ tops, filling as the change is handed on' },
     ],
   },
+  canvas: {
+    name: 'Design',
+    options: [
+      { id: 's', name: 'Canvas', note: 'The composer on a canvas, the pages its agents drew, a note and three cursors round it' },
+      { id: 't', name: 'Point', note: 'The app’s canvas on its floor: point at the headline, say it, and the agent draws v2' },
+      { id: 'u', name: 'Wall', note: 'A wall of boards round the heading, comments and arrows on it, the nearest out of focus' },
+    ],
+  },
 } as const
 
 type Key = keyof typeof GROUPS
@@ -82,14 +90,17 @@ export type TexturePick = 'f' | 'g' | 'h' | 'i'
 export type TiltPick = 'j' | 'k'
 /** How Drawn's three steps are linked: apart, a wire, one ground, joins, carried, a track, a stepper. */
 export type LinkPick = 'l' | 'm' | 'n' | 'o' | 'p' | 'q' | 'r'
+/** The design section: a canvas, pointing at one, a wall. */
+export type CanvasPick = 's' | 't' | 'u'
 interface Picked {
   steps: StepsLook
   texture: TexturePick
   nav: NavPick
   tilt: TiltPick
   link: LinkPick
+  canvas: CanvasPick
 }
-const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j', link: 'l' }
+const FIRST: Picked = { steps: '2', texture: 'f', nav: 'a', tilt: 'j', link: 'l', canvas: 's' }
 const KEYS = Object.keys(GROUPS) as Key[]
 
 const groupOf = (v: string): Key | undefined => KEYS.find((k) => GROUPS[k].options.some((o) => o.id === v))
@@ -139,7 +150,7 @@ export function LabBar(lab: ReturnType<typeof useLab>) {
     <div
       className={cx(s.bar, lab.nav === 'e' && s.raised)}
       role="group"
-      aria-label="Directions for the review’s steps, the page’s texture, the nav, the phone app’s tilt and how the steps are linked (prototype)"
+      aria-label="Directions for the review’s steps, the page’s texture, the nav, the phone app’s tilt, how the steps are linked and the design section (prototype)"
     >
       {KEYS.map((k) => (
         <span key={k} className={s.group}>

@@ -1,0 +1,24 @@
+/* PROTOTYPE (heroLab): the design section, A, Canvas (Float.tsx): the composer on a canvas, what its canvases hold laid round it. */
+
+.stage { position: relative; aspect-ratio: 1272 / 700; margin-top: 44px; }
+.floor { inset: -4% -6% -10%; }
+.plate { position: absolute; top: 20%; left: 17%; z-index: 1; width: 66%; height: 62%; border-radius: 22px; background: color-mix(in srgb, #302412 6.5%, var(--paper, #f6f4ee)); box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.04); }
+.composer { position: absolute; top: 53%; left: 50%; z-index: 5; width: 470px; translate: -50% -50%; zoom: 1.24; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.05), 0 26px 50px -26px rgba(20, 24, 70, 0.35); }
+.composer textarea { font: inherit; font-size: 14px; letter-spacing: -0.01em; }
+
+@media (max-width: 1000px) {
+  .stage { aspect-ratio: 1 / 0.72; }
+  .type, .light, .swatches { display: none; }
+  .composer { width: 440px; zoom: 1.08; }
+  .plate { left: 12%; width: 76%; }
+}
+@media (max-width: 699px) {
+  .stage { aspect-ratio: 390 / 560; margin: 36px calc(-1 * var(--gut)) 0; }
+  .plate { top: 26%; left: 4%; width: 92%; height: 52%; }
+  .composer { top: 54%; width: 90%; zoom: 1; }
+  .signin, .swatches, .ana { display: none; }
+  .note { top: 3% !important; left: 5% !important; width: 132px !important; padding: 12px 12px 10px; }
+  .payouts { top: 9% !important; left: 50% !important; width: 44% !important; }
+  .you { top: 21% !important; left: 40% !important; }
+  .agent { top: 76% !important; left: 62% !important; }
+}

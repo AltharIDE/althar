@@ -13,7 +13,8 @@ import st from '../story/Story.module.css'
 import { AnyMark } from './Foot'
 import { Grid } from './features/Grid'
 import { HeroB } from './HeroB'
-import { LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
+import { Canvas, type CanvasLook } from './canvas/Canvas'
+import { type CanvasPick, LabBar, type LinkPick, type NavPick, type TexturePick, useLab } from './LabBar'
 import { type LabLook, LabNav } from './nav/LabNav'
 import { Discord } from './sections/Discord'
 import { Gallery } from './sections/Gallery'
@@ -53,6 +54,8 @@ const LINKS: Record<LinkPick, StepsLink> = {
   q: 'track',
   r: 'stepper',
 }
+/** The design section, by its key. */
+const CANVASES: Record<CanvasPick, CanvasLook> = { s: 'float', t: 'point', u: 'wall' }
 /** The lab's texture, by its key. */
 const TEXTURE: Record<TexturePick, TextureKind> = { f: 'plain', g: 'grain', h: 'rules', i: 'hatch' }
 
@@ -80,13 +83,15 @@ export function NewHome() {
           <Pocket tilt={lab.tilt === 'k' ? 'scene' : 'cards'} />
           <Join kind={texture} n={3} name="Review" />
           <Reviewed look={lab.steps} link={LINKS[lab.link]} />
-          <Join kind={texture} n={4} name="Community" />
+          <Join kind={texture} n={4} name="Design" />
+          <Canvas look={CANVASES[lab.canvas]} />
+          <Join kind={texture} n={5} name="Community" />
           <Discord />
-          <Join kind={texture} n={5} name="Connections" />
+          <Join kind={texture} n={6} name="Connections" />
           <Connect paper groups={WORKS_WITH} />
-          <Join kind={texture} n={6} name="Notch" />
+          <Join kind={texture} n={7} name="Notch" />
           <Notch />
-          <Join kind={texture} n={7} name="Inside" />
+          <Join kind={texture} n={8} name="Inside" />
           <Gallery />
         </Texture>
         <End />

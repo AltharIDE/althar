@@ -1,0 +1,6 @@
+/* PROTOTYPE (heroLab): the design section (Canvas.tsx), on the phone app's measure and heading (Pocket.module.css). */
+
+.canvas { isolation: isolate; }
+/* On the wall, the heading stands among the boards, a little smaller, the room over it given to them. */
+.canvas:has([data-seen], [data-wall]) { padding-top: 96px; }
+.inWall { max-width: none; }
