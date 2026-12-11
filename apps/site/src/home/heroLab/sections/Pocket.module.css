@@ -12,22 +12,22 @@
 .soon { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 15px 0 13px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: var(--t-1); background: rgba(48, 36, 18, 0.06); }
 .soon i { width: 7px; height: 7px; border-radius: 50%; background: var(--cobalt); box-shadow: 0 0 0 4px rgba(43, 59, 255, 0.14); }
 
-/* A notification, as a phone shows one: glass, the app's mark, two lines, turned a little in the desk's space toward the phone it came from. */
-.note { --rx: 0deg; --ry: 0deg; --rz: 0deg; position: absolute; z-index: 3; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; width: 330px; padding: 12px 16px 12px 12px; border-radius: 22px; font-size: 14px; line-height: 1.35; text-align: left; color: var(--t-1); background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 0 0 0.5px rgba(20, 20, 28, 0.08), 0 24px 44px -22px rgba(20, 24, 80, 0.4); transform: rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz)); animation: float 8s ease-in-out infinite; }
+/* A notification, as a phone shows one: glass, the app's mark, two lines, each turned a little toward the phone and tipped back, in a depth of its own. */
+.note { --rx: 0deg; --ry: 0deg; position: absolute; z-index: 3; display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 12px; width: 330px; padding: 12px 16px 12px 12px; border-radius: 22px; font-size: 14px; line-height: 1.35; text-align: left; color: var(--t-1); background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); box-shadow: 0 0 0 0.5px rgba(20, 20, 28, 0.08), 0 24px 44px -22px rgba(20, 24, 80, 0.4); transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)); animation: float 8s ease-in-out infinite; }
 .app { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; color: #fff; background: var(--cobalt); }
 .noteText { display: grid; gap: 1px; min-width: 0; }
 .noteText > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--t-2); }
 .noteTop { display: flex; justify-content: space-between; gap: 10px; }
 .noteTop b { font-weight: 600; }
 .noteTop time { flex: none; font-size: 12.5px; color: var(--t-3); }
-@keyframes float { 50% { transform: translateY(-7px) rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz)); } }
+@keyframes float { 50% { transform: perspective(900px) translateY(-7px) rotateX(var(--rx)) rotateY(var(--ry)); } }
 
 /* The phone standing in Aurora's light, as the hero's window does, what it would tell you beside it. */
-.desk { position: relative; height: 680px; perspective: 1400px; perspective-origin: 50% 42%; margin-top: 60px; overflow: hidden; border-radius: 22px; background-color: #f1efe8; background-position: center 78%; background-size: cover; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
+.desk { position: relative; height: 680px; margin-top: 60px; overflow: hidden; border-radius: 22px; background-color: #f1efe8; background-position: center 78%; background-size: cover; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
 .desk .deskPhone { position: absolute; left: 50%; top: 64px; width: 340px; translate: -50% 0; }
-.n1 { --rx: 10deg; --ry: 24deg; --rz: -1.5deg; left: 6%; top: 128px; }
-.n2 { --rx: 10deg; --ry: -24deg; --rz: 1.5deg; right: 6%; top: 262px; animation-delay: -2.7s; }
-.n3 { --rx: 10deg; --ry: 26deg; --rz: 0.5deg; left: 9%; top: 396px; animation-delay: -5.3s; }
+.n1 { --rx: 7deg; --ry: 15deg; left: 6%; top: 128px; }
+.n2 { --rx: 7deg; --ry: -15deg; right: 6%; top: 262px; animation-delay: -2.7s; }
+.n3 { --rx: 7deg; --ry: 15deg; left: 9%; top: 396px; animation-delay: -5.3s; }
 
 @media (max-width: 1180px) {
   .n3 { display: none; }
@@ -38,7 +38,7 @@
   .desk { height: 620px; }
   .n2 { display: none; }
   /* Narrower, what it tells you lands on the phone itself, as it would. */
-  .n1 { --rx: 16deg; --ry: -6deg; --rz: 0.8deg; left: 50%; top: 112px; width: 306px; translate: -50% 0; }
+  .n1 { --rx: 14deg; --ry: 0deg; left: 50%; top: 112px; width: 306px; translate: -50% 0; }
 }
 @media (max-width: 699px) {
   .pocket { padding-top: 104px; }
