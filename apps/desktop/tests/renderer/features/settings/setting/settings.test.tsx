@@ -489,7 +489,7 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('list', { name: 'Codex accounts' })).toBeNull()
   })
 
-  it('asks for no sign-in to an account the person paused, its tab with no dot', async () => {
+  it('asks for no sign-in to an account the person paused: its agent says it is paused, and nothing needs them', async () => {
     const { client } = fakeClient({
       status: vi.fn(async () => ({
         ...status,
@@ -500,8 +500,12 @@ describe('the Settings tab', () => {
       })),
     })
     withServices(<Settings />, client)
-    expect(await screen.findByRole('tab', { name: 'OpenCode' })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: /needs you/ })).toBeNull()
+    const agents = await screen.findByRole('list', { name: 'Agents' })
+    expect(within(agents).getByRole('button', { name: /^OpenCode\s*Paused/ })).toBeTruthy()
+    expect(sections().getByRole('button', { name: /^Agents/ }).textContent).toBe('Agents')
+    await openAgent('OpenCode')
+    expect(within(screen.getByRole('list', { name: 'OpenCode accounts' })).getByText('Paused')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 
   it('switches each agent’s models on and off beside its accounts, named as people know them', async () => {

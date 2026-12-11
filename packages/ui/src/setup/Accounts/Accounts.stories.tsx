@@ -336,6 +336,13 @@ function Pausable(args: AccountsProps) {
   )
 }
 
+/** A row keeps its ⋯ out of the pointer's way until it is hovered or has focus: focused first, then pressed. */
+async function openMenu(canvasElement: HTMLElement, name: string) {
+  const more = within(canvasElement).getByRole('button', { name })
+  more.focus()
+  await userEvent.click(more)
+}
+
 /** A paused account stays in its place, signed in, and says Paused where it would say what pays; its menu has Resume in place of Pause, and it is never offered a sign-in. */
 export const Paused: Story = {
   args: { accounts: ACCOUNTS.map((account) => (account.id === 'acc_usual' ? { ...account, paused: true } : account)), onPause: fn() },
@@ -344,13 +351,15 @@ export const Paused: Story = {
     const c = within(canvasElement)
     await expect(c.getByText('Paused')).toBeInTheDocument()
     // Its plan's word gives way to Paused, and the others are as they were.
-    await expect(c.getAllByText('ChatGPT Pro')).toHaveLength(1)
-    await userEvent.click(c.getByRole('button', { name: 'More for Personal' }))
+    await expect(c.queryByText('ChatGPT Pro')).not.toBeInTheDocument()
+    await expect(c.getByText('ChatGPT Team')).toBeInTheDocument()
+    await openMenu(canvasElement, 'More for Personal')
     await userEvent.click(within(document.body).getByRole('menuitem', { name: /Resume/ }))
     await expect(args.onPause).toHaveBeenCalledWith('acc_usual', false)
     // At once: it shows as it was, and Pause is offered again.
     await waitFor(() => expect(c.queryByText('Paused')).not.toBeInTheDocument())
-    await userEvent.click(c.getByRole('button', { name: 'More for Northwind' }))
+    await waitFor(() => expect(within(document.body).queryByRole('menu')).not.toBeInTheDocument())
+    await openMenu(canvasElement, 'More for Northwind')
     await userEvent.click(within(document.body).getByRole('menuitem', { name: /Pause/ }))
     await expect(args.onPause).toHaveBeenCalledWith('acc_work', true)
     await expect(c.getByText('Paused')).toBeInTheDocument()
@@ -363,7 +372,7 @@ const PAUSED_PERSONAL = ACCOUNTS.map((account) => (account.id === 'acc_usual' ? 
 export const PauseMenu: Story = {
   args: { accounts: PAUSED_PERSONAL, onPause: fn(), onRename: fn(), onMove: fn(), onRemove: fn() },
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for Northwind' }))
+    await openMenu(canvasElement, 'More for Northwind')
     await expect(within(document.body).getByRole('menuitem', { name: /Pause/ })).toBeInTheDocument()
   },
 }
@@ -372,7 +381,7 @@ export const PauseMenu: Story = {
 export const ResumeMenu: Story = {
   args: PauseMenu.args,
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for Personal' }))
+    await openMenu(canvasElement, 'More for Personal')
     await expect(within(document.body).getByRole('menuitem', { name: /Resume/ })).toBeInTheDocument()
   },
 }
