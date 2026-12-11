@@ -70,7 +70,10 @@ export function useAsk({
     }
     keepAsked({ place, lead: chosen })
     draftSent(draftKey.home)
-    void sayToCoordinator(place, words)
+    // Given back unsaid, the project left before its view took them, they wait in the home's composer again; refused, in the project's.
+    void sayToCoordinator(place, words).then((said) => {
+      if (said === 'unclaimed') setDraftText(draftKey.home, (now) => (now.trim() === '' ? words : now))
+    })
     onTalk(place)
     return true
   }

@@ -316,7 +316,12 @@ what follows.
   among the archived at once, but is archived only once the coordinator
   has taken the message; where it hasn't, or nothing the person said is
   found, it is back as it was, with a line saying why, and the words wait
-  in the project's composer.
+  in the project's composer. Where the project's conversation never took
+  the message (the person left the project before it was read, it
+  couldn't be read, or the project didn't open within ten seconds), the
+  message is withdrawn, never said later, and the chat is back with a
+  line too (`openCoordinator.ts`); the home's own ask gets its words back
+  in its composer so.
 - **Pinned** by its row's or its own Pin: the person's own mark, never
   the task's, so another person in the same project sees none of it
   (`pins`, `PinTask`, `GetPins`). Pinned ones head the list, the last
@@ -327,7 +332,10 @@ what follows.
   (`ComputerChats.archive`, hourly). That is read again in the transaction
   that settles it (`Tasks.putAway`), so a chat said to, pinned or asking
   since the sweep found it stays as it is, and a quiet one is settled
-  without stopping anything or letting anything go. Archived
+  without stopping anything or letting anything go. Writing to a chat
+  brings it back and keeps what was said in the same turn of the task
+  (`Tasks.writtenTo`), so the sweep waits for a message on its way and
+  then leaves the chat be. Archived
   chats fold under the list; written to, one is open again
   (`Tasks.bringBack`).
 - **Its calls** wait in Needs you, on the home and the edge, under the

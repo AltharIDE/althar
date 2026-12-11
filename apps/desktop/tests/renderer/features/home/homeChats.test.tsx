@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardSnapshot, type BoardTask, type Machine, type ProjectSummary } from '@althar/contracts'
@@ -9,7 +9,7 @@ import type { Client } from '../../../../src/renderer/data/client'
 import { HomeView } from '../../../../src/renderer/features/home/HomeView'
 import { useHome } from '../../../../src/renderer/features/home/useHome'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
-import { useCoordinatorWanted } from '../../../../src/renderer/shared/composer/openCoordinator'
+import { useCoordinatorShown, useCoordinatorWanted } from '../../../../src/renderer/shared/composer/openCoordinator'
 import { card, fakeClient, home, items, project, snapshot } from '../../../fixtures'
 import { withServices } from '../../../render'
 
@@ -94,6 +94,12 @@ function Coordinator({
     onWords(words)
     return Promise.resolve(takes)
   })
+  return null
+}
+
+/** A project's screen shown, its conversation not read yet. */
+function Shown({ projectId }: { projectId: string }) {
+  useCoordinatorShown(projectId, false)
   return null
 }
 
@@ -327,6 +333,43 @@ describe('the chats at the home’s side', () => {
     expect(await screen.findByText('Couldn’t hand “Why is my Mac slow?” to halyard. Its coordinator didn’t take the message.')).toBeTruthy()
     expect(client.markTaskDone).not.toHaveBeenCalled()
     expect(rows()).toContain('Why is my Mac slow?')
+  })
+
+  it('keeps the chat as it was, with why, where the person leaves the project before its coordinator had the message', async () => {
+    const heard = vi.fn()
+    const { client } = ours()
+    // The project's screen, shown with its conversation still being read, until the person leaves it.
+    const leaving = new EventTarget()
+    function Project() {
+      const [shown, setShown] = useState(true)
+      useEffect(() => {
+        const left = () => setShown(false)
+        leaving.addEventListener('leave', left)
+        return () => leaving.removeEventListener('leave', left)
+      }, [])
+      return shown ? <Shown projectId="p2" /> : null
+    }
+    withServices(
+      <>
+        <Home />
+        <Project />
+      </>,
+      client,
+    )
+    await makeItATask()
+    // Read from the chat's thread, the message waits for the project's conversation...
+    await waitFor(() => expect(client.getThread).toHaveBeenCalled())
+    await act(async () => {})
+    act(() => void leaving.dispatchEvent(new Event('leave')))
+    // ...which the person left before it was read: the chat is back, and the message never goes.
+    expect(
+      await screen.findByText('Couldn’t hand “Why is my Mac slow?” to halyard. The message didn’t reach its coordinator.'),
+    ).toBeTruthy()
+    expect(client.markTaskDone).not.toHaveBeenCalled()
+    expect(rows()).toContain('Why is my Mac slow?')
+    withServices(<Coordinator projectId="p2" onWords={heard} />, client)
+    await act(async () => {})
+    expect(heard).not.toHaveBeenCalled()
   })
 
   it('hands over all the person said in a chat longer than a page, read from its thread, not what the window holds', async () => {

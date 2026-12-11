@@ -42,6 +42,7 @@ export const chatsText = {
   handOffFailed: (title: string, project: string, why: string) => `Couldn’t hand ${title} to ${project}. ${why}`,
   nothingSaid: 'Nothing you said in it was found to hand over.',
   notTaken: 'Its coordinator didn’t take the message.',
+  notReached: 'The message didn’t reach its coordinator.',
 }
 
 /** Why a chat wasn't handed over, in its words: nothing of the person's in it, or the coordinator didn't take it. */
@@ -305,7 +306,10 @@ export function useChats({
       send: async () => {
         const said = await saidInChat(client, threadId)
         if (said.length === 0) throw new NotHandedOver(chatsText.nothingSaid)
-        if (!(await sayToCoordinator(project.id, taskOfChat(title, said)))) throw new NotHandedOver(chatsText.notTaken)
+        const answered = await sayToCoordinator(project.id, taskOfChat(title, said))
+        if (answered === 'refused') throw new NotHandedOver(chatsText.notTaken)
+        // Its project left, or its conversation not read, before it was said: never said later, and the chat stays.
+        if (answered === 'unclaimed') throw new NotHandedOver(chatsText.notReached)
       },
       kept: () => {
         archive(taskId)

@@ -13,7 +13,7 @@ import { HomeView } from '../../../../src/renderer/features/home/HomeView'
 import { useHome } from '../../../../src/renderer/features/home/useHome'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
 import { makeRouter } from '../../../../src/renderer/router'
-import { useCoordinatorWanted } from '../../../../src/renderer/shared/composer/openCoordinator'
+import { useCoordinatorShown, useCoordinatorWanted } from '../../../../src/renderer/shared/composer/openCoordinator'
 import { fakeClient, home, project, task } from '../../../fixtures'
 import { servicesFor, withServices } from '../../../render'
 
@@ -84,6 +84,20 @@ describe('the home’s ask', () => {
     expect(onTalk).toHaveBeenCalledWith('p1')
     expect(ask.value).toBe('')
     expect(client.startTask).not.toHaveBeenCalled()
+  })
+
+  it('brings the words back to the ask where the project’s conversation couldn’t take them', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [project, halyard] })) })
+    // The project's screen, its conversation not read for good.
+    function Failed() {
+      useCoordinatorShown('p1', true)
+      return null
+    }
+    withServices(<Home />, client)
+    const ask = await field('Ask anything in kestrel')
+    await userEvent.type(ask, 'Why does the build take so long?{Enter}')
+    withServices(<Failed />, client)
+    await waitFor(() => expect(ask.value).toBe('Why does the build take so long?'))
   })
 
   it('goes where the person picks, and asks there again next time', async () => {

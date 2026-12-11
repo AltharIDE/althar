@@ -497,7 +497,8 @@ describe('chats with no project, on the person’s own computer', () => {
             }),
           ),
         )
-        yield* Effect.sleep('100 millis')
+        // Given every chance to go: unheld, it would put the chat away now.
+        yield* Effect.repeat(Effect.yieldNow, { times: 200 })
         const [held] = yield* sql((sql) => sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${chat.id}`)
         assert.strictEqual(held?.state, 'open')
         yield* Deferred.succeed(gate, undefined)
