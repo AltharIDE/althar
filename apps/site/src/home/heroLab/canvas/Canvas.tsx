@@ -27,7 +27,7 @@ export function Head({ className }: { className?: string }) {
         {SOON}
       </p>
       <h2 id="canvas-h" className={pk.title}>
-        Point at it. <em>Say what you think.</em>
+        The IDE for <em>creative folks.</em>
       </h2>
       <p className={pk.line}>{LINE}</p>
     </div>
