@@ -35,6 +35,18 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.12.1',
+    date: '2026-12-11',
+    title: 'Knitted Christmas icons',
+    changes: [
+      { kind: 'new', text: 'Cranberry and Spruce: Jumper in red and in green, in Settings until 15 January.' },
+      {
+        kind: 'improved',
+        text: 'First snow and Silent night are knitted now, like Jumper and Fireside. Gingerbread and Cocoa are gone, and Althar shows Cobalt if you had one.',
+      },
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-14',
     title: 'Polish and fixes',
@@ -65,7 +77,15 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and a lead there carries on through a dropped connection or a short sleep of the home.',
+        text: 'Updated workers get a task’s code from your code host, with your home’s sign-in lent where it has one, and can review it and push its branch from there.',
+      },
+      {
+        kind: 'new',
+        text: 'A worker keeps each task’s folder, so its builds stay and a setup that passed usually isn’t run again.',
+      },
+      {
+        kind: 'new',
+        text: 'Workers take several tasks at once with every agent, open their previews beside the conversation, and on an updated one a lead carries on through a dropped connection or however long the home is away.',
       },
       {
         kind: 'new',
@@ -133,6 +153,10 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
+        text: 'On a GitHub branch without a merge queue, a merge you ask a lead or the coordinator for uses auto-merge where allowed, and waits for required checks that haven’t started.',
+      },
+      {
+        kind: 'improved',
         text: 'A plan’s reviewer stays as planned, and Althar never picks one that’s signed out.',
       },
       {
@@ -185,7 +209,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A worker updates once its tasks are done, and steps back where a new release doesn’t stay up; a home keeps workers a version behind it.',
+        text: 'A worker moves to its home’s release once its tasks are done, or with Update anyway, which stops what runs there. Update the home first: a 0.4.0 worker needs a 0.4.0 home or this app.',
+      },
+      {
+        kind: 'improved',
+        text: 'The load popover shows each worker’s CPU, memory and agents.',
       },
       {
         kind: 'improved',
@@ -212,8 +240,20 @@ const WRITTEN: readonly Release[] = [
         text: 'Althar’s log says why an agent didn’t start, on a worker too.',
       },
       {
+        kind: 'improved',
+        text: 'Finished compactions, an agent’s own too, say their token counts where the agent reports them.',
+      },
+      {
         kind: 'fixed',
         text: 'Codex reviewers’ reports reach Althar again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task whose work merged on your code host settles as done, and isn’t offered a merge into a main that’s behind.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A rename that only changes a name’s case no longer fails a task on a worker.',
       },
       {
         kind: 'fixed',

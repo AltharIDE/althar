@@ -174,9 +174,23 @@ describe('a worker that runs tasks side by side, as Settings › Computers lists
       const none = yield* listed([])
       assert.deepStrictEqual(none?.tasks, [], 'the folder it keeps open is no task at work')
       assert.isNull(none?.task ?? null)
+      assert.strictEqual(none?.activity, 'idle', 'its last task stopped, it is at rest')
       assert.isFalse(none?.busy)
       assert.isTrue(none?.inUse, 'the folder it keeps open keeps it from being taken out')
       assert.isTrue((yield* listed([first.taskId, second.taskId], true))?.busy, 'at its number, it is full')
+      // An update asked for, or waiting on its tasks, is none under way: it works on, or rests, until it starts.
+      const updated = (update: { state: 'asked' | 'waiting' | 'started' }, running: ReadonlyArray<string>) =>
+        Effect.map(
+          homeWorkers(
+            platform(() => [{ ...worker, updating: true, update }]),
+            new Map([['hermes-box', load(running, true)]]),
+          ),
+          (all) => all.workers[0]?.activity,
+        )
+      assert.strictEqual(yield* updated({ state: 'waiting' }, [first.taskId]), 'working')
+      assert.strictEqual(yield* updated({ state: 'asked' }, [first.taskId]), 'working')
+      assert.strictEqual(yield* updated({ state: 'waiting' }, []), 'idle')
+      assert.strictEqual(yield* updated({ state: 'started' }, [first.taskId]), 'updating')
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
 })

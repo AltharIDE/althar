@@ -36,7 +36,6 @@ import {
   type ThreadContext,
   type Why,
   asTold,
-  compactedSpan,
   compactedWords,
   errorClassOf,
   foldersOf,
@@ -47,7 +46,7 @@ import {
   sentWithWords,
 } from '../state'
 import type { Setups } from '../../workspace/launches/setups'
-import { addItem, recorder } from '../../store/threads/threads'
+import { addItem, compactedSpan, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
 import type { BackgroundService } from '../../kit/background/background'
@@ -374,6 +373,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
+  const movingNow = (running: Running) => running.moving === true
+
   const undoing = new Map<string, Deferred.Deferred<void>>()
 
   const idleDue = (running: Running) => Effect.map(Clock.currentTimeMillis, (now) => idleCompactionDue(running, now, compactionIdle))
@@ -397,6 +399,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if (autoCompact && !(yield* idleCanStart)) return false
       // A model or effort chosen from here is kept for the turn after this one: it is the lead as it stands now that goes out.
       running.leadHeld = true
+      // A move held for while it got here (an idle compaction's look waits) takes it: nothing is delivered under it.
+      if (movingNow(running)) return false
       if (!autoCompact) yield* inputBatches.ready(thread.threadId)
       // From here to its prompt going out is the turn getting ready, which its timings keep (times.ts).
       const readying = yield* Clock.currentTimeMillis
@@ -722,7 +726,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
       running.turnRunning = true
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       running.turnStartedAt = yield* Clock.currentTimeMillis
       const ready = running.turnStartedAt - readying
       // The agent's first word, thought or call: how long the model took before it said anything.
@@ -839,6 +843,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         threadId: thread.threadId,
         sessionId: running.sessionId,
         deliveryId: turnId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: running.requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: running.entry.definition.name, leadId: running.entry.definition.id } : {}),
@@ -1087,6 +1092,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         ...(errorClass === undefined ? {} : { errorClass }),
         ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
         ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
+        // Who stopped it, as they named themselves stopping it, or the agent ending its turn itself (on a refusal, say);
+        // nobody where nothing said.
+        ...(state !== 'interrupted'
+          ? {}
+          : running.stoppedBy !== undefined
+            ? { stoppedBy: running.stoppedBy }
+            : !prevented && ended?.stoppedItself !== undefined
+              ? {
+                  stoppedBy: 'agent' as const,
+                  ...(ended.stoppedItself.refused === undefined ? {} : { refused: ended.stoppedItself.refused }),
+                }
+              : {}),
       }
       // What the turn did to its agent's context is in its thread before the turn reads as over, so one that reads the
       // thread once it is over reads that too: its compaction's line, settled and saying how far it took the context, or one
@@ -1228,13 +1245,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
       if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
       // The person stopped it: the thread says so where it stopped.
-      if (state === 'interrupted' && running.stoppedByPerson)
+      if (state === 'interrupted' && running.stoppedBy === 'person')
         yield* addItem(
           { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
           'notice',
           { source: 'runtime', severity: 'info', role: 'interrupted', title: INTERRUPTED },
         )
-      running.stoppedByPerson = false
+      running.stoppedBy = undefined
       if (
         compacted !== undefined &&
         running.compacted === compacted &&

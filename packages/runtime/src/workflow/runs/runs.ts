@@ -33,7 +33,7 @@ import { Issues } from '../../connections/issues/issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from '../../store/threads/lastMessage'
 import { LeftBehind } from '../tasks/leftBehind'
 import { Limits, type ModelChoice, noReportWords } from '../../agents/accounts/limits'
-import type { LiveEvent } from '../../store/instance/live'
+import type { LiveEvent, TurnStopper } from '../../store/instance/live'
 import { type MoveConsent, type Moved, dropMove } from '../../workspace/worktrees/local'
 import { lastDone } from '../../store/threads/lastDone'
 import { carryOnLost } from './lostLead'
@@ -85,7 +85,7 @@ import {
   waitingOf,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
-import { homeFirst } from '../../store/plans/workerExecution'
+import { homeFirst } from '../../workspace/workers/workerPush'
 import { type Placed, makeRunRecovery } from './recovery'
 import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
@@ -102,6 +102,22 @@ import { ToolRefused } from '../../kit/errors/toolErrors'
 import { stuckWhyOf, summarize } from '../../store/words/words'
 
 /** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
+/** Why a review stopped, by who stopped its reviewer's turn, as its card and the task's thread say it. */
+const STOPPED_REVIEW: Record<TurnStopper | 'unsaid', { readonly title: string; readonly detail: string }> = {
+  person: { title: 'you interrupted it', detail: 'You interrupted it.' },
+  task_stop: { title: 'its turn was stopped with stop_task', detail: 'Its turn was stopped with stop_task, by the coordinator or a lead.' },
+  stall: {
+    title: 'Althar stopped its turn to tell it something',
+    detail: 'Althar stopped its turn to tell it something, before it reported.',
+  },
+  loop: { title: 'it kept repeating a command', detail: 'It kept repeating a command, so Althar stopped its turn.' },
+  connection: {
+    title: "its agent couldn't reach its service",
+    detail: "Althar stopped its turn while its agent couldn't reach its service, before it reported.",
+  },
+  unsaid: { title: 'its turn was stopped before it reported', detail: 'Its turn was stopped before it reported.' },
+}
+
 const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })))
 
 export class Runs extends Context.Service<
@@ -346,10 +362,11 @@ export class Runs extends Context.Service<
       readonly fromLastTurn?: boolean
     }): Effect.Effect<TaskPlaced, unknown>
     /**
-     * Points a running task at another branch to work toward (a task is a conversation plus parts, "Changing the branch a
-     * task works toward"), or its default with null: between its lead's turns, the person's word waiting for one under way;
-     * its lead's own, from its tool, at once. A conflict goes to its lead; a change pushed already opens its new pull
-     * request into the new branch, unless it waits for Ship. What it did, in words.
+     * Points a task at another branch to work toward (a task is a conversation plus parts, "Changing the branch a task works
+     * toward"), or its default with null, at whatever stage it is. Its lead's own word, from its tool, moves it at once.
+     * Anyone else's is answered at once and moved behind the call: the branch fetched, then, between its lead's turns, the
+     * change moved, with a line in the task's thread however it went. A conflict goes to its lead; a change pushed already
+     * opens its new pull request into the new branch, unless it waits for Ship. What it did, or what it does now, in words.
      */
     workToward(input: {
       readonly taskId: string
@@ -357,6 +374,8 @@ export class Runs extends Context.Service<
       readonly change?: string | null
       /** Its lead asked, in its turn: no turn to wait for. */
       readonly byLead?: boolean
+      /** Who asked, where it isn't the person. */
+      readonly actorId?: ActorId
     }): Effect.Effect<ReadonlyArray<string>, unknown>
   }
 >()('@althar/runtime/Runs') {
@@ -1962,11 +1981,15 @@ export class Runs extends Context.Service<
           )
             return
           const on = yield* stepOn(event.threadId)
-          // A turn the person interrupted is theirs to carry on; a round of work it left with nothing new goes back where it was.
-          if (event._tag === 'TurnEnded' && event.state === 'interrupted') {
+          // A turn someone stopped is theirs to carry on; a round of work it left with nothing new goes back where it was. A
+          // reviewer's turn its agent ended itself, as an agent whose every refusal ends its turn does, owes its report as any
+          // other: it is reminded in the same session, then handed on, below. Another step's, a lead's, stays where it ended.
+          const reviewerEndedIt = event._tag === 'TurnEnded' && event.stoppedBy === 'agent' && on?.step === 'review'
+          if (event._tag === 'TurnEnded' && event.state === 'interrupted' && !reviewerEndedIt) {
             // Another agent is taking the thread over: its own session ending says so, and the step carries on there.
-            const [ended] = yield* sql<{ sessionId: string | null }>`
-              SELECT provider_session_id AS sessionId FROM turn_deliveries WHERE id = ${event.turnId}`
+            const [ended] = yield* sql<{ sessionId: string | null; agentId: string | null }>`
+              SELECT d.provider_session_id AS sessionId, s.agent_id AS agentId FROM turn_deliveries d
+              LEFT JOIN provider_sessions s ON s.id = d.provider_session_id WHERE d.id = ${event.turnId}`
             const [newer] = yield* sql<{ id: string }>`
               SELECT id FROM provider_sessions WHERE thread_id = ${event.threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
             if (ended?.sessionId != null && newer !== undefined && newer.id !== ended.sessionId) return
@@ -1975,10 +1998,14 @@ export class Runs extends Context.Service<
               SELECT id FROM user_inputs WHERE thread_id = ${event.threadId} AND state = 'queued' LIMIT 1`
             if (on !== undefined && on.step === 'review') {
               if (waiting !== undefined) return
+              // Said to be the person's only where they stopped it, and as whoever else stopped it named it; in neutral words
+              // where nothing said (an older release's end). Review again.
+              // (A reviewer's turn its agent ended went on to its report, above.)
+              const why = STOPPED_REVIEW[event.stoppedBy === undefined || event.stoppedBy === 'agent' ? 'unsaid' : event.stoppedBy]
               yield* addItem({ projectId: on.run.projectId, threadId: on.run.threadId }, 'notice', {
                 source: 'runtime',
                 severity: 'info',
-                title: 'The review stopped: you interrupted it. It waits for you to start it again.',
+                title: `The review stopped: ${why.title}. It waits for you to start it again.`,
               })
               yield* stuck(
                 on.run,
@@ -1986,8 +2013,8 @@ export class Runs extends Context.Service<
                 {
                   step: 'review',
                   why: 'session_ended',
-                  detail: 'You interrupted it.',
-                  agentId: null,
+                  detail: why.detail,
+                  agentId: ended?.agentId ?? null,
                   round: on.iteration,
                   open: 0,
                 },
@@ -2138,7 +2165,8 @@ export class Runs extends Context.Service<
             const did = yield* lastDone(event.threadId, { attemptId: on.attemptId, turnId: event.turnId }, event).pipe(
               Effect.orElseSucceed(() => null),
             )
-            return yield* noReport(on, event.turnId, output, info, did ?? event.failure ?? null)
+            // A refusal that ended its turn says more than what it last did.
+            return yield* noReport(on, event.turnId, output, info, event.refused ?? did ?? event.failure ?? null)
           }
           yield* change('node_attempts', on.attemptId, { output: JSON.stringify({ ...output, reminded: true }) })
           yield* sessions
@@ -2803,8 +2831,19 @@ export class Runs extends Context.Service<
         stuck: stuckAsked,
         usageLimitOfRun,
       })
-      const { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, place, placeFirst, workToward, worksInOf } =
-        yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
+      const {
+        answerCheckout,
+        checkoutWakes,
+        checkoutsEvery,
+        lookAtCheckouts,
+        lookAtTowards,
+        moving,
+        place,
+        placeFirst,
+        towardWakes,
+        workToward,
+        worksInOf,
+      } = yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
 
       const background = yield* Background
       yield* background.run('Runs.checkouts', (loop) =>
@@ -2818,6 +2857,25 @@ export class Runs extends Context.Service<
               Effect.forever(
                 Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
                   waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+
+      // Tasks asked to work toward another branch (runCheckouts.ts, `moveToward`): each branch fetched as it is asked, each
+      // change moved once its lead's turn ends, looked at again every few seconds while one waits. It looks first, so an ask
+      // a launch that stopped left is taken up again.
+      yield* background.run('Runs.towards', (loop) =>
+        provide(
+          keptGoing(
+            'Runs.towards',
+            Effect.andThen(
+              loop.claim(towardWakes),
+              Effect.forever(
+                Effect.flatMap(loop.round(lookAtTowards), (waits) =>
+                  waits ? loop.take(towardWakes, checkoutsEvery) : loop.take(towardWakes),
                 ),
               ),
             ),

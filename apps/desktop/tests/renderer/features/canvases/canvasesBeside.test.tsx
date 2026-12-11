@@ -1069,8 +1069,8 @@ describe('the project’s Artifacts view', () => {
     expect(within(cards).getByLabelText('2 open comments')).toBeTruthy()
     expect(within(await within(cards).findByRole('button', { name: /^Mood board/ })).getByText('Drawing the first version')).toBeTruthy()
 
-    // Filter keeps those saved to a repository, with no bare count beside the search.
-    await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    // View, its trigger saying the cards' order, filters them to those saved to a repository, with no bare count beside the search.
+    await userEvent.click(screen.getByRole('button', { name: 'Updated' }))
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Saved to a repository' }))
     await userEvent.keyboard('{Escape}')
     expect(within(cards).queryByRole('button', { name: /^Sign-in flow/ })).toBeNull()

@@ -55,7 +55,7 @@ import { moveTaskFrom } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
-import { workHomeNow } from '../../store/plans/workerExecution'
+import { fromWorker } from '../../workspace/workers/workerPush'
 
 export interface ChangeShippingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -513,8 +513,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
 
   /**
    * A task is done once each of its repositories is merged: its pull
-   * request merged, or, where it has none, its branch in its default branch
-   * here. A pull request closed without merging keeps it open, for the
+   * request merged, or, where it has none, its branch in its default branch,
+   * here or on its remote. A pull request closed without merging keeps it open, for the
    * person, and so do commits after a merged one, which a new pull request
    * takes (ADR-034). Not done yet, what is still open is said in the
    * thread.
@@ -523,7 +523,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * Where a task's change stands, by repository, as settling it reads it:
    * the pull requests still open or closed, each repository's latest,
    * and the repositories with none whose branch's head isn't in their
-   * default branch here.
+   * default branch, here or on its remote.
    */
   const mergeOf = (taskId: string) =>
     Effect.gen(function* () {
@@ -545,13 +545,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const open = latest.flatMap((one) =>
         one.state !== 'merged' ? [repositories.length > 1 ? `${nameOf(one)} in ${one.repository.at(-1) ?? ''}` : nameOf(one)] : [],
       )
-      // A repository with no pull request is merged where its branch's head is in its default branch here.
+      // A repository with no pull request is merged where its branch's head is in its default branch, here or as its remote has
+      // it: one the task changed nothing in, started from the remote's, is merged though this Mac's own copy is behind.
       const unmerged: Array<string> = []
       for (const repository of repositories) {
         if (repository.opened === 1) continue
         const head = yield* commitOf(repository.path, 'HEAD').pipe(Effect.orElseSucceed(() => ''))
-        const merged = yield* gitOutcome(repository.root, 'merge-base', '--is-ancestor', head, `refs/heads/${repository.base}`)
-        if (head === '' || merged.code !== 0) unmerged.push(repository.name)
+        if (head === '' || !(yield* inBranchOrItsRemote(repository.root, head, repository.base))) unmerged.push(repository.name)
       }
       return {
         repositories,
@@ -784,6 +784,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (seen.state !== 'open') return
       const workspace = yield* worktreeOf(taskId, seen.url)
       if (workspace === undefined || !existsSync(workspace.path)) return
+      // On a worker, what its lead did is read from there first, into the home's copy, publishing nothing: what goes up is
+      // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
+      if ((yield* fromWorker(taskId)) !== null) return
       const sent = yield* sentTo(link.projectId, seen.url)
       const here = yield* aheadOf(workspace.path, null, [sent, seen.headSha])
       // Held for Ship, what the person's turns committed goes up with Ship alone, after its review: its card offers Ship. Held
@@ -820,9 +823,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
   const pushLeftTo = (taskId: string, link: LinkRow, workspace: { readonly path: string; readonly branch: string }, sent: string | null) =>
     Effect.gen(function* () {
-      // On a worker, what its lead did comes home first: where it can't, the branch here isn't what the lead did, and nothing
-      // goes up as its turn ends. The thread said why as the turn ended; it goes up with its next turn's end, once it is home.
-      if ((yield* workHomeNow(taskId)) !== null) return
       const seen = yield* decodeSnapshot(link.snapshot)
       const { snapshot, host, repository } = yield* current(taskId, seen.url)
       // As its host has it now: one merged since Althar last asked takes nothing more (ADR-034).

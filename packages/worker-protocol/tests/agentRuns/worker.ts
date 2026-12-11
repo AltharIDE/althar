@@ -127,6 +127,14 @@ export const memoryLedger = (given: Partial<AgentRunLedger> = {}) => {
 /** What a test's hello says, as the message is made: not one already made. */
 export type Hello = Partial<Extract<Extract<NonNullable<WorkerPayload>, { case: 'hello' }>['value'], { $typeName?: never }>>
 
+/** The connection a worker of version 2 names in each of its streams' hellos. */
+export const connectionId = `wcn_${'7'.repeat(32)}`
+/**
+ * What a worker of version 2 says in its hello, its runs its own: the connection its streams share, and that it runs tasks
+ * side by side. A test's hello that doesn't say it is of version 1, whose each stream is a connection with its own lease.
+ */
+export const current = { version: 2, connectionId, sideBySide: true } as const
+
 /** A worker that runs one agent for the project, on the release it is: as a test's hello says it otherwise. */
 export const helloOf = (given: Hello = {}): WorkerPayload => ({
   case: 'hello',
@@ -134,7 +142,7 @@ export const helloOf = (given: Hello = {}): WorkerPayload => ({
 })
 
 /** A pool on a memory ledger, telling what it says of its workers' connections. */
-export const home = (given: Partial<AgentRunLedger> = {}, options: { readonly takesKeptRuns?: boolean } = {}) => {
+export const home = (given: Partial<AgentRunLedger> = {}, options: Parameters<typeof makeAgentWorkerPool>[2] = {}) => {
   const memory = memoryLedger(given)
   const connections: Array<[AgentWorkerConnection, string]> = []
   const pool: AgentWorkerPool = makeAgentWorkerPool(memory.ledger, (outcome, id) => void connections.push([outcome, id]), options)

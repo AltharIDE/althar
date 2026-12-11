@@ -138,7 +138,7 @@ describe('how a task’s pull request is told to the coordinator', () => {
     assert.strictEqual(listWords(rewritten), 'PR #113 draft, checks passing, diverged from PR')
     assert.match(
       sectionWords(rewritten),
-      /The task's branch was rewritten since it was pushed: 5 commits in place of 4 commits on the pull request, so it takes no plain push\. The person replaces its commits from the task's outputs, or has the lead merge instead\./,
+      /The task's branch was rewritten since it was pushed: 5 commits in place of 4 commits on the pull request, so it takes no plain push\. The person has the lead merge what was pushed, from the task's card\./,
     )
     const moved = facts([change({ diverged: { kind: 'moved', local: 0, onPullRequest: null } })])
     assert.strictEqual(listWords(moved), 'PR #113 draft, checks passing, diverged from PR')

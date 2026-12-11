@@ -1,6 +1,13 @@
-/* The pills, over the coordinator's conversation or an aside's */
+/*
+ * The pill floats over the conversation's top edge, which scrolls under it (the talk column is its place). It is only as
+ * wide as what it draws, × and + beside it, so it never reaches over a page or document opened beside the thread.
+ */
 .bar {
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  z-index: 2;
 }
 
 /* A new aside's quote of the coordinator, over the composer */

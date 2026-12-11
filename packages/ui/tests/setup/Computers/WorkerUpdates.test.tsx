@@ -59,7 +59,7 @@ describe('the fleet’s update, said', () => {
       state: 'running',
       title: 'Updating hermes-box',
       line: 'Restarting hermes-box',
-      step: { at: 1, names: ['Getting 0.3.0', 'Restarting hermes-box'] },
+      step: { at: 1, names: ['Starting the update to 0.3.0', 'Restarting hermes-box'] },
     })
     expect(fleetUpdate([hermes({ state: 'done', version: '0.3.0' })])).toMatchObject({ state: 'done', title: 'hermes-box is on 0.3.0' })
     expect(fleetUpdate([hermes({ state: 'failed', to: '0.3.0', message: 'No space left on device' })])).toMatchObject({
@@ -72,7 +72,7 @@ describe('the fleet’s update, said', () => {
     // One that can't be asked updates on its own, and says how to run it now by hand.
     expect(fleetUpdate([hermes({ state: 'byItself', to: '0.3.0' })])).toMatchObject({
       state: 'byItself',
-      line: 'It updates on its own within the hour, between its tasks.',
+      line: 'It can’t be asked to update. Run its update on it yourself.',
       ids: [],
       byHand: true,
     })
@@ -98,12 +98,12 @@ describe('the fleet’s update, said', () => {
       state: 'offer',
       one: null,
       title: '2 workers can update to 0.3.0',
-      line: 'Each restarts once, between its tasks: the one at work once it’s done. 1 more updates on its own within the hour.',
+      line: 'Each restarts once, between its tasks: the one at work once it’s done. 1 more can’t be asked to update.',
       press: 'Update all',
       ids: ['a', 'b'],
     })
     const mixed = [
-      worker('a', { state: 'running', to: '0.3.0', step: 'getting' }),
+      worker('a', { state: 'running', to: '0.3.0', step: 'starting' }),
       worker('b', { state: 'done', version: '0.3.0' }),
       worker('c', { state: 'afterTask', to: '0.3.0' }, refresh),
       worker('d', { state: 'failed', to: '0.3.0', message: 'x' }),
@@ -135,7 +135,7 @@ describe('the fleet’s update, said', () => {
 
   it('says a worker’s update in a few words, under where it stands', () => {
     expect(shortUpdate({ state: 'offer', to: '0.3.0' }, 'x')).toBe('Can update to 0.3.0')
-    expect(shortUpdate({ state: 'running', to: '0.3.0', step: 'getting' }, 'x')).toBe('Getting 0.3.0')
+    expect(shortUpdate({ state: 'running', to: '0.3.0', step: 'starting' }, 'x')).toBe('Starting the update to 0.3.0')
     expect(shortUpdate({ state: 'done', version: '0.3.0' }, 'x')).toBe('Updated to 0.3.0')
     expect(shortUpdate(undefined, 'x')).toBeNull()
   })
@@ -148,7 +148,7 @@ describe('the fleet’s update, said', () => {
     const done = hermes({ state: 'done', version: '0.3.0' })
 
     expect(fleetUpdate([hermes(offer, refresh), automatic, another])).toMatchObject({
-      line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task. 2 more update on their own within the hour.',
+      line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task. 2 more can’t be asked to update.',
       press: 'Update',
       ids: ['wrk_hermes'],
     })
@@ -181,10 +181,10 @@ describe('the fleet’s update, said', () => {
       ids: ['wrk_hermes', 'wrk_second'],
       press: 'Try again',
     })
-    const update = { state: 'running', to: '0.3.0', step: 'getting', note: 'Verifying the bundle' } as const
+    const update = { state: 'running', to: '0.3.0', step: 'starting', note: 'Verifying the bundle' } as const
     expect(fleetUpdate([hermes(update)])).toMatchObject({
       line: 'Verifying the bundle',
-      step: { at: 0, names: ['Getting 0.3.0', 'Restarting hermes-box'] },
+      step: { at: 0, names: ['Starting the update to 0.3.0', 'Restarting hermes-box'] },
     })
     expect(fleetUpdate([hermes(update), waiting])).toMatchObject({
       state: 'running',
@@ -222,6 +222,35 @@ describe('the strip', () => {
     rerender(<WorkerUpdateStrip fleet={fleetUpdate([hermes({ state: 'offer', to: '0.3.0' })])!} />)
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
   })
+
+  it('updates a worker waiting for its tasks anyway, saying it stops what runs there; none for one waiting to connect', async () => {
+    const onAnyway = vi.fn()
+    const { rerender } = render(
+      <WorkerUpdateStrip
+        fleet={fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh)])!}
+        onCancel={() => undefined}
+        onAnyway={onAnyway}
+      />,
+    )
+    const anyway = screen.getByRole('button', { name: 'Update anyway' })
+    expect(anyway.getAttribute('title')).toBe('Stops the work running there now.')
+    await userEvent.click(anyway)
+    expect(onAnyway).toHaveBeenCalledWith(['wrk_hermes'])
+    // Several at work, and one away: anyway updates those at work alone.
+    expect(
+      fleetUpdate([
+        hermes({ state: 'afterTask', to: '0.3.0' }, refresh),
+        { ...hermes({ state: 'whenOnline', to: '0.3.0' }), id: 'wrk_away', name: 'away-box' },
+      ]),
+    ).toMatchObject({ state: 'waiting', anyway: ['wrk_hermes'] })
+    rerender(<WorkerUpdateStrip fleet={fleetUpdate([hermes({ state: 'whenOnline', to: '0.3.0' })])!} onAnyway={onAnyway} />)
+    expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    // One whose updater waits for its runs whatever it's told: no Update anyway, alone or beside one it moves.
+    const waits = { ...hermes({ state: 'afterTask', to: '0.3.0', anyway: false }, refresh), id: 'wrk_older', name: 'older-box' }
+    rerender(<WorkerUpdateStrip fleet={fleetUpdate([waits])!} onCancel={() => undefined} onAnyway={onAnyway} />)
+    expect(screen.queryByRole('button', { name: 'Update anyway' })).toBeNull()
+    expect(fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh), waits])).toMatchObject({ anyway: ['wrk_hermes'] })
+  })
 })
 
 describe('Computers, with updates', () => {
@@ -253,11 +282,11 @@ describe('Computers, with updates', () => {
     expect(onUpdate).toHaveBeenCalledWith([WORKER_FREE.id])
     // The module of the one offered doesn't say it again; the one waiting says so.
     expect(screen.queryByText('Can update to 0.3.0')).toBeNull()
-    expect(screen.getByText('Updates once its tasks are done')).toBeTruthy()
+    expect(screen.getByText('Updates once it’s free')).toBeTruthy()
   })
 
   it('says Updating where Free would be while its updater runs, and its release beside the newest, opened out', () => {
-    computers([{ ...WORKER_FREE, release: '0.2.2', update: { state: 'running', to: '0.3.0', step: 'getting' } }], WORKER_FREE.id)
+    computers([{ ...WORKER_FREE, release: '0.2.2', update: { state: 'running', to: '0.3.0', step: 'starting' } }], WORKER_FREE.id)
     expect(screen.getByText('Updating', { selector: 'span' })).toBeTruthy()
     expect(screen.queryByText('Free')).toBeNull()
     expect(screen.getByText('0.2.2')).toBeTruthy()

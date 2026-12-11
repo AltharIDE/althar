@@ -354,6 +354,57 @@ export class Launches extends Context.Service<
       const config = yield* RuntimeConfig
       const toolServer = yield* ToolServer
       const fetches = yield* Fetches
+      // How a task's folder opens on its worker for its branch to go up from there (ADR-103), as a command's would.
+      config.workers?.openingOn?.((worktree) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [task] = yield* sql<{ taskId: string; projectId: string }>`
+              SELECT w.task_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (task === undefined) return null
+            const workerId = yield* taskWorker(task.taskId)
+            if (workerId === null) return null
+            return yield* workerRunOpening({
+              setups,
+              platform: config.workers,
+              projectId: task.projectId,
+              taskId: task.taskId,
+              workerId,
+              toolPort: toolServer.port,
+              deviceId: instance.deviceId,
+            })
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            provide,
+          ),
+        ),
+      )
+      // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
+      config.workers?.setAsideOn?.((kept) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [lead] = yield* sql<{ threadId: string; projectId: string }>`
+              SELECT h.id AS thread_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
+              WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (lead === undefined) return
+            const name = workerCalled(config.workers, lead.projectId, kept.workerId)
+            const folder = kept.directory === '' ? 'task’s folder' : `task’s ${kept.directory} folder`
+            const had = `The ${folder} there had changes that never came here, as after a crash or a forced stop.`
+            yield* addItem({ projectId: lead.projectId as ProjectId, threadId: lead.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Work only ${name} had was set aside`,
+              description:
+                kept.came === true
+                  ? `${had} All of them are kept, here and there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} to bring them back.`
+                  : `${had} All of them are kept there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} on ${name} to bring them back. They couldn’t come here: ${kept.came.why}`,
+            })
+          }).pipe(Effect.ignore, provide),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()
@@ -766,6 +817,34 @@ export class Launches extends Context.Service<
         })
 
       /**
+       * A run on a worker that didn't start there, as its card says it in the thread it was asked for in: failed, with why as
+       * its last line, beside Run again, rather than said only once where the person pressed Run.
+       */
+      const refusedOnWorker = (
+        input: { readonly id: string; readonly projectId: string; readonly taskId: string | null; readonly threadId: string | null },
+        shown: { readonly kept: Kept; readonly where: string; readonly command: string },
+        error: unknown,
+      ) =>
+        input.threadId === null || !(error instanceof LaunchRefused) || !error.code.why.startsWith('worker')
+          ? Effect.void
+          : Effect.gen(function* () {
+              const at = yield* timestamp
+              yield* addItem({ projectId: input.projectId as ProjectId, threadId: input.threadId! }, 'run', {
+                launchId: input.id,
+                taskId: input.taskId,
+                branch: null,
+                ref: null,
+                runnableId: shown.kept.id,
+                name: shown.kept.name ?? shortCommand(shown.command),
+                where: shown.where,
+                command: shown.command,
+                url: null,
+                startedAt: at,
+                ended: { at, code: null, stopped: false, last: error.message },
+              })
+            }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not post a run’s card', cause)))
+
+      /**
        * Starts a run in a folder, Althar's own process: recorded before it is
        * spawned, its card in the thread it was asked for in, what it prints
        * read for where it answers; a copy of its own goes as it does.
@@ -1008,7 +1087,10 @@ export class Launches extends Context.Service<
                     }),
               ),
             )
-          }),
+          }).pipe(
+            // Refused on its worker: its card says why, failed, beside Run again.
+            Effect.tapError((error) => refusedOnWorker(input, { kept: input.kept, where: input.where, command: input.run.command }, error)),
+          ),
         )
 
       /**

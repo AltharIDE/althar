@@ -606,6 +606,30 @@ export const recommit = (cwd: string, record: CommitRecord, parents: ReadonlyArr
 export const signedIn = (target: { readonly header: string | null }): Record<string, string> =>
   target.header === null ? {} : { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: target.header }
 
+/**
+ * The sign-in this computer's own git has for an HTTPS address, as its credential helpers give it (`gh auth setup-git`'s,
+ * the keychain's, Git Credential Manager's), never asking anyone: the header git would send with it, to lend a worker's
+ * git for one command. Null where it has none.
+ */
+export const gitSignInFor = (cwd: string, url: string): Effect.Effect<string | null> =>
+  Effect.gen(function* () {
+    const address = yield* Effect.try(() => new URL(url)).pipe(Effect.orElseSucceed(() => null))
+    if (address === null || address.protocol !== 'https:' || address.username !== '' || address.password !== '') return null
+    const asked = `protocol=https\nhost=${address.host}\npath=${address.pathname.replace(/^\//u, '')}\n\n`
+    const said = yield* run(15_000, cwd, ['-c', 'credential.interactive=false', 'credential', 'fill'], {}, false, asked).pipe(
+      Effect.orElseSucceed(() => ''),
+    )
+    const field = (name: string) =>
+      said
+        .split('\n')
+        .find((line) => line.startsWith(`${name}=`))
+        ?.slice(name.length + 1)
+    const username = field('username')
+    const password = field('password')
+    if (username === undefined || password === undefined || password === '') return null
+    return `Authorization: Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+  })
+
 /** The commit a remote's branch is on, asked of the remote by URL, as a push would be: null where it has no such branch, or can't be asked. */
 export const remoteTip = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string) =>
   askedRemoteTip(cwd, target, branch).pipe(Effect.orElseSucceed(() => null))
@@ -910,9 +934,13 @@ export const defaultBranch = (cwd: string, remote = 'origin') =>
     ),
   )
 
-/** Brings a remote branch up to date locally; false when that can't be done, as offline. */
+/**
+ * Brings a remote branch up to date locally, as `refs/remotes/<remote>/<branch>`; false when that can't be done, as
+ * offline. Named whole, so a branch the clone has never fetched lands there too, cut on the host a minute ago or outside
+ * what the clone's own fetch takes (a clone of one branch, or a remote added with one).
+ */
 export const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote, branch).pipe(
+  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
