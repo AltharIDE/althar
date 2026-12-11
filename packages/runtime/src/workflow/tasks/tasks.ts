@@ -15,7 +15,7 @@ import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
 import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
-import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, undraftedIn } from '../../workspace/tasks/kinds'
+import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, quietChat, undraftedIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { Plans } from '../plans/plans'
@@ -239,6 +239,17 @@ export class Tasks extends Context.Service<
       readonly envelope: CommandEnvelope
       readonly taskId: string
       readonly clear?: boolean
+    }): Effect.Effect<boolean, unknown>
+    /**
+     * Puts away a chat with no project that has been quiet since `quietSince` (workflow/tasks/computerChats.ts): settled as
+     * Done, as the person's Done settles a finished task, only where, read where it is written, it still is quiet, unpinned,
+     * its lead at no turn nor one waiting to go to it, and nothing of it waiting on the person. It lets nothing go and stops no
+     * agent: a chat said to, pinned or asking since it was found quiet stays as it is. Whether it was put away.
+     */
+    putAway(input: {
+      readonly envelope: CommandEnvelope
+      readonly taskId: string
+      readonly quietSince: string
     }): Effect.Effect<boolean, unknown>
     /**
      * Keeps a finished task for later, as the person said: out of Needs you
@@ -781,6 +792,43 @@ export class Tasks extends Context.Service<
           return true
         })
 
+      const putAway = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly quietSince: string }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const at = yield* timestamp
+          const away = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              // Read where it is written: a message sent, a pin, a turn or a call since the sweep found it quiet, and it stays.
+              const [chat] = yield* sql<{ projectId: ProjectId; state: string }>`
+                SELECT k.project_id, k.state FROM tasks k JOIN projects p ON p.id = k.project_id AND p.kind = 'computer'
+                WHERE k.id = ${input.taskId} AND k.shelf = 'scratch' AND k.state IN ('open', 'draft')
+                  AND ${sql.unsafe(quietChat('k'))}
+                  AND coalesce((SELECT max(i.created_at) FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.task_id = k.id),
+                    k.created_at) < ${input.quietSince}`
+              if (chat === undefined) return undefined
+              if (chat.state === 'draft') yield* moveTask(input.taskId, { to: 'open', by: 'Tasks.putAway' })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.putAway' })
+              yield* fact({
+                projectId: chat.projectId,
+                aggregateType: 'task',
+                aggregateId: input.taskId,
+                revision,
+                type: 'task.done',
+                payload: { marked: true },
+                actorId: input.envelope.actorId,
+                commandId: input.envelope.commandId,
+              })
+              return chat.projectId
+            }),
+          )
+          if (away === undefined) return false
+          yield* see({ taskId: input.taskId })
+          yield* launches.stopAll(away, input.taskId)
+          yield* leftBehind.settled(input.taskId)
+          yield* touchCard(input.taskId)
+          return true
+        })
+
       const keep = (input: { readonly envelope: CommandEnvelope; readonly taskId: string }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -852,6 +900,7 @@ export class Tasks extends Context.Service<
         see: (input) => provide(see(input)),
         pressed: (input) => provide(pressed(input)),
         markDone: (input) => oneAtATime(input.taskId, markDone(input)),
+        putAway: (input) => oneAtATime(input.taskId, putAway(input)),
         keep: (input) => oneAtATime(input.taskId, keep(input)),
         bringBack: (taskId) => provide(bringBack(taskId)),
         rename: (input) => provide(rename(input)),

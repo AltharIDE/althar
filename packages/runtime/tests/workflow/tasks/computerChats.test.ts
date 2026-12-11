@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
 import { Api, clientProtocol, emitterPort } from '@althar/contracts'
-import type { ProjectId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -20,6 +20,8 @@ import { Secrets } from '../../../src/connections/secrets'
 import { Policies, ruleSetOf } from '../../../src/policy/policies'
 import { decide } from '../../../src/policy/rules/rules'
 import { Instance } from '../../../src/store/instance/instance'
+import { envelope } from '../../../src/store/records/envelope'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { Folders } from '../../../src/workspace/projects/folders'
 
 import { fakeAgents, fakeConnectors, late, repository, ROOMY, tick } from '../../support/support'
@@ -341,6 +343,91 @@ describe('chats with no project, on the person’s own computer', () => {
           'open',
         )
         assert.isTrue(existsSync(join(yield* folderOf(sql, place), '.git')))
+      }),
+    )
+  })
+
+  it.live('are read again as each is put away: one pinned, said to or asking since the sweep found it quiet stays as it is', () => {
+    const agent = script({
+      helper: [[{ say: 'One.' }], [{ say: 'Two.' }], [{ say: 'Three.' }], [{ say: 'Four.' }], [{ say: 'Answered.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, sql } = yield* connected({ ownComputer: 'Studio', agent })
+        yield* store(late())
+        const place = yield* placeOf(client)
+        const chats = yield* Effect.forEach(['Pinned', 'Said to', 'Asking', 'Quiet'], (title) =>
+          Effect.gen(function* () {
+            const chat = yield* client.StartTask({
+              commandId: commandId(),
+              projectId: place,
+              title,
+              description: title,
+              steps: [...STEPS],
+              chat: true,
+            })
+            yield* until(client.GetThread({ threadId: chat.threadId }), (thread) =>
+              thread.items.some((item) => item.kind === 'agent_message'),
+            )
+            yield* until(
+              sql((sql) => sql`SELECT id FROM turn_deliveries WHERE thread_id = ${chat.threadId} AND state IN ('pending', 'delivered')`),
+              (rows) => rows.length === 0,
+            )
+            const eightDays = new Date(Date.now() - Duration.toMillis(Duration.days(8))).toISOString()
+            yield* sql((sql) =>
+              Effect.andThen(
+                sql`UPDATE tasks SET created_at = ${eightDays} WHERE id = ${chat.id}`,
+                sql`UPDATE thread_items SET created_at = ${eightDays} WHERE thread_id = ${chat.threadId}`,
+              ),
+            )
+            return chat
+          }),
+        )
+        const [pinned, saidTo, asking, quiet] = chats
+        // Found quiet by a sweep a week ago, as it reads them...
+        const quietSince = new Date(Date.now() - Duration.toMillis(Duration.days(7))).toISOString()
+        // ...then, before each is put away, one pinned, one said to, one asking the person something.
+        yield* client.PinTask({ commandId: commandId(), taskId: pinned?.id ?? '', pinned: true })
+        yield* client.Send({ commandId: commandId(), threadId: saidTo?.threadId ?? '', body: 'And now?', disposition: 'after_current' })
+        yield* store(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            yield* sql`INSERT INTO attention_requests ${sql.insert({
+              id: yield* newId(Ids.attentionRequest),
+              projectId: place,
+              taskId: asking?.id ?? '',
+              kind: 'question',
+              state: 'open',
+              createdAt: quietSince,
+            })}`
+          }),
+        )
+        const putAway = (taskId: string | undefined) =>
+          store(
+            Effect.gen(function* () {
+              const instance = yield* Instance
+              const said = yield* envelope('task.mark_done', { taskId }, undefined, instance.systemId)
+              return yield* (yield* Tasks).putAway({ envelope: said, taskId: taskId ?? '', quietSince })
+            }),
+          )
+        assert.isFalse(yield* putAway(pinned?.id))
+        assert.isFalse(yield* putAway(saidTo?.id))
+        assert.isFalse(yield* putAway(asking?.id))
+        assert.isTrue(yield* putAway(quiet?.id))
+        const states = yield* sql((sql) => sql<{ id: string; state: string }>`SELECT id, state FROM tasks WHERE project_id = ${place}`)
+        const stateOf = (id: string | undefined) => states.find((row) => row.id === id)?.state
+        assert.deepStrictEqual(
+          [pinned, saidTo, asking, quiet].map((chat) => stateOf(chat?.id)),
+          ['open', 'open', 'open', 'done'],
+        )
+        // The one said to is answered: nothing let its turn go.
+        yield* until(client.GetThread({ threadId: saidTo?.threadId ?? '' }), (thread) =>
+          thread.items.some((item) => item.kind === 'agent_message' && JSON.stringify(item.content).includes('Answered.')),
+        )
+        // The call waits still.
+        const [call] = yield* sql((sql) => sql<{ state: string }>`SELECT state FROM attention_requests WHERE task_id = ${asking?.id ?? ''}`)
+        assert.strictEqual(call?.state, 'open')
+        played(agent)
       }),
     )
   })

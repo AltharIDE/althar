@@ -12,6 +12,7 @@ import { contained } from '../../store/instance/failures'
 import { Instance } from '../../store/instance/instance'
 import { envelope } from '../../store/records/envelope'
 import { makeRepository } from '../../workspace/projects/newRepository'
+import { quietChat } from '../../workspace/tasks/kinds'
 import { Projects } from '../../workspace/projects/projects'
 import { Tasks } from './tasks'
 
@@ -23,8 +24,10 @@ import { Tasks } from './tasks'
  * computer: what can't be undone, as deleting or moving away what isn't the chat's own, still asks, and secrets are refused.
  *
  * Its chats have no board: they stay on Scratch whatever they do (workspace/tasks/scratch.ts), are given only the tools
- * about no project (`inChat`), and once one has been quiet a week, unpinned, with its lead at no turn, it is settled as Done,
- * as the person's Done clears an aside. Writing to it again brings it back, as it brings back any task settled so.
+ * about no project (`inChat`), and once one has been quiet a week, unpinned, its lead at no turn and nothing of it waiting on
+ * the person, it is settled as Done (`Tasks.putAway`), all of that read again where it is written, so a chat said to or
+ * pinned since the sweep found it stays, and nothing is let go or stopped. Writing to it again brings it back, as it brings
+ * back any task settled so.
  */
 
 /** How long a chat with no project is quiet before it is put away. */
@@ -103,24 +106,21 @@ export const computerChats = (database: string) =>
           ),
         )
 
-      /** Each open chat in this device's place quiet since before `before`, unpinned, its lead at no turn nor waiting for one. */
+      /** Each open chat in this device's place quiet since before `before` and at rest: the candidates, each read again as it goes. */
       const quiet = (before: string) =>
         sql<{ id: string }>`
           SELECT k.id FROM tasks k JOIN projects p ON p.id = k.project_id AND p.kind = 'computer' AND p.device_id = ${instance.deviceId}
-          WHERE k.shelf = 'scratch' AND k.state IN ('open', 'draft')
-            AND NOT EXISTS (SELECT 1 FROM pins n WHERE n.task_id = k.id)
-            AND NOT EXISTS (SELECT 1 FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
-              WHERE t.task_id = k.id AND d.state IN ('pending', 'delivered'))
+          WHERE k.shelf = 'scratch' AND k.state IN ('open', 'draft') AND ${sql.unsafe(quietChat('k'))}
             AND coalesce((SELECT max(i.created_at) FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.task_id = k.id),
               k.created_at) < ${before}`
 
-      // Every hour, a chat quiet a week is put away as the person's Done puts it, one at a time: one that fails stays for the next.
+      // Every hour, a chat quiet a week is put away, one at a time, each read again where it is settled: one that fails stays for the next.
       const archive = Effect.gen(function* () {
         const before = new Date((yield* Clock.currentTimeMillis) - Duration.toMillis(QUIET)).toISOString()
         for (const chat of yield* quiet(before))
           yield* Effect.gen(function* () {
             const said = yield* envelope('task.mark_done', { taskId: chat.id }, undefined, instance.systemId)
-            yield* tasks.markDone({ envelope: said, taskId: chat.id, clear: true })
+            yield* tasks.putAway({ envelope: said, taskId: chat.id, quietSince: before })
           }).pipe(contained('ComputerChats.archive', () => undefined))
       })
       yield* (yield* Background).every('ComputerChats.archive', EVERY, archive.pipe(contained('ComputerChats.archive', () => undefined)), {
