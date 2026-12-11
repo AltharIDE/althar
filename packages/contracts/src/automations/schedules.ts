@@ -66,25 +66,6 @@ const DAYS: Readonly<Record<Weekday, string>> = {
   7: 'Sunday',
 }
 
-/** Its days in order, each once. */
-export const daysOf = (days: ReadonlyArray<Weekday>): ReadonlyArray<Weekday> => [...new Set(days)].toSorted((a, b) => a - b)
-
-const same = (a: ReadonlyArray<Weekday>, b: ReadonlyArray<Weekday>) => a.length === b.length && a.every((day, i) => day === b[i])
-
-/** A time as people say it: 9:00, 22:30. */
-export const timeWords = (at: string) => at.replace(/^0(\d)/, '$1')
-
-/** Its days in a few words: every day, every weekday, every Friday, Monday and Thursday. */
-export const daysWords = (days: ReadonlyArray<Weekday>) => {
-  const sorted = daysOf(days)
-  if (sorted.length === 7) return 'Every day'
-  if (same(sorted, [1, 2, 3, 4, 5])) return 'Every weekday'
-  if (same(sorted, [6, 7])) return 'Every weekend'
-  const names = sorted.map((day) => DAYS[day])
-  if (names.length === 1) return `Every ${names[0] ?? ''}`
-  return `Every ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
-}
-
 const MONTHS = [
   'January',
   'February',
@@ -110,6 +91,25 @@ export const onceWords = (at: string, thisYear?: number, short = false) => {
   const year = thisYear === undefined || thisYear === date.getUTCFullYear() ? '' : ` ${date.getUTCFullYear()}`
   const cut = (name: string) => (short ? name.slice(0, 3) : name)
   return `Once, on ${cut(weekday)} ${date.getUTCDate()} ${cut(MONTHS[date.getUTCMonth()] ?? '')}${year} at ${timeWords(at.slice(11))}`
+}
+
+/** Its days in order, each once. */
+export const daysOf = (days: ReadonlyArray<Weekday>): ReadonlyArray<Weekday> => [...new Set(days)].toSorted((a, b) => a - b)
+
+const same = (a: ReadonlyArray<Weekday>, b: ReadonlyArray<Weekday>) => a.length === b.length && a.every((day, i) => day === b[i])
+
+/** A time as people say it: 9:00, 22:30. */
+export const timeWords = (at: string) => at.replace(/^0(\d)/, '$1')
+
+/** Its days in a few words: every day, every weekday, every Friday, Monday and Thursday. */
+export const daysWords = (days: ReadonlyArray<Weekday>) => {
+  const sorted = daysOf(days)
+  if (sorted.length === 7) return 'Every day'
+  if (same(sorted, [1, 2, 3, 4, 5])) return 'Every weekday'
+  if (same(sorted, [6, 7])) return 'Every weekend'
+  const names = sorted.map((day) => DAYS[day])
+  if (names.length === 1) return `Every ${names[0] ?? ''}`
+  return `Every ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
 }
 
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
