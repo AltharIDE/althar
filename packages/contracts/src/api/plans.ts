@@ -78,8 +78,13 @@ export const PlansApi = RpcGroup.make(
     Schema.Boolean,
     { socket: true },
   ),
-  /** Holds a task the coordinator is drafting, by its draft's key: its plan comes held, even one that would start at once. */
-  command('HoldDraft', { threadId: Schema.String, key: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Holds a task the coordinator is drafting, by its draft's key, and by its task where the window knows it (the turn that
+   * drafted it may have ended, and its draft gone, by then): its plan comes held, even one that would start at once.
+   */
+  command('HoldDraft', { threadId: Schema.String, key: Schema.String, taskId: Schema.optional(Schema.String) }, Schema.Void, {
+    socket: true,
+  }),
   /** Changes who does a planned task's steps, or skips one, before it starts. */
   command(
     'ChangePlan',

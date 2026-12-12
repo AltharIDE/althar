@@ -16,7 +16,7 @@ import {
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
 import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
-import type { SecureRandom } from 'effect/crypto'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from '../store/words/device'
@@ -486,8 +486,11 @@ export class Coordinator extends Context.Service<
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
     }): Effect.Effect<void, unknown>
-    /** The person held a task while it was drafted, by its draft's key: its plan comes held, or is held where it came already. */
-    holdDraft(threadId: string, key: string, actorId: ActorId): Effect.Effect<void, unknown>
+    /**
+     * The person held a task while it was drafted, by its draft's key, and its task where the window knew it: its plan comes
+     * held, or is held where it came already.
+     */
+    holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/Coordinator') {
   static readonly layer: Layer.Layer<Coordinator, never, Store> = Layer.effect(
@@ -1276,7 +1279,10 @@ export class Coordinator extends Context.Service<
             const tool = call.althar
             if (tool !== 'draft_task' && tool !== 'propose_plan') return
             if ((yield* coordinatorProject(threadId)) === null) return
-            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool))
+            // A key of its own: the agent may give a call of a later turn the same id, and a Hold from a window behind,
+            // by this draft's key, must never reach that one's draft.
+            const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
+            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
           const projectId = yield* coordinatorProject(threadId)
           if (projectId === null) return
@@ -1410,14 +1416,18 @@ export class Coordinator extends Context.Service<
       /** What keeps a plan just placed from starting there, where something does, in its card's words. */
       const placedProblem = (planId: string, placing: Placing | undefined) =>
         placing === undefined || placing.runsOn === null ? Effect.succeed(undefined) : plans.problem(planId)
-      const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
+      const holdDraft = (threadId: string, key: string, actorId: ActorId, task?: string) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
-          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds.
+          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds; or the
+          // task the window knew it as, where the home has let that go too (turns later, or after a restart).
           const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
           const taskId =
-            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ?? (key.startsWith('task:') ? key.slice(5) : null)
-          if (taskId === null) return
+            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ??
+            task ??
+            (key.startsWith('task:') ? key.slice(5) : null)
+          // Neither being drafted nor drafted: nothing to hold, which the window is told, so it shows the card as it was.
+          if (taskId === null) return live === undefined ? yield* new NotFound({ kind: 'draft', id: key }) : undefined
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
           const proposed = yield* sql<{ id: string }>`
@@ -3985,7 +3995,7 @@ export class Coordinator extends Context.Service<
         thread: (projectId) => provide(thread(projectId)),
         suggested: (projectId) => provide(suggested(projectId)),
         say: (input) => provide(say(input)),
-        holdDraft: (threadId, key, actorId) => provide(holdDraft(threadId, key, actorId)),
+        holdDraft: (threadId, key, actorId, taskId) => provide(holdDraft(threadId, key, actorId, taskId)),
         reading: (read) =>
           Effect.sync(() => {
             pullRequests = read
