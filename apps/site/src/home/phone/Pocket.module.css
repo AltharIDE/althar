@@ -50,6 +50,8 @@
   .title { font-size: clamp(38px, 10.6vw, 46px); }
   .line { font-size: 16px; }
   .desk { height: 540px; margin: 40px calc(-1 * var(--gut)) 0; border-radius: 0; }
+  /* Edge to edge, the light would hide the page's sides (Rules.module.css): they run on over it, under the phone. */
+  .desk::before { content: ''; position: absolute; inset: 0 var(--side); border-inline: 1px solid var(--hair); pointer-events: none; }
   .desk .deskPhone { top: 44px; width: min(290px, 76%); }
   /* Where a phone drops its banner: under the island, the screen's width less its edges. */
   .n1 { top: 86px; width: 256px; }

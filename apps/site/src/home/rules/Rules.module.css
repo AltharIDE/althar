@@ -15,7 +15,10 @@
   position: relative;
 }
 
-/* The measure's sides: hairlines down the page, a little outside the words, under anything that runs past them. */
+/*
+ * The measure's sides: hairlines down the page, a little outside the words, under anything that runs past them. A
+ * ground that runs edge to edge draws them on over itself (Pocket.module.css), so they never break.
+ */
 .sides { position: absolute; inset: 0; pointer-events: none; }
 .sides::before, .sides::after { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hair); }
 .sides::before { left: var(--side); }
