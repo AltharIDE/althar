@@ -318,6 +318,9 @@ export function Outputs({
     readonly onLeave: (url: string) => void
     /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
     readonly shipMerges?: boolean
+    /** Its Ship waits to merge, its home not saying on which of several: one wait for the task, called off by `onLeaveShip`. */
+    readonly shipWaitsUnnamed?: boolean
+    readonly onLeaveShip?: () => void
   }
   onMergeHere: () => void
   onOpenChange: () => void
@@ -418,7 +421,7 @@ export function Outputs({
   const shipUnder = ship === undefined ? null : (task.shipping ?? ship.shipPressed)
   const shipOff = ship !== undefined && shipCalledOff(shipNow(task, ship.shipPressed, ship.shipRerouted))
   const shipAction = shipOff ? null : ship !== undefined && shipUnder !== null ? (
-    <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
+    <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks) || whenGreen?.shipWaitsUnnamed === true} />
   ) : !waitsForShip ||
     !(ready || task.phase === 'stopped') ||
     snapshot.session?.turnRunning === true ||
@@ -651,7 +654,10 @@ export function Outputs({
     // Its one merge wait is on the next, or on a later one its Ship waits on while the next is in its host's queue.
     const waits = whenGreen === undefined ? undefined : left.find((one) => whenGreen.waiting(one))
     const green =
-      next === undefined || whenGreen === undefined ? null : waits !== undefined ? (
+      next === undefined || whenGreen === undefined ? null : waits === undefined && whenGreen.shipWaitsUnnamed === true ? (
+        // Its Ship waits on one of them its home doesn't name: the wait is the task's, and so is Don't merge.
+        <ChecksWait key="green" checks={[]} onLeave={() => whenGreen.onLeaveShip?.()} />
+      ) : waits !== undefined ? (
         waits.queued === true ? (
           <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(waits.url)}>
             {mergeButtonText.leave}

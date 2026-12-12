@@ -137,6 +137,22 @@ describe('one merge wait, from Don’t merge on', () => {
     expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
   })
 
+  it('guesses at none of several from a home that doesn’t name them: one wait for the task, and Don’t merge calls its Ship off', async () => {
+    const first = pr('api', 1)
+    const second = pr('web', 2)
+    const routeShip = vi.fn()
+    const line = { waiting: () => false, back: () => null, onPress: vi.fn(), onLeave: vi.fn() }
+    const older: ShipUnderWay = { route: MERGES, at: 'merge' }
+    const wait = mergeWaitOf(line, older, [first, second], routeShip)
+    expect(wait.waiting(first)).toBe(false)
+    expect(wait.waiting(second)).toBe(false)
+    expect(wait.shipWaitsUnnamed).toBe(true)
+    withServices(<Held snap={task({ step: 'publish', changes: [first, second], shipping: older })} routeShip={routeShip} />, unanswered())
+    expect(screen.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+    expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+  })
+
   it('offers Don’t merge on a track for the one its Ship waits on, the one before it in its host’s queue', async () => {
     const first = pr('api', 1, { queued: true })
     const second = pr('web', 2)

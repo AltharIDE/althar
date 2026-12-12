@@ -1326,9 +1326,13 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       for (const url of urls) {
         const one = yield* mergeOne(run, url, told)
         if (one === 'rerouted') return yield* notMergedNow(run)
-        if (one === 'waiting') waiting.push(url)
+        // Said as each is found to wait, so its card offers Don't merge while the rest are still read.
+        if (one === 'waiting') {
+          waiting.push(url)
+          yield* waitsOn(run, waiting)
+        }
       }
-      yield* waitsOn(run, waiting)
+      if (waiting.length === 0) yield* waitsOn(run, waiting)
       return waiting as ReadonlyArray<string>
     })
 
