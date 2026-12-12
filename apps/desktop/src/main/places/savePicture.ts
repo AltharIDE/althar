@@ -1,5 +1,6 @@
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { type PictureType, pictureType } from '@althar/contracts'
 import { app, BrowserWindow, dialog, type WebContents } from 'electron'
@@ -73,11 +74,17 @@ export const savePicture = async (contents: WebContents, address: unknown, name:
   }
   const chosen = window === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(window, options)
   if (chosen.canceled || chosen.filePath === undefined || chosen.filePath === '') return { kind: 'cancelled' }
+  // Written aside in the same folder, then moved into place whole: the name chosen never holds half a picture, to the
+  // person's file manager or anything watching it, and a failed write leaves a picture already there as it was.
+  const aside = join(dirname(chosen.filePath), `.${basename(chosen.filePath)}.${randomUUID()}`)
   try {
-    await writeFile(chosen.filePath, bytes)
+    await writeFile(aside, bytes)
+    await rename(aside, chosen.filePath)
     return { kind: 'saved' }
   } catch {
     return failed('Couldn’t save it there.')
+  } finally {
+    await rm(aside, { force: true }).catch(() => undefined)
   }
 }
 
