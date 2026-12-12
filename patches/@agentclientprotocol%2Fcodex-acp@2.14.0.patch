@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index bb4c464..fdc9780 100755
+index 4892bf5..01974a1 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33399,16 +33399,49 @@ function stripShellPrefix(command) {
+@@ -33598,16 +33598,49 @@ function stripShellPrefix(command) {
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,23 +61,7 @@ index bb4c464..fdc9780 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -41855,6 +41888,7 @@ function sameNetworkAmendment(left, right) {
- function commandDecisionOptions(params) {
-   const decisions = parseAvailableCommandDecisions(params);
-   if (!decisions) return void 0;
-+  if (decisions.includes("cancel") && !decisions.includes("decline")) decisions.splice(decisions.indexOf("cancel"), 0, "decline");
-   const options = [];
-   let networkIndex = 0;
-   for (const decision of decisions) {
-@@ -41928,6 +41962,7 @@ function fileChangeDecisionOptions() {
-       "allow_always",
-       "acceptForSession"
-     ),
-+    decisionOption(ApprovalOptionId.Decline, "No, continue without it", "reject_once", "decline"),
-     decisionOption(
-       ApprovalOptionId.Cancel,
-       "No, and tell Codex what to do differently",
-@@ -46116,15 +46151,23 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40206,15 +40239,23 @@ var CodexAcpClient = class _CodexAcpClient {
        return null;
      }
      const permissionProfileId = agentMode.permissionProfileId;
@@ -103,3 +87,19 @@ index bb4c464..fdc9780 100755
        summary: disableSummary ? "none" : "auto",
        effort,
        model: modelId.model,
+@@ -46918,6 +46959,7 @@ function sameNetworkAmendment(left, right) {
+ function commandDecisionOptions(params) {
+   const decisions = parseAvailableCommandDecisions(params);
+   if (!decisions) return void 0;
++  if (decisions.includes("cancel") && !decisions.includes("decline")) decisions.splice(decisions.indexOf("cancel"), 0, "decline");
+   const options = [];
+   let networkIndex = 0;
+   for (const decision of decisions) {
+@@ -46991,6 +47033,7 @@ function fileChangeDecisionOptions() {
+       "allow_always",
+       "acceptForSession"
+     ),
++    decisionOption(ApprovalOptionId.Decline, "No, continue without it", "reject_once", "decline"),
+     decisionOption(
+       ApprovalOptionId.Cancel,
+       "No, and tell Codex what to do differently",
