@@ -507,6 +507,31 @@ describe('the review after a merge, at its edges', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('briefs its reviewer on what the person asked in the task after it started, as the task is now', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[review:findings]')
+      yield* (yield* Sessions).send({
+        envelope: yield* Runtime.envelope('thread.send', {}),
+        threadId: task.threadId,
+        body: 'Retry twice, not once.',
+        sender: { kind: 'window' },
+        origin: 'system',
+      })
+      yield* until(
+        Effect.flatMap(Sessions, (sessions) => sessions.busy(task.threadId)),
+        (busy) => !busy,
+      )
+      yield* mergeIt(bare, github, task.taskId)
+      yield* until(reviewOf(task.url), (row) => row?.state === 'found')
+      const [first] = yield* turns(yield* reviewerThread(task.taskId))
+      const prompt = first?.prompt ?? ''
+      assert.include(prompt, 'You are reviewing a change that merged already')
+      assert.include(prompt, 'What was asked after the task started, oldest first.')
+      assert.include(prompt, '- The person: Retry twice, not once.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('reminds a reviewer that ends its turn without its report once, then stops its review, said in the task', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
