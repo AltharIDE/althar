@@ -1152,7 +1152,7 @@ export const WORKERS: DocPage = {
           ],
         },
         {
-          p: 'A worker runs every agent but GitHub Copilot, which runs inside Althar; GitHub Copilot CLI runs there. Claude Code and Google Antigravity sign in from your browser, Codex with a code to enter at its page, and the rest with a line to run in a terminal on the worker, then [[Check]]. Althar downloads the programs of Claude Code, Codex, OpenCode, Copilot CLI and Antigravity to the worker as each signs in. Junie, Grok Build, Kimi Code, Mistral Vibe and Qwen Code you install on the worker yourself first.',
+          p: 'Of the [built-in agents](/docs/agents#agents), a worker runs every one but GitHub Copilot, which runs inside Althar; GitHub Copilot CLI runs there. Claude Code and Google Antigravity sign in from your browser, Codex with a code to enter at its page, and the rest with a line to run in a terminal on the worker, then [[Check]]. Althar downloads the programs of Claude Code, Codex, OpenCode, Copilot CLI and Antigravity to the worker as each signs in. Junie, Grok Build, Kimi Code, Mistral Vibe and Qwen Code you install on the worker yourself first.',
         },
         {
           p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Once the worker connects, its sheet opens too. This window can’t sign its agents in without SSH, so do that on the machine, as the worker’s login:',
@@ -1171,7 +1171,7 @@ export const WORKERS: DocPage = {
           p: 'A worker checks itself as setup ends, each time its service starts, and when you press [[Check again]]: its sandbox, its tools, and each agent signed in there, started once. Its row in **Settings › Computers** says how it stands, such as **Free**, **2 of 3 at work**, **Not ready** with why, or **Offline**.',
         },
         {
-          p: 'It also checks it can fetch each repository of its projects that has a remote, with `git ls-remote`. One it can’t is **Can’t fetch** and the repository, and the worker takes none of that project’s tasks: its sheet shows the commands that sign its git in to the code host there, such as `gh auth login` and then `gh auth setup-git`. Once you’ve run them, the next look at the workers checks again, at most 30 seconds after the last check.',
+          p: 'It also checks it can fetch each repository of its projects that has a remote, with `git ls-remote`. One it can’t is **Can’t fetch** and the repository, and the worker takes none of that project’s tasks: its sheet shows the commands that sign its git in to the code host there, such as `gh auth login` and then `gh auth setup-git`. Once you’ve run them, look at the workers again: a failed check is kept for 30 seconds, and the first look after that checks afresh.',
         },
         {
           p: 'Before a task’s setup, the worker installs the Bun, Node, pnpm or uv its project’s files ask for into its own folder, with no root. What else a project needs, the lead installs there and records in the project’s setup.',
