@@ -7,7 +7,7 @@ import { KIND_WORD, SHIFTS, ShiftKind, UPCOMING, type Shift, type Upcoming } fro
 import { useHash, useToday } from '../lib/browser'
 import { cx } from '../lib/cx'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import {
   byMonth,
@@ -175,7 +175,7 @@ export function Shifts() {
 
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav />
       <Night>
         <Window
           deck={

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { LINKS } from '../content/facts'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import s from './Privacy.module.css'
 
@@ -332,7 +332,7 @@ const PARTS: Part[] = [
 export function Privacy() {
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav />
 
       <main id="main" tabIndex={-1}>
         <Night head>

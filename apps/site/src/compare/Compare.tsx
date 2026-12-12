@@ -8,7 +8,7 @@ import { checkedShort, comparisonAt } from '../content/compare'
 import { pathOf } from '../content/pages'
 import { cx } from '../lib/cx'
 import { Pathname } from '../lib/pathname'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Footer } from '../shared/footer/Footer'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import p from './parts.module.css'
@@ -35,7 +35,7 @@ export function Compare() {
   if (!c) return null
   return (
     <div className={p.page}>
-      <SiteNav />
+      <Nav />
 
       <main id="main" tabIndex={-1}>
         <Night head>

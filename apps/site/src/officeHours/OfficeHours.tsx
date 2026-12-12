@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { LINKS } from '../content/facts'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import { Out } from '../shared/Out'
 import s from './OfficeHours.module.css'
@@ -53,7 +53,7 @@ export function OfficeHours() {
   const time = useTimeThere()
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav />
 
       <main id="main" tabIndex={-1}>
         <Night head>

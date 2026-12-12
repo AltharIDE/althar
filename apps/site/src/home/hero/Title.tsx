@@ -1,11 +1,12 @@
+import { SLOGAN } from '../../content/facts'
+
 /*
  * The first screen's words: the headline, and the line beside it saying
- * what Althar is. The page's slogan in the footer is the headline too.
+ * what Althar is. The headline is the site's slogan, which the footer says too.
  */
 
 export const COPY = {
-  title: 'The IDE for people with',
-  beat: 'taste.',
+  ...SLOGAN,
   /** What Althar is, in one plain line. */
   line: 'A free, open-source desktop IDE for Claude Code, Codex and the other coding agents.',
 } as const
