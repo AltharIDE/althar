@@ -4,7 +4,7 @@ import { RELEASES, ROADMAP } from '../../src/content/changelog'
 import { LINKS } from '../../src/content/facts'
 import { render } from '../../src/entryServer'
 import { KM } from '../../src/home/altitude/Altitude'
-import { ASKED, cameOf } from '../../src/home/community/Community'
+import { ASKED, cameOf, EXAMPLES } from '../../src/home/community/Community'
 import { COPY } from '../../src/home/hero/Title'
 
 /*
@@ -93,26 +93,20 @@ describe('what the community asked for', () => {
     }
   })
 
-  it('says the release by its short number and the days from the ask to it', () => {
-    const ask = { who: 'a', tint: '#000', channel: 'ideas', on: '2026-11-06', said: '', came: { what: 'Review bots', release: '0.10.0' } }
-    expect(cameOf(ask)).toEqual({ shipped: true, words: 'Shipped in 0.10 · 22 days later' })
+  it('says the release by its short number and the day the changelog has it out', () => {
+    const ask = { who: 'a', tint: '#000', channel: 'ideas', said: '', came: { what: 'Review bots', release: '0.10.0' } }
+    expect(cameOf(ask)).toEqual({ shipped: true, words: 'Shipped in 0.10 · 28 Nov' })
   })
 
   it('says where the roadmap has what isn’t out yet, and nothing of what neither knows', () => {
     const plan = ROADMAP[0]!
     const words = { now: 'Being built now', next: 'Coming next', later: 'On the roadmap' }[plan.stage]
-    expect(
-      cameOf({ who: 'a', tint: '#000', channel: 'help', on: '2026-12-02', said: '', came: { what: 'x', planned: plan.title } }),
-    ).toEqual({
+    expect(cameOf({ who: 'a', tint: '#000', channel: 'help', said: '', came: { what: 'x', planned: plan.title } })).toEqual({
       shipped: false,
       words,
     })
-    expect(
-      cameOf({ who: 'a', tint: '#000', channel: 'help', on: '2026-12-02', said: '', came: { what: 'x', planned: 'Nothing planned' } }),
-    ).toBeNull()
-    expect(
-      cameOf({ who: 'a', tint: '#000', channel: 'help', on: '2026-12-02', said: '', came: { what: 'x', release: '9.9.9' } }),
-    ).toBeNull()
+    expect(cameOf({ who: 'a', tint: '#000', channel: 'help', said: '', came: { what: 'x', planned: 'Nothing planned' } })).toBeNull()
+    expect(cameOf({ who: 'a', tint: '#000', channel: 'help', said: '', came: { what: 'x', release: '9.9.9' } })).toBeNull()
   })
 
   it('is on the page, each ask with what came of it under it', async () => {
@@ -125,5 +119,10 @@ describe('what the community asked for', () => {
       expect(came, asked.who).toBeGreaterThan(said)
       from = came
     }
+  })
+
+  it('says under the asks that they are examples, and what came of them the record', async () => {
+    const html = text(await render('/'))
+    expect(html.indexOf(EXAMPLES), 'the note').toBeGreaterThan(html.lastIndexOf(ASKED.at(-1)!.said))
   })
 })

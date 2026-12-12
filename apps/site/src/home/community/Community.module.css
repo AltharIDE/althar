@@ -30,6 +30,9 @@
   display: grid; gap: 14px; margin: 0; padding: 0; list-style: none;
 }
 .item { display: grid; }
+/* Under the asks, in the quietest words on the page: they are examples; what came of them is the record. */
+.asks { margin: 0; }
+.note { margin: 18px 0 0; padding-left: 2px; font-size: 13px; line-height: 1.45; color: var(--t-3); text-wrap: pretty; }
 .msg { display: grid; grid-template-columns: var(--face) minmax(0, 1fr); gap: 2px 14px; padding: 18px 22px 20px var(--pad); border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.07), 0 10px 24px -18px rgba(20, 24, 60, 0.3); }
 .face { grid-row: 1 / span 2; display: grid; place-items: center; width: var(--face); height: var(--face); border-radius: 50%; color: #fff; font: 600 15px var(--font); font-style: normal; text-transform: uppercase; }
 .who { display: flex; align-items: baseline; gap: 8px; margin: 0; }
