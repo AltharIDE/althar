@@ -22,11 +22,10 @@ import s from './Shot.module.css'
  * window as the desktop lays it out, scaled down to the box's width.
  *
  * Until its script has measured it (the prerender, a page whose script is
- * still on its way), the page's CSS draws it as the script will, from its
- * box's width, where it knows its height and shows all of it: so the first
- * paint already has the app in it, and hydrating moves nothing. Where it
- * fits itself to a phone or a tablet, only a wide screen draws it so; a
- * narrower one waits for the script.
+ * still on its way or never comes), the page's CSS draws it as the script
+ * will, where it knows its height: the part each screen shows, laid out as
+ * that screen lays it out, scaled from its box's size (Shot.module.css). So
+ * the first paint already has the app in it, and hydrating moves nothing.
  */
 
 export interface Region {
@@ -79,6 +78,7 @@ export const PHONE_WINDOW = { w: 1120, h: 840 } as const
 const NARROW = 700
 const TABLET = 900
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi))
+const px = (n: number) => `${n}px`
 
 /*
  * The app's components keep what is current in view (a tab scrolls itself
@@ -211,16 +211,28 @@ export function Shot({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w, h, phoneW, tabletW, wholeSize?.w, wholeSize?.h, phoneKey, cropKey, fillKey, maxScale])
 
-  // Drawn by the page's CSS until measured: where its height is known and all of it shows, everywhere or, where it fits
-  // itself to a phone or a tablet, on a wide screen.
-  const drawn = fit === null && h !== undefined && crop === undefined
-  const ownNarrow = phoneW !== undefined || wholeSize !== undefined || phone !== undefined || fill !== undefined || tabletW !== undefined
-  const first = drawn ? ({ '--w': `${w}px`, '--ratio': `${w} / ${h}`, '--most': maxScale } as CSSProperties) : undefined
+  // Drawn by the page's CSS until measured, where its height is known: each screen's part and layout as the measure
+  // above picks them, given to the CSS as lengths (all but a tablet's part held by its foot, which waits for the script).
+  const tablet = fill?.tablet
+  const drawn = fit === null && h !== undefined && crop === undefined && tablet?.from !== 'foot'
+  const first = drawn
+    ? ({
+        '--w': px(w),
+        '--h': px(h),
+        '--most': maxScale,
+        ...(phoneW !== undefined ? { '--phone-sw': px(phoneW) } : {}),
+        ...(phone ? { '--phone-x': px(phone.x), '--phone-y': px(phone.y), '--phone-w': px(phone.w), '--phone-h': px(phone.h) } : {}),
+        ...(wholeSize ? { '--whole-w': px(wholeSize.w), '--whole-h': px(wholeSize.h) } : {}),
+        ...(tablet
+          ? { '--tablet-sw': px(tabletW ?? w), '--fill-x': px(tablet.x), '--fill-y': px(tablet.y), '--fill-w': px(tablet.w) }
+          : {}),
+      } as CSSProperties)
+    : undefined
   // The app's own words in the picture are its demo world: data-nosnippet keeps them out of search results' snippets.
   return (
     <div
       ref={box}
-      className={cx(s.shot, align === 'start' && s.start, drawn && (ownNarrow ? s.wideFirst : s.first), className)}
+      className={cx(s.shot, align === 'start' && s.start, drawn && s.first, drawn && tablet && s.fillsTablet, className)}
       style={first}
       role="img"
       aria-label={label}
@@ -242,11 +254,17 @@ export function Shot({
           data-picture
           inert
           aria-hidden="true"
-          style={{
-            width: fit?.width ?? w,
-            height: fit?.tall ?? h,
-            ...(fit ? { transform: `scale(${fit.scale}) translate(${-fit.region.x}px, ${-fit.region.y}px)` } : {}),
-          }}
+          style={
+            fit
+              ? {
+                  width: fit.width,
+                  height: fit.tall ?? h,
+                  transform: `scale(${fit.scale}) translate(${-fit.region.x}px, ${-fit.region.y}px)`,
+                }
+              : drawn
+                ? undefined
+                : { width: w, height: h }
+          }
         >
           {children}
         </div>
