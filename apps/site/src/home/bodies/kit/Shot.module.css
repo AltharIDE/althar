@@ -3,3 +3,15 @@
 /* Laid out at its design size, scaled from its top left. */
 .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; user-select: none; }
 .start { justify-content: flex-start; }
+
+/*
+ * Until its script has measured it, drawn as the script will (Shot.tsx): as wide as its box allows, no wider than its
+ * largest, its own shape, and scaled by its box's width over its own (tan(atan2()) divides one length by another).
+ * `wideFirst` fits itself to a phone or a tablet, which only the script knows: narrower, it waits for it, unseen.
+ */
+.first, .wideFirst { container-type: inline-size; }
+.first .frame, .wideFirst .frame { width: min(100%, var(--w) * var(--most)); aspect-ratio: var(--ratio); }
+.first .stage, .wideFirst .stage { transform: scale(min(var(--most), tan(atan2(100cqw, var(--w))))); }
+@media (max-width: 899px) {
+  .wideFirst .frame { visibility: hidden; }
+}

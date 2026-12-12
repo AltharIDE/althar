@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { cx } from '../../../lib/cx'
 import { useRestAway } from './seen'
@@ -20,6 +20,13 @@ import s from './Shot.module.css'
  * that reads, and as much of the rest round it as the box has room for: from
  * `y` down, or up from its foot. In such a box on a phone it is the whole
  * window as the desktop lays it out, scaled down to the box's width.
+ *
+ * Until its script has measured it (the prerender, a page whose script is
+ * still on its way), the page's CSS draws it as the script will, from its
+ * box's width, where it knows its height and shows all of it: so the first
+ * paint already has the app in it, and hydrating moves nothing. Where it
+ * fits itself to a phone or a tablet, only a wide screen draws it so; a
+ * narrower one waits for the script.
  */
 
 export interface Region {
@@ -204,14 +211,30 @@ export function Shot({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w, h, phoneW, tabletW, wholeSize?.w, wholeSize?.h, phoneKey, cropKey, fillKey, maxScale])
 
-  const region = fit?.region ?? { x: 0, y: 0, w, h: h ?? 1 }
-  const scale = fit?.scale ?? 0
+  // Drawn by the page's CSS until measured: where its height is known and all of it shows, everywhere or, where it fits
+  // itself to a phone or a tablet, on a wide screen.
+  const drawn = fit === null && h !== undefined && crop === undefined
+  const ownNarrow = phoneW !== undefined || wholeSize !== undefined || phone !== undefined || fill !== undefined || tabletW !== undefined
+  const first = drawn ? ({ '--w': `${w}px`, '--ratio': `${w} / ${h}`, '--most': maxScale } as CSSProperties) : undefined
   // The app's own words in the picture are its demo world: data-nosnippet keeps them out of search results' snippets.
   return (
-    <div ref={box} className={cx(s.shot, align === 'start' && s.start, className)} role="img" aria-label={label} data-nosnippet>
+    <div
+      ref={box}
+      className={cx(s.shot, align === 'start' && s.start, drawn && (ownNarrow ? s.wideFirst : s.first), className)}
+      style={first}
+      role="img"
+      aria-label={label}
+      data-nosnippet
+    >
       <div
         className={cx(s.frame, frame)}
-        style={{ width: region.w * scale || undefined, height: region.h * scale || undefined, visibility: fit ? 'visible' : 'hidden' }}
+        style={
+          fit
+            ? { width: fit.region.w * fit.scale || undefined, height: fit.region.h * fit.scale || undefined }
+            : drawn
+              ? undefined
+              : { visibility: 'hidden' }
+        }
       >
         <div
           ref={stage}
@@ -222,7 +245,7 @@ export function Shot({
           style={{
             width: fit?.width ?? w,
             height: fit?.tall ?? h,
-            transform: `scale(${scale}) translate(${-region.x}px, ${-region.y}px)`,
+            ...(fit ? { transform: `scale(${fit.scale}) translate(${-fit.region.x}px, ${-fit.region.y}px)` } : {}),
           }}
         >
           {children}
