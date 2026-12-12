@@ -507,6 +507,12 @@ describe('a screen’s reads, through the API', () => {
             { kind: 'paired_device', deviceId },
             { homeId: instance.homeId, actorId: instance.personId, deviceId, role: 'paired_device' },
           )
+          // What the checkout needs is read behind the list, never on its way: the first list has none, a later one has it.
+          // Read before the lists below, so what each says of it is the same: the window's and the phone's run at once, and
+          // one that answered after the read behind them had landed would say what the other didn't.
+          const first = yield* client.ListProjectWorkers({ projectId })
+          assert.isUndefined(first[0]?.needs)
+          yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
           const [home, project, phoneHome, phoneProject] = yield* store(
             whileHeld(
               taskId,
@@ -540,10 +546,9 @@ describe('a screen’s reads, through the API', () => {
               ['worker-away', true],
             ],
           )
-          // What the checkout needs is read behind the list, never on its way: a later list says what the worker lacks.
-          const later = yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
+          // What the worker lacks of what the checkout needs.
           assert.deepEqual(
-            later[0]?.needs?.map((need) => [need.name, need.version]),
+            project[0]?.needs?.map((need) => [need.name, need.version]),
             [['node', '22']],
           )
         }),

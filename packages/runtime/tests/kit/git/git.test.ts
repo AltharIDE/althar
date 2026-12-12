@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -251,6 +251,26 @@ describe('what a worktree holds', () => {
       assert.strictEqual(run(path, 'ls-tree', '--name-only', tree), 'new.txt')
       // The worktree's own staging is as it was: nothing.
       assert.strictEqual(run(path, 'ls-files'), '')
+    }),
+  )
+
+  // A checkout and an edit just after it, in the same tick of the disk's clock, to a file of the same size: git reads the
+  // file again as its index was written in that moment too. A copy of the index made later said it was unchanged.
+  effect.live('has an edit made in the moment its index was written, to a file of the same size', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      // Its times alone tell: what a change of a file's ctime would give away is left out, as git can be told to.
+      run(path, 'config', 'core.trustctime', 'false')
+      const moment = new Date(1_700_000_000_000)
+      writeFileSync(join(path, 'a.txt'), 'one\n')
+      utimesSync(join(path, 'a.txt'), moment, moment)
+      run(path, 'add', 'a.txt')
+      utimesSync(join(path, '.git', 'index'), moment, moment)
+      writeFileSync(join(path, 'a.txt'), 'two\n')
+      utimesSync(join(path, 'a.txt'), moment, moment)
+      const tree = yield* treeOf(path)
+      assert.strictEqual(run(path, 'cat-file', '-p', `${tree}:a.txt`), 'two')
+      assert.strictEqual(run(path, 'cat-file', '-p', `${yield* workTreeOf(path)}:a.txt`), 'two')
     }),
   )
 

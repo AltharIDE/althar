@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { copyFile, mkdtemp, readFile, stat } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, stat, utimes } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, posix, resolve, sep } from 'node:path'
 
@@ -414,7 +414,12 @@ export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.
   })
 }
 
-/** A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own. */
+/**
+ * A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own.
+ * It keeps the index's own time. Git trusts a file whose size and times match what the index recorded, unless it was
+ * written in the same moment as the index (racily clean), when it reads it again: a copy made now would trust a file
+ * changed in that moment to the same size, as a checkout and an edit just after it do, and leave the edit out.
+ */
 const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const index = resolve(cwd, yield* git(cwd, 'rev-parse', '--git-path', 'index'))
@@ -422,10 +427,16 @@ const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
     return yield* Effect.tryPromise({
       try: async () => {
         const copy = join(await mkdtemp(join(tmpdir(), 'althar-index-')), 'index')
-        await copyFile(index, copy).catch((error: { readonly code?: string }) => {
+        try {
+          const { mtimeNs } = await stat(index, { bigint: true })
+          await copyFile(index, copy)
+          // To the millisecond, rounded down: a moment earlier only has git read a few more files again, a later one misses one.
+          const at = new Date(Number(mtimeNs / 1_000_000n))
+          await utimes(copy, at, at)
+        } catch (error) {
           // No index yet, as in a repository nothing was ever staged in: git reads none.
-          if (error.code !== 'ENOENT') throw error
-        })
+          if ((error as { readonly code?: string }).code !== 'ENOENT') throw error
+        }
         return copy
       },
       catch: (error) => new GitFailed({ args: [...args], cwd, stderr: String(error) }),
