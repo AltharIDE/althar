@@ -61,6 +61,7 @@
   text-decoration: underline;
   text-decoration-color: var(--line-3);
   text-underline-offset: 2px;
+  transition: text-decoration-color var(--fast) var(--ease);
 }
 .md a:hover {
   text-decoration-color: currentColor;
@@ -189,6 +190,7 @@
   text-decoration-color: var(--line-3);
   text-underline-offset: 2px;
   cursor: pointer;
+  transition: text-decoration-color var(--fast) var(--ease);
 }
 .fileLink:hover {
   text-decoration-color: currentColor;
