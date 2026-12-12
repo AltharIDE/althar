@@ -498,6 +498,21 @@ export interface AgentStrategy {
    * sessions run with (`Accounts.env`, empty for the usual account): Codex's `logs_2.sqlite`, in its home.
    */
   readonly sessionLog?: (env: Readonly<Record<string, string>>, turn: { readonly id: string; readonly since: number }) => Promise<string>
+  /**
+   * What its own sandbox makes on Linux where a path it denies writing to is missing, to mount over, and leaves behind
+   * when it is killed (DEV-286): Althar takes those away once its process has gone (the runtime's `sandboxLeftovers.ts`).
+   */
+  readonly sandboxLeaves?: SandboxLeaves
+}
+
+/** Where an agent's sandbox makes placeholders, by name, and in what shape: the only places and shapes Althar takes away. */
+export interface SandboxLeaves {
+  /** Empty read-only files at its start folder's root; it makes the folders it protects as files too. */
+  readonly files?: ReadonlyArray<string>
+  /** Empty folders at its start folder's root, ordinary ones it mounts a read-only one on. */
+  readonly folders?: ReadonlyArray<string>
+  /** Empty read-only files in the git folder the repository's worktrees share, which git may not have made. */
+  readonly gitFiles?: ReadonlyArray<string>
 }
 
 /** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
@@ -1367,6 +1382,29 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       // ccam and the like: ~/.claude-work beside ~/.claude; claude-code-router's folder only looks like one.
       switchers: (_env, homeDir) => [{ tool: '~/.claude-*', within: homeDir, prefix: '.claude-', not: ['.claude-code-router'] }],
       usualOnDevice: 'claude-usual',
+      // What its sandbox protects (sandbox-runtime's dangerous files and folders, and git's), made as 0444 files.
+      sandboxLeaves: {
+        files: [
+          '.gitconfig',
+          '.gitmodules',
+          '.bashrc',
+          '.bash_profile',
+          '.zshrc',
+          '.zprofile',
+          '.profile',
+          '.ripgreprc',
+          '.mcp.json',
+          '.vscode',
+          '.idea',
+          '.claude',
+          '.husky',
+          '.cargo',
+          '.devcontainer',
+          '.yarn',
+          '.mvn',
+        ],
+        gitFiles: ['config.lock', 'config.worktree', 'config.worktree.lock', 'commondir', 'branches', 'remotes'],
+      },
     },
   },
   codex: {
@@ -1515,6 +1553,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       sharesWeek: 'openai',
       maker: 'OpenAI',
       plan: 'ChatGPT',
+      // The folders its sandbox protects in a writable root.
+      sandboxLeaves: { folders: ['.agents', '.aws', '.codex'] },
       switchers: (env, homeDir) => [
         // codex-profiles: ~/.codex-work beside ~/.codex; its app keeps new ones in Application Support.
         { tool: 'codex-profiles', within: homeDir, prefix: '.codex-' },

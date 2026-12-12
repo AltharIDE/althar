@@ -257,6 +257,11 @@ export interface SessionsConfig {
   readonly workerWait?: WorkerWait
   /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
   readonly stopGrace?: Duration.Duration
+  /**
+   * What sandboxes are mounted on, as Althar reads it on Linux to take away only the placeholders they left
+   * (`store/instance/sandboxLeftovers.ts`); undefined where it can't say. Read from /proc unless a test says otherwise.
+   */
+  readonly sandboxMounts?: () => Promise<ReadonlySet<string> | undefined>
   /** When a turn counts as stalled, and how much work goes on before the person is asked (`sessions/stalls/stalls.ts`). */
   readonly stalls?: StallOptions
   /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't (`workspace/launches/leftRunning.ts`, `workflow/conflicts/conflicts.ts`). */
