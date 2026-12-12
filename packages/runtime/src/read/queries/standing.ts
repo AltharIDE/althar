@@ -31,7 +31,15 @@ import { planTowardChoices } from '../../workspace/projects/towards'
 import { Changes } from '../../workflow/changes/changes'
 import { lastRerunAt, STUCK_AFTER } from '../../workflow/changes/changeRecords'
 import { checksAppearing } from '../../workflow/changes/checksAppear'
-import { handedOf, issueCardsWaiting, issueChangesWaiting, issueDraftsWaiting, kindOf } from '../../workspace/tasks/kinds'
+import {
+  draftsLeftOf,
+  handedOf,
+  issueCardsWaiting,
+  issueChangesWaiting,
+  issueDraftsLeft,
+  issueDraftsWaiting,
+  kindOf,
+} from '../../workspace/tasks/kinds'
 import { reviewOfferOf } from '../../workflow/reviews/offer'
 import { repliedAt } from '../../workflow/tasks/replied'
 import {
@@ -377,6 +385,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         waiting: number
         issueDrafts: number
         issueChanges: number
+        draftsLeft: string | null
         review: string | null
         lead: string | null
         leadModel: string | null
@@ -441,6 +450,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           (SELECT count(*) FROM attention_requests x WHERE x.task_id = k.id AND x.state = 'open') + ${sql.unsafe(issueCardsWaiting('k'))} AS waiting,
           ${sql.unsafe(issueDraftsWaiting('k'))} AS issue_drafts,
           ${sql.unsafe(issueChangesWaiting('k'))} AS issue_changes,
+          ${sql.unsafe(issueDraftsLeft('k'))} AS drafts_left,
           (SELECT s.id FROM threads s WHERE s.task_id = k.id AND s.kind = 'step' AND s.node_key = 'review' LIMIT 1) AS review,
           (SELECT agent_id FROM provider_sessions WHERE thread_id = t.id ORDER BY started_at DESC LIMIT 1) AS lead,
           (SELECT model FROM provider_sessions WHERE thread_id = t.id ORDER BY started_at DESC LIMIT 1) AS lead_model,
@@ -991,6 +1001,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         // An artifact's own chat, on the board while it draws or asks (ADR-104): the canvas it is about, none while it draws the first.
         ...(task.artifactChat === 1 ? { artifact: { canvasId: task.artifactCanvasId } } : {}),
         ...(task.issueDrafts + task.issueChanges > 0 ? { issues: { drafts: task.issueDrafts, changes: task.issueChanges } } : {}),
+        ...draftsLeftOf(task.draftsLeft),
         ...(exchange === undefined ? {} : { latest: exchange }),
         ...(unsaid?.unsaid === 1 ? { unsaid: true } : {}),
         ...(answer === undefined ? {} : { answer }),
