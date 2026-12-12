@@ -7,6 +7,13 @@
   background: var(--n-2);
   color: #1f35c8;
 }
+/*
+ * Shorter (Footer's `small`): about as tall as the words and the scene's land under them, with no sky between. It
+ * grows with the screen's width, as the scene does (its land is about a fifth of its width tall), so on a wide screen
+ * the scene still spans it rather than shrinking under the words and fading at its sides.
+ */
+.short { height: max(540px, min(calc(440px + 21vw), 100svh)); }
+.short .words { padding-top: clamp(56px, 8svh, 88px); }
 /* The scene, placed by the script, comes in when it has loaded. */
 .land { position: absolute; max-width: none; pointer-events: none; opacity: 0; transition: opacity 900ms ease; }
 .land[data-loaded] { opacity: 1; }
@@ -33,6 +40,8 @@
   max-width: 13em;
   text-wrap: balance;
 }
+/* A size down (Footer's `small`). */
+.small { font-size: clamp(32px, min(3.9vw, 6svh), 58px); }
 /* Who it is for, on its own lines. */
 .statement b {
   display: block;
@@ -52,6 +61,8 @@
 
 @media (max-width: 900px) {
   .footer { height: max(100svh, 720px); }
+  /* As tall as its words, the links stacked, and the scene's land under them. */
+  .short { height: auto; padding-bottom: clamp(260px, 62vw, 420px); }
   .words { flex-direction: column; gap: 36px; padding-top: 64px; }
   .links { padding-top: 0; }
 }

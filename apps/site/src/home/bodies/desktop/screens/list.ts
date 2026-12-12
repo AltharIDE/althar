@@ -7,7 +7,7 @@
  * scripts/screens.ts makes the pictures beside this from the brand pack's.
  * The canvas is the exception: the gallery draws it live (CanvasScreen.tsx),
  * framed the same way, with the sign-in page the carousel builds. On a phone
- * it is a picture of that same card (story/canvas-signin.webp, taken of the
+ * it is a picture of that same card (gallery/canvas-signin.webp, taken of the
  * live one on a desktop, as it isn't in the brand pack): the live one lays
  * the whole window out at its desktop size, 1664 by 1144, to show it 300px
  * wide, more than a phone's browser has room for.

@@ -42,7 +42,7 @@ export function NotFound() {
             ways={[
               { href: '/', name: 'Althar', note: 'What it is, and how it runs your agents' },
               { href: '/changelog', name: 'Changelog', note: 'What each release brought, and what’s next' },
-              { href: '/shifts', name: 'Shifts', note: 'What changed for people who code with agents' },
+              { href: '/docs', name: 'Docs', note: 'How to install it, and how each part of it works' },
             ]}
           />
         </Window>
