@@ -51,6 +51,8 @@
   background-color: #f1efe8;
   background-position: center 72%;
   background-size: cover;
+  /* Once: repeated, at a height of a fraction of a pixel the light's blue foot shows again along its top. */
+  background-repeat: no-repeat;
   box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05);
 }
 /* The window: the app laid out at its own size and scaled to this (Shot), the screens' shape. */
