@@ -13,8 +13,10 @@ import { scrolledAway } from './menuScroll'
 import s from './Nav.module.css'
 
 /*
- * The site's nav, the lens: a capsule of nearly clear glass floating under
- * the top edge, with the mark, the pages with the one being read marked,
+ * The site's nav, on every page: at the top, a row across the page at the
+ * home page's measure, clear over what is under it; read on, it gathers into
+ * the lens, a capsule of nearly clear glass floating under the top edge,
+ * with the mark, the pages with the one being read marked,
  * GitHub, the download, and on a phone a Menu that drops the pages. Over
  * paper it is paper with a rim; once a head's light is under it
  * (useLightUnder) it takes the light's cobalt as smoked glass and its words
@@ -52,12 +54,12 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** How the nav sits: the lens, or morph, the home page's, a row across the page at the top that gathers into the lens once read on. */
-export type NavLook = 'lens' | 'morph'
-const LOOK: Record<NavLook, string | undefined> = { lens: undefined, morph: s.lookD }
-
-/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, how it sits (NavLook). */
-export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; look?: NavLook } = {}) {
+/**
+ * `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `dark`: it
+ * opens on a night head (shared/night), so the nav is drawn white over it from the first paint, before the page's
+ * script reads what is under it, and without script at all.
+ */
+export function Nav({ opening = false, dark = false }: { opening?: boolean; dark?: boolean } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)
   const sheetEl = useRef<HTMLDivElement>(null)
@@ -67,7 +69,7 @@ export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; loo
   const button = useRef<HTMLButtonElement>(null)
   const sheet = useId()
   const scrolled = useScrolled(8)
-  const under = useLightUnder(bar)
+  const under = useLightUnder(bar, false, dark ? 'ink' : null)
   // The card hangs below the bar, so it asks for itself: over the light it is smoked cobalt, over a dark section graphite, and on paper it stays paper.
   const sheetUnder = useLightUnder(sheetEl, true)
   const [open, setOpen] = useState(false)
@@ -132,7 +134,6 @@ export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; loo
     <div
       className={cx(
         s.wrap,
-        LOOK[look],
         opening && s.opening,
         held && s.still,
         scrolled && s.scrolled,
@@ -222,7 +223,7 @@ export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; loo
   )
 }
 
-/** Under the nav, the first screen keeps the room it floats in. */
+/** Under the nav, a page that opens on paper keeps the room it floats in; a night head keeps its own (shared/night). */
 export function NavSpace() {
   return <div className={s.space} aria-hidden="true" />
 }

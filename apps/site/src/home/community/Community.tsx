@@ -2,7 +2,7 @@ import { Icon, Logo } from '@althar/ui/foundations'
 
 import { RELEASES, ROADMAP, type Stage } from '../../content/changelog'
 import { LINKS } from '../../content/facts'
-import { DiscordMark } from '../../shared/Bar'
+import { DiscordMark } from '../../shared/DiscordMark'
 import { KM } from '../altitude/Altitude'
 import p from '../Home.module.css'
 import x from './Community.module.css'

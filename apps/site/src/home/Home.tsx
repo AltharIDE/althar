@@ -11,7 +11,6 @@ import { End } from './end/End'
 import { Grid } from './features/Grid'
 import { Gallery } from './gallery/Gallery'
 import { Hero } from './hero/Hero'
-import { COPY } from './hero/Title'
 import s from './Home.module.css'
 import { Pocket } from './phone/Pocket'
 import { Reach } from './reach/Reach'
@@ -26,16 +25,13 @@ import { Join, Rules } from './rules/Rules'
  * (community/), what Althar works with (connections/), where it stays in
  * reach on the system the page is read on (reach/) and the app's screens
  * (gallery/); then the download (end/) and the footer, saying the slogan.
- * Over it all, the nav, a row across the top that gathers into the lens
- * once read on, and in the corner the way down, counted (altitude/).
+ * Over it all, the site's nav (shared/Nav), and in the corner the way down, counted (altitude/).
  */
-
-const SLOGAN = [COPY.title, COPY.beat] as const
 
 export function Home() {
   return (
     <div className={s.page} id="top">
-      <Nav look="morph" />
+      <Nav />
       <Hero nav={<NavSpace />} />
       <main id="main" tabIndex={-1} className={s.main}>
         <Rules>
@@ -59,7 +55,7 @@ export function Home() {
         <End />
         <Altitude />
       </main>
-      <Footer statement={SLOGAN} small />
+      <Footer />
     </div>
   )
 }

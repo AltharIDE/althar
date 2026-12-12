@@ -1,6 +1,6 @@
 import { CURRENT } from '../content/changelog'
 import { Footer } from '../shared/footer/Footer'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Night, night as n, Panes, Readout, Window } from '../shared/night/Night'
 import s from './NotFound.module.css'
 
@@ -15,7 +15,7 @@ export function NotFound() {
   const latest = CURRENT
   return (
     <div className={s.page}>
-      <SiteNav />
+      <Nav dark />
       <Night className={s.main}>
         <Window
           deck={

@@ -2,7 +2,7 @@ import '@fontsource-variable/instrument-sans'
 import '@fontsource/instrument-serif/400-italic.css'
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
+import { SLOGAN } from '../../content/facts'
 import { ASPECT, type Clear, engravingUrl, LAND_Y, LIGHTHOUSE_X } from './engraving'
 import s from './Footer.module.css'
 import { Links, Signature, YEAR } from './Links'
@@ -21,9 +21,6 @@ import { Links, Signature, YEAR } from './Links'
  * in view. It loads as the footer comes near (or once the page has opened
  * and is idle), and fades in when it is ready.
  */
-
-/** What the footer says: what Althar is, and who it is for, the second its beat. */
-const STATEMENT = ['The agentic development environment (ADE)', 'for your entire software team.'] as const
 
 /** How far ahead of the footer, in screens, the engraving starts loading. */
 const AHEAD = '0px 0px 150% 0px'
@@ -100,11 +97,8 @@ function useWanted(ref: RefObject<Element | null>) {
   return wanted
 }
 
-/**
- * `statement`: what it says instead, its second part the beat (the home page's slogan); `small`: set a size
- * down and shorter, the scene close under the words, for a page whose last section already says a lot.
- */
-export function Footer({ statement = STATEMENT, small = false }: { statement?: readonly [string, string]; small?: boolean } = {}) {
+/** The footer every page ends on, the home page too: the site's slogan, the scene close under the words. */
+export function Footer() {
   const box = useRef<HTMLElement>(null)
   const words = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<Place | null>(null)
@@ -147,7 +141,7 @@ export function Footer({ statement = STATEMENT, small = false }: { statement?: r
   }
 
   return (
-    <footer ref={box} className={cx(s.footer, small && s.short)}>
+    <footer ref={box} className={s.footer}>
       {wanted && place && (
         <picture>
           <source type="image/avif" srcSet={srcSet(place.narrow, 'avif')} sizes={sizes} />
@@ -168,8 +162,8 @@ export function Footer({ statement = STATEMENT, small = false }: { statement?: r
       <div ref={words} className={s.words}>
         <div className={s.left}>
           <Signature />
-          <h2 className={cx(s.statement, small && s.small)}>
-            {statement[0]} <b>{statement[1]}</b>
+          <h2 className={s.statement}>
+            {SLOGAN.title} <b>{SLOGAN.beat}</b>
           </h2>
           <p className={s.line}>Althar © {YEAR} · Free and open source.</p>
         </div>
