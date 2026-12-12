@@ -599,6 +599,22 @@ describe('what a task changed, card by card', () => {
     expect(whenGreen.onPress).toHaveBeenCalledWith(one.url, one.head ?? '')
   })
 
+  it('says a merge is under way on its pull request before Ship meets it: in its queue, which Ship takes it out of', () => {
+    const changes = [pr('api', 1533, { queued: true, localHead: 'def456', unpushed: 2 })]
+    show(task({ changes, held: { since: '2026-11-10T09:00:00.000Z', commits: 2 } }))
+    expect(
+      screen.getByText('PR #1533 is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.'),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Ship/ })).toBeTruthy()
+  })
+
+  it('says new commits call off a merge waiting on its checks, before Ship sends them', () => {
+    const changes = [pr('api', 1533, { localHead: 'def456', unpushed: 2 })]
+    const whenGreen = { waiting: () => true, back: () => null, onPress: vi.fn(), onLeave: vi.fn() }
+    show(task({ changes, held: { since: '2026-11-10T09:00:00.000Z', commits: 2 } }), { whenGreen })
+    expect(screen.getByText('PR #1533 waits to merge once its checks pass. Shipping new commits calls that merge off.')).toBeTruthy()
+  })
+
   describe('one merge wait, however it was asked for', () => {
     const running = pr('api', 1533, {
       checks: {

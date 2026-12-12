@@ -485,6 +485,10 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
   },
   {
+    code: { _tag: 'PushRefused', why: 'queued', remote: 'PR #1533' },
+    said: 'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.',
+  },
+  {
     code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
     said: 'origin/main’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.',
   },

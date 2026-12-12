@@ -2755,6 +2755,10 @@ export const StuckStep = Schema.Struct({
   provider: Schema.optional(Schema.String),
   /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
   cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
+  /** For Ship's push refused where it went to a pull request open already: which, by name (PR #1533), as nothing was opening. */
+  into: Schema.optional(Schema.String),
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out of the queue, then pushes. */
+  queued: Schema.optional(Schema.Boolean),
 })
 export type StuckStep = typeof StuckStep.Type
 

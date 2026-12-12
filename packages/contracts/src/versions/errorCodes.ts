@@ -162,6 +162,7 @@ const PushRefusal = OpenLiterals(
     'no_push_address',
     'sign_in_denied',
     'sign_in_forbidden',
+    'queued',
   ],
   'unknown',
 )

@@ -30,7 +30,7 @@ import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
-import { type ShipModel, ShipControl } from './outputs/ShipControl'
+import { type ShipModel, ShipControl, text as shipText } from './outputs/ShipControl'
 import { shipCalledOff, shipNow } from './outputs/mergeWait'
 
 /*
@@ -476,6 +476,16 @@ export function Outputs({
               waitsOnShip: pushes.length > 0,
             })
           const sentBack = whenGreen?.back(first) ?? null
+          // Ship offered while a merge is under way on its pull request: said before it meets it, in its queue (which locks
+          // its branch, so Ship takes it out first) or waiting on its checks (which new commits call off).
+          const shipNote =
+            shipAction === null || shipUnder !== null || first.state !== 'open'
+              ? null
+              : first.queued === true
+                ? shipText.queued(`${first.short} ${first.prefix}${first.number}`)
+                : whenGreen?.waiting(first) === true
+                  ? shipText.mergeWaits(`${first.short} ${first.prefix}${first.number}`)
+                  : null
           const actions: ReactNode[] = [
             ...(shipAction === null ? [] : [shipAction]),
             // Only those Althar held, where the project's rules push the lead's commits on their own (ADR-072); held for Ship, none.
@@ -564,6 +574,7 @@ export function Outputs({
                     ? { needs: first.needs }
                     : {})}
               {...(first.state === 'open' && first.target != null ? { target: first.target } : {})}
+              {...(shipNote === null ? {} : { note: shipNote })}
               {...(partedFrom(first) === undefined ? {} : { needActions: { pushed: partedFrom(first) } })}
               {...(review === undefined ? {} : { review })}
               {...(actions.length === 0 ? {} : { actions })}

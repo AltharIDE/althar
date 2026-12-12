@@ -157,6 +157,11 @@ export interface ChangePublishingDependencies {
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
   readonly news: (taskId: string) => Effect.Effect<undefined>
   readonly refusal: (taskId: string, remote: string, failed: GitFailed, host?: string) => Effect.Effect<never, PushRefused>
+  /** Takes the task's open pull requests out of their merge queue before Ship pushes to their branch (`ChangeHost.outOfQueue`). */
+  readonly outOfQueue: (
+    taskId: string,
+    only?: { readonly workspaceId?: string; readonly url?: string },
+  ) => Effect.Effect<void, unknown, Store>
   readonly reviewFor: (input: {
     readonly runId: string
     readonly workspaceId: string
@@ -819,6 +824,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         ref: task.baseRef ?? own.defaultBranch,
         head,
       })
+      // Ship's push onto a branch whose pull request waits in its merge queue, which locks it: taken out first.
+      if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { workspaceId: task.workspaceId })
       yield* pushTaskTo(input.taskId, task.path, pushTarget, task.branch, head).pipe(
         Effect.catchTag('GitFailed', (failed) => refusedWith(input.taskId, failed, found.connectionId, own, task.branch)),
       )
@@ -1117,6 +1124,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       ])
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
       if (tip !== head) {
+        if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { url: snapshot.url })
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
           pushTaskTo(input.taskId, task.path, target, task.branch, head, undefined, onto),
         ).pipe(Effect.catchTag('GitFailed', (failed) => dependencies.refusal(input.taskId, nameOf(snapshot), failed)))

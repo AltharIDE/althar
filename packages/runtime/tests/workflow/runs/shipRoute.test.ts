@@ -560,6 +560,30 @@ describe('how far a Ship goes', () => {
 })
 
 describe('a Ship at its stops past its push, where its host says otherwise', () => {
+  it.live('takes its pull request out of the merge queue, which locks its branch, before it pushes to it, and says so', () => {
+    const { working, bare, github } = onGitHub()
+    github.mergeQueue()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      // Put in main's merge queue on GitHub's site while its lead kept working.
+      github.enqueueByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(header(task.threadId), (seen) => seen.changes[0]?.queued === true)
+      // Its lead kept working: what it committed waits for Ship.
+      yield* say(task.threadId, 'Make it retry twice. [lead:commit]')
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      yield* idle(task.threadId)
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.include(github.calls, 'leaveQueue')
+      assert.isTrue(
+        (yield* titles(task.threadId)).some((one) => one.startsWith('Took PR #1 out of main’s merge queue, which locks its branch')),
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('says why where its host refuses the merge, and is over at ready', () => {
     const { working, bare, github } = onGitHub(requires('test'))
     return Effect.gen(function* () {

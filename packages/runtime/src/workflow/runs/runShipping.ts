@@ -13,7 +13,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { ChangedSinceSeen, NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -1152,6 +1152,15 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (shipped._tag === 'Failure') {
         const error = Cause.findErrorOption(shipped.cause)
         const notConnected = Option.isSome(error) && error.value instanceof NotConnected
+        // A push refused on its way to a pull request open already: named, as nothing was being opened; one its merge queue
+        // held is tried again by taking it out first.
+        const refused = Option.isSome(error) && error.value instanceof PushRefused ? error.value : undefined
+        const into =
+          refused === undefined
+            ? []
+            : (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => [])))
+                .filter((one) => one.state === 'open')
+                .map((one) => `${one.words.short} ${one.words.prefix}${one.number}`)
         return yield* stuck(
           run,
           { id: attemptId },
@@ -1165,6 +1174,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             agentId: null,
             round: 0,
             open: 0,
+            ...(into.length === 0 ? {} : { into: into.join(' and ') }),
+            ...(refused?.why === 'queued' ? { queued: true } : {}),
           },
         )
       }
