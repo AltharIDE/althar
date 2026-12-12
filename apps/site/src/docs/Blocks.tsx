@@ -110,7 +110,7 @@ function AgentCard({ doc }: { doc: AgentDoc }) {
           <AgentMark agent={agent.id} size={20} />
         </span>
         <span className={s.agentName}>
-          <b>{agent.name}</b>
+          <b>{doc.name ?? agent.name}</b>
           <span>{doc.plan}</span>
         </span>
       </div>
@@ -267,7 +267,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
           return (
             <ul key={i} className={s.agents}>
               {AGENT_DOCS.map((doc) => (
-                <AgentCard key={doc.agent} doc={doc} />
+                <AgentCard key={doc.name ?? doc.agent} doc={doc} />
               ))}
             </ul>
           )
