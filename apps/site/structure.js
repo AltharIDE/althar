@@ -14,7 +14,7 @@ export const structure = {
       path: 'app',
       purpose: 'The site as one app: which page each path shows, loading the heavy ones only on theirs, and the values the build defines',
     },
-    { path: 'home', purpose: 'The developer page: its first screen, the systems it runs on, the product shown, and the story' },
+    { path: 'home', purpose: 'The developer page: its first screen, then a folder a section, and the app as they draw it' },
     { path: 'changelog', purpose: "The changelog page and its takes, with the highlights the desktop's news reads" },
     { path: 'docs', purpose: 'The docs, a page at each address under /docs, with their blocks, drawings and pictures' },
     { path: 'enterprise', purpose: 'The earlier enterprise page: its 3D site and its body' },

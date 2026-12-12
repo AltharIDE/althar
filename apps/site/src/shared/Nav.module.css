@@ -262,3 +262,23 @@
 }
 /* Held still for a look at one frame (?t=), it is simply there too. */
 .still :is(.bar, .glass, .tint, .graphite, .mark, .links a, .github, .download, .menu) { animation: none; }
+
+/* The home page's (NavLook's morph, lookD): a row across the page at the top, gathering into the lens once read on. */
+.lookD { padding-top: 0; }
+.lookD .row { max-width: calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)); margin: 0 auto; padding: 0 var(--gut, 64px); }
+.lookD .glass { opacity: 0; transition: opacity 320ms ease; }
+.lookD.scrolled .glass { opacity: 1; }
+.lookD:not(.scrolled) > .bar > .tint, .lookD:not(.scrolled) > .bar > .graphite { opacity: 0; }
+.lookD .bar { width: min(calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)), 100%); height: 64px; border-radius: 0; transition: width var(--move), height var(--move), border-radius var(--move), transform var(--move); }
+.lookD .row { transition: padding var(--move); }
+.lookD.scrolled { padding-top: 10px; transition: padding var(--move); }
+.lookD.scrolled .bar { width: min(640px, calc(100vw - 20px)); height: 48px; border-radius: 24px; }
+.lookD.scrolled .row { padding: 0 6px 0 18px; }
+
+@media (max-width: 900px) {
+  .lookD .row { padding: 0 16px; }
+  .lookD.scrolled .row { padding: 0 6px 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lookD .bar, .lookD .row, .lookD.scrolled, .lookD .glass { transition: none; }
+}

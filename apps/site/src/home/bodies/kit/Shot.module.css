@@ -3,3 +3,40 @@
 /* Laid out at its design size, scaled from its top left. */
 .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; user-select: none; }
 .start { justify-content: flex-start; }
+
+/*
+ * Until its script has measured it, drawn as the script will (Shot.tsx): the part it shows (--rx, --ry, --rw by --rh)
+ * of the app laid out --sw by --sh, scaled by --k, its box's width over the part's and no more than --most
+ * (tan(atan2()) divides one length by another; a container unit is read where --k is used, inside the box).
+ */
+.first {
+  container-type: inline-size;
+  --sw: var(--w); --sh: var(--h);
+  --rx: 0px; --ry: 0px; --rw: var(--sw); --rh: var(--sh);
+  --k: min(var(--most), tan(atan2(100cqw, var(--rw))));
+}
+.first .frame { width: calc(var(--rw) * var(--k)); height: calc(var(--rh) * var(--k)); }
+.first .stage { width: var(--sw); height: var(--sh); transform: scale(var(--k)) translate(calc(-1 * var(--rx)), calc(-1 * var(--ry))); }
+
+/* On a phone, as the script lays it out: narrower, or a part of it; in a box (the hero's window), the whole window at the phone's size. */
+@media (max-width: 699px) {
+  .first {
+    --sw: var(--phone-sw, var(--w));
+    --rx: var(--phone-x, 0px); --ry: var(--phone-y, 0px); --rw: var(--phone-w, var(--sw)); --rh: var(--phone-h, var(--sh));
+  }
+  [data-fit-box] .first { --sw: var(--whole-w, var(--w)); --sh: var(--whole-h, var(--h)); --rx: 0px; --ry: 0px; --rw: var(--sw); --rh: var(--sh); }
+}
+/*
+ * On a tablet, filling its box: as large as its part reads across, larger if the box is taller than all of it, the part
+ * as near the middle across as the box leaves room for. The box is a size container here, for its height.
+ */
+@media (min-width: 700px) and (max-width: 899px) {
+  [data-fit-box] { container-type: size; }
+  [data-fit-box] .fillsTablet {
+    --sw: var(--tablet-sw);
+    --k: max(tan(atan2(100cqw, var(--fill-w))), tan(atan2(100cqh, var(--sh))));
+    --rw: calc(100cqw / var(--k)); --rh: calc(100cqh / var(--k));
+    --rx: clamp(0px, var(--fill-x) + (var(--fill-w) - var(--rw)) / 2, var(--sw) - var(--rw));
+    --ry: clamp(0px, var(--fill-y), var(--sh) - var(--rh));
+  }
+}

@@ -32,7 +32,6 @@ import s from './Nav.module.css'
 
 export const PAGES = [
   { href: '/', name: 'Home' },
-  { href: '/shifts', name: 'Shifts' },
   { href: '/changelog', name: 'Changelog' },
   { href: '/docs', name: 'Docs' },
   { href: '/office-hours', name: 'Office hours' },
@@ -53,8 +52,12 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it. */
-export function Nav({ opening = false }: { opening?: boolean } = {}) {
+/** How the nav sits: the lens, or morph, the home page's, a row across the page at the top that gathers into the lens once read on. */
+export type NavLook = 'lens' | 'morph'
+const LOOK: Record<NavLook, string | undefined> = { lens: undefined, morph: s.lookD }
+
+/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, how it sits (NavLook). */
+export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; look?: NavLook } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)
   const sheetEl = useRef<HTMLDivElement>(null)
@@ -129,6 +132,7 @@ export function Nav({ opening = false }: { opening?: boolean } = {}) {
     <div
       className={cx(
         s.wrap,
+        LOOK[look],
         opening && s.opening,
         held && s.still,
         scrolled && s.scrolled,
