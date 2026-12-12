@@ -52,7 +52,8 @@ describe('leaveBehind', () => {
     expect(copy.style.animation).toContain('none')
     expect(copy.querySelector('input')!.value).toBe('Typed')
     expect(copy.querySelector('textarea')!.value).toBe('More')
-    expect(motion.animate).toHaveBeenCalledWith(frames, { ...MOTION.exit, fill: 'forwards' })
+    // it goes from the opacity it shows: whole, here
+    expect(motion.animate).toHaveBeenCalledWith([{ opacity: '1' }, { opacity: 0 }], { ...MOTION.exit, fill: 'forwards' })
 
     await motion.end()
     expect(document.body.children).toHaveLength(0)
@@ -65,6 +66,48 @@ describe('leaveBehind', () => {
     await settle()
     expect(document.body.children).toHaveLength(1)
     expect(motion.animate).not.toHaveBeenCalled()
+  })
+
+  it('goes from what it showed as it went, under anything live at its level', async () => {
+    const motion = animating()
+    const box = dialog()
+    box.style.opacity = '0.4'
+    box.style.zIndex = '50'
+    leaveBehind(box, [
+      { opacity: 1, transform: 'scale(1)' },
+      { opacity: 0, transform: 'scale(0.96)' },
+    ])
+    box.remove()
+    await settle()
+    const copy = document.body.firstElementChild as HTMLElement
+    expect(copy.style.zIndex).toBe('49')
+    expect(motion.animate).toHaveBeenCalledWith(
+      [
+        { opacity: '0.4', transform: 'scale(1)' },
+        { opacity: 0, transform: 'scale(0.96)' },
+      ],
+      { ...MOTION.exit, fill: 'forwards' },
+    )
+  })
+
+  it('leaves nothing where something took its place, and takes the copy away when told', async () => {
+    const motion = animating()
+    const replaced = dialog()
+    leaveBehind(replaced, [{ opacity: 0 }], { unless: () => true })
+    replaced.remove()
+    const going = dialog()
+    const retire = leaveBehind(going, [{ opacity: 0 }])
+    going.remove()
+    await settle()
+    expect(document.body.children).toHaveLength(1)
+    retire()
+    expect(document.body.children).toHaveLength(0)
+    const early = dialog()
+    leaveBehind(early, [{ opacity: 0 }])()
+    early.remove()
+    await settle()
+    expect(document.body.children).toHaveLength(0)
+    expect(motion.animate).toHaveBeenCalledOnce()
   })
 
   it('does nothing where there is no element, or no animating', async () => {
