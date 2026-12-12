@@ -69,6 +69,8 @@ import {
   gitWith,
   gitOutcome,
   currentBranch,
+  inBranchOrItsRemote,
+  isUnder,
   namedRemotes,
   onHead,
   patchIdsOf,
@@ -797,11 +799,19 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const base = task.baseCommit ?? task.baseRef ?? own.defaultBranch
       // Nothing of its own to propose: not ahead of where it started, or wholly in the branch it goes into already (a branch
-      // that took main in without a commit of its own is behind it, not ahead of it).
+      // that took main in without a commit of its own is behind it, not ahead of it). In it here, as its remote was last
+      // fetched, or as the host has it now: this Mac's own copy of that branch may be behind what the lead took in, and the
+      // host refuses a pull request with no commits of its own (DEV-328).
       const headNow = task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD').pipe(Effect.orElseSucceed(() => '')))
-      const inTarget =
-        headNow !== '' && (yield* gitOutcome(task.path, 'merge-base', '--is-ancestor', headNow, `refs/heads/${target}`)).code === 0
-      if (inTarget || (yield* commitsAhead(task.path, base, headNow)) === 0) return { kind: 'nothing', left } as const
+      const inTarget = Effect.gen(function* () {
+        if (headNow === '') return false
+        if (yield* inBranchOrItsRemote(task.path, headNow, target)) return true
+        // Its tip where the pull request would open, a commit this repository has only where the lead took it in.
+        const into = from === undefined ? pushTarget : yield* host.pushTarget(repository)
+        const tip = yield* remoteTip(task.path, into, target)
+        return tip !== null && (yield* isUnder(task.path, headNow, tip))
+      }).pipe(Effect.orElseSucceed(() => false))
+      if ((yield* commitsAhead(task.path, base, headNow)) === 0 || (yield* inTarget)) return { kind: 'nothing', left } as const
       const [sent] = yield* sql<{ head: string | null }>`
             SELECT head_commit AS head FROM repository_changes WHERE workspace_id = ${task.workspaceId} ORDER BY updated_at DESC LIMIT 1`
       const end = task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD'))

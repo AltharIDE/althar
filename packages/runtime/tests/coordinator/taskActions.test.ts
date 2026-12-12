@@ -454,10 +454,11 @@ describe('settle_task', () => {
       assert.match(yield* callTool(c.access, 'stop_task', { task: one.slug, turn: true }), /lead isn’t in a turn/)
       assert.include(yield* titles(one.threadId), 'The coordinator marked this task done')
 
+      // A change its lead is still at work on, nothing committed yet, may yet build something: not settled under it.
       const change = yield* started(c.projectId, 'Change the API', 'Work on it. [lead:wait]')
       assert.match(
         yield* callTool(c.access, 'settle_task', { task: change.slug, how: 'done' }),
-        /^Nothing changed: .* is a change: it is done once its pull request merges/,
+        /^Nothing changed: .* can’t be marked done yet: it is still at work/,
       )
       // Commits of it held for Ship, waiting to be accepted: any kind keeps all the same, a change with no pull request open as a
       // prototype ending on its branch, and its commits stay held, Ship there when it is opened.
@@ -472,6 +473,26 @@ describe('settle_task', () => {
       yield* until(standing(change.taskId), (row) => row?.run === 'running')
       assert.match(yield* callTool(c.access, 'hold_task', { task: change.slug }), /has started: there is no plan to hold/)
       assert.match(yield* callTool(c.access, 'restart_task', { task: change.slug }), /isn’t stopped, held or discarded/)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('settles a change that committed nothing as done, and refuses one with commits until its pull request merges', () =>
+    Effect.gen(function* () {
+      const c = yield* coordinator
+      // Its lead did its work outside the repository and committed nothing: there is nothing to merge, and Done settles it.
+      const empty = yield* started(c.projectId, 'Set up the server', 'Work on it. [lead:finish]')
+      yield* until(standing(empty.taskId), (row) => row?.run === 'succeeded')
+      yield* c.turn('that is done, settle it')
+      assert.match(yield* callTool(c.access, 'settle_task', { task: empty.slug, how: 'done' }), /^Marked .* done/)
+      assert.strictEqual((yield* standing(empty.taskId))?.state, 'done')
+      // One whose lead committed is done once its pull request merges, whether or not it has one yet.
+      const built = yield* started(c.projectId, 'Change the API', 'Work on it. [lead:finish] [lead:edit]')
+      yield* until(standing(built.taskId), (row) => row?.run === 'succeeded')
+      assert.match(
+        yield* callTool(c.access, 'settle_task', { task: built.slug, how: 'done' }),
+        /^Nothing changed: .* is a change: it is done once its pull request merges/,
+      )
+      assert.strictEqual((yield* standing(built.taskId))?.state, 'open')
     }).pipe(Effect.provide(runtime())),
   )
 
