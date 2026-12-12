@@ -42,7 +42,8 @@
   .split { position: relative; flex: 1 1 auto; }
   .split .get { flex: 1; justify-content: center; }
   .split .more { flex: none; }
-  .menu { --w: calc(100vw - 2 * var(--gut)); }
+  /* From the download's left edge, the content's, across the content: where Star on GitHub shares the row, the download is narrower than the panel. */
+  .menu { --w: calc(100vw - 2 * var(--gut)); left: 0; }
   .listRow { flex-wrap: wrap; }
 }
 /* A desktop window this narrow keeps the button as the first paint has it (a phone is never told its system). */
