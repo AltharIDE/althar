@@ -123,8 +123,8 @@ export function glassDrop(row: HTMLElement, drop: HTMLElement): GlassDrop {
     frame = requestAnimationFrame(tick)
   }
 
-  /** Go to what the input that moved last holds, or else what the other does, or fade where it is. */
-  const aim = () => {
+  /** Go to what the input that moved last holds, or else what the other does, or fade where it is; `snap`, there at once. */
+  const aim = (snap = false) => {
     const el = lead === 'focus' ? (focused ?? pointed) : (pointed ?? focused)
     const item = el && items.find((i) => i.el === el)
     if (!item || !item.width) {
@@ -135,8 +135,8 @@ export function glassDrop(row: HTMLElement, drop: HTMLElement): GlassDrop {
     }
     toX = item.centre
     toW = Math.max(LEAST, item.width)
-    // From nothing, or with reduced motion, it appears in place.
-    if (shown < 0.05 || still()) {
+    // From nothing, or with reduced motion, it appears in place; laid out again under it, it stays on what it is on.
+    if (snap || shown < 0.05 || still()) {
       x = toX
       w = toW
       vx = vw = 0
@@ -145,11 +145,16 @@ export function glassDrop(row: HTMLElement, drop: HTMLElement): GlassDrop {
     run()
   }
 
+  /** The row laid out again: each item is measured where it is now, and the drop, aimed at one, is there with it. */
   const remeasure = () => {
     measure()
-    if (toShown) aim()
+    if (toShown) aim(true)
   }
   measure()
+  // The row changes size as the window does, and as the home page's nav gathers from a row across the page into the
+  // lens: its pages move with it, and a drop aimed by where they stood before would sit under another.
+  const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(remeasure) : null
+  resized?.observe(row)
   window.addEventListener('resize', remeasure)
   // The pages' widths settle once the fonts have.
   void document.fonts?.ready.then(remeasure)
@@ -170,6 +175,7 @@ export function glassDrop(row: HTMLElement, drop: HTMLElement): GlassDrop {
     },
     stop() {
       cancelAnimationFrame(frame)
+      resized?.disconnect()
       window.removeEventListener('resize', remeasure)
     },
   }
