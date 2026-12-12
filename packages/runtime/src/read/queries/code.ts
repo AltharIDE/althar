@@ -24,11 +24,14 @@ export const codeReads = ({ run, onReaders, instance, config, worktreesOf, remov
       const named = worktrees.length > 1 ? worktrees.find((worktree) => worktree.slug === path.slice(0, slash)) : worktrees[0]
       const inside = worktrees.length > 1 ? path.slice(slash + 1) : path
       if (named === undefined || named.baseCommit === null) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
-      const diff = !existsSync(named.path)
-        ? yield* removedDiff(named, inside)
-        : untouched
-          ? yield* unchangedFileDiff(named.path, inside)
-          : yield* fileDiff(named.path, yield* baseOf(named.path, named.baseRef, named.baseCommit), inside)
+      const kept = () => removedDiff(named, inside)
+      const local = untouched
+        ? unchangedFileDiff(named.path, inside)
+        : Effect.flatMap(baseOf(named.path, named.baseRef, named.baseCommit), (base) => fileDiff(named.path, base, inside))
+      // Cleanup can take the checkout while Git is reading it.
+      const diff = yield* existsSync(named.path)
+        ? local.pipe(Effect.catch((error) => (existsSync(named.path) ? Effect.fail(error) : kept())))
+        : kept()
       return worktrees.length > 1
         ? {
             ...diff,
