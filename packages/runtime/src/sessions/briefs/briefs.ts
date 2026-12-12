@@ -52,6 +52,7 @@ import {
   localBrief,
 } from '../state'
 import { transcript } from '../../store/threads/threads'
+import { askedSince } from './askedSince'
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
 const CANVAS_BRIEF =
@@ -212,6 +213,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               // A task's reviewer runs on its worker where it can, and reads nothing written here.
               thread.merged === undefined && (yield* taskWorker(thread.taskId)) !== null,
             ).pipe(Effect.orElseSucceed(() => ''))
+      // What the person asked for after the task started, which a reviewer reads the work against as much as its first ask.
+      const since = yield* askedSince(thread)
       // A review after a merge reads what merged, for the person, who decides what becomes of it.
       if (thread.merged !== undefined) {
         const [copy] = thread.repositories
@@ -219,6 +222,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           `You are reviewing a change that merged already, as ${thread.merged.words}, in Althar. You only read: you may read files, search, and run commands that only look, such as git diff. You change nothing; the person reads what you find and decides whether the task's lead fixes it, in a change after this one.`,
           `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
           ...askedFor(thread),
+          ...since,
           `What merged is in ${copy?.worktree ?? thread.cwd}: a copy at the merged head, which Althar throws away after. See what merged that no review read before with \`git diff ${copy?.baseCommit ?? 'HEAD~1'}\` there.`,
           ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
           ...(thread.merged.bringsBack === 'major'
@@ -227,7 +231,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               ]
             : []),
           ...instructed,
-          "Look for what would make the change wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
+          "Start from what the task asks: what it asks that the change misses or does only in part. Then try to break what it does, and look for what would make it wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
           LAST_MESSAGE_REVIEWER,
           ...(yield* threadSoFar(thread.threadId)),
         ].join('\n\n')
@@ -236,6 +240,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "You are reviewing another agent's change, in Althar. You only read: you may read files, search, and run commands that only look, such as git diff. You change nothing; the task's lead settles what you find.",
         `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
         ...askedFor(thread),
+        ...since,
         thread.repositories.length === 1
           ? // Named by no path: it starts in its copy, on the home or, its review on the task's worker, in one of its own there.
             `The change is in the repository you start in: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
@@ -243,7 +248,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),
         ...instructed,
-        "Look for what would make the change wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
+        "Start from what the task asks: what it asks that the change misses or does only in part. Then try to break what it does, and look for what would make it wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
         LAST_MESSAGE_REVIEWER,
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
