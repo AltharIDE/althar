@@ -97,6 +97,8 @@ export interface Asks {
 
   // The window itself.
   'althar:maximized': () => boolean
+  /** Whether the window is in full screen, where macOS draws no traffic lights. */
+  'althar:full-screen': () => boolean
 
   // Folders and files, each handed back as a grant the runtime knows it by; the window never handles a path.
   'althar:pick-folder': (purpose: 'project' | 'account') => string | null
@@ -246,6 +248,7 @@ export interface Tells {
   /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
   'althar:draft-link': (link: DraftLink) => void
   'althar:maximized': (maximized: boolean) => void
+  'althar:full-screen': (full: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */
   'althar:chrome': (chrome: DesktopChrome | undefined) => void
   /** Report a problem, asked from Help in the app's menu. */

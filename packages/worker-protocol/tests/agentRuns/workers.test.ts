@@ -3,7 +3,22 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ANY_PROJECT, makeAgentWorkerPool, unreadyOf } from '../../src/agentRuns/agentRuns.ts'
 import { WORKER_VERSION_REFUSED } from '../../src/handshake/handshake.ts'
-import { Call, connect, ended, home, homeId, kinds, last, memoryLedger, projectId, send, workerId, type Hello } from './worker.ts'
+import {
+  Call,
+  connect,
+  connectionId,
+  current,
+  ended,
+  home,
+  homeId,
+  kinds,
+  last,
+  memoryLedger,
+  projectId,
+  send,
+  workerId,
+  type Hello,
+} from './worker.ts'
 
 /*
  * A worker as its home's pool knows it: its stream opens with a hello that says what it runs and what it is, the home
@@ -18,6 +33,7 @@ describe('a worker’s hello', () => {
   it('is answered, and lists the worker for its projects with what it said of itself', () => {
     const { pool, connections } = home()
     const call = connect(pool, {
+      ...current,
       capabilities: [
         { projectId, providerId: 'codex' },
         { projectId: otherProject, providerId: 'claude-code' },
@@ -28,7 +44,8 @@ describe('a worker’s hello', () => {
       release: '0.10.1',
       updatesOnRequest: true,
     })
-    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 1, leaseMs: 8_000, keepsHelpers: true })
+    // Its runs have no lease: they're its own.
+    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 2, leaseMs: 0, keepsHelpers: true })
     expect(connections).toEqual([['connected', workerId]])
     expect(pool.list(projectId)).toEqual([
       {
@@ -36,6 +53,7 @@ describe('a worker’s hello', () => {
         signedIn: ['codex'],
         capabilities: [expect.objectContaining({ projectId, providerId: 'codex' })],
         busy: false,
+        sideBySide: true,
         running: 0,
         capacity,
       },
@@ -51,6 +69,7 @@ describe('a worker’s hello', () => {
           { projectId: otherProject, providerId: 'claude-code' },
         ],
         busy: false,
+        sideBySide: true,
         running: 0,
         capacity,
       },
@@ -91,7 +110,10 @@ describe('a worker’s hello', () => {
     expect(refused({}, () => undefined)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
     expect(refused({ workerId: `wrk_${'8'.repeat(32)}` })).toEqual(identity)
     // A worker ahead of its home is told the home is the one to update (versions.test.ts says the rest).
-    expect(refused({ version: 2 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    expect(refused({ version: 3 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    // From version 2 it names its connection, as no older one does.
+    expect(refused({ ...current, connectionId: 'wcn_1' })).toEqual(invalid)
+    expect(refused({ connectionId })).toEqual(invalid)
     expect(refused({ capabilities: [] })).toEqual(invalid)
     expect(
       refused({
@@ -225,24 +247,32 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.homeAddresses).toEqual([])
   })
 
-  it('ends when its lease runs out between heartbeats', () => {
+  it('ends once its connection goes quiet between heartbeats: a worker of version 1’s, a stream each, sooner', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const { pool, connections } = home()
-      const call = connect(pool)
-      vi.advanceTimersByTime(7_000)
+      const call = connect(pool, current)
+      vi.advanceTimersByTime(14_000)
       send(call, { case: 'heartbeat', value: { sequence: 1 } })
-      vi.advanceTimersByTime(7_000)
+      vi.advanceTimersByTime(14_000)
       expect(ended(call)).toEqual([])
       vi.advanceTimersByTime(1_000)
-      expect(ended(call)).toEqual([{ code: status.DEADLINE_EXCEEDED, message: 'The agent worker lease expired.' }])
-      // Gone once no stream of it has come back within a lease's time.
+      expect(ended(call)).toEqual([{ code: status.UNAVAILABLE, message: 'The worker’s connection went quiet.' }])
+      // Gone once no stream of it has come back in the time it has to connect again.
       expect(connections).toEqual([['connected', workerId]])
-      vi.advanceTimersByTime(8_000)
+      vi.advanceTimersByTime(10_000)
       expect(connections).toEqual([
         ['connected', workerId],
         ['disconnected', workerId],
       ])
+      // An older worker renews its stream's lease with each heartbeat, for as long as it says it lasts: so does its home.
+      const older = connect(home().pool)
+      vi.advanceTimersByTime(7_000)
+      send(older, { case: 'heartbeat', value: { sequence: 1 } })
+      vi.advanceTimersByTime(7_999)
+      expect(ended(older)).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(ended(older)).toEqual([{ code: status.UNAVAILABLE, message: 'The worker’s connection went quiet.' }])
     } finally {
       vi.useRealTimers()
     }
@@ -263,9 +293,9 @@ describe('a worker’s stream', () => {
       vi.advanceTimersByTime(7_000)
       expect(ended(again)).toEqual([])
       expect(connections).toEqual([['connected', workerId]])
-      // Gone for good, it is said gone, a lease's time after its last stream.
+      // Gone for good, it is said gone, the time it has to connect again after its last stream.
       again.emit('close')
-      vi.advanceTimersByTime(7_999)
+      vi.advanceTimersByTime(9_999)
       expect(connections).toEqual([['connected', workerId]])
       vi.advanceTimersByTime(1)
       expect(connections).toEqual([
@@ -335,9 +365,9 @@ describe('removing a worker', () => {
       // The one told ends once the worker has its words.
       await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
       expect(pool.connected()).toEqual([])
-      // Said gone once no stream of it has come back within a lease's time.
+      // Said gone once no stream of it has come back in the time it has to connect again.
       expect(connections.at(-1)).toEqual(['connected', workerId])
-      vi.advanceTimersByTime(8_000)
+      vi.advanceTimersByTime(10_000)
       expect(connections.at(-1)).toEqual(['disconnected', workerId])
     } finally {
       vi.useRealTimers()

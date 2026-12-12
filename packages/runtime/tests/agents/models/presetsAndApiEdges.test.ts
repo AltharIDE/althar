@@ -575,7 +575,7 @@ describe('a task’s menu, through the API, with nothing for it to act on', () =
   it.live('moves a task with nothing at work to Local at once, works toward its default branch or one that exists, and drops no move', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, task } = yield* connected
+        const { client, task, store } = yield* connected
         assert.deepStrictEqual(
           yield* client.MoveTask({
             commandId: commandId(),
@@ -594,9 +594,21 @@ describe('a task’s menu, through the API, with nothing for it to act on', () =
         // Nothing waits to move, so there is nothing to call off.
         yield* client.DropMove({ commandId: commandId(), taskId: task.id })
         assert.deepStrictEqual(yield* client.WorkToward({ commandId: commandId(), taskId: task.id, toward: null }), [])
+        // Answered at once, the branch looked for behind the call: the task's thread says why it stays.
+        assert.deepStrictEqual(yield* client.WorkToward({ commandId: commandId(), taskId: task.id, toward: 'release' }), [
+          'Moving to work toward release: the task’s thread says how it went.',
+        ])
+        const notices = store(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ content: string }>`
+              SELECT i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.task_id = ${task.id} AND i.kind = 'notice'`,
+          ),
+        )
+        const said = yield* until(notices, (rows) => rows.some((row) => row.content.includes('Didn’t move')))
         assert.match(
-          yield* refused(client.WorkToward({ commandId: commandId(), taskId: task.id, toward: 'release' })),
-          /has no branch release, on its remote or here\.$/,
+          said.map((row) => String((JSON.parse(row.content) as { title?: unknown }).title)).join('\n'),
+          /^Didn’t move to work toward release: \S+ has no branch release, on its remote or here\.$/m,
         )
       }),
     ),

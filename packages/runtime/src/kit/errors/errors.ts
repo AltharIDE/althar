@@ -372,6 +372,7 @@ export class PushRefused extends Schema.TaggedError<PushRefused>()('PushRefused'
     'fork_gone',
     'unplaced',
     'no_push_address',
+    'queued',
   ]),
   /** The branch it follows: origin/main. */
   remote: Schema.String,
@@ -496,7 +497,8 @@ export class FileRefused extends Schema.TaggedError<FileRefused>()('FileRefused'
  * And a finished task isn't done while what its agents left running, such as
  * a page, wouldn't stop. Its folder isn't removed by hand while something
  * runs from it, and doesn't come back where something else is in its place.
- * Its team doesn't change without a lead in its plan to change.
+ * Its team doesn't change without a lead in its plan to change. A chat with no
+ * project stays a chat: its place has no board for it to go on.
  */
 export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused', {
   taskId: Schema.String,
@@ -510,6 +512,7 @@ export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused'
     'folder_in_way',
     'no_lead',
     'pull_open',
+    'no_board',
   ]),
 }) {}
 

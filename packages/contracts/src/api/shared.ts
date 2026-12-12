@@ -1858,6 +1858,12 @@ export const TaskCard = Schema.Struct({
    */
   notHome: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Its worker isn't connected, which is why: its work comes home by itself once it is, with nothing for the person to try,
+   * so its task says so with no Try again, since when it has been away: what the person put aside of one outage stays
+   * aside for it alone. Absent from a home of the release before, which offered Try again for each.
+   */
+  notHomeAwaySince: Schema.optional(Schema.String),
+  /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
    */
@@ -2749,6 +2755,10 @@ export const StuckStep = Schema.Struct({
   provider: Schema.optional(Schema.String),
   /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
   cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
+  /** For Ship's push refused where it went to a pull request open already: which, by name (PR #1533), as nothing was opening. */
+  into: Schema.optional(Schema.String),
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out of the queue, then pushes. */
+  queued: Schema.optional(Schema.Boolean),
 })
 export type StuckStep = typeof StuckStep.Type
 

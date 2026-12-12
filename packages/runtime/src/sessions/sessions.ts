@@ -56,7 +56,7 @@ import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/lim
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
-import { Live } from '../store/instance/live'
+import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
 import { Permissions } from '../policy/permissions/permissions'
@@ -330,8 +330,8 @@ export class Sessions extends Context.Service<
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
-    /** Stops the turn running, if there is one; the session waits for what comes next. */
-    interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
+    /** Stops the turn running, if there is one, saying who stops it; the session waits for what comes next. */
+    interrupt(threadId: string, by?: TurnStopper, background?: boolean): Effect.Effect<void, NoSession>
     /** Stops the thread's session, after ending its turn. */
     stop(threadId: string): Effect.Effect<void, NoSession>
     /** Stops a command the thread's session left running; it goes from the list. Nothing, where the session or the command is gone already. */
@@ -963,7 +963,10 @@ export class Sessions extends Context.Service<
           if (abandoned !== undefined) return yield* new TaskRefused({ taskId: abandoned.taskId, why: 'abandoned' })
         })
 
-      const loadThread = (threadId: string, { restoreFolders = true }: { restoreFolders?: boolean } = {}) =>
+      const loadThread = (
+        threadId: string,
+        { restoreFolders = true, reuseCoordinatorCopies = false }: { restoreFolders?: boolean; reuseCoordinatorCopies?: boolean } = {},
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [kind] = yield* sql<{ kind: string; projectId: ProjectId; projectName: string }>`
@@ -986,7 +989,7 @@ export class Sessions extends Context.Service<
               threadId,
               projectId: kind.projectId,
               projectName: kind.projectName,
-              folder: yield* freshCopies(kind.projectId),
+              folder: yield* freshCopies(kind.projectId, reuseCoordinatorCopies),
             } satisfies ThreadContext as ThreadContext
           // The task's repositories, each in its worktree here, the first first.
           const repositories = yield* sql<TaskRepository>`
@@ -1013,13 +1016,8 @@ export class Sessions extends Context.Service<
                 return { ...repository, worktree, baseCommit: yield* reviewBaseOf(worktree, target, repository.baseCommit) }
               }),
             )
-            return {
-              role: 'reviewer',
-              threadId,
-              ...task,
-              repositories: copies,
-              cwd: startIn(copies),
-            } satisfies ThreadContext as ThreadContext
+            const copied = { role: 'reviewer' as const, threadId, ...task, repositories: copies, cwd: startIn(copies), leads: repositories }
+            return copied satisfies ThreadContext as ThreadContext
           }
           return {
             role: 'task',
@@ -2494,7 +2492,7 @@ export class Sessions extends Context.Service<
             const since = input.stopsSince ?? stopsOf(input.threadId)
             if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
             yield* notAbandoned(input.threadId)
-            const thread = yield* loadThread(input.threadId)
+            const thread = yield* loadThread(input.threadId, { reuseCoordinatorCopies: input.about === 'limit' })
             const entry = yield* (yield* Agents).get(input.agentId)
             const previous = threads.get(input.threadId)
             const from = previous?.entry.definition.name
@@ -3819,8 +3817,10 @@ export class Sessions extends Context.Service<
           Effect.suspend(() => {
             const running = threads.get(threadId)
             if (running === undefined) return Effect.fail(new NoSession({ threadId }))
-            // The person's stop, of a turn running: its end says so in the thread.
-            if (by === 'person' && running.turnRunning) running.stoppedByPerson = true
+            // Who stops a turn running: its end says so, and the person's stop in the thread. The first stop's cancellation is
+            // the one the agent answers, so a stop asked while it is still answering it (the person's Stop after a stall's,
+            // or the other way about) never takes its cause.
+            if (by !== undefined && running.turnRunning && running.stoppedBy === undefined) running.stoppedBy = by
             // Asked to stop before the prompt has reached the agent, there is nothing to cancel yet: the agent would take
             // the stop for the turn before this one, or lose it, while its prompt goes on. Wait until it has the prompt.
             const sent = running.promptSent

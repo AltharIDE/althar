@@ -16,7 +16,7 @@ import { MergeFeel, type MergeFeelStage } from '../../primitives/MergeFeel/Merge
 import { ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './ChangeSet.module.css'
-import { type ChecksWent, type MergeNeed, MergeNeeds, mergeNeedsText, type MergeNeedsText } from './MergeNeeds'
+import { type ChecksWent, type MergeNeed, MergeNeeds, type MergeNeedsProps, mergeNeedsText, type MergeNeedsText } from './MergeNeeds'
 
 /*
  * What a task changed, beside what it is, for deciding on it: each thing
@@ -159,6 +159,8 @@ export interface ChangeSetProps {
   target?: string
   /** Words for its needs. */
   needsText?: Partial<MergeNeedsText>
+  /** What puts a crossed need right, pressed on its line: one a line, by its kind. */
+  needActions?: MergeNeedsProps['actions']
   review?: ChangeReview
   /** What can be done with it now: one button, or two where it's a choice; the first is the one to press. */
   actions?: ReactNode
@@ -190,6 +192,7 @@ export function ChangeSet({
   needs,
   target,
   needsText,
+  needActions,
   review,
   actions,
   error,
@@ -212,6 +215,8 @@ export function ChangeSet({
   const many = Children.toArray(actions).length > 2
   // Merged with no checks, none will run: nothing to say of them.
   const checked = checks !== undefined && (checks.length > 0 || state !== ChangeState.Merged)
+  // Its checks' line is among its needs where they have one; else it stands under them.
+  const checksAmong = needs?.some((need) => need.kind === 'checks') === true
   // The files at the top of the repository are under its name; in a task of several, each path starts with its own.
   const root = nameOf(prs[0]?.repo ?? '')
   return (
@@ -230,11 +235,12 @@ export function ChangeSet({
                 {...(checks === undefined ? {} : { checks })}
                 {...(went === undefined ? {} : { went })}
                 {...(needsText === undefined ? {} : { text: needsText })}
+                {...(needActions === undefined ? {} : { actions: needActions })}
               />
             )}
-            {((checked && (needs === undefined || needs.length === 0)) || review !== undefined) && (
+            {((checked && !checksAmong) || review !== undefined) && (
               <div className={s.lines}>
-                {checked && (needs === undefined || needs.length === 0) && <ChecksLine checks={checks ?? []} went={went} t={t} />}
+                {checked && !checksAmong && <ChecksLine checks={checks ?? []} went={went} t={t} />}
                 {review !== undefined && <ChangeReviewLine review={review} t={t} />}
               </div>
             )}

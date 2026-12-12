@@ -15,13 +15,25 @@ import {
   runCommandOf,
 } from '../../shared/composer/composerCommands'
 import { useNavigate } from '@tanstack/react-router'
-import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import {
   codeWords,
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ChangeSummary,
   type ProjectWorker,
   type Service,
   type TaskAction,
@@ -83,6 +95,7 @@ import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/tasks/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
 import { useWhenGreen } from '../../data/whenGreen'
+import { mergeWaitOf, shipCalledOff, shipNow } from './outputs/mergeWait'
 import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/words/time'
 import { shortFolder } from '../../shared/words/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/items/handed'
@@ -258,6 +271,8 @@ export const statusOf = (
   agentName: (id: string) => string = (id) => id,
   /** The computer whose agents it waits for, by the window's name for it: This Mac, or the home's. */
   where: string = device.This,
+  /** Whether its pull request waits to merge, as the card shows it from a press on (outputs/mergeWait); else as read. */
+  mergeWaits: (change: ChangeSummary) => boolean = (change) => change.whenGreen?.state === 'waiting',
 ): { readonly status: TaskStatus; readonly state: string; readonly why?: string } => {
   const { waits, queued, phase, step } = snapshot.task
   // Its plan waits for other tasks: when it starts, as its row in Up next says it (tasks wait for their blockers).
@@ -271,11 +286,20 @@ export const statusOf = (
   if (status === TaskStatus.Running && snapshot.task.externalWait !== undefined)
     return { status, state: text.waiting, why: externalWaitWords(snapshot.task.externalWait, clock) }
   // A round of work after its plan is its lead following up, as the person asked (ADR-034).
-  const shipAt = snapshot.task.shipping?.at
+  // A Ship called off at its merge stop merges nothing: it is said as the change it leaves behind, not as merging.
+  const shipping = snapshot.task.shipping ?? null
+  const shipAt = shipCalledOff(shipping) ? null : shipping?.at
+  // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
+  const lineWaits =
+    shown?.state === 'open' && shown.queued !== true && mergeWaits(shown) && (step === 'checks_running' || step === 'merging')
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
-      : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
+      : lineWaits
+        ? stepText.shipAt.merge
+        : shipCalledOff(shipping)
+          ? undefined
+          : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
   switch (status) {
     case TaskStatus.Yours: {
       if (snapshot.attention.length > 0) return { status, state: text.needsYou }
@@ -340,6 +364,8 @@ export const statusOf = (
       if (snapshot.task.folder === 'returning') return { status, state: text.returning }
       // On a step: what it does there, a review while its lead waits included.
       if (doing !== undefined) return { status, state: doing }
+      // Its Ship's merge called off, it stands as its pull request does, open and ready, while the Ship ends.
+      if (shipCalledOff(shipping)) return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
       // Drafted by the coordinator, or its plan counting down or held: being planned.
       if (phase === 'drafting' || phase === 'planned' || phase === 'held') return { status, state: text.planning }
       // Its lead's session kept, with no turn running: idle; else at work, between agents, or on its way, as the board says.
@@ -484,6 +510,22 @@ const KeptDocumentPanel = memo(DocumentPanel)
  * changes, a word streamed, or a tick: each second while the task's clock runs
  * (`ticking`), else each minute, for how long ago each was said.
  */
+/**
+ * The line saying a task's worker is away, put aside, by task: the outage it was put aside for, by since when its worker was
+ * away, kept while the window is open, so leaving the task and coming back doesn't bring it back, while the next outage,
+ * once its worker was back between, says itself again.
+ */
+const awayDismissedOf = new Map<string, string>()
+const awayListeners = new Set<() => void>()
+const onAwayDismissed = (listener: () => void) => {
+  awayListeners.add(listener)
+  return () => void awayListeners.delete(listener)
+}
+const dismissAway = (taskId: string, since: string) => {
+  awayDismissedOf.set(taskId, since)
+  for (const listener of awayListeners) listener()
+}
+
 function LiveRounds({
   snapshot,
   pending,
@@ -592,6 +634,8 @@ export function TaskView({
       readonly opened: string | null
       readonly onCanvas: (canvasId: string, version: number | null, follow: boolean) => void
     }
+    /** A chat of the person's own on no project, open on the home: its lead speaks as itself, as an artifact's chat's does. */
+    readonly own?: boolean
   }
   /**
    * Drawn ahead, hidden, as the person reached for it (`KeptStore.prepare`), and not shown yet: once shown, what it opens on
@@ -602,6 +646,8 @@ export function TaskView({
   // The computer its agents run on, by the window's name for it: This Mac, or the home's.
   const { title: home } = useHomeName()
   const artifact = aside?.artifact
+  // A chat on no project is only ever a chat: its place has no board, no change and nothing to run.
+  const own = aside?.own === true
   // What the person writes to the lead, kept by the task while they are elsewhere, as are its images and what they dictate.
   const kept = artifact?.draft ?? draftKey.task(model.snapshot?.threadId ?? '')
   // The words themselves are its composer's to show (DraftComposer): a word typed doesn't draw the task again.
@@ -760,17 +806,27 @@ export function TaskView({
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
   useCanvasArrivals(model.snapshot?.items, openCanvas)
-  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed.
+  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed; and a Ship waiting at its
+  // merge stop is the same one wait, with the same Don't merge (outputs/mergeWait).
   const green = useWhenGreen()
   const greenTask = model.snapshot?.task.id ?? ''
+  const shipping = model.snapshot?.task.shipping
+  const { shipPressed, shipRerouted, routeShip } = model
+  const greenChanges = model.snapshot?.task.changes
   const whenGreen = useMemo(
-    () => ({
-      waiting: green.waiting,
-      back: green.back,
-      onPress: (url: string, head: string) => green.press(greenTask, url, head),
-      onLeave: (url: string) => green.leave(greenTask, url),
-    }),
-    [green, greenTask],
+    () =>
+      mergeWaitOf(
+        {
+          waiting: green.waiting,
+          back: green.back,
+          onPress: (url: string, head: string) => green.press(greenTask, url, head),
+          onLeave: (url: string) => green.leave(greenTask, url),
+        },
+        shipNow({ shipping }, shipPressed, shipRerouted),
+        greenChanges ?? [],
+        (route) => void routeShip(route),
+      ),
+    [green, greenTask, shipping, shipPressed, shipRerouted, greenChanges, routeShip],
   )
   const shell = useMemo(
     () =>
@@ -936,6 +992,8 @@ export function TaskView({
   // What its pull request says while the task is open shows on the pill over the composer for a moment.
   const heard = useHeard(model.snapshot?.items ?? null)
   const snapshot = model.snapshot
+  // Its worker away, the line saying so put aside for that outage: it comes back for the next.
+  const awayDismissed = useSyncExternalStore(onAwayDismissed, () => (snapshot === null ? undefined : awayDismissedOf.get(snapshot.task.id)))
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
@@ -989,7 +1047,12 @@ export function TaskView({
         : snapshot.task.lead === null
           ? noLead
           : named(snapshot.task.lead.agentId, snapshot.task.lead.model, snapshot.task.lead.account)
-  const { status, state, why } = statusOf(snapshot, agentName, home)
+  // Its Ship's route as just changed here (Don't merge, say), before a read has it.
+  const headed =
+    model.shipRerouted === null || snapshot.task.shipping === undefined
+      ? snapshot
+      : { ...snapshot, task: { ...snapshot.task, shipping: { ...snapshot.task.shipping, route: model.shipRerouted } } }
+  const { status, state, why } = statusOf(headed, agentName, home, whenGreen.waiting)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false
@@ -1356,7 +1419,7 @@ export function TaskView({
                 ? runsOnText.unconfirmed
                 : runsOnText.checking
               : unfit === undefined
-                ? [runsOnText.free(worker), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+                ? runsOnText.free(worker)
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
@@ -1404,10 +1467,11 @@ export function TaskView({
             }
           : {})}
         // A prototype, a chat or a quick task made a change in one move: a reviewer on, and its pull request ending.
-        {...(snapshot.task.toChange === true ? { onMakeChange: () => void model.makeChange() } : {})}
+        {...(snapshot.task.toChange === true && !own ? { onMakeChange: () => void model.makeChange() } : {})}
         // Its parts kept as a preset, named for it; and a chat moved between Scratch and the board, either way.
         onSavePreset={() => void model.savePreset(snapshot.task.title.slice(0, 40))}
         {...(snapshot.task.phase !== 'settled' &&
+        !own &&
         (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
           ? {
               shelf: {
@@ -1457,13 +1521,20 @@ export function TaskView({
     </>
   )
 
-  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and what asks again.
+  // Its lead's work on its worker that hasn't come home: said once, first, as what keeps Althar from looking for a conflict
+  // too. Its worker away, it comes home by itself once it's back, so there is nothing to try: it can be put aside.
+  const notHome = snapshot.task.notHome ?? null
+  const awaySince = notHome === null ? undefined : snapshot.task.notHomeAwaySince
+  const away = awaySince !== undefined
+  const notHomeShown = notHome !== null && !(away && awayDismissed === awaySince)
+  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and
+  // what asks again. Not looked for as its work isn't home: that alone is said.
   const conflict =
     snapshot.task.handedBack != null
       ? { words: snapshot.task.handedBack, act: text.resolveNow }
       : snapshot.task.conflictUnsent != null
         ? { words: text.conflictUnsent(snapshot.task.conflictUnsent), act: text.resolveNow }
-        : snapshot.task.conflictUnchecked != null
+        : snapshot.task.conflictUnchecked != null && notHome === null
           ? { words: text.conflictUnchecked(snapshot.task.conflictUnchecked), act: text.lookAgain }
           : null
 
@@ -1480,6 +1551,7 @@ export function TaskView({
   // What a slash in the composer offers: what this task can do now, each as its own press does it.
   const shelfMove =
     snapshot.task.phase !== 'settled' &&
+    !own &&
     (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
@@ -1491,13 +1563,14 @@ export function TaskView({
       pressOf('ship', commandText.ship.does(reviewed), 'up', () => void model.ship(), commandText.ship.commits(held.commits)),
     settleable && done && pressOf('done', commandText.done.does, 'check', () => void model.markDone()),
     keeps && pressOf('keep', commandText.keep.does, 'pin', () => void model.keep()),
-    snapshot.task.toChange === true && pressOf('change', commandText.change.does, 'pr', () => void model.makeChange()),
+    snapshot.task.toChange === true && !own && pressOf('change', commandText.change.does, 'pr', () => void model.makeChange()),
     shelfMove &&
       (snapshot.task.scratch === true
         ? pressOf('board', commandText.board.does, 'board', () => void model.shelve(null))
         : pressOf('scratch', commandText.scratch.does, 'boards', () => void model.shelve('scratch'))),
     snapshot.task.worktree !== null &&
       snapshot.task.review == null &&
+      !own &&
       runCommandOf(snapshot.task.runnables, (runnableId) => void model.runProject(runnableId)),
     renameCommandOf((title) => void model.rename(title)),
   )
@@ -1524,7 +1597,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
-          snapshot.task.notHome != null ||
+          notHomeShown ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1554,13 +1627,17 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
-              {/* Its worker's last push of its branch failed: why, in the host's words, until one goes. */}
-              {snapshot.task.notHome != null && (
+              {/* Its lead's work on its worker hasn't come home: why, until it has; Try again where trying can help. */}
+              {notHomeShown && (
                 <div>
-                  {snapshot.task.notHome}{' '}
-                  <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
-                    {text.tryAgain}
-                  </LinkButton>
+                  {notHome}{' '}
+                  {away ? (
+                    <LinkButton onClick={() => dismissAway(snapshot.task.id, awaySince)}>{text.dismiss}</LinkButton>
+                  ) : (
+                    <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
+                      {text.tryAgain}
+                    </LinkButton>
+                  )}
                 </div>
               )}
               {line !== null && <div>{line}</div>}
@@ -2002,7 +2079,6 @@ export function TaskView({
                   ship={model}
                   onPush={(head, url) => void model.push(head, url)}
                   refused={model.refused}
-                  onReplace={(head, replaces, url) => void model.replace(head, replaces, url)}
                   // Bringing a pull request's commits in is the lead's: Althar fetches them, and the note says how to merge them.
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>
@@ -2103,8 +2179,9 @@ export function TaskView({
                       <ThreadShellProvider value={shell}>
                         <ThreadWaysContext.Provider value={ways}>
                           <TaskThread
-                            // An aside is the coordinator's, as its conversation is; an artifact's chat speaks as itself.
-                            {...(embedded && artifact === undefined ? { signed: coordinatorSigned } : {})}
+                            // An aside is the coordinator's, as its conversation is; an artifact's chat, and a chat on no
+                            // project, speak as themselves.
+                            {...(embedded && artifact === undefined && aside?.own !== true ? { signed: coordinatorSigned } : {})}
                             rounds={blocks}
                             gallery={{
                               reportId:

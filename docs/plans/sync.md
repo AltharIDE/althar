@@ -298,7 +298,11 @@ A **scope** is what a watch is given. There are three:
 
 - **A project** the actor may see (`visibleProjects(index, actor, now)`).
 - **The home's own:** the projects as listed, plan usage, and this device.
-- **The person's own:** their drafts and asides.
+- **The person's own:** their drafts and asides, and their pins (`pins`,
+  one person's mark on a task, never the task's). Their chats with no
+  project are their device's too: a place of the computer's own
+  (`projects.kind` `computer`, with its `device_id`), on no workspace's
+  log and in no other device's scope ([tasks](../decisions/tasks.md#chats-with-no-project)).
 
 The fan-out checks access with the same functions the reads do. A test
 holds every object a watch is sent to the read that would return it to that

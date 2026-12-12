@@ -11,6 +11,7 @@ import { unreachable } from '../../foundations/vocabulary'
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
 import { useDragOver } from '../../lib/dom/dragOver'
+import { overlaid } from '../../lib/dom/overlay'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -307,9 +308,6 @@ type Missing = 'name' | 'folder' | null
 
 /** A list whose row went with the button focus was on: focus goes to the same place in it. */
 type Refocus = { readonly list: 'folders' | 'found' | 'hosted'; readonly at: number }
-
-/** Something is open over the page, positioned by Radix or a dialog, which Escape closes first. */
-const overlaid = () => document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"]') !== null
 
 /** A project being made in its own tab: its name, mark and colour, and its folders as they are read. */
 export function NewProject({

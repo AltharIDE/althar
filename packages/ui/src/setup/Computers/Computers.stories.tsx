@@ -727,6 +727,17 @@ export const WorkersUpdating: Story = {
   },
 }
 
+/** One that waits for its task to move to its home's release: Cancel, or Update anyway, which stops that task. */
+export const WorkerWaitsForItsTask: Story = {
+  args: {
+    onUpdate: fn(),
+    onCancelUpdate: fn(),
+    onUpdateAnyway: fn(),
+    newest: '0.3.0',
+    workers: { enabled: true, list: [behind(WORKER_AT_WORK, { state: 'afterTask', to: '0.3.0' }), WORKER_FREE] },
+  },
+}
+
 /** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
 export const WorkerUpdateFailed: Story = {
   args: {
@@ -745,3 +756,43 @@ export const WorkerUpdateFailed: Story = {
     },
   },
 }
+
+/**
+ * A worker whose git can't fetch a project's repository from its code host: git's own words, then the commands that sign
+ * its git in there, each to copy; it checks again by itself once they've run.
+ */
+export const CantFetch: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          name: 'hermes-box',
+          state: 'unready',
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
+          cantFetch: [
+            {
+              repository: 'meridian/kestrel',
+              host: 'GitHub',
+              problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+              signIn: ['gh auth login', 'gh auth setup-git'],
+            },
+          ],
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Can’t fetch meridian/kestrel')).toBeInTheDocument()
+    await expect(c.getByText('Can’t fetch meridian/kestrel from GitHub')).toBeInTheDocument()
+    await expect(c.getByText('gh auth setup-git')).toBeInTheDocument()
+  },
+}
+
+export const CantFetchDark: Story = { ...CantFetch, globals: { theme: 'dark' } }

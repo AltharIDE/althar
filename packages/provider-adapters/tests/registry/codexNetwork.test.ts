@@ -79,4 +79,49 @@ describe('Codex’s sandbox on every turn', () => {
       delete process.env.ALTHAR_APPROVAL_POLICY
     }
   })
+
+  // A role that only reads is held by its sandbox, not asked about every read: on 9 Dec a reviewer asked 24 times in 45 s.
+  it('holds a read-only turn in its sandbox, offline, asking only beyond it, where Althar says so', async () => {
+    process.env.ALTHAR_APPROVAL_POLICY = 'untrusted'
+    process.env.ALTHAR_READ_ONLY_SANDBOXED = '1'
+    try {
+      const sent: Array<Record<string, unknown>> = []
+      const client = {
+        config: { 'sandbox_workspace_write.network_access': true },
+        refreshSkills: () => Promise.resolve(),
+        runPromptTurn: (turn: Record<string, unknown>) => {
+          sent.push(turn)
+          return Promise.resolve()
+        },
+      }
+      for (const type of ['readOnly', 'workspaceWrite']) {
+        const policy = { type, networkAccess: false, writableRoots: ['/work'] }
+        await sendPrompt.call(
+          client,
+          { sessionId: 'probe', prompt: [] },
+          { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: policy },
+          { model: 'test', effort: 'low' },
+          null,
+          false,
+          '/work',
+          [],
+          undefined,
+          undefined,
+        )
+      }
+      const [reading, leading] = sent
+      expect([reading?.approvalPolicy, reading?.sandboxPolicy]).toEqual([
+        'on-request',
+        { type: 'readOnly', networkAccess: false, writableRoots: ['/work'] },
+      ])
+      // A lead's turn is as it was: every command Codex doesn't read as safe reaches Althar, on the network.
+      expect([leading?.approvalPolicy, (leading?.sandboxPolicy as { networkAccess?: boolean } | undefined)?.networkAccess]).toEqual([
+        'untrusted',
+        true,
+      ])
+    } finally {
+      delete process.env.ALTHAR_APPROVAL_POLICY
+      delete process.env.ALTHAR_READ_ONLY_SANDBOXED
+    }
+  })
 })

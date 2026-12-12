@@ -126,11 +126,27 @@ export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE
 
 /** The same workers, as the load popover lists them. */
 export const LOAD_WORKERS: LoadWorker[] = [
-  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 6 at work · 41.2 GB free' },
-  { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', detail: '12.4 GB memory free' },
-  { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', detail: 'Not connected' },
-  { id: WORKER_NOT_READY.id, name: WORKER_NOT_READY.name, state: 'unready', detail: 'Claude Code couldn’t start' },
+  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', agents: { running: 2, atOnce: 6 }, cpu: 0.46, memory: 0.52 },
+  { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', agents: { running: 0, atOnce: 4 }, cpu: 0.03, memory: 0.18 },
+  { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', agents: { running: 0, atOnce: 4 }, away: '12m ago' },
+  {
+    id: WORKER_NOT_READY.id,
+    name: WORKER_NOT_READY.name,
+    state: 'unready',
+    agents: { running: 0, atOnce: 2 },
+    why: 'Claude Code couldn’t start',
+  },
 ]
+
+/** A worker with all its places taken, its CPU near its whole. */
+export const LOAD_WORKER_FULL: LoadWorker = {
+  id: 'wkr_full',
+  name: 'build-box',
+  state: 'working',
+  agents: { running: 4, atOnce: 4 },
+  cpu: 0.93,
+  memory: 0.84,
+}
 
 const NOVEMBER = { days: 30, today: 22, name: 'November', first: '1 Nov', last: '30 Nov', next: '1 December' }
 

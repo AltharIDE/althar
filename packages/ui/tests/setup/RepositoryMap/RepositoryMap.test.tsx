@@ -1,246 +1,167 @@
-import { act, render, screen } from '@testing-library/react'
-import { createRef } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../../src/fixtures/setup/setup'
-import { ChangeTarget } from '../../../src/foundations/vocabulary'
-import { visiblePath } from '../../../src/primitives/Path/Path'
+import { device } from '../../../src/foundations/device'
+import { ChangeTarget, HostReach } from '../../../src/foundations/vocabulary'
 import { RepositoryMap, type RepositoryMapProps } from '../../../src/setup/RepositoryMap/RepositoryMap'
 
 /*
- * A project's repositories on the left, where their work goes on the right,
- * and a wire between each, drawn from where the two sit on the page.
+ * A project's repositories as modules on the left, fanning into the hosts their work goes to on the right, a wire
+ * from each to its host, drawn from where the cards are: every card is one height.
  */
 
 const map = (more: Partial<RepositoryMapProps> = {}) => {
-  const props: RepositoryMapProps = {
-    repositories: MAP_KESTREL,
-    hosts: MAP_HOSTS,
-    onTargetChange: () => {},
-    ...more,
-  }
+  const props: RepositoryMapProps = { repositories: MAP_KESTREL, hosts: MAP_HOSTS, ...more }
   const shown = render(<RepositoryMap {...props} />)
   return { ...shown, again: (next: Partial<RepositoryMapProps>) => shown.rerender(<RepositoryMap {...props} {...next} />) }
 }
 
 const wires = () => [...document.querySelectorAll('svg g')]
-const paths = () => wires().map((g) => g.querySelector('path')?.getAttribute('d'))
-
-/* A resize observer the test fires. */
-function resizes() {
-  const seen: (() => void)[] = []
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(cb: () => void) {
-        seen.push(cb)
-      }
-      observe() {}
-      disconnect() {}
-    },
-  )
-  return () => act(() => seen.forEach((f) => f()))
-}
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-})
+/** Where each wire starts and ends, down the map. */
+const ends = () =>
+  wires().map((g) => {
+    const [, from, to] = /^M \S+ (\S+) C .* (\S+)$/u.exec(g.querySelector('path')?.getAttribute('d') ?? '') ?? []
+    return [Number(from), Number(to)]
+  })
+const hostTop = (name: string) => Number.parseFloat(screen.getByRole('region', { name }).style.top)
 
 describe('where each repository’s work goes', () => {
-  it('says a host is connected without naming whose account where it doesn’t know', () => {
+  it('groups the folders by their host, so no wires cross, those staying here last with none', () => {
+    map({
+      repositories: [
+        { id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes' },
+        MAP_KESTREL[2]!,
+        MAP_KESTREL[0]!,
+        MAP_KESTREL[1]!,
+      ],
+    })
+    const here = within(screen.getByRole('list', { name: `On ${device.this}` }))
+    expect(here.getAllByRole('listitem').map((card) => card.textContent?.split('~')[0])).toEqual([
+      'kestrel-app',
+      'kestrel-api',
+      'kestrel-infra',
+      'kestrel-notes',
+    ])
+    expect(wires()).toHaveLength(3)
+    expect(screen.getByText(`Its work stays on ${device.this}.`)).toBeInTheDocument()
+  })
+
+  it('sets each host at the middle of its folders, its wires ending there', () => {
+    map()
+    // kestrel-app and kestrel-api on GitHub, at 27 and 89: GitHub's card is centred on 58.
+    expect(hostTop('GitHub') + 32).toBe(58)
+    expect(ends().map(([, to]) => to)).toEqual([58, 58, hostTop('GitLab') + 32])
+  })
+
+  it('keeps each host clear of the one above, however their folders fall', () => {
+    map({
+      repositories: [
+        { id: 'a', name: 'a', where: '~/a', remote: { host: 'github', path: 'k/a' } },
+        { id: 'b', name: 'b', where: '~/b', remote: { host: 'gitlab', path: 'k/b' } },
+      ],
+    })
+    expect(hostTop('GitHub')).toBe(0)
+    expect(hostTop('GitLab')).toBe(64 + 8)
+  })
+
+  it('says a host is connected without naming whose account where it doesn’t know, and dashes the wires to one it isn’t', () => {
     map({ hosts: [{ ...MAP_HOSTS[0]!, account: undefined }, MAP_HOSTS[1]!] })
-    expect(screen.getByRole('region', { name: 'GitHub' })).toHaveTextContent('Connected')
-    expect(screen.getByRole('region', { name: 'GitHub' })).not.toHaveTextContent('Connected as')
+    expect(within(screen.getByRole('region', { name: 'GitHub' })).getByText('Connected')).toBeInTheDocument()
+    expect(wires().map((g) => g.getAttribute('class')?.includes('dashed') ?? false)).toEqual([false, false, true])
+  })
+
+  it('says a fork’s pushes and pull requests as the person set them, for a screen reader', () => {
+    const fork = (target: ChangeTarget, canPush?: boolean) =>
+      MAP_HALYARD.map((one) => ({ ...one, fork: { upstream: 'halyard/api', target, ...(canPush === undefined ? {} : { canPush }) } }))
+    const { again } = map({ repositories: fork(ChangeTarget.Upstream) })
+    expect(screen.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.')).toBeInTheDocument()
+    again({ repositories: fork(ChangeTarget.Fork) })
+    expect(screen.getByText(/and its pull requests open on balazs\/halyard-api\.$/u)).toBeInTheDocument()
+    again({ repositories: fork(ChangeTarget.UpstreamBranch, true) })
+    expect(screen.getByText('It pushes to halyard/api on GitHub, and its pull requests open on halyard/api.')).toBeInTheDocument()
+    // The host has said since that the person can't: its branches stay on the fork.
+    again({ repositories: fork(ChangeTarget.UpstreamBranch, false) })
+    expect(screen.getByText(/^It pushes to balazs\/halyard-api/u)).toBeInTheDocument()
   })
 
   it('names a host it has no details of by how the remote names it', () => {
-    map({
-      repositories: [
-        { ...MAP_KESTREL[0]!, remote: { host: 'git.kestrel.dev', path: 'kestrel/app', href: 'https://git.kestrel.dev/kestrel/app' } },
-      ],
-    })
+    map({ repositories: [{ ...MAP_KESTREL[0]!, remote: { host: 'git.kestrel.dev', path: 'kestrel/app' } }] })
     expect(screen.getByText('Its work goes to kestrel/app on git.kestrel.dev.')).toBeInTheDocument()
   })
-
-  it('hands its element to a ref given as a function or an object', () => {
-    const seen = vi.fn()
-    const { unmount } = map({ ref: seen })
-    expect(seen).toHaveBeenCalledWith(expect.any(HTMLDivElement))
-    unmount()
-    const held = createRef<HTMLDivElement>()
-    map({ ref: held })
-    expect(held.current).toBeInstanceOf(HTMLDivElement)
-  })
 })
 
-describe('a fork’s branches', () => {
-  const forkWith = (fork: { target: ChangeTarget; canPush?: boolean }) =>
-    MAP_HALYARD.map((one) => (one.fork === undefined ? one : { ...one, fork: { ...one.fork, ...fork } }))
-  const NO_PUSH = 'You can’t push to halyard/api yet. Its owners can give you access.'
-
-  it('says nothing of pushing there until its host has said', () => {
-    map({ repositories: forkWith({ target: ChangeTarget.Upstream }) })
-    expect(screen.queryByText(NO_PUSH)).toBeNull()
-    expect(screen.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.')).toBeTruthy()
+describe('its cards', () => {
+  it('open a repository’s page, and say where one isn’t on this device', () => {
+    const onOpen = vi.fn()
+    map({ repositories: [MAP_KESTREL[0]!, { id: 'away', name: 'kestrel-away' }], hosts: MAP_HOSTS.slice(0, 1), onOpen })
+    fireEvent.click(screen.getByRole('button', { name: /^kestrel-app/ }))
+    expect(onOpen).toHaveBeenCalledWith('app')
+    expect(screen.getByRole('button', { name: /^kestrel-away/ })).toHaveTextContent(`Not on ${device.this}`)
   })
 
-  it('says plainly where its host says the person can’t push there', () => {
-    map({ repositories: forkWith({ target: ChangeTarget.Upstream, canPush: false }) })
-    expect(screen.getByText(NO_PUSH)).toBeTruthy()
+  it('light the wire of the one pointed at or focused, to its host', () => {
+    map({ onOpen: () => {} })
+    const card = screen.getByRole('button', { name: /^kestrel-api/ })
+    fireEvent.pointerEnter(card)
+    expect(wires().map((g) => g.hasAttribute('data-lit'))).toEqual([false, true, false])
+    fireEvent.pointerLeave(card)
+    fireEvent.focus(card)
+    expect(wires()[1]?.hasAttribute('data-lit')).toBe(true)
+    fireEvent.blur(card)
+    expect(wires().some((g) => g.hasAttribute('data-lit'))).toBe(false)
   })
 
-  it('draws one wire to the repository it forks where they go there, and says so', () => {
-    map({ repositories: forkWith({ target: ChangeTarget.UpstreamBranch, canPush: true }) })
-    expect(wires()).toHaveLength(1)
-    expect(screen.getByText('pushes, pull requests')).toBeTruthy()
-    expect(screen.getByText('It pushes to halyard/api on GitHub, and its pull requests open on halyard/api.')).toBeTruthy()
-    expect(screen.queryByText(NO_PUSH)).toBeNull()
+  it('give the focus back to the one the person came back from', () => {
+    map({ onOpen: () => {}, focused: 'infra' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^kestrel-infra/ }))
   })
 
-  it('draws them on the fork, where they go, once its host says the person no longer can', () => {
-    map({ repositories: forkWith({ target: ChangeTarget.UpstreamBranch, canPush: false }) })
-    expect(wires()).toHaveLength(2)
-    expect(screen.getByText('It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api.')).toBeTruthy()
-    expect(screen.getByText(NO_PUSH)).toBeTruthy()
-  })
-})
-
-describe('the repository a fork forks, among its clone’s remotes', () => {
-  const forkWith = (remote: string | null | undefined) =>
-    MAP_HALYARD.map((one) =>
-      one.fork === undefined ? one : { ...one, fork: { ...one.fork, ...(remote === undefined ? {} : { remote }) } },
-    )
-  const NO_REMOTE = 'Your clone has no remote for it.'
-
-  it('names the remote its clone has it as, where that isn’t upstream', () => {
-    map({ repositories: forkWith('base') })
-    expect(screen.getByText('The repository it forks, as base')).toBeTruthy()
-    expect(screen.queryByText(NO_REMOTE)).toBeNull()
+  it('are only said, with nothing to press, where the page can’t open them', () => {
+    map()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('says only what it is, as upstream or unsaid', () => {
-    for (const remote of ['upstream', undefined]) {
-      const { unmount } = map({ repositories: forkWith(remote) })
-      expect(screen.getByText('The repository it forks')).toBeTruthy()
-      unmount()
-    }
+  it('wait at the foot while a folder is read', () => {
+    map({ repositories: MAP_KESTREL.slice(0, 1), reading: [{ id: 'docs', name: 'kestrel-docs', where: '~/code/kestrel-docs' }] })
+    const reading = screen.getAllByRole('listitem').at(-1)!
+    expect(reading.getAttribute('aria-busy')).toBe('true')
+    expect(within(reading).getByText('Reading…')).toBeInTheDocument()
   })
 
-  it('offers to add it where none of the remotes is it, with the button beside what it says', () => {
-    const onAddRemote = vi.fn()
-    map({ repositories: forkWith(null), onAddRemote })
-    expect(screen.getByText(NO_REMOTE)).toBeTruthy()
-    act(() => screen.getByRole('button', { name: 'Add remote' }).click())
-    expect(onAddRemote).toHaveBeenCalledWith('halyard')
-  })
-
-  it('says so without a button where there is no way to add it here', () => {
-    map({ repositories: forkWith(null) })
-    expect(screen.getByText(NO_REMOTE)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Add remote' })).toBeNull()
-  })
-})
-
-describe('a long folder', () => {
-  /** Draws each folder and the end as monospace text, 7px a character, in a room 190px wide. */
-  const draw = () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      },
-    )
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { width: this.hasAttribute('title') ? 190 : (this.dataset.text ?? '').length * 7 } as DOMRect
-    })
-  }
-  const where = '~/Projects/northwind/platform/services/payments-service'
-
-  it('gives up whole leading folders where it is being read, as where it is read', () => {
-    draw()
-    map({ repositories: [{ ...MAP_KESTREL[0]!, where }], reading: [{ id: 'reading', name: 'payments', where }] })
-    const shown = [...document.querySelectorAll(`[title="${where}"]`)].map(visiblePath)
-    expect(shown).toHaveLength(2)
-    expect(shown[0]).toBe('…/services/payments-service')
-    expect(shown[1]).toBe(shown[0])
-  })
-})
-
-describe('its wires', () => {
-  it('draws a wire for a repository added after the map was drawn as new, to draw itself in', () => {
+  it('arrive once they are on the map, those already there staying still, their wires fading in with them', () => {
     const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
-    expect(wires().map((g) => g.getAttribute('class') ?? '')).toEqual(['', ''])
+    expect(document.querySelectorAll('.arrives, .fresh')).toHaveLength(0)
     again({ repositories: MAP_KESTREL })
-    expect(wires()).toHaveLength(3)
-    /* the GitLab one is dashed, as Althar isn't connected there, and new */
-    expect(wires()[2]?.getAttribute('class')).toBe('dashed fresh')
-    expect(wires()[0]?.getAttribute('class') ?? '').toBe('')
-  })
-
-  it('redraws its wires when a resize moves the cards, and leaves them when it moves nothing', () => {
-    const resize = resizes()
-    map()
-    const before = paths()
-    resize()
-    expect(paths()).toEqual(before)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { top: 40, bottom: 80, height: 40, left: 20, right: 320, width: 300, x: 20, y: 40, toJSON: () => ({}) } as DOMRect
-    })
-    resize()
-    expect(paths()).not.toEqual(before)
-  })
-
-  it('draws its wires once where the page cannot watch sizes', () => {
-    vi.stubGlobal('ResizeObserver', undefined)
-    map()
-    expect(wires()).toHaveLength(3)
-  })
-
-  it('redraws once the type has loaded, as it moves everything a little', async () => {
-    let loaded = () => {}
-    const ready = new Promise<void>((done) => (loaded = done))
-    Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } })
-    try {
-      map()
-      const before = paths()
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-        return { top: 10, bottom: 50, height: 40, left: 0, right: 300, width: 300, x: 0, y: 10, toJSON: () => ({}) } as DOMRect
-      })
-      await act(async () => loaded())
-      expect(paths()).not.toEqual(before)
-    } finally {
-      delete (document as unknown as Record<string, unknown>).fonts
-    }
+    expect(screen.getAllByRole('listitem').filter((card) => card.classList.contains('arrives'))).toHaveLength(1)
+    expect(wires().map((g) => g.classList.contains('fresh'))).toEqual([false, false, true])
   })
 })
 
-describe('a repository that joins', () => {
-  const card = (name: string) => screen.getByText(name, { selector: 'h4, h3, h5, span, strong' }).closest('li')
-
-  it('arrives once it is on the map, the cards already there staying still', () => {
-    const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
-    // Nothing arrives as the map first draws.
-    expect(document.querySelectorAll('.arrives')).toHaveLength(0)
-    again({ repositories: MAP_KESTREL.slice(0, 3) })
-    const joined = MAP_KESTREL[2]!
-    expect(card(joined.name)?.classList.contains('arrives')).toBe(true)
-    expect(document.querySelectorAll('.arrives')).toHaveLength(1)
+describe('a host', () => {
+  it('offers to connect it, or in violet to sign in again, named for the host', () => {
+    const onConnect = vi.fn()
+    map({ hosts: [{ ...MAP_HOSTS[0]!, reach: HostReach.SignInAgain }, MAP_HOSTS[1]!], onConnect })
+    expect(screen.getByRole('region', { name: 'GitHub' })).toHaveTextContent('Its sign-in stopped working')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to GitHub again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitLab' }))
+    expect(onConnect.mock.calls).toEqual([['github'], ['gitlab']])
   })
 
-  it('draws its wire again where the card settles once it has arrived, as its slide moves it unseen by a resize', () => {
-    resizes()
-    const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
-    again({ repositories: MAP_KESTREL.slice(0, 3) })
-    const before = paths()
-    // Settled: lower than it started, with nothing resized.
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { top: 48, bottom: 88, height: 40, left: 20, right: 320, width: 300, x: 20, y: 48, toJSON: () => ({}) } as DOMRect
+  it('it doesn’t connect to says so, with nothing to press', () => {
+    map({
+      repositories: [{ ...MAP_KESTREL[0]!, remote: { host: 'git.northwind.io', path: 'ops/infra' } }],
+      hosts: [{ id: 'git.northwind.io', name: 'git.northwind.io', reach: HostReach.Unknown }],
+      onConnect: () => {},
     })
-    act(() => {
-      card(MAP_KESTREL[2]!.name)?.dispatchEvent(new Event('animationend', { bubbles: true }))
-    })
-    expect(paths()).not.toEqual(before)
+    const host = within(screen.getByRole('region', { name: 'git.northwind.io' }))
+    expect(host.getByText('Not a host Althar connects to')).toBeInTheDocument()
+    expect(host.queryByRole('button')).toBeNull()
+  })
+
+  it('isn’t drawn where nothing goes to it, nor the wires, where nothing goes anywhere', () => {
+    map({ repositories: [{ id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes' }] })
+    expect(screen.queryByRole('region')).toBeNull()
+    expect(wires()).toHaveLength(0)
   })
 })

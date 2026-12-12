@@ -9,7 +9,7 @@ import { type Entry, type Post as PostData, postAt, POSTS, type Section, VERSUS 
 import { pathOf } from '../content/pages'
 import { cx } from '../lib/cx'
 import { Pathname } from '../lib/pathname'
-import { SiteNav } from '../shared/Bar'
+import { Nav } from '../shared/Nav'
 import { Footer } from '../shared/footer/Footer'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import p from '../compare/parts.module.css'
@@ -227,7 +227,7 @@ export function Post() {
   const tools = post.sections.find(isTools)?.entries.length
   return (
     <div className={cx(p.page, s.page)}>
-      <SiteNav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

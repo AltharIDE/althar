@@ -17,6 +17,7 @@ import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask
 import s from './Permission.module.css'
 import { Rhythm } from '../../lib/dom/rhythm'
 import { focusQuietly } from '../../lib/dom/focusQuietly'
+import { MOTION, reducedMotion } from '../../lib/motion/motion'
 
 /*
  * ACP permission requests carry options of four kinds: allow once, allow
@@ -626,10 +627,11 @@ function IrreversibleCard({
 /*
  * Answering: the answer goes out at once; then a yes beats once in violet
  * and the card folds to its answer, and a no just steps aside. The motion
- * is only the card's: if it goes away mid-way, nothing is lost.
+ * is only the card's: if it goes away mid-way, nothing is lost. With less
+ * motion there is nothing to wait for, so it goes at once.
  */
 const BEAT = 420
-const OUT = 220
+const OUT = MOTION.exit.duration
 function useExit() {
   const [phase, setPhase] = useState<Phase>(null)
   const timers = useRef<number[]>([])
@@ -640,7 +642,8 @@ function useExit() {
       setPhase(null)
       done()
     }
-    if (denied) {
+    if (reducedMotion()) finish()
+    else if (denied) {
       setPhase('outNo')
       later(finish, OUT)
     } else {

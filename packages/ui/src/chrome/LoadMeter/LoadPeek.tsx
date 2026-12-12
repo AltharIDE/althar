@@ -17,7 +17,6 @@ import {
   type LoadRow,
   type LoadWorker,
   percent,
-  type WorkerState,
 } from './load'
 import s from './LoadPeek.module.css'
 
@@ -58,7 +57,16 @@ export interface LoadPeekText {
   runningOn: (machine: string) => string
   workers: string
   /** Where a worker stands, at its row's end. */
-  workerState: Record<WorkerState, string>
+  workerState: Record<LoadWorker['state'], string>
+  /** A worker's agents at work, of how many it takes at once. */
+  workerAgents: (running: number, atOnce: number) => string
+  /** Offline, and since when. */
+  workerAway: (since: string) => string
+  /** An update waits to start: in place of Free, else after where it stands. */
+  workerUpdateNext: string
+  /** Its CPU and memory, as figures in its row. */
+  workerCpu: (percent: number) => string
+  workerMemory: (percent: number) => string
   processes: (n: number) => string
   otherApps: string
   nothingRuns: string
@@ -84,7 +92,12 @@ export const loadPeekText: LoadPeekText = {
   running: 'Running',
   runningOn: (machine) => `Running on ${machine}`,
   workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline' },
+  workerState: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline', updating: 'Updating' },
+  workerAgents: (running, atOnce) => `${running} of ${atOnce}`,
+  workerAway: (since) => `Offline ${since}`,
+  workerUpdateNext: 'Update next',
+  workerCpu: (p) => `CPU ${p}%`,
+  workerMemory: (p) => `Mem ${p}%`,
   processes: (n) => (n === 1 ? '1 process' : `${n} processes`),
   otherApps: 'Other apps',
   nothingRuns: 'Nothing running',
@@ -234,18 +247,56 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
   )
 }
 
-/** Where a worker stands, said at its row's end; offline, full or not ready, in the danger colour. */
-const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
+/** Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its number. */
+function standingOf(worker: LoadWorker, t: LoadPeekText) {
+  const standing = standingNow(worker, t)
+  // An update waiting holds it from new work: in place of Free, else beside where it stands (At work, 2 of 3, Full, Not ready).
+  if (worker.updateNext !== true) return standing
+  return standing === t.workerState.free ? t.workerUpdateNext : `${standing} · ${t.workerUpdateNext}`
+}
 
+function standingNow(worker: LoadWorker, t: LoadPeekText) {
+  if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
+  if (worker.state === 'full' || worker.state === 'updating' || worker.state === 'unready') return t.workerState[worker.state]
+  const agents = worker.agents
+  if (agents === undefined || (agents.running === 0 && worker.state === 'free')) return t.workerState[worker.state]
+  return t.workerAgents(agents.running, agents.atOnce)
+}
+
+/** A small meter, its share filled: a worker's CPU or memory, its number in its label. */
+function Meter({ name, share }: { name: string; share: number }) {
+  return (
+    <span className={s.meter} role="img" aria-label={name} title={name}>
+      <span className={s.meterName}>{name.split(' ')[0]}</span>
+      <span className={s.meterTrack}>
+        <i className={cx(s.meterFill, share >= 0.9 && s.meterHigh)} style={{ width: `${clamp(share) * 100}%` }} />
+      </span>
+    </span>
+  )
+}
+
+/**
+ * A worker, on one line: its name, its CPU and memory where it reports them, and its agents at work of its number. Never
+ * one task under it: it runs as many as its number.
+ */
 function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
+  const off = worker.state === 'offline'
   return (
     <>
-      <Icon name="worker" size={13} className={s.mark} />
-      <span className={s.words}>
-        <span className={s.title}>{worker.name}</span>
-        <span className={s.meta}>{worker.detail}</span>
+      <Icon name="worker" size={13} className={cx(s.mark, s.markLine)} />
+      <span className={cx(s.words, s.line)}>
+        <span className={cx(s.title, off && s.away)}>{worker.name}</span>
       </span>
-      <span className={cx(s.figure, s.standing, troubled(worker.state) && s.troubled)}>{t.workerState[worker.state]}</span>
+      <span className={s.usage}>
+        {!off && worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} share={worker.cpu} />}
+        {!off && worker.memory !== undefined && <Meter name={t.workerMemory(percent(worker.memory))} share={worker.memory} />}
+        <span
+          className={cx(s.figure, s.standing, off && s.away, (worker.state === 'full' || worker.state === 'unready') && s.troubled)}
+          title={worker.why}
+        >
+          {standingOf(worker, t)}
+        </span>
+      </span>
     </>
   )
 }

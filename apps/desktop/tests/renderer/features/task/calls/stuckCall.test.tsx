@@ -192,6 +192,22 @@ describe('the pull request Althar couldn’t open', () => {
       "Couldn't open the pull request. The branch is protected.",
     )
   })
+
+  it('names the pull request Ship couldn’t push to, as nothing was being opened', () => {
+    expect(
+      stuckWords.publishing(stuck({ step: 'publish', why: 'failed_to_start', detail: 'Someone else pushed.', into: 'PR #1533' })),
+    ).toBe("Couldn't push to PR #1533. Someone else pushed.")
+  })
+
+  it('says its merge queue holds its pull request, and offers to take it out and push, as one press', async () => {
+    const detail =
+      'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.'
+    const onAnswer = show(stuck({ step: 'publish', why: 'failed_to_start', agentId: null, detail, into: 'PR #1533', queued: true }))
+    expect(await screen.findByText(detail)).toBeTruthy()
+    expect(screen.queryByText(/protected|fork|open the pull request/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Take it out of the queue and push' }))
+    expect(onAnswer).toHaveBeenCalledWith('st1', { kind: 'retry', agentId: 'althar' })
+  })
 })
 
 /** The card's buttons, in order, the first the way to take. */
@@ -275,6 +291,30 @@ describe('the ways on each card offers', () => {
       'Accept it as it is',
       report,
     ])
+  })
+
+  // 9 Dec: a review whose turn nobody stopped said "You interrupted it", with no way to review again on its reviewer.
+  it('says who stopped a review’s turn, and reviews again on the same reviewer first', async () => {
+    const onAnswer = show(
+      stuck({
+        step: 'review',
+        why: 'session_ended',
+        detail: 'Its turn was stopped with stop_task, by the coordinator or a lead.',
+        agentId: 'codex',
+      }),
+      () => {},
+    )
+    expect(
+      await screen.findByText('Its turn was stopped with stop_task, by the coordinator or a lead. It waits for you to start it again.'),
+    ).toBeTruthy()
+    expect((await screen.findAllByRole('button')).map((button) => button.textContent)).toEqual([
+      'Review again',
+      'Review with another model',
+      'Skip the review',
+      'Report this',
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Review again' }))
+    expect(onAnswer).toHaveBeenCalledWith('st1', { kind: 'retry', agentId: 'codex' })
   })
 
   it('offers an agent out of usage, with no one named to take over, to another first, never to be told', async () => {

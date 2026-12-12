@@ -123,6 +123,18 @@ export const homeWorkers = (
     }
     const workers = enrolled.map((worker): HomeWorker => {
       const { busy, tasks, ...more } = runs(worker)
+      const load = loads.get(worker.workerId)
+      // An update asked for or waiting on its tasks isn't one under way: it works on, as Busy has it (`updateAsked`).
+      const pending = worker.update?.state === 'asked' || worker.update?.state === 'waiting'
+      const activity = !worker.connected
+        ? undefined
+        : worker.updating === true && !pending
+          ? 'updating'
+          : load === undefined
+            ? undefined
+            : load.running.length > 0
+              ? 'working'
+              : 'idle'
       const update = updateOf(worker)
       return {
         workerId: worker.workerId,
@@ -131,12 +143,14 @@ export const homeWorkers = (
         ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
         ...(worker.release === undefined ? {} : { release: worker.release }),
         ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+        ...(worker.takesNamedRelease === true ? { takesNamedRelease: true } : {}),
         ...(worker.behind === undefined ? {} : { behind: worker.behind }),
         ...(update === undefined ? {} : { update }),
         ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
         ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
         connected: worker.connected,
         busy,
+        ...(activity === undefined ? {} : { activity }),
         tasks,
         ...(more.atOnce === undefined ? {} : { atOnce: more.atOnce }),
         ...(more.inUse === undefined ? {} : { inUse: more.inUse }),
@@ -152,7 +166,14 @@ export const homeWorkers = (
       }
     })
     const addresses = platform?.addresses?.() ?? null
-    return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
+    const release = platform?.release?.()
+    return {
+      enabled: true,
+      workers,
+      ...adds,
+      ...(addresses === null ? {} : { addresses: [...addresses] }),
+      ...(release === undefined ? {} : { release }),
+    } satisfies HomeWorkers
   })
 
 /** A worker the home enrolled as the window names it: as the person added it, else by its system and the end of its id. */

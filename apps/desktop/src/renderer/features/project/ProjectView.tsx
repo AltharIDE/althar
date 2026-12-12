@@ -36,7 +36,7 @@ import { useDictation } from '../../shared/dictation/useDictation'
 import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
-import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
+import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items/items'
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
 import { PartPending, pendingText } from '../../shared/window/Pending'
@@ -95,7 +95,7 @@ import {
   AsideConversation,
   AsideMoveFailed,
   AsideQuote,
-  AsidesBar,
+  AsidesPill,
   passagesOf,
   asidesText,
   COORDINATOR,
@@ -619,10 +619,26 @@ export function ProjectView({
   // Its prompts (a computer-use permission) show here while the conversation does, so the window need not go to the thread.
   const asideThread = aside.kind === 'coordinator' ? null : aside.threadId
   useEffect(() => (asideThread !== null && talkShown ? showingAside(asideThread) : undefined), [asideThread, talkShown])
-  // Words put in the coordinator's composer from elsewhere (Run's Ask): its own conversation shows, over any aside.
-  useCoordinatorWanted(about, () => {
+  // Words put in the coordinator's composer from elsewhere (Run's Ask): its own conversation shows, over any aside. Words said
+  // to it from elsewhere (the home's ask, a chat made a task) go as its composer's do, shown at once; where they didn't go,
+  // they wait in its composer, under the line saying why.
+  // Taken once its conversation is read: words said before there is a thread to say them in would go nowhere.
+  useCoordinatorWanted(model.coordinator === null ? null : about, (words) => {
     asides.back()
     setRoom(Room.Talk)
+    if (words === null) return
+    const giveBack = () => setDraft((current) => withQueued(current, words))
+    // Whether the coordinator took them, for what said them: a chat made a task is put away only once it has.
+    return model.say(words, chosen).then(
+      (accepted) => {
+        if (!accepted) giveBack()
+        return accepted
+      },
+      () => {
+        giveBack()
+        return false
+      },
+    )
   })
   // A new aside's thread: what the coordinator's composer quotes into it, with no turn of its own yet.
   const asideItems = asides.items
@@ -1112,7 +1128,7 @@ export function ProjectView({
                     {lanes !== null && (
                       <Now ticking every={ticking ? SECOND : MINUTE}>
                         {(now) => (
-                          <AsidesBar
+                          <AsidesPill
                             scratch={withOpenAside(lanes.scratch, aside, seen?.tasks ?? NO_TASKS)}
                             open={aside}
                             first={asides.first}

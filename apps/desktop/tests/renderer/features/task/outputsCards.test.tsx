@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { type ChangedFile, type ChangeSummary, THREAD_LINK_FEATURE, type ThreadSnapshot } from '@althar/contracts'
 
 import { Outputs } from '../../../../src/renderer/features/task/Outputs'
+import { mergeWaitOf } from '../../../../src/renderer/features/task/outputs/mergeWait'
 import type { ShipModel } from '../../../../src/renderer/features/task/outputs/ShipControl'
 import { change, fakeClient, items, snapshot } from '../../../fixtures'
 import { withServices } from '../../../render'
@@ -64,7 +65,6 @@ const show = (
     onOpenFile: vi.fn(),
     onPushBranch: vi.fn(),
     onConnect: vi.fn(),
-    onReplace: vi.fn(),
     onBringIn: vi.fn(),
   }
   const ship = {
@@ -542,9 +542,31 @@ describe('what a task changed, card by card', () => {
   it('names whose pull request parted from its branch, in a task of several', async () => {
     const changes = [pr('api', 1, { localHead: 'def456', diverged: { kind: 'moved', local: 0, onPullRequest: 2 } }), pr('web', 2)]
     const { onBringIn } = show(task({ changes }))
-    expect(await screen.findByText(/^Api’s pull request has 2 commits pushed from elsewhere/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in api’s pull request’s commits' }))
+    // On its own stop's line, the one press beside it: the other repository's says nothing of it.
+    expect(await screen.findAllByText('Its branch has parted from it')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
+  })
+
+  it('keeps a parted repository’s one press on its line where its merge was refused too', async () => {
+    const changes = [pr('api', 1, { localHead: 'def456', diverged: { kind: 'moved', local: 0, onPullRequest: 2 } }), pr('web', 2)]
+    const { onBringIn } = show(task({ changes }), {
+      error: 'GitHub refused: the branch moved.',
+      mergeRefused: 'https://github.com/kestrel/api/pull/1',
+    })
+    const [api] = within(screen.getByRole('list', { name: 'In the order they merge' })).getAllByRole('listitem')
+    expect(api?.textContent).toMatch(/Not merged: GitHub refused: the branch moved\./)
+    await userEvent.click(within(api ?? document.body).getByRole('button', { name: 'Ask the lead to merge' }))
+    expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
+  })
+
+  it('says the lead is being asked from the press, and takes no second press meanwhile', async () => {
+    const one = pr('api', 12, { localHead: 'def456', diverged: { kind: 'rewritten', local: 2, onPullRequest: 1 } })
+    const { onBringIn } = show(task({ changes: [one] }), { pending: true, doing: `bring-in:${one.url}` })
+    const asking = screen.getByRole('button', { name: 'Asking the lead…' })
+    expect(asking.getAttribute('aria-busy')).toBe('true')
+    await userEvent.click(asking)
+    expect(onBringIn).not.toHaveBeenCalled()
   })
 
   it('names the earlier pull requests of each repository, and counts commits in none yet across them', async () => {
@@ -693,5 +715,80 @@ describe('what a task changed, card by card', () => {
       onOpenCheckout: vi.fn(),
     })
     expect(within(screen.getByRole('alert')).queryByRole('button', { name: 'Open a terminal there' })).toBeNull()
+  })
+
+  it('says a merge is under way on its pull request before Ship meets it: in its queue, which Ship takes it out of', () => {
+    const changes = [pr('api', 1533, { queued: true, localHead: 'def456', unpushed: 2 })]
+    show(task({ changes, held: { since: '2026-11-10T09:00:00.000Z', commits: 2 } }))
+    expect(
+      screen.getByText('PR #1533 is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.'),
+    ).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Ship/ })).toBeTruthy()
+  })
+
+  it('says new commits call off a merge waiting on its checks, before Ship sends them', () => {
+    const changes = [pr('api', 1533, { localHead: 'def456', unpushed: 2 })]
+    const whenGreen = { waiting: () => true, back: () => null, onPress: vi.fn(), onLeave: vi.fn() }
+    show(task({ changes, held: { since: '2026-11-10T09:00:00.000Z', commits: 2 } }), { whenGreen })
+    expect(screen.getByText('PR #1533 waits to merge once its checks pass. Shipping new commits calls that merge off.')).toBeTruthy()
+  })
+
+  describe('one merge wait, however it was asked for', () => {
+    const running = pr('api', 1533, {
+      checks: {
+        outcome: 'running',
+        passed: 0,
+        failed: 0,
+        running: 1,
+        total: 1,
+        failing: [],
+        list: [{ name: 'merge queue', state: 'running', summary: null }],
+      },
+    })
+    const atMerge = { route: { review: true, far: 'merge' as const }, at: 'merge' as const }
+    const line = () => ({ waiting: vi.fn(() => false), back: vi.fn((): string | null => null), onPress: vi.fn(), onLeave: vi.fn() })
+
+    it('shows a Ship waiting to merge on its checks once, with Don’t merge, and no Merge when checks pass beside it', async () => {
+      const green = line()
+      const routeShip = vi.fn()
+      const snap = task({ changes: [running], phase: 'running', shipping: atMerge })
+      show(snap, { whenGreen: mergeWaitOf(green, atMerge, [running], routeShip) })
+      expect(screen.queryByRole('button', { name: 'Merge when checks pass' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Accept and merge/ })).toBeNull()
+      expect(screen.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      // The Ship stops at ready, as far as its route goes now; nothing was in the merge line to take out.
+      expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+      expect(green.onLeave).not.toHaveBeenCalled()
+    })
+
+    it('lets go of it at once: the Ship called off, its pull request stands open and ready, offered again', () => {
+      const green = line()
+      const off = { ...atMerge, route: { review: true, far: 'ready' as const } }
+      const snap = task({ changes: [running], phase: 'running', shipping: atMerge })
+      show(snap, { ship: { shipRerouted: off.route }, whenGreen: mergeWaitOf(green, off, [running], vi.fn()) })
+      expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Merges once checks pass/ })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Merge when checks pass' })).toBeTruthy()
+    })
+
+    it('calls off a merge-line wait and a Ship’s together, where both wait on the same pull request', async () => {
+      const green = { ...line(), waiting: vi.fn(() => true) }
+      const routeShip = vi.fn()
+      show(task({ changes: [running], phase: 'running', shipping: atMerge }), {
+        whenGreen: mergeWaitOf(green, atMerge, [running], routeShip),
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      expect(green.onLeave).toHaveBeenCalledWith(running.url)
+      expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+    })
+
+    it('never offers Merge when checks pass while a Ship goes as far as merged', () => {
+      const pushing = { route: { review: true, far: 'merge' as const }, at: 'ready' as const }
+      show(task({ changes: [running], phase: 'running', shipping: pushing }), {
+        whenGreen: mergeWaitOf(line(), pushing, [running], vi.fn()),
+      })
+      expect(screen.queryByRole('button', { name: 'Merge when checks pass' })).toBeNull()
+    })
   })
 })

@@ -362,6 +362,57 @@ export class Launches extends Context.Service<
       const config = yield* RuntimeConfig
       const toolServer = yield* ToolServer
       const fetches = yield* Fetches
+      // How a task's folder opens on its worker for its branch to go up from there (ADR-103), as a command's would.
+      config.workers?.openingOn?.((worktree) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [task] = yield* sql<{ taskId: string; projectId: string }>`
+              SELECT w.task_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (task === undefined) return null
+            const workerId = yield* taskWorker(task.taskId)
+            if (workerId === null) return null
+            return yield* workerRunOpening({
+              setups,
+              platform: config.workers,
+              projectId: task.projectId,
+              taskId: task.taskId,
+              workerId,
+              toolPort: toolServer.port,
+              deviceId: instance.deviceId,
+            })
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            provide,
+          ),
+        ),
+      )
+      // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
+      config.workers?.setAsideOn?.((kept) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [lead] = yield* sql<{ threadId: string; projectId: string }>`
+              SELECT h.id AS thread_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
+              WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (lead === undefined) return
+            const name = workerCalled(config.workers, lead.projectId, kept.workerId)
+            const folder = kept.directory === '' ? 'task’s folder' : `task’s ${kept.directory} folder`
+            const had = `The ${folder} there had changes that never came here, as after a crash or a forced stop.`
+            yield* addItem({ projectId: lead.projectId as ProjectId, threadId: lead.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Work only ${name} had was set aside`,
+              description:
+                kept.came === true
+                  ? `${had} All of them are kept, here and there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} to bring them back.`
+                  : `${had} All of them are kept there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} on ${name} to bring them back. They couldn’t come here: ${kept.came.why}`,
+            })
+          }).pipe(Effect.ignore, provide),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()
@@ -1852,6 +1903,7 @@ export class Launches extends Context.Service<
         name: 'screenshot',
         roles: POOL,
         inHelper: true,
+        inChat: true,
         description: `Takes a screenshot of any HTTP or HTTPS web page, including a dev server or Storybook on localhost, and gives it back to you as a picture, at 1×. Althar draws it itself, headless, outside your sandbox, so use it rather than starting a browser yourself. The viewport is ${VIEWPORT.width}×${VIEWPORT.height} without width and height; full_page takes the whole page, as tall as it is; selector takes only the first element a CSS selector finds. It waits for the page to load, not for what it fetches after: for a page that fills in later, take it again. Each picture stays in your context, so take only what you need to see.`,
         input: {
           type: 'object',

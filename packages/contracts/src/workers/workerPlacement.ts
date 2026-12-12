@@ -56,6 +56,50 @@ export type WorkerUnfit =
   /** Its check hasn't started the lead's agent once yet, or it couldn't: why, in the agent's own words. */
   | { readonly kind: 'agentStarts'; readonly agentId: string; readonly problem?: string }
   | { readonly kind: 'repositories'; readonly count: number; readonly limit: number }
+  /**
+   * Its check found it can't fetch one of the project's repositories from its code host with its own sign-in: which, from
+   * where, what git said there, and the commands that sign its git in, where the host has them.
+   */
+  | ({ readonly kind: 'fetch' } & RepositoryFetch)
+
+/** A repository a worker fetches, as words name it: by its path on its code host, and how its git signs in there. */
+export interface RepositoryFetch {
+  readonly repository: string
+  readonly host?: string | undefined
+  readonly problem: string
+  readonly signIn?: ReadonlyArray<string> | undefined
+}
+
+/** What git said, without the stops and spaces it ends in: walked back, as a pattern would take time on many of them. */
+const withoutTrailingStops = (said: string): string => {
+  let end = said.length
+  while (end > 0 && (said[end - 1] === '.' || /\s/u.test(said[end - 1] ?? ''))) end -= 1
+  return said.slice(0, end).trim()
+}
+
+/** Why a worker can't fetch a repository from its code host, in sentences: what git said there, and how to sign it in. */
+export const cantFetchWords = (name: string, { repository, host, problem, signIn }: RepositoryFetch): string => {
+  const where = host === undefined ? repository : `${repository} from ${host}`
+  const said = withoutTrailingStops(problem)
+  const fix =
+    signIn === undefined || signIn.length === 0
+      ? 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.'
+      : `Sign its git in there: run ${signIn.join(', then ')}.`
+  return `${name} can’t fetch ${where}${said === '' ? '.' : `: ${said}.`} ${fix}`
+}
+
+/** The first of a worker's project's repositories its check found it can't fetch, where there is one. */
+export const fetchUnfit = (worker: Pick<ProjectWorker, 'access'>): WorkerUnfit | undefined => {
+  const refused = worker.access?.find((access) => !access.fetches)
+  if (refused === undefined) return undefined
+  return {
+    kind: 'fetch',
+    repository: refused.repository,
+    problem: refused.problem ?? '',
+    ...(refused.host === undefined ? {} : { host: refused.host }),
+    ...(refused.signIn === undefined ? {} : { signIn: refused.signIn }),
+  }
+}
 
 /** Less free disk than this, and a task's checkout and setup may not fit. */
 export const WORKER_DISK_MIB = 2_048
@@ -97,6 +141,8 @@ export const workerUnfit = (
   if (worker.capacity !== undefined && worker.capacity.freeDiskMib < WORKER_DISK_MIB)
     return { kind: 'disk', freeMib: worker.capacity.freeDiskMib }
   if (!readiness.tools.some((tool) => tool.name === 'git')) return { kind: 'git' }
+  const fetches = fetchUnfit(worker)
+  if (fetches !== undefined) return fetches
   const lead = workerLead(steps)
   if (lead === undefined) return { kind: 'lead' }
   return workerAgentUnfit(worker, lead.agentId) ?? repositoriesUnfit(repositories, workerRepositoryLimit(worker, steps))
@@ -226,6 +272,8 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
       return `${name} has no git, which a task’s checkout needs.`
     case 'repositories':
       return repositoriesWords(name, unfit)
+    case 'fetch':
+      return cantFetchWords(name, unfit)
   }
 }
 

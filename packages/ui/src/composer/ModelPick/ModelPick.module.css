@@ -11,7 +11,9 @@
   color: var(--t-2);
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    box-shadow var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .button:hover,
 .button[aria-expanded='true'] {
@@ -20,6 +22,7 @@
 }
 .button:active {
   background: var(--pressed-paper);
+  transform: scale(var(--scale-press));
 }
 .field {
   height: 26px;

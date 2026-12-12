@@ -233,7 +233,17 @@ export type SessionEvent =
    * structured form, even if the turn itself ended normally, as Claude does
    * when its account runs out.
    */
-  | { readonly _tag: 'TurnEnded'; readonly stopReason: StopReason; readonly usage?: TokenUsage; readonly failure?: Classified }
+  | {
+      readonly _tag: 'TurnEnded'
+      readonly stopReason: StopReason
+      readonly usage?: TokenUsage
+      readonly failure?: Classified
+      /**
+       * The agent ended its turn as cancelled though Althar asked no stop, as Codex does on a refusal it was given its
+       * `cancel` for: never the person's interruption. `refused` is the refusal it stopped on, said for the person.
+       */
+      readonly stoppedItself?: { readonly refused?: string }
+    }
 
 const COMPACTION_STATUSES = ['in_progress', 'completed', 'failed', 'cancelled'] as const
 

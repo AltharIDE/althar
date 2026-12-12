@@ -385,6 +385,7 @@ export const BITBUCKET_CLOUD_HOSTING: Hosting = {
   mergesAtHead: false,
   autoMergesAtHead: false,
   rerunsWhole: true,
+  gitSignIn: null,
   // A user is mentioned by their nickname, as typed; one picked from Bitbucket's list is by an account id, which isn't read.
   mentions: (body, login) => mentioned(body, login),
   // None it knows: a bot that pushed to the pull request is one all the same.

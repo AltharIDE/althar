@@ -289,6 +289,7 @@ const fileEditOptions: Array<acp.PermissionOption> = [
 export const codexLikeMeanings = {
   rejectAndContinue: ['decline'],
   rejectAndStop: ['cancel'],
+  carryOn: 'decline',
   allowScopes: { allow_once: 'once' as const },
 }
 
@@ -1107,6 +1108,30 @@ const playTurn = async (
         script.answered.push({ role, call: act.call, answer, refused })
         if (refused !== (act.refused === true))
           script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
+      } else if ('run' in act) {
+        const toolCall = {
+          toolCallId: `codex-command-${++asked}`,
+          title: act.run,
+          kind: 'execute' as const,
+          rawInput: { command: act.run },
+        }
+        await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+        const chosen = await aloud.ask(toolCall, [
+          { optionId: 'allow_once', name: 'Yes, proceed', kind: 'allow_once' },
+          {
+            optionId: 'accept_execpolicy_amendment',
+            name: `Yes, and don't ask again for commands that start with \`${act.run}\``,
+            kind: 'allow_always',
+          },
+          { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
+        ])
+        const allowed = chosen.startsWith('allow') || chosen.startsWith('accept')
+        await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: allowed ? 'completed' : 'failed' })
+        script.answered.push({ role, call: act.run, answer: chosen, refused: !allowed })
+        if (allowed === (act.refused === true))
+          script.wrong.push(`The ${role}'s \`${act.run}\` was ${allowed ? 'allowed, not refused' : `refused: ${chosen}`}`)
+        // Its cancel aborts its turn, as Codex's does; withdrawn, the turn was cancelled. Declined, it carries on.
+        if (chosen === 'cancel' || chosen === 'cancelled' || chosen === 'withdrawn') return { stopReason: 'cancelled' }
       } else if ('serve' in act) await aloud.serve()
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)

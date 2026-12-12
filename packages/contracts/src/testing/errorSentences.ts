@@ -36,6 +36,7 @@ const TASK = {
   folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
   no_lead: 'The task has no lead to change.',
   pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
+  no_board: 'A chat with no project has no board to go on.',
 } as const
 
 const SHIP = {
@@ -484,6 +485,10 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
   },
   {
+    code: { _tag: 'PushRefused', why: 'queued', remote: 'PR #1533' },
+    said: 'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.',
+  },
+  {
     code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
     said: 'origin/main’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.',
   },
@@ -899,6 +904,22 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     (why) => ({ _tag: 'PlacementRefused', why, name: 'Builder' }),
   ),
   {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'fetch',
+      name: 'Builder',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      signIn: ['gh auth login', 'gh auth setup-git'],
+    },
+    said: 'Builder can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'fetch', name: 'Builder', repository: 'https://git.example.com/app.git', problem: '' },
+    said: 'Builder can’t fetch https://git.example.com/app.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  },
+  {
     code: { _tag: 'PlacementRefused', why: 'agent_starts', name: 'Builder', problem: 'spawn codex ENOENT' },
     said: 'The lead’s agent couldn’t start on Builder: spawn codex ENOENT',
   },
@@ -1167,18 +1188,18 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   ...byWhy(
     {
       unsent: 'hermes-box hasn’t sent the task’s last work home yet. Try again in a moment.',
-      kept: 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.',
-      old: 'hermes-box runs an older release that can’t send the task’s work here. Update it in Settings › Computers.',
+      kept: 'hermes-box isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.',
+      old: 'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
       sign_in:
         'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. Sign in there (gh auth login, then gh auth setup-git), then try again.',
-      push: 'hermes-box couldn’t send the task’s work here.',
+      push: 'Couldn’t get the lead’s work from hermes-box.',
     },
     (why) => ({ _tag: 'NotHome', why, name: 'hermes-box' }),
   ),
   // What git said there, in the host's own words, said after it.
   {
     code: { _tag: 'NotHome', why: 'push', name: 'hermes-box', said: '! [rejected] HEAD -> task (fetch first)' },
-    said: 'hermes-box couldn’t send the task’s work here. ! [rejected] HEAD -> task (fetch first).',
+    said: 'Couldn’t get the lead’s work from hermes-box. ! [rejected] HEAD -> task (fetch first).',
   },
   {
     code: {

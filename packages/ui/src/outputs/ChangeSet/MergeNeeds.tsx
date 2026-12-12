@@ -241,6 +241,8 @@ export interface MergeNeedsProps {
   checks?: readonly ChangeCheck[]
   /** How its checks went, said on their line once it is met; without it, nothing. */
   went?: ChecksWent
+  /** What puts a crossed line right, pressed on it, in place of its words of what to do: one a line, by its kind. */
+  actions?: Partial<Record<MergeNeedKind, ReactNode>>
   className?: string
   text?: Partial<MergeNeedsText>
 }
@@ -248,7 +250,7 @@ export interface MergeNeedsProps {
 /** Crossed first, then waiting, then not known; in the order the host's list has them within each. */
 const URGENCY: Readonly<Record<MergeNeedState, number>> = { unmet: 0, waiting: 1, unknown: 2, met: 3 }
 
-export function MergeNeeds({ needs, host, target = 'main', checks, went, className, text }: MergeNeedsProps) {
+export function MergeNeeds({ needs, host, target = 'main', checks, went, actions, className, text }: MergeNeedsProps) {
   const t = { ...mergeNeedsText, ...text, state: { ...mergeNeedsText.state, ...text?.state } }
   const open = needs
     .map((need, at) => ({ need, at }))
@@ -264,7 +266,14 @@ export function MergeNeeds({ needs, host, target = 'main', checks, went, classNa
       <ChecksNeed key={need.kind} need={need} checks={checks} host={host} target={target} went={wentOn(need)} t={t} />
     ) : (
       <li key={`${need.kind}-${at}`}>
-        <Said need={need} host={host} target={target} went={wentOn(need)} t={t} />
+        <Said
+          need={need}
+          host={host}
+          target={target}
+          went={wentOn(need)}
+          action={need.state === 'unmet' ? actions?.[need.kind] : undefined}
+          t={t}
+        />
       </li>
     )
   const everything = open.every((need) => need.state === 'met')
@@ -323,21 +332,27 @@ const toneOf = (need: MergeNeed) =>
 type Text = MergeNeedsText
 
 /**
- * One line: its mark, what it says, and, crossed, what to do about it. Where it `opens`, a button, taking what a trigger
- * around it gives it (its press, its state, its ref).
+ * One line: its mark, what it says, and, crossed, what to do about it, or what does it (`action`). Where it `opens`, a
+ * button, taking what a trigger around it gives it (its press, its state, its ref).
  */
 function Said({
   need,
   host,
   target,
   went,
+  action,
   t,
   opens,
   ...button
-}: { need: MergeNeed; host: string; target: string; went?: ChecksWent | undefined; t: Text; opens?: ReactNode } & Omit<
-  ComponentPropsWithRef<'button'>,
-  'children'
->) {
+}: {
+  need: MergeNeed
+  host: string
+  target: string
+  went?: ChecksWent | undefined
+  action?: ReactNode
+  t: Text
+  opens?: ReactNode
+} & Omit<ComponentPropsWithRef<'button'>, 'children'>) {
   const said = t.said(need, host, target)
   const todo = t.todo(need, host)
   const apart = need.apart === undefined ? null : t.apart(need.apart)
@@ -351,7 +366,11 @@ function Said({
         <span className={m.said}>{said}</span>
         {went !== undefined && <span className={m.todo}>{t.went(went)}</span>}
         {apart !== null && <span className={m.todo}>{apart}</span>}
-        {todo !== null && <span className={m.todo}>{todo}</span>}
+        {action !== undefined && action !== null ? (
+          <span className={m.act}>{action}</span>
+        ) : (
+          todo !== null && <span className={m.todo}>{todo}</span>
+        )}
       </span>
     </>
   )

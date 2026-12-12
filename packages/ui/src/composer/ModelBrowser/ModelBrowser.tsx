@@ -8,6 +8,8 @@ import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { cx } from '../../lib/dom/cx'
+import { useModalExit } from '../../lib/motion/leaveBehind'
+import { SCALE } from '../../lib/motion/motion'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Select } from '../../primitives/Select/Select'
@@ -239,6 +241,11 @@ export function ModelBrowser({
     }
   }
 
+  // As it unmounts it goes back to its middle, quicker than it came, with nothing to grow with less motion.
+  const { scrim, box } = useModalExit((reduced) => [
+    { opacity: 1, transform: 'translateX(-50%) scale(1)' },
+    { opacity: 0, transform: `translateX(-50%) scale(${reduced ? 1 : SCALE.pop})` },
+  ])
   const rail: { filter: Filter; name: string; n: number; icon: IconName }[] = [
     { filter: { kind: 'all' }, name: t.all, n: models.length, icon: 'work' },
     { filter: { kind: 'pinned' }, name: t.pinned, n: pins.length, icon: 'pin' },
@@ -255,9 +262,11 @@ export function ModelBrowser({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
+        <Dialog.Overlay ref={scrim} className={s.overlay} data-fade="" />
         {/* the ch-root class carries type into the portal */}
         <Dialog.Content
+          ref={box}
+          data-fade=""
           className={cx('ch-root', s.dialog)}
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {

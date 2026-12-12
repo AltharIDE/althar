@@ -1,19 +1,99 @@
 diff --git a/dist/index.js b/dist/index.js
-index bb4c464..545eeb9 100755
+index bb4c464..fdc9780 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -46119,12 +46119,18 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -33399,16 +33399,49 @@ function stripShellPrefix(command) {
+   if (!shell) return command;
+   const withoutShell = command.slice(shell[0].length);
+   if (withoutShell.startsWith("-")) return command;
+-  if (/^'[^']*'$/.test(withoutShell)) {
+-    return withoutShell.slice(1, -1);
+-  }
+-  if (/^"(?:[^"\\]|\\[\s\S])*"$/.test(withoutShell)) {
+-    return withoutShell.slice(1, -1).replace(
+-      /\\([$`"\\\n])/g,
+-      (_escape, character) => character === "\n" ? "" : character
+-    );
++  return altharOneWord(withoutShell) ?? withoutShell;
++}
++function altharOneWord(text) {
++  let out = "";
++  let at = 0;
++  while (at < text.length) {
++    const character = text[at];
++    if (character === "'") {
++      const end = text.indexOf("'", at + 1);
++      if (end < 0) return void 0;
++      out += text.slice(at + 1, end);
++      at = end + 1;
++    } else if (character === '"') {
++      at += 1;
++      let closed = false;
++      while (at < text.length) {
++        const inner = text[at];
++        if (inner === '"') {
++          closed = true;
++          at += 1;
++          break;
++        }
++        if (inner === "\\" && at + 1 < text.length && '$`"\\\n'.includes(text[at + 1])) {
++          if (text[at + 1] !== "\n") out += text[at + 1];
++          at += 2;
++          continue;
++        }
++        out += inner;
++        at += 1;
++      }
++      if (!closed) return void 0;
++    } else if (character === "\\") {
++      if (at + 1 >= text.length) return void 0;
++      if (text[at + 1] !== "\n") out += text[at + 1];
++      at += 2;
++    } else if (/\s/.test(character)) {
++      return void 0;
++    } else {
++      out += character;
++      at += 1;
++    }
+   }
+-  return withoutShell;
++  return out;
+ }
+ 
+ // src/AcpV2SessionUpdate.ts
+@@ -41855,6 +41888,7 @@ function sameNetworkAmendment(left, right) {
+ function commandDecisionOptions(params) {
+   const decisions = parseAvailableCommandDecisions(params);
+   if (!decisions) return void 0;
++  if (decisions.includes("cancel") && !decisions.includes("decline")) decisions.splice(decisions.indexOf("cancel"), 0, "decline");
+   const options = [];
+   let networkIndex = 0;
+   for (const decision of decisions) {
+@@ -41928,6 +41962,7 @@ function fileChangeDecisionOptions() {
+       "allow_always",
+       "acceptForSession"
+     ),
++    decisionOption(ApprovalOptionId.Decline, "No, continue without it", "reject_once", "decline"),
+     decisionOption(
+       ApprovalOptionId.Cancel,
+       "No, and tell Codex what to do differently",
+@@ -46116,15 +46151,23 @@ var CodexAcpClient = class _CodexAcpClient {
+       return null;
+     }
+     const permissionProfileId = agentMode.permissionProfileId;
++    const readOnlyHeld = process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && agentMode.sandboxPolicy.type === "readOnly";
      return await this.runPromptTurn({
        threadId: request.sessionId,
        input: input2,
 -      approvalPolicy: agentMode.approvalPolicy,
-+      approvalPolicy: process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy,
++      approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy,
        approvalsReviewer: agentMode.approvalsReviewer,
        ...permissionProfileId ? {
          permissions: permissionProfileId,
          runtimeWorkspaceRoots: [cwd, ...additionalDirectories]
 -      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) },
 +      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
++        !readOnlyHeld &&
 +        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
 +        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
 +          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }

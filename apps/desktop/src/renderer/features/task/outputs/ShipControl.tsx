@@ -21,6 +21,10 @@ export const text = {
   markingReady: 'Marking ready',
   merging: 'Merges once checks pass',
   bent: 'Main here needs an approval from someone else, so it stops at Ready for review.',
+  /** Its pull request in the merge queue, which locks its branch: Ship takes it out before it pushes. */
+  queued: (pr: string) => `${pr} is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.`,
+  /** Its pull request waiting to merge once its checks pass: new commits call that merge off. */
+  mergeWaits: (pr: string) => `${pr} waits to merge once its checks pass. Shipping new commits calls that merge off.`,
 }
 
 /** A task's own route where the runtime doesn't say it: its plan's review, if it has one, and as far as its ending goes. */
@@ -35,7 +39,18 @@ export type ShipModel = Pick<
   'ship' | 'shipChoice' | 'chooseShipRoute' | 'shipPressed' | 'routeShip' | 'shipRerouted' | 'skipReview'
 >
 
-export function ShipControl({ snapshot, model, disabled = false }: { snapshot: ThreadSnapshot; model: ShipModel; disabled?: boolean }) {
+export function ShipControl({
+  snapshot,
+  model,
+  disabled = false,
+  waiting = false,
+}: {
+  snapshot: ThreadSnapshot
+  model: ShipModel
+  disabled?: boolean
+  /** At its merge stop, waiting on its checks: sunk into the card. */
+  waiting?: boolean
+}) {
   const { task } = snapshot
   const named = useModelNames()
   const mine = useShipRoute()
@@ -74,6 +89,7 @@ export function ShipControl({ snapshot, model, disabled = false }: { snapshot: T
         about={about}
         readyAlready={readyAlready}
         underWay={{ label, at: kitStop(under.at) }}
+        waiting={waiting && under.at === 'merge'}
         {...(task.skipReview === true ? { onSkipReview: () => void model.skipReview() } : {})}
       />
     )

@@ -7,6 +7,7 @@ import { Background } from '../../kit/background/background'
 import { Busy } from '../../workflow/busy/busy'
 import { checkoutNeeds, type Need, withNeeds } from '../../workspace/launches/toolNeeds'
 import { homeWorkers, offlineWorkers, withLoads } from '../../workspace/workers/homeWorkers'
+import { WorkerFetches, withAccess } from '../../workspace/workers/workerFetch'
 import type { QueriesKit } from './kit'
 
 /*
@@ -61,11 +62,32 @@ export const workerReads = ({ run, onReaders, config }: QueriesKit) =>
         ),
     )
 
+    const fetches = yield* WorkerFetches
+    /** What each connected worker's check found of these projects, as last checked, each asked again behind where it is old. */
+    const accessOn = (workerId: string, projectIds: ReadonlyArray<string>) =>
+      Effect.map(
+        Effect.forEach(projectIds, (projectId) => fetches.accessOf(workerId, projectId)),
+        (found) => found.flatMap((one) => one ?? []),
+      )
+
     return {
       workers: run(
         onReaders(
           Effect.gen(function* () {
-            return yield* homeWorkers(config.workers, yield* (yield* Busy).workers)
+            const listed = yield* homeWorkers(config.workers, yield* (yield* Busy).workers)
+            // Of a worker that fetches its tasks' code itself (it has checked itself), whether it can fetch each project's.
+            const workers = yield* Effect.forEach(listed.workers, (worker) =>
+              !worker.connected || worker.readiness === undefined || worker.behind === 'worker'
+                ? Effect.succeed(worker)
+                : Effect.map(
+                    accessOn(
+                      worker.workerId,
+                      worker.projects.map(({ id }) => id),
+                    ),
+                    (access) => (access.length === 0 ? worker : { ...worker, access }),
+                  ),
+            )
+            return { ...listed, workers }
           }),
         ),
       ),
@@ -74,7 +96,16 @@ export const workerReads = ({ run, onReaders, config }: QueriesKit) =>
           onReaders(
             Effect.gen(function* () {
               // Each that runs tasks side by side says how busy it is against its own number, and is busy once full.
-              const workers = withLoads(config.workers?.list(projectId) ?? [], yield* (yield* Busy).workers)
+              const loaded = withLoads(config.workers?.list(projectId) ?? [], yield* (yield* Busy).workers)
+              // Whether each that fetches its tasks' code itself can fetch this project's, as its check last found.
+              const found = new Map(
+                yield* Effect.forEach(loaded, (worker) =>
+                  worker.readiness === undefined
+                    ? Effect.succeed([worker.workerId, undefined] as const)
+                    : Effect.map(fetches.accessOf(worker.workerId, projectId), (access) => [worker.workerId, access] as const),
+                ),
+              )
+              const workers = withAccess(loaded, (workerId) => found.get(workerId))
               // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
               const away = offlineWorkers(config.workers, projectId, workers)
               // What the project's files need that each lacks, for a worker that has checked itself: as last read.

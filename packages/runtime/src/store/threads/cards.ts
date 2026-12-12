@@ -46,9 +46,11 @@ export const offScratch = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     // Most tasks are on the board: one look at the task's own row, before anything that reads more.
-    const [shelf] = yield* sql<{ shelf: string | null; artifactChat: number }>`SELECT shelf, artifact_chat FROM tasks WHERE id = ${taskId}`
-    // An artifact's own chat is never a task on the board, whatever it writes (ADR-104, "Talking to an artifact").
-    if (shelf?.shelf !== 'scratch' || shelf.artifactChat === 1) return
+    const [shelf] = yield* sql<{ shelf: string | null; artifactChat: number; kind: string }>`
+      SELECT k.shelf, k.artifact_chat, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${taskId}`
+    // An artifact's own chat is never a task on the board, whatever it writes (ADR-104, "Talking to an artifact"); nor is a
+    // chat with no project, in this computer's place, which has no board.
+    if (shelf?.shelf !== 'scratch' || shelf.artifactChat === 1 || shelf.kind === 'computer') return
     const [chat] = yield* sql<{ projectId: ProjectId; threadId: string | null; branched: number; linked: number; drafted: number }>`
       WITH shelved AS (
         SELECT coalesce(max(e.occurred_at), '') AS at FROM record_events e

@@ -665,6 +665,12 @@ export interface Hosting {
   /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
   readonly rerunsWhole: boolean
   /**
+   * The commands that sign another computer's git in to it with the person's own account, in order, as a worker that
+   * fetches a project's repository needs (`gh auth login`, then `gh auth setup-git`); null where it has no command line
+   * that does, and the person signs git in their own way there.
+   */
+  readonly gitSignIn: ReadonlyArray<string> | null
+  /**
    * Whether a comment's words mention an account, by its login as the host gives it (`Person.login`), as the host reads a
    * mention: `@` and its handle, in any case, which on GitHub is an app's login without `[bot]` (`@claude` for
    * `claude[bot]`), and on Data Center may be quoted (`@"name"`). Never in code, nor in a line quoted from someone else.

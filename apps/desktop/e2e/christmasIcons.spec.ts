@@ -17,7 +17,7 @@ import { launch, openFirstProject, still } from './support'
  */
 
 const ALL_YEAR = ['Cobalt', 'Lapis', 'Paper', 'Ink', 'Keystone', 'Monolith']
-const CHRISTMAS = ['First snow', 'Silent night', 'Jumper', 'Fireside', 'Gingerbread', 'Cocoa']
+const CHRISTMAS = ['First snow', 'Silent night', 'Jumper', 'Fireside', 'Cranberry', 'Spruce']
 
 const openAppearance = async (page: Page) => {
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
@@ -84,19 +84,19 @@ test('offers Christmas’s six icons and puts one on the Dock, and from 15 Janua
     await expect.poll(lastOnDock).toBe(fireside)
     writeFileSync('test-results/christmas-dock-fireside.png', Buffer.from(fireside, 'base64'))
 
-    // Dark: the picker as it draws there, and Cocoa on the Dock.
+    // Dark: the picker as it draws there, and Spruce on the Dock.
     await page.getByRole('main').getByRole('radiogroup', { name: 'Light or dark' }).getByRole('radio', { name: 'Dark' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-    await icons.getByRole('radio', { name: 'Cocoa' }).click()
-    await expect(icons.getByRole('radio', { name: 'Cocoa' })).toHaveAttribute('aria-checked', 'true')
-    const cocoa = await pictureOf('cocoa')
-    expect(cocoa).not.toBe(fireside)
-    await expect.poll(lastOnDock).toBe(cocoa)
-    writeFileSync('test-results/christmas-dock-cocoa.png', Buffer.from(cocoa, 'base64'))
+    await icons.getByRole('radio', { name: 'Spruce' }).click()
+    await expect(icons.getByRole('radio', { name: 'Spruce' })).toHaveAttribute('aria-checked', 'true')
+    const spruce = await pictureOf('spruce')
+    expect(spruce).not.toBe(fireside)
+    await expect.poll(lastOnDock).toBe(spruce)
+    writeFileSync('test-results/christmas-dock-spruce.png', Buffer.from(spruce, 'base64'))
     await still(page)
     await row.screenshot({ path: 'test-results/christmas-picker-dark.png', scale: 'css', animations: 'disabled' })
 
-    // 15 January 2027, by the window's clock: the six are gone, and Cocoa, still kept, shows as Cobalt.
+    // 15 January 2027, by the window's clock: the six are gone, and Spruce, still kept, shows as Cobalt.
     await page.clock.install({ time: new Date(2027, 0, 15, 9) })
     await page.reload()
     const after = await openAppearance(page)

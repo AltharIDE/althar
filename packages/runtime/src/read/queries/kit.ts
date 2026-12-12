@@ -22,6 +22,7 @@ import { withPushed } from '../../connections/codeHosts/mergeNeeds'
 import type { Artifacts } from '../../store/artifacts/artifacts'
 import { Instance } from '../../store/instance/instance'
 import { Launches } from '../../workspace/launches/launches'
+import type { WorkerFetches } from '../../workspace/workers/workerFetch'
 import type { Sessions } from '../../sessions/sessions'
 import type { ItemRow } from './items'
 import { worktreeFacts } from './worktrees'
@@ -55,6 +56,7 @@ export type Store =
   | Artifacts
   | Launches
   | Busy
+  | WorkerFetches
 
 /** Session states in which a session is working on its thread. */
 const LIVE = ['starting', 'active', 'waiting_approval', 'cancelling']

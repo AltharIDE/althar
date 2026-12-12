@@ -580,3 +580,20 @@ export const expected = new Set([
   'AlreadyDelivered',
   'CommandIdReused',
 ])
+
+/**
+ * What an agent's tool says of a failure on a task (coordinator/taskActions.ts), in the words the window says it in: that
+ * nothing changed where that is certain, as for a refusal the person can put right or one a call made in the window's own
+ * words (`ApiError`); only the refusal's words where a call's outcome isn't confirmed (api/clients/apiCommands.ts), or where a
+ * move off a worker may have stopped what ran there before it was refused (workspace/workers/taskPlaces.ts). None for
+ * a failure of Althar's own, which goes on as it came.
+ */
+export const toolRefusalWords = (error: unknown, slug: string): string | undefined => {
+  const said = words(error, (agentId) => agentId)
+  if (tagOf(error) === 'ApiError' && ['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))) return said.message
+  // A move whose worker couldn't bring its work home may have stopped what ran there first: its own words say where it stays.
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error ? (error.code as { _tag?: unknown; why?: unknown }) : undefined
+  if (code?._tag === 'PlacementRefused' && code.why === 'close_failed') return said.message
+  return expected.has(said.reason) || tagOf(error) === 'ApiError' ? `Nothing changed for ${slug}: ${said.message}` : undefined
+}

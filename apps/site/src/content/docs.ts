@@ -1079,7 +1079,7 @@ export const WORKERS: DocPage = {
             'In the home’s window, open **Settings › Computers**, choose [[Add a worker]], and type its SSH address as you would after `ssh`.',
             'Althar looks the machine over with your own OpenSSH. Logged in as root, it makes a login of its own, `althar`, with your key and lingering on. Otherwise it turns lingering on where `sudo` needs no password, or shows the line for the machine’s administrator.',
             'It installs the worker’s signed release, which the machine downloads or your computer sends, checked against Althar’s release key before anything runs.',
-            'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service` and a timer that updates it.',
+            'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service`, and from then on its home keeps it on the home’s own release as it connects.',
             'In **Settings › Computers**, pick the projects it works on and sign its agents in: Codex with a one-time code, Claude Code in your browser. A worker takes no task until it has a project.',
           ],
         },
@@ -1213,7 +1213,7 @@ export const WORKERS: DocPage = {
               ['The release it runs, and the one before', '`~/.local/share/althar-worker-program`'],
               [
                 'Its services',
-                '`althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer`, in `~/.config/systemd/user`',
+                '`althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.service`, in `~/.config/systemd/user`',
               ],
             ],
           },
@@ -1228,7 +1228,7 @@ export const WORKERS: DocPage = {
       title: 'Updates, and removing one',
       blocks: [
         {
-          p: 'A worker checks for a newer release hourly, signed by the same key, and switches to it while it runs no task. The window offers one under the Updates glyph and in **Settings › Computers**; a worker set up by hand updates on its timer, or now:',
+          p: 'A worker runs its home’s release. Each time it connects on another, as when its home has just updated, the home names its own; the worker gets that release, signed by the same key, into a folder of its own, and switches to it once no task runs there. **Update anyway**, under the Updates glyph and in **Settings › Computers**, stops the work running there and updates it now. A worker set up by hand runs the update its home last named with:',
         },
         {
           code: `systemctl --user start althar-worker-update.service

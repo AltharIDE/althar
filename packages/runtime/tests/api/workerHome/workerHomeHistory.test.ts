@@ -37,9 +37,14 @@ const known = 'c'.repeat(40)
 
 const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' | 'histories'>): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
   moreDetached: false,
+  takesNamedRelease: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -176,12 +181,16 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   connected: () => [],
   openTools: () => undefined,
   history: () => history,
+  keepFolders: async () => [],
+  checkRepository: () => Promise.reject(new Error('Not asked here.')),
   remove: () => false,
   update: () => false,
   cancelUpdate: () => false,
   updateOf: () => undefined,
   refusedFor: () => undefined,
   retryUpdate: () => undefined,
+  holdUpdatesWhile: () => undefined,
+  release: undefined,
   stopRun: () => false,
   keepRuns: () => undefined,
   list: () => [

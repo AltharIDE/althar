@@ -20,8 +20,7 @@ import { useKeptWidth } from '../../shared/window/useKeptWidth'
 import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
 import { type Message, takeMessage } from '../../shared/conversation/useComposer'
 import { draftKey, setDraftText } from '../../shared/composer/drafts'
-import { TaskView } from '../task/TaskView'
-import { useTask } from '../task/useTask'
+import { TaskAside } from '../task/TaskAside'
 import { CanvasHost } from './CanvasHost'
 import s from './ArtifactRoom.module.css'
 
@@ -330,9 +329,8 @@ function Conversation({
   onCanvas: (canvasId: string, version: number | null, follow: boolean) => void
   onBack: () => void
 }) {
-  const model = useTask(threadId)
   const artifact = useMemo(() => ({ draft, opened, onCanvas }), [draft, opened, onCanvas])
-  return <TaskView model={model} onBack={onBack} aside={{ bar: null, artifact }} />
+  return <TaskAside threadId={threadId} onBack={onBack} artifact={artifact} />
 }
 
 /**

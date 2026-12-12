@@ -3,6 +3,8 @@ import { cloneElement, isValidElement, type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ProjectTabs } from '../../chrome/ProjectTabs/ProjectTabs'
+import { ChatOpen, HomeAsk } from '../../fixtures/home/HomeAsk'
+import { CHATS, CHATS_ARCHIVED } from '../../fixtures/home/chats'
 import {
   DECISION,
   HALYARD,
@@ -22,13 +24,14 @@ import {
 import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
+import { ChatList, type ChatListItem } from '../../home/ChatList/ChatList'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'
 import { OtherHomes } from '../../home/OtherHomes/OtherHomes'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { States } from '../../storybook/States'
-import { Home, type HomeProject, type HomeProps, type HomeRun } from './Home'
+import { Home, type HomeNeed, type HomeProject, type HomeProps, type HomeRun } from './Home'
 import s from './Home.stories.module.css'
 
 const meta = {
@@ -36,7 +39,6 @@ const meta = {
   component: Home,
   parameters: { layout: 'fullscreen' },
   args: {
-    waiting: 3,
     running: RUNNING,
     since: SINCE,
     looked: '3 h ago',
@@ -87,6 +89,73 @@ function Window({
   )
 }
 
+/* ---- the home as the window fills it: the place to ask, the chats, and a chat open in the middle ---- */
+
+/** A chat opened from the side, or sent back home; one open made a task, or archived. */
+const openChat = fn()
+const goneHome = fn()
+const madeTask = fn()
+const archived = fn()
+
+/** What the window puts in the home's slots, on this Mac or a home that isn't the person's computer (`computer` null). */
+interface FilledProps {
+  chatItems?: readonly ChatListItem[]
+  archivedItems?: readonly ChatListItem[]
+  /** The chat open at first, by id. */
+  opened?: string
+  computer?: string | null
+}
+
+function Filled({ chatItems = CHATS, archivedItems = CHATS_ARCHIVED, opened, computer, ...props }: HomeProps & FilledProps) {
+  const [open, setOpen] = useState(opened)
+  // Pins and titles as the person changed them here.
+  const [pins, setPins] = useState<Record<string, boolean>>({})
+  const [titles, setTitles] = useState<Record<string, string>>({})
+  const item = chatItems.find((chat) => chat.id === open)
+  const rows = chatItems.map((chat) => ({ ...chat, title: titles[chat.id] ?? chat.title, pinned: pins[chat.id] ?? chat.pinned === true }))
+  return (
+    <Home
+      {...props}
+      ask={<HomeAsk {...(computer === undefined ? {} : { computer })} />}
+      chats={
+        <ChatList
+          chats={rows}
+          archived={archivedItems}
+          {...(open === undefined ? {} : { open })}
+          onOpen={(id) => {
+            openChat(id)
+            setOpen(id)
+          }}
+          onNew={() => setOpen(undefined)}
+          onPin={fn()}
+          onArchive={fn()}
+        />
+      }
+      open={open === undefined ? undefined : <ChatOpen />}
+      {...(open === undefined || item === undefined
+        ? {}
+        : {
+            openChat: {
+              title: titles[open] ?? item.title,
+              pinned: pins[open] ?? item.pinned === true,
+              onPin: (pinned) => setPins((now) => ({ ...now, [open]: pinned })),
+              onRename: (title) => setTitles((now) => ({ ...now, [open]: title })),
+              projects: props.projects.map(({ id, project }) => ({ id, project })),
+              onMakeTask: madeTask,
+              onArchive: () => {
+                archived(open)
+                setOpen(undefined)
+              },
+            },
+          })}
+      onBack={() => {
+        goneHome()
+        setOpen(undefined)
+      }}
+    />
+  )
+}
+
 /* ---- what waits on you, answered where it is or opened as the task ---- */
 
 /** Opens a call's task, by its call. */
@@ -100,7 +169,7 @@ interface Said {
   denied?: boolean
 }
 
-function Day({ troubled = false, ...props }: Omit<HomeProps, 'needs' | 'waiting'> & { troubled?: boolean }) {
+function Day({ troubled = false, ...props }: Omit<HomeProps, 'needs' | 'waiting'> & FilledProps & { troubled?: boolean }) {
   const [answers, setAnswers] = useState<Record<string, Said>>({})
   const answer = (id: string, said: Said) => setAnswers((now) => ({ ...now, [id]: said }))
 
@@ -241,10 +310,9 @@ function Day({ troubled = false, ...props }: Omit<HomeProps, 'needs' | 'waiting'
 
   return (
     <Window waiting={waiting.length}>
-      <Home
+      <Filled
         {...props}
         projects={projects}
-        waiting={waiting.length}
         needs={cards.map(({ id, project, node }) => {
           const said = answers[id]
           // Answered, a line stays where it was, quiet: its kind says which way, and what was said stands where its answers were.
@@ -267,28 +335,145 @@ function Day({ troubled = false, ...props }: Omit<HomeProps, 'needs' | 'waiting'
   )
 }
 
-/** A busy afternoon: three calls across projects, five tasks running, and what the loop did in the three hours since you looked. Answer the permission where it is; Review and Decide open the task. */
+/** Nothing waits on you: the place to ask, the light at its foot, and nothing under the composer. */
+function AtRest(props: HomeProps & FilledProps) {
+  return (
+    <Window waiting={0}>
+      <Filled {...props} needs={[]} />
+    </Window>
+  )
+}
+
+/** A busy afternoon: three calls across projects under the composer, five tasks running, and what the loop did in the three hours since you looked. Answer the permission where it is; Review and Decide open the task. */
 export const Busy: Story = {
   render: (args) => <Day {...args} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await expect(canvas.getByRole('heading', { name: 'Needs you', level: 2 })).toBeInTheDocument()
     await userEvent.click(canvas.getByRole('button', { name: 'Allow once' }))
     // The line stays where it was, quiet: allowed, once.
     await expect(await canvas.findByText('Allowed')).toBeInTheDocument()
-    await expect(canvas.getByRole('heading', { name: '2 things need you', level: 2 })).toBeInTheDocument()
     await userEvent.click(canvas.getByRole('button', { name: 'Decide' }))
     await expect(openTask).toHaveBeenCalledWith('decision')
   },
 }
+export const BusyDark: Story = { render: (args) => <Day {...args} />, globals: { theme: 'dark' } }
 
-/** A quiet morning: nothing waits on you, one task runs, and the night's work is listed. */
+/** A quiet morning: nothing waits on you, one task runs. The place to ask and Althar's light are the home at rest. */
 export const Quiet: Story = {
-  args: { needs: [], running: RUNNING_QUIET, since: SINCE_QUIET, looked: 'last night, 23:40', projects: PROJECTS_QUIET },
+  args: { running: RUNNING_QUIET, since: SINCE_QUIET, looked: 'last night, 23:40', projects: PROJECTS_QUIET },
+  render: (args) => <AtRest {...args} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('heading', { name: 'Needs you' })).toBeNull()
+    await expect(canvas.getByRole('button', { name: /^Ask Althar to/ })).toBeInTheDocument()
+  },
+}
+export const QuietDark: Story = { ...Quiet, globals: { theme: 'dark' } }
+
+/** An idea pressed goes into the composer, as a sentence of its own. */
+export const TakingAnIdea: Story = {
+  ...Quiet,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Ask Althar to free up space on this Mac' }))
+    await expect(canvas.getByRole('textbox', { name: 'Ask anything' })).toHaveValue('Free up space on this Mac')
+  },
+}
+
+/**
+ * A chat open takes the middle, under its bar: the way back home and its title, on the conversation's edges, and Pin and
+ * its options at the end. The side stays, its row chosen. Back, or Escape, comes home.
+ */
+export const OpenChat: Story = {
+  args: { running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
   render: (args) => (
     <Window waiting={0}>
-      <Home {...args} waiting={0} />
+      <Filled {...args} opened="c-slow" />
     </Window>
   ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('button', { name: /^Ask Althar to/ })).toBeNull()
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Why is my Mac slow' })).toBeInTheDocument()
+    // Pinned from its bar, and its pin taken off again.
+    const middle = within(canvas.getByRole('main'))
+    await userEvent.click(middle.getByRole('button', { name: 'Pin' }))
+    await userEvent.click(middle.getByRole('button', { name: 'Unpin' }))
+    await expect(middle.getByRole('button', { name: 'Pin' })).toBeInTheDocument()
+    await userEvent.click(canvas.getByRole('button', { name: 'Back to Home' }))
+    await expect(goneHome).toHaveBeenCalled()
+    await expect(canvas.getByRole('button', { name: /^Ask Althar to/ })).toBeInTheDocument()
+    // Opened from the side, it is in the middle again; Escape in its composer goes home.
+    await userEvent.click(canvas.getByRole('button', { name: /^Why is my Mac slow/ }))
+    await expect(openChat).toHaveBeenCalledWith('c-slow')
+    await userEvent.click(canvas.getByRole('textbox', { name: 'Ask Althar' }))
+    await userEvent.keyboard('{Escape}')
+    await expect(canvas.getByRole('button', { name: /^Ask Althar to/ })).toBeInTheDocument()
+    // Open again, to be seen.
+    await userEvent.click(canvas.getByRole('button', { name: /^Why is my Mac slow/ }))
+  },
+}
+export const OpenChatDark: Story = { ...OpenChat, globals: { theme: 'dark' } }
+
+/** The chat's options, from its bar: Rename, Make it a task in one of the projects, and Archive. */
+export const OpenChatOptions: Story = {
+  ...OpenChat,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Chat options' }))
+    const menu = await within(document.body).findByRole('menu', { name: 'Chat options' })
+    await expect(within(menu).getByRole('menuitem', { name: 'Archive' })).toBeInTheDocument()
+  },
+}
+
+/** The app's narrowest window, 880 by 600: the side narrows, the composer keeps the middle, the calls scroll under it. */
+export const Narrowest: Story = {
+  render: (args) => (
+    <div className={s.narrowest}>
+      <Day {...args} />
+    </div>
+  ),
+}
+
+/** A call comes to a home at rest: it arrives under the composer, and when it is answered and gone, the home rests again. */
+function CallComing(args: HomeProps) {
+  const [calling, setCalling] = useState(false)
+  const needs: HomeNeed[] = calling
+    ? [
+        {
+          key: 'publish',
+          project: PUBLISH.project,
+          line: (
+            <NeedLine
+              kind={PUBLISH.kind}
+              project={PUBLISH.project}
+              task={PUBLISH.task}
+              title={PUBLISH.title}
+              command={PUBLISH.command}
+              actions={
+                <Button size="small" variant="signal" onClick={() => setCalling(false)}>
+                  Allow once
+                </Button>
+              }
+            />
+          ),
+        },
+      ]
+    : []
+  return (
+    <Window waiting={needs.length}>
+      <div className={s.toggle}>
+        <Button size="small" onClick={() => setCalling((now) => !now)}>
+          {calling ? 'Take the call back' : 'A call comes'}
+        </Button>
+      </div>
+      <Filled {...args} needs={needs} />
+    </Window>
+  )
+}
+export const CallComes: Story = {
+  args: { running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
+  render: (args) => <CallComing {...args} />,
 }
 
 /* What waits in the person's other homes, as the window on this one says it at the top. */
@@ -317,19 +502,24 @@ export const WithOtherHomes: Story = {
 }
 export const WithOtherHomesDark: Story = { ...WithOtherHomes, globals: { theme: 'dark' } }
 
-/** Nothing waits on this home, and something does in another: the line is over the home at rest. */
+/** Nothing waits on this home, and something does in another: the line is over the place to ask. */
 export const AtRestWithOtherHomes: Story = {
   args: {
-    needs: [],
     running: RUNNING_QUIET,
     since: SINCE_QUIET,
     looked: 'last night, 23:40',
     projects: PROJECTS_QUIET,
     elsewhere: ELSEWHERE,
   },
+  render: (args) => <AtRest {...args} />,
+}
+
+/** A home that isn't the person's own computer, as a server: no chat on no project, so what is asked goes to a project, and no chats beside. */
+export const NotThisComputer: Story = {
+  args: { running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
   render: (args) => (
     <Window waiting={0}>
-      <Home {...args} waiting={0} />
+      <Home {...args} ask={<HomeAsk computer={null} />} />
     </Window>
   ),
 }
@@ -347,7 +537,6 @@ const AT_WORK: HomeRun[] = [
 /** Every agent this Mac runs at once is busy: the next tasks wait their turn, and their project says why. They start on their own. */
 export const WaitingForAFreeAgent: Story = {
   args: {
-    needs: [],
     running: AT_WORK,
     since: SINCE_QUIET,
     looked: 'an hour ago',
@@ -356,16 +545,9 @@ export const WaitingForAFreeAgent: Story = {
       projects: { queued: (n) => `${n === 1 ? 'Waiting' : `${n} waiting`}: 4 of 4 agents busy` },
     },
   },
-  render: (args) => (
-    <Window waiting={0}>
-      <Home {...args} waiting={0} />
-    </Window>
-  ),
+  render: (args) => <AtRest {...args} />,
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await expect(canvas.getByText('2 waiting: 4 of 4 agents busy')).toBeInTheDocument()
-    // Waiting isn't moving: the four at work are.
-    await expect(canvas.getByText('4 tasks moving in 3 projects.')).toBeInTheDocument()
+    await expect(within(canvasElement).getByText('2 waiting: 4 of 4 agents busy')).toBeInTheDocument()
   },
 }
 
@@ -405,7 +587,7 @@ const MANY_RUNNING: HomeRun[] = MANY_PROJECTS.slice(0, 12).flatMap((p, i) =>
   }),
 )
 
-/** Sixteen projects and two dozen tasks: the middle is still only what needs you, gathered by project; the side list scrolls and the quiet projects fold away. */
+/** Sixteen projects and two dozen tasks: the middle is still only the place to ask and what needs you; the side scrolls, the quiet projects folded, the chats under them. */
 export const HeavyDay: Story = {
   args: { running: MANY_RUNNING, projects: MANY_PROJECTS },
   render: (args) => <Day {...args} troubled />,
@@ -413,77 +595,18 @@ export const HeavyDay: Story = {
 
 /** Without a way to start a project, the projects' head has no button. */
 export const WithoutOpeningAFolder: Story = {
-  args: { onNewProject: undefined, waiting: 0, running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
+  args: { onNewProject: undefined, running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
+  render: (args) => <AtRest {...args} />,
+}
+
+/** One project, opened today, with no task yet and no chat: the place to ask, and the chats' list saying how one gets there. */
+export const FirstProject: Story = {
+  args: { since: [], running: [], projects: [{ id: 'kestrel', project: KESTREL, yours: 0, note: 'No tasks yet', fresh: true }] },
   render: (args) => (
-    <Window waiting={0}>
-      <Home {...args} />
+    <Window waiting={0} open={['kestrel']} still>
+      <Filled {...args} needs={[]} chatItems={[]} archivedItems={[]} />
     </Window>
   ),
-}
-
-/* ---- at rest: nothing waits on you and nothing is in progress ---- */
-
-const fresh = (id: string, project: typeof KESTREL): HomeProject => ({
-  id,
-  project,
-  yours: 0,
-  note: 'No tasks yet',
-  fresh: true,
-})
-
-function Resting(args: HomeProps) {
-  return (
-    <Window waiting={0} open={args.projects.map((p) => p.id)} still>
-      <Home {...args} waiting={0} running={[]} />
-    </Window>
-  )
-}
-
-/** One project, opened today, with no task yet: Althar's light at the foot, the mark over it, and the way to its coordinator. */
-export const AtRestNewProject: Story = {
-  args: { since: [], projects: [fresh('kestrel', KESTREL)] },
-  render: (args) => <Resting {...args} />,
-  play: async ({ canvasElement, args }) => {
-    const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: 'Talk to Kestrel’s coordinator' }))
-    await expect(args.onTalk).toHaveBeenCalledWith('kestrel')
-  },
-}
-
-/** Two projects, neither with a task yet: a way to each one's coordinator. */
-export const AtRestNewProjects: Story = {
-  args: { since: [], projects: [fresh('kestrel', KESTREL), fresh('halyard', HALYARD)] },
-  render: (args) => <Resting {...args} />,
-}
-
-/** Projects that have had work, and nothing going on: all quiet, with the last few things the loop did. */
-export const AtRestAllQuiet: Story = {
-  args: {
-    since: SINCE_QUIET.slice(0, 3),
-    looked: '3 h ago',
-    projects: PROJECTS_QUIET.map((project) => ({ ...project, running: 0, now: undefined, note: project.note ?? 'Last task at 18:40' })),
-  },
-  render: (args) => <Resting {...args} />,
-}
-
-function WorkComing(args: HomeProps) {
-  const [working, setWorking] = useState(false)
-  return (
-    <Window waiting={0} open={args.projects.map((p) => p.id)} still={!working}>
-      <div className={s.toggle}>
-        <Button size="small" onClick={() => setWorking((now) => !now)}>
-          {working ? 'Settle the task' : 'Start a task'}
-        </Button>
-      </div>
-      <Home {...args} waiting={0} since={[]} running={working ? RUNNING_QUIET.map((run) => ({ ...run, project: TESSERA })) : []} />
-    </Window>
-  )
-}
-
-/** When work comes the light lies down, as it does at the launch, and the stream arrives in its place; when it is done, the home rests again. */
-export const AtRestWorkComes: Story = {
-  args: { projects: [fresh('tessera', TESSERA)] },
-  render: (args) => <WorkComing {...args} />,
 }
 
 export const AllStates: Story = {
@@ -503,17 +626,17 @@ export const AllStates: Story = {
           state: 'quiet',
           node: (
             <div className={s.cell}>
-              <Window waiting={0}>
-                <Home {...args} {...Quiet.args} waiting={0} />
-              </Window>
+              <AtRest {...args} {...Quiet.args} />
             </div>
           ),
         },
         {
-          state: 'at rest',
+          state: 'a chat open',
           node: (
             <div className={s.cell}>
-              <Resting {...args} {...AtRestNewProject.args} />
+              <Window waiting={0}>
+                <Filled {...args} {...OpenChat.args} opened="c-slow" />
+              </Window>
             </div>
           ),
         },

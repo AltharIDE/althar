@@ -248,6 +248,10 @@ export interface Host {
   readonly maximized: () => Promise<boolean>
   /** Calls `listener` as the window is maximized or restored, until the returned function is called. */
   readonly onMaximized: (listener: (maximized: boolean) => void) => () => void
+  /** Whether the window is in full screen now; absent where the host can't say, as on an edge page. */
+  readonly fullScreen?: () => Promise<boolean>
+  /** Calls `listener` as the window enters or leaves full screen, until the returned function is called. */
+  readonly onFullScreen?: (listener: (full: boolean) => void) => () => void
   /** Asks the person for a folder, for a project or an agent's account; its grant, or null when they cancel. */
   readonly pickFolder: (purpose?: 'project' | 'account') => Promise<string | null>
   /** Asks the person for folders for a new project, several at once; a grant for each, none when they cancel. */

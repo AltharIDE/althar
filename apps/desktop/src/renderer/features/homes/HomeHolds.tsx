@@ -8,6 +8,7 @@ import { canCall, homeLacksCall } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { type Behind, behindText, HomeBehind } from './HomeBehind'
 import s from './Homes.module.css'
+import { device } from '../../shared/words/device'
 import { useHomeName } from './useHomes'
 
 /*
@@ -33,6 +34,12 @@ export const holdsText = {
 export const farText = (what: 'it' | 'them') => `A window on another computer can’t show ${what} yet.`
 
 /** What a part is, said where the home doesn't show it: what isn't shown, and what still holds there. */
+/** Where what a home holds is, as a page says it: This Mac in this computer's own window, else the home's name. */
+export const useHomePlace = (): string => {
+  const { remote, name } = useHomeName()
+  return remote ? name : device.This
+}
+
 export interface Unshown {
   readonly icon: IconName
   readonly title: (home: string) => string

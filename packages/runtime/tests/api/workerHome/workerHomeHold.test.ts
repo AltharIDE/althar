@@ -36,6 +36,8 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     released: 0,
     helpers: [] as Array<{ directory: string; providerId: string; skills: boolean }>,
     helpersStopped: 0,
+    /** Each helper started in a copy of its own, as a reviewer is. */
+    copies: [] as Array<{ directory: string; providerId: string; head: string }>,
     commands: [] as Array<{ directory: string; command: string }>,
     commandsStopped: 0,
     pushes: [] as Array<{ directory: string; command: string }>,
@@ -87,12 +89,16 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,
+    keepFolders: async () => [],
+    checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
     update: () => false,
     cancelUpdate: () => false,
     updateOf: () => undefined,
     refusedFor: () => undefined,
     retryUpdate: () => undefined,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     stopRun: () => false,
     keepRuns: () => undefined,
     list: () => [
@@ -177,7 +183,20 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
             asked.commandsStopped += 1
           })
         },
-        startHelper: async ({ directory, providerId, skills }) => {
+        startHelper: async ({ directory, providerId, skills, checkout }) => {
+          if (checkout !== undefined) {
+            asked.copies.push({ directory, providerId, head: checkout.head })
+            return {
+              ...managed(
+                () => {
+                  asked.helpersStopped += 1
+                },
+                async () => undefined,
+              ),
+              checkoutPath: '/worker/review',
+              ownsProcess: () => true,
+            }
+          }
           asked.helpers.push({ directory, providerId, skills: skills !== undefined })
           return {
             ...managed(
@@ -630,6 +649,8 @@ const askable = (worker: ReturnType<typeof fakeWorker>) => {
     },
     updateOf: () => (state === undefined ? undefined : { state: state === 'asked' ? 'waiting' : 'started' }),
     retryUpdate: tell,
+    holdUpdatesWhile: () => undefined,
+    release: undefined,
     start: async (id, placement, start) => {
       const agent = await worker.pool.start(id, placement, start)
       return {
@@ -707,26 +728,106 @@ it.live('closes a task’s folder as the task moves off its worker, its work pus
   }),
 )
 
-it.live('stops what runs in a task’s folder as the task moves off its worker, and keeps it there where its work isn’t all pushed', () =>
+it.live(
+  'stops what runs in a task’s folder as the task moves off its worker, its work pushed again with nothing running there, and keeps it there where that push can’t take it all',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const worker = fakeWorker({ shares: true })
+      const service = workerExecution(() => worker.pool)
+      const run = yield* Scope.make()
+      yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+      service.bar!({ workerId, worktree })
+      // Pushed while it runs, as a move pushes first: what it does after may change the work, so that push doesn't close it.
+      yield* service.pushFrom!(pushing(worktree))
+      // The move stops it, and asks for the work once more: nothing runs there now, so a push takes all of it.
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      assert.strictEqual(worker.asked.commandsStopped, 1)
+      assert.strictEqual(worker.asked.stopped, 0)
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      // That push takes it all, though the command's own scope hasn't ended yet, and the move goes.
+      yield* service.pushFrom!(pushing(worktree))
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 0 })
+      yield* until(
+        Effect.sync(() => worker.asked.stopped),
+        (stopped) => stopped === 1,
+      )
+      yield* Scope.close(run, Exit.void)
+      service.unbar!({ workerId, worktree })
+
+      // Again, where that push leaves something there not committed: the folder stays there with it.
+      const again = yield* Scope.make()
+      yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(again))
+      service.bar!({ workerId, worktree })
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      worker.answer({ said: pushedLine(true), code: 0 })
+      assert.deepStrictEqual(yield* service.pushFrom!(pushing(worktree)), { commit: PUSHED, dirty: true, bundle: null })
+      const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
+      assert.include(refused.message, 'hasn’t pushed everything done in the task’s folder there, so its folder stays there with it')
+      assert.strictEqual(worker.asked.stopped, 1)
+      assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+      // Back from the move, what starts there again is pushed again before a move closes it.
+      service.unbar!({ workerId, worktree })
+      yield* Scope.close(again, Exit.void)
+      const after = yield* Scope.make()
+      yield* service.startCommand!(command(worktree)).pipe(Scope.provide(after))
+      service.bar!({ workerId, worktree })
+      assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1, again: true })
+      yield* Scope.close(after, Exit.void)
+    }),
+)
+
+it.live('reviews a task on its worker beside its folder there, in a copy of what the review reads, and leaves the folder to its lead', () =>
   Effect.gen(function* () {
     const worktree = repository()
+    // The home's review copy: what this round reads, at its own commit.
+    const copy = repository()
+    const reads = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: copy }).toString().trim()
     const worker = fakeWorker({ shares: true })
     const service = workerExecution(() => worker.pool)
-    const run = yield* Scope.make()
-    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
-    // What runs there stops with the move, and the folder stays there with what it did since its last push.
-    const refused = yield* Effect.flip(service.closeFolder!({ workerId, worktree }))
-    assert.include(refused.message, 'hasn’t pushed everything done in the task’s folder there, so its folder stays there with it')
-    assert.strictEqual(worker.asked.commandsStopped, 1)
+    // Nothing of the task open there: the review opens its folder as the lead's start would, setup and all.
+    const review = yield* Scope.make()
+    const reviewer = yield* service.openReviewer!({
+      ...lead(worktree),
+      copy,
+      directory: '',
+      setup: { directory: '', commands: ['bun install'] },
+    }).pipe(Scope.provide(review))
+    assert.deepStrictEqual(worker.asked.runs, [{ providerId: 'codex', skills: false, setup: true }])
+    assert.deepStrictEqual(reviewer.setup, { code: 0, timedOut: false, output: 'installed' })
+    assert.isUndefined(reviewer.joined)
+    // It reads in a copy of its own there, of what the round reads, never in the task's folder.
+    assert.deepStrictEqual(worker.asked.copies, [{ directory: '', providerId: 'codex', head: reads }])
+    assert.deepStrictEqual(worker.asked.helpers, [])
+    assert.strictEqual(reviewer.path, '/worker/review')
+    assert.deepStrictEqual(service.held?.(workerId), { workspaceId, agents: 1, commands: 0 })
+    // The person writes to the lead meanwhile: it joins the task's folder the review opened, and runs in it, not the copy.
+    const turn = yield* Scope.make()
+    const running = yield* service.open(lead(worktree)).pipe(Scope.provide(turn))
+    assert.isTrue(running.joined)
+    assert.strictEqual(running.path, '/worker/task')
+    assert.strictEqual(worker.asked.runs.length, 1)
+    // The review ends: the lead's folder stays, its lead at work in it.
+    yield* Scope.close(review, Exit.void)
+    assert.strictEqual(worker.asked.helpersStopped, 1)
     assert.strictEqual(worker.asked.stopped, 0)
     assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    // Its run over, its work pushed with nothing running there, the move goes.
-    yield* Scope.close(run, Exit.void)
-    yield* service.pushFrom!(pushing(worktree))
-    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 0 })
-    yield* until(
-      Effect.sync(() => worker.asked.stopped),
-      (stopped) => stopped === 1,
-    )
+    // A second round, the lead's turn still going: it joins the folder, and reads a copy of its own again.
+    const again = yield* Scope.make()
+    const second = yield* service.openReviewer!({ ...lead(worktree), copy, directory: '' }).pipe(Scope.provide(again))
+    assert.isTrue(second.joined)
+    assert.strictEqual(worker.asked.copies.length, 2)
+    yield* Scope.close(again, Exit.void)
+    yield* Scope.close(turn, Exit.void)
+  }),
+)
+
+it.live('takes no review on a worker that starts no agent beside its run’s own', () =>
+  Effect.gen(function* () {
+    const worker = fakeWorker({ shares: false })
+    const service = workerExecution(() => worker.pool)
+    const refused = yield* Effect.scoped(Effect.flip(service.openReviewer!({ ...lead(repository()), copy: repository(), directory: '' })))
+    assert.include(refused.message, 'can’t start a reviewer')
+    assert.deepStrictEqual(worker.asked.runs, [])
   }),
 )

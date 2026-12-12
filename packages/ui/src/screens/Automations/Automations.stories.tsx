@@ -161,6 +161,38 @@ export const ANewerKindOfSchedule: Story = {
   },
 }
 
+/**
+ * One on its own doesn't fill a row: the starters fill out the rest of it beside the card, dashed and quiet, each one
+ * press from a new one filled in. As many as the row has room for: two at three to a row, one at two.
+ */
+export const OneWithIdeas: Story = {
+  args: { automations: [MORNING_REVIEW] },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: /^Nightly dependency check/ }))
+    await expect(args.onNew).toHaveBeenLastCalledWith('dependencies')
+    // Three to a row at most, so never all three beside one card.
+    await expect(c.queryByRole('button', { name: /^Triage new issues/ })).toBeNull()
+  },
+}
+
+/** Two leave room for one beside them, where three fit to a row; a starter already made, by its name, isn't offered again. */
+export const TwoWithAnIdea: Story = {
+  args: {
+    automations: [NIGHTLY_BUMP, { ...MORNING_REVIEW, id: 'auto_triage', name: 'Triage new issues' }],
+  },
+}
+
+/** A whole row of their own: no starters beside them. */
+export const ARowOfThree: Story = {
+  args: { automations: AUTOMATIONS.slice(0, 3) },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.queryByRole('button', { name: /^Nightly dependency check/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: /^Weekly pull request review/ })).toBeNull()
+  },
+}
+
 /** What went wrong with the last thing asked of them, under the head. */
 export const Failed: Story = { args: { error: 'Althar couldn’t pause them. Try again.' } }
 

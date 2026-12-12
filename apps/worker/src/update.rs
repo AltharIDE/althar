@@ -1,9 +1,10 @@
-//! Updating the worker now, when its home asks (`AgentWorkerUpdate`), as its hourly timer would: the update its setup
-//! installed (`althar-worker-update.service`, apps/host/src/setup/workerSetup.ts) started in its own unit, which outlives the
-//! restart into the new release; watched until it ends; and what it said told back.
+//! Updating the worker to the release its home names (`AgentWorkerUpdate`), as it connects on another: that release kept
+//! where its updater reads it (`ask`), then the update its setup installed (`althar-worker-update.service`,
+//! apps/host/src/setup/workerSetup.ts) started in its own unit, which outlives the restart into the new release; watched
+//! until it ends; and what it said told back. Nothing else starts it: the worker has no timer and reads no feed.
 //!
 //! On success the updater restarts the worker into its new release, so this process never hears that: the home sees
-//! it come back on its new release. What it does hear, it says: no newer release it trusts (`Current`), something of
+//! it come back on its new release. What it does hear, it says: it runs that release already (`Current`), something of
 //! its own running (`Waiting`), or why it failed, in the updater's own words where its journal has them.
 
 use std::{
@@ -155,23 +156,34 @@ fn message(said: &str, result: &str) -> String {
     format!("Its updater stopped{how}. `journalctl --user -u {UNIT}` on the worker says why.")
 }
 
-/// Beside `signed-in` in a worker its home set up: the protocol version its home speaks itself, as its last hello said,
-/// which its updater (apps/host/src/setup/workerSetup.ts) takes no release past, so the worker never gets ahead of its
-/// home and is refused there. None where its home is older than saying it: the updater takes it to speak the worker's own.
-pub const HOME_PROTOCOL: &str = "home-protocol";
+/// Beside `signed-in` in a worker its home set up: the release its home last named, which its updater gets and moves to
+/// (apps/host/src/setup/workerSetup.ts `update`), its version on the first line and `anyway` on the second where the
+/// person said to update now, whatever runs.
+pub const ASKED: &str = "update-to";
 
-/// Keeps `version`, its home's own protocol, at `path` where it changed; nothing where the home didn't say it. Not kept
-/// is no harm: its updater then holds to the worker's own version.
-pub fn keep_home_protocol(path: &Path, version: u32) {
-    if version == 0 {
-        return;
+/// Keeps the release its home names at `path` for its updater; none named (an older home) leaves it none to move to.
+pub fn ask(path: &Path, release: &str, anyway: bool) -> io::Result<()> {
+    let release = release.trim();
+    if release.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
     }
-    let said = format!("{version}\n");
-    if std::fs::read_to_string(path).ok().as_deref() != Some(said.as_str())
-        && let Err(error) = std::fs::write(path, said)
+    if release.len() > 32
+        || !release
+            .chars()
+            .all(|one| one.is_ascii_digit() || one == '.')
     {
-        eprintln!("Couldn't keep the protocol its home speaks: {error}");
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "that isn't a release",
+        ));
     }
+    std::fs::write(
+        path,
+        format!("{release}\n{}", if anyway { "anyway\n" } else { "" }),
+    )
 }
 
 /// Where its units are: `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user`.
@@ -338,23 +350,26 @@ mod tests {
     use std::{fs, path::Path};
 
     #[test]
-    fn keeps_the_protocol_its_home_speaks_where_it_said_one() {
+    fn keeps_the_release_its_home_names_for_its_updater() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(HOME_PROTOCOL);
-        // An older home says none: nothing kept, its updater holds to the worker's own.
-        keep_home_protocol(&path, 0);
+        let path = dir.path().join(ASKED);
+        ask(&path, "0.3.5", false).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0.3.5\n");
+        ask(&path, "0.3.6", true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0.3.6\nanyway\n");
+        // Never a path or a line of its own: only a version.
+        assert!(ask(&path, "../x", false).is_err());
+        assert!(ask(&path, "0.3.6\nanyway", false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0.3.6\nanyway\n");
+        // An older home names none: its updater has none to move to.
+        ask(&path, "", false).unwrap();
         assert!(!path.exists());
-        keep_home_protocol(&path, 2);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "2\n");
-        keep_home_protocol(&path, 0);
-        keep_home_protocol(&path, 3);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "3\n");
+        ask(&path, "", false).unwrap();
     }
 
     #[test]
     fn speaks_the_protocol_its_release_says() {
-        // Its release's manifest says the home's package's version (apps/host's publish.ts), which its updater holds to
-        // its home's: the two are one.
+        // Its release's manifest says the home's package's version (apps/host's publish.ts): the two are one.
         let handshake = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../packages/worker-protocol/src/handshake/handshake.ts"),
