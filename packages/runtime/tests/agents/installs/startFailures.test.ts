@@ -319,7 +319,7 @@ describe('a program that comes on first use', () => {
     const bytes = readFileSync(join(staged, 'package.tgz'))
     const tarball = 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/stand-in.tgz'
     const asked: string[] = []
-    const kept = join(root, 'claude-code', '0.3.333', 'claude')
+    const kept = join(root, 'claude-code', '0.3.337', 'claude')
     const firstUse = changed((entry) => ({
       ...entry,
       definition: {
@@ -334,11 +334,11 @@ describe('a program that comes on first use', () => {
           drivenBy: 'CLAUDE_CODE_EXECUTABLE',
           download: {
             npm: true as const,
-            version: '0.3.333',
+            version: '0.3.337',
             assets: {
               [`${process.platform}-${process.arch}`]: {
                 name: '@anthropic-ai/claude-agent-sdk-stand-in',
-                version: '0.3.333',
+                version: '0.3.337',
                 tarball,
                 integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
                 program: 'claude',
