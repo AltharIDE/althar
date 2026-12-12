@@ -93,7 +93,6 @@ export function Inline({ text }: { text: string }) {
 }
 
 const INSTALLS: Record<AgentDoc['install']['kind'], string> = {
-  'with-althar': 'Comes with Althar',
   download: 'Althar downloads it',
   inside: 'Runs inside Althar',
   yours: 'Your own install',

@@ -113,8 +113,8 @@ export interface AgentDoc {
   name?: string
   /** What pays for it, as the README says: a plan, a key, or either. */
   plan: string
-  /** Where its program comes from: with Althar, a download Althar makes, inside Althar itself, or the person's own install. */
-  install: { kind: 'with-althar' } | { kind: 'download'; from?: string } | { kind: 'inside' } | { kind: 'yours'; guide: string }
+  /** Where its program comes from: a download Althar makes, inside Althar itself, or the person's own install. */
+  install: { kind: 'download'; from?: string } | { kind: 'inside' } | { kind: 'yours'; guide: string }
   /** Its sign-in: one Althar runs, by the ways it offers, or the agent's own command, in Terminal. */
   signIn: { kind: 'althar'; ways: string } | { kind: 'terminal'; line: string }
 }
@@ -123,13 +123,13 @@ export const AGENT_DOCS: readonly AgentDoc[] = [
   {
     agent: Agent.Claude,
     plan: 'Claude Pro, Max, Team or Enterprise, or an API key',
-    install: { kind: 'with-althar' },
+    install: { kind: 'download' },
     signIn: { kind: 'althar', ways: 'In your browser' },
   },
   {
     agent: Agent.Codex,
     plan: 'ChatGPT Plus, Pro, Business or Enterprise, or an API key',
-    install: { kind: 'with-althar' },
+    install: { kind: 'download' },
     signIn: { kind: 'althar', ways: 'In your browser, or with a one-time code' },
   },
   {
@@ -199,7 +199,7 @@ export const AGENTS_PAGE: DocPage = {
       title: 'The agents Althar runs',
       blocks: [
         {
-          p: 'These eleven are built in. Some come with Althar or are downloaded by it; the rest are yours to install, and where you have your own install of any of them, Althar uses yours. GitHub Copilot runs inside Althar, with nothing to install; GitHub Copilot CLI is GitHub’s own program, for those who have it.',
+          p: 'These eleven are built in. Althar downloads some of their programs the first time they’re used; the rest are yours to install, and where you have your own install of any of them, Althar uses yours. GitHub Copilot runs inside Althar, with nothing to install; GitHub Copilot CLI is GitHub’s own program, for those who have it.',
         },
         { agents: true },
       ],
@@ -376,7 +376,7 @@ export const PROJECTS: DocPage = {
         },
         {
           shot: 'project-home',
-          alt: 'Kestrel’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
+          alt: 'Meridian’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
           caption: 'A project’s Tasks view: the coordinator’s conversation beside the board.',
         },
         {
@@ -552,7 +552,7 @@ export const COORDINATOR: DocPage = {
         {
           shot: 'plan',
           alt: 'A request to fix the wrong VAT rate on EU invoice PDFs, the coordinator’s answer in one line, and its plan: Implement with Opus 5 on high effort as the lead, Review with Codex, then open a draft pull request. About 25 minutes and about $1 on your subscriptions, starting in 29 seconds, with Hold and Start now.',
-          caption: 'A plan, starting on its own in 29 seconds unless you change it or hold it.',
+          caption: 'A plan, about to start on its own unless you change it or hold it.',
         },
       ],
     },
@@ -776,7 +776,7 @@ export const TASKS: DocPage = {
       title: 'When it’s done',
       blocks: [
         {
-          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. While its checks still run, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. Nothing merges without you, unless the project’s rules say so.',
+          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, commits still to ship, a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
         },
         {
           p: 'A quick task whose lead is done is **Finished**. Settle it with **Done**, which stops what it left running, or **Keep for later**, which keeps its page up. Write to its lead again, and it opens once more.',
@@ -1131,7 +1131,7 @@ export const WORKERS: DocPage = {
               ['Disk', 'Room for each project’s history and a folder for each task'],
               [
                 'Tools',
-                'Git, which every task fetches and pushes with. Its release brings Node, the agents’ adapters, and bubblewrap, ripgrep and socat for the sandbox; each agent’s program is downloaded as it signs in',
+                'Git, which every task fetches and pushes with. Its release brings Node, the agents’ adapters, and bubblewrap, ripgrep and socat for the sandbox; agents’ programs aren’t in it (see [Adding a worker](#adding))',
               ],
             ],
           },
@@ -1148,14 +1148,14 @@ export const WORKERS: DocPage = {
             'Althar reaches the machine with your own OpenSSH and looks it over. Logged in as root, it makes a login of its own, `althar`, with your key and lingering on. Otherwise it turns lingering on where `sudo` needs no password, or shows the line for the machine’s administrator.',
             'It installs the worker’s signed release, which the machine downloads or your computer sends, checked against Althar’s release key before anything runs.',
             'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service`, which starts with the machine, checks it can run a task, and waits for it to connect.',
-            'In **Settings › Computers**, pick the projects it works on and sign its agents in. A worker takes no task until it has a project.',
+            'Once it connects, the dialog gives way to the worker’s sheet: pick the projects it works on and sign its agents in there. It’s in **Settings › Computers** afterwards too. A worker takes no task until it has a project.',
           ],
         },
         {
-          p: 'Any agent this computer runs can run on a worker, each signed in there its own way: Codex with a code to enter at its page, Claude Code in your browser, and the rest with a line to run in a terminal on the worker, then [[Check]]. Althar downloads the agent’s program to the worker first.',
+          p: 'A worker runs every agent but GitHub Copilot, which runs inside Althar; GitHub Copilot CLI runs there. Claude Code and Google Antigravity sign in from your browser, Codex with a code to enter at its page, and the rest with a line to run in a terminal on the worker, then [[Check]]. Althar downloads the programs of Claude Code, Codex, OpenCode, Copilot CLI and Antigravity to the worker as each signs in. Junie, Grok Build, Kimi Code, Mistral Vibe and Qwen Code you install on the worker yourself first.',
         },
         {
-          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Sign its agents in on the machine, as the worker’s login:',
+          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Once the worker connects, its sheet opens too. This window can’t sign its agents in without SSH, so do that on the machine, as the worker’s login:',
         },
         {
           code: `program="\${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current"
@@ -1171,7 +1171,7 @@ export const WORKERS: DocPage = {
           p: 'A worker checks itself as setup ends, each time its service starts, and when you press [[Check again]]: its sandbox, its tools, and each agent signed in there, started once. Its row in **Settings › Computers** says how it stands, such as **Free**, **2 of 3 at work**, **Not ready** with why, or **Offline**.',
         },
         {
-          p: 'It also checks it can fetch each repository of its projects, with `git ls-remote`. One it can’t is **Can’t fetch** and the repository, and the worker takes none of that project’s tasks: its sheet shows the commands that sign its git in to the code host there, such as `gh auth login` and then `gh auth setup-git`, and it checks again by itself within a minute.',
+          p: 'It also checks it can fetch each repository of its projects that has a remote, with `git ls-remote`. One it can’t is **Can’t fetch** and the repository, and the worker takes none of that project’s tasks: its sheet shows the commands that sign its git in to the code host there, such as `gh auth login` and then `gh auth setup-git`. Once you’ve run them, the next look at the workers checks again, at most 30 seconds after the last check.',
         },
         {
           p: 'Before a task’s setup, the worker installs the Bun, Node, pnpm or uv its project’s files ask for into its own folder, with no root. What else a project needs, the lead installs there and records in the project’s setup.',
