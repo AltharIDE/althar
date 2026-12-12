@@ -584,6 +584,161 @@ describe('an aside’s first words', () => {
     expect(result.current.cache.getQueryData(['thread', 'th-new'])).toBeDefined()
   })
 
+  it('clears one whose first words went from here though the board still reads it unsaid: gone at once, and for good', async () => {
+    const { client } = fakeClient({ startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-new' }) as never) })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    await act(async () => {
+      await result.current.asides.say('Which file holds the retry?')
+    })
+    // The board's read from before its first words landed: unsaid, as it was made by +.
+    rerender({ board: boardOf([boardTask({ taskId: id, title: '', phase: 'running', unsaid: true })], 2) })
+    expect(result.current.pills.map((pill) => pill.id)).toEqual([id])
+    act(() => result.current.asides.clear([id]))
+    // Its words were said, so its × clears it: it goes, the runtime is told, and no later frame brings it back (#941).
+    expect(result.current.pills).toEqual([])
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id })
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 3) })
+    expect(result.current.pills).toEqual([])
+  })
+
+  it('clears one whose first words went from here before the board has it at all: gone at once, and for good', async () => {
+    const { client } = fakeClient({ startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-new' }) as never) })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    await act(async () => {
+      await result.current.asides.say('Which file holds the retry?')
+    })
+    // Its pill is drawn ahead of the board, which has no row of it yet.
+    expect(result.current.pills.map((pill) => pill.id)).toEqual([id])
+    act(() => result.current.asides.clear([id]))
+    expect(result.current.pills).toEqual([])
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id })
+    // The board's first read of it, from before the clear, and the next one: neither brings it back (#941).
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 2) })
+    expect(result.current.pills).toEqual([])
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'settled' })], 3) })
+    expect(result.current.pills).toEqual([])
+    expect(result.current.moves.failed).toBeNull()
+  })
+
+  it('clears one whose first words are still on their way: gone at once, the runtime told only once it has them', async () => {
+    const model = Promise.withResolvers<void>()
+    const { client } = fakeClient({
+      startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never),
+      setModel: vi.fn(() => model.promise),
+    })
+    const { result, rerender } = renderHook(
+      (props: { board: BoardSnapshot; lead: PlanStep }) => useScreen(client, { board: props.board, lead: props.lead }),
+      { initialProps: { board: boardOf([]), lead: LEAD } },
+    )
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    // Another model picked after +: it is set on its thread before the words go, and the × is pressed meanwhile.
+    rerender({
+      board: boardOf([boardTask({ taskId: id, title: '', phase: 'running', unsaid: true })], 2),
+      lead: { ...LEAD, model: 'sonnet' },
+    })
+    let said!: Promise<boolean>
+    act(() => {
+      said = result.current.asides.say('Which file holds the retry?')
+    })
+    await waitFor(() => expect(client.setModel).toHaveBeenCalled())
+    act(() => result.current.asides.clear([id]))
+    expect(result.current.pills).toEqual([])
+    expect(client.markTaskDone).not.toHaveBeenCalled()
+    await act(async () => {
+      model.resolve()
+      await said
+    })
+    // Its words first, then the clear: the runtime never takes them for new work after it settled (#941).
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id }))
+    expect(vi.mocked(client.send).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.markTaskDone).mock.invocationCallOrder[0]!)
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 3), lead: LEAD })
+    expect(result.current.pills).toEqual([])
+  })
+
+  it('carries a clear to the aside started again with the first words, which never opens', async () => {
+    const retry = Promise.withResolvers<never>()
+    const startTask = vi.fn<Client['startTask']>().mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(retry.promise)
+    const { client } = fakeClient({ startTask })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    // It couldn't start at +, so its first words start it again; the × is pressed while that start is on its way.
+    let said!: Promise<boolean>
+    act(() => {
+      said = result.current.asides.say('Which file holds the retry?')
+    })
+    await waitFor(() => expect(startTask).toHaveBeenCalledTimes(2))
+    act(() => result.current.asides.clear([id]))
+    expect(result.current.pills).toEqual([])
+    expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+    await act(async () => {
+      retry.resolve({ id: 'a2', threadId: 'th-a2' } as never)
+      await said
+    })
+    // The words went with the new one, so it is the one cleared, and the coordinator stays open (#941).
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a2' }))
+    expect(client.markTaskDone).not.toHaveBeenCalledWith({ taskId: id })
+    expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+    rerender({ board: boardOf([boardTask({ taskId: 'a2', title: 'Which file holds the retry?', phase: 'running' })], 2) })
+    expect(result.current.pills).toEqual([])
+    rerender({ board: boardOf([boardTask({ taskId: 'a2', title: 'Which file holds the retry?', phase: 'settled' })], 3) })
+    expect(result.current.pills).toEqual([])
+    expect(result.current.moves.failed).toBeNull()
+  })
+
+  it('only closes one cleared while its first words were on their way, where they never went', async () => {
+    const { client } = fakeClient({
+      startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never),
+      setModel: vi.fn(async () => {
+        throw new Error('Offline')
+      }),
+    })
+    const { result, rerender } = renderHook(
+      (props: { board: BoardSnapshot; lead: PlanStep }) => useScreen(client, { board: props.board, lead: props.lead }),
+      { initialProps: { board: boardOf([]), lead: LEAD } },
+    )
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    rerender({
+      board: boardOf([boardTask({ taskId: id, title: '', phase: 'running', unsaid: true })], 2),
+      lead: { ...LEAD, model: 'sonnet' },
+    })
+    let said!: Promise<boolean>
+    act(() => {
+      said = result.current.asides.say('Which file holds the retry?')
+    })
+    act(() => result.current.asides.clear([id]))
+    await act(async () => {
+      await expect(said).rejects.toThrow('Offline')
+    })
+    // Nothing was said in it, so there is nothing to clear: it waits, unsaid and off the pills, for the next +.
+    expect(client.send).not.toHaveBeenCalled()
+    expect(client.markTaskDone).not.toHaveBeenCalled()
+    expect(result.current.pills).toEqual([])
+    expect(result.current.moves.failed).toBeNull()
+    // The board's own read hides it, no move of the window's: it is on no lane of work, only Scratch, which shows it unsaid.
+    await waitFor(() => expect(result.current.moves.moving.size).toBe(0))
+    const lanes = lanesOf(result.current.moves.over as BoardSnapshot)
+    expect(lanes.scratch.map((task) => task.taskId)).toEqual([id])
+    expect([...lanes.next, ...lanes.running, ...lanes.waiting.map((one) => one.task)].map((task) => task.taskId)).not.toContain(id)
+    expect(result.current.pills).toEqual([])
+    // And the next + opens it again, rather than starting another.
+    act(() => result.current.asides.begin(null))
+    expect(result.current.asides.open).toMatchObject({ kind: 'new', taskId: id })
+    expect(client.startTask).toHaveBeenCalledTimes(1)
+  })
+
   it('returns failed first words to the composer, removes their optimistic copy, and can send again', async () => {
     const { client } = fakeClient({
       startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-new' }) as never),
