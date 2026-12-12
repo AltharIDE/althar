@@ -75,6 +75,32 @@ export const ThinkingThenFolding: Story = {
   },
 }
 
+/** A start that has gone on a few seconds says the step it is on, in the line a turn waits under: the same line, replaced in place. */
+export const SlowStart: Story = {
+  parameters: statesParameters,
+  render: () => (
+    <States
+      size="thread"
+      cells={[
+        { state: 'starting the agent', node: <Thinking>Starting Claude Code</Thinking> },
+        { state: 'signing in', node: <Thinking took="4s">Signing in to Codex</Thinking> },
+        { state: 'loading servers', node: <Thinking took="5s">Loading 6 MCP servers</Thinking> },
+        { state: 'the last server', node: <Thinking took="9s">Waiting for the Sentry MCP server</Thinking> },
+        { state: 'opening the session', node: <Thinking took="6s">Opening the session</Thinking> },
+        { state: 'setting the model', node: <Thinking took="7s">Setting the model and effort</Thinking> },
+        {
+          state: 'longer than usual',
+          node: (
+            <Thinking took="34s" slow>
+              Waiting for the Sentry MCP server
+            </Thinking>
+          ),
+        },
+      ]}
+    />
+  ),
+}
+
 export const AllStates: Story = {
   parameters: statesParameters,
   render: (args) => (

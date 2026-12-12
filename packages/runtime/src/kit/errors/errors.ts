@@ -171,14 +171,20 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   reason: Schema.String,
   /** What went wrong, in a sentence a person reads. */
   summary: Schema.String,
+  /** Where the start stopped, as a sentence that goes ahead of `summary` where it is shown (DEV-288); never part of what is classified. */
+  stoppedOn: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent stopped listing it and still didn't after being asked again a while. */
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
 }) {
+  /** The step it stopped on, then the cause, as a person reads them. */
+  get said() {
+    return [this.stoppedOn, this.summary].filter((part) => part !== undefined && part !== '').join(' ')
+  }
   /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
   override get message() {
-    return this.summary
+    return this.said
   }
 }
 

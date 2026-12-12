@@ -11,6 +11,7 @@ import {
   type Part,
   relayed,
   setupStanding,
+  type StartingNow,
   type StepResult,
   type Streamed,
 } from './thread'
@@ -231,6 +232,7 @@ export interface RoundSource {
   readonly queue?: boolean
   readonly outputs?: ReadonlyMap<string, OutputSoFar>
   readonly turnStarted?: string | null
+  readonly starting?: StartingNow | null
   readonly openedAt?: string | null
   readonly reading?: boolean
   /** The person just sent again what wasn't sent (`ThreadSource`). */
@@ -283,6 +285,7 @@ export const roundsOf = (
         queue: (source.queue ?? turnRunning) && last,
         ...(source.outputs === undefined ? {} : { outputs: source.outputs }),
         ...(last && source.turnStarted !== undefined ? { turnStarted: source.turnStarted } : {}),
+        ...(last && source.starting !== undefined ? { starting: source.starting } : {}),
         // What opens the thread is answered in its first stretch, when that is all there is yet.
         ...(last && index === 0 && source.openedAt !== undefined ? { openedAt: source.openedAt } : {}),
         ...(last && source.reading !== undefined ? { reading: source.reading } : {}),

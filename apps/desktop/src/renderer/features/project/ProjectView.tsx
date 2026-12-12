@@ -1,3 +1,4 @@
+import { startingOf } from '../../shared/thread/thread'
 import { MessageMotion } from '../../shared/thread/MessageMotion'
 import { useSearchReveal } from '../finder/revealSearch'
 import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
@@ -571,6 +572,7 @@ export function ProjectView({
   // With a stand-in for each draft that is a task, its card not read yet, where it will be.
   const draftedItems = drafting.placed
   const turnStarted = session?.turnStartedAt ?? null
+  const starting = startingOf(session)
   const turnEnded = session?.turnEndedAt ?? null
   const reading = readingNow(session, model.pending, false, coordinator?.accepting)
   const readingLocally = readingLocallyOf(session, coordinator?.accepting)
@@ -583,6 +585,7 @@ export function ProjectView({
             items: draftedItems,
             turnRunning: busy,
             turnStarted,
+            starting,
             reading,
             readingLocally,
             turnEnded,
@@ -590,7 +593,7 @@ export function ProjectView({
             queue,
             turns: turnsById(turns),
           },
-    [coordinatorItems, draftedItems, busy, turnStarted, reading, readingLocally, turnEnded, queue, turns],
+    [coordinatorItems, draftedItems, busy, turnStarted, starting, reading, readingLocally, turnEnded, queue, turns],
   )
   const agentName = (id: string | null) =>
     model.agents.find((agent) => agent.id === id)?.name ?? (id === session?.agentId ? session.agentName : (id ?? ''))

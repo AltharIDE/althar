@@ -3008,7 +3008,7 @@ export class Sessions extends Context.Service<
             Effect.map((entry) => entry.definition.name),
             Effect.orElseSucceed(() => asked.agentId),
           )
-          const said = error instanceof SessionFailed ? error.summary : words(error, (agentId) => agentId).message
+          const said = error instanceof SessionFailed ? error.said : words(error, (agentId) => agentId).message
           yield* addItem({ projectId: thread.projectId, threadId: asked.threadId }, 'notice', {
             source: 'runtime',
             severity: 'error',

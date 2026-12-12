@@ -5,6 +5,7 @@ import { HeardCode } from '../versions/errorCodes'
 import { MESSAGE_FILES } from '../messages/files'
 import { SentLineComment } from '../messages/lineComments'
 import { KnownArray, OpenLiterals } from '../versions/open'
+import { START_STEPS } from '../words/startWords'
 import { MESSAGE_IMAGES } from '../pictures/pictures'
 import { SettingChangeCard } from '../settings/settings'
 
@@ -2680,6 +2681,20 @@ export const SessionSummary = Schema.Struct({
         why: Schema.optional(Schema.Literals(['limit', 'low', 'stall'])),
       }),
     ),
+  ),
+  /**
+   * While its start goes on: the step it is on, as the runtime recorded it, and when the start began. The window names it once
+   * the start has gone on a few seconds (`startStepWords`). Absent once it has started, and from a home that doesn't say.
+   */
+  starting: Schema.optional(
+    Schema.Struct({
+      step: OpenLiterals(START_STEPS, 'unknown'),
+      began: Schema.String,
+      /** Whose start it is, where it isn't this session's: the replacement a switch or a handover is still starting. */
+      agentName: Schema.optional(Schema.String),
+      /** On `servers`: how many of the person's servers it loads, and, where its agent says each one's progress, those still to come up. */
+      servers: Schema.optional(Schema.Struct({ total: Schema.Number, waiting: Schema.optional(Schema.Array(Schema.String)) })),
+    }),
   ),
   /** How full its context is, in tokens, as the agent last said while it runs; null until it says, or where it doesn't. */
   context: Schema.NullOr(ContextUse),

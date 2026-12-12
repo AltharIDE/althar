@@ -9,6 +9,8 @@ import {
   type ThreadSnapshot,
   type TurnTime,
   shipsToOpen,
+  START_STEPS,
+  type StartStepName,
 } from '@althar/contracts'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -127,8 +129,9 @@ export const threadReads = (
         effort: string | null
         config: string
         account: string | null
+        startedAt: string
       }>`
-        SELECT s.id, s.agent_id, s.state, s.model, s.effort, s.config, a.name AS account FROM provider_sessions s
+        SELECT s.id, s.agent_id, s.state, s.model, s.effort, s.config, s.started_at, a.name AS account FROM provider_sessions s
         LEFT JOIN agent_accounts a ON a.id = s.account_id
         WHERE s.thread_id = ${threadId} AND s.state IN (${sql.unsafe(live)}) ORDER BY s.started_at DESC`
       const running = yield* sessions.running(threadId)
@@ -144,11 +147,46 @@ export const threadReads = (
       const values = field(modelOption, 'values')
       // Handed the thread by a usage limit, it stands in for the lead the task was given, which takes over again at its reset.
       const standsIn = Option.getOrUndefined(yield* standInOf(session.id, (yield* Limits).sameModel))
+      // Its start going on: the step it is on, as the start recorded it (`provider_session.start_step`). In a switch or a
+      // handover the one starting is the replacement, not the session that holds the thread until it has connected: its own
+      // row is read, and whose it is said where it isn't the summary's.
+      const starter = session.state === 'starting' ? session : rows.find((row) => row.state === 'starting')
+      const starterName =
+        starter === undefined || starter.id === session.id
+          ? undefined
+          : (Option.getOrUndefined(yield* Effect.option(agents.get(starter.agentId)))?.definition.name ?? starter.agentId)
+      const [stepped] =
+        starter === undefined
+          ? []
+          : yield* sql<{ payload: string }>`
+              SELECT payload FROM record_events WHERE aggregate_type = 'provider_session' AND aggregate_id = ${starter.id}
+                AND type = 'provider_session.start_step' ORDER BY sequence DESC LIMIT 1`
+      const step = stepped === undefined ? undefined : parse(stepped.payload)
+      const stepName = field(step, 'step')
+      const stepServers = field(step, 'servers')
+      const waiting = field(stepServers, 'waiting')
+      const starting =
+        typeof stepName === 'string' && START_STEPS.some((known) => known === stepName)
+          ? {
+              step: stepName as StartStepName,
+              began: (starter ?? session).startedAt,
+              ...(starterName === undefined ? {} : { agentName: starterName }),
+              ...(typeof field(stepServers, 'total') === 'number'
+                ? {
+                    servers: {
+                      total: field(stepServers, 'total') as number,
+                      ...(Array.isArray(waiting) ? { waiting: waiting.filter((name): name is string => typeof name === 'string') } : {}),
+                    },
+                  }
+                : {}),
+            }
+          : undefined
       return {
         id: session.id,
         agentId: session.agentId,
         agentName: definition?.definition.name ?? session.agentId,
         state: session.state,
+        ...(starting === undefined ? {} : { starting }),
         model: session.model,
         account: session.account,
         effort: session.effort,

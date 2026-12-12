@@ -12,6 +12,13 @@
     opacity: 0;
   }
 }
+/* a longer line of what it is on never wraps: the line stays one line tall, and gives way at its end */
+.thinking > .shimmer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .took,
 .slow {
   font-size: 12px;
