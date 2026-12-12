@@ -55,18 +55,34 @@ function useRelease() {
 
 type Builds = ReturnType<typeof useRelease>
 
+/** Puts the text on the clipboard: true once it is there, false where there is none or it refuses (an insecure page, a denied permission). Exported for its tests. */
+export const copyText = (text: string, clipboard: Pick<Clipboard, 'writeText'> | undefined = globalThis.navigator?.clipboard) =>
+  clipboard
+    ? clipboard.writeText(text).then(
+        () => true,
+        () => false,
+      )
+    : Promise.resolve(false)
+
+const SAYS = { copy: 'Copy', copied: 'Copied', selected: 'Selected' } as const
+
+/** Homebrew's line and its copy: it says Copied once the clipboard has it, and where the clipboard refuses, selects the line for the reader to copy. */
 function Brew() {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    void navigator.clipboard?.writeText(INSTALL.brew)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1600)
+  const [says, setSays] = useState<keyof typeof SAYS>('copy')
+  const line = useRef<HTMLElement>(null)
+  const back = useRef(0)
+  const copy = async () => {
+    const copied = await copyText(INSTALL.brew)
+    if (!copied && line.current) window.getSelection()?.selectAllChildren(line.current)
+    setSays(copied ? 'copied' : 'selected')
+    window.clearTimeout(back.current)
+    back.current = window.setTimeout(() => setSays('copy'), copied ? 1600 : 2400)
   }
   return (
     <div className={m.brew}>
-      <code>{INSTALL.brew}</code>
-      <button type="button" onClick={copy}>
-        {copied ? 'Copied' : 'Copy'}
+      <code ref={line}>{INSTALL.brew}</code>
+      <button type="button" onClick={() => void copy()}>
+        {SAYS[says]}
       </button>
     </div>
   )
