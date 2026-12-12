@@ -62,6 +62,7 @@ export function Pocket() {
           <Note note={NOTES[0]} className={x.n1} />
           <Note note={NOTES[1]} className={x.n2} />
           <Note note={NOTES[2]} className={x.n3} />
+          <span className={x.foot} aria-hidden="true" />
         </div>
       </div>
     </section>

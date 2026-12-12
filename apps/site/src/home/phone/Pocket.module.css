@@ -30,6 +30,8 @@
 /* The phone standing in Aurora's light, as the hero's window does, what it would tell you beside it. */
 .desk { position: relative; height: 680px; margin-top: 60px; overflow: hidden; border-radius: 22px; background-color: #f1efe8; background-position: center 78%; background-size: cover; box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.05); }
 .desk .deskPhone { position: absolute; left: 50%; top: 64px; width: 340px; translate: -50% 0; }
+/* Its foot, blurred and faded on a phone alone (below). */
+.foot { display: none; }
 .n1 { --rx: 7deg; --ry: 15deg; left: 6%; top: 128px; }
 .n2 { --rx: 7deg; --ry: -15deg; right: 6%; top: 262px; animation-delay: -2.7s; }
 .n3 { --rx: 7deg; --ry: 15deg; left: 9%; top: 396px; animation-delay: -5.3s; }
@@ -49,9 +51,24 @@
   .head { gap: 18px; }
   .title { font-size: clamp(38px, 10.6vw, 46px); }
   .line { font-size: 16px; }
-  .desk { height: 540px; margin: 40px calc(-1 * var(--gut)) 0; border-radius: 0; }
-  /* Edge to edge, the light would hide the page's sides (Rules.module.css): they run on over it, under the phone. */
-  .desk::before { content: ''; position: absolute; inset: 0 var(--side); border-inline: 1px solid var(--hair); pointer-events: none; }
+  /*
+   * Edge to edge, the light has no edge of its own: under the phone's last words its foot blurs, as a phone's glass
+   * does, and fades into the page. The page's sides (Rules.module.css) run on over it, crisp, and on under it. The
+   * phone's height goes with its width, so what it shows does: its words end 1.56 of its width down, under its top
+   * (44px), and the foot (--foot) is 0.38 of its width.
+   */
+  .desk {
+    --foot: calc(0.38 * min(290px, 76vw));
+    height: calc(44px + 1.94 * min(290px, 76vw)); margin: 40px calc(-1 * var(--gut)) 0; border-radius: 0;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - var(--foot)), rgba(0, 0, 0, 0.86) calc(100% - var(--foot) * 0.75), rgba(0, 0, 0, 0.56) calc(100% - var(--foot) * 0.5), rgba(0, 0, 0, 0.24) calc(100% - var(--foot) * 0.25), transparent);
+    mask-image: linear-gradient(#000 calc(100% - var(--foot)), rgba(0, 0, 0, 0.86) calc(100% - var(--foot) * 0.75), rgba(0, 0, 0, 0.56) calc(100% - var(--foot) * 0.5), rgba(0, 0, 0, 0.24) calc(100% - var(--foot) * 0.25), transparent);
+  }
+  .foot {
+    position: absolute; inset: auto 0 0; z-index: 4; display: block; height: var(--foot); pointer-events: none;
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    -webkit-mask-image: linear-gradient(transparent, #000 75%); mask-image: linear-gradient(transparent, #000 75%);
+  }
+  .desk::before { content: ''; position: absolute; inset: 0 var(--side); z-index: 5; border-inline: 1px solid var(--hair); pointer-events: none; }
   .desk .deskPhone { top: 44px; width: min(290px, 76%); }
   /* Where a phone drops its banner: under the island, the screen's width less its edges. */
   .n1 { top: 86px; width: 256px; }
