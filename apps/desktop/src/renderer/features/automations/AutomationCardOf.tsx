@@ -5,7 +5,7 @@ import {
   type HeardAutomationDefinition,
   isKnownSchedule,
 } from '@althar/contracts'
-import { AutomationCard, type AutomationCardProps, type AutomationPick } from '@althar/ui/coordinator'
+import { AutomationCard, type AutomationCardProps, type AutomationMonth, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
@@ -15,6 +15,8 @@ import {
   endsWords,
   knownDefinition,
   limitWords,
+  monthlyOf,
+  monthOf,
   nextSlot,
   nextWords,
   sameSchedule,
@@ -23,6 +25,7 @@ import {
   timeOf,
   weeklyOf,
   whenChoices,
+  whenNoteOf,
   whenValueOf,
   whenWords,
   workOf,
@@ -123,6 +126,7 @@ export function AutomationCardOf({
       whenValue={whenValueOf(definition.schedule)}
       {...(next === null ? {} : { next: nextWords(next) })}
       {...(was === null || sameSchedule(was.schedule, definition.schedule) ? {} : { whenWas: whenWords(was.schedule) })}
+      {...(stage === 'kept' || whenNoteOf(definition.schedule) === undefined ? {} : { whenNote: whenNoteOf(definition.schedule) })}
       picker={picker}
       {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead) })}
       {...(work.kind === 'task'
@@ -148,6 +152,8 @@ export function AutomationCardOf({
         : {
             onWhenChange: (value: string) => edit.change({ ...edit.known, schedule: scheduleOf(value, edit.known.schedule) }),
             time: timeOf(edit.known.schedule),
+            month: monthOf(edit.known.schedule),
+            onMonthChange: (month: AutomationMonth) => edit.change({ ...edit.known, schedule: monthlyOf(month, edit.known.schedule) }),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
               edit.change({ ...edit.known, schedule: weeklyOf(time) }),
             onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),

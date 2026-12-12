@@ -1022,6 +1022,42 @@ Changes one of the project's automations, by its id or its name, as the person a
           "type": "integer",
           "minimum": 0,
           "maximum": 59
+        },
+        "day_of_month": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 31
+        },
+        "nth_weekday": {
+          "type": "object",
+          "properties": {
+            "nth": {
+              "type": "string",
+              "enum": [
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "last"
+              ]
+            },
+            "weekday": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            }
+          },
+          "required": [
+            "nth",
+            "weekday"
+          ]
         }
       }
     },
@@ -4654,7 +4690,7 @@ The project: its repositories, how many tasks it has, its rules, and its notes.
 
 ### propose_automation
 
-Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
+Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, a day of the month or the first to fourth or last weekday of it at a time, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
 
 ```json
 {
@@ -4671,7 +4707,7 @@ Proposes an automation, when the person asks for work that should start by itsel
     },
     "when": {
       "type": "object",
-      "description": "Days and a time, or every hour at a minute past.",
+      "description": "Days and a time; or monthly, a day of the month or the nth weekday of it, and a time; or every hour at a minute past. One kind only. A day a month doesn't have, the 31st in April, runs on its last day.",
       "properties": {
         "days": {
           "type": "array",
@@ -4698,6 +4734,44 @@ Proposes an automation, when the person asks for work that should start by itsel
           "minimum": 0,
           "maximum": 59,
           "description": "Instead of days and a time: every hour, at these minutes past."
+        },
+        "day_of_month": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 31,
+          "description": "Monthly, on this day of the month, at the time in at: 1 to 31, or -1 for the last day of the month. No days."
+        },
+        "nth_weekday": {
+          "type": "object",
+          "description": "Monthly, on the first, second, third, fourth or last weekday of the month, at the time in at: \"the second Tuesday\". No days.",
+          "properties": {
+            "nth": {
+              "type": "string",
+              "enum": [
+                "first",
+                "second",
+                "third",
+                "fourth",
+                "last"
+              ]
+            },
+            "weekday": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            }
+          },
+          "required": [
+            "nth",
+            "weekday"
+          ]
         }
       }
     },

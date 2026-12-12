@@ -32,7 +32,7 @@ import { change, fact, timestamp } from '../../store/records/records'
 import { ReviewRefused, Reviews } from '../reviews/reviews'
 import { Runs } from '../runs/runs'
 import type { PlanStep } from '../../store/plans/parameters'
-import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from '../../kit/time/slots'
+import { instantOf, keepsSlot, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from '../../kit/time/slots'
 import { Tasks } from './tasks'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
@@ -397,6 +397,17 @@ export class Automations extends Context.Service<
       /* ---- Making and changing ---- */
 
       /** Writes a new definition and makes it the automation's, with how it now stands. */
+      /**
+       * Where an automation that is on counts from after a change to its definition: a new schedule counts from the moment of the
+       * change, so a slot its new rule has before then, which the old rule didn't have, doesn't run late. The slot it has now that the
+       * old rule had too, one in its stagger or waiting for the computer to settle, still runs, whatever order its days came in.
+       */
+      const countedFrom = (row: Row, before: AutomationDefinition, after: AutomationDefinition) =>
+        Effect.gen(function* () {
+          const kept = keepsSlot(before.schedule, after.schedule, nowOf(), zoneOf(), staggered ? staggerOf(row.id) : 0)
+          return kept && row.since !== null ? {} : { since: yield* timestamp }
+        })
+
       const define = (
         row: Row,
         definition: AutomationDefinition,
@@ -1209,7 +1220,8 @@ export class Automations extends Context.Service<
             const slot: Slot = lastCome(definition.schedule, at, zone, stagger)
             const time = instantOf(slot, zone)
             const coming = instantOf(nextToCome(definition.schedule, at, zone, stagger), zone) + stagger
-            if (time < Date.parse(row.since)) return coming
+            // A slot that starts, its stagger after its time, before the change that gave it its schedule was made, isn't owed.
+            if (time + stagger < Date.parse(row.since)) return coming
             const [had] = yield* sql<{ one: number }>`
               SELECT 1 AS one FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject = ''`
             if (had !== undefined) return coming
@@ -1525,7 +1537,14 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
-              yield* define(row, definition, actorId, 'automation.changed')
+              const was = yield* definitionIn(row)
+              yield* define(
+                row,
+                definition,
+                actorId,
+                'automation.changed',
+                row.state === 'on' ? yield* countedFrom(row, was, definition) : {},
+              )
             }),
           ),
         changeFor: (input) =>
@@ -1540,7 +1559,11 @@ export class Automations extends Context.Service<
                 input.definition,
                 input.actorId,
                 'automation.changed',
-                again ? { state: 'proposed', since: null, pausedBy: null, pauseReason: null } : {},
+                again
+                  ? { state: 'proposed', since: null, pausedBy: null, pauseReason: null }
+                  : row.state === 'on'
+                    ? yield* countedFrom(row, was, input.definition)
+                    : {},
               )
               yield* cardIn({
                 projectId: row.projectId,
