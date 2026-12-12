@@ -1,7 +1,6 @@
 import { useId } from 'react'
 
-import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
-import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
+import { TitleBar, type TitleBarProps } from '../../chrome/TitleBar/TitleBar'
 import { Logo } from '../../foundations/Logo/Logo'
 import { Button } from '../../primitives/Button/Button'
 import s from './DataNotMoved.module.css'
@@ -38,7 +37,7 @@ export const dataNotMovedText: DataNotMovedText = {
   report: 'Report this',
 }
 
-export interface DataNotMovedProps {
+export interface DataNotMovedProps extends Pick<TitleBarProps, 'lights' | 'window' | 'controls'> {
   /** What stopped: a migration (`moving`), or the copy before it (`copying`), so nothing was moved. */
   stopped: 'moving' | 'copying'
   /** Where the copy from before the update is, as the person knows the place; null where none was made. */
@@ -49,11 +48,6 @@ export interface DataNotMovedProps {
   onShowBackup?: () => void
   /** Reports the problem. Without it, nothing offers to. */
   onReport?: () => void
-  /** Off a Mac, draw the window's own controls; on macOS the system draws its lights. */
-  lights?: 'space' | 'drawn' | 'none'
-  window?: TitleBarWindow
-  /** With lights='drawn': which buttons, whose manner, at which end (the desktop's). */
-  controls?: WindowControls
   text?: Partial<DataNotMovedText>
 }
 

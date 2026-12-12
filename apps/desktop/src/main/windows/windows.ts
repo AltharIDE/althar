@@ -14,7 +14,7 @@ import { canSetUp } from '../homes/setup'
 import { answer, hear, tell } from '../ipc/ipc'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
-import { PAGE, windowOptions } from './windowOptions'
+import { captionOverlay, PAGE, windowOptions } from './windowOptions'
 import { takePlace, windowPlaces } from './windowPlaces'
 
 /*
@@ -85,8 +85,12 @@ export const startWindows = (options: WindowsOptions) => {
 
   /** The paper under every window's page, in the scheme's shade: what shows as it resizes, or before the page draws. */
   const paintPaper = () => {
-    const paper = nativeTheme.shouldUseDarkColors ? PAGE.dark : PAGE.light
-    for (const window of windows) if (!window.isDestroyed()) window.setBackgroundColor(paper)
+    const dark = nativeTheme.shouldUseDarkColors
+    for (const window of windows) {
+      if (window.isDestroyed()) continue
+      window.setBackgroundColor(dark ? PAGE.dark : PAGE.light)
+      if (process.platform === 'win32') window.setTitleBarOverlay(captionOverlay(dark))
+    }
   }
   nativeTheme.on('updated', paintPaper)
 
@@ -219,8 +223,7 @@ export const startWindows = (options: WindowsOptions) => {
       minWidth: 880,
       minHeight: 600,
       show: false,
-      // Off a Mac the window is frameless, its own strip is the chrome (windowOptions.ts), but where an X11 window manager couldn't
-      // move it so (desktop.ts); there the system's frame carries Althar's icon.
+      // The app's bar shares its space with native controls on macOS and Windows. An X11 window manager that needs its frame keeps it.
       ...windowOptions(process.platform, windowIcon(), nativeTheme.shouldUseDarkColors, framedNow()),
       webPreferences: {
         preload: join(here, '../preload/preload.cjs'),
