@@ -95,7 +95,7 @@ jobs:
         if: contains(needs.plan.outputs.linux, 'apps/host')
         run: |
           if [ ! -x /usr/sbin/sshd ]; then
-            sudo apt-get update
+            sudo apt-get update || echo "::warning::apt-get update failed (a third-party mirror?); installing from the lists the image has"
             sudo apt-get install -y openssh-server
           fi
       - env:
@@ -126,7 +126,9 @@ jobs:
       - uses: ./.github/actions/electron
       # As in e2e.yml: Chromium's sandbox, and a keyring on a virtual display.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+      - run: |
+          sudo apt-get update || echo "::warning::apt-get update failed (a third-party mirror?); installing from the lists the image has"
+          sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
       # On a pull request, a spec whose quarantine lapsed is left out, as e2e.yml leaves it out: it is known to fail
       # and gates only at night, so a pull request that merely touches it (a rename) isn't held on it. The night's run
       # reads no quarantine, so QUARANTINE_SKIPPED is empty there and every changed spec runs.

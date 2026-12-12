@@ -226,7 +226,7 @@ jobs:
           ALTHAR_E2E_DISPLAY: inherit
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update
+          sudo apt-get update || echo "::warning::apt-get update failed (a third-party mirror?); installing from the lists the image has"
           sudo apt-get install -y --no-install-recommends xfwm4 wmctrl xvfb xauth
           dbus-run-session -- xvfb-run --auto-servernum -s '-screen 0 1440x1000x24' bash -e -c '
             xfwm4 --compositor=on &

@@ -50,7 +50,9 @@ jobs:
       # The end-to-end tests run the built app, with the fake agent, on a virtual display, with a keyring:
       # a runner's desktop isn't one Electron recognises, so it would fall back to plain text, which Althar
       # refuses; the main process asks for libsecret (keyring.ts), and gnome-keyring answers.
-      - run: sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+      - run: |
+          sudo apt-get update || echo "::warning::apt-get update failed (a third-party mirror?); installing from the lists the image has"
+          sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
       # Each part takes its share by the durations every part reads (packages/testing/src/shards/shards.ts).
       - uses: ./.github/actions/durations
         with:

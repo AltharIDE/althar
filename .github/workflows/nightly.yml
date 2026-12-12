@@ -276,7 +276,8 @@ jobs:
       - if: env.QUARANTINE_SKIPPED != ''
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+          sudo apt-get update || echo "::warning::apt-get update failed (a third-party mirror?); installing from the lists the image has"
+          sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
       # Without QUARANTINE, the reporter lets nothing through: a lapsed test that fails fails the night.
       - if: env.QUARANTINE_SKIPPED != ''
         env:
