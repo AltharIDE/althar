@@ -266,8 +266,9 @@
 /* The home page's (NavLook's morph, lookD): a row across the page at the top, gathering into the lens once read on. */
 .lookD { padding-top: 0; }
 .lookD .row { max-width: calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)); margin: 0 auto; padding: 0 var(--gut, 64px); }
-.lookD .glass { opacity: 0; transition: opacity 320ms ease; }
-.lookD.scrolled .glass { opacity: 1; }
+/* Only the bar's glass: the menu's card is glass from the first, wherever the bar stands (.sheet). */
+.lookD > .bar > .glass { opacity: 0; transition: opacity 320ms ease; }
+.lookD.scrolled > .bar > .glass { opacity: 1; }
 .lookD:not(.scrolled) > .bar > .tint, .lookD:not(.scrolled) > .bar > .graphite { opacity: 0; }
 .lookD .bar { width: min(calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)), 100%); height: 64px; border-radius: 0; transition: width var(--move), height var(--move), border-radius var(--move), transform var(--move); }
 .lookD .row { transition: padding var(--move); }
@@ -280,5 +281,5 @@
   .lookD.scrolled .row { padding: 0 6px 0 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lookD .bar, .lookD .row, .lookD.scrolled, .lookD .glass { transition: none; }
+  .lookD .bar, .lookD .row, .lookD.scrolled, .lookD > .bar > .glass { transition: none; }
 }
