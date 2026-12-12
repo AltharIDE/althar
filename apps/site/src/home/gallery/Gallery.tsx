@@ -64,7 +64,7 @@ export function Gallery() {
     })
   }
   return (
-    <section id="gallery" className={cx(st.scene, x.gallery)} aria-labelledby="gallery-h" data-km={KM.gallery}>
+    <section id="gallery" className={x.gallery} aria-labelledby="gallery-h" data-km={KM.gallery}>
       <div className={cx(st.wrap, x.top)}>
         <div className={x.head}>
           <h2 id="gallery-h" className={st.title}>

@@ -13,7 +13,7 @@ import { Head } from './Head'
 export function Grid() {
   return (
     <section id="features" className={x.section} aria-labelledby="grid-h" data-km={KM.features}>
-      <Head id="grid-h" over="Features" title="Everything around the work," beat="looked after." />
+      <Head id="grid-h" title="Everything around the work," beat="looked after." />
       <ul className={x.grid}>
         {ALL.map((id) => {
           const tag = tagOf(id)

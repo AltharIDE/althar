@@ -1,5 +1,6 @@
 import { Icon, Logo } from '@althar/ui/foundations'
 
+import { RELEASES, ROADMAP, type Stage } from '../../content/changelog'
 import { LINKS } from '../../content/facts'
 import { DiscordMark } from '../../shared/Bar'
 import { KM } from '../altitude/Altitude'
@@ -8,34 +9,66 @@ import x from './Community.module.css'
 
 /*
  * The community: what people asked for on Discord, each message as the
- * server shows it, and hung under it what became of it, the release it
- * shipped in (the changelog's) or that it comes next; beside them, the way
- * in and the office hours. Who asked, and when, stand in for real messages.
+ * server shows it, and hung under it what became of it: the release it
+ * shipped in and how long after it was asked, from the changelog, or where
+ * it stands on the roadmap. Who asked, and when, stand in for real messages.
  */
 
-const ASKED = [
+interface Asked {
+  who: string
+  tint: string
+  channel: string
+  /** The day it was asked, ISO. */
+  on: string
+  said: string
+  /** What it became, and the release it shipped in, or the roadmap's title for it. */
+  came: { what: string; release: string } | { what: string; planned: string }
+}
+
+export const ASKED: readonly Asked[] = [
   {
     who: 'tomasz',
     tint: '#e0592f',
-    when: 'in #ideas · 6 Nov',
+    channel: 'ideas',
+    on: '2026-11-06',
     said: 'CodeRabbit already left twelve comments on my PR. Could the agent just read them and fix what’s fair?',
-    came: { shipped: true, what: 'Review bots you trust', when: 'Shipped in 0.10 · 22 days later' },
+    came: { what: 'Review bots you trust', release: '0.10.0' },
   },
   {
     who: 'ines.k',
     tint: '#1f3a5f',
-    when: 'in #ideas · 21 Oct',
+    channel: 'ideas',
+    on: '2026-10-21',
     said: 'I’d love to see the page while the agent builds it, and just point at the bit that’s wrong.',
-    came: { shipped: true, what: 'Canvases', when: 'Shipped in 0.8 · 23 days later' },
+    came: { what: 'Canvases', release: '0.8.0' },
   },
   {
     who: 'kofi',
     tint: '#2f7460',
-    when: 'in #help · 2 Dec',
+    channel: 'help',
+    on: '2026-12-02',
     said: 'Is there a way to say yes to an agent from my phone? It always asks right after I leave the desk.',
-    came: { shipped: false, what: 'Althar on your phone', when: 'Coming next' },
+    came: { what: 'Althar on your phone', planned: 'Mobile app' },
   },
-] as const
+]
+
+const DAY = 86_400_000
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const STANDS: Record<Stage, string> = { now: 'Being built now', next: 'Coming next', later: 'On the roadmap' }
+
+/** What became of it, in a few words: the release and the days it took, or where the roadmap has it; nothing if neither knows it. */
+export function cameOf(asked: Asked): { shipped: boolean; words: string } | null {
+  if ('release' in asked.came) {
+    const { release: version } = asked.came
+    const release = RELEASES.find((r) => r.version === version)
+    if (!release) return null
+    const days = Math.round((Date.parse(release.date) - Date.parse(asked.on)) / DAY)
+    return { shipped: true, words: `Shipped in ${version.replace(/\.0$/, '')} · ${days} days later` }
+  }
+  const { planned } = asked.came
+  const plan = ROADMAP.find((p) => p.title === planned)
+  return plan ? { shipped: false, words: STANDS[plan.stage] } : null
+}
 
 export function Community() {
   return (
@@ -62,27 +95,34 @@ export function Community() {
             </div>
           </div>
           <ol className={x.thread}>
-            {ASKED.map((a) => (
-              <li key={a.who} className={x.item}>
-                <div className={x.msg}>
-                  <i className={x.face} style={{ background: a.tint }} aria-hidden="true">
-                    {a.who[0]}
-                  </i>
-                  <p className={x.who}>
-                    <b>{a.who}</b>
-                    <span>{a.when}</span>
+            {ASKED.map((a) => {
+              const came = cameOf(a)
+              return (
+                <li key={a.who} className={x.item}>
+                  <div className={x.msg}>
+                    <i className={x.face} style={{ background: a.tint }} aria-hidden="true">
+                      {a.who[0]}
+                    </i>
+                    <p className={x.who}>
+                      <b>{a.who}</b>
+                      <span>
+                        in #{a.channel} · {day.format(new Date(a.on))}
+                      </span>
+                    </p>
+                    <p className={x.said}>{a.said}</p>
+                  </div>
+                  <p className={x.came} data-shipped={came?.shipped || undefined}>
+                    <span className={x.mark} aria-hidden="true">
+                      <Logo size={12} />
+                    </span>
+                    <span className={x.what}>
+                      <b>{a.came.what}</b>
+                      {came && <span>{came.words}</span>}
+                    </span>
                   </p>
-                  <p className={x.said}>{a.said}</p>
-                </div>
-                <p className={x.came} data-shipped={a.came.shipped || undefined}>
-                  <span className={x.mark} aria-hidden="true">
-                    <Logo size={12} />
-                  </span>
-                  <b>{a.came.what}</b>
-                  <span>{a.came.when}</span>
-                </p>
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ol>
         </div>
       </div>

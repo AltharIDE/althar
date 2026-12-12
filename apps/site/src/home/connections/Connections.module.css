@@ -1,12 +1,10 @@
 /* What Althar works with (Connections.tsx): each group on a flat tint, the agents across the top, each name with its mark. */
 
-.connections { padding-top: 128px; padding-bottom: 96px; }
-.head { margin-top: 0; }
+.connections { position: relative; padding: var(--above) 0 var(--below); }
 .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 56px 0 0; padding: 0; list-style: none; }
 .cell { display: grid; align-content: start; gap: 24px; min-width: 0; padding: 26px 30px 32px; border-radius: 18px; background: rgba(48, 36, 18, 0.045); }
 .wide { grid-column: 1 / -1; }
 .plate { margin: 0; font: 500 12px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
-.plate b { margin-right: 8px; font-weight: 500; color: var(--cobalt); }
 .marks { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0; padding: 0; list-style: none; }
 .wide .marks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px 24px; }
 .marks li {

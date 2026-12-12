@@ -3,7 +3,8 @@
 .hero {
   position: relative;
   overflow: hidden;
-  padding-bottom: 88px;
+  /* As much room under its foot as every section leaves before the next rule (Rules.module.css). */
+  padding-bottom: 120px;
   background: var(--n-2);
   color: var(--t-1);
 }
@@ -71,7 +72,7 @@
   .screen { aspect-ratio: auto; height: min(560px, 62vw); }
 }
 @media (max-width: 699px) {
-  .hero { padding-bottom: 56px; }
+  .hero { padding-bottom: 88px; }
   .top { padding: 32px 0 26px; gap: 18px; }
   .title { font-size: clamp(36px, 10.6vw, 46px); }
   .line { font-size: 16px; }

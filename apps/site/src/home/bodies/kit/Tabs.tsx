@@ -2,7 +2,6 @@ import { ProjectTabs } from '@althar/ui/chrome'
 import { ModelPick } from '@althar/ui/composer'
 import { TaskLaunch, type TaskLaunchProps, type LaunchStep } from '@althar/ui/coordinator'
 import { EdgeSheet, Island, type IslandSaying } from '@althar/ui/home'
-import { type ModelInfo } from '@althar/ui/primitives'
 import { type ReactNode } from 'react'
 
 import s from './app.module.css'

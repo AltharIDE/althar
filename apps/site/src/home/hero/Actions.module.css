@@ -1,4 +1,4 @@
-/* The hero's two buttons, quieter than the first screen's were: a little smaller, the download in cobalt, the repository in a hairline. */
+/* The hero's two buttons (DownloadMenu.tsx): the download in cobalt, the repository in a hairline. */
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .get,
@@ -13,18 +13,20 @@
   letter-spacing: -0.01em;
   white-space: nowrap;
   text-decoration: none;
-  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease);
+  transition:
+    background-color var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease),
+    transform 160ms var(--ease-out);
 }
-.get { background: var(--cobalt); color: #fff; }
-.get svg { stroke: #b4bcff; }
-.get:hover { background: #1f35c8; }
+.get { background-color: var(--cobalt); color: #fff; }
 .star { color: var(--t-1); box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.16); }
-.star:hover { box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.4); }
-.get:active, .star:active { transform: scale(0.98); }
+.get:active, .star:active { transform: scale(var(--scale-press)); }
 .get:focus-visible, .star:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
 
-/* Squarer keys, for the editorial direction. */
-.key .get, .key .star { border-radius: 10px; }
+@media (hover: hover) and (pointer: fine) {
+  .get:hover { background-color: #1f35c8; }
+  .star:hover { box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.4); }
+}
 
 @media (max-width: 699px) {
   .get, .star { height: 48px; flex: 1 1 auto; justify-content: center; }

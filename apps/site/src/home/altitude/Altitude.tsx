@@ -7,7 +7,7 @@ import s from './Altitude.module.css'
  * across the window's middle, eased between scenes as you scroll, from the
  * first screen high up to the ground at the download. Each scene says its
  * altitude (`data-km`, from KM); it shows from the section under the first
- * screen all the way down.
+ * screen all the way down, on screens wider than a phone.
  */
 
 /** How high each part of the page stands, in km, top to bottom: the first screen high up, each section lower, and the download on the ground. */

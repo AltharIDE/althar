@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 
 import { KM } from '../altitude/Altitude'
-import { Actions } from './Actions'
 import light from './light.webp'
 import s from './Stage.module.css'
 import { Title } from './Title'
@@ -30,8 +29,8 @@ export function Stage({
   under?: ReactNode
   /** The hero's last word: the agents it runs. */
   foot?: ReactNode
-  /** In place of the two buttons, where a direction changes them. */
-  actions?: ReactNode
+  /** The download and the repository, beside the line. */
+  actions: ReactNode
 }) {
   return (
     <header className={s.hero} data-km={KM.hero}>
@@ -41,7 +40,7 @@ export function Stage({
           <Title className={s.title} />
           <div className={s.side}>
             <p className={s.line}>{line}</p>
-            {actions ?? <Actions />}
+            {actions}
           </div>
         </div>
         <div className={s.desk} style={{ backgroundImage: `url(${light})` }}>

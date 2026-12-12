@@ -20,7 +20,7 @@ export function Reviewed() {
   const clock = useRef<HTMLDivElement>(null)
   const at = useBeat(clock)
   return (
-    <section id="review" className={cx(st.scene, r.review)} aria-labelledby="review-h" data-km={KM.review}>
+    <section id="review" className={r.review} aria-labelledby="review-h" data-km={KM.review}>
       <div className={st.wrap}>
         <div className={r.words}>
           <h2 id="review-h" className={cx(st.title, r.title)}>

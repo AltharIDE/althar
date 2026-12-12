@@ -5,10 +5,9 @@ import c from './Canvas.module.css'
 import { Wall } from './Wall'
 
 /*
- * A section for design, right after the hero: the canvases a project's agents draw, beside
+ * Design, right after the hero: the canvases a project's agents draw beside
  * the conversation, that you point at, say what you think of and pick from,
- * laid out as a wall of boards round the heading. Its words are a
- * placeholder, as the hero's line is.
+ * laid out as a wall of boards round the heading.
  */
 
 const LINE =

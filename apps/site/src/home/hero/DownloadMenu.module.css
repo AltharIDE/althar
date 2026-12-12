@@ -1,40 +1,49 @@
 /* The hero's download, split, and what its chevron opens (DownloadMenu.tsx). */
 
-/* The row the menu hangs from: under the button, or, wide, from the row's right edge. */
+/* The row the menu hangs from: under the button, or, where the row is narrower than the menu, from the row's right edge. */
 .row { position: relative; }
-.split { display: inline-flex; }
+.split { display: inline-flex; transform-origin: 50% 50%; }
 .split .get { padding-right: 18px; border-radius: 999px 0 0 999px; }
 .split .get svg { stroke: none; }
 .split .more { justify-content: center; width: 44px; padding: 0; border: 0; border-radius: 0 999px 999px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.3); cursor: pointer; }
-.split .more svg { transition: rotate 180ms var(--ease); }
-.split .more[aria-expanded='true'] { background: #1f35c8; }
+.split .more svg { transition: rotate var(--enter) var(--ease-out); }
+.split .more[aria-expanded='true'] { background-color: #1f35c8; }
+/* Pressed, the two halves go down together, not apart at the seam. */
+.split .get:active, .split .more:active { transform: none; }
+.split { transition: transform 160ms var(--ease-out); }
+.split:has(> .get:active, > .more:active) { transform: scale(var(--scale-press)); }
 .split .more[aria-expanded='true'] svg { rotate: 180deg; }
 
 /* The panel: white, a hairline and a soft shadow, dropping from the button. */
-.menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; width: 400px; padding: 6px; border-radius: 16px; color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 24px 48px -20px rgba(20, 20, 23, 0.35); transform-origin: top left; animation: drop 160ms var(--ease) both; }
-@keyframes drop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.menu { --w: 452px; position: absolute; top: calc(100% + 8px); left: min(0px, 100% - var(--w)); z-index: 20; width: var(--w); padding: 6px; border-radius: 16px; color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.08), 0 24px 48px -20px rgba(20, 20, 23, 0.35); transform-origin: top left; animation: drop var(--enter) var(--ease-out) both; }
+@keyframes drop { from { opacity: 0; transform: translateY(-4px) scale(var(--scale-pop)); } }
 .os { display: inline-flex; align-items: center; gap: 9px; font-size: 14.5px; font-weight: 600; }
 
 .brew { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 7px 7px 12px; border-radius: 11px; background: #f4f2ec; }
 .brew code { overflow: hidden; font: 11.5px/1.3 var(--mono); white-space: nowrap; text-overflow: ellipsis; color: var(--t-2); }
-.brew button { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 7px; font: 600 12px var(--font); color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1); cursor: pointer; }
-.brew button:active { transform: scale(0.97); }
+.brew button { flex: none; min-width: 58px; height: 26px; padding: 0 10px; border: 0; border-radius: 7px; font: 600 12px var(--font); color: var(--t-1); background: #fff; box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.1); cursor: pointer; transition: transform 160ms var(--ease-out); }
+.brew button:active { transform: scale(var(--scale-press)); }
+.brew button:focus-visible, .pills a:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 
 /* A row a system, its builds as pills. */
 .listRow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; }
 .pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.pills a { padding: 7px 11px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--t-2); text-decoration: none; background: rgba(20, 20, 23, 0.045); transition: background 140ms ease, color 140ms ease; }
-.pills a:hover { color: #1f35c8; background: rgba(43, 59, 255, 0.08); }
+.pills a { padding: 7px 11px; border-radius: 9px; font-size: 13px; font-weight: 500; color: var(--t-2); text-decoration: none; background-color: rgba(20, 20, 23, 0.045); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), transform 160ms var(--ease-out); }
+.pills a:active { transform: scale(var(--scale-press)); }
+@media (hover: hover) and (pointer: fine) {
+  .pills a:hover { color: #1f35c8; background-color: rgba(43, 59, 255, 0.08); }
+}
 
 @media (max-width: 699px) {
   /* The buttons stack: it hangs from the download itself. */
   .split { position: relative; flex: 1 1 auto; }
   .split .get { flex: 1; justify-content: center; }
   .split .more { flex: none; }
-  .menu { width: calc(100vw - 2 * var(--gut)); }
+  .menu { --w: calc(100vw - 2 * var(--gut)); }
   .listRow { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .menu { animation: none; }
   .split .more svg { transition: none; }
+  .split, .pills a, .brew button { transition: none; }
 }

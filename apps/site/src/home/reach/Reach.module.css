@@ -2,6 +2,8 @@
 
 /* The notch's tour and the tray in the page's ink on its paper (EdgeTour reads these). */
 .reach {
+  position: relative;
+  padding: var(--above) 0 var(--below);
   --edge-words: var(--t-2);
   --edge-title: var(--t-1);
   --edge-path: var(--t-3);
@@ -15,7 +17,7 @@
 .bezel { padding: 10px; border-radius: 30px; background: #000; box-shadow: inset 0 0 0 1px #2a2a32, var(--bezel-fall, 0 40px 100px -40px rgba(40, 30, 10, 0.5)); }
 
 /* Anywhere else: the words at the left, where the system keeps Althar beside them, at its size. */
-.beside { display: grid; grid-template-columns: minmax(0, 1fr) 620px; align-items: center; gap: 72px; margin-top: 32px; }
+.beside { display: grid; grid-template-columns: minmax(0, 1fr) 620px; align-items: center; gap: 72px; }
 .words { display: grid; align-content: center; gap: 22px; }
 .tip { font: 500 12.5px var(--mono); color: var(--t-3); }
 

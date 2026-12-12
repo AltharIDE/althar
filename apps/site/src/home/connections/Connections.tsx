@@ -71,20 +71,19 @@ export function Connections() {
   // Each name lights as the list comes up the window.
   useScrolled(box, { enter: true }, (at) => setLit(Math.round(Math.min(1, Math.max(0, (at - 0.15) / 0.75)) * NAMES)), 1)
   return (
-    <section ref={box} id="connections" className={cx(p.scene, s.connections)} aria-labelledby="connections-h" data-km={KM.connections}>
+    <section ref={box} id="connections" className={s.connections} aria-labelledby="connections-h" data-km={KM.connections}>
       <div className={p.wrap}>
-        <div className={cx(p.head, s.head)}>
-          <h2 id="connections-h" className={cx(p.title, p.quiet)}>
-            Works with <b>what you already use.</b>
+        <div className={p.head}>
+          <h2 id="connections-h" className={p.title}>
+            Works with <br />
+            <b>what you already use.</b>
           </h2>
           <p className={p.lead}>Connect each once, and every agent can use it.</p>
         </div>
-        <ol className={s.groups}>
+        <ul className={s.groups}>
           {GROUPS.map((group, i) => (
             <li key={group.name} className={cx(s.cell, group.wide && s.wide)}>
-              <h3 className={s.plate}>
-                <b>{String(i + 1).padStart(2, '0')}</b> {group.name}
-              </h3>
+              <h3 className={s.plate}>{group.name}</h3>
               <ul className={s.marks}>
                 {group.items.map((item, k) => (
                   <li key={item.id} data-on={STARTS[i]! + k < lit || undefined}>
@@ -95,7 +94,7 @@ export function Connections() {
               </ul>
             </li>
           ))}
-        </ol>
+        </ul>
       </div>
     </section>
   )

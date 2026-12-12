@@ -1,5 +1,5 @@
 /* The features, three to a row, a name and a line under each; the newest two to the last row. */
-.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 128px var(--gut) 48px; }
+.section { max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: var(--above) var(--gut) var(--below); }
 .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 48px 28px; margin: 64px 0 0; padding: 0; list-style: none; }
 .item { display: grid; grid-column: span 2; align-content: start; gap: 4px; }
 .wide { --draw-wide: 1.53; grid-column: span 3; }
@@ -10,6 +10,5 @@
 .line { font-size: 14.5px; color: var(--t-3); }
 @media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .item, .wide { --draw-wide: 1; grid-column: span 1; } }
 @media (max-width: 699px) {
-  .section { padding: 80px var(--gut) 32px; }
   .grid { grid-template-columns: minmax(0, 1fr); gap: 32px; margin-top: 40px; }
 }

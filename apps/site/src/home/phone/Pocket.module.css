@@ -1,11 +1,11 @@
 /* The phone app, coming soon (Pocket.tsx): its heading centred over the phone standing in its light. */
 
-.pocket { position: relative; padding-top: 136px; }
+.pocket { position: relative; padding: var(--above) 0 var(--below); }
 .wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
 
 /* The words: as loud as the hero's, the second beat in the italic serif. */
 .head { display: grid; justify-items: center; gap: 22px; max-width: 820px; margin: 0 auto; text-align: center; }
-.title { font-family: var(--head); font-size: clamp(44px, 5.4vw, 78px); font-weight: 600; line-height: 1; letter-spacing: -0.045em; color: var(--t-1); text-wrap: balance; }
+.title { font-family: var(--head); font-size: var(--display); font-weight: 600; line-height: 1; letter-spacing: -0.045em; color: var(--t-1); text-wrap: balance; }
 .title em { font-family: var(--beat); font-size: 1.1em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; color: var(--cobalt); }
 .line { max-width: 33em; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: var(--t-2); text-wrap: pretty; }
 
@@ -46,7 +46,6 @@
   .n1 { --rx: 14deg; --ry: 0deg; left: 50%; top: 112px; width: 306px; translate: -50% 0; }
 }
 @media (max-width: 699px) {
-  .pocket { padding-top: 104px; }
   .head { gap: 18px; }
   .title { font-size: clamp(38px, 10.6vw, 46px); }
   .line { font-size: 16px; }

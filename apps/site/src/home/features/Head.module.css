@@ -1,12 +1,10 @@
-/* A take's head. */
-
+/* A section's head (Head.tsx): its title, its beat in the italic, and a line. */
 
 .head, .headStart { display: grid; gap: 14px; }
 .head { justify-items: center; max-width: 760px; margin: 0 auto; text-align: center; }
 .headStart { justify-items: start; max-width: 560px; }
-.over { font: 500 11.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
-.title { font-family: var(--head); font-size: clamp(34px, 4vw, 54px); font-weight: 600; line-height: 1.04; letter-spacing: -0.04em; color: var(--t-1); text-wrap: balance; }
-.title em { font-family: var(--beat); font-size: 1.08em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; }
+.title { font-family: var(--head); font-size: var(--title); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; color: var(--t-1); text-wrap: balance; }
+.title em { font-family: var(--beat); font-size: 1.1em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; color: var(--cobalt); }
 .lead { max-width: 560px; font-size: 17px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
 
 @media (max-width: 699px) {

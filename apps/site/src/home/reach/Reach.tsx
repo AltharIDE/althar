@@ -71,7 +71,8 @@ function SaysThenOpens() {
 
 const Title = () => (
   <h2 id="edge-h" className={st.title}>
-    Wherever you are, <b>still in reach.</b>
+    Wherever you are, <br />
+    <b>still in reach.</b>
   </h2>
 )
 
@@ -79,7 +80,7 @@ export function Reach() {
   const system = useSystem()
   const words = WORDS[system]
   return (
-    <section id="edge" className={cx(st.scene, x.reach)} aria-labelledby="edge-h" data-km={KM.edge}>
+    <section id="edge" className={x.reach} aria-labelledby="edge-h" data-km={KM.edge}>
       {system === 'mac' ? (
         <>
           <div className={st.wrap}>

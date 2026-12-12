@@ -14,7 +14,7 @@ import w from './Wall.module.css'
 /*
  * The design section, right after the hero: a wall of work round the section's heading
  * (lunch beside a parked car, a glass card, a chair and a lamp, a heron
- * watering the office's plants, sent by the person; a poster, an app's
+ * watering the office's plants, photographs; a poster, an app's
  * screen and the colours they keep, drawn here, Piece.tsx; nearer, out of
  * focus, a record's sleeve, a bakery's mark and a dreamscape in felt), with
  * what people said of it on it: chips

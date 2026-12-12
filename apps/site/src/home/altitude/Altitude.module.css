@@ -24,3 +24,7 @@
 @media (max-width: 900px) {
   .altitude { right: 14px; bottom: 14px; padding: 7px 11px; font-size: 11px; }
 }
+/* A phone's column runs to the window's edge: the pill would sit on what's being read. */
+@media (max-width: 699px) {
+  .altitude { display: none; }
+}

@@ -1,6 +1,6 @@
 /* The download, on cobalt, its light along the foot (End.tsx). Its words and buttons in the middle of the cobalt: the room over the line a little less, for the room its line height leaves over the letters. */
 
-.end { position: relative; margin-top: 80px; padding: 89px 0 96px; overflow: hidden; background: var(--cobalt); color: #fff; text-align: center; container-type: inline-size; }
+.end { position: relative; padding: 89px 0 96px; overflow: hidden; background: var(--cobalt); color: #fff; text-align: center; container-type: inline-size; }
 .under { position: absolute; inset: 0; pointer-events: none; }
 /* The light is a square picture, 1440px a side at least and as wide as the section, standing on its foot. It is
    painted as a background on layers no larger than the section (and the 140px it rises by), not as six pictures the

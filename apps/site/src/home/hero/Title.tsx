@@ -1,17 +1,16 @@
 /*
- * The words the three heroes share. The headline as the
- * person gave it, and the line under it, a placeholder: they write the final
- * one.
+ * The first screen's words: the headline, and the line beside it saying
+ * what Althar is. The page's slogan in the footer is the headline too.
  */
 
 export const COPY = {
   title: 'The IDE for people with',
   beat: 'taste.',
-  /** Placeholder: what Althar is, in one plain line. */
+  /** What Althar is, in one plain line. */
   line: 'A free, open-source desktop IDE for Claude Code, Codex and the other coding agents.',
 } as const
 
-/** The headline, its last word apart so a direction can set it in its own face. */
+/** The headline, its last word apart, set in the page's italic. */
 export function Title({ className }: { className?: string }) {
   return (
     <h1 className={className}>
