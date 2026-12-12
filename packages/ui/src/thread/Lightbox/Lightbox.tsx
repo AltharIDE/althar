@@ -182,6 +182,25 @@ export interface LightboxProps {
 }
 
 /**
+ * Tells the figure how tall its caption is, so the picture takes the height it
+ * leaves. Set on the element itself, a frame later: the picture's width follows,
+ * and the caption's with it, which the observer mustn't answer within one.
+ */
+const roomForCaption = (caption: HTMLElement) => {
+  if (typeof ResizeObserver === 'undefined') return undefined
+  let frame = 0
+  const watch = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => caption.parentElement?.style.setProperty('--caption', `${caption.offsetHeight}px`))
+  })
+  watch.observe(caption)
+  return () => {
+    cancelAnimationFrame(frame)
+    watch.disconnect()
+  }
+}
+
+/**
  * Images at full size, over everything. A modal dialog: focus stays inside
  * it while it is open, Escape or a click outside closes it, and focus goes
  * back to what opened it. With a set, the arrow keys and the buttons beside
@@ -283,7 +302,7 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
                 onSize={(width, height) => setMeasured({ src: image.src, width, height })}
               />
             </div>
-            <figcaption className={s.caption}>
+            <figcaption ref={roomForCaption} className={s.caption}>
               <div className={s.words}>
                 {/* cut after three lines, so the whole of it is on hover */}
                 <Dialog.Title className={s.name} title={image.label ?? image.name}>

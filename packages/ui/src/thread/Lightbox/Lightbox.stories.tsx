@@ -66,6 +66,20 @@ export const LongCaption: Story = {
   ],
 }
 
+/** A caption longer than three lines: cut there, with the whole of it on hover, and the rest of the bar as it was. */
+export const CutCaption: Story = {
+  args: {
+    images: [
+      {
+        ...SHOT_RECORDING,
+        label: `${SHOT_RECORDING.label}. Then the same move with the copy made once the card has landed, at the same speed, so the two can be told apart: the column’s count, the card’s own words and the pull request chip under it each change once, in that order, and nothing snaps into place after the move has ended`,
+      },
+    ],
+    onSave: fn(() => Promise.resolve({ kind: 'saved' as const })),
+    onOpen: undefined,
+  },
+}
+
 /** No size given: the frame stays as it was while the picture arrives, so nothing moves. */
 export const Unsized: Story = {
   args: { images: [SHOT_UNSIZED] },

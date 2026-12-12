@@ -12,10 +12,14 @@
   inset: 0;
   margin: auto;
   height: fit-content;
+  /* where a window is too short for the caption and even a small picture, it scrolls */
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 4px;
   /* the picture sets the width, down to what the caption needs under a small one */
   width: fit-content;
-  min-width: min(560px, calc(100vw - 80px));
-  max-width: calc(100vw - 80px);
+  min-width: min(568px, calc(100vw - 72px));
+  max-width: calc(100vw - 72px);
   animation: in var(--enter) var(--ease-out);
 }
 .dialog:focus {
@@ -40,13 +44,19 @@
   gap: 12px;
 }
 .image {
+  /* never squeezed by a short window: the viewer scrolls instead */
+  flex: none;
   /*
    * --w and --h are the picture's own size when known. It fills the screen at
    * its own shape, but is never drawn larger than it is. Without them, a
    * 16:9 frame of the screen's size, for a stand-in or one not yet loaded.
+   *
+   * Its height is what the screen has left after the caption as it stands, the
+   * gap above it and the margins, which give way in a short window.
    */
-  --room: 190px;
-  width: min(calc(var(--w, 1280) * 1px), calc(100vw - 80px), calc((100vh - var(--room)) * var(--w, 16) / var(--h, 9)));
+  --room: calc(var(--caption, 40px) + 12px + min(80px, 12vh));
+  --tall: max(120px, 100vh - var(--room));
+  width: min(calc(var(--w, 1280) * 1px), calc(100vw - 80px), calc(var(--tall) * var(--w, 16) / var(--h, 9)));
   aspect-ratio: var(--w, 16) / var(--h, 9);
   /* what a view draws in place of a picture (a diagram) can fill the frame */
   position: relative;
@@ -175,7 +185,7 @@
   overflow: auto;
   aspect-ratio: auto;
   width: min(calc(var(--w) * 1px), calc(100vw - 80px));
-  height: min(calc(var(--h) * 1px), calc(100vh - var(--room)));
+  height: min(calc(var(--h) * 1px), var(--tall));
 }
 .image[data-actual] > .img {
   width: calc(var(--w) * 1px);
