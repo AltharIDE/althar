@@ -179,6 +179,9 @@ message AgentWorkerHello {
   // run's end, the home's restart and the worker's own, until the home no longer names it to keep (folders_keep). It
   // pushes the task's branch from there (branch_push).
   bool keeps_task_folders = 21;
+  // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
+  // the folder goes. A worker that doesn't say so is asked for none, as before.
+  bool brings_home = 22;
 }
 
 // A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
@@ -631,6 +634,34 @@ message AgentRunStop {
 message AgentRunReconcile {
   string run_id = 1;
   string workspace_id = 2;
+  // Where the run's folder is, with checkouts.
+  string project_id = 3;
+  // What of its folder the home asks to have before it goes, as after the
+  // worker restarted without the run: once the run has stopped, the worker
+  // answers each in order with an AgentSnapshotResult and its parts, as it
+  // answers a snapshot, then says how the run ended. Its folder goes only once
+  // the home has recorded that, which it doesn't until all it asked for is
+  // home. A worker that can't find a checkout answers it unavailable; an older
+  // one answers none.
+  repeated AgentReconcileCheckout checkouts = 4;
+  // Where set, after the checkouts and before it says how the run ended, the
+  // worker lists the files beneath the run's folder's .althar/canvases (an
+  // AgentFileListing with this ref: unavailable with no problem where there is
+  // no such folder, with its problem where it couldn't list one that is), then
+  // sends each it listed, in order (an AgentFileResult and its chunks, with
+  // this ref): a repository set's canvases, above its repositories, which no
+  // checkout carries.
+  AgentFileRef canvases = 5;
+}
+
+// A checkout of a run being reconciled, from what the home last took of it.
+message AgentReconcileCheckout {
+  // The task repository's ID in a repository set, or empty for one repository.
+  string workspace_id = 1;
+  // Its folder in a repository set's, or empty for one repository.
+  string directory = 2;
+  string base_tree = 3;
+  string base_head = 4;
 }
 
 message AgentRunExit {
@@ -698,6 +729,10 @@ message AgentFileListing {
   AgentFileRef file = 1;
   bool unavailable = 2;
   repeated AgentListedFile files = 3;
+  // Unavailable for the canvases a reconcile asks for: why the worker couldn't
+  // list a folder that is there, as one holding too many files; empty where
+  // there is no such folder.
+  string problem = 4;
 }
 
 message AgentListedFile {

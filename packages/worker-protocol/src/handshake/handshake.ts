@@ -3,6 +3,11 @@ import { HomeFrameSchema, WorkerFrameSchema, type HomeFrame } from '../gen/altha
 
 export const WORKER_PROTOCOL_VERSION = 2
 export const MAX_HELLO_BYTES = 4096
+/**
+ * The longest a worker waits between its rounds of trying to reach its home again, once it lost it or as it starts
+ * (apps/worker/src/main.rs): back on its network, or up again after a restart, it is connected within one of these.
+ */
+export const WORKER_RECONNECT_ROUND_MS = 30_000
 
 /**
  * The protocol version a home that speaks `home` talks to a worker that speaks `min` to `max` in: the newest both speak,

@@ -1,5 +1,5 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -330,11 +330,13 @@ pub(crate) async fn send_listing(
                 file,
                 unavailable: false,
                 files,
+                problem: String::new(),
             },
             Err(_) => AgentFileListing {
                 file,
                 unavailable: true,
                 files: Vec::new(),
+                problem: String::new(),
             },
         }),
     )
@@ -387,6 +389,81 @@ pub(crate) async fn send_file(
                 file: file.clone(),
                 data: piece.to_vec(),
             }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Where a run's canvases are kept, beneath its folder: a repository set's, above its repositories.
+const CANVASES: &str = ".althar/canvases";
+
+/// Why a run's canvases couldn't be listed, as its home is told: nothing where there is no canvases' folder at all, so
+/// the home keeps its own; else why, so it keeps the run. A file or folder gone beneath one that is there, as the listing
+/// walked it, is a listing that failed, not a folder that isn't there.
+fn canvases_problem(error: &io::Error, root: Option<&Path>) -> String {
+    let absent = error.kind() == io::ErrorKind::NotFound
+        && root.is_some_and(|root| {
+            matches!(fs::symlink_metadata(root.join(CANVASES)), Err(gone) if gone.kind() == io::ErrorKind::NotFound)
+        });
+    match error.kind() {
+        _ if absent => String::new(),
+        io::ErrorKind::FileTooLarge => {
+            "The task’s canvases there hold too many files to send at once.".to_owned()
+        }
+        _ => "The worker couldn’t list the task’s canvases there.".to_owned(),
+    }
+}
+
+/// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, then each file it
+/// listed, in order, all with the one reference the home gave. Unavailable where there is no such folder; where there is
+/// and it can't be listed whole (too many files, too deep, unreadable), unavailable with why, so its home keeps the run.
+pub(crate) async fn send_canvases(
+    outgoing: Sender,
+    root: Option<PathBuf>,
+    file: AgentFileRef,
+) -> io::Result<()> {
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || list_files(&root.ok_or_else(invalid)?, CANVASES))
+            .await
+            .map_err(io::Error::other)?
+    };
+    let files = match listed {
+        Ok(files) => files,
+        Err(error) => {
+            let problem = canvases_problem(&error, root.as_deref());
+            return send(
+                &outgoing,
+                WorkerMessage::FileListing(AgentFileListing {
+                    file: Some(file),
+                    unavailable: true,
+                    files: Vec::new(),
+                    problem,
+                }),
+            )
+            .await;
+        }
+    };
+    send(
+        &outgoing,
+        WorkerMessage::FileListing(AgentFileListing {
+            file: Some(file.clone()),
+            unavailable: false,
+            files: files.clone(),
+            problem: String::new(),
+        }),
+    )
+    .await?;
+    for listed in files {
+        send_file(
+            outgoing.clone(),
+            root.clone(),
+            AgentFileRequest {
+                file: Some(file.clone()),
+                workspace_id: String::new(),
+                relative_path: format!("{CANVASES}/{}", listed.path),
+            },
         )
         .await?;
     }
@@ -522,6 +599,7 @@ mod tests {
             file: Some(file()),
             unavailable: true,
             files: Vec::new(),
+            problem: String::new(),
         });
         assert_eq!(
             said(frames),
@@ -543,6 +621,7 @@ mod tests {
                         path: "a.txt".into(),
                         size: 1,
                     }],
+                    problem: String::new(),
                 }),
                 no_listing.clone(),
                 no_listing,
@@ -553,6 +632,48 @@ mod tests {
         drop(frames);
         let gone = send_file(outgoing, Some(root), request("work.bin")).await;
         assert!(gone.is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sends_a_runs_canvases_or_says_why_it_couldnt_list_them() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let listing = |frames: Vec<WorkerMessage>| match frames.into_iter().next() {
+            Some(WorkerMessage::FileListing(listing)) => listing,
+            _ => panic!("No listing came first"),
+        };
+        // No canvases' folder: unavailable, with no problem, so its home keeps its own.
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let none = listing(said(frames));
+        assert!(none.unavailable && none.problem.is_empty());
+        // One it lists whole: its listing, then each file.
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>drawn</p>")?;
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let frames = said(frames);
+        assert_eq!(frames.len(), 3);
+        let listed = listing(frames);
+        assert!(!listed.unavailable);
+        assert_eq!(listed.files[0].path, "flow/index.html");
+        // One too large to list whole: unavailable, saying why, so its home keeps the run rather than lose them.
+        for at in 0..=MAX_LISTED {
+            write_file(
+                &root,
+                &format!(".althar/canvases/many/{at}.html"),
+                b"<p></p>",
+            )?;
+        }
+        let (outgoing, frames) = mpsc::channel(16);
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
+        let refused = listing(said(frames));
+        assert!(refused.unavailable);
+        assert!(refused.problem.contains("too many files"));
+        // Something gone beneath a canvases' folder that is there, as the listing walked it: it failed, and says so.
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert!(canvases_problem(&gone, Some(&root)).contains("couldn’t list"));
+        assert!(canvases_problem(&gone, Some(&root.join("elsewhere"))).is_empty());
         Ok(())
     }
 

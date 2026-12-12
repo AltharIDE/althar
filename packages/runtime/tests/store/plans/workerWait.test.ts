@@ -1,9 +1,10 @@
 import { AgentStartFailed } from '@althar/provider-adapters'
-import { Effect } from 'effect'
+import { WORKER_RECONNECT_ROUND_MS } from '@althar/worker-protocol'
+import { Duration, Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import type { EnrolledWorkerState, WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
-import { awayWords, holdOn, holdWords } from '../../../src/store/plans/workerWait'
+import { AWAY_ROUNDS, awayWords, holdOn, holdWords, WORKER_WAIT } from '../../../src/store/plans/workerWait'
 
 /*
  * What keeps a worker from a lead's run (store/plans/workerWait.ts): the home's own list of the workers it enrolled where it has
@@ -96,5 +97,13 @@ describe('why a start gives up on a worker that stays away', () => {
       'hermes-box has never connected to this home, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the home.',
     )
     expect(awayWords('hermes-box', { kind: 'away' })).toContain('isn’t connected to this home')
+  })
+})
+
+describe('a lead’s wait for its worker away', () => {
+  it('lasts as many of the worker’s own reconnect rounds as a slow reboot takes, so one back after two minutes is waited for', () => {
+    expect(Duration.toMillis(WORKER_WAIT.away)).toBe(AWAY_ROUNDS * WORKER_RECONNECT_ROUND_MS)
+    // Up again after two minutes, it tries its home within a round: the lead's start is still waiting for it then.
+    expect(Duration.toMillis(WORKER_WAIT.away)).toBeGreaterThan(2 * 60_000 + WORKER_RECONNECT_ROUND_MS)
   })
 })

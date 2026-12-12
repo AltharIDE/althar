@@ -453,7 +453,9 @@ export const verifyWorkerIndex = (worktree: string, base: string, index: { reado
 /**
  * Land the worker's changes on the exact tree and commit the home last sent or received, all of them or none: what the
  * home ignores and the worker sent (a task's canvases, the person's own ignores) is taken as the worker has it, and
- * left out of the home's own tree. The home's tree after, to check it against next time.
+ * left out of the home's own tree. The home's tree after, to check it against next time. `landing` hears once every
+ * check has passed, just before the first write: one refused never wrote anything (`changesIn` tells, after a restart,
+ * how far one that began got).
  */
 export const acceptWorkerPatch = (
   worktree: string,
@@ -463,6 +465,7 @@ export const acceptWorkerPatch = (
     readonly commits: WorkerBytes
   },
   ownsRun?: () => boolean,
+  landing?: () => void,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -541,6 +544,7 @@ export const acceptWorkerPatch = (
         .filter((path) => path !== '')
       const ignored = yield* ignoredAmong(worktree, changed)
       if (ownsRun?.() === false) return yield* refuse(lost)
+      landing?.()
       if (ignored.length > 0) {
         const known = (yield* gitWithInput(worktree, ignored.map((path) => `${base.tree}:${path}\n`).join(''), 'cat-file', '--batch-check'))
           .split('\n')
@@ -630,5 +634,100 @@ export const acceptWorkerPatch = (
           `The home’s copy of a worker task landed unlike the worker’s${yield* filesBetween(worktree, expected, landed)}`,
         )
       return landed
+    }),
+  )
+
+/**
+ * Whether a worker's changes from tree `from` to tree `to` are in a checkout here, whose tree is `now`: each path they
+ * change, but what the home ignores, as `to` has it. How far a landing a restart cut short got, told from the checkout
+ * itself: an edit here since, or a landing that never began, isn't taken for it.
+ */
+export const changesIn = (worktree: string, from: string, to: string, now: string) =>
+  Effect.gen(function* () {
+    const paths = (listed: string) => listed.split('\0').filter((path) => path !== '')
+    const changed = paths(yield* gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', from, to))
+    if (changed.length === 0) return true
+    const differ = new Set(paths(yield* gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', now, to)))
+    const ignored = new Set(yield* ignoredAmong(worktree, changed))
+    return changed.every((path) => ignored.has(path) || !differ.has(path))
+  })
+
+/**
+ * Keeps a worker's changes beside a task's checkout, in its repository, where they can't land in it because it moved on
+ * from where they start: its commits, and on them a commit of its other changes, at `ref`. The checkout stays as it is.
+ * Fails where what came doesn't hold together, as `acceptWorkerPatch` checks it.
+ */
+export const keepWorkerPatchAside = (
+  worktree: string,
+  base: WorkerGitState,
+  incoming: WorkerGitState & {
+    readonly patch: WorkerBytes
+    readonly commits: WorkerBytes
+  },
+  ref: string,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const refuse = (reason: string) => failed(worktree, ['update-ref', ref], reason)
+      const patchSize = sizeOfBytes(incoming.patch)
+      const commitsSize = sizeOfBytes(incoming.commits)
+      if (patchSize === 0 && incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
+      if ((incoming.head === base.head) !== (commitsSize === 0))
+        return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      const folder = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => mkdtemp(join(tmpdir(), 'althar-worker-aside-')),
+          catch: () => refuse('Could not make a private folder for the worker’s changes.'),
+        }),
+        (path) => cleanUp(path, 'the worker changes kept aside'),
+      )
+      const received = (filename: string, bytes: WorkerBytes) =>
+        bytes instanceof Uint8Array
+          ? Effect.tryPromise({
+              try: async () => {
+                const path = join(folder, filename)
+                await writeFile(path, bytes, { mode: 0o600 })
+                return path
+              },
+              catch: () => refuse('Could not save the worker’s changes.'),
+            })
+          : Effect.succeed(bytes.file)
+      if (commitsSize > 0) {
+        const archive = yield* received('commits.bundle', incoming.commits)
+        if ((yield* git(worktree, 'bundle', 'list-heads', archive)) !== incoming.head + ' ' + COMMITS_REF)
+          return yield* refuse('The worker sent a different commit than the one it reported.')
+        yield* gitWithin(
+          APPLY_TIMEOUT_MS,
+          worktree,
+          '-c',
+          'protocol.file.allow=always',
+          'fetch',
+          '--no-write-fetch-head',
+          '--no-tags',
+          '--no-recurse-submodules',
+          archive,
+          `+${COMMITS_REF}:${ref}`,
+        )
+      }
+      if (patchSize > 0) {
+        const patch = yield* received('files.diff', incoming.patch)
+        // Its tree made in a private index, from where its changes start: nothing of the checkout's own index or files moves.
+        const projected = yield* untouched(
+          worktree,
+          Effect.gen(function* () {
+            yield* git(worktree, 'read-tree', base.tree)
+            yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--cached', '--whitespace=nowarn', '--', patch)
+            return yield* git(worktree, 'write-tree')
+          }),
+        )
+        if (projected !== incoming.tree) return yield* refuse('The worker’s patch does not match its reported checkout.')
+      }
+      const headTree = yield* git(worktree, 'rev-parse', '--verify', `${incoming.head}^{tree}`)
+      const kept =
+        headTree === incoming.tree
+          ? incoming.head
+          : yield* commitTree(worktree, incoming.tree, incoming.head, 'The task’s last changes on its worker, kept beside its checkout')
+      yield* git(worktree, 'update-ref', ref, kept)
+      return ref
     }),
   )

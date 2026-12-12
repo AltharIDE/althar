@@ -434,7 +434,8 @@ async fn serve(
                     failures.set(failures.get().saturating_add(1));
                     at.set(at.get().wrapping_add(1));
                     // Each address once in a row, then each name at the relay; then wait, a little longer each round, up
-                    // to 30 seconds.
+                    // to 30 seconds: its home waits for it by these rounds (WORKER_RECONNECT_ROUND_MS, in the worker
+                    // protocol's handshake.ts), so a longest round changed here changes there too.
                     let count = routes().0.len();
                     if at.get().is_multiple_of(count) {
                         let round = failures.get() / count as u32;
