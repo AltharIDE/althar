@@ -30,12 +30,6 @@
     opacity: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .overlay,
-  .dialog {
-    animation: none;
-  }
-}
 .figure {
   margin: 0;
   display: flex;
