@@ -123,9 +123,10 @@ export function DownloadMenu() {
   return (
     <div className={cx(a.actions, m.row)}>
       <div ref={box} className={m.split}>
-        <a className={cx(a.get, m.get)} href={download.href}>
+        {/* The system's name drops where the side is too short for it (DownloadMenu.module.css), its mark still saying it. */}
+        <a className={cx(a.get, m.get)} href={download.href} aria-label={download.os ? download.label : undefined}>
           {download.os && <OsMark id={download.os} size={16} />}
-          {download.pending ? 'Download' : download.label}
+          <span>Download{download.os && <span className={m.for}> for {OS_NAME[download.os]}</span>}</span>
         </a>
         <button
           ref={chevron}

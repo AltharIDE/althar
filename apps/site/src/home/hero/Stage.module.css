@@ -66,8 +66,11 @@
 .screen :has(> [data-picture]) { border-radius: 12px; box-shadow: none !important; }
 @keyframes shown { from { opacity: 0; } }
 
-@media (max-width: 1000px) {
+/* One column until the side has room for both buttons on one row (DownloadMenu.module.css). */
+@media (max-width: 1140px) {
   .top { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 44px 0 32px; }
+}
+@media (max-width: 1000px) {
   .desk { padding: 36px 5% 72px; }
   .screen { aspect-ratio: auto; height: min(560px, 62vw); }
 }
