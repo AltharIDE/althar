@@ -180,6 +180,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         // The person's own, as every lead has them: how they like to be talked with and worked for, whoever's change it is.
         ...(yield* personsInstructions(thread.projectId)),
         ...askedFor(thread),
+        // What they asked since, kept whole and first, ahead of the thread's replay, which the prompt's budget may cut.
+        ...(yield* askedSince(thread)),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
