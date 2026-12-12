@@ -431,6 +431,10 @@ export interface StuckInfo {
    * task of the project; and when the coordinator was asked to fix it.
    */
   readonly cause?: { readonly key: string; readonly path?: string; readonly askedAt?: string }
+  /** For Ship's push refused where it went to a pull request open already: which, by name. */
+  readonly into?: string
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out first. */
+  readonly queued?: boolean
 }
 
 /**

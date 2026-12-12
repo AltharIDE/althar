@@ -64,6 +64,9 @@ export const pushRefused = ({ why, remote, said = '', host = '', needs }: CodeOf
     case 'protected':
       if (needs !== undefined) return heldBack(said, needs)
       return `${host === '' ? `The branch is protected, so ${remote} didn’t take the push.` : `The branch is protected on ${host}, so it didn’t take the push.`} Push to another branch or a fork, or ask its owners to let you push to it.`
+    case 'queued':
+      // Its own pull request, held by the merge queue: nothing to push elsewhere, only to take it out first.
+      return `${remote} is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.`
     case 'fork_gone':
       return `${remote}’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.`
     case 'unplaced':

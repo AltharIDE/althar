@@ -21,6 +21,10 @@ export const text = {
   markingReady: 'Marking ready',
   merging: 'Merges once checks pass',
   bent: 'Main here needs an approval from someone else, so it stops at Ready for review.',
+  /** Its pull request in the merge queue, which locks its branch: Ship takes it out before it pushes. */
+  queued: (pr: string) => `${pr} is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.`,
+  /** Its pull request waiting to merge once its checks pass: new commits call that merge off. */
+  mergeWaits: (pr: string) => `${pr} waits to merge once its checks pass. Shipping new commits calls that merge off.`,
 }
 
 /** A task's own route where the runtime doesn't say it: its plan's review, if it has one, and as far as its ending goes. */

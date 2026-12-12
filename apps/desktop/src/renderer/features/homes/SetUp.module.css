@@ -53,6 +53,7 @@
   padding: 2px 0;
   font-size: 12.5px;
   color: var(--t-2);
+  transition: color var(--fast) var(--ease);
 }
 .more:hover {
   color: var(--t-1);
@@ -93,6 +94,7 @@
   text-decoration: underline;
   text-decoration-color: var(--line-3);
   text-underline-offset: 2px;
+  transition: text-decoration-color var(--fast) var(--ease);
 }
 .link:hover {
   text-decoration-color: currentColor;

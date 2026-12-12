@@ -80,11 +80,6 @@
     transform: scale(var(--scale-pop));
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .content {
-    animation: none;
-  }
-}
 
 .item {
   display: flex;

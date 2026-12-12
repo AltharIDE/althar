@@ -192,6 +192,22 @@ describe('the pull request Althar couldn’t open', () => {
       "Couldn't open the pull request. The branch is protected.",
     )
   })
+
+  it('names the pull request Ship couldn’t push to, as nothing was being opened', () => {
+    expect(
+      stuckWords.publishing(stuck({ step: 'publish', why: 'failed_to_start', detail: 'Someone else pushed.', into: 'PR #1533' })),
+    ).toBe("Couldn't push to PR #1533. Someone else pushed.")
+  })
+
+  it('says its merge queue holds its pull request, and offers to take it out and push, as one press', async () => {
+    const detail =
+      'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.'
+    const onAnswer = show(stuck({ step: 'publish', why: 'failed_to_start', agentId: null, detail, into: 'PR #1533', queued: true }))
+    expect(await screen.findByText(detail)).toBeTruthy()
+    expect(screen.queryByText(/protected|fork|open the pull request/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Take it out of the queue and push' }))
+    expect(onAnswer).toHaveBeenCalledWith('st1', { kind: 'retry', agentId: 'althar' })
+  })
 })
 
 /** The card's buttons, in order, the first the way to take. */

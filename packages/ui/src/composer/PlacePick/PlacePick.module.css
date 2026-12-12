@@ -10,7 +10,9 @@
   border-radius: 7px;
   font-size: 12.5px;
   color: var(--t-1);
-  transition: background var(--fast) var(--ease);
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .button:hover,
 .button[aria-expanded='true'] {
@@ -18,6 +20,7 @@
 }
 .button:active {
   background: var(--pressed-paper);
+  transform: scale(var(--scale-press));
 }
 .glyph {
   flex: none;

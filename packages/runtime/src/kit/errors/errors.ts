@@ -368,6 +368,7 @@ export class PushRefused extends Schema.TaggedError<PushRefused>()('PushRefused'
     'fork_gone',
     'unplaced',
     'no_push_address',
+    'queued',
   ]),
   /** The branch it follows: origin/main. */
   remote: Schema.String,

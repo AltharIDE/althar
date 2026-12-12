@@ -425,7 +425,9 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
         event._tag === 'Streaming' ||
         event._tag === 'Terminals' ||
         event._tag === 'Launches' ||
-        event._tag === 'Background'
+        event._tag === 'Background' ||
+        // What its agent has for the composer's `/` is usePicks'.
+        event._tag === 'Commands'
       )
         return
       if (event.threadId !== threadId) return

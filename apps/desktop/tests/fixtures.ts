@@ -1132,6 +1132,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
   const starts = new Set<() => void>()
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
+    listAgentCommands: vi.fn(async () => ({ started: false, said: false, commands: [] })),
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
