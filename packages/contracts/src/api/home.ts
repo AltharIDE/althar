@@ -354,6 +354,8 @@ export const Load = Schema.Struct({
   /** Memory in use and all of it. In use is as Activity Monitor counts it on a Mac: without what the system keeps as cache. */
   memoryUsed: Bytes,
   memoryTotal: Bytes,
+  /** Swap (Windows' page files) in use and all of it; absent where the computer has none or doesn't say, and from an older home. */
+  swap: Schema.optionalKey(Schema.Struct({ used: Bytes, total: Bytes })),
   /** Null where the system doesn't say: anywhere but a Mac. */
   pressure: Schema.NullOr(MemoryPressure),
   /** Althar's work, most CPU first; null where its processes can't be read, as on Windows. */

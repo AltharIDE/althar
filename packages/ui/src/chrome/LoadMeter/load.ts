@@ -50,6 +50,8 @@ export interface LoadGlance {
   /** Memory in use and all of it, formatted: 21.4 GB, 32 GB. */
   memoryUsed: string
   memoryTotal: string
+  /** Swap, where the computer has any: how much of it is in use, 0 to 1, and that and all of it, formatted. */
+  swap?: { share: number; used: string; total: string } | undefined
   /** Null where the system doesn't say. */
   pressure: MemoryPressure | null
   /** Althar's work, most CPU first; empty when none runs, null where it can't be known. */

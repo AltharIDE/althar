@@ -92,6 +92,21 @@ describe('this computer’s load', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { load: { read: stand.read, app: NO_APP, settle: Duration.hours(1) } })))
   })
 
+  it.live('says swap where the computer has any, and nothing of it where it has none', () =>
+    Effect.forEach(
+      [{ used: 2_000 * MB, total: 8_000 * MB }, null],
+      (swap) => {
+        const read = Effect.map(machine(() => []).read, (reading) => ({ ...reading, swap }))
+        return Effect.gen(function* () {
+          const load = yield* (yield* MachineLoad).now
+          if (swap === null) assert.notProperty(load, 'swap')
+          else assert.deepStrictEqual(load.swap, swap)
+        }).pipe(Effect.provide(runtime(':memory:', {}, { load: { read, app: NO_APP, settle: Duration.millis(1) } })))
+      },
+      { discard: true },
+    ),
+  )
+
   it.effect('waits for a usable CPU interval if the first two samples fall within the same system tick', () => {
     const stand = machine(() => [])
     const read = stand.read.pipe(

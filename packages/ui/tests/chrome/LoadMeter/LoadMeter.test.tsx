@@ -40,6 +40,22 @@ describe('the load meter', () => {
     expect(lit(meter.container)).toBe(0)
   })
 
+  it('says swap under memory only where the computer has any, none in use said as nothing, never as 0%', () => {
+    const without = render(<LoadPeek load={LOAD_IDLE} />)
+    expect(without.queryByText('Swap')).toBeNull()
+    without.unmount()
+    const peek = render(<LoadPeek load={{ ...LOAD_IDLE, swap: { share: 0, used: '0 MB', total: '8 GB' } }} />)
+    expect(peek.getByText('Swap')).toBeTruthy()
+    expect(peek.getByText('0 MB of 8 GB')).toBeTruthy()
+    expect(peek.queryByText('0%')).toBeNull()
+  })
+
+  it('keeps swap out of the bar', () => {
+    const meter = render(<LoadMeter load={{ ...LOAD_IDLE, swap: { share: 0.5, used: '4 GB', total: '8 GB' } }} />)
+    expect(meter.getByRole('button').getAttribute('aria-label')).toBe('CPU 7%, MEM 42%')
+    expect(meter.container.textContent).toBe('CPUMEM')
+  })
+
   it('rounds a share to a whole percent, within 0 to 100', () => {
     expect([percent(-0.1), percent(0.555), percent(2)]).toEqual([0, 56, 100])
   })
