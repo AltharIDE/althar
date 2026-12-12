@@ -205,6 +205,12 @@ export const text = {
   ],
   classicSteps: ['Set when it runs out.', 'Generate token, then copy it.'],
   gitlabSteps: ['Set when it runs out.', 'Create token, then copy it.'],
+  /** A company's own GitLab, which may sign in through its single sign-on: that comes first, then the token page. */
+  gitlabServerSteps: (host: string) => [
+    `Sign in to ${host} if it asks, with your company’s single sign-on where it uses one.`,
+    'Set when it runs out.',
+    'Create token, then copy it.',
+  ],
   bitbucketSteps: [
     'Create API token with scopes.',
     'Name it Althar, and set when it runs out.',
@@ -1080,7 +1086,7 @@ function MakeBody({
         <>
           {openPage(text.open(host))}
           <ConnectText tone="note">{text.gitlabFilled}</ConnectText>
-          <ConnectSteps items={text.gitlabSteps} />
+          <ConnectSteps items={host === 'gitlab.com' ? text.gitlabSteps : text.gitlabServerSteps(host)} />
           {waitingForToken(watched)}
         </>
       )

@@ -48,6 +48,7 @@ import type { Heard } from '../../shared/items/heard'
 import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import type { Streamed } from '../../shared/thread/thread'
 import { useServices } from '../../data/Services'
+import { openHostPage } from '../../shared/window/links'
 
 /*
  * A task's view model: its conversation, as every thread with a composer
@@ -132,6 +133,12 @@ export interface ErrorMore {
   readonly detail: string | null
 }
 
+/** A merge here held back by the person's own checkout: its repository, by its slug, and the branch it has checked out; null where unsaid. */
+export interface MergeBlocked {
+  readonly repository: string | null
+  readonly checkedOut: string | null
+}
+
 export interface TaskModel {
   /** The thread's head and the items read so far, oldest first. */
   readonly snapshot: ThreadSnapshot | null
@@ -151,6 +158,12 @@ export interface TaskModel {
   /** The files merging it here conflicts in, after a merge that couldn't go ahead for that; null otherwise. */
   readonly conflict: string | null
   readonly dismissConflict: () => void
+  /**
+   * The error is a merge here refused for what the person has in their own checkout, changed or untracked: theirs to put
+   * right, in the repository it names (by its slug, null where it names none) and its working tree that has the branch it
+   * names checked out, or to go by a pull request instead. Null once the error is another's.
+   */
+  readonly mergeBlocked: MergeBlocked | null
   /** The pull request a push was refused by for commits on it that aren't on the branch, by its address; null otherwise. */
   readonly refused: string | null
   /** Of its pull requests being accepted in turn, the one merging now, by its address; null otherwise. */
@@ -325,8 +338,12 @@ export interface TaskModel {
   readonly pushHere: () => Promise<void>
   /** Try again, where its worker's last push failed: the worker pushes its branch, and the home takes it in. */
   readonly pushFromWorker: () => Promise<void>
-  /** Pushes its branch to its repositories' remotes, up to the heads shown, with the person's own git. */
-  readonly pushBranch: () => Promise<void>
+  /**
+   * Pushes its branch to its repositories' remotes, up to the heads shown, with the person's own git. Given `open`, only that
+   * repository's (by its slug), then opens its page in the browser, the host's own for a new pull request from it, which so
+   * isn't missing a commit. Not where the push failed.
+   */
+  readonly pushBranch: (open?: { readonly repository: string; readonly url: string }) => Promise<void>
   /**
    * Accepts its pull requests: merges each on its host in turn, at the head
    * the person saw, and stops at the first that is refused, so the rest
@@ -507,6 +524,8 @@ export const useTask = (threadId: string): TaskModel => {
   const [shipPressed, setShipPressed] = useState<ShipUnderWay | null>(null)
   const [shipRerouted, setShipRerouted] = useState<ShipRoute | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
+  // A merge here refused for the person's own checkout: its words, so it holds only while that is the error, and where.
+  const [blocked, setBlocked] = useState<(MergeBlocked & { readonly message: string }) | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [merging, setMerging] = useState<string | null>(null)
   const [mergeFailed, setMergeFailed] = useState<string | null>(null)
@@ -623,6 +642,7 @@ export const useTask = (threadId: string): TaskModel => {
     errorMore: error !== null && gitSaid !== null && error === gitSaid.message ? { why: gitSaid.why, detail: gitSaid.detail } : null,
     conflict,
     dismissConflict: () => setConflict(null),
+    mergeBlocked: blocked !== null && error === blocked.message ? { repository: blocked.repository, checkedOut: blocked.checkedOut } : null,
     refused,
     merging: merging !== null && takenOut.has(merging) ? null : merging,
     mergeRefused: error === null ? null : mergeFailed,
@@ -976,12 +996,20 @@ export const useTask = (threadId: string): TaskModel => {
     mergeHere: () =>
       act(async () => {
         setConflict(null)
+        setBlocked(null)
         if (snapshot === null) return
         try {
           await client.mergeHere({ taskId: snapshot.task.id, heads: headsOf(snapshot.task.here) })
         } catch (failure) {
           // Conflicting with the default branch is the lead's to settle: the window offers to ask it.
           if (failure instanceof ApiError && refusedAs(failure, 'CantMerge', 'conflicts')) setConflict(failure.detail ?? '')
+          // What the person has in their own checkout is theirs: the window offers to open it, or a pull request instead.
+          if (failure instanceof ApiError && (refusedAs(failure, 'CantMerge', 'busy') || refusedAs(failure, 'CantMerge', 'untracked')))
+            setBlocked({
+              message: messageOf(failure),
+              repository: failure.code?._tag === 'CantMerge' ? (failure.code.repository ?? null) : null,
+              checkedOut: failure.code?._tag === 'CantMerge' ? (failure.code.checkedOut ?? null) : null,
+            })
           throw failure
         }
       }, doing.mergeHere),
@@ -995,14 +1023,20 @@ export const useTask = (threadId: string): TaskModel => {
         (task) => ({ ...task, notHome: null }),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    pushBranch: () =>
+    pushBranch: (open) =>
       act(async () => {
         if (snapshot === null) return
-        // Each repository with a remote, at the head the person saw: a commit the lead made since isn't pushed unseen.
+        // Each repository with a remote, at the head the person saw: a commit the lead made since isn't pushed unseen. For a
+        // page to open, only that one's: its siblings aren't published unasked, nor can one of theirs refused hold it back.
         const heads = snapshot.task.here.flatMap((repo) =>
-          repo.remote == null || repo.head === null ? [] : [{ repository: repo.repository, head: repo.head }],
+          repo.remote == null || repo.head === null || (open !== undefined && repo.repository !== open.repository)
+            ? []
+            : [{ repository: repo.repository, head: repo.head }],
         )
+        if (heads.length === 0) return
         await client.pushBranch({ taskId: snapshot.task.id, heads })
+        // Pushed, or it would have thrown: its page opens on what it now has.
+        if (open !== undefined) openHostPage(open.url)
       }, doing.pushBranch),
     accept: (pressed) => {
       // One already under way, wherever it was pressed, isn't merged again.

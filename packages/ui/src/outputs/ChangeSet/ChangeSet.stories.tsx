@@ -342,14 +342,27 @@ export const NightlyCheckPushed: Story = {
   },
 }
 
-/** Althar can't open its pull request until GitHub is connected: connecting is the button, pushing it alone stays quiet. */
+/**
+ * Althar can't open its pull request until GitHub is connected: connecting is the button, and pushing it alone, or opening its
+ * pull request on GitHub's own page, stays quiet; that page pushes the branch first, as GitHub lacks two of its commits.
+ */
 export const NotConnected: Story = {
   args: {
     ...CHANGE_NIGHTLY,
+    prs: [
+      {
+        ...(CHANGE_NIGHTLY.prs[0] ?? { repo: 'althar', files: [] }),
+        newPullRequest: {
+          url: 'https://github.com/AltharIDE/althar/compare/main...althar/nightly-dependency-check-27-oct?expand=1',
+          host: 'GitHub',
+          onOpen: open,
+        },
+      },
+    ],
     checks: undefined,
     review: undefined,
     remote: { name: 'origin', pushed: false, ahead: 2 },
-    note: 'Althar opens its pull request once GitHub is connected.',
+    note: 'Althar opens and follows its pull request once GitHub is connected.',
     push: (
       <Button variant="quiet" size="small">
         Push to origin
@@ -358,7 +371,122 @@ export const NotConnected: Story = {
     actions: <Button variant="signal">Connect GitHub</Button>,
   },
   parameters: { width: ALONE },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.queryByRole('link', { name: /Open on GitHub/ })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Push and open on GitHub' }))
+    await expect(open).toHaveBeenCalled()
+  },
 }
+
+/**
+ * The person's own GitLab, which no one connected: Connect GitLab leads, a line says what connecting gives, and GitLab's own
+ * page for a merge request is the quiet way past it, pushing the commit GitLab doesn't have first.
+ */
+export const SelfHostedGitLab: Story = {
+  args: {
+    ...CHANGE_REDIRECTS,
+    prs: [
+      {
+        ...(CHANGE_REDIRECTS.prs[0] ?? { repo: 'frontend', files: [] }),
+        newPullRequest: {
+          url: 'https://gitlab.fnt.dev/fnt/frontend/-/merge_requests/new?merge_request%5Bsource_branch%5D=althar%2Ffnt-225',
+          host: 'GitLab',
+          onOpen: open,
+        },
+      },
+    ],
+    checks: undefined,
+    review: undefined,
+    remote: { name: 'origin', pushed: true, ahead: 1 },
+    note: 'Althar opens and follows its merge request once GitLab is connected.',
+    push: (
+      <Button variant="quiet" size="small" onClick={push}>
+        Push to origin
+      </Button>
+    ),
+    actions: (
+      <>
+        <Button variant="signal">Connect GitLab</Button>
+        <Button>Merge into main on this computer</Button>
+      </>
+    ),
+  },
+  parameters: { width: ALONE },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('button', { name: 'Connect GitLab' })).toBeInTheDocument()
+    await expect(c.getByText('Althar opens and follows its merge request once GitLab is connected.')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Push and open on GitLab' })).toBeInTheDocument()
+  },
+}
+
+/** The same beside what it made. */
+export const SelfHostedGitLabBeside: Story = { args: SelfHostedGitLab.args }
+
+/** GitLab's page, pressed: the branch going up, then the page opens. */
+export const PushingThenOpening: Story = {
+  args: {
+    ...SelfHostedGitLab.args,
+    prs: [
+      {
+        ...(CHANGE_REDIRECTS.prs[0] ?? { repo: 'frontend', files: [] }),
+        newPullRequest: { url: 'https://gitlab.fnt.dev/fnt/frontend/-/merge_requests/new', host: 'GitLab', onOpen: open, busy: true },
+      },
+    ],
+  },
+  parameters: { width: ALONE },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Push and open on GitLab' })).toBeDisabled()
+  },
+}
+
+/**
+ * fnt's two repositories on its GitLab, no one connected: each says what it needs, engine its one commit, frontend all of it, and
+ * each its page, which pushes first.
+ */
+export const SeveralNeeds: Story = {
+  args: {
+    ...CHANGE_BRANCH,
+    branch: 'althar/fnt-231-prompt-debugging',
+    checks: undefined,
+    review: undefined,
+    prs: [
+      {
+        repo: 'engine',
+        files: [
+          { path: 'engine/src/prompts/debug.py', add: 64, del: 3 },
+          { path: 'engine/tests/test_debug.py', add: 41, del: 0 },
+        ],
+        needs: '1 commit not pushed',
+        newPullRequest: { url: 'https://gitlab.fnt.dev/fnt/engine/-/merge_requests/new', host: 'GitLab', onOpen: open },
+      },
+      {
+        repo: 'frontend',
+        files: [{ path: 'frontend/app/debug/page.tsx', add: 88, del: 0 }],
+        needs: 'Not pushed yet',
+        newPullRequest: { url: 'https://gitlab.fnt.dev/fnt/frontend/-/merge_requests/new', host: 'GitLab', onOpen: open },
+      },
+    ],
+    note: 'Althar opens and follows their merge requests once GitLab is connected.',
+    actions: (
+      <>
+        <Button variant="signal">Connect GitLab</Button>
+        <Button>Merge both into main on this computer</Button>
+      </>
+    ),
+  },
+  parameters: { width: ALONE },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('1 commit not pushed')).toBeInTheDocument()
+    await expect(c.getByText('Not pushed yet')).toBeInTheDocument()
+    await expect(c.getAllByRole('button', { name: 'Push and open on GitLab' })).toHaveLength(2)
+  },
+}
+
+/** The same beside what it made: each repository's line wraps under its name. */
+export const SeveralNeedsBeside: Story = { args: SeveralNeeds.args }
 
 /** Althar can tell no code host for it, its remote on a host it doesn't know: the card says so, beside merging it here. */
 export const NoCodeHost: Story = {
@@ -405,7 +533,7 @@ export const BranchPushed: Story = {
     const c = within(canvasElement)
     await expect(c.queryByText(/pushed|origin/)).toBeNull()
     await expect(c.getByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument()
-    await expect(c.getByRole('link', { name: /Open a pull request on GitHub/ })).toHaveAttribute(
+    await expect(c.getByRole('link', { name: /Open on GitHub/ })).toHaveAttribute(
       'href',
       'https://github.com/kestrel/api/compare/main...althar/return-409-on-reuse?expand=1',
     )
@@ -444,6 +572,26 @@ export const RefusedHere: Story = {
 /** The same alone on the page: every path whole. */
 export const RefusedHereAlone: Story = { args: RefusedHere.args, parameters: { width: ALONE } }
 
+/** Merging it here refused for what the person has in their checkout: why, and a terminal there; connecting, which goes by a merge request instead, leads the card. */
+export const BlockedHere: Story = {
+  args: {
+    ...RefusedHere.args,
+    note: 'Althar opens and follows its merge request once GitLab is connected.',
+    actions: (
+      <>
+        <Button variant="signal">Connect GitLab</Button>
+        <Button>Merge into main on this computer</Button>
+      </>
+    ),
+    error: (
+      <>
+        Your main checkout has uncommitted changes to baseline.ts. <Button size="small">Open a terminal there</Button>
+      </>
+    ),
+  },
+  parameters: { width: ALONE },
+}
+
 /** Pushed, with changes the lead never committed: said, since no push takes them. */
 export const Uncommitted: Story = {
   args: { ...CHANGE_BRANCH, remote: { name: 'origin', pushed: true, ahead: 0 }, uncommitted: 2, actions: undefined },
@@ -473,7 +621,7 @@ export const BranchPushedSeveral: Story = {
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('link', { name: 'Open a pull request on GitHub' })).toBeInTheDocument()
+    await expect(c.getByRole('link', { name: 'Open on GitHub' })).toBeInTheDocument()
     await expect(c.getByRole('link', { name: 'Open a pull request' })).toBeInTheDocument()
   },
 }

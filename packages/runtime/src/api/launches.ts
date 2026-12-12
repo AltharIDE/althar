@@ -180,6 +180,8 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
             cols: input.cols,
             rows: input.rows,
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
+            ...(input.repository === undefined ? {} : { repository: input.repository }),
+            ...(input.checkedOut === undefined ? {} : { checkedOut: input.checkedOut }),
           }),
         ),
       // A terminal is the person's own shell, on the computer whose window or paired window opens it: a home runs it where its files are.

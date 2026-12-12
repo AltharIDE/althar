@@ -1120,4 +1120,47 @@ describe('following what a lead does with git', () => {
       assert.strictEqual(taken?.n, 0)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live(
+    'takes the pull request someone opened on the host’s own page from a task’s branch, once its host is connected and the task is looked at',
+    () => {
+      const { working, bare, github } = onGitHub()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const changes = yield* Changes
+        const projects = yield* Projects
+        identify(working, 'T', 't@t.test')
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+        const task = yield* projects.createTask({
+          envelope: yield* Runtime.envelope('task.create', {}),
+          projectId: project.projectId,
+          title: 'Add a retry',
+        })
+        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+        const path = worktree?.path ?? assert.fail('no worktree')
+        commit(path, 'retry.ts', 'retry')
+        const branch = git(path, 'rev-parse', '--abbrev-ref', 'HEAD')
+        // The person pushed it and opened its pull request on GitHub's own page, Althar not connected there.
+        git(path, 'push', '-q', bare, branch)
+        github.addPullRequest({ path: ['meridian', 'api'], title: 'Add a retry', author: 'you', source: branch, target: 'main' })
+        const taken = sql<{ n: number }>`
+        SELECT count(*) AS n FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+        WHERE w.task_id = ${task.taskId} AND c.branch = ${branch}`
+        const lookedAt = Effect.gen(function* () {
+          yield* changes.askRemotes(task.taskId)
+          yield* settle()
+        })
+        // Looked at, with no connection to ask: nothing is taken.
+        yield* lookedAt
+        assert.strictEqual((yield* taken)[0]?.n, 0)
+        // Connected, and looked at again: that one is its pull request, not a second opened beside it.
+        const instance = yield* Instance
+        yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+        yield* changes.askRemotes(task.taskId)
+        yield* until(taken, (rows) => rows[0]?.n === 1)
+        const opened = github.changes.filter((one) => one.source === branch)
+        assert.lengthOf(opened, 1)
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
 })

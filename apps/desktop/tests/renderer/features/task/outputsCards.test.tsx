@@ -2,7 +2,7 @@ import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ChangedFile, ChangeSummary, ThreadSnapshot } from '@althar/contracts'
+import { type ChangedFile, type ChangeSummary, THREAD_LINK_FEATURE, type ThreadSnapshot } from '@althar/contracts'
 
 import { Outputs } from '../../../../src/renderer/features/task/Outputs'
 import type { ShipModel } from '../../../../src/renderer/features/task/outputs/ShipControl'
@@ -44,6 +44,8 @@ const show = (
   snap: ThreadSnapshot,
   props: {
     error?: string | null
+    mergeBlocked?: { readonly repository: string | null; readonly checkedOut: string | null } | null
+    onOpenCheckout?: (blocked: { readonly repository: string | null; readonly checkedOut: string | null }) => void
     merging?: string | null
     mergeRefused?: string | null
     doing?: string | null
@@ -84,6 +86,8 @@ const show = (
       merging={props.merging ?? null}
       mergeRefused={props.mergeRefused ?? null}
       {...(props.whenGreen === undefined ? {} : { whenGreen: props.whenGreen })}
+      {...(props.mergeBlocked === undefined ? {} : { mergeBlocked: props.mergeBlocked })}
+      {...(props.onOpenCheckout === undefined ? {} : { onOpenCheckout: props.onOpenCheckout })}
       {...handlers}
     />,
     fakeClient().client,
@@ -596,5 +600,119 @@ describe('what a task changed, card by card', () => {
     show(task({ changes: [one], phase: 'running' }), { whenGreen })
     await userEvent.click(screen.getByRole('button', { name: 'Merge when checks pass' }))
     expect(whenGreen.onPress).toHaveBeenCalledWith(one.url, one.head ?? '')
+  })
+
+  describe('on a host Althar isn’t connected to', () => {
+    /** fnt's own GitLab, which no one connected: its server, as asking it found it. */
+    const GITLAB = { product: 'gitlab', name: 'GitLab', webUrl: 'https://gitlab.fnt.dev', connected: false } as const
+    const page = (name: string) => `https://gitlab.fnt.dev/fnt/${name}/-/merge_requests/new?merge_request%5Bsource_branch%5D=althar%2Fx`
+    const repo = (name: string, remote: { readonly pushed: boolean; readonly ahead: number | null } | null) => ({
+      repository: `fnt/${name}`,
+      name,
+      branch: 'main',
+      head: 'abc111',
+      remote: remote === null ? null : { name: 'origin', branch: 'althar/x', newPullRequest: page(name), ...remote },
+    })
+
+    it('leads with connecting that host, says what it gives, and keeps the host’s page quiet, pushing first', async () => {
+      const { onConnect, onPushBranch, onMergeHere } = show(
+        task({ commits: 1, files: [FILE], here: [repo('engine', { pushed: true, ahead: 1 })] }, { host: GITLAB }),
+      )
+      const card = screen.getByRole('article', { name: snapshot().task.title })
+      expect(within(card).getByText('Althar opens and follows its merge request once GitLab is connected.')).toBeTruthy()
+      // Connecting leads; merging here is the quieter choice under it.
+      const [lead] = within(card).getAllByRole('button', { name: /Connect GitLab|Merge into/ })
+      expect(lead?.textContent).toBe('Connect GitLab')
+      await userEvent.click(within(card).getByRole('button', { name: 'Connect GitLab' }))
+      expect(onConnect).toHaveBeenCalledOnce()
+      // GitLab lacks a commit: its page is pressed, not followed, and the branch goes up first.
+      expect(within(card).queryByRole('link', { name: /Open on GitLab/ })).toBeNull()
+      await userEvent.click(within(card).getByRole('button', { name: 'Push and open on GitLab' }))
+      expect(onPushBranch).toHaveBeenCalledWith({ repository: 'fnt/engine', url: page('engine') })
+      expect(onMergeHere).not.toHaveBeenCalled()
+    })
+
+    it('pushes nothing for the host’s page while the branch’s commits wait for Ship, and links it once its remote has them all', async () => {
+      const held = { since: '2026-11-10T09:00:00.000Z', commits: 1 }
+      const { onPushBranch } = show(
+        task({ commits: 1, files: [FILE], held, here: [repo('engine', { pushed: true, ahead: 1 })] }, { host: GITLAB }),
+      )
+      const card = screen.getByRole('article', { name: snapshot().task.title })
+      expect(within(card).getByText('Connect GitLab to ship these commits.')).toBeTruthy()
+      expect(within(card).queryByRole('button', { name: /Push and open/ })).toBeNull()
+      expect(within(card).queryByRole('link', { name: /Open on GitLab/ })).toBeNull()
+      expect(onPushBranch).not.toHaveBeenCalled()
+      cleanup()
+      show(task({ commits: 1, files: [FILE], held, here: [repo('engine', { pushed: true, ahead: 0 })] }, { host: GITLAB }))
+      expect(screen.getByRole('link', { name: 'Open on GitLab' }).getAttribute('href')).toBe(page('engine'))
+    })
+
+    it('links the host’s page as it is where its remote has all of the branch, opened as a page worked out from its remote', async () => {
+      const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+      // A company's own GitLab over plain http, which the window's other links may not open.
+      const plain = 'http://git.fnt.local/fnt/engine/-/merge_requests/new'
+      const engine = repo('engine', { pushed: true, ahead: 0 })
+      const remote = engine.remote === null ? null : { ...engine.remote, newPullRequest: plain }
+      show(task({ commits: 1, files: [FILE], here: [{ ...engine, remote }] }, { host: { ...GITLAB, webUrl: 'http://git.fnt.local' } }))
+      const link = screen.getByRole('link', { name: 'Open on GitLab' })
+      expect(link.getAttribute('href')).toBe(plain)
+      expect(screen.queryByRole('button', { name: /Push and open/ })).toBeNull()
+      await userEvent.click(link)
+      expect(opened).toHaveBeenCalledWith(plain, '_blank', THREAD_LINK_FEATURE)
+      opened.mockRestore()
+    })
+
+    it('says what each repository of several needs: its commits, all of it, or none of a remote', () => {
+      show(
+        task(
+          {
+            commits: 3,
+            files: [{ ...FILE, path: 'engine/src/debug.py' }],
+            here: [repo('engine', { pushed: true, ahead: 1 }), repo('frontend', { pushed: false, ahead: 2 }), repo('notes', null)],
+          },
+          { host: GITLAB },
+        ),
+      )
+      const card = screen.getByRole('article', { name: snapshot().task.title })
+      expect(within(card).getByText('Althar opens and follows their merge requests once GitLab is connected.')).toBeTruthy()
+      expect(within(card).getByText('1 commit not pushed')).toBeTruthy()
+      expect(within(card).getByText('Not pushed yet')).toBeTruthy()
+      expect(within(card).getByText('Only on this computer')).toBeTruthy()
+      expect(within(card).getAllByRole('button', { name: 'Push and open on GitLab' })).toHaveLength(2)
+    })
+
+    it('offers no page of the host’s once it is connected: Althar opens it', () => {
+      show(
+        task({ commits: 1, files: [FILE], here: [repo('engine', { pushed: true, ahead: 0 })] }, { host: { ...GITLAB, connected: true } }),
+      )
+      expect(screen.queryByRole('link', { name: /Open on GitLab/ })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Open a draft pull request' })).toBeTruthy()
+    })
+  })
+
+  it('offers a terminal in the checkout of the repository whose own changes hold a merge here back', async () => {
+    const onOpenCheckout = vi.fn()
+    const here = [
+      { repository: 'fnt/engine', name: 'engine', branch: 'main', head: 'abc111' },
+      { repository: 'fnt/frontend', name: 'frontend', branch: 'main', head: 'def222' },
+    ]
+    show(task({ commits: 1, files: [FILE], here }, { host: null }), {
+      error: 'Your frontend’s main checkout has uncommitted changes to baseline.ts.',
+      mergeBlocked: { repository: 'fnt/frontend', checkedOut: 'main' },
+      onOpenCheckout,
+    })
+    expect(screen.getByRole('alert').textContent).toContain('Your frontend’s main checkout has uncommitted changes to baseline.ts.')
+    await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Open a terminal there' }))
+    expect(onOpenCheckout).toHaveBeenCalledWith({ repository: 'fnt/frontend', checkedOut: 'main' })
+  })
+
+  it('offers no terminal beside an error that isn’t a merge held back by the checkout', () => {
+    const here = [{ repository: 'fnt/engine', name: 'engine', branch: 'main', head: 'abc111' }]
+    show(task({ commits: 1, files: [FILE], here }, { host: null }), {
+      error: 'origin refused the push.',
+      mergeBlocked: null,
+      onOpenCheckout: vi.fn(),
+    })
+    expect(within(screen.getByRole('alert')).queryByRole('button', { name: 'Open a terminal there' })).toBeNull()
   })
 })

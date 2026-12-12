@@ -8659,6 +8659,16 @@
               "enum": ["CantMerge"],
               "type": "string"
             },
+            "checkedOut": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "detail": {
               "type": "string"
             },
@@ -8669,6 +8679,16 @@
               "type": "array"
             },
             "into": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository": {
               "anyOf": [
                 {
                   "type": "string"
@@ -36414,6 +36434,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "checkedOut": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cols": {
             "maximum": 2000,
             "minimum": 2,
@@ -36437,6 +36467,16 @@
           },
           "projectId": {
             "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rows": {
             "maximum": 2000,

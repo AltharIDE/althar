@@ -36,8 +36,21 @@ export interface PullRequest {
   repo: string
   /** None for a repository whose work stays on its branch. */
   number?: number
-  /** For work on its branch, where this repository's remote has it: the host's page for a new pull request from it, and the host's name where known. */
-  newPullRequest?: { readonly url: string; readonly host?: string }
+  /**
+   * For work on its branch, where Althar can't open its pull request: the host's page for a new one from it, and the host's
+   * name where known, a quiet link. With `onOpen`, its remote lacks some of the branch: pressed, it pushes the branch first
+   * (`busy` meanwhile), then opens the page, so a pull request made there isn't missing a commit. Without it, a link; with
+   * `onFollow`, followed that way rather than the browser's, where the app opens such a page its own way.
+   */
+  newPullRequest?: {
+    readonly url: string
+    readonly host?: string
+    readonly onOpen?: () => void
+    readonly onFollow?: () => void
+    readonly busy?: boolean
+  }
+  /** In a task of several, what this repository needs before its pull request can open, in a few words: 2 commits not pushed. */
+  needs?: string
   /** Where it lives on the code host; a link only when it is http or https. */
   url?: string
   files: readonly ChangedFile[]
@@ -62,8 +75,9 @@ export interface ChangeSetText {
   /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
   unpushed: (n: number) => string
   uncommitted: (n: number) => string
-  /** The host's page for a new pull request from the branch, pushed without a connection. */
+  /** The host's page for a new pull request from the branch, without a connection: as it is, or pushed first. */
   newPullRequest: (host: string | undefined) => string
+  pushAndOpen: (host: string | undefined) => string
   checksPassed: (n: number, skipped?: number) => string
   checksFailed: (names: readonly string[]) => string
   checksRunning: (passed: number, total: number) => string
@@ -96,7 +110,8 @@ export const changeSetText: ChangeSetText = {
   onHostLabel: (repo, n, host) => `Open ${repo} #${n} on ${host}`,
   unpushed: (n) => (n === 1 ? '1 commit not pushed' : `${n.toLocaleString('en-US')} commits not pushed`),
   uncommitted: (n) => (n === 1 ? 'Uncommitted changes in 1 file' : `Uncommitted changes in ${n.toLocaleString('en-US')} files`),
-  newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open a pull request on ${host}`),
+  newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open on ${host}`),
+  pushAndOpen: (host) => (host === undefined ? 'Push and open a pull request' : `Push and open on ${host}`),
   checksPassed: (n, skipped = 0) => {
     const ran = n - skipped
     if (skipped === 0) return n === 1 ? '1 check passed' : `${n} checks passed`
@@ -269,7 +284,8 @@ const nameOf = (repo: string) => repo.slice(repo.lastIndexOf('/') + 1)
 
 /**
  * Its pull requests, each the one link to its host, with where it stands where it isn't open. Work with none: its branch, what of
- * it isn't pushed, and, where Althar can't open its pull request, the host's page for one.
+ * it isn't pushed, and, where Althar can't open its pull request, the host's page for one; in a task of several, each
+ * repository in a line of its own, with what it needs.
  */
 function Head({
   state,
@@ -321,7 +337,7 @@ function Head({
   const ahead = state === ChangeState.Branch ? (remote?.ahead ?? 0) : 0
   const pages = prs.flatMap((pr) => {
     const url = pr.newPullRequest === undefined ? undefined : safeHref(pr.newPullRequest.url)
-    return url === undefined ? [] : [{ repo: pr.repo, url, host: pr.newPullRequest?.host }]
+    return url === undefined || pr.newPullRequest === undefined ? [] : [{ repo: pr.repo, ...pr.newPullRequest, url }]
   })
   const [page] = pages
   return (
@@ -345,10 +361,7 @@ function Head({
       {state === ChangeState.Branch && uncommitted > 0 && <p className={s.standing}>{t.uncommitted(uncommitted)}</p>}
       {!several && page !== undefined && (
         <p className={s.standing}>
-          <a className={s.page} href={page.url} target="_blank" rel="noreferrer">
-            {t.newPullRequest(page.host)}
-            <Icon name="external" size={10} />
-          </a>
+          <HostPage page={page} t={t} />
         </p>
       )}
       {several &&
@@ -357,16 +370,52 @@ function Head({
           return (
             <p key={pr.repo} className={s.repo}>
               <span className={s.repoName}>{pr.repo}</span>
-              {its !== undefined && (
-                <a className={s.page} href={its.url} target="_blank" rel="noreferrer">
-                  {t.newPullRequest(its.host)}
-                  <Icon name="external" size={10} />
-                </a>
+              {(pr.needs !== undefined || its !== undefined) && (
+                <span className={s.needs}>
+                  {pr.needs !== undefined && <span>{pr.needs}</span>}
+                  {its !== undefined && <HostPage page={its} t={t} />}
+                </span>
               )}
             </p>
           )
         })}
     </div>
+  )
+}
+
+/** The host's page for a new pull request, quietly: a link, or, where the branch goes up first, a press that pushes and then opens it. */
+function HostPage({
+  page,
+  t,
+}: {
+  page: NonNullable<PullRequest['newPullRequest']>
+  t: Pick<ChangeSetText, 'newPullRequest' | 'pushAndOpen'>
+}) {
+  if (page.onOpen === undefined)
+    return (
+      <a
+        className={s.page}
+        href={page.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={
+          page.onFollow === undefined
+            ? undefined
+            : (event) => {
+                event.preventDefault()
+                page.onFollow?.()
+              }
+        }
+      >
+        {t.newPullRequest(page.host)}
+        <Icon name="external" size={10} />
+      </a>
+    )
+  return (
+    <button type="button" className={s.page} disabled={page.busy === true} aria-busy={page.busy === true} onClick={page.onOpen}>
+      {t.pushAndOpen(page.host)}
+      <Icon name="external" size={10} />
+    </button>
   )
 }
 

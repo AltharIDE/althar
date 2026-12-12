@@ -15,6 +15,8 @@ import { CliElsewhere, CliSignedOut, Connections, OtherAccount } from '../../src
 import { CliUnanswered } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Projects } from '../../src/workspace/projects/projects'
+import { Changes } from '../../src/workflow/changes/changes'
+import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Secrets } from '../../src/connections/secrets'
 import { fakeConnectors, HOST, hosted, repository, runtime } from '../support/support'
@@ -399,6 +401,155 @@ describe('connecting', () => {
       })
     }).pipe(Effect.provide(layer))
   })
+
+  it.live('names a company’s own server no one connected once it was asked what it is, as where a remote is and the project’s host', () => {
+    const gitlab = makeFakeService({ product: 'gitlab' })
+    const halyard = 'https://git.halyard.test'
+    const asked: Array<string> = []
+    const fetch: Fetch = async (url) => {
+      asked.push(url)
+      if (url === `${halyard}/api/v4/version`) return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+      throw new Error('No network in tests')
+    }
+    const layer = runtime(
+      ':memory:',
+      {},
+      { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+    )
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const projects = yield* Projects
+      const working = repository()
+      execFileSync('git', ['remote', 'add', 'origin', `${halyard}/team/api.git`], { cwd: working })
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const remote = `git@git.halyard.test:team/api.git`
+      // Not asked yet: a host Althar knows nothing on.
+      assert.isNull((yield* connections.placeOf(remote))?.code ?? null)
+      assert.isNull(yield* (yield* Changes).hostFor(project.projectId))
+      // Asked, it answers as a GitLab: where the remote is, by its server's address, and the project's host to connect.
+      assert.isTrue(yield* connections.learnServers([remote, '/a/local/path', 'https://github.com/team/api.git']))
+      assert.deepStrictEqual(yield* connections.placeOf(remote), {
+        host: 'git.halyard.test',
+        path: ['team', 'api'],
+        code: { product: 'gitlab', name: 'GitLab', hosted: false },
+        url: `${halyard}/team/api`,
+        connection: null,
+        server: halyard,
+      })
+      assert.deepStrictEqual(yield* (yield* Changes).hostFor(project.projectId), {
+        product: 'gitlab',
+        name: 'GitLab',
+        webUrl: halyard,
+        connected: false,
+      })
+      // Once a launch: asked again, it learns nothing new, and asks nothing; a host that answers as nothing is asked once too.
+      const before = asked.length
+      assert.isFalse(yield* connections.learnServers([remote]))
+      assert.strictEqual(asked.length, before)
+      assert.isFalse(yield* connections.learnServers(['https://nowhere.test/team/api.git']))
+      const after = asked.length
+      assert.isFalse(yield* connections.learnServers(['https://nowhere.test/team/api.git']))
+      assert.strictEqual(asked.length, after)
+      assert.isNull((yield* connections.placeOf('https://nowhere.test/team/api.git'))?.code ?? null)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live('tells two servers on one host apart by the port and path their remotes name: found, connected, and its API’s path', () => {
+    const gitlab = makeFakeService({ product: 'gitlab' })
+    const first = 'https://git.twin.test:8443'
+    const second = 'https://git.twin.test:9443/gitlab'
+    const fetch: Fetch = async (url) => {
+      if (url === `${first}/api/v4/version` || url === `${second}/api/v4/version`)
+        return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+      if (url === 'https://git.twin.test:9443/api/v4/version') return new Response('<html></html>', { status: 404 })
+      throw new Error('No network in tests')
+    }
+    const layer = runtime(
+      ':memory:',
+      {},
+      { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+    )
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const instance = yield* Instance
+      const onFirst = `${first}/team/api.git`
+      const onSecond = `${second}/team/api.git`
+      // The first found doesn't stand for the second, on the same host.
+      assert.isTrue(yield* connections.learnServers([onFirst]))
+      assert.isTrue(yield* connections.learnServers([onSecond]))
+      assert.strictEqual((yield* connections.placeOf(onFirst))?.server, first)
+      assert.deepInclude(yield* connections.placeOf(onSecond), { server: second, path: ['team', 'api'], url: `${second}/team/api` })
+      // Connected on the first, it is the first's remote it reaches; the second's still needs connecting.
+      yield* connections.connectToken({ product: 'gitlab', webUrl: first, token: 'glpat-first', actorId: instance.personId })
+      assert.deepInclude(yield* connections.hostOf([onFirst]), { path: ['team', 'api'] })
+      assert.isNull(yield* connections.hostOf([onSecond]))
+      assert.isNull((yield* connections.placeOf(onSecond))?.connection ?? null)
+      assert.strictEqual((yield* connections.placeOf(onSecond))?.server, second)
+      // Connected on the second too: its repository is found by the path its API knows, under the server's own.
+      yield* connections.connectToken({ product: 'gitlab', webUrl: second, token: 'glpat-second', actorId: instance.personId })
+      const there = yield* connections.hostOf([onSecond])
+      assert.deepInclude(there, { path: ['team', 'api'], remote: onSecond })
+      assert.notStrictEqual(there?.connectionId, (yield* connections.hostOf([onFirst]))?.connectionId)
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.live(
+    'asks the server a web remote names, its port and the path it lives under included, and opens GitLab’s page for a merge request there',
+    () => {
+      const gitlab = makeFakeService({ product: 'gitlab' })
+      const under = 'https://git.halyard.test:8443/gitlab'
+      const plain = 'http://git.plain.test'
+      const fetch: Fetch = async (url) => {
+        if (url === `${under}/api/v4/version` || url === `${plain}/api/v4/version`)
+          return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+        // The server's root answers, as a GitLab under a path's host does, with a page that isn't GitLab's API.
+        if (url === 'https://git.halyard.test:8443/api/v4/version') return new Response('<html></html>', { status: 404 })
+        throw new Error('No network in tests')
+      }
+      const layer = Queries.layer.pipe(
+        Layer.provideMerge(
+          runtime(
+            ':memory:',
+            {},
+            { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+          ),
+        ),
+      )
+      return Effect.gen(function* () {
+        const connections = yield* Connections
+        const projects = yield* Projects
+        const sql = yield* SqlClient.SqlClient
+        const working = repository()
+        const remote = `${under}/team/api.git`
+        execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: working })
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+        // On its port, under its path: asked there, not at the host's HTTPS root.
+        assert.isTrue(yield* connections.learnServers([remote]))
+        assert.deepInclude(yield* connections.placeOf(remote), { path: ['team', 'api'], url: `${under}/team/api`, server: under })
+        // Over plain HTTP, as written.
+        assert.isTrue(yield* connections.learnServers([`${plain}/team/web.git`]))
+        assert.strictEqual((yield* connections.placeOf(`${plain}/team/web.git`))?.server, plain)
+        // A task on it: the card's page for a merge request is GitLab's, though the server isn't called gitlab.
+        const task = yield* projects.createTask({
+          envelope: yield* Runtime.envelope('task.create', {}),
+          projectId: project.projectId,
+          title: 'Add a retry',
+        })
+        const [worktree] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${task.taskId}`
+        const path = worktree?.path ?? assert.fail('no worktree')
+        writeFileSync(join(path, 'retry.ts'), 'retry\n')
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'add', '.'], { cwd: path })
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'Retry'], { cwd: path })
+        const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: path }).toString().trim()
+        const snapshot = yield* (yield* Queries).thread(task.threadId, {})
+        assert.strictEqual(
+          snapshot.task.here[0]?.remote?.newPullRequest,
+          `${under}/team/api/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}&merge_request%5Btarget_branch%5D=main`,
+        )
+        assert.deepInclude(snapshot.host, { product: 'gitlab', webUrl: under, connected: false })
+      }).pipe(Effect.provide(layer))
+    },
+  )
 
   it.live('takes the email the projects commit with for a token that goes with one; and says when the account isn’t there', () => {
     const jira = makeFakeService({ product: 'jira_cloud', account: { id: 'u1', login: 'you@northwind.io', name: 'You' } })

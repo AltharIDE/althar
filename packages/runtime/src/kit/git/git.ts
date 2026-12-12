@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, posix, resolve, sep } from 'node:path'
+import { dirname, join, posix, resolve, sep, win32 } from 'node:path'
 
 import type { ChangeTarget } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
@@ -1258,3 +1258,16 @@ export const remoteBranches = (repository: string, remote: string, first: string
     }),
     Effect.orElseSucceed(() => [first]),
   )
+
+/**
+ * The working tree of `root`'s repository that has `branch` checked out, if
+ * any. Asked of the branch alone, so nothing is parsed out of a listing where
+ * a path could pass for something else: git 2.23 has it, where `worktree
+ * list -z` needs 2.36, older than some installs' system git.
+ */
+export const checkedOut = (root: string, branch: string) =>
+  Effect.map(gitExactly(root, 'for-each-ref', '--format=%(worktreepath)', `refs/heads/${branch}`), (said) => {
+    const path = said.endsWith('\n') ? said.slice(0, -1) : said
+    // Git on Windows writes it with `/` (C:/Users/…): written as Windows does, it is the path Althar knows the checkout by.
+    return path === '' ? null : process.platform === 'win32' ? win32.normalize(path) : path
+  })

@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type Product, type Service, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import { ApiError, type Product, type Service, THREAD_LINK_FEATURE, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { Brand, IssuePriority, IssueStatus } from '@althar/ui/foundations'
 
 import { useConnections } from '../../../../src/renderer/features/connections/useConnections'
@@ -282,6 +282,106 @@ describe('connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open git.kestrel.dev’s token page' }))
     expect(open).toHaveBeenCalledWith('https://git.kestrel.dev/settings/tokens/new', '_blank')
     open.mockRestore()
+  })
+
+  it('opens on the company’s own server a task’s remote names, its address filled in, and says single sign-on is fine', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const gitlab = {
+      ...connectionList.products[0]!,
+      product: 'gitlab' as const,
+      service: 'gitlab' as const,
+      name: 'GitLab',
+      tracker: true,
+      hostedUrl: 'https://gitlab.com',
+      tokenPrefixes: ['glpat-'],
+    }
+    const place = {
+      product: 'gitlab' as const,
+      webUrl: 'https://gitlab.fnt.dev',
+      project: 'fnt',
+      remote: 'origin',
+      repositories: ['fnt/engine'],
+    }
+    const tokens = 'https://gitlab.fnt.dev/-/user_settings/personal_access_tokens?name=Althar+for+fnt&scopes=api'
+    const { client } = fakeClient({
+      listConnections: vi.fn(async () => ({ ...connectionList, products: [gitlab], places: [place] })),
+      getConnectGuide: vi.fn(async () => ({
+        service: 'gitlab' as const,
+        places: [place],
+        clis: [],
+        email: null,
+        tokenPages: [{ product: 'gitlab' as const, webUrl: 'https://gitlab.fnt.dev', url: tokens }],
+      })),
+      findServer: vi.fn(async () => ({ product: 'gitlab' as const, webUrl: 'https://gitlab.fnt.dev', reason: null, tokenPage: tokens })),
+    })
+    const onClose = vi.fn()
+    withServices(<ConnectPanel service="gitlab" instanceUrl="https://gitlab.fnt.dev" onClose={onClose} />, client)
+    // Straight to its server, not the ways: the address its remote names, asked what answers there.
+    expect(await screen.findByLabelText('Server address')).toHaveProperty('value', 'https://gitlab.fnt.dev')
+    expect(screen.queryByRole('group', { name: 'Ways to connect GitLab' })).toBeNull()
+    expect(await screen.findByText(/GitLab answers at gitlab\.fnt\.dev/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Make a token' }))
+    expect(screen.getByText('Sign in to gitlab.fnt.dev if it asks, with your company’s single sign-on where it uses one.')).toBeTruthy()
+    expect(screen.getByText('Opens with the api scope ticked.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Open gitlab.fnt.dev’s token page' }))
+    expect(open).toHaveBeenCalledWith(tokens, '_blank')
+    // Back from its start is the ways, which the walk skipped; not the panel closed.
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByRole('group', { name: 'Ways to connect GitLab' })).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('opens on the one of two servers on a host the task’s remote names, by its address, and its token page over plain http', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const gitlab = {
+      ...connectionList.products[0]!,
+      product: 'gitlab' as const,
+      service: 'gitlab' as const,
+      name: 'GitLab',
+      tracker: true,
+      hostedUrl: 'https://gitlab.com',
+      tokenPrefixes: ['glpat-'],
+    }
+    const placeAt = (webUrl: string, project: string) => ({
+      product: 'gitlab' as const,
+      webUrl,
+      project,
+      remote: 'origin',
+      repositories: ['team/api'],
+    })
+    const places = [placeAt('http://git.fnt.test:8443/gitlab', 'old'), placeAt('http://git.fnt.test:8443', 'new')]
+    const tokens = 'http://git.fnt.test:8443/-/user_settings/personal_access_tokens?name=Althar+for+new&scopes=api'
+    const { client } = fakeClient({
+      listConnections: vi.fn(async () => ({ ...connectionList, products: [gitlab], places })),
+      getConnectGuide: vi.fn(async () => ({
+        service: 'gitlab' as const,
+        places,
+        clis: [],
+        email: null,
+        tokenPages: [{ product: 'gitlab' as const, webUrl: 'http://git.fnt.test:8443', url: tokens }],
+      })),
+      findServer: vi.fn(async (input: { readonly webUrl: string }) => ({
+        product: 'gitlab' as const,
+        webUrl: input.webUrl,
+        reason: null,
+        tokenPage: input.webUrl === 'http://git.fnt.test:8443' ? tokens : null,
+      })),
+    })
+    withServices(<ConnectPanel service="gitlab" instanceUrl="http://git.fnt.test:8443" onClose={vi.fn()} />, client)
+    expect(await screen.findByLabelText('Server address')).toHaveProperty('value', 'http://git.fnt.test:8443')
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a token' }))
+    await userEvent.click(screen.getByRole('button', { name: /token page$/ }))
+    expect(open).toHaveBeenCalledWith(tokens, '_blank', THREAD_LINK_FEATURE)
+    open.mockRestore()
+  })
+
+  it('opens on the ways for the hosted service a task’s remote names', async () => {
+    const { client } = fakeClient()
+    withServices(<ConnectPanel service="github" instanceUrl="https://github.com" onClose={vi.fn()} />, client)
+    expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
+    expect(screen.queryByLabelText('Server address')).toBeNull()
   })
 
   it('signs a connection in again with a new token, keeping its site and email', async () => {

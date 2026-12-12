@@ -147,6 +147,8 @@ const made = (error: unknown): unknown => {
         ...(text(error, 'into') === '' ? {} : { into: text(error, 'into') }),
         files: Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : [],
         detail: text(error, 'detail'),
+        ...(text(error, 'repository') === '' ? {} : { repository: text(error, 'repository') }),
+        ...(text(error, 'checkedOut') === '' ? {} : { checkedOut: text(error, 'checkedOut') }),
       }
     }
     case 'NotHome': {

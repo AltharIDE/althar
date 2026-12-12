@@ -152,7 +152,7 @@ import { presses, type TaskModel } from './useTask'
 import { chooseFace, chosenFaces } from './chosenFaces'
 import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
-import { Foot } from '../foot/Foot'
+import { Foot, useCheckoutTerminal } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
@@ -879,6 +879,8 @@ export function TaskView({
   }, [show, files.length])
   // What it changed is read from git as the task opens, and again as its outputs or changes show: the person's own edits too.
   const { readFiles } = model
+  // A terminal in the project's own checkout, where what the person has there holds a merge here back.
+  const openCheckout = useCheckoutTerminal()
   const showsTask = face !== null
   const showsOutputs = face === 'out'
   const showsChanges = changes.open
@@ -2065,8 +2067,20 @@ export function TaskView({
                   onOpenFile={changes.show}
                   conflict={model.conflict}
                   onPushHere={() => void model.pushHere()}
-                  onPushBranch={() => void model.pushBranch()}
+                  onPushBranch={(open) => void model.pushBranch(open)}
                   onConnect={() => setConnecting(true)}
+                  mergeBlocked={model.mergeBlocked}
+                  // What holds a merge here back is in the project's own checkout: a terminal there, as Ctrl+` opens one on the project.
+                  onOpenCheckout={({ repository, checkedOut }) =>
+                    openCheckout(
+                      snapshot.project.id,
+                      snapshot.task.here.find((one) => one.repository === repository)?.name ?? snapshot.project.name,
+                      {
+                        ...(repository === null ? {} : { repository }),
+                        ...(checkedOut === null ? {} : { checkedOut }),
+                      },
+                    )
+                  }
                   // Only where this window may put it on a host: an older home doesn't let a window on another computer.
                   putOnHost={
                     canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
@@ -2087,7 +2101,16 @@ export function TaskView({
               {connectService !== null ? (
                 <ConnectPanel service={connectService} onClose={() => setConnectService(null)} />
               ) : connecting && snapshot.host !== null ? (
-                <ConnectPanel service={serviceOfProduct(snapshot.host.product)} onClose={() => setConnecting(false)} />
+                // On the host its remote names, a company's own server's address filled in; closed, the task is read afresh, so
+                // its card goes on from the connection, and a pull request opened on the host's own page meanwhile is taken.
+                <ConnectPanel
+                  service={serviceOfProduct(snapshot.host.product)}
+                  instanceUrl={snapshot.host.webUrl}
+                  onClose={() => {
+                    setConnecting(false)
+                    readFiles()
+                  }}
+                />
               ) : (
                 // A file a lead's report names, beside it, as beside the thread.
                 host.workbench(null)

@@ -129,6 +129,8 @@ export const withContributorGit = <A, R>(
 const TagAsked = Schema.Struct({ tag: Schema.String, repository: Schema.optional(Schema.NullOr(Schema.String)) })
 
 export interface ChangeHostDependencies {
+  /** A change with no open pull request recorded takes the one its host has from its own branch (ADR-052). */
+  readonly adoptOpen: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly agentNames: string[]
   readonly arrive: (
     link: LinkRow,
@@ -1268,8 +1270,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             SELECT k.state, k.title, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.id = ${taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
-      const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
-        new CantMerge({ taskId, why, detail, ...said })
+      const cant = (
+        why: CantMerge['why'],
+        detail = '',
+        said: { into?: string; files?: ReadonlyArray<string>; repository?: string; checkedOut?: string } = {},
+      ) => new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
       // What its lead did on its worker comes home first: merged without it, the default branch would leave it out unseen.
       yield* homeFirst(taskId)
@@ -1327,8 +1332,18 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const { repository, plan } of plans)
         if (plan.kind === 'busy')
           return yield* plan.untracked.length > 0
-            ? cant('untracked', plan.checkout, { into: into(repository), files: plan.untracked })
-            : cant('busy', plan.checkout, { into: into(repository), files: plan.files })
+            ? cant('untracked', plan.checkout, {
+                into: into(repository),
+                files: plan.untracked,
+                repository: repository.slug,
+                checkedOut: repository.base,
+              })
+            : cant('busy', plan.checkout, {
+                into: into(repository),
+                files: plan.files,
+                repository: repository.slug,
+                checkedOut: repository.base,
+              })
       for (const { repository, plan } of plans)
         if (plan.kind === 'submodule')
           return yield* cant('submodule', named(repository, plan.submodule), {
@@ -1353,6 +1368,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           : cant('busy', refused.plan.checkout, {
               into: into(refused.repository),
               files: refused.problem?.kind === 'busy' ? refused.problem.files : [],
+              repository: refused.repository.slug,
+              checkedOut: refused.repository.base,
             })
       const moved = plans.filter(({ plan }) => plan.kind === 'move')
       for (const { settle } of moved) yield* settle
@@ -1417,7 +1434,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * computer doesn't, gone where it has no such branch; what isn't
    * pushed is counted from that, not from a ref that never saw a push
    * made elsewhere. What it says holds while the worktree stays where it
-   * was asked at. Where none answers, nothing changes.
+   * was asked at. Where none answers, nothing changes. A remote on a host
+   * Althar knows no code host on asks that host which answers there, so a
+   * company's own server no one connected yet is named, to connect. Then,
+   * where its host is connected, a pull request someone opened from its
+   * branch, as on the host's own page, is taken as the task's (ADR-052).
    */
   const askRemotes = (taskId: string) =>
     Effect.gen(function* () {
@@ -1444,6 +1465,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             const [head = null] = yield* commitsOf(repository.worktree, ['HEAD'])
             if (remote === null || head === null) return false
             const url = (yield* namedRemotes(root)).find((one) => one.name === remote)?.url
+            const learned = url === undefined ? false : yield* connections.learnServers([url]).pipe(Effect.orElseSucceed(() => false))
             const found = url === undefined ? null : yield* connections.hostOf([url]).pipe(Effect.orElseSucceed(() => null))
             const signed =
               found === null
@@ -1462,11 +1484,14 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
               remotesAsked.set(`${repository.worktree} ${branch}`, head)
               return true
             }
-            return false
+            return learned
           }).pipe(Effect.orElseSucceed(() => false)),
         { concurrency: 'unbounded' },
       )
       if (asked.includes(true)) yield* touchTask(taskId)
+      yield* dependencies
+        .adoptOpen(taskId)
+        .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look for a pull request opened from a task’s branch', cause)))
     }).pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => asking.delete(taskId))))
 
   /**

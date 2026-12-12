@@ -11,7 +11,7 @@ import { useRunOutput } from '../../shared/cards/RunOf'
 import { addressOf } from '../../shared/tasks/running'
 import type { RunContent } from '../../shared/thread/thread'
 import { runOpenedOf, usePageOpener } from '../browser/opener'
-import { footShown, useFootShown } from './shown'
+import { footShown, setFootShown, useFootShown } from './shown'
 import { type FootStore, type FootTerminal, footStoreOf } from './store'
 import s from './Foot.module.css'
 
@@ -225,6 +225,29 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
       />
     </div>
   )
+}
+
+/**
+ * Opens a new terminal in a project's own checkout, named by `where`, raised in its foot, the bar shown again where it was
+ * hidden: in a project of several, the repository named (by its name or slug), else the first; given `checkedOut`, its
+ * working tree that has that branch checked out, a linked one too. For a screen whose problem is in that checkout, as a
+ * merge here the person's own changes there hold back.
+ */
+export const useCheckoutTerminal = (): ((
+  projectId: string,
+  where: string,
+  at?: { readonly repository?: string; readonly checkedOut?: string },
+) => void) => {
+  const { client, feed, host } = useServices()
+  return (projectId, where, at = {}) => {
+    setFootShown(true)
+    footStoreOf(client, feed, host, projectId).openTerminal({
+      taskId: null,
+      where,
+      ...(at.repository === undefined ? {} : { repository: at.repository }),
+      ...(at.checkedOut === undefined ? {} : { checkedOut: at.checkedOut }),
+    })
+  }
 }
 
 /**

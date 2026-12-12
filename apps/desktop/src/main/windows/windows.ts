@@ -282,7 +282,8 @@ export const startWindows = (options: WindowsOptions) => {
       if (options.preview(window, url)) return { action: 'deny' }
       const remote = !isLocal(window)
       const allowed = remote ? remoteExternalUrl(url) : url
-      // Only a thread's link, which Settings › Browser sends out, may be plain http to the web; every other caller keeps the narrower rule.
+      // Only a thread's link, which Settings › Browser sends out, and a code host's page worked out from a repository's own remote
+      // (`openHostPage`), may be plain http to the web; every other caller keeps the narrower rule.
       const thread = !remote && features.split(',').includes(THREAD_LINK_FEATURE)
       if (allowed !== null) openOutside(allowed, thread ? threadLinkAddress(allowed) : outsideAddress(allowed))
       return { action: 'deny' }

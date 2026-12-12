@@ -212,7 +212,8 @@ export const ErrorCode = OpenUnion(
     /**
      * A task's branch that can't merge here: why; the branch it would merge into, left out for the default branch; the
      * files in the way, by their path in the repository; and where none are named, what the runtime said it was about
-     * (a file, a submodule, a branch).
+     * (a file, a submodule, a branch). Where a checkout is in the way, its repository, by its slug, and the branch it has
+     * checked out, for opening that very working tree, a linked one too.
      */
     Schema.Struct({
       _tag: Schema.Literal('CantMerge'),
@@ -220,6 +221,8 @@ export const ErrorCode = OpenUnion(
       into: Schema.optional(Schema.String),
       files: Schema.Array(Schema.String),
       detail: Schema.String,
+      repository: Schema.optional(Schema.String),
+      checkedOut: Schema.optional(Schema.String),
     }),
     /**
      * A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its

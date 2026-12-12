@@ -1,7 +1,7 @@
 import type { ChangeSummary, ChangedFile, TaskRepositoryMerged, ThreadSnapshot } from '@althar/contracts'
 import { doing, type Doing } from './outputs/actions'
 import { Failure } from './Failure'
-import type { ErrorMore } from './useTask'
+import type { ErrorMore, MergeBlocked } from './useTask'
 import { BrandMark, type Brand, ChangeState, CheckState, modKey } from '@althar/ui/foundations'
 import {
   ChangeSet,
@@ -24,9 +24,10 @@ import { checkOf } from '../../shared/tasks/checks'
 import { hasOutcome, outcomeOf } from '../../shared/tasks/outcome'
 import { mergeHereLabel } from '../../shared/merges/mergeHere'
 import { type MergeStanding, shownQueued } from '../../data/merges'
-import { productBrand, productName } from '../../shared/words/products'
+import { changeNoun, productBrand, productName } from '../../shared/words/products'
 import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
 import { commitsToShip } from '../../shared/tasks/shipping'
+import { openHostPage } from '../../shared/window/links'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
@@ -61,7 +62,16 @@ export const text = {
   /** Over what it is: a change, or what another task made. */
   story: (change: boolean) => (change ? 'What changed' : 'What it made'),
   /** Work with no pull request, its host not connected: what connecting it gives, beside the button that does. */
-  connectFirst: (host: string) => `Althar opens its pull request once ${host} is connected.`,
+  connectFirst: (host: string, noun: string, several: boolean) =>
+    `Althar opens and follows ${several ? `their ${noun}s` : `its ${noun}`} once ${host} is connected.`,
+  /** In a task of several, what a repository with no pull request needs before one can open: by its remote. */
+  onlyHere: 'Only on this computer',
+  notPushed: 'Not pushed yet',
+  unpushed: (n: number) => (n === 1 ? '1 commit not pushed' : `${n} commits not pushed`),
+  /** Merging here refused for what the person has in their checkout: the ways on, beside why. */
+  openCheckout: 'Open a terminal there',
+  connectInstead: (host: string) => `Connect ${host} instead`,
+  openChangeInstead: (noun: string) => `Open a ${noun} instead`,
   connectShip: (host: string) => `Connect ${host} to ship these commits.`,
   connect: (host: string) => `Connect ${host}`,
   /** Work with no pull request, where Althar can tell no code host for it: why it can only merge here or push, by its remote. */
@@ -255,6 +265,8 @@ export function Outputs({
   onPushHere,
   onPushBranch,
   onConnect,
+  mergeBlocked = null,
+  onOpenCheckout,
   refused = null,
   onBringIn,
   putOnHost,
@@ -272,10 +284,17 @@ export function Outputs({
   onResolve?: () => void
   /** Pushes what it merged here to the remotes its branches follow. */
   onPushHere?: () => void
-  /** Pushes its branch to its repositories' remotes, with the person's own git, no connection needed. */
-  onPushBranch: () => void
+  /**
+   * Pushes its branch to its repositories' remotes, with the person's own git, no connection needed; given `open`, only that
+   * repository's (by its slug), then opens its page, the host's own for a new pull request from it, where Althar can't open one.
+   */
+  onPushBranch: (open?: { readonly repository: string; readonly url: string }) => void
   /** Opens where the project's code host is connected. */
   onConnect: () => void
+  /** The error is a merge here refused for what the person has in their own checkout, in that repository (by its slug): the way on is offered beside it. */
+  mergeBlocked?: MergeBlocked | null
+  /** Opens a terminal in the checkout that holds a merge here back: of that repository (the first where null), the working tree that has that branch. */
+  onOpenCheckout?: (blocked: MergeBlocked) => void
   /**
    * For a task whose one repository is only on this computer: the code hosts
    * it can go on (connected, or to connect first), and, once one is chosen,
@@ -819,6 +838,24 @@ export function Outputs({
   const connects = opening && host !== null && !host.connected ? host.name : null
   // Where Althar can tell no host for it, the card says so, rather than leave a merge here as all there is.
   const hostless = opening && host === null
+  // What its host calls a pull request, before it has one: a merge request on GitLab.
+  const noun = changeNoun(host?.product ?? 'github')
+  // Merging here refused for what the person has in their own checkout: why, and a terminal there, beside the card's own way
+  // by a pull request, which leads it.
+  const blockedHere =
+    mergeBlocked !== null && error !== null ? (
+      <>
+        {error}
+        {onOpenCheckout !== undefined && (
+          <>
+            {' '}
+            <Button size="small" onClick={() => onOpenCheckout(mergeBlocked)}>
+              {text.openCheckout}
+            </Button>
+          </>
+        )}
+      </>
+    ) : null
   const here =
     task.here.length > 0 || branchOnly
       ? (() => {
@@ -876,22 +913,40 @@ export function Outputs({
               state={ChangeState.Branch}
               {...(task.branch === null ? {} : { branch: task.branch })}
               {...(connects !== null
-                ? { note: waitsForShip ? text.connectShip(connects) : text.connectFirst(connects) }
+                ? { note: waitsForShip ? text.connectShip(connects) : text.connectFirst(connects, noun, task.here.length > 1) }
                 : hostless && !onlyHere
                   ? { note: text.noHost(task.here.find((repo) => repo.remote != null)?.remote?.name ?? null) }
                   : {})}
               prs={
                 task.here.length > 0
-                  ? task.here.map((repo) => ({
-                      repo: repo.name,
-                      files: filesIn(task.files, repo.repository, several),
-                      // Where Althar can't open it, the host's page for one, where its remote has the branch: one push refused leaves the others'.
-                      ...(repo.remote?.newPullRequest == null || !repo.remote.pushed || host?.connected === true
-                        ? {}
-                        : {
-                            newPullRequest: { url: repo.remote.newPullRequest, ...hostOfPage(repo.remote.newPullRequest, host) },
-                          }),
-                    }))
+                  ? task.here.map((repo) => {
+                      const page = repo.remote?.newPullRequest ?? null
+                      // All of the branch on its remote, as it last said: its page opens as it is; else the branch goes up first.
+                      const whole = repo.remote?.pushed === true && repo.remote.ahead === 0
+                      return {
+                        repo: repo.name,
+                        files: filesIn(task.files, repo.repository, several),
+                        // In a task of several, what each needs, by its remote: so one with no line says why.
+                        ...(task.here.length > 1 ? needsOf(repo) : {}),
+                        // Where Althar can't open it, the host's own page for one, quietly beside connecting it: opening
+                        // it pushes the branch first where its remote lacks some, unless its commits wait for Ship, when
+                        // the page waits too rather than show a pull request without them.
+                        ...(page === null || host?.connected === true || (!whole && waitsForShip)
+                          ? {}
+                          : {
+                              newPullRequest: {
+                                url: page,
+                                ...hostOfPage(page, host),
+                                ...(whole
+                                  ? { onFollow: () => openHostPage(page) }
+                                  : {
+                                      onOpen: () => onPushBranch({ repository: repo.repository, url: page }),
+                                      busy: acting === doing.pushBranch,
+                                    }),
+                              },
+                            }),
+                      }
+                    })
                   : [{ repo: snapshot.project.name, files: filesIn(task.files, '', false) }]
               }
               {...(remote === undefined ? {} : { remote })}
@@ -901,7 +956,7 @@ export function Outputs({
                 ? {}
                 : {
                     push: (
-                      <Button variant="quiet" size="small" {...pressed(doing.pushBranch)} onClick={onPushBranch}>
+                      <Button variant="quiet" size="small" {...pressed(doing.pushBranch)} onClick={() => onPushBranch()}>
                         {text.pushBranch(remote.name)}
                       </Button>
                     ),
@@ -909,7 +964,13 @@ export function Outputs({
               {...(first === undefined && review !== undefined ? { review } : {})}
               {...(actions.length === 0 ? {} : { actions })}
               {...files}
-              {...(first !== undefined ? {} : conflict !== null && onResolve !== undefined ? { error: conflicted } : failure(onPushBranch))}
+              {...(first !== undefined
+                ? {}
+                : conflict !== null && onResolve !== undefined
+                  ? { error: conflicted }
+                  : blockedHere !== null
+                    ? { error: blockedHere }
+                    : failure(() => onPushBranch()))}
               text={label}
             />
           )
@@ -973,6 +1034,16 @@ export function Outputs({
     </div>
   )
 }
+
+/** What a repository with no pull request needs before one can open, in a task of several: by its remote, nothing where it has all of it. */
+const needsOf = (repo: ThreadSnapshot['task']['here'][number]): { needs?: string } =>
+  repo.remote == null
+    ? { needs: text.onlyHere }
+    : !repo.remote.pushed
+      ? { needs: text.notPushed }
+      : repo.remote.ahead !== null && repo.remote.ahead > 0
+        ? { needs: text.unpushed(repo.remote.ahead) }
+        : {}
 
 /** The host a new pull request's page is on, by its name: the project's own host where it is that one, else as its address says. */
 const hostOfPage = (url: string, host: ThreadSnapshot['host']): { host?: string } => {
