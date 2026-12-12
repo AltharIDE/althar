@@ -44,18 +44,48 @@
   flex: none;
   color: var(--t-3);
 }
-/* leading the bar, before the tabs: the home the window is on, outlined as the one thing there, with its menu's chevron */
+/*
+ * leading the bar, before the tabs: the home the window is on, quiet as a tab among the tabs, in a tab's own box (28px
+ * high, 7px round, its glyph 15px and 10px in, 7px before the name); a hairline after it parts the home from its tabs
+ */
 .leading {
   position: relative;
-  padding-right: 7px;
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  height: 28px;
+  padding: 0 9px 0 10px;
+  gap: 7px;
   font-weight: 500;
+  color: var(--t-2);
+}
+.leading:is(:hover, [aria-expanded='true']) {
+  color: var(--t-1);
+}
+.leading[aria-expanded='true'] {
+  background: var(--line-2);
+}
+.leading:not([data-down]) > svg:first-child {
+  color: var(--t-3);
+}
+.leading:not([data-down]):is(:hover, [aria-expanded='true']) > svg:first-child {
+  color: var(--t-2);
+}
+.leading::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: -7px;
+  width: 1px;
+  height: 16px;
+  background: var(--line-2);
 }
 .chev {
   flex: none;
 }
 .chip .chev {
   color: var(--t-3);
+}
+.leading .chev {
+  margin-left: -2px;
+  color: var(--t-4);
 }
 /* something waits on the person in another home: the violet dot, on the chip's corner */
 .elsewhere {

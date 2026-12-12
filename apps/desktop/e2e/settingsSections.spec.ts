@@ -140,7 +140,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
         .click()
       await expect(page.getByRole('main').getByText(/\d+ tools/)).toBeVisible()
       await shoot(page, `althar-02-mcp-opened-${scheme}`)
-      await page.getByRole('main').getByRole('button', { name: 'Back' }).click()
+      await page.getByRole('main').getByRole('button', { name: 'MCP servers' }).click()
       // A skill opened.
       await nav.getByRole('button', { name: /^Skills/ }).click()
       await page
@@ -148,7 +148,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
         .getByRole('button', { name: /^impeccable/ })
         .click()
       await shoot(page, `althar-03-skill-opened-${scheme}`)
-      await page.getByRole('main').getByRole('button', { name: 'Back' }).click()
+      await page.getByRole('main').getByRole('button', { name: 'Skills' }).click()
 
       // The project's own: back to its tab, then its settings.
       await page

@@ -14,7 +14,18 @@ import { OpenLiterals, OpenUnion } from './open'
 
 /** Why a task wasn't changed as asked, as the runtime's TaskRefused says it. */
 const TaskRefusal = OpenLiterals(
-  ['merged', 'branch_gone', 'abandoned', 'no_title', 'title_too_long', 'folder_in_use', 'folder_in_way', 'no_lead', 'pull_open'],
+  [
+    'merged',
+    'branch_gone',
+    'abandoned',
+    'no_title',
+    'title_too_long',
+    'folder_in_use',
+    'folder_in_way',
+    'no_lead',
+    'pull_open',
+    'no_board',
+  ],
   'unknown',
 )
 

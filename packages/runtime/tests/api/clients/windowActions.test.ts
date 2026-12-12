@@ -109,7 +109,6 @@ const CALLS: Readonly<Record<string, ReadonlyArray<string>>> = {
   savePreset: ['SavePreset'],
   stopHelper: ['StopHelper'],
   answerQuestion: ['AnswerQuestion'],
-  replace: ['ReplacePullRequest'],
   postReview: ['PostReviewDraft'],
   postReviewsFromNow: ['SetAutomationPostsReviews', 'PostReviewDraft'],
   discardIssueDraft: ['DiscardIssueDraft'],

@@ -514,10 +514,28 @@
   text-decoration-color: currentColor;
 }
 
+/* what an opened one runs, at its row's end: a short one flush with the end, a long one wrapping in the row's last half */
+.runsAtEnd {
+  overflow-wrap: anywhere;
+}
+
+/* Remove…, under everything an opened one holds: quiet, in the danger colour, its words in line with the sections' names */
+.remove {
+  display: flex;
+  margin-top: -8px;
+  margin-left: -7px;
+}
+.removeButton,
+.removeButton:hover:not(:disabled) {
+  color: var(--danger);
+}
+.removeButton:hover:not(:disabled) {
+  background: var(--danger-dim);
+}
+
 /* a skill's SKILL.md, as its agent reads it */
 .skillFile {
   composes: file;
-  max-width: 560px;
 }
 .front {
   margin: 0;

@@ -371,6 +371,8 @@ export interface ShipButtonProps {
   underWay?: { readonly label: string; readonly at: ShipStop } | null
   /** Under way at its review: stops it, and the commits go up as they are. */
   onSkipReview?: () => void
+  /** Under way at its merge stop, waiting on its checks: sunk into the card, nothing to press but its chevron. */
+  waiting?: boolean
   disabled?: boolean
   className?: string
   text?: Partial<ShipButtonText>
@@ -389,6 +391,7 @@ export function ShipButton({
   onShip,
   underWay = null,
   onSkipReview,
+  waiting = false,
   disabled = false,
   className,
   text,
@@ -458,7 +461,7 @@ export function ShipButton({
     <>
       <SplitButton
         variant={going ? 'default' : 'signal'}
-        className={cx(s.ship, going && s.going, className)}
+        className={cx(s.ship, going && s.going, going && waiting && s.sunk, className)}
         disabled={disabled}
         {...(going ? { 'aria-disabled': true } : {})}
         onClick={going ? undefined : onShip}

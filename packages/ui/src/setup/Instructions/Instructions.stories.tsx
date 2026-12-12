@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
 import { Instructions, type InstructionsProps, InstructionsShown } from './Instructions'
 
 /* What a person tells every agent that plans and talks with them, as Settings keeps it. */
@@ -118,6 +119,35 @@ export const Failed: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('textbox', { name: 'Instructions' })).toHaveAttribute('aria-invalid', 'true')
+  },
+}
+
+/** On a settings page: the field is the section's white panel, how long they may be quiet at its foot, Save beside it. */
+export const OnASettingsPage: Story = {
+  args: { changed: true },
+  render: (args) => (
+    <InSettingsPage.Provider value>
+      <div style={{ width: 680, padding: 24, background: 'var(--n-2)' }}>
+        <Held {...args} />
+      </div>
+    </InSettingsPage.Provider>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('textbox', { name: 'Instructions' })).toHaveValue(`${KEPT}\nAnd one more.`)
+    await expect(c.getByText('Up to 4,000 characters')).toBeVisible()
+    await expect(c.getByRole('button', { name: 'Save' })).toBeVisible()
+  },
+}
+
+/** The same, with a save that didn't hold: the panel says it, and why, under it. */
+export const OnASettingsPageFailed: Story = {
+  ...OnASettingsPage,
+  args: { changed: true, error: 'Instructions are at most 4,000 characters.' },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('textbox', { name: 'Instructions' })).toHaveAttribute('aria-invalid', 'true')
+    await expect(c.getByText('Instructions are at most 4,000 characters.')).toBeVisible()
   },
 }
 

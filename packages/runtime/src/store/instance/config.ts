@@ -92,6 +92,11 @@ export interface HostConfig {
   readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
   readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
   readonly computerEnded?: (owner: ComputerOwner) => void
+  /**
+   * This computer is the person's own, theirs alone, so its home keeps a place for their chats with no project, which work
+   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud home.
+   */
+  readonly ownComputer?: { readonly name: string }
 }
 
 /**

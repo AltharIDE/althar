@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { reads } from '../../../data/reads'
 import { useServices } from '../../../data/Services'
 import { useModelNames } from '../../../shared/models/modelNames'
+import { placeRefs, useChatPlace } from '../../../shared/computers/chatPlace'
 import { homeGlanceOf } from '../../home/glance'
 import type { EdgeGlance } from './EdgePicture'
 
@@ -18,8 +19,10 @@ export const useEdgeGlance = (): EdgeGlance | undefined => {
   const home = useQuery(reads(client).home()).data
   const agents = useQuery(reads(client).status()).data?.agents ?? []
   const named = useModelNames()
+  const place = useChatPlace()
   if (home === undefined) return undefined
   return homeGlanceOf(home, {
+    places: placeRefs(place),
     agentName: (id) => agents.find((agent) => agent.id === id)?.name ?? id ?? '',
     modelName: (agentId, model) => named(agentId, model).name,
   }).edge

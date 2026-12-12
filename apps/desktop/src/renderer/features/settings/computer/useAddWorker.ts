@@ -248,6 +248,7 @@ export const setupView = (
   overdue = false,
 ): WorkerSetupView => ({
   name: setup.name,
+  address: addressOf(setup.target),
   phase: setup.phase,
   at: setup.at,
   facts: setup.facts,

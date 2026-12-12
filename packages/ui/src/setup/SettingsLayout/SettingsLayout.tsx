@@ -1,50 +1,62 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { cx } from '../../lib/dom/cx'
-import type { HeadingLevel } from '../../primitives/Heading/Heading'
-import { Panel } from '../../primitives/Panel/Panel'
+import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
+import { SettingInfo } from '../SettingParts/SettingInfo'
 import s from './SettingsLayout.module.css'
 
 /*
- * A page of settings, laid out alike wherever there is one (Althar's own, a
- * project's): down the side, the way to each section, a SettingsNav and
- * what goes with it; beside it, the section open, on a sheet of its own
- * with a line on what it is for. The side stays in sight while a long
- * section scrolls. On a smaller window the side narrows and the margins
- * close first, so the sheet keeps the room; on a narrow one the side goes
- * over the sheet.
+ * A page of settings, laid out alike wherever there is one (Althar's own, a project's): down the side, the way to each
+ * page, a SettingsNav and what goes with it; beside it, the page open, on the canvas. A page is its title, with an ⓘ
+ * for what it is for, and its sections under it, each a name and its rows on a white panel (SettingGroup,
+ * SettingList, SettingRow, SettingItems, which draw the settings system here). Never a lede: hierarchy comes from four
+ * sizes of type and space. The side stays in sight while a long page scrolls; on a narrow window it goes over the page.
  */
 
 export interface SettingsLayoutProps {
-  /** Down the side: the sections, and what goes above or under them. */
+  /** Down the side: the pages, and what goes above or under them. */
   side: ReactNode
   /** Across the top of the page, above both columns: what holds for all of Settings, as an account that waits to be deleted. */
   banner?: ReactNode
-  /** The section open, by its id: another is a sheet of its own, so nothing half done in one carries over to the next. */
+  /** The page open, by its id: another is a sheet of its own, so nothing half done in one carries over to the next. */
   section: string
-  /** The section's name, the page's heading. */
+  /** The page's name, its heading. */
   title: string
-  /** What the section is for, in a line. */
+  /** What the page is for, under its title's ⓘ. */
   lede?: string
-  /** What is in the section. */
+  /** What is done for the whole page, at the end of its title. */
+  action?: ReactNode
+  /** What is on the page. */
   children: ReactNode
   /** The title's rank: the page's own, or one under the heading of what the settings are of, such as a project's name. */
   headingLevel?: HeadingLevel
   className?: string
 }
 
-export function SettingsLayout({ side, banner, section, title, lede, children, headingLevel = 1, className }: SettingsLayoutProps) {
+export function SettingsLayout({ side, banner, section, title, lede, action, children, headingLevel = 1, className }: SettingsLayoutProps) {
+  const named = useId()
   return (
-    <div className={cx(s.page, className)}>
-      {banner}
-      <div className={s.columns}>
-        <aside className={s.side}>{side}</aside>
-        <main className={s.main}>
-          <Panel key={section} title={title} {...(lede === undefined ? {} : { lede })} headingLevel={headingLevel}>
-            <div className={s.body}>{children}</div>
-          </Panel>
-        </main>
+    <InSettingsPage.Provider value>
+      <div className={cx(s.page, className)}>
+        {banner}
+        <div className={s.columns}>
+          <aside className={s.side}>{side}</aside>
+          <main className={s.main}>
+            {/* A region named by its title, as a panel was: a page is found by its name. */}
+            <section className={s.sheet} key={section} data-section={section} aria-labelledby={named}>
+              <header className={s.head}>
+                <Heading level={headingLevel} id={named} className={s.title}>
+                  {title}
+                </Heading>
+                {lede !== undefined && <SettingInfo text={{ label: `About ${title}` }}>{lede}</SettingInfo>}
+                {action !== undefined && <div className={s.action}>{action}</div>}
+              </header>
+              <div className={s.body}>{children}</div>
+            </section>
+          </main>
+        </div>
       </div>
-    </div>
+    </InSettingsPage.Provider>
   )
 }

@@ -160,10 +160,13 @@ or several is the lead's call where the person hasn't said.
 
 An aside is a chat: a task with a conversation and a copy of the default
 branch, and nothing else, kept off the board (`tasks.shelf`, "Scratch" in
-the code). It sits beside the coordinator's conversation, as a pill over it:
-**Coordinator** first, with Althar's mark, then each aside, the latest
-exchange first, a live dot while its agent is at it, and an × that clears
-it (`AsideTabs`). Its agent
+the code). It sits beside the coordinator's conversation, a pill's menu away:
+a pill floats over the conversation's top edge naming the one open
+(**Coordinator**, with Althar's mark, or the aside), with how many asides
+there are; its menu lists them all, the latest exchange first, a live dot
+while an agent is at it. While an aside is open, the way back to the
+coordinator sits beside the pill, and an × clears it (`AsidePill`). Opening
+one only changes the pill's name: nothing reorders. Its agent
 has the coordinator's tools, and its turns are signed Coordinator too, as
 the coordinator's are: an aside is a quick word with the coordinator that
 leaves its conversation as it was.
@@ -262,6 +265,85 @@ or its agent's work, its copy is set up as any task's, behind the press and
 before its next turn. Until 12 Nov 2026 the first command its agent ran
 started the setup beside the answer, and an aside the coordinator started
 was set up in full before it was put on Scratch.
+
+## Chats with no project
+
+A chat with no project is asked from the home's composer with No project
+picked ([the home](desktop-app.md#the-home)): a quick word with an agent on
+the person's own computer, about their files, a bit of code, something to
+learn or sort out, so they needn't open another assistant's app for it.
+It is an aside of a place the computer keeps for them, and everything an
+aside does it does, its copy, its light brief and its turns at once, but
+what follows.
+
+- **Its place.** Every task needs a project, so a home on the person's own
+  computer keeps one place for their chats: a project of the kind
+  `computer`, the device's own (`projects.kind`, `projects.device_id`, one
+  per device), in a repository Althar makes in the profile, an empty first
+  commit on main and no remote (`workflow/tasks/computerChats.ts`). Each
+  chat works in a copy of it, a folder of its own, and on the person's
+  files where they ask. No list of projects shows the place (the home's,
+  the projects', ⌘K's conversations, a link's), nor does it count as one
+  made; its coordinator never starts, and it has no board, no automations
+  and nothing to run. `GetMachine` names it (`chats`), with the computer's
+  name, and the window says it as the computer: This Mac.
+- **Only on the person's own computer.** The desktop's home says it runs
+  on a computer that is the person's alone (`HostConfig.ownComputer`); a
+  shared or cloud home, a server's or a worker's, says nothing, keeps no
+  place, and offers no chat with no project: what is asked there goes to a
+  project's coordinator. One home serving many people never lets one of
+  them have the run of its machine.
+- **What it may do.** Its rules allow everything
+  ([what agents may do](what-agents-may-do.md#a-chat-on-the-persons-own-computer)):
+  it reads and writes the person's files as they ask, and only what can't
+  be undone asks first, deleting or moving away what isn't its own above
+  all; secrets stay out of reach.
+- **Its brief and its tools.** A brief of its own, lighter than an
+  aside's: a quick chat opened from the home about no project, answered in
+  the reply, in a folder of its own, the person's files on the computer for
+  it to read and to change where asked. It has Althar's tools that are
+  about no project, a page, a screenshot, pictures shown and the computer
+  (`inChat`), and is refused the rest. Its turns are signed by its lead,
+  not the coordinator: there is none to speak for.
+- **Always a chat.** It never leaves Scratch, by itself or by anyone's
+  asking: installing, running, taking a worktree or an output leave it
+  where it is, and moving it to a board is refused (`no_board`). The
+  window offers no board, change or run for it.
+- **Made a task** by the person's Make it a task, from its bar's options,
+  in a project they pick: the project's conversation opens at once, and the
+  chat goes to its coordinator as a message, its title and everything the
+  person said in it quoted, read from its whole thread. The chat shows
+  among the archived at once, but is archived only once the coordinator
+  has taken the message; where it hasn't, or nothing the person said is
+  found, it is back as it was, with a line saying why, and the words wait
+  in the project's composer. Where the project's conversation never took
+  the message (the person left the project before it was read, it
+  couldn't be read, or the project didn't open within ten seconds), the
+  message is withdrawn, never said later, and the chat is back with a
+  line too (`openCoordinator.ts`); the home's own ask gets its words back
+  in its composer so.
+- **Pinned** by its row's or its own Pin: the person's own mark, never
+  the task's, so another person in the same project sees none of it
+  (`pins`, `PinTask`, `GetPins`). Pinned ones head the list, the last
+  pinned first, and are never archived for being quiet.
+- **Archived** by its row's or its own Archive, as an aside is cleared
+  (settled as Done), or by itself once it has been quiet a week, unpinned,
+  its lead at no turn and nothing of it waiting on the person
+  (`ComputerChats.archive`, hourly). That is read again in the transaction
+  that settles it (`Tasks.putAway`), so a chat said to, pinned or asking
+  since the sweep found it stays as it is, and a quiet one is settled
+  without stopping anything or letting anything go. Writing to a chat
+  brings it back and keeps what was said in the same turn of the task
+  (`Tasks.writtenTo`), so the sweep waits for a message on its way and
+  then leaves the chat be. Archived
+  chats fold under the list; written to, one is open again
+  (`Tasks.bringBack`).
+- **Its calls** wait in Needs you, on the home and the edge, under the
+  computer's name, as an aside's do; the chat itself never does.
+
+A chat with no project is the person's and their device's: in the shape
+cloud and several people take ([sync](../plans/sync.md)), its place goes
+on no shared log and moves with no project, and a pin is one person's.
 
 ## Presets
 
@@ -816,3 +898,4 @@ optionally a model, an agent, an effort and the change.
 - 1 Dec 2026: a goal is set from a window on another computer too; a socket's is kept as the socket's and drives its lead as the socket's messages do, never as the person's word ([Goals](#goals)).
 - 2 Dec 2026: a goal a socket set says so on its line above the composer, Set from another connection ([Goals](#goals)).
 - 7 Dec 2026: a lead asks a helper that has ended more (`ask_helper`, DEV-225): one done is kept, its copy and its idle agent for up to 30 minutes, until its task settles or its lead lets it go, then let go ([Helpers](#helpers)).
+- 11 Dec 2026: chats with no project, asked from the home, on the person's own computer only: an aside of a place the computer keeps, everything allowed but what can't be undone, a brief and tools of its own, pinned by each person for themselves, archived after a quiet week, and made a task by a message to a project's coordinator ([Chats with no project](#chats-with-no-project)).

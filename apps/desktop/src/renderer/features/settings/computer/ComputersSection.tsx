@@ -4,7 +4,16 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MOST_AT_ONCE } from '@althar/contracts'
 import { fewerOf } from '@althar/ui/chrome'
 import { Button, Problem } from '@althar/ui/primitives'
-import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
+import {
+  AddWorkerByHandDialog,
+  AddWorkerDialog,
+  AgentsAtOnce,
+  Computers,
+  PairPhoneTile,
+  PhoneList,
+  SettingGroup,
+  SettingList,
+} from '@althar/ui/setup'
 
 import { reads } from '../../../data/reads'
 import { useServices } from '../../../data/Services'
@@ -241,7 +250,7 @@ export function ComputersSection({
             })}
         homeSettings={
           atOnce === null && folders === undefined ? null : (
-            <HomeSettings inset>
+            <HomeSettings>
               {atOnce !== null && (
                 <SettingList>
                   <AgentsAtOnce
@@ -266,7 +275,7 @@ export function ComputersSection({
       <SettingGroup
         title="Phones"
         headingLevel={2}
-        {...(here.canPair
+        {...(here.canPair && phones.devices !== null && phones.devices.length > 0
           ? {
               action: (
                 <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
@@ -279,7 +288,7 @@ export function ComputersSection({
         {!here.canPair ? (
           <p className={s.quiet}>{text.phonesElsewhere}</p>
         ) : phones.devices === null ? null : phones.devices.length === 0 ? (
-          <p className={s.quiet}>No phones paired with {here.name} yet.</p>
+          <PairPhoneTile onClick={() => setPairing(true)} />
         ) : (
           <PhoneList
             home={here.name}

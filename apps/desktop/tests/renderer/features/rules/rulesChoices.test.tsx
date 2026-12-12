@@ -1,4 +1,4 @@
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ import { servicesFor, withServices } from '../../../render'
 
 /*
  * A project's rules from where the rest of their tests don't start: asking
- * about the rest; the Tasks' Finished and Limits sentences, a task ending
+ * about anything else; the Tasks' Finished and Limits sentences, a task ending
  * ready for review, work waiting at a limit, the person's own branch pattern
  * followed back to the repository's, a title pattern; and rules that aren't
  * read yet, or can't be.
@@ -30,9 +30,6 @@ function Tasks() {
 
 const rulesOf = (rules: Partial<ProjectRulesView>) => vi.fn(async () => ({ ...projectRules, ...rules }))
 
-/** One sentence of the rules, by its word in the margin. */
-const sentence = (label: string) => screen.findByRole('listitem', { name: label })
-
 /** Opens a built-in word's menu and picks what it should be. */
 const choose = async (word: HTMLElement, option: string) => {
   await userEvent.click(word)
@@ -40,11 +37,14 @@ const choose = async (word: HTMLElement, option: string) => {
 }
 
 describe('a project’s rules, changed from where they stand', () => {
-  it('goes back from asking about the rest to allowing it, except what is kept', async () => {
+  it('goes back from asking about anything else to letting it go ahead, except what is kept', async () => {
     const { client } = fakeClient({ getProjectRules: rulesOf({ permissions: 'ask' }) })
     withServices(<Rules />, client)
-    await choose(await within(await sentence('The rest')).findByRole('button', { name: 'ask me' }), 'Allowed')
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Anything else' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Go ahead' }))
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', permissions: 'rules' }))
+    // Anything else goes ahead again, so a kind left with it reads Go ahead, and can't be put back with it.
+    expect(screen.getByRole('combobox', { name: 'Post for you' }).textContent).toBe('Go ahead')
   })
 
   it('ends a task ready for review where the rules say so, and changes it to a draft and back', async () => {

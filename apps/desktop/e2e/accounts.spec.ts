@@ -24,9 +24,14 @@ test('adds an account and keeps work on the requested agent without quota notice
     await openFirstProject(electronApp, page, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
-    // Another account, added in Settings › Agents, on Claude Code's tab.
+    // Another account, added in Settings › Agents, in Claude Code opened.
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
+    await page
+      .getByRole('main')
+      .getByRole('list', { name: 'Agents' })
+      .getByRole('button', { name: /^Claude Code/ })
+      .click()
     const accounts = page.getByRole('list', { name: 'Claude Code accounts' })
     await expect(accounts.getByText('main', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Add an account' }).click()

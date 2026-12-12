@@ -18,13 +18,14 @@ import { hostOf, hostsCode, SERVICES, serviceBrand, serviceName, serviceOf } fro
  * connects it. Connect, Sign in again, Add a server and Add a workspace
  * (another of Linear's, beside the first, ADR-059) open the service's walk
  * in: where the host has a place for it (a dialog over a project holds
- * it at the card's width), it opens there; otherwise, as on the Settings
- * tab, here, in place of the list.
+ * it at the card's width), it opens there; otherwise, as on the welcome's
+ * steps, here, in place of the list. Settings draws them as modules of its
+ * own (CodeHostsSection), on the same model and walk.
  */
 
 export const text = {
   label: 'Code hosts and trackers',
-  /** Side by side, as settings shows them: what each kind is for. */
+  /** Side by side, as a dialog shows them: what each kind is for. */
   columns: {
     hosts: { title: 'Code hosts', note: 'Pull requests, their checks and review comments' },
     trackers: { title: 'Trackers', note: 'Issues become tasks, and tasks move their issues' },

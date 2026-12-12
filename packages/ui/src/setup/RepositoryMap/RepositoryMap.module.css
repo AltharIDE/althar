@@ -1,363 +1,244 @@
-/* The folders on the left, where their work goes on the right, the wires between. The gap
-   holds the wires: wide where there is room, narrower at the window's least width. */
+/*
+ * The folders on this device as modules down the left, the hosts their work goes to on the right, and the wires
+ * between, fanning from each folder into its host. Every card is one height, so the wires are drawn where the cards are.
+ */
 .map {
   position: relative;
   display: grid;
-  grid-template-columns: clamp(270px, 32%, 330px) minmax(0, 1fr);
-  column-gap: clamp(112px, calc(50% - 272px), 250px);
+  grid-template-columns: minmax(0, 1fr) 104px minmax(0, 0.72fr);
   align-items: start;
 }
-
-/* ---- the wires ---- */
-.wires {
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-.wires path {
-  fill: none;
-  stroke: var(--wire-live);
-  stroke-width: 1.2;
-  transition: stroke var(--base) var(--ease);
-}
-.wires circle {
-  fill: var(--n-2);
-  stroke: var(--wire-live);
-  stroke-width: 1.2;
-}
-/* To a host Althar isn't connected to: dashed, fainter. */
-.dashed path {
-  stroke: var(--wire);
-  stroke-dasharray: 4 4;
-}
-.dashed circle {
-  stroke: var(--wire);
-}
-/* A wire that arrives after the map is drawn, as a folder is added, draws itself from the folder out. */
-.fresh path {
-  stroke-dasharray: 1;
-  animation: draw 520ms var(--ease) both;
-}
-.fresh.dashed path {
-  stroke-dasharray: 4 4;
-  animation: arrive var(--slow) var(--ease) both;
-}
-.fresh circle {
-  animation: arrive var(--slow) var(--ease) both;
-}
-@keyframes draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes arrive {
-  from {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fresh path,
-  .fresh circle {
-    animation: none;
-  }
-}
-.wireLabel {
-  position: absolute;
-  z-index: 3;
-  transform: translate(-50%, -50%);
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--n-2);
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--t-3);
-  white-space: nowrap;
-  pointer-events: none;
+/* Nothing goes anywhere yet: the folders alone, across. */
+.alone {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-/* ---- the columns ---- */
-.column {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+/* ---- a folder, as Computers draws a module: a card with a round picture ---- */
+.here {
+  display: grid;
+  align-content: start;
+  gap: 8px;
   min-width: 0;
-}
-.columnHead {
-  margin: 0 0 -2px;
-  font: 500 11.5px/1 var(--font);
-  color: var(--t-3);
-}
-
-/* ---- a folder on this device ---- */
-.repositories {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.repository {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.slot {
+  display: grid;
   min-width: 0;
-  padding: 12px 10px 10px 16px;
-  border-radius: var(--r-lg);
-  background: var(--n-1);
+}
+.module {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 54px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
   box-shadow:
     0 0 0 1px var(--line-2),
     var(--lift-card);
+  text-align: left;
+  font: inherit;
+  color: inherit;
 }
-.top {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  height: 22px;
+.opens {
+  cursor: pointer;
+  transition: transform var(--fast) var(--ease-out);
 }
-.folder {
-  flex: none;
-  color: var(--t-3);
+.opens:active {
+  transform: scale(0.99);
 }
-.name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.008em;
-  color: var(--t-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media (hover: hover) and (pointer: fine) {
+  .opens:hover {
+    box-shadow:
+      0 0 0 1px var(--n-5),
+      var(--lift-card);
+  }
+  .opens:hover .go {
+    color: var(--t-1);
+  }
 }
-.more {
-  flex: none;
+/* A folder being read: an outline, until its repositories are known. */
+.reading {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
-.where {
-  display: flex;
-  min-width: 0;
-  overflow: hidden;
-  padding-left: 23px;
-  font: 450 11.5px/1.4 var(--mono);
-  color: var(--t-3);
-  white-space: nowrap;
+.disc,
+.hostDisc {
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
 }
-.elsewhere {
-  font-family: var(--font);
-  font-size: 12px;
+.disc {
+  width: 30px;
+  height: 30px;
+  background: var(--t-1);
+  color: var(--paper);
 }
-.foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 28px;
-  margin-top: 8px;
-  padding: 8px 0 0 23px;
-  border-top: 1px solid var(--line);
-}
-.branch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.hostDisc {
+  width: 34px;
+  height: 34px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
   color: var(--t-2);
 }
-.branch code {
-  overflow: hidden;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--t-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* The branch its new tasks work toward: said quietly, a picker once pointed at. */
-.toward {
+.words {
+  display: grid;
+  gap: 1px;
   min-width: 0;
-  margin-left: -6px;
 }
-
-/* A card that wasn't there: a clone, a folder added. It settles in from above as its wire draws. */
+.name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.line {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+/* not on this device: said, not a path */
+.away {
+  font-family: inherit;
+  font-size: 12px;
+}
+.go {
+  color: var(--t-4);
+}
+.readingNote {
+  font-size: 12px;
+  color: var(--t-3);
+}
+/* A folder that joins, cloned or added: it comes in from just above, the cards already there staying still. */
 .arrives {
   animation: arrives var(--slow) var(--ease-out) both;
 }
 @keyframes arrives {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.985);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .arrives {
-    animation: none;
+    transform: translateY(-6px);
   }
 }
 
-/* A folder being read: an outline, until its repositories are known. */
-.reading {
-  background: transparent;
-  box-shadow: 0 0 0 1px var(--line-2);
+/* ---- the wires ---- */
+.wires {
+  overflow: visible;
 }
-.readingNote {
-  padding: 8px 0 2px 23px;
-  font-size: 12px;
-  color: var(--t-3);
+.wire path {
+  fill: none;
+  stroke: var(--wire-live);
+  stroke-width: 1.25;
+}
+.wire circle,
+.wireEnd {
+  fill: var(--paper);
+  stroke: var(--wire-live);
+  stroke-width: 1.5;
+}
+.wireEnd {
+  fill: var(--wire-live);
+}
+/* To a host Althar isn't connected to: dashed, fainter. */
+.dashed path {
+  stroke: var(--wire);
+  stroke-dasharray: 4 4;
+}
+.dashed circle,
+.wireEnd.dashed {
+  stroke: var(--wire);
+}
+.wireEnd.dashed {
+  fill: var(--wire);
+}
+/* The folder pointed at: its wire lit to its host, the light fading in over it. */
+.wire .litPath {
+  stroke: var(--t-2);
+  stroke-dasharray: none;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease-out);
+}
+.wire[data-lit] .litPath {
+  opacity: 1;
+}
+/* A wire that arrives with its folder fades in as the folder does. */
+.fresh {
+  animation: fade var(--slow) var(--ease-out) both;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
 }
 
-.worktrees {
-  margin: 4px 0 0 2px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--t-3);
-}
-.worktrees code {
-  font-family: var(--mono);
-  color: var(--t-2);
-}
-
-/* ---- where the work goes ---- */
-.hosts {
-  gap: 18px;
+/* ---- a host, a module of its own at the middle of its folders ---- */
+.there {
+  position: relative;
+  min-width: 0;
 }
 .host {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.hostHead {
-  display: flex;
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  min-width: 0;
-  padding: 0 2px 2px;
-}
-.hostMark {
-  flex: none;
-  color: var(--t-1);
-}
-.hostName {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--t-1);
+  gap: 12px;
+  box-sizing: border-box;
+  height: 64px;
+  padding: 0 12px 0 14px;
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
 }
 .instance {
-  font: 450 11.5px/1.4 var(--mono);
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 400;
+  text-overflow: ellipsis;
   color: var(--t-3);
 }
 .reach {
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
-  color: var(--t-3);
-  text-overflow: ellipsis;
+  line-height: 1.4;
   white-space: nowrap;
-}
-/* its sign-in stopped: it waits on the person */
-.reach.yours {
-  color: var(--signal);
-}
-.node {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: var(--r);
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--line-2);
-}
-.node code {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--t-1);
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nodeNote {
-  flex: none;
-  font-size: 11.5px;
   color: var(--t-3);
 }
-/* A host Althar doesn't reach, and the folders whose work stays here: outlined, not raised. */
-.away .node {
-  background: transparent;
-}
-.away .hostMark {
-  color: var(--t-3);
-}
-.target {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 0 2px;
-  font-size: 12px;
-  color: var(--t-3);
-}
-.targetSelect {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-/* A fork whose clone has no remote for the repository it forks: said, with the button that adds one beside it. */
-.noRemote {
-  display: flex;
-  align-items: center;
-  gap: 4px 10px;
-  flex-wrap: wrap;
-  padding: 0 2px;
-}
-.noRemote p {
-  flex: 0 1 auto;
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--t-3);
-}
-.noPush {
-  margin: 0;
-  padding: 0 2px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--t-3);
-}
-.what {
-  margin: 0;
-  padding: 0 2px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--t-3);
-}
-.off {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-}
-.off .what {
-  flex: 1 1 220px;
+/* only the person can put it right */
+.yours {
+  color: var(--signal-ink);
 }
 
-/* A repository only here, put on a host: the way to, beside it, and the form in its place once a host is chosen. */
-.putOn {
-  margin-left: auto;
-}
-.putting {
-  margin-top: 6px;
+@media (prefers-reduced-motion: reduce) {
+  .arrives,
+  .fresh {
+    animation: none;
+  }
+  .opens,
+  .wire .litPath {
+    transition: none;
+  }
 }
