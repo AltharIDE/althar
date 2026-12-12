@@ -79,9 +79,6 @@
 .both.swapped {
   flex-direction: row-reverse;
 }
-.both.swapped .board {
-  padding: 0 16px 0 0;
-}
 
 /* The conversation hidden: its composer under the board, across it on a hairline, the composer at its reading width. */
 .dock {
@@ -101,10 +98,17 @@
   --lane-min: 186px;
   /* no line where the board meets the conversation: their grounds part them, and the divider shows when pointed at */
   --board-start-line: 0px;
+  /* nor an inset, which without the line would widen the lane beside it; what doesn't fill the room stays at the far end */
+  --board-justify: start;
+  padding: 0;
+}
+.both .board > .failure {
+  padding-left: 16px;
 }
 .both.swapped .board {
   --board-start-line: 1px;
   --board-end-line: 0px;
+  --board-justify: safe end;
 }
 
 
