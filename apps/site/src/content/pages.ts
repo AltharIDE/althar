@@ -29,16 +29,6 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
-  /** PROTOTYPE: the home page as it was before the redesign (heroLab/), while the redesign takes the root. */
-  '/next': {
-    path: '/next',
-    name: 'Althar, the earlier home page',
-    title: 'Althar · an open-source IDE for building with AI agents',
-    description:
-      'An open-source IDE for building with AI agents. It runs the ones you already pay for, and keeps going whatever the labs change.',
-    image: '/og/home.jpg',
-    index: false,
-  },
   '/shifts': {
     path: '/shifts',
     name: 'Shifts',

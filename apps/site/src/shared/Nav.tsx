@@ -52,11 +52,11 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** How the redesign's lab (home/heroLab) tries the nav: the lens as it is, or morph, a row across the page at the top that gathers into the lens once read on. */
+/** How the nav sits: the lens, or morph, the home page's, a row across the page at the top that gathers into the lens once read on. */
 export type NavLook = 'lens' | 'morph'
 const LOOK: Record<NavLook, string | undefined> = { lens: undefined, morph: s.lookD }
 
-/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, the lab's (NavLook). */
+/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `look`, how it sits (NavLook). */
 export function Nav({ opening = false, look = 'lens' }: { opening?: boolean; look?: NavLook } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)

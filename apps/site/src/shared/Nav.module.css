@@ -263,7 +263,7 @@
 /* Held still for a look at one frame (?t=), it is simply there too. */
 .still :is(.bar, .glass, .tint, .graphite, .mark, .links a, .github, .download, .menu) { animation: none; }
 
-/* The redesign's lab (NavLook), morph (lookD): a row across the page at the top, gathering into the lens once read on. */
+/* The home page's (NavLook's morph, lookD): a row across the page at the top, gathering into the lens once read on. */
 .lookD { padding-top: 0; }
 .lookD .row { max-width: calc(var(--wrap, 1272px) + 2 * var(--gut, 64px)); margin: 0 auto; padding: 0 var(--gut, 64px); }
 .lookD .glass { opacity: 0; transition: opacity 320ms ease; }

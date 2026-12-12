@@ -10,6 +10,33 @@
 }
 @media (max-width: 900px) { .page { --gut: 22px; } }
 
+/* What the sections under the first screen share: the measure, a section's room, its heading and its line. */
+.main { position: relative; background: var(--n-2); color: var(--t-1); }
+.wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
+.scene { position: relative; padding-top: 80px; }
+.title { font-family: var(--head); font-size: clamp(34px, 4vw, 58px); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; }
+/* A title's second beat, in the italic serif, in cobalt. */
+.title b {
+  font-family: var(--beat);
+  font-size: 1.14em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.015em;
+  color: var(--cobalt);
+  -webkit-text-stroke: 0.018em currentColor;
+}
+/* A quieter heading: smaller, in the one face, its beat plain. */
+.title.quiet { font-size: clamp(28px, 2.6vw, 38px); line-height: 1.08; letter-spacing: -0.03em; }
+.title.quiet b { font: inherit; letter-spacing: inherit; color: inherit; -webkit-text-stroke: 0; white-space: nowrap; }
+.lead { max-width: 34em; font-size: 20px; line-height: 1.5; letter-spacing: -0.01em; color: var(--t-2); }
+.head { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 64px; align-items: end; margin-top: 32px; }
+.frame { overflow: hidden; border-radius: 22px; background: #fff; }
+.frame img { display: block; width: 100%; height: auto; }
+@media (max-width: 900px) {
+  .head { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
+
 /* The site's nav and its room, on a phone only: wider, the page's own bar stands in for it. */
 .narrow { display: none; }
 @media (max-width: 900px) { .narrow { display: contents; } }

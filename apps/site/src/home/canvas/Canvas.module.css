@@ -1,0 +1,8 @@
+/* The design section (Canvas.tsx), on the phone app's measure and heading (Pocket.module.css), its wall's boards taking the room over it. */
+
+.canvas { isolation: isolate; padding-top: 96px; }
+.head { max-width: none; }
+
+@media (max-width: 699px) {
+  .canvas { padding-top: 64px; }
+}

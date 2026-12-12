@@ -101,7 +101,7 @@ function useWanted(ref: RefObject<Element | null>) {
 }
 
 /**
- * `statement`: what it says instead, its second part the beat (the redesign's slogan, heroLab/); `small`: set a size
+ * `statement`: what it says instead, its second part the beat (the home page's slogan); `small`: set a size
  * down and shorter, the scene close under the words, for a page whose last section already says a lot.
  */
 export function Footer({ statement = STATEMENT, small = false }: { statement?: readonly [string, string]; small?: boolean } = {}) {

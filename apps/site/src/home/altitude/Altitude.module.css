@@ -1,0 +1,26 @@
+/* The way down, counted (Altitude.tsx): a pill in the window's corner. */
+
+.altitude {
+  position: fixed;
+  right: 24px;
+  bottom: 22px;
+  z-index: 30;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--t-1);
+  font: 500 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 1px rgba(20, 20, 23, 0.06), 0 8px 20px -12px rgba(40, 30, 10, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--enter) var(--ease-out);
+}
+.altitude b { font-weight: 500; color: var(--cobalt); }
+.altitude[data-on] { opacity: 1; }
+
+@media (max-width: 900px) {
+  .altitude { right: 14px; bottom: 14px; padding: 7px 11px; font-size: 11px; }
+}

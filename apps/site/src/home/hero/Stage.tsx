@@ -1,0 +1,57 @@
+import type { ReactNode } from 'react'
+
+import { KM } from '../altitude/Altitude'
+import { Actions } from './Actions'
+import light from './light.webp'
+import s from './Stage.module.css'
+import { Title } from './Title'
+
+/*
+ * The first screen's layout: the headline on the left, the line and the
+ * buttons on the right, their feet on one line, and nothing else there.
+ * Then the live app, the window standing in Aurora, the light the app opens
+ * in. Under it, how you choose what it shows (Roles), and at the foot the
+ * agents it runs (Foot).
+ */
+
+export function Stage({
+  nav,
+  line,
+  view,
+  under,
+  foot,
+  actions,
+}: {
+  nav?: ReactNode
+  line: ReactNode
+  /** What the window shows: one of the app's screens, live. */
+  view: ReactNode
+  /** Under the light: how you choose what the window shows. */
+  under?: ReactNode
+  /** The hero's last word: the agents it runs. */
+  foot?: ReactNode
+  /** In place of the two buttons, where a direction changes them. */
+  actions?: ReactNode
+}) {
+  return (
+    <header className={s.hero} data-km={KM.hero}>
+      {nav}
+      <div className={s.inner}>
+        <div className={s.top}>
+          <Title className={s.title} />
+          <div className={s.side}>
+            <p className={s.line}>{line}</p>
+            {actions ?? <Actions />}
+          </div>
+        </div>
+        <div className={s.desk} style={{ backgroundImage: `url(${light})` }}>
+          <div className={s.screen} data-fit-box="">
+            {view}
+          </div>
+        </div>
+        {under}
+        {foot}
+      </div>
+    </header>
+  )
+}
