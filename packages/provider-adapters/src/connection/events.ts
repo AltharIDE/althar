@@ -5,7 +5,7 @@ import type { ToolKind } from '@althar/domain'
 
 import type { BackgroundEvent } from './background'
 import type { Classified } from '../failures/failures'
-import { type SeenSkill, skillLoadedBy, skillsAmong } from '../servers/skills'
+import { type AgentCommand, commandsAmong, type SeenSkill, skillLoadedBy, skillsAmong } from '../servers/skills'
 import type { SyncedAgent } from '../servers/agentServers'
 import { serverOfCall, serverStatusOf, type ServerStatus } from '../servers/serverStatus'
 import { claudeRateLimitWindows, record, type UsageWindow } from '../usage/usage'
@@ -161,6 +161,11 @@ export type SessionEvent =
     }
   /** The skills it could see, as it says, whole each time (`servers/skills.ts`). */
   | { readonly _tag: 'SkillsSeen'; readonly skills: ReadonlyArray<SeenSkill> }
+  /**
+   * The commands it says it has, whole each time, skills and its own alike, for the composer's `/` (`commandsAmong`); and
+   * the skills it could see among them, where it says which are (`skillsAmong`), as `SkillsSeen` has them.
+   */
+  | { readonly _tag: 'CommandsSeen'; readonly commands: ReadonlyArray<AgentCommand>; readonly skills?: ReadonlyArray<SeenSkill> }
   /**
    * The agent compacting its context (ACP's `compaction_update`, which it
    * sends only to a client that says it takes them): how it stands, the
@@ -513,7 +518,7 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
       }
     case 'available_commands_update': {
       const skills = skillsAmong(update.availableCommands)
-      return skills === undefined ? { _tag: 'Other', update: update.sessionUpdate, raw: update } : { _tag: 'SkillsSeen', skills }
+      return { _tag: 'CommandsSeen', commands: commandsAmong(update.availableCommands), ...defined('skills', skills) }
     }
     case 'user_message_chunk':
     case 'plan_update':

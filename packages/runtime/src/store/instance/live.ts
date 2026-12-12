@@ -125,7 +125,7 @@ export type Watched = Exclude<WatchEvent, { readonly _tag: 'Changed' }>
 /**
  * What a client watching is sent of an event: an agent's message or thought
  * as far as it has streamed, a command's output, how full an agent's context
- * is, and what the runtime sends whole as it changes. Nothing of the rest,
+ * is, that its commands changed, and what the runtime sends whole as it changes. Nothing of the rest,
  * which is the runtime's own.
  */
 export const watchedOf = (event: LiveEvent): Watched | undefined => {
@@ -143,6 +143,7 @@ export const watchedOf = (event: LiveEvent): Watched | undefined => {
     case 'Output':
       return { _tag: 'Output', threadId: event.threadId, itemId: event.itemId, text: event.text, dropped: event.dropped }
     case 'Agent':
+      if (event.event._tag === 'CommandsSeen') return { _tag: 'Commands', threadId: event.threadId }
       return event.event._tag === 'ContextUsage'
         ? { _tag: 'Context', threadId: event.threadId, used: event.event.used, size: event.event.size }
         : undefined

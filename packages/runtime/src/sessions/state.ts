@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import type { AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
+import type { AgentCommand, AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
 import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
@@ -14,7 +14,7 @@ import type { AgentEntry, Agents, RuntimeConfig } from '../store/instance/config
 import type { CoordinatorFolder } from '../workspace/worktrees/coordinatorFolder'
 import type { FollowUps, Owed } from '../store/records/followUps'
 import type { Instance } from '../store/instance/instance'
-import type { LeftRunning } from '../workspace/launches/leftRunning'
+import { type LeftRunning, type ShownLeftRunning, shownOf } from '../workspace/launches/leftRunning'
 import type { Limits } from '../agents/accounts/limits'
 import type { Live, TurnStopper } from '../store/instance/live'
 import type { TimeTold } from '../kit/time/localTime'
@@ -397,6 +397,8 @@ export interface Running {
   readonly stopRecorded: Deferred.Deferred<void>
   /** How full the agent's context is, in tokens, as it last said; null until it says (ACP's usage updates). */
   context: { readonly used: number; readonly size: number } | null
+  /** The commands its agent last said it has, its skills among them, for the composer's `/`; undefined until it says (DEV-276). */
+  commands?: ReadonlyArray<AgentCommand> | undefined
   /** Closes the message being said between turns. */
   settleBetween: Effect.Effect<void, never, Store>
   /** What records its events now: its turn's, or the one between turns. */
@@ -514,6 +516,55 @@ export const BASELINE_WITHIN = Duration.seconds(5)
 /** The longest a session that closes spends stopping what it left running, finding it included, before its agent stops. */
 export const LEFT_STOPS_WITHIN = Duration.seconds(15)
 
+/** A session running on a thread, as others read it (`Sessions.running`). */
+export interface RunningSummary {
+  readonly sessionId: string
+  readonly agentId: string
+  readonly accountId: string
+  readonly turnRunning: boolean
+  /** When the turn running started, in milliseconds; null between turns. */
+  readonly turnStartedAt: number | null
+  /** When its last turn ended, in milliseconds; null before its first. */
+  readonly turnEndedAt: number | null
+  /** The agent's process, where it runs as one. */
+  readonly pid: number | null
+  /** How full its context is, in tokens, as the agent last said; null until it says. */
+  readonly context: { readonly used: number; readonly size: number } | null
+  /** It is being stopped: on its way out, not one to carry on with. */
+  readonly stopping: boolean
+  /** What it left running in the background. */
+  readonly background: ReadonlyArray<ShownLeftRunning>
+  /** The commands its agent last said it has, its skills among them; absent until it says. */
+  readonly commands?: ReadonlyArray<AgentCommand>
+  /** Where its agent works and reads the repository's skills from; null for a review's, which loads none of them. */
+  readonly cwd: string | null
+  /** Its role, as its Althar tools and the skills turned on for it go by. */
+  readonly role: ReturnType<typeof toolRoleOf>
+  /** Who leads from its next turn, where `changeLead` changed that. */
+  readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
+  /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
+  readonly usageOut?: { readonly agentId: string; readonly accountId: string; readonly until: string }
+}
+
+export const summaryOf = (running: Running): RunningSummary => ({
+  sessionId: running.sessionId,
+  agentId: running.entry.definition.id,
+  accountId: running.account.id,
+  turnRunning: running.turnRunning,
+  turnStartedAt: running.turnRunning ? running.turnStartedAt : null,
+  turnEndedAt: running.turnEndedAt,
+  pid: running.connection.process?.pid ?? null,
+  context: running.context,
+  stopping: running.stopping,
+  background: [...running.background.values()].map(shownOf),
+  ...(running.commands === undefined ? {} : { commands: running.commands }),
+  cwd:
+    running.thread.role === 'reviewer' || (running.thread.role === 'task' && running.thread.review !== null) ? null : cwdOf(running.thread),
+  role: toolRoleOf(running.thread),
+  ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
+  ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
+})
+
 export const idleSince = (running: Running) =>
   Math.max(running.turnEndedAt ?? running.openedAt, running.workedAt ?? 0, running.idleTouchedAt)
 
@@ -547,8 +598,9 @@ export const markCompacted = (running: Running) => {
   running.instructionsTold = undefined
 }
 
-/** Keeps what the agent last said of its context, including compaction it initiated itself. */
+/** Keeps what the agent last said of its context, including compaction it initiated itself, and of the commands it has. */
 export const heardContext = (running: Running, event: SessionEvent) => {
+  if (event._tag === 'CommandsSeen') running.commands = event.commands
   if (event._tag === 'ContextUsage') {
     running.context = { used: event.used, size: event.size }
     if (!contextFull(running.context, running.thread.role === 'task')) running.compactAttempted = false

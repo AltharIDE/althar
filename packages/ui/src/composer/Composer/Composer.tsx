@@ -31,6 +31,8 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { CommentChip, type ComposerComment } from '../Comments/Comments'
 import { type CommandRow, CommandPanel, commandRows } from '../Commands/CommandPanel'
 import { type ComposerCommand, commandState, doneAsPicked } from '../Commands/commands'
+import { namedBy, type PickSource, pickedIn, pickState, takePick } from '../Commands/picks'
+import { PickedWords } from '../PickedWords/PickedWords'
 import s from './Composer.module.css'
 import type { ComposerHistory, ComposerTyping } from './history'
 
@@ -303,6 +305,13 @@ export interface ComposerProps {
   commands?: readonly ComposerCommand[]
   /** The command picked and open, by name, as it changes; null with none. What it acts on can step aside meanwhile, so it isn't shown twice. */
   onCommand?: (name: string | null) => void
+  /**
+   * What a sign at the start of any word picks into the words: after `/`, the skills and commands of the conversation's
+   * agent. Typed, those it could be open in the commands' panel, under Althar's own where the word is the message's first;
+   * one taken is written as its sign and name, drawn as a chip, and the person goes on writing. Without them, or with
+   * nothing to pick, the sign is a letter like any other.
+   */
+  picks?: readonly PickSource[]
   inputRef?: RefObject<HTMLTextAreaElement | null>
   className?: string
   text?: Partial<ComposerText>
@@ -351,6 +360,7 @@ export function Composer({
   fileNote,
   commands,
   onCommand,
+  picks,
   inputRef,
   className,
   text,
@@ -454,17 +464,44 @@ export function Composer({
     return () => el.removeEventListener('beforeinput', listener)
   }, [ref, history])
 
+  /*
+   * A pick taken at the start of the words, as it was written: it stays a pick while they start with it, whatever command
+   * of Althar's shares its name (the agent's `/compact`, a skill named `ship`), and lapses once they don't.
+   */
+  const [pickedFirst, setPickedFirst] = useState<string | null>(null)
+  const keptPick = pickedFirst !== null && value.startsWith(pickedFirst) && !/^\S/.test(value.slice(pickedFirst.length))
+  if (pickedFirst !== null && !keptPick) setPickedFirst(null)
+  /*
+   * And words given back, or kept in a draft, that start with a pick and go on: a command of Althar's that takes nothing
+   * by that name would throw the words away, so they are the pick's, to send.
+   */
+  const leadsWithPick = keptPick || pickWithWords(value, picks ?? [], commands ?? [])
   /* A slash at the start: the commands it could be, or the one picked. Not while words arrive or are written down. */
-  const commanding = dictating || interim !== '' ? ({ kind: 'none' } as const) : commandState(value, commands ?? [])
+  const commanding = dictating || interim !== '' || leadsWithPick ? ({ kind: 'none' } as const) : commandState(value, commands ?? [])
+  /* Where the caret is, with nothing selected: the word it is in may be a pick being typed. Null away from the field. */
+  const [caretAt, setCaretAt] = useState<number | null>(null)
+  /* A sign at the start of the word at the caret: the picks it could be. Not inside a command of Althar's, which takes the words. */
+  const picking =
+    dictating || interim !== '' || commanding.kind === 'picked' ? ({ kind: 'none' } as const) : pickState(value, caretAt, picks ?? [])
+  /* The picks already in the words, drawn as chips. */
+  const picked = interim !== '' || commanding.kind === 'picked' ? [] : pickedIn(value, picks ?? [])
   const [dismissed, setDismissed] = useState<string | null>(null)
   /* The row the keys are on, for the list it was moved on: a new list starts on its first row. */
   const [moved, setMoved] = useState<{ readonly list: string; readonly index: number }>({ list: '', index: 0 })
   const listId = useId()
   const commandWords = useRef<HTMLDivElement>(null)
-  const rows = commandRows(commanding)
-  const panelOpen = (commanding.kind === 'finding' || commanding.kind === 'picked') && dismissed !== value
+  const rows = commandRows(commanding, picking)
+  const panelOpen = (commanding.kind === 'finding' || commanding.kind === 'picked' || picking.kind === 'picking') && dismissed !== value
   const rowsKey = rows
-    .map((row) => (row.kind === 'command' ? row.command.name : row.kind === 'option' ? row.option.name : 'enter'))
+    .map((row) =>
+      row.kind === 'command'
+        ? row.command.name
+        : row.kind === 'option'
+          ? row.option.name
+          : row.kind === 'pick'
+            ? `${row.sign}${row.pick.name}`
+            : 'enter',
+    )
     .join(' ')
   const onRow = moved.list === rowsKey ? Math.min(moved.index, Math.max(0, rows.length - 1)) : 0
   const setActive = (index: number) => setMoved({ list: rowsKey, index })
@@ -486,8 +523,19 @@ export function Composer({
     onChange('')
     does()
   }
-  /* A row taken, by Enter or a press: a command is picked, or done where it takes nothing; one of what it takes is done or goes in the field. */
+  /* A pick taken in place of the word being typed, with a space after it and the caret there, to go on writing: a step Undo takes back. */
+  const pick = (row: Extract<CommandRow, { kind: 'pick' }>) => {
+    if (picking.kind !== 'picking') return
+    const put = takePick(value, picking, row.pick)
+    if (picking.start === 0) setPickedFirst(`${picking.source.sign}${row.pick.name}`)
+    setDismissed(null)
+    caret.current = { start: put.caret, end: put.caret }
+    setCaretAt(put.caret)
+    onChange(put.text)
+  }
+  /* A row taken, by Enter or a press: a command is picked, or done where it takes nothing; one of what it takes is done or goes in the field; a pick goes in the words. */
   const take = (row: CommandRow | undefined) => {
+    if (row?.kind === 'pick') return pick(row)
     if (row === undefined || commanding.kind === 'none' || commanding.kind === 'unknown') return
     if (row.kind === 'command') {
       const { command } = row
@@ -503,14 +551,24 @@ export function Composer({
     if (option.run !== undefined) run(option.run)
     else fill(`/${command.name} ${option.fill ?? `${option.name} `}`)
   }
-  /* Tab: a command, or one of what it takes, into the field, to go on from. */
+  /* Tab: a command, or one of what it takes, into the field, to go on from; a pick into the words, as Enter puts it. */
   const complete = (row: CommandRow | undefined) => {
+    if (row?.kind === 'pick') return pick(row)
     if (row === undefined || commanding.kind === 'none' || commanding.kind === 'unknown') return
     if (row.kind === 'command') return fill(`/${row.command.name} `)
     if (row.kind === 'option' && commanding.kind === 'picked') fill(`/${commanding.command.name} ${row.option.fill ?? row.option.name}`)
   }
   /** Enter, or the send button, on a command: it is done, never sent as words. False where what is written isn't one. */
   const commandEnter = () => {
+    // A pick being typed, its panel open: the one the keys are on goes in the words, and nothing is sent; but only one whose
+    // name starts with what was typed, or that the keys or the pointer moved onto, so a word like /api goes as it is.
+    const row = rows[onRow]
+    if (panelOpen && row?.kind === 'pick') {
+      const meant = picking.kind === 'picking' && (namedBy(row.pick, picking.query) || moved.list === rowsKey)
+      if (!meant && commanding.kind !== 'finding') return false
+      take(row)
+      return true
+    }
     if (commanding.kind === 'finding') {
       if (!panelOpen) return false
       take(rows[onRow])
@@ -565,6 +623,15 @@ export function Composer({
     if (el && lastScroll.current > 0) el.scrollTop = lastScroll.current
     lastScroll.current = 0
   }, [interim, ref])
+
+  /*
+   * What is drawn over the field's words (a command picked, the picks' chips) scrolls as they do, from the moment it shows:
+   * a long draft opened at its end, or a pick completed there, shows where the caret is, never its top.
+   */
+  const drawnOver = commanding.kind === 'picked' || picked.length > 0
+  useLayoutEffect(() => {
+    if (commandWords.current && ref.current) commandWords.current.scrollTop = ref.current.scrollTop
+  }, [ref, value, drawnOver])
 
   /* Sent while dictating: it ends the recording and waits for what was said to be written into the field, to go with the rest. */
   const [finishing, setFinishing] = useState<{ now: boolean; failed: unknown } | null>(null)
@@ -650,7 +717,16 @@ export function Composer({
       )}
       {panelOpen && (
         <div className={s.tray}>
-          <CommandPanel state={commanding} rows={rows} active={onRow} id={listId} label={t.commands} onPick={take} onActive={setActive} />
+          <CommandPanel
+            state={commanding}
+            rows={rows}
+            note={picking.kind === 'picking' ? picking.source.note : undefined}
+            active={onRow}
+            id={listId}
+            label={t.commands}
+            onPick={take}
+            onActive={setActive}
+          />
         </div>
       )}
       {tray != null && <div className={s.tray}>{tray}</div>}
@@ -823,11 +899,13 @@ export function Composer({
           )}
           {/* a command picked reads as one, in cobalt, and what it takes is written ahead of the caret in grey */}
           {commanding.kind === 'picked' && <CommandWords ref={commandWords} value={value} state={commanding} />}
+          {/* the picks in the words, each a chip, drawn over the field's own letters, which go clear under them */}
+          {picked.length > 0 && <PickedWords ref={commandWords} value={value} ranges={picked} className={s.pickedWords} />}
           <textarea
             ref={ref}
             rows={1}
             value={value}
-            className={cx((interim || commanding.kind === 'picked') && s.under)}
+            className={cx((interim || commanding.kind === 'picked') && s.under, picked.length > 0 && s.marked)}
             readOnly={dictating}
             placeholder={shownPlaceholder}
             aria-label={placeholder}
@@ -843,8 +921,18 @@ export function Composer({
             onScroll={(e) => {
               if (commandWords.current) commandWords.current.scrollTop = e.currentTarget.scrollTop
             }}
+            onSelect={(e) => {
+              const field = e.currentTarget
+              setCaretAt(field.selectionStart === field.selectionEnd ? field.selectionStart : null)
+            }}
+            onFocus={(e) => {
+              // Back in the field, as a draft kept from before is: the word at its caret may be a pick being typed.
+              const field = e.currentTarget
+              setCaretAt(field.selectionStart === field.selectionEnd ? field.selectionStart : null)
+            }}
             onChange={(e) => {
               setDismissed(null)
+              setCaretAt(e.target.selectionStart === e.target.selectionEnd ? e.target.selectionStart : null)
               if (history !== undefined) {
                 const kind = (e.nativeEvent as Partial<InputEvent>).inputType ?? ''
                 const at = selected.current ?? { start: value.length, end: value.length }
@@ -858,6 +946,8 @@ export function Composer({
             }}
             onCompositionStart={() => history?.composing()}
             onBlur={(e) => {
+              // Away from the field, no word is being typed: what it could pick closes.
+              setCaretAt(null)
               // Where the caret was as the field is left: words put in from outside it, as a quote, go there (quoteInto).
               const field = e.currentTarget
               const here = { text: field.value, start: field.selectionStart, end: field.selectionEnd }
@@ -1049,6 +1139,14 @@ function micLabel(d: Dictation, t: ComposerText): string {
   if (d.busy) return t.dictateBusy
   if (d.progress !== undefined) return t.dictateProgress(Math.round(Math.max(0, Math.min(1, d.progress)) * 100))
   return t.dictate
+}
+
+/* Whether the words start with a pick and go on, where a command of Althar's that takes nothing has its name. */
+function pickWithWords(value: string, picks: readonly PickSource[], commands: readonly ComposerCommand[]): boolean {
+  const first = pickedIn(value, picks)[0]
+  if (first === undefined || first.start !== 0 || !/\S/.test(value.slice(first.end))) return false
+  const name = value.slice(1, first.end).toLowerCase()
+  return value.startsWith('/') && commands.some((one) => one.name === name && doneAsPicked(one))
 }
 
 /* The words written, drawn over the field letter for letter while a command is picked: its name (and what it takes, where the

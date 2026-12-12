@@ -417,6 +417,11 @@ export interface AgentDefinition<Id extends string = string> {
    * (`servers/skills.ts`): the folders it reads, as it reads them from here.
    */
   readonly skillFolders?: (at: StartingAt) => ReadonlyArray<string>
+  /**
+   * Where the person keeps the skills it loads, for an agent that says what it could see: read for the composer's `/`
+   * list before a session has said it (DEV-276). An agent that never says has its `skillFolders` read instead.
+   */
+  readonly skillsKeptIn?: (at: StartingAt) => ReadonlyArray<string>
   /** Per-session process config, applied after own-tool removal and review hardening. */
   readonly sessionEnv?: (own: Readonly<Record<string, string>>, options: SessionOptions) => Readonly<Record<string, string>>
   /**
@@ -498,6 +503,11 @@ export interface AgentStrategy {
    * sessions run with (`Accounts.env`, empty for the usual account): Codex's `logs_2.sqlite`, in its home.
    */
   readonly sessionLog?: (env: Readonly<Record<string, string>>, turn: { readonly id: string; readonly since: number }) => Promise<string>
+  /**
+   * How a message names one of its skills, where not as its commands are (`/name`): Codex's `$name`. What it says it has
+   * is named as it says; this names a skill found in its folders before it has said (`skillsFoundIn`).
+   */
+  readonly skillsSaidBy?: '$'
 }
 
 /** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
@@ -1342,6 +1352,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     /* A local plugin its session loads (claudeAsks); it dispatches subagents. */
     skills: { layout: 'claude-plugin', capabilities: ['subagents'], via: { kind: 'meta' } },
     holds: claudeHolds,
+    // The person's, and the repository's up to its root, as it reads them.
+    skillsKeptIn: ({ env, homeDir, cwd }) => [
+      join(env.CLAUDE_CONFIG_DIR || join(homeDir, '.claude'), 'skills'),
+      ...upToRepository(cwd).map((folder) => join(folder, '.claude', 'skills')),
+    ],
     // Each entry of its transcript names the folder its shell is in.
     shellFolder: claudeShellFolder,
     // As a review's lead it is held by its session's settings alone (claudeReads, untrusted): no settings file or hook of the
@@ -1526,7 +1541,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       ],
       // The account's own home where its sessions are pointed at one, else the usual one.
       sessionLog: (env, turn) => codexLogSaid(env.CODEX_HOME ?? codexHome(), turn),
+      skillsSaidBy: '$',
     },
+    // The person's, its home's from before, and the repository's up to its root, as it reads them.
+    skillsKeptIn: ({ env, homeDir, cwd }) => [
+      join(homeDir, '.agents', 'skills'),
+      join(env.CODEX_HOME || join(homeDir, '.codex'), 'skills'),
+      ...upToRepository(cwd).map((folder) => join(folder, '.agents', 'skills')),
+    ],
   },
   opencode: {
     id: 'opencode',

@@ -506,3 +506,23 @@
     transition: none;
   }
 }
+
+/* The picks in the words, drawn over the field as it is set: it scrolls as the field does, a scrollbar of its own where the
+   field has one, so the two wrap alike and stay letter for letter. */
+.pickedWords {
+  position: relative;
+  max-height: 200px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 1px 4px 0 1px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  align-self: start;
+}
+
+.composer textarea.marked {
+  color: transparent;
+  caret-color: var(--t-1);
+}
