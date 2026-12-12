@@ -94,6 +94,7 @@ import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/tasks/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
 import { useWhenGreen } from '../../data/whenGreen'
+import { mergeWaitOf, shipCalledOff, shipNow } from './outputs/mergeWait'
 import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/words/time'
 import { shortFolder } from '../../shared/words/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/items/handed'
@@ -282,11 +283,23 @@ export const statusOf = (
   if (status === TaskStatus.Running && snapshot.task.externalWait !== undefined)
     return { status, state: text.waiting, why: externalWaitWords(snapshot.task.externalWait, clock) }
   // A round of work after its plan is its lead following up, as the person asked (ADR-034).
-  const shipAt = snapshot.task.shipping?.at
+  // A Ship called off at its merge stop merges nothing: it is said as the change it leaves behind, not as merging.
+  const shipping = snapshot.task.shipping ?? null
+  const shipAt = shipCalledOff(shipping) ? null : shipping?.at
+  // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
+  const lineWaits =
+    shown?.state === 'open' &&
+    shown.queued !== true &&
+    shown.whenGreen?.state === 'waiting' &&
+    (step === 'checks_running' || step === 'merging')
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
-      : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
+      : lineWaits
+        ? stepText.shipAt.merge
+        : shipCalledOff(shipping)
+          ? undefined
+          : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
   switch (status) {
     case TaskStatus.Yours: {
       if (snapshot.attention.length > 0) return { status, state: text.needsYou }
@@ -351,6 +364,8 @@ export const statusOf = (
       if (snapshot.task.folder === 'returning') return { status, state: text.returning }
       // On a step: what it does there, a review while its lead waits included.
       if (doing !== undefined) return { status, state: doing }
+      // Its Ship's merge called off, it stands as its pull request does, open and ready, while the Ship ends.
+      if (shipCalledOff(shipping)) return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
       // Drafted by the coordinator, or its plan counting down or held: being planned.
       if (phase === 'drafting' || phase === 'planned' || phase === 'held') return { status, state: text.planning }
       // Its lead's session kept, with no turn running: idle; else at work, between agents, or on its way, as the board says.
@@ -791,17 +806,27 @@ export function TaskView({
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
   useCanvasArrivals(model.snapshot?.items, openCanvas)
-  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed.
+  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed; and a Ship waiting at its
+  // merge stop is the same one wait, with the same Don't merge (outputs/mergeWait).
   const green = useWhenGreen()
   const greenTask = model.snapshot?.task.id ?? ''
+  const shipping = model.snapshot?.task.shipping
+  const { shipPressed, shipRerouted, routeShip } = model
+  const greenChanges = model.snapshot?.task.changes
   const whenGreen = useMemo(
-    () => ({
-      waiting: green.waiting,
-      back: green.back,
-      onPress: (url: string, head: string) => green.press(greenTask, url, head),
-      onLeave: (url: string) => green.leave(greenTask, url),
-    }),
-    [green, greenTask],
+    () =>
+      mergeWaitOf(
+        {
+          waiting: green.waiting,
+          back: green.back,
+          onPress: (url: string, head: string) => green.press(greenTask, url, head),
+          onLeave: (url: string) => green.leave(greenTask, url),
+        },
+        shipNow({ shipping }, shipPressed, shipRerouted),
+        greenChanges ?? [],
+        (route) => void routeShip(route),
+      ),
+    [green, greenTask, shipping, shipPressed, shipRerouted, greenChanges, routeShip],
   )
   const shell = useMemo(
     () =>
@@ -1020,7 +1045,12 @@ export function TaskView({
         : snapshot.task.lead === null
           ? noLead
           : named(snapshot.task.lead.agentId, snapshot.task.lead.model, snapshot.task.lead.account)
-  const { status, state, why } = statusOf(snapshot, agentName, home)
+  // Its Ship's route as just changed here (Don't merge, say), before a read has it.
+  const headed =
+    model.shipRerouted === null || snapshot.task.shipping === undefined
+      ? snapshot
+      : { ...snapshot, task: { ...snapshot.task, shipping: { ...snapshot.task.shipping, route: model.shipRerouted } } }
+  const { status, state, why } = statusOf(headed, agentName, home)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false

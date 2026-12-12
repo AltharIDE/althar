@@ -31,6 +31,7 @@ import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
 import { type ShipModel, ShipControl } from './outputs/ShipControl'
+import { shipCalledOff, shipNow } from './outputs/mergeWait'
 
 /*
  * A task's outputs, as wide as the window: what it made on the left, what
@@ -315,6 +316,8 @@ export function Outputs({
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
+    /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
+    readonly shipMerges?: boolean
   }
   onMergeHere: () => void
   onOpenChange: () => void
@@ -407,24 +410,26 @@ export function Outputs({
       {text.openNewChange}
     </Button>
   )
-  // Merge when checks pass pressed and its checks still running: Ship, at its merge stop, sinks into the card while it waits.
+  // Its one merge wait (Merge when checks pass, or Ship waiting to merge), its checks still running: Ship, at its merge
+  // stop, sinks into the card while it waits, and the wait under it says what's left, with Don't merge.
   const waitsOnChecks = (one: ChangeSummary) => one.state === 'open' && one.queued !== true && whenGreen?.waiting(one) === true
   // Ship under way, as the runtime says it or as pressed here: the same button, greyed at its stop, and nothing beside it.
+  // Its merge called off at its merge stop, nothing of it is left to show while it ends: the pull request stands as it is.
   const shipUnder = ship === undefined ? null : (task.shipping ?? ship.shipPressed)
-  const shipAction =
-    ship !== undefined && shipUnder !== null ? (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
-    ) : !waitsForShip ||
-      !(ready || task.phase === 'stopped') ||
-      snapshot.session?.turnRunning === true ||
-      ship === undefined ||
-      (toShip > 0 && snapshot.host == null) ? null : toShip > 0 && snapshot.host?.connected === false ? (
-      <Button key="connect" variant="signal" onClick={onConnect}>
-        {text.connect(snapshot.host.name)}
-      </Button>
-    ) : (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} disabled={pending && acting !== doing.ship} />
-    )
+  const shipOff = ship !== undefined && shipCalledOff(shipNow(task, ship.shipPressed, ship.shipRerouted))
+  const shipAction = shipOff ? null : ship !== undefined && shipUnder !== null ? (
+    <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
+  ) : !waitsForShip ||
+    !(ready || task.phase === 'stopped') ||
+    snapshot.session?.turnRunning === true ||
+    ship === undefined ||
+    (toShip > 0 && snapshot.host == null) ? null : toShip > 0 && snapshot.host?.connected === false ? (
+    <Button key="connect" variant="signal" onClick={onConnect}>
+      {text.connect(snapshot.host.name)}
+    </Button>
+  ) : (
+    <ShipControl key="ship" snapshot={snapshot} model={ship} disabled={pending && acting !== doing.ship} />
+  )
 
   // Its pull requests, as one change: merged once all are, a draft while any is, else ready to accept.
   const change =
@@ -461,6 +466,7 @@ export function Outputs({
           // By the pull request's own standing, not the task's phase, as the parts menu does.
           const offersGreen =
             whenGreen !== undefined &&
+            whenGreen.shipMerges !== true &&
             !waitsGreen &&
             state === ChangeState.Ready &&
             offersMergeWhenGreen(first, {
@@ -641,6 +647,7 @@ export function Outputs({
           <ChecksWait key="green" {...checksWaitOf(next)} onLeave={() => whenGreen.onLeave(next.url)} />
         )
       ) : standing &&
+        whenGreen.shipMerges !== true &&
         offersMergeWhenGreen(next, {
           merging: mergeStanding?.(next.url) ?? null,
           awaits: mergeAwaits?.(next.url) === true,

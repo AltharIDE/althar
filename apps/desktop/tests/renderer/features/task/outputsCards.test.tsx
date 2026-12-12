@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChangedFile, ChangeSummary, ThreadSnapshot } from '@althar/contracts'
 
 import { Outputs } from '../../../../src/renderer/features/task/Outputs'
+import { mergeWaitOf } from '../../../../src/renderer/features/task/outputs/mergeWait'
 import type { ShipModel } from '../../../../src/renderer/features/task/outputs/ShipControl'
 import { change, fakeClient, items, snapshot } from '../../../fixtures'
 import { withServices } from '../../../render'
@@ -596,5 +597,64 @@ describe('what a task changed, card by card', () => {
     show(task({ changes: [one], phase: 'running' }), { whenGreen })
     await userEvent.click(screen.getByRole('button', { name: 'Merge when checks pass' }))
     expect(whenGreen.onPress).toHaveBeenCalledWith(one.url, one.head ?? '')
+  })
+
+  describe('one merge wait, however it was asked for', () => {
+    const running = pr('api', 1533, {
+      checks: {
+        outcome: 'running',
+        passed: 0,
+        failed: 0,
+        running: 1,
+        total: 1,
+        failing: [],
+        list: [{ name: 'merge queue', state: 'running', summary: null }],
+      },
+    })
+    const atMerge = { route: { review: true, far: 'merge' as const }, at: 'merge' as const }
+    const line = () => ({ waiting: vi.fn(() => false), back: vi.fn((): string | null => null), onPress: vi.fn(), onLeave: vi.fn() })
+
+    it('shows a Ship waiting to merge on its checks once, with Don’t merge, and no Merge when checks pass beside it', async () => {
+      const green = line()
+      const routeShip = vi.fn()
+      const snap = task({ changes: [running], phase: 'running', shipping: atMerge })
+      show(snap, { whenGreen: mergeWaitOf(green, atMerge, [running], routeShip) })
+      expect(screen.queryByRole('button', { name: 'Merge when checks pass' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Accept and merge/ })).toBeNull()
+      expect(screen.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      // The Ship stops at ready, as far as its route goes now; nothing was in the merge line to take out.
+      expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+      expect(green.onLeave).not.toHaveBeenCalled()
+    })
+
+    it('lets go of it at once: the Ship called off, its pull request stands open and ready, offered again', () => {
+      const green = line()
+      const off = { ...atMerge, route: { review: true, far: 'ready' as const } }
+      const snap = task({ changes: [running], phase: 'running', shipping: atMerge })
+      show(snap, { ship: { shipRerouted: off.route }, whenGreen: mergeWaitOf(green, off, [running], vi.fn()) })
+      expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Merges once checks pass/ })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Merge when checks pass' })).toBeTruthy()
+    })
+
+    it('calls off a merge-line wait and a Ship’s together, where both wait on the same pull request', async () => {
+      const green = { ...line(), waiting: vi.fn(() => true) }
+      const routeShip = vi.fn()
+      show(task({ changes: [running], phase: 'running', shipping: atMerge }), {
+        whenGreen: mergeWaitOf(green, atMerge, [running], routeShip),
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      expect(green.onLeave).toHaveBeenCalledWith(running.url)
+      expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+    })
+
+    it('never offers Merge when checks pass while a Ship goes as far as merged', () => {
+      const pushing = { route: { review: true, far: 'merge' as const }, at: 'ready' as const }
+      show(task({ changes: [running], phase: 'running', shipping: pushing }), {
+        whenGreen: mergeWaitOf(line(), pushing, [running], vi.fn()),
+      })
+      expect(screen.queryByRole('button', { name: 'Merge when checks pass' })).toBeNull()
+    })
   })
 })
