@@ -4,7 +4,7 @@
 -- account_state: ok, warning, limited
 -- account_status_source: error, side_channel
 -- actor_kind: person, agent, system
--- aggregate_type: project, task, task_plan, run, run_attempt, workspace, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card
+-- aggregate_type: project, task, task_plan, run, run_attempt, workspace, workflow_execution, node, node_attempt, thread, user_input, turn_delivery, provider_session, permission_request, attention_request, decision, finding, change_set, mutation_receipt, agent_installation, account_status, thread_item, connection, external_link, policy, agent_account, issue_draft, conflict_resolution, project_note, review_draft, issue_change, automation, automation_occurrence, errand, followed_pull, skill, setting, canvas, card, repository_trust
 -- artifact_kind: brief, message, transcript, patch, log, report, findings, summary, other, image, canvas
 -- attention_kind: permission, question, stuck, plan, graph_patch, usage_limit, review_disagreement, checkout
 -- attention_state: open, answered, expired, withdrawn
@@ -1405,6 +1405,23 @@ CREATE TABLE repository_locations (
   UNIQUE (binding_id, device_id),
   FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id)
 ) STRICT;
+
+CREATE TABLE repository_trust (
+  id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'rtr_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  binding_id TEXT NOT NULL,
+  agent TEXT NOT NULL CHECK (agent IN ('claude-code', 'codex', 'opencode')),
+  file TEXT NOT NULL CHECK (length(file) BETWEEN 1 AND 300),
+  hash TEXT NOT NULL CHECK (length(hash) = 64 AND hash NOT GLOB '*[^0-9a-f]*'),
+  trusted INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+  runs TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(runs)),
+  decided_by_actor_id TEXT NOT NULL REFERENCES actors (id),
+  decided_at TEXT NOT NULL CHECK (decided_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  FOREIGN KEY (binding_id, project_id) REFERENCES repository_bindings (id, project_id)
+) STRICT;
+
+CREATE UNIQUE INDEX repository_trust_file ON repository_trust (binding_id, file);
 
 CREATE TABLE review_drafts (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'rdr_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),

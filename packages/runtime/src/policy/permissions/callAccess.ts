@@ -280,6 +280,9 @@ export const callAccess = {
   SetToolRoles: project('tools.manage'),
   SetToolInProject: project('tools.manage'),
   GetProjectNotes: project('project.view'),
+  GetAgentSettings: project('project.view'),
+  // Trusting what a repository's settings run lets more run: the person's word, as loosening the rules is.
+  DecideAgentSettings: project('rules.loosen'),
   EditProjectNote: project('notes.manage'),
   DropProjectNote: project('notes.manage'),
   ListIssues: project('project.view'),

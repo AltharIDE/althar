@@ -67,7 +67,16 @@ import {
 } from './state'
 import { type RunSkills, refusalOf, runSkills } from '../agents/tools/skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
+import {
+  joinedLine,
+  joinedWithout,
+  type SettingsHold,
+  settingsHoldFor,
+  settingsLine,
+  withoutSettings,
+} from '../policy/rules/repositoryTrust'
 import { addItem, betweenTurns, recorder, sayMissingMcp } from '../store/threads/threads'
+import { contentOf } from '../store/threads/itemContent'
 import type { ToolServer } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import type { InstallFailed } from '../agents/installs/installs'
@@ -527,6 +536,40 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             })
           : {}
       const web = !offline ? ((yield* policies.current(thread.projectId)).rules.leadsReachWeb ?? true) : false
+      // A lead in a repository whose agent settings the person hasn't trusted, or whose branch changed them since, starts
+      // without them where its agent can; its task says so once, quietly (DEV-280). Its agent reads them up from where it
+      // starts, a folder in the repository where the project is of one, so the repository is the one that holds it, read
+      // from its root down to there. Among several, it starts in the folder that holds them, where none of theirs load.
+      // On a worker, the checkout it is sent is this worktree, so this one is read; what holds them back there is its
+      // session's settings alone, and an agent that holds them back only through its environment doesn't start there.
+      // Where it joins a folder open there already, nothing is sent, and what that folder has isn't read: none load (below).
+      const startsIn = cwdOf(thread)
+      const startingIn =
+        thread.role === 'task'
+          ? thread.repositories.find((repository) => repository.worktree === startsIn || startsIn.startsWith(repository.worktree + sep))
+          : undefined
+      const starting =
+        startingIn?.bindingId === undefined
+          ? undefined
+          : {
+              bindingId: startingIn.bindingId,
+              name: startingIn.name,
+              root: startingIn.worktree,
+              within: relative(startingIn.worktree, startsIn),
+            }
+      const settingsHold: SettingsHold =
+        thread.role === 'task' && !reads && thread.review === null && starting !== undefined
+          ? yield* settingsHoldFor(definition, thread.projectId, starting, selectedWorker !== null).pipe(
+              Effect.provideService(SqlClient.SqlClient, sessionsSql),
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning('Could not read the repository’s agent settings', cause), {
+                  // Unread, nothing of them is known to be trusted: it starts without them, as for one never seen.
+                  ...withoutSettings(definition, starting, selectedWorker !== null),
+                  offer: undefined,
+                }),
+              ),
+            )
+          : { options: {}, offer: undefined }
       const transportOptions: SessionOptions = {
         web,
         ...(definition.native !== undefined
@@ -593,6 +636,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           : {}),
         ...(untrusted ? { untrusted } : {}),
         ...(untrusted && offline ? { offline } : {}),
+        ...settingsHold.options,
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
       }
@@ -703,6 +747,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             : upFront === undefined
               ? {}
               : { sandbox: upFront }),
+        ...settingsHold.options,
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
         // On a worker, its sandbox is the worker's to say; one that hasn't found it starts takes no work (below).
@@ -716,6 +761,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let held: RequestContext = hold === undefined ? requestContext : { ...requestContext, sandbox: hold }
       // Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
       let remote: WorkerExecution | undefined
+      /**
+       * Where it joined a folder on a worker open there already, or a helper its lead's: how it starts without the
+       * repository's settings as that folder has them, which the home can't check (`joinedWithout`).
+       */
+      let joinedHold: ReturnType<typeof joinedWithout>
       /** What the thread was last told kept the worker's work from coming home before a tool: said once until it does. */
       let unsynced: string | undefined
       const noticeServices = yield* Effect.context<Effect.Services<ReturnType<typeof addItem>>>()
@@ -788,10 +838,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
+          // Its agent can't start here without its repository's settings the person hasn't trusted: it doesn't start.
+          if (settingsHold.refused !== undefined)
+            return yield* new AgentStartFailed({ command: definition.name, reason: settingsHold.refused })
           let agentCwd = cwdOf(thread)
           let homeWorktree: string | undefined
           if (selectedWorker !== null) {
             const refuse = (reason: string) => new AgentStartFailed({ command: definition.name, reason })
+            const workerShown = placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)
             const platform = runtimeConfig.workers
             if (
               platform === undefined ||
@@ -862,6 +916,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               })
               homeWorktree = thread.worktree
               agentCwd = posix.join(remote.path, directory)
+              // In its lead's folder there, as it is now, rather than a copy of the home's.
+              if (thread.helper.copyOf === undefined && starting !== undefined)
+                joinedHold = joinedWithout(definition, starting, workerShown)
             } else {
               const opening = yield* workerOpeningOf({
                 setups,
@@ -885,10 +942,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               })
               // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
               if (remote.joined !== true) yield* opening.record(remote)
+              // Nothing of the home's copy went there as it joined: what that folder's settings are, the home can't check.
+              else if (starting !== undefined) joinedHold = joinedWithout(definition, starting, workerShown)
               homeWorktree = root
               agentCwd = posix.join(remote.path, ...relative(root, agentCwd).split(sep))
             }
           }
+          if (joinedHold?.refused !== undefined)
+            return yield* new AgentStartFailed({ command: definition.name, reason: joinedHold.refused })
           const activeWorker = remote
           const localRoot = homeWorktree
           const connection = yield* connect({
@@ -958,8 +1019,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? localTools
               : { ...localTools, url: 'http://127.0.0.1:' + activeWorker.toolPort + '/mcp' }
           const effectiveSkills = activeWorker === undefined ? skills?.folder : activeWorker.skillsPath
-          const { skills: _homeSkills, ...otherOptions } = sessionOptions
-          const effectiveSessionOptions = { ...otherOptions, ...(effectiveSkills === undefined ? {} : { skills: effectiveSkills }) }
+          const { skills: _homeSkills, ...ownOptions } = sessionOptions
+          const otherOptions: SessionOptions =
+            ownOptions.withoutRepositorySettings === undefined && joinedHold?.options.withoutRepositorySettings !== undefined
+              ? { ...ownOptions, withoutRepositorySettings: joinedHold.options.withoutRepositorySettings }
+              : ownOptions
+          // On a worker, the folders whose instructions it still reads are where the worker has them.
+          const workerFolder = (folder: string) =>
+            activeWorker === undefined || localRoot === undefined
+              ? folder
+              : posix.join(activeWorker.path, ...relative(localRoot, folder).split(sep).filter(Boolean))
+          const effectiveSessionOptions = {
+            ...otherOptions,
+            ...(otherOptions.withoutRepositorySettings === undefined
+              ? {}
+              : { withoutRepositorySettings: { folders: otherOptions.withoutRepositorySettings.folders.map(workerFolder) } }),
+            ...(effectiveSkills === undefined ? {} : { skills: effectiveSkills }),
+          }
           const agent = yield* connection.newSession({
             cwd: agentCwd,
             // The coordinator, a reviewer and a review's lead only read: in the agent's read-only mode where that still lets it call
@@ -1134,6 +1210,49 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           description:
             setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the home, or choose another lead.',
         })
+      }
+      // Its repository's agent settings it started without, or loads untrusted, said once for what they are now, with Review.
+      const settingsOffer = settingsHold.offer
+      if (settingsOffer !== undefined && thread.role === 'task' && thread.helper === undefined) {
+        const hashes = settingsOffer.files.map((file) => file.hash).join(',')
+        // Read from the thread's notices themselves: a thread has few, and what a line says is no column to find them by.
+        const notices = yield* sql<{ content: string }>`
+          SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'notice'`
+        const said = notices.some(({ content }) => contentOf('notice', content)?.settings?.said === hashes)
+        if (!said)
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            role: 'aside',
+            title: settingsLine(definition.name, settingsOffer),
+            description: null,
+            settings: { ...settingsOffer, said: hashes },
+          })
+      }
+      // Started without its repository's settings it would have had, trusted, for joining its folder on a worker: said, once.
+      if (
+        joinedHold?.options.withoutRepositorySettings !== undefined &&
+        settingsHold.options.withoutRepositorySettings === undefined &&
+        settingsHold.found === true &&
+        starting !== undefined &&
+        thread.role === 'task' &&
+        thread.helper === undefined
+      ) {
+        const title = joinedLine(
+          definition.name,
+          starting.name,
+          placedOn === undefined ? workerNameOf(selectedWorker ?? '') : workerName(placedOn),
+        )
+        const notices = yield* sql<{ content: string }>`
+          SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'notice'`
+        if (!notices.some(({ content }) => contentOf('notice', content)?.title === title))
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            role: 'aside',
+            title,
+            description: null,
+          })
       }
       // A skill this agent can't use is shown as a difference from the others, not hidden.
       if (skills !== undefined && skills.omitted.length > 0) {

@@ -1312,6 +1312,93 @@
       "required": ["agentId", "models", "model", "effort", "defaults", "blocked", "probing", "images"],
       "type": "object"
     },
+    "AgentSettingsFile": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SettingsAgent"
+        },
+        "agentName": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "loadsAnyway": {
+          "type": "boolean"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/RepositoryRun"
+          },
+          "type": "array"
+        },
+        "trusted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["agent", "agentName", "file", "hash", "runs", "trusted", "changed", "loadsAnyway"],
+      "type": "object"
+    },
+    "AgentSettingsOffer": {
+      "additionalProperties": true,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/AgentSettingsFile"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": ["agent_settings"],
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "repositoryId": {
+          "type": "string"
+        },
+        "said": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "projectId", "repositoryId", "repository", "files"],
+      "type": "object"
+    },
     "AgentStatus": {
       "additionalProperties": true,
       "properties": {
@@ -18907,6 +18994,16 @@
                 }
               ]
             },
+            "settings": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentSettingsOffer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "severity": {
               "enum": ["info", "warning", "error"],
               "type": "string"
@@ -21491,6 +21588,38 @@
       "required": ["projectId", "repository", "fetches"],
       "type": "object"
     },
+    "RepositoryAgentSettings": {
+      "additionalProperties": true,
+      "properties": {
+        "elsewhere": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSettingsFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/AgentSettingsFile"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repositoryId": {
+          "type": "string"
+        }
+      },
+      "required": ["repositoryId", "name", "files"],
+      "type": "object"
+    },
     "RepositoryConventions": {
       "additionalProperties": true,
       "properties": {
@@ -21647,6 +21776,25 @@
     "RepositoryRole": {
       "enum": ["service", "frontend", "infrastructure", "library", "docs", "other"],
       "type": "string"
+    },
+    "RepositoryRun": {
+      "additionalProperties": true,
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": ["file", "key", "when", "command"],
+      "type": "object"
     },
     "RepositoryScript": {
       "additionalProperties": true,
@@ -23351,6 +23499,10 @@
       },
       "required": ["key", "label", "before", "after"],
       "type": "object"
+    },
+    "SettingsAgent": {
+      "enum": ["claude-code", "codex", "opencode"],
+      "type": "string"
     },
     "SetupItem": {
       "additionalProperties": true,
@@ -32316,6 +32468,62 @@
         "type": "object"
       }
     },
+    "DecideAgentSettings": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "agent": {
+                  "$ref": "#/$defs/SettingsAgent"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "hash": {
+                  "type": "string"
+                },
+                "runs": {
+                  "items": {
+                    "$ref": "#/$defs/RepositoryRun"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["agent", "file", "hash", "runs"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "repositoryId": {
+            "type": "string"
+          },
+          "trusted": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "projectId", "repositoryId", "trusted", "files"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "DeclinePresetOffer": {
       "admin": false,
       "error": {
@@ -33130,6 +33338,31 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/AcpCatalog"
+      }
+    },
+    "GetAgentSettings": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": ["projectId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/RepositoryAgentSettings"
+        },
+        "type": "array"
       }
     },
     "GetAgentTools": {

@@ -27,6 +27,7 @@ import type {
   PlanUsage,
   Picture,
   ProjectNote,
+  RepositoryAgentSettings,
   ProjectTracker,
   TrackerContainer,
   ProjectRulesView,
@@ -1358,6 +1359,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
     getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
+    getAgentSettings: vi.fn(async (): Promise<ReadonlyArray<RepositoryAgentSettings>> => []),
     // The person's instructions: none, for every project and the project.
     getInstructions: vi.fn(async ({ projectId }: { readonly projectId?: string } = {}): Promise<ReadonlyArray<Instructions>> => [
       { scope: 'everywhere', body: '', changedAt: null },

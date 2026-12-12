@@ -977,6 +977,64 @@ export type CheckLogShown = typeof CheckLogShown.Type
  * loop stopped), which a task's thread keeps with its lead's work; `relayed` for what the coordinator passed on to a
  * task's lead, written when the lead received it, which starts a round of the thread as what the person says does.
  */
+/** The agents whose repository settings Althar reads (DEV-280). */
+export const SettingsAgent = Schema.Literals(['claude-code', 'codex', 'opencode'])
+export type SettingsAgent = typeof SettingsAgent.Type
+
+/** One thing a repository's agent settings run: the file and key it is declared at, when its agent runs it, and the command. */
+export const RepositoryRun = Schema.Struct({
+  file: Schema.String,
+  key: Schema.String,
+  when: Schema.String,
+  command: Schema.String,
+})
+export type RepositoryRun = typeof RepositoryRun.Type
+
+/**
+ * One of a repository's agent settings files that runs something (DEV-280), by the hash of what in it runs: whether the
+ * person trusted that hash, didn't, or hasn't said (null, never seen or changed since). `loadsAnyway`, its agent loads
+ * it whatever they decide (Codex, through codex-acp), which the add flow says.
+ */
+export const AgentSettingsFile = Schema.Struct({
+  agent: SettingsAgent,
+  agentName: Schema.String,
+  file: Schema.String,
+  hash: Schema.String,
+  runs: Schema.Array(RepositoryRun),
+  trusted: Schema.NullOr(Schema.Boolean),
+  /** Not decided as it is now, but trusted as it was before: its repository changed it since. */
+  changed: Schema.Boolean,
+  loadsAnyway: Schema.Boolean,
+  /** There, but not read as its agent would read it, and why: never trusted, since it may run anything. */
+  unread: Schema.optional(Schema.String),
+})
+export type AgentSettingsFile = typeof AgentSettingsFile.Type
+
+/** A project repository's agent settings that run something, as its checkout here has them, with what the person decided of each. */
+export const RepositoryAgentSettings = Schema.Struct({
+  repositoryId: Schema.String,
+  name: Schema.String,
+  files: Schema.Array(AgentSettingsFile),
+  /**
+   * What the person decided of its settings as they were somewhere else, such as a task's branch from its line, and
+   * not as its checkout here has them: as they were shown then, to take back or trust again.
+   */
+  elsewhere: Schema.optional(Schema.Array(AgentSettingsFile)),
+})
+export type RepositoryAgentSettings = typeof RepositoryAgentSettings.Type
+
+/** A repository's agent settings a task's lead started without (DEV-280): each file, as its folder has it. */
+export const AgentSettingsOffer = Schema.Struct({
+  kind: Schema.Literal('agent_settings'),
+  projectId: Schema.String,
+  repositoryId: Schema.String,
+  repository: Schema.String,
+  files: Schema.Array(AgentSettingsFile),
+  /** The hashes it was said for, so a session started again on the same files says nothing new. */
+  said: Schema.optional(Schema.String),
+})
+export type AgentSettingsOffer = typeof AgentSettingsOffer.Type
+
 export const NoticeItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('notice'),
@@ -1101,6 +1159,12 @@ export const NoticeItem = Schema.Struct({
      * way out that fits.
      */
     failure: Schema.optional(Schema.String),
+    /**
+     * A task's lead started without its repository's agent settings that the person hasn't trusted, or that its branch
+     * changed since they did (DEV-280), which the line's Review shows and trusts. A field of its own rather than a kind of
+     * `offer`, whose union an older client reads closed: one that doesn't know it draws the line's words alone.
+     */
+    settings: Schema.optional(AgentSettingsOffer),
   }),
 })
 

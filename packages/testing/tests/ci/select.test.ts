@@ -764,10 +764,11 @@ describe('this repository', () => {
   /**
    * Illustrative code isn't part of the import graph: samples a story shows, a file a spec
    * writes into a test repository, prototypes, the small repositories of this file, the stress plan's, the night's
-   * tending's and the mover's, and the modules the runtime's structure test and the lint rules' cases give those rules to read.
+   * tending's and the mover's, the modules the runtime's structure test and the lint rules' cases give those rules to read,
+   * and the repositories' scripts and plugins the agent settings reader follows the imports of.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:ci\/select|ci\/stress|quarantine\/tend|lintRules|structureMove)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:|packages\/provider-adapters\/tests\/(?:registry|agents)\/repositorySettings\.test\.ts:)/.test(
       one,
     )
 

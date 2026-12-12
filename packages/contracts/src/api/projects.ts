@@ -13,7 +13,10 @@ import {
   Product,
   ProjectInk,
   ProjectSummary,
+  RepositoryAgentSettings,
+  RepositoryRun,
   RuleKind,
+  SettingsAgent,
   UsageLimit,
   WorksIn,
 } from './shared'
@@ -712,6 +715,28 @@ export const ProjectsApi = RpcGroup.make(
   call('GetProjectPulse', { projectId: Schema.String }, ProjectPulse, { socket: true }),
   /** A project's notes, oldest first: the decisions the coordinator keeps for it. */
   call('GetProjectNotes', { projectId: Schema.String }, Schema.Array(ProjectNote), { socket: true }),
+  /**
+   * A project's repositories' own agent settings that run something (DEV-280), as each checkout here has them, with what
+   * the person decided of each: only repositories that have any.
+   */
+  call('GetAgentSettings', { projectId: Schema.String }, Schema.Array(RepositoryAgentSettings), { socket: true }),
+  /**
+   * The person's word on a repository's agent settings files, by the hash of what each runs, as they were shown them:
+   * trusted, a lead's session loads them while its folder's copy is the same; not, it starts without them.
+   */
+  command(
+    'DecideAgentSettings',
+    {
+      projectId: Schema.String,
+      repositoryId: Schema.String,
+      trusted: Schema.Boolean,
+      files: Schema.Array(
+        Schema.Struct({ agent: SettingsAgent, file: Schema.String, hash: Schema.String, runs: Schema.Array(RepositoryRun) }),
+      ),
+    },
+    Schema.Void,
+    { socket: true },
+  ),
   /** Drops one of a project's notes: it no longer holds, and no coordinator session starts with it. */
   command('DropProjectNote', { projectId: Schema.String, noteId: Schema.String }, Schema.Void, { socket: true }),
   /** Says one of a project's notes in other words, the person's: a sentence or two, as the coordinator keeps one. */

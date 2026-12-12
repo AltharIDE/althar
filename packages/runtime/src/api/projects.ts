@@ -46,6 +46,7 @@ import {
 import { botLogin, botName } from '../connections/codeHosts/reviewerBots'
 import { Permissions } from '../policy/permissions/permissions'
 import { dropNote, editNote, notesOf } from '../store/threads/notes'
+import { agentSettingsOf, decideAgentSettings } from '../policy/rules/repositoryTrust'
 import { type ProjectRepository, Projects } from '../workspace/projects/projects'
 import { projectTracker } from '../connections/issues/projectTracker'
 import { applyRules } from '../workflow/changes/rulesChange'
@@ -584,6 +585,18 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects WHERE id = ${projectId}`
             if (project === undefined) return yield* new NotFound({ kind: 'project', id: projectId })
             return yield* rulesView(projectId, yield* policies.current(project.id))
+          }),
+        ),
+      GetAgentSettings: ({ projectId }) =>
+        api(Effect.provideContext(agentSettingsOf(projectId), store).pipe(Effect.provideService(Instance, instance))),
+      DecideAgentSettings: ({ commandId, projectId, repositoryId, trusted, files }) =>
+        api(
+          Effect.gen(function* () {
+            const said = yield* envelope('project.agent_settings.decide', { projectId, repositoryId, trusted }, commandId)
+            yield* Effect.provideContext(
+              decideAgentSettings({ envelope: said, projectId: projectId as ProjectId, repositoryId, trusted, files }),
+              store,
+            )
           }),
         ),
       GetProjectPulse: ({ projectId }) => api(queries.pulse(projectId)),
