@@ -39,13 +39,14 @@ const askedOf = (kind: string, payload: string) => {
  * brief says that already). Only what was asked: never the lead's words, nor its account of what it did, so the review
  * reads the work against what is wanted rather than against what the lead chose. None where nothing was said since.
  */
-export const askedSince = (task: { readonly taskId: string; readonly request: string | null }) =>
+export const askedSince = (task: { readonly taskId: string }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${task.taskId} AND kind = 'task'`
     if (thread === undefined) return []
-    const inputs = yield* sql<{ id: string; body: string; at: string; person: number; asked: number }>`
+    const inputs = yield* sql<{ id: string; body: string; at: string; person: number; internal: number; asked: number }>`
       SELECT i.id, i.body, i.accepted_at AS at, (a.kind = 'person' AND i.sender_kind IN ${sql.unsafe(THEIRS)}) AS person,
+        i.sender_kind = 'internal' AS internal,
         EXISTS (SELECT 1 FROM task_request_inputs q WHERE q.task_id = ${task.taskId} AND q.user_input_id = i.id) AS asked
       FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
       WHERE i.thread_id = ${thread.id} AND i.state NOT IN ('withdrawn', 'superseded')
@@ -53,7 +54,7 @@ export const askedSince = (task: { readonly taskId: string; readonly request: st
     const notices = yield* sql<{ content: string; at: string }>`
       SELECT content, created_at AS at FROM thread_items
       WHERE thread_id = ${thread.id} AND kind = 'notice' AND undone_at IS NULL ORDER BY sequence`
-    // Their answers to what its lead asked them, which reach the lead with no message of theirs in the thread: a question
+    // Their answers to what its lead asked them, and only its lead, which reach the lead with no message of theirs in the thread: a question
     // card's (policy/permissions/questions.ts) or a call a step waits on told something (workflow/runs/recovery.ts), not
     // one only handing the step on, waiting or abandoning it.
     const answers = yield* sql<{ kind: string; payload: string; reason: string | null; at: string; told: string | null }>`
@@ -62,21 +63,19 @@ export const askedSince = (task: { readonly taskId: string; readonly request: st
           AND e.type = 'attention_request.answered' ORDER BY e.sequence DESC LIMIT 1) AS told
       FROM decisions d JOIN attention_requests r ON r.id = d.attention_request_id
       JOIN actors a ON a.id = d.decided_by_actor_id
-      WHERE r.task_id = ${task.taskId} AND r.kind IN ('question', 'stuck') AND d.outcome = 'answer'
+      LEFT JOIN node_attempts t ON t.id = r.node_attempt_id LEFT JOIN nodes n ON n.id = t.node_id
+      -- Asked by its lead: a card in the task's thread, never a reviewer's in its own; a call its lead's step waits on.
+      WHERE r.task_id = ${task.taskId} AND d.outcome = 'answer'
+        AND (r.kind = 'question' AND r.thread_id = ${thread.id} OR r.kind = 'stuck' AND n.node_key = 'implement')
         AND a.kind = 'person' AND d.sender_kind IN ${sql.unsafe(THEIRS)}
       ORDER BY d.decided_at`
-    const request = task.request?.trim() ?? ''
-    // What was asked first, which the brief says already: a message the task was asked in, or the thread's opening one where
-    // it says the request. Only those: the same words said again later are said again, and count.
-    const [first] = inputs
-    const opening = first !== undefined && first.person === 1 && first.body.trim() === request ? first.id : null
     const said = [
       ...inputs.flatMap((input) => {
         const body = input.body.trim()
-        if (input.person === 1)
-          return body === '' || input.asked === 1 || input.id === opening ? [] : [{ at: input.at, line: `- The person: ${cut(body)}` }]
-        // The coordinator's, for the person; another task's lead's is that lead's, not theirs.
-        return input.body.startsWith(PASSED_ON)
+        if (input.person === 1) return body === '' || input.asked === 1 ? [] : [{ at: input.at, line: `- The person: ${cut(body)}` }]
+        // The coordinator's, for the person, as Althar wrote it for it (message_lead's quiet input); another task's lead's
+        // is that lead's, not theirs, and words that only look like it, sent from a socket, are nobody's.
+        return input.internal === 1 && input.body.startsWith(PASSED_ON)
           ? [{ at: input.at, line: `- The coordinator, for the person: ${cut(input.body.slice(PASSED_ON.length).trim())}` }]
           : []
       }),
