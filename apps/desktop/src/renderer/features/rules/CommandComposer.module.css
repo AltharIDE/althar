@@ -91,11 +91,14 @@
   font: inherit;
   color: inherit;
   cursor: pointer;
-  transition: transform var(--fast) var(--ease-out);
+  transition:
+    background var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .choice:active {
-  transform: scale(0.98);
+  transform: scale(var(--scale-press));
 }
 
 .choice:has(.radio:focus-visible) {
