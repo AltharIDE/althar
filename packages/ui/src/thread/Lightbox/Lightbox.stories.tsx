@@ -9,6 +9,7 @@ import {
   SHOT_LOADING,
   SHOT_NOT_KEPT,
   SHOT_PORTRAIT,
+  SHOT_RECORDING,
   SHOT_RUN,
   SHOT_SMALL,
   SHOT_UNSIZED,
@@ -41,6 +42,28 @@ const loadedAt = (img: HTMLElement, width: number, height: number) => {
   Object.defineProperty(img, 'naturalWidth', { value: width, configurable: true })
   Object.defineProperty(img, 'naturalHeight', { value: height, configurable: true })
   img.dispatchEvent(new Event('load'))
+}
+
+/** A small recording with a long caption, late in a long set, over a busy page: the caption wraps under it, and nothing behind reads through. */
+export const LongCaption: Story = {
+  args: {
+    images: Array.from({ length: 27 }, (_, i) => ({ ...SHOT_RECORDING, id: `recording-${i}` })),
+    defaultIndex: 23,
+    onSave: fn(() => Promise.resolve({ kind: 'saved' as const })),
+    onOpen: undefined,
+  },
+  decorators: [
+    (Story) => (
+      <>
+        <div aria-hidden="true" style={{ font: '600 64px/1.3 var(--font)', padding: 24 }}>
+          {Array.from({ length: 12 }, (_, i) => (
+            <div key={i}>Wherever you are, still in reach.</div>
+          ))}
+        </div>
+        <Story />
+      </>
+    ),
+  ],
 }
 
 /** No size given: the frame stays as it was while the picture arrives, so nothing moves. */

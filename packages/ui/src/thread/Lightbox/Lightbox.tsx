@@ -284,9 +284,16 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
               />
             </div>
             <figcaption className={s.caption}>
-              <Dialog.Title className={s.name}>{image.label ?? image.name}</Dialog.Title>
-              {image.meta && <span className={s.meta}>{image.meta}</span>}
-              {several && <span className={s.position}>{t.position(shown + 1, count)}</span>}
+              <div className={s.words}>
+                {/* cut after three lines, so the whole of it is on hover */}
+                <Dialog.Title className={s.name} title={image.label ?? image.name}>
+                  {image.label ?? image.name}
+                </Dialog.Title>
+                <div className={s.facts}>
+                  {image.meta && <span className={s.meta}>{image.meta}</span>}
+                  {several && <span className={s.position}>{t.position(shown + 1, count)}</span>}
+                </div>
+              </div>
               <span className={s.actions}>
                 {image.animated && (
                   <ActionButton
