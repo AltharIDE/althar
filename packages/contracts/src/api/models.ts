@@ -59,6 +59,8 @@ export const AgentModels = Schema.Struct({
    * its models, `blocked` aside. Left out by an older home, where no agent can be.
    */
   off: Schema.optional(Schema.Boolean),
+  /** Every account of the agent is paused: it takes no new work, though its switch is on. Not given by a home that doesn't know pausing. */
+  paused: Schema.optional(Schema.Boolean),
   /** Being asked now, for an agent not seen before: read again shortly. */
   probing: Schema.Boolean,
   /** It takes images in a message, as it said when last asked or started (ACP's `promptCapabilities.image`); null until it has said. */

@@ -52,6 +52,8 @@ export const text = {
     paid === 'unknown' ? name : `${name} · ${paid === 'plan' ? 'on a plan' : 'per use'}`,
   signedOut: (name: string, alone: boolean) => (alone ? 'Signed out' : `${name} is signed out`),
   signedOutMany: (count: number) => `${count} accounts are signed out`,
+  /** None of its accounts takes work. */
+  paused: (alone: boolean) => (alone ? 'Paused' : 'All accounts paused'),
   models: (on: number, all: number) =>
     all === 0 ? undefined : on === all ? `${all} ${all === 1 ? 'model' : 'models'}` : `${on} of ${all} models`,
 }
@@ -72,8 +74,11 @@ export function useOpenedAgent(section: Section, asked: string | undefined, sign
   return [opened, setOpened] as const
 }
 
-/** An account to sign in again: the agent needs the person, unless they turned it off. */
-const signedOut = (agent: AgentStatus) => agent.accounts.filter((account) => account.signIn === 'signed_out')
+/** An account the person is asked to sign in to: signed out, and not one they paused. */
+export const wantsSignIn = (account: AgentStatus['accounts'][number]) => account.signIn === 'signed_out' && account.paused !== true
+
+/** The accounts to sign in again: the agent needs the person, unless they turned it off. */
+const signedOut = (agent: AgentStatus) => agent.accounts.filter(wantsSignIn)
 
 /** The one line under its name: what it waits on, else how its accounts stand. */
 const detailOf = (agent: AgentStatus, off: boolean, signing: boolean): string => {
@@ -85,6 +90,7 @@ const detailOf = (agent: AgentStatus, off: boolean, signing: boolean): string =>
   if (out.length === 1) return text.signedOut(out[0]!.name, agent.accounts.length === 1)
   if (agent.accounts.length === 0) return text.noAccounts
   const [only] = agent.accounts
+  if (agent.accounts.every((account) => account.paused === true)) return text.paused(agent.accounts.length === 1)
   return only === undefined || agent.accounts.length > 1 ? text.accounts(agent.accounts.length) : text.account(only.name, only.paidBy)
 }
 

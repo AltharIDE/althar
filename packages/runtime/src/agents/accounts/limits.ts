@@ -19,7 +19,7 @@ import { accountsOf, accountStrategyOf, Policies, usageLimitOf } from '../../pol
 import { timestamp } from '../../store/records/records'
 import { SignIns } from './signIns'
 import { type AgentModels, Models, takesWork } from '../models/models'
-import { isAgentOff } from '../models/preferences'
+import { isAgentOff, isAgentPaused, isAgentSwitchedOff } from '../models/preferences'
 import { ModelFacts } from '../models/modelFacts'
 import { makerOf, modelKey } from '../models/modelMaker'
 import { Installs, isInstalled } from '../installs/installs'
@@ -248,13 +248,18 @@ export const routeWords = (input: {
   /** Where it carries on: the same model through another agent, or (`otherModel`) another model where none has it. */
   readonly to?: { readonly agent: string; readonly model: string | null; readonly otherModel?: boolean }
   /**
-   * The agent itself can't take work, not only its model: turned off (`true`), or left with no account (`no_account`). The
+   * The agent itself can't take work, not only its model: turned off (`true`), with every account paused (`paused`), or left with no account (`no_account`). The
    * work goes to the next that can take it.
    */
-  readonly agentOff?: boolean | 'no_account'
+  readonly agentOff?: boolean | 'no_account' | 'paused'
 }): string => {
   if (input.agentOff !== undefined && input.agentOff !== false) {
-    const off = input.agentOff === 'no_account' ? `${input.from.agent} has no account here` : `${input.from.agent} is turned off`
+    const off =
+      input.agentOff === 'no_account'
+        ? `${input.from.agent} has no account here`
+        : input.agentOff === 'paused'
+          ? `Every ${input.from.agent} account is paused`
+          : `${input.from.agent} is turned off`
     if (input.to === undefined) return `${off}, and no other agent has room to take the work.`
     if (input.to.otherModel !== true && input.to.model !== null) return `${off}: ${input.to.model} carries on through ${input.to.agent}.`
     return `${off}, so ${whoWords(input.to)} takes the work over.`
@@ -315,6 +320,10 @@ export class Limits extends Context.Service<
     out(agentId: string, projectId?: string): Effect.Effect<Option.Option<Out>, Failure>
     /** Whether the project moves work on to the agent's next account when one runs out: the person's to turn on (ADR-012). */
     rotates(projectId: string): Effect.Effect<boolean, Failure>
+    /** The account a project that stays on the agent's first account would stay on, paused or not. */
+    first(agentId: string, projectId: string): Effect.Effect<Option.Option<Account>, Failure>
+    /** Whether the person paused the account: no new work goes to it, and a lead on it moves on once its turn is over. */
+    pausedAccount(accountId: string): Effect.Effect<boolean, SqlError.SqlError>
     /** Whether an account is out now, and until when. */
     outAccount(accountId: string): Effect.Effect<Option.Option<Out>, SqlError.SqlError>
     /** How much room an account's plan has, for a model where named: its tightest window as last read; none where nothing is read. */
@@ -415,9 +424,9 @@ export class Limits extends Context.Service<
       readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
       | { readonly kind: 'here' }
-      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'no_account' }
+      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'paused' | 'no_account' }
       | { readonly kind: 'none' }
-      | { readonly kind: 'off'; readonly why: 'off' | 'no_account' },
+      | { readonly kind: 'off'; readonly why: 'off' | 'paused' | 'no_account' },
       Failure
     >
     /**
@@ -466,16 +475,29 @@ export class Limits extends Context.Service<
       const facts = yield* ModelFacts
       const installs = yield* Installs
 
-      /** The agent's accounts the project allows, in the person's order: every one, unless its rules name some. */
-      const allowed = (agentId: string, projectId?: string) =>
+      /** Of these accounts of the agent's, those the project allows: every one, unless its rules name some of them. */
+      const narrowed = (agentId: string, list: ReadonlyArray<Account>, projectId?: string) =>
         Effect.gen(function* () {
-          const list = yield* accounts.of(agentId)
           if (projectId === undefined) return list
           const only = accountsOf((yield* policies.current(projectId as ProjectId)).rules).only?.[agentId]
           const kept = only === undefined ? list : list.filter((account) => only.includes(account.id))
           // A project left with none of an agent's accounts, as when the one it named was removed, has all of them back.
           return kept.length === 0 ? list : kept
         })
+
+      /**
+       * The agent's accounts the project allows, in the person's order, and never one the person paused (DEV-327), in any
+       * project. The one place a paused account is left out, for every strategy: where the project stays on the first account,
+       * the next one allowed counts as the first.
+       */
+      const allowed = (agentId: string, projectId?: string) =>
+        Effect.flatMap(accounts.of(agentId), (list) =>
+          narrowed(
+            agentId,
+            list.filter((account) => !account.paused),
+            projectId,
+          ),
+        )
 
       const outOf = (account: Account) =>
         Effect.gen(function* () {
@@ -556,6 +578,8 @@ export class Limits extends Context.Service<
 
       /** Whether the person turned the agent off as a whole: none of its work goes to it (`takesWork`). */
       const agentOff = (agentId: string) => isAgentOff(agentId).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+      /** Whether every account of the agent is paused: it takes no new work, as when turned off, and its switch stays on. */
+      const agentPaused = (agentId: string) => isAgentPaused(agentId).pipe(Effect.provideService(SqlClient.SqlClient, sql))
 
       /** New conversations follow the project's strategy; signed-out and exhausted accounts are skipped by the caller. */
       const byStrategy = (list: ReadonlyArray<Account>, model?: string, projectId?: string, reserve?: number) =>
@@ -908,7 +932,7 @@ export class Limits extends Context.Service<
           for (const choice of list) {
             if (yield* agentOff(choice.agentId)) continue
             const account = (yield* accounts.of(choice.agentId)).find((each) => each.id === choice.accountId)
-            if (account === undefined || (yield* signIns.account(account)).status === 'signed_out') continue
+            if (account === undefined || account.paused || (yield* signIns.account(account)).status === 'signed_out') continue
             if (Option.isNone(yield* outOf(account))) return true
           }
           return false
@@ -992,6 +1016,14 @@ export class Limits extends Context.Service<
                   ? Option.none<Out>()
                   : yield* outOf(list[0])
             if (Option.isSome(marked)) return marked
+            // A lead whose account, or whose agent's every account, the person paused isn't back: no work goes to it until they resume.
+            if (lead.accountId === null ? yield* agentPaused(lead.agentId) : list[0]?.paused === true)
+              return Option.some<Out>({
+                agentId: lead.agentId,
+                accountId: lead.accountId ?? '',
+                resetsAt: null,
+                until: new Date((yield* Clock.currentTimeMillis) + Duration.toMillis(Duration.hours(1))).toISOString(),
+              })
             const empty: Array<Room> = []
             for (const account of list) {
               if (lead.accountId === null && Option.isSome(yield* outOf(account))) continue
@@ -1012,6 +1044,15 @@ export class Limits extends Context.Service<
             Effect.catchTag('NotFound', () => Effect.succeed(Option.none<Room>())),
           ),
         rotates: (projectId) => Effect.map(policies.current(projectId as ProjectId), ({ rules }) => accountsOf(rules).rotate),
+        first: (agentId, projectId) =>
+          Effect.flatMap(accounts.of(agentId), (list) =>
+            Effect.map(narrowed(agentId, list, projectId), (all) => Option.fromNullishOr(all[0])),
+          ),
+        pausedAccount: (accountId) =>
+          accounts.get(accountId).pipe(
+            Effect.map((account) => account.paused),
+            Effect.catchTag('NotFound', () => Effect.succeed(false)),
+          ),
         outAccount: (accountId) =>
           accounts.get(accountId).pipe(
             Effect.flatMap(outOf),
@@ -1037,7 +1078,8 @@ export class Limits extends Context.Service<
             if (input.accountId !== undefined) {
               const given = yield* accounts.get(input.accountId)
               if (given.agentId !== input.agentId) return yield* new NotFound({ kind: 'account', id: input.accountId })
-              if (!lacking.includes(given.id) || offered.length === 0) return given
+              // A paused account takes no new work, though a step names it: the agent's next one allowed does.
+              if (!given.paused && (!lacking.includes(given.id) || offered.length === 0)) return given
             }
             const list = offered.length === 0 ? all : offered
             const rotate = yield* rotating(input.projectId)
@@ -1092,11 +1134,13 @@ export class Limits extends Context.Service<
         route: (input) =>
           Effect.gen(function* () {
             // Turned off, or left with no account to run on: nothing of it can take the work.
-            const why = (yield* agentOff(input.agentId))
+            const why = (yield* isAgentSwitchedOff(input.agentId).pipe(Effect.provideService(SqlClient.SqlClient, sql)))
               ? ('off' as const)
-              : (yield* accounts.of(input.agentId)).length === 0
-                ? ('no_account' as const)
-                : undefined
+              : (yield* agentPaused(input.agentId))
+                ? ('paused' as const)
+                : (yield* accounts.of(input.agentId)).length === 0
+                  ? ('no_account' as const)
+                  : undefined
             if (why !== undefined) {
               // Turned off as a whole: the same model through another agent first, else the next free model, as a fallback
               // for usage takes it; never back to the agent itself.

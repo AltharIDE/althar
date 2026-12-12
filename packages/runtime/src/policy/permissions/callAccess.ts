@@ -198,6 +198,7 @@ export const callAccess = {
   RemoveAccount: personal,
   SignOutAccount: personal,
   OrderAccounts: personal,
+  PauseAccount: personal,
   FindAccounts: personal,
   SignInAccount: personal,
   StartAccountSignIn: personal,

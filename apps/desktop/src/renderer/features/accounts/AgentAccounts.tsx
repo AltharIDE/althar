@@ -50,6 +50,7 @@ const endsOf = (account: AccountStatus, now: Date): Pick<AccountEntry, 'ends'> =
 export const accountEntry = (account: AccountStatus, now: Date = new Date()): AccountEntry => ({
   id: account.id,
   name: account.name,
+  ...(account.paused === true ? { paused: true } : {}),
   ...endsOf(account, now),
   // Each provider within the agent in its own state, one that refused work lately as the line's button.
   ...providersOf(account),
@@ -170,6 +171,7 @@ export function AgentAccounts({
             onSignIn: (accountId: string) => signIn.again(agent.id, accountId),
             onRename: (accountId: string, name: string) => void start.renameAccount(accountId, name),
             onMove: (accountId: string, to: 'up' | 'down') => void start.moveAccount(agent.id, accountId, to),
+            onPause: (accountId: string, paused: boolean) => void start.pauseAccount(accountId, paused),
             onRemove: (accountId: string) =>
               removal.remove({
                 accountId,

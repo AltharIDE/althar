@@ -74,7 +74,7 @@ import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
 import { ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
-import { AgentsSection, useOpenedAgent } from './agents/AgentsSection'
+import { AgentsSection, useOpenedAgent, wantsSignIn } from './agents/AgentsSection'
 import { AgentsToInstall } from './agents/AgentsToInstall'
 import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
@@ -174,7 +174,7 @@ export function SettingsPage({
       // The account signed out, else one a provider within it refused (OpenCode Go), else its first.
       const account =
         wanted.accounts.find((one) => one.id === meant) ??
-        wanted.accounts.find((one) => one.signIn === 'signed_out') ??
+        wanted.accounts.find(wantsSignIn) ??
         wanted.accounts.find((one) => one.providers?.some((provider) => provider.refusedAt !== null) === true) ??
         wanted.accounts[0]
       if (account === undefined) accounts.add(wanted.id)
@@ -184,7 +184,7 @@ export function SettingsPage({
   }, [wanted?.id, meant])
   // A section where something waits on the person has a dot: an account to sign in again.
   const yours: Partial<Record<Section, boolean>> = {
-    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')),
+    agents: agents.some((agent) => !off.has(agent.id) && agent.accounts.some(wantsSignIn)),
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]

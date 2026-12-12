@@ -1829,6 +1829,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           // Held for an agent the person turned off since, it goes on at once, where its work goes now (`route`).
           const back =
             (!connection && (yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false)))) ||
+            // Or for an account paused since: no work goes to it, so it goes on another of the agent's.
+            (!connection &&
+              hold.account != null &&
+              (yield* limits.pausedAccount(hold.account).pipe(contained('Runs.held', () => false)))) ||
             (!connection &&
               hold.why !== undefined &&
               hold.left === undefined &&
@@ -1854,8 +1858,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             contained('Runs.held', () => undefined),
           )
           if (out === undefined) continue
-          // Waiting on an agent the person turned off since, it goes now: its start goes where its work goes (`route`).
-          const off = yield* isAgentOff(message.agentId).pipe(contained('Runs.held', () => false))
+          // Waiting on an agent the person turned off since, or on an account they paused, it goes now: its start goes where
+          // its work goes (`route`, `pick`).
+          const off =
+            (yield* isAgentOff(message.agentId).pipe(contained('Runs.held', () => false))) ||
+            (message.accountId !== null && (yield* limits.pausedAccount(message.accountId).pipe(contained('Runs.held', () => false))))
           due.push({
             key: message.turnId,
             at: Option.isSome(out) && !off ? Date.parse(out.value.until) : 0,

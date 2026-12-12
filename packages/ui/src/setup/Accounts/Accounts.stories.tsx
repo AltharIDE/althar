@@ -321,6 +321,71 @@ export const AddingAtTheEnd: Story = {
   },
 }
 
+/* Pausing and resuming, as the list follows. */
+function Pausable(args: AccountsProps) {
+  const [accounts, setAccounts] = useState<readonly AccountEntry[]>(args.accounts)
+  return (
+    <Accounts
+      {...args}
+      accounts={accounts}
+      onPause={(id, paused) => {
+        args.onPause?.(id, paused)
+        setAccounts((now) => now.map((account) => (account.id === id ? { ...account, paused } : account)))
+      }}
+    />
+  )
+}
+
+/** A row keeps its ⋯ out of the pointer's way until it is hovered or has focus: focused first, then pressed. */
+async function openMenu(canvasElement: HTMLElement, name: string) {
+  const more = within(canvasElement).getByRole('button', { name })
+  more.focus()
+  await userEvent.click(more)
+}
+
+/** A paused account stays in its place, signed in, and says Paused where it would say what pays; its menu has Resume in place of Pause, and it is never offered a sign-in. */
+export const Paused: Story = {
+  args: { accounts: ACCOUNTS.map((account) => (account.id === 'acc_usual' ? { ...account, paused: true } : account)), onPause: fn() },
+  render: (args) => <Pausable {...args} />,
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Paused')).toBeInTheDocument()
+    // Its plan's word gives way to Paused, and the others are as they were.
+    await expect(c.queryByText('ChatGPT Pro')).not.toBeInTheDocument()
+    await expect(c.getByText('ChatGPT Team')).toBeInTheDocument()
+    await openMenu(canvasElement, 'More for Personal')
+    await userEvent.click(within(document.body).getByRole('menuitem', { name: /Resume/ }))
+    await expect(args.onPause).toHaveBeenCalledWith('acc_usual', false)
+    // At once: it shows as it was, and Pause is offered again.
+    await waitFor(() => expect(c.queryByText('Paused')).not.toBeInTheDocument())
+    await waitFor(() => expect(within(document.body).queryByRole('menu')).not.toBeInTheDocument())
+    await openMenu(canvasElement, 'More for Northwind')
+    await userEvent.click(within(document.body).getByRole('menuitem', { name: /Pause/ }))
+    await expect(args.onPause).toHaveBeenCalledWith('acc_work', true)
+    await expect(c.getByText('Paused')).toBeInTheDocument()
+  },
+}
+
+const PAUSED_PERSONAL = ACCOUNTS.map((account) => (account.id === 'acc_usual' ? { ...account, paused: true } : account))
+
+/** The menu of an account that runs work offers Pause, saying what it does. */
+export const PauseMenu: Story = {
+  args: { accounts: PAUSED_PERSONAL, onPause: fn(), onRename: fn(), onMove: fn(), onRemove: fn() },
+  play: async ({ canvasElement }) => {
+    await openMenu(canvasElement, 'More for Northwind')
+    await expect(within(document.body).getByRole('menuitem', { name: /Pause/ })).toBeInTheDocument()
+  },
+}
+
+/** The menu of a paused one offers Resume in its place. */
+export const ResumeMenu: Story = {
+  args: PauseMenu.args,
+  play: async ({ canvasElement }) => {
+    await openMenu(canvasElement, 'More for Personal')
+    await expect(within(document.body).getByRole('menuitem', { name: /Resume/ })).toBeInTheDocument()
+  },
+}
+
 /* Renaming, reordering and removing, as the list follows. */
 function Editable(args: AccountsProps) {
   const [accounts, setAccounts] = useState<readonly AccountEntry[]>(args.accounts)

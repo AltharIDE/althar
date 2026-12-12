@@ -17,7 +17,7 @@ import { elapsedOf, limitWords, planOf, roomOf, windowName } from '../../../../s
 import { waitsWords } from '../../../../src/renderer/shared/models/agents'
 import { ModelChoice } from '../../../../src/renderer/shared/models/ModelChoice'
 import { clock } from '../../../../src/renderer/shared/words/time'
-import { agents, fakeClient, fakeHost, planUsage, project, usageAccount, usual } from '../../../fixtures'
+import { agents, fakeClient, fakeHost, models, planUsage, project, usageAccount, usual } from '../../../fixtures'
 import { servicesFor, withServices } from '../../../render'
 
 /*
@@ -911,5 +911,30 @@ describe('an agent turned off, as the window has plan usage', () => {
     act(() => fake.emit({ _tag: 'PlanUsage', usage: older }))
     expect(screen.queryByText(/sign-in ends/)).toBeNull()
     expect((await gauge()).getAttribute('aria-label')).toContain('Codex')
+  })
+
+  it('stays where every account of it is only paused, its usage and its sign-in’s warning still shown', async () => {
+    const usage = {
+      ...planUsage([claude]),
+      endings: [
+        {
+          agentId: 'claude-code',
+          agentName: 'Claude Code',
+          accountId: 'acc_claude',
+          accountName: 'personal',
+          several: false,
+          endsAt: '2026-10-18T09:00:00.000Z',
+          stage: 'soon' as const,
+        },
+      ],
+    }
+    const getModels = vi.fn(async () =>
+      models.map((offered) => (offered.agentId === 'claude-code' ? { ...offered, paused: true } : offered)),
+    )
+    windowAt('/', usage, fakeHost(), { getModels })
+    // The models are read as the window opens, or as plan usage first asks which agents are off.
+    await waitFor(() => expect(getModels).toHaveBeenCalled())
+    expect(await screen.findByText(/Claude Code’s sign-in ends/)).toBeTruthy()
+    expect((await gauge()).getAttribute('aria-label')).toContain('Claude Code')
   })
 })

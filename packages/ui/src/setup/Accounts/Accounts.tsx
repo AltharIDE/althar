@@ -23,7 +23,10 @@ import s from './Accounts.module.css'
  * each: its place in that order as its picture, its name and who it is, and a
  * word at its end: the plan that pays, per use for a key, or what is off. One
  * signed out has its Sign in at its end; its menu, on hover, signs it in
- * again, renames it in its line, moves it up or down, and removes it.
+ * again, renames it in its line, moves it up or down, pauses it, and removes
+ * it. A paused one stays in its place, signed in, but work goes to it no more
+ * until it is resumed: its word at the end says Paused, and nothing asks for
+ * its sign-in.
  *
  * Adding one, or signing one in again, happens in the list itself: the
  * consumer runs the sign-in and passes an AccountSignIn as `signIn`, which
@@ -59,6 +62,8 @@ export interface AccountEntry {
    * said then in the signal's colour, before its plan's word; nothing is said of an end further off.
    */
   ends?: { at: string }
+  /** The person paused it: no new work goes to it until they resume it. Said in place of its state, which stays as it is. */
+  paused?: boolean
   /**
    * For an agent with a sign-in for each provider it reaches (OpenCode): those to say, each with how it is paid for, and
    * whether it refused work lately though the account is signed in. Said in place of the account's one word.
@@ -116,6 +121,13 @@ export interface AccountsText {
   /** The same, where no sign-in can start from here. */
   providerOut: (provider: string) => string
   more: (name: string) => string
+  /** The end of a paused account's line. */
+  paused: string
+  pause: string
+  /** What pausing does: where work goes instead. */
+  pauseNote: string
+  resume: string
+  resumeNote: string
   rename: string
   up: string
   down: string
@@ -155,6 +167,11 @@ export const accountsText: AccountsText = {
   providerSignIn: (provider) => `${provider}: sign in again`,
   providerOut: (provider) => `${provider}: signed out`,
   more: (name) => `More for ${name}`,
+  paused: 'Paused',
+  pause: 'Pause',
+  pauseNote: 'No new work goes to it until you resume it',
+  resume: 'Resume',
+  resumeNote: 'Work can go to it again',
   rename: 'Rename',
   up: 'Move up',
   down: 'Move down',
@@ -182,6 +199,8 @@ export type AccountsProps = RootProps<
     onSignIn?: (id: string) => void
     onRename?: (id: string, name: string) => void
     onMove?: (id: string, to: 'up' | 'down') => void
+    /** Pauses it, or resumes it: it stays signed in and in its place, and takes no new work while paused. */
+    onPause?: (id: string, paused: boolean) => void
     /** Stops using it: the usual folder's account too, whose folder and sign-in stay the agent's own. */
     onRemove?: (id: string) => void
     /** One just removed, in its place in the list (`at`) for a moment, with Undo, which takes it back. */
@@ -208,6 +227,7 @@ export function Accounts({
   onSignIn,
   onRename,
   onMove,
+  onPause,
   onRemove,
   onSignOut,
   onAdd,
@@ -291,6 +311,7 @@ export function Accounts({
                 onSignIn={onSignIn}
                 onRename={onRename}
                 onMove={onMove}
+                onPause={onPause}
                 onRemove={onRemove}
                 onSignOut={onSignOut}
               />
@@ -304,7 +325,7 @@ export function Accounts({
   )
 }
 
-interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove' | 'onRemove' | 'onSignOut'> {
+interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove' | 'onPause' | 'onRemove' | 'onSignOut'> {
   account: AccountEntry
   agent: string
   number: number
@@ -316,16 +337,18 @@ interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove
 }
 
 /** An account as a module: its place in the order, its name and who it is, a word at its end, and its menu on hover. */
-function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onRemove, onSignOut }: RowProps) {
+function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onPause, onRemove, onSignOut }: RowProps) {
   const [renaming, setRenaming] = useState(false)
   const { state, place } = account
   // Who it is when the agent says; a folder another tool made, by where it is.
   const who = account.who ?? (place.kind === 'adopted' ? [place.folder, place.from].filter(Boolean).join(' · ') : null)
-  // When its sign-in ends, before who it is, where it ends soon.
+  const paused = account.paused === true
+  // When its sign-in ends, before who it is, where it ends soon. A paused one says only who it is: nobody is asked to sign
+  // in to it.
   const detail: ReactNode =
-    state.kind === 'signedOut' ? (
+    state.kind === 'signedOut' && !paused ? (
       <span className={s.signedOut}>{who === null ? t.signedOut : `${t.signedOut} · ${who}`}</span>
-    ) : account.ends === undefined ? (
+    ) : account.ends === undefined || paused ? (
       (who ?? undefined)
     ) : (
       <>
@@ -335,7 +358,7 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
     )
   const canSignIn = onSignIn !== undefined && !busy
   const refused = account.providers?.some((provider) => provider.refused === true) === true
-  const providers = account.providers !== undefined && account.providers.length > 0 && state.kind === 'ready' && (
+  const providers = !paused && account.providers !== undefined && account.providers.length > 0 && state.kind === 'ready' && (
     <span className={s.providers}>
       {account.providers.map((provider) =>
         provider.refused === true ? (
@@ -359,6 +382,14 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
   )
   // The quiet word at its end: the plan that pays, or what is off.
   const aside = ((): ReactNode => {
+    // Paused, the word says so, in place of the plan or what is off.
+    if (paused)
+      return (
+        <span className={s.until}>
+          <Icon name="pause" size={11} />
+          {t.paused}
+        </span>
+      )
     switch (state.kind) {
       case 'ready':
         if (providers) return refused && canSignIn ? undefined : providers
@@ -385,7 +416,7 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
   })()
   // What is the person's to press, always shown: its sign-in, or a provider's within it.
   const control =
-    state.kind === 'signedOut' && canSignIn ? (
+    state.kind === 'signedOut' && canSignIn && !paused ? (
       <Button size="small" onClick={() => onSignIn(account.id)}>
         {t.signIn}
       </Button>
@@ -398,7 +429,7 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
   const again = onSignIn !== undefined && state.kind !== 'signedOut' && !busy
   // The usual folder's account signed out stays, to sign in again: its agent's own command is signed out with it.
   const signsOut = usual && onSignOut !== undefined && state.kind !== 'signedOut' && state.kind !== 'checking' && !busy
-  const menu = (again || onRename || onMove || removable || signsOut) && (
+  const menu = (again || onRename || onMove || onPause || removable || signsOut) && (
     <Menu
       label={t.more(account.name)}
       align="end"
@@ -427,6 +458,15 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
           </MenuItem>
         </>
       )}
+      {onPause && (
+        <MenuItem
+          icon={paused ? 'play' : 'pause'}
+          description={paused ? t.resumeNote : t.pauseNote}
+          onSelect={() => onPause(account.id, !paused)}
+        >
+          {paused ? t.resume : t.pause}
+        </MenuItem>
+      )}
       {(removable || signsOut) && <MenuSeparator />}
       {signsOut && (
         <MenuItem icon="remove" tone="danger" description={t.signOutUsual(agent)} onSelect={() => onSignOut(account.id)}>
@@ -447,7 +487,7 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
   )
   return (
     <SettingItem
-      className={cx(state.kind === 'signedOut' && s.yours, state.kind === 'out' && s.resting)}
+      className={cx(state.kind === 'signedOut' && !paused && s.yours, (state.kind === 'out' || paused) && s.resting)}
       mark={
         <span className={s.place} aria-hidden="true">
           {number}

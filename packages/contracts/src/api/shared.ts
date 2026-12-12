@@ -139,6 +139,8 @@ export const AccountStatus = Schema.Struct({
   outUntil: Schema.NullOr(Schema.String),
   /** What made its folder, when Althar didn't. */
   adoptedFrom: Schema.NullOr(Schema.String),
+  /** The person paused it: no new work goes to it until they resume it. Not given by a home that doesn't know pausing. */
+  paused: Schema.optional(Schema.Boolean),
   /** The selected GitHub sign-in host for the Copilot CLI account. */
   signInHost: Schema.optional(Schema.String),
   /** When its sign-in ends, where its agent's status says (Claude Code's claude.ai sign-in); not given where it doesn't. */

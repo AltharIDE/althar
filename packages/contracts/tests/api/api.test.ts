@@ -610,6 +610,7 @@ describe('the API', () => {
               RenameAccount: () => Effect.void,
               RemoveAccount: () => Effect.void,
               OrderAccounts: () => Effect.void,
+              PauseAccount: () => Effect.void,
               FindAccounts: () => Effect.succeed({ found: [] }),
               SignInAccount: () => Effect.succeed({ line: 'codex login', opened: false }),
               OpenChange: () => Effect.void,

@@ -189,6 +189,11 @@ export interface SessionTurnsDependencies {
    * it was; where nothing can take it, the thread says so once.
    */
   readonly leaveOff: (running: Running) => Effect.Effect<boolean, never, Store>
+  /**
+   * Its account paused, with its agent's other accounts open: the move of its thread, from its next turn, to the next allowed
+   * one, the same model in a new session from a brief, saying both; none where it isn't paused or nothing else is open.
+   */
+  readonly leavePaused: (running: Running) => Effect.Effect<Effect.Effect<void, never, Store> | undefined, never, Store>
   readonly takeOver: (
     previous: Running,
     next: { readonly agentId: string; readonly model?: string; readonly effort?: string },
@@ -441,11 +446,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
         running.offTried = false
       }
-      // Its folder moved: a fresh session there takes up what is said now, handed the work so far.
+      // Its folder moved: a fresh session there takes up what is said now, handed the work so far. Or its account paused, the
+      // turn that was under way ended: what waits goes on another account of the agent's.
+      let handing: Effect.Effect<void, never, Store> | undefined
       if (running.moved && running.handover === 'none' && (yield* hasWork())) {
         running.moved = false
+        handing = dependencies.handOver(running, 'moved')
+      } else if (running.handover === 'none' && (yield* hasWork())) handing = yield* dependencies.leavePaused(running)
+      if (handing !== undefined) {
         running.handover = 'under_way'
-        yield* Effect.forkIn(run(dependencies.handOver(running, 'moved')), sessionsScope)
+        yield* Effect.forkIn(run(handing), sessionsScope)
         return false
       }
       const waiting = yield* sql<{
@@ -1381,7 +1391,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const compactWhileIdle = (running: Running) =>
     Effect.gen(function* () {
       if (!(yield* idleDue(running)) || Option.isSome(yield* limits.outAccount(running.account.id))) return false
+      // A paused account takes no new work, a compaction included.
+      if (yield* limits.pausedAccount(running.account.id)) return false
       return yield* deliver(running, true)
+    })
+
+  /** Whether work goes elsewhere from here: its agent turned off, or its account paused. */
+  const leaving = (running: Running) =>
+    Effect.gen(function* () {
+      return (yield* isAgentOff(running.entry.definition.id)) || (yield* limits.pausedAccount(running.account.id))
     })
 
   /** Delivers queued input, one turn at a time, until the session stops. */
@@ -1425,9 +1443,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'usage_limit') {
-          // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
-          const off = yield* run(isAgentOff(running.entry.definition.id))
-          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
+          // Its agent turned off since, or its account paused, it waits for no reset of its: delivery goes on, to the handover to
+          // where its work goes.
+          const out = (yield* run(leaving(running))) ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1494,10 +1512,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             )
           }),
         )
-        const out =
-          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
-            ? Option.none()
-            : yield* run(limits.outAccount(running.account.id))
+        const out = inWorkflow || (yield* run(leaving(running))) ? Option.none() : yield* run(limits.outAccount(running.account.id))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)

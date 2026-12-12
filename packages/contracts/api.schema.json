@@ -521,6 +521,16 @@
           "enum": ["plan", "key", "unknown"],
           "type": "string"
         },
+        "paused": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "providers": {
           "anyOf": [
             {
@@ -1296,6 +1306,16 @@
           "type": "array"
         },
         "off": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paused": {
           "anyOf": [
             {
               "type": "boolean"
@@ -36545,6 +36565,34 @@
           }
         },
         "required": ["commandId", "flowId", "code"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "PauseAccount": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "accountId", "paused"],
         "type": "object"
       },
       "socket": true,
