@@ -8,13 +8,18 @@
 .dialog {
   position: fixed;
   z-index: var(--z-dialog);
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  /* the picture sets the width; the margins and the caption's line are what it leaves */
+  /* centred by its margins: offset from the middle, it would fit itself to half the screen */
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  /* where a window is too short for the caption and even a small picture, it scrolls */
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 4px;
+  /* the picture sets the width, down to what the caption needs under a small one */
   width: fit-content;
-  min-width: min(480px, calc(100vw - 80px));
-  max-width: calc(100vw - 80px);
+  min-width: min(568px, calc(100vw - 72px));
+  max-width: calc(100vw - 72px);
   animation: in var(--enter) var(--ease-out);
 }
 .dialog:focus {
@@ -35,16 +40,23 @@
   margin: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 12px;
 }
 .image {
+  /* never squeezed by a short window: the viewer scrolls instead */
+  flex: none;
   /*
    * --w and --h are the picture's own size when known. It fills the screen at
    * its own shape, but is never drawn larger than it is. Without them, a
    * 16:9 frame of the screen's size, for a stand-in or one not yet loaded.
+   *
+   * Its height is what the screen has left after the caption as it stands, the
+   * gap above it and the margins, which give way in a short window.
    */
-  --room: 140px;
-  width: min(calc(var(--w, 1280) * 1px), calc(100vw - 80px), calc((100vh - var(--room)) * var(--w, 16) / var(--h, 9)));
+  --room: calc(var(--caption, 40px) + 12px + min(80px, 12vh));
+  --tall: max(120px, 100vh - var(--room));
+  width: min(calc(var(--w, 1280) * 1px), calc(100vw - 80px), calc(var(--tall) * var(--w, 16) / var(--h, 9)));
   aspect-ratio: var(--w, 16) / var(--h, 9);
   /* what a view draws in place of a picture (a diagram) can fill the frame */
   position: relative;
@@ -75,6 +87,7 @@
   opacity: 0.85;
 }
 .position {
+  white-space: nowrap;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--term-t3);
@@ -108,15 +121,39 @@
     transition: none;
   }
 }
+/*
+ * The words, then the buttons beside them where both fit, else under them.
+ * It takes the figure's width and adds none of its own, so a long name wraps
+ * rather than widening the viewer past its picture.
+ */
 .caption {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 16px;
+  width: 0;
+  min-width: 100%;
   color: var(--term-t2);
 }
+.words {
+  flex: 1 1 260px;
+  min-width: 0;
+}
 .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
   font-size: 13px;
   font-weight: 550;
+  line-height: 1.45;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
 }
 .meta {
   font-size: 12px;
@@ -125,6 +162,8 @@
 .actions {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
 }
 .img {
@@ -146,7 +185,7 @@
   overflow: auto;
   aspect-ratio: auto;
   width: min(calc(var(--w) * 1px), calc(100vw - 80px));
-  height: min(calc(var(--h) * 1px), calc(100vh - var(--room)));
+  height: min(calc(var(--h) * 1px), var(--tall));
 }
 .image[data-actual] > .img {
   width: calc(var(--w) * 1px);
