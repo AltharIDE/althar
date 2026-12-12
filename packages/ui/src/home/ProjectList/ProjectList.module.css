@@ -55,6 +55,11 @@ button.row:hover {
   --project-mark-ground: var(--n-1);
   background: var(--n-1);
 }
+/* pressed, it answers before it opens */
+button.row:active {
+  --project-mark-ground: var(--pressed-paper);
+  background: var(--pressed-paper);
+}
 .row:focus-visible,
 .quietLine:focus-visible {
   outline: 1.5px solid var(--signal);

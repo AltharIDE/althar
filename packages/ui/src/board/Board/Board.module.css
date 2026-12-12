@@ -11,7 +11,7 @@
   min-height: 0;
   overflow-x: auto;
   background: var(--n-2);
-  transition: grid-template-columns 200ms var(--ease);
+  transition: grid-template-columns var(--enter) var(--ease-out);
 }
 .column {
   display: flex;
@@ -308,7 +308,8 @@ span.you {
     var(--lift-card);
   transition:
     background var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .card:hover {
   background: var(--paper);
@@ -325,6 +326,10 @@ span.you {
 .card:has(.open:focus-visible) {
   outline: 1.5px solid var(--signal);
   outline-offset: 2px;
+}
+/* pressed, it gives a little under the pointer; not for a press on a button of its own */
+.card:has(.open:active) {
+  transform: scale(var(--scale-press));
 }
 
 .row {
@@ -346,6 +351,10 @@ span.you {
 .row:has(.open:focus-visible) {
   outline: 1.5px solid var(--signal);
   outline-offset: 0;
+}
+/* a row the width of its lane doesn't shrink when pressed: it darkens */
+.row:has(.open:active) {
+  background: var(--pressed-paper);
 }
 
 .cardTitle {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEven
 
 import { cx } from '../../lib/dom/cx'
 import { useControlled } from '../../lib/dom/controlled'
+import { useModalExit } from '../../lib/motion/leaveBehind'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import type { ImageRef, PictureSaved } from '../Shell/Shell'
@@ -264,6 +265,8 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
     else return
     e.preventDefault()
   }
+  // As it unmounts it fades, quicker than it came.
+  const { scrim, box } = useModalExit(() => [{ opacity: 1 }, { opacity: 0 }], image !== undefined)
   if (image === undefined) return null
   return (
     <Dialog.Root
@@ -273,8 +276,10 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
+        <Dialog.Overlay ref={scrim} className={s.overlay} data-fade="" />
         <Dialog.Content
+          ref={box}
+          data-fade=""
           className={cx('ch-root', s.dialog)}
           aria-describedby={undefined}
           onKeyDown={onKeyDown}

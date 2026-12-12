@@ -281,11 +281,15 @@
   color: var(--t-2);
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .backTo:hover {
   background: var(--hover-paper);
   color: var(--t-1);
+}
+.backTo:active {
+  transform: scale(var(--scale-press));
 }
 .backChevron {
   display: grid;

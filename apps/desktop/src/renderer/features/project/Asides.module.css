@@ -39,7 +39,7 @@
   box-shadow: 0 12px 30px rgb(0 0 0 / 0.2);
 }
 :global([data-arrived]) {
-  animation: arrived 1.4s ease-out;
+  animation: arrived 1.4s var(--ease-out);
 }
 @keyframes arrived {
   from {

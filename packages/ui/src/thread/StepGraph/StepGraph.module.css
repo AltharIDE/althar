@@ -128,7 +128,8 @@
   cursor: default;
   transition:
     border-color var(--fast) var(--ease),
-    box-shadow var(--fast) var(--ease);
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 button.card {
   cursor: pointer;
@@ -136,6 +137,9 @@ button.card {
 button.card:hover {
   border-color: var(--line-3);
   box-shadow: var(--lift-2);
+}
+button.card:active {
+  transform: scale(var(--scale-press));
 }
 .now {
   border-color: var(--live);

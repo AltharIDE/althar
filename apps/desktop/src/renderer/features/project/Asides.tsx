@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
+import { MOTION } from '@althar/ui/lib'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsidePill } from '@althar/ui/thread'
 
@@ -629,7 +630,7 @@ const fly = (ghost: HTMLElement, from: DOMRect, taskId: string) => {
         { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 50}px) scale(1.05)`, opacity: 1, offset: 0.5 },
         { transform: `translate(${dx}px, ${dy}px) scale(0.9)`, opacity: 0.4 },
       ],
-      { duration: 700, easing: 'cubic-bezier(0.5, 0, 0.2, 1)' },
+      MOTION.move,
     )
     void flight.finished.then(() => {
       ghost.remove()
