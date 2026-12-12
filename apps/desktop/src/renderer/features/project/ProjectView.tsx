@@ -531,11 +531,6 @@ export function ProjectView({
   const coordinator = model.coordinator
   // Who the coordinator runs on, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(coordinator?.session ?? null, model.choose)
-  const composing = useComposer(draftOf, images, who, {
-    takeBack: model.takeBack,
-    sendQueuedNow: model.sayQueuedNow,
-    handOver: model.handOver,
-  })
   // The tasks the coordinator is drafting, each as its card fills in, in its card's place in the thread once it is a task.
   const drafting = useDraftingCards(coordinator?.threadId ?? null, model.drafts, coordinator?.items ?? NO_DRAFTED_ITEMS, model.holdDraft)
   // Every run in the project, the tasks' too: Run's list and its switcher say them.
@@ -650,6 +645,25 @@ export function ProjectView({
   // What the composer's picker shows and sets: a new aside's own lead while one is open, else the coordinator's.
   const picking: Choice | null =
     docked || asides.lead === null ? chosen : { agentId: asides.lead.agentId, model: asides.lead.model, effort: asides.lead.effort ?? null }
+  const composing = useComposer(
+    draftOf,
+    images,
+    who,
+    {
+      takeBack: model.takeBack,
+      sendQueuedNow: model.sayQueuedNow,
+      handOver: model.handOver,
+    },
+    // What its `/` lists is the agent's it goes to: the coordinator's, or the new aside's, from the coordinator's thread
+    // until the aside has its own; not started yet where none of its runs there.
+    talkingTo.kind === 'new'
+      ? { threadId: talkingTo.threadId ?? coordinator?.threadId ?? null, session: null, agentId: picking?.agentId ?? null }
+      : {
+          threadId: coordinator?.threadId ?? null,
+          session: coordinator?.session ?? null,
+          agentId: who.waiting?.agentId ?? picking?.agentId ?? null,
+        },
+  )
   const name = model.project?.name ?? coordinator?.project.name ?? text.project
   // The presets a plan can start from, this project's own with them: what the plan card's kicker lists.
   const { client } = useServices()
@@ -724,7 +738,8 @@ export function ProjectView({
   const startAside = (body: string) => {
     if (body.trim() === '') return
     draftSent(draftOf)
-    void asides.say(body).then(
+    // Its picks as the aside's agent names them; what comes back is as the person wrote it.
+    void asides.say(composing.saidAs(body)).then(
       (went) => {
         if (!went) setDraft((current) => (current === '' ? body : current))
       },
@@ -822,6 +837,7 @@ export function ProjectView({
       <DraftComposer
         draft={draftOf}
         commands={commands}
+        picks={composing.picks}
         {...(helpMe.suggestion === undefined ? {} : { suggestion: helpMe.suggestion })}
         inputRef={voice.inputRef}
         dictation={voice.dictation}
