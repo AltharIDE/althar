@@ -71,20 +71,27 @@ export function Dialog({
   const t = { ...dialogText, ...text }
   // What had focus as it opened: it has no trigger of Radix's to give focus back to, so it gives it back here.
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
-  const scrim = useRef<HTMLDivElement>(null)
-  const box = useRef<HTMLDivElement>(null)
+  // The scrim and the box as last on the page: the portal draws them a render after the dialog mounts, and lets go of them as it unmounts.
+  const scrim = useRef<HTMLDivElement | null>(null)
+  const box = useRef<HTMLDivElement | null>(null)
+  const keep = (into: { current: HTMLDivElement | null }) => (element: HTMLDivElement | null) => {
+    if (element !== null) into.current = element
+  }
+  const [keepScrim] = useState(() => keep(scrim))
+  const [keepBox] = useState(() => keep(box))
   // As it unmounts: the scrim fades, and the dialog goes back to where it grew from, with nothing to grow with less motion.
-  useLayoutEffect(() => {
-    const [under, over] = [scrim.current, box.current]
-    return () => {
+  useLayoutEffect(
+    () => () => {
+      const [under, over] = [scrim.current, box.current]
       leaveBehind(under, [{ opacity: 1 }, { opacity: 0 }])
       const shrink = reducedMotion() ? 1 : SCALE.pop
       leaveBehind(over, [
         { opacity: 1, transform: 'translateX(-50%) scale(1)' },
         { opacity: 0, transform: `translateX(-50%) scale(${shrink})` },
       ])
-    }
-  }, [])
+    },
+    [],
+  )
   const heading = <D.Title className={s.title}>{title}</D.Title>
   const body = (
     <>
@@ -109,9 +116,9 @@ export function Dialog({
       }}
     >
       <D.Portal>
-        <D.Overlay ref={scrim} className={s.overlay} data-fade="" />
+        <D.Overlay ref={keepScrim} className={s.overlay} data-fade="" />
         <D.Content
-          ref={box}
+          ref={keepBox}
           data-fade=""
           className={cx('ch-root', s.dialog, tall && s.tall, className)}
           style={{ width: `min(${width}px, calc(100vw - 32px))` }}
