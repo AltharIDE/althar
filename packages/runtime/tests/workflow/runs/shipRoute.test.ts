@@ -485,11 +485,12 @@ describe('how far a Ship goes', () => {
 
       yield* ship(task.taskId, { review: false, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
-      const [waiting] = yield* until(
-        Effect.map(header(task.threadId), (seen) => [seen.shipping] as const),
-        ([shipping]) => shipping?.at === 'merge',
+      // At its merge stop, it names the pull request whose merge waits on its checks: its card's one wait.
+      const [waiting, url] = yield* until(
+        Effect.map(header(task.threadId), (seen) => [seen.shipping, seen.changes[0]?.url] as const),
+        ([shipping]) => shipping?.at === 'merge' && (shipping.waiting?.length ?? 0) > 0,
       )
-      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge' })
+      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge', waiting: [url ?? ''] })
       yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
       // Its card says the stop, not the opening of a pull request.
       const [card] = yield* cards(task.projectId)
@@ -1362,8 +1363,16 @@ describe('a route’s parts, read alone', () => {
         }),
         'publish',
       ),
-      { route: { review: false, far: 'merge' }, at: 'merge' },
+      { route: { review: false, far: 'merge' }, at: 'merge', waiting: [] },
     )
+    // At its merge stop, what it waits on, as kept; never at another stop.
+    const at = (stop: 'ready' | 'merge') =>
+      shipUnderWayOf(
+        JSON.stringify({ steps: [], ships: { route: { review: false, far: 'merge' }, at: stop, waiting: ['https://x/pull/2'] } }),
+        'publish',
+      )?.waiting
+    assert.deepStrictEqual(at('merge'), ['https://x/pull/2'])
+    assert.isUndefined(at('ready'))
   })
 
   it.live('gives a task it doesn’t know no review, and goes no further than a push', () => {

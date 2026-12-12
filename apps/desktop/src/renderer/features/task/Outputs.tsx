@@ -637,14 +637,16 @@ export function Outputs({
     const bypass = () => (next === undefined ? undefined : onAccept([{ head: next.head ?? '', url: next.url, bypassQueue: true }]))
     // The next to merge, its checks still running, is the one Merge when checks pass schedules, so they still merge in order;
     // pressed, wherever, it waits there with Don't merge beside it, and the rest after it.
+    // Its one merge wait is on the next, or on a later one its Ship waits on while the next is in its host's queue.
+    const waits = whenGreen === undefined ? undefined : left.find((one) => whenGreen.waiting(one))
     const green =
-      next === undefined || whenGreen === undefined ? null : whenGreen.waiting(next) ? (
-        next.queued === true ? (
-          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(next.url)}>
+      next === undefined || whenGreen === undefined ? null : waits !== undefined ? (
+        waits.queued === true ? (
+          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(waits.url)}>
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <ChecksWait key="green" {...checksWaitOf(next)} onLeave={() => whenGreen.onLeave(next.url)} />
+          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={() => whenGreen.onLeave(waits.url)} />
         )
       ) : standing &&
         whenGreen.shipMerges !== true &&

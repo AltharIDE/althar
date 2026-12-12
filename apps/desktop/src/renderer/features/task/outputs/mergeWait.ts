@@ -20,6 +20,13 @@ export const shipNow = (
 /** Its Ship waits at its merge stop to merge each pull request it sent to, its route still going that far. */
 export const shipWaitsToMerge = (ship: ShipUnderWay | null): boolean => ship?.at === 'merge' && ship.route.far === 'merge'
 
+/**
+ * Whether its Ship's merge stop waits on this pull request's checks: those it names (`waiting`); from an older home, which
+ * doesn't name them, each open one not in its host's queue.
+ */
+const shipTargets = (ship: ShipUnderWay | null, change: ChangeSummary): boolean =>
+  ship?.waiting === undefined ? change.queued !== true : ship.waiting.includes(change.url)
+
 /** Its Ship at its merge stop no longer goes as far as merged: called off, nothing more of it to show but its end. */
 export const shipCalledOff = (ship: ShipUnderWay | null): boolean => ship?.at === 'merge' && ship.route.far !== 'merge'
 
@@ -42,16 +49,18 @@ export const mergeWaitOf = (
   changes: ReadonlyArray<ChangeSummary>,
   routeShip: (route: ShipRoute) => void,
 ): GreenFor & { readonly shipMerges: boolean } => {
-  const shipWaits = shipWaitsToMerge(ship)
-  const waiting = (change: ChangeSummary) => change.state === 'open' && (green.waiting(change) || (shipWaits && change.queued !== true))
+  const shipWaitsOn = (change: ChangeSummary) => shipWaitsToMerge(ship) && shipTargets(ship, change)
+  const waiting = (change: ChangeSummary) => change.state === 'open' && (green.waiting(change) || shipWaitsOn(change))
   return {
     waiting,
-    back: (change) => (shipWaits ? null : green.back(change)),
+    back: (change) => (shipWaitsOn(change) ? null : green.back(change)),
     onPress: green.onPress,
     onLeave: (url) => {
       const change = changes.find((one) => one.url === url)
-      if (change !== undefined && green.waiting(change)) green.onLeave(url)
-      if (ship !== null && shipWaits) routeShip({ ...ship.route, far: 'ready' })
+      if (change === undefined) return
+      if (green.waiting(change)) green.onLeave(url)
+      // The Ship's merge stop is one for all it sent to: called off, it stops at ready for each.
+      if (ship !== null && shipWaitsOn(change)) routeShip({ ...ship.route, far: 'ready' })
     },
     shipMerges: ship !== null && ship.route.far === 'merge',
   }

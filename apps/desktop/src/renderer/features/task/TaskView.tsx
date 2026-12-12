@@ -33,6 +33,7 @@ import {
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ChangeSummary,
   type ProjectWorker,
   type Service,
   type TaskAction,
@@ -270,6 +271,8 @@ export const statusOf = (
   agentName: (id: string) => string = (id) => id,
   /** The computer whose agents it waits for, by the window's name for it: This Mac, or the home's. */
   where: string = device.This,
+  /** Whether its pull request waits to merge, as the card shows it from a press on (outputs/mergeWait); else as read. */
+  mergeWaits: (change: ChangeSummary) => boolean = (change) => change.whenGreen?.state === 'waiting',
 ): { readonly status: TaskStatus; readonly state: string; readonly why?: string } => {
   const { waits, queued, phase, step } = snapshot.task
   // Its plan waits for other tasks: when it starts, as its row in Up next says it (tasks wait for their blockers).
@@ -288,10 +291,7 @@ export const statusOf = (
   const shipAt = shipCalledOff(shipping) ? null : shipping?.at
   // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
   const lineWaits =
-    shown?.state === 'open' &&
-    shown.queued !== true &&
-    shown.whenGreen?.state === 'waiting' &&
-    (step === 'checks_running' || step === 'merging')
+    shown?.state === 'open' && shown.queued !== true && mergeWaits(shown) && (step === 'checks_running' || step === 'merging')
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
@@ -1050,7 +1050,7 @@ export function TaskView({
     model.shipRerouted === null || snapshot.task.shipping === undefined
       ? snapshot
       : { ...snapshot, task: { ...snapshot.task, shipping: { ...snapshot.task.shipping, route: model.shipRerouted } } }
-  const { status, state, why } = statusOf(headed, agentName, home)
+  const { status, state, why } = statusOf(headed, agentName, home, whenGreen.waiting)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false

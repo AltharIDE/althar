@@ -23595,6 +23595,19 @@
         },
         "route": {
           "$ref": "#/$defs/ShipRoute"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["route", "at"],

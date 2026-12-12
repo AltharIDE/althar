@@ -1259,6 +1259,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       yield* touchCard(run.taskId)
     })
 
+  /** The pull requests its merge stop waits on their checks for, by address: kept on its run, for its card's one wait. */
+  const waitsOn = (run: RunRow, urls: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.waiting', json(${JSON.stringify(urls)})), revision = revision + 1 WHERE id = ${run.runId}`
+      yield* touchCard(run.taskId)
+    })
+
   /** Its route's ready stop: each open draft it sent to is marked ready for review. One its host won't mark is said. */
   const readyStop = (run: RunRow, urls: ReadonlyArray<string>) =>
     Effect.gen(function* () {
@@ -1309,6 +1317,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (one === 'rerouted') return yield* notMergedNow(run)
         if (one === 'waiting') waiting.push(url)
       }
+      yield* waitsOn(run, waiting)
       return waiting as ReadonlyArray<string>
     })
 
@@ -1450,6 +1459,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             }
             if (one === 'waiting') next.push(url)
           }
+          if (next.length !== left.length) yield* waitsOn(run, next)
           left = next
         }
         yield* shipOver(run, attempt, over)
