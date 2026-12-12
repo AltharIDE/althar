@@ -175,7 +175,7 @@ export function Shifts() {
 
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
       <Night>
         <Window
           deck={

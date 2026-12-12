@@ -227,7 +227,7 @@ export function Post() {
   const tools = post.sections.find(isTools)?.entries.length
   return (
     <div className={cx(p.page, s.page)}>
-      <Nav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

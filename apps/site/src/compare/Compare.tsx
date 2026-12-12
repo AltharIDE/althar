@@ -35,7 +35,7 @@ export function Compare() {
   if (!c) return null
   return (
     <div className={p.page}>
-      <Nav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

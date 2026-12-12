@@ -15,7 +15,7 @@ export function NotFound() {
   const latest = CURRENT
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
       <Night className={s.main}>
         <Window
           deck={

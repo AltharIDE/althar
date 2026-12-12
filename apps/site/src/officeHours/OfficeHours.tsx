@@ -53,7 +53,7 @@ export function OfficeHours() {
   const time = useTimeThere()
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

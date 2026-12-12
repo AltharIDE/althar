@@ -33,7 +33,7 @@ const LARGEST = WALLPAPER.screens.find((sc) => sc.key === 'display')
 export function Wallpaper() {
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
       <Night>
         <Window
           deck={

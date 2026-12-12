@@ -54,8 +54,12 @@ function useScrolled(past: number) {
 /** Where each thing on the bar comes in, one after another. */
 const nth = (i: number) => ({ '--i': i }) as CSSProperties
 
-/** `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it. */
-export function Nav({ opening = false }: { opening?: boolean } = {}) {
+/**
+ * `opening`: the page opens with its first screen coming up out of the dark, and the nav comes in after it; `dark`: it
+ * opens on a night head (shared/night), so the nav is drawn white over it from the first paint, before the page's
+ * script reads what is under it, and without script at all.
+ */
+export function Nav({ opening = false, dark = false }: { opening?: boolean; dark?: boolean } = {}) {
   const here = useHere()
   const bar = useRef<HTMLElement>(null)
   const sheetEl = useRef<HTMLDivElement>(null)
@@ -65,7 +69,7 @@ export function Nav({ opening = false }: { opening?: boolean } = {}) {
   const button = useRef<HTMLButtonElement>(null)
   const sheet = useId()
   const scrolled = useScrolled(8)
-  const under = useLightUnder(bar)
+  const under = useLightUnder(bar, false, dark ? 'ink' : null)
   // The card hangs below the bar, so it asks for itself: over the light it is smoked cobalt, over a dark section graphite, and on paper it stays paper.
   const sheetUnder = useLightUnder(sheetEl, true)
   const [open, setOpen] = useState(false)

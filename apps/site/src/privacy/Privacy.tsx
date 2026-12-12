@@ -332,7 +332,7 @@ const PARTS: Part[] = [
 export function Privacy() {
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

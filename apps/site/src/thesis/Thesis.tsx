@@ -38,7 +38,7 @@ export function Thesis() {
 
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
 
       <main id="main" tabIndex={-1}>
         <Night head>

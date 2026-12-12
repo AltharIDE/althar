@@ -11,7 +11,7 @@ import { Log } from './takes/Log'
 export function Changelog() {
   return (
     <div className={s.page}>
-      <Nav />
+      <Nav dark />
       <Log />
       <Footer />
     </div>
