@@ -30,7 +30,8 @@ import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
-import { type ShipModel, ShipControl } from './outputs/ShipControl'
+import { type ShipModel, ShipControl, text as shipText } from './outputs/ShipControl'
+import { shipCalledOff, shipNow } from './outputs/mergeWait'
 
 /*
  * A task's outputs, as wide as the window: what it made on the left, what
@@ -315,6 +316,11 @@ export function Outputs({
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
+    /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
+    readonly shipMerges?: boolean
+    /** Its Ship waits to merge, its home not saying on which of several: one wait for the task, called off by `onLeaveShip`. */
+    readonly shipWaitsUnnamed?: boolean
+    readonly onLeaveShip?: () => void
   }
   onMergeHere: () => void
   onOpenChange: () => void
@@ -407,24 +413,26 @@ export function Outputs({
       {text.openNewChange}
     </Button>
   )
-  // Merge when checks pass pressed and its checks still running: Ship, at its merge stop, sinks into the card while it waits.
+  // Its one merge wait (Merge when checks pass, or Ship waiting to merge), its checks still running: Ship, at its merge
+  // stop, sinks into the card while it waits, and the wait under it says what's left, with Don't merge.
   const waitsOnChecks = (one: ChangeSummary) => one.state === 'open' && one.queued !== true && whenGreen?.waiting(one) === true
   // Ship under way, as the runtime says it or as pressed here: the same button, greyed at its stop, and nothing beside it.
+  // Its merge called off at its merge stop, nothing of it is left to show while it ends: the pull request stands as it is.
   const shipUnder = ship === undefined ? null : (task.shipping ?? ship.shipPressed)
-  const shipAction =
-    ship !== undefined && shipUnder !== null ? (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks)} />
-    ) : !waitsForShip ||
-      !(ready || task.phase === 'stopped') ||
-      snapshot.session?.turnRunning === true ||
-      ship === undefined ||
-      (toShip > 0 && snapshot.host == null) ? null : toShip > 0 && snapshot.host?.connected === false ? (
-      <Button key="connect" variant="signal" onClick={onConnect}>
-        {text.connect(snapshot.host.name)}
-      </Button>
-    ) : (
-      <ShipControl key="ship" snapshot={snapshot} model={ship} disabled={pending && acting !== doing.ship} />
-    )
+  const shipOff = ship !== undefined && shipCalledOff(shipNow(task, ship.shipPressed, ship.shipRerouted))
+  const shipAction = shipOff ? null : ship !== undefined && shipUnder !== null ? (
+    <ShipControl key="ship" snapshot={snapshot} model={ship} waiting={open.some(waitsOnChecks) || whenGreen?.shipWaitsUnnamed === true} />
+  ) : !waitsForShip ||
+    !(ready || task.phase === 'stopped') ||
+    snapshot.session?.turnRunning === true ||
+    ship === undefined ||
+    (toShip > 0 && snapshot.host == null) ? null : toShip > 0 && snapshot.host?.connected === false ? (
+    <Button key="connect" variant="signal" onClick={onConnect}>
+      {text.connect(snapshot.host.name)}
+    </Button>
+  ) : (
+    <ShipControl key="ship" snapshot={snapshot} model={ship} disabled={pending && acting !== doing.ship} />
+  )
 
   // Its pull requests, as one change: merged once all are, a draft while any is, else ready to accept.
   const change =
@@ -461,6 +469,7 @@ export function Outputs({
           // By the pull request's own standing, not the task's phase, as the parts menu does.
           const offersGreen =
             whenGreen !== undefined &&
+            whenGreen.shipMerges !== true &&
             !waitsGreen &&
             state === ChangeState.Ready &&
             offersMergeWhenGreen(first, {
@@ -470,6 +479,16 @@ export function Outputs({
               waitsOnShip: pushes.length > 0,
             })
           const sentBack = whenGreen?.back(first) ?? null
+          // Ship offered while a merge is under way on its pull request: said before it meets it, in its queue (which locks
+          // its branch, so Ship takes it out first) or waiting on its checks (which new commits call off).
+          const shipNote =
+            shipAction === null || shipUnder !== null || first.state !== 'open'
+              ? null
+              : first.queued === true
+                ? shipText.queued(`${first.short} ${first.prefix}${first.number}`)
+                : whenGreen?.waiting(first) === true
+                  ? shipText.mergeWaits(`${first.short} ${first.prefix}${first.number}`)
+                  : null
           const actions: ReactNode[] = [
             ...(shipAction === null ? [] : [shipAction]),
             // Only those Althar held, where the project's rules push the lead's commits on their own (ADR-072); held for Ship, none.
@@ -558,6 +577,7 @@ export function Outputs({
                     ? { needs: first.needs }
                     : {})}
               {...(first.state === 'open' && first.target != null ? { target: first.target } : {})}
+              {...(shipNote === null ? {} : { note: shipNote })}
               {...(partedFrom(first) === undefined ? {} : { needActions: { pushed: partedFrom(first) } })}
               {...(review === undefined ? {} : { review })}
               {...(actions.length === 0 ? {} : { actions })}
@@ -631,16 +651,22 @@ export function Outputs({
     const bypass = () => (next === undefined ? undefined : onAccept([{ head: next.head ?? '', url: next.url, bypassQueue: true }]))
     // The next to merge, its checks still running, is the one Merge when checks pass schedules, so they still merge in order;
     // pressed, wherever, it waits there with Don't merge beside it, and the rest after it.
+    // Its one merge wait is on the next, or on a later one its Ship waits on while the next is in its host's queue.
+    const waits = whenGreen === undefined ? undefined : left.find((one) => whenGreen.waiting(one))
     const green =
-      next === undefined || whenGreen === undefined ? null : whenGreen.waiting(next) ? (
-        next.queued === true ? (
-          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(next.url)}>
+      next === undefined || whenGreen === undefined ? null : waits === undefined && whenGreen.shipWaitsUnnamed === true ? (
+        // Its Ship waits on one of them its home doesn't name: the wait is the task's, and so is Don't merge.
+        <ChecksWait key="green" checks={[]} onLeave={() => whenGreen.onLeaveShip?.()} />
+      ) : waits !== undefined ? (
+        waits.queued === true ? (
+          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(waits.url)}>
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <ChecksWait key="green" {...checksWaitOf(next)} onLeave={() => whenGreen.onLeave(next.url)} />
+          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={() => whenGreen.onLeave(waits.url)} />
         )
       ) : standing &&
+        whenGreen.shipMerges !== true &&
         offersMergeWhenGreen(next, {
           merging: mergeStanding?.(next.url) ?? null,
           awaits: mergeAwaits?.(next.url) === true,

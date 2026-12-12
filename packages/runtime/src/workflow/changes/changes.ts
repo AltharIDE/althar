@@ -886,6 +886,9 @@ export class Changes extends Context.Service<
         get refusal(): ChangePublishingDependencies['refusal'] {
           return refusal
         },
+        get outOfQueue(): ChangePublishingDependencies['outOfQueue'] {
+          return outOfQueue
+        },
         reviewFor,
         get sentTo(): ChangePublishingDependencies['sentTo'] {
           return sentTo
@@ -939,6 +942,7 @@ export class Changes extends Context.Service<
         pushTargetOf,
         redescribe,
         refusal,
+        outOfQueue,
         remotesAsked,
         replace,
         reply,

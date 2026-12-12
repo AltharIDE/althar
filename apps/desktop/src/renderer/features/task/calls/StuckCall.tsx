@@ -186,11 +186,18 @@ export const text = {
   },
   /** For the pull request, which Althar opens itself: what went wrong. */
   publishing: (stuck: StuckStep): string =>
-    stuck.why === 'restarted' ? text.crashed : `Couldn't open the pull request.${stuck.detail === null ? '' : ` ${stuck.detail}`}`,
+    stuck.why === 'restarted'
+      ? text.crashed
+      : // Held by its merge queue, its own words say it whole, naming the pull request.
+        stuck.queued === true && stuck.detail !== null
+        ? stuck.detail
+        : `${stuck.into === undefined ? "Couldn't open the pull request." : `Couldn't push to ${stuck.into}.`}${stuck.detail === null ? '' : ` ${stuck.detail}`}`,
   publish: {
     abandon: 'Go on without it',
     abandoned: 'Went on without it',
   },
+  /** Its pull request held by the merge queue: trying again takes it out of the queue first, then pushes. */
+  outOfQueue: { again: 'Take it out of the queue and push', tryingAgain: 'Taking it out of the queue' },
   reminded: { what: 'Reminded it to report', result: 'it stopped again' },
   /** Its service tried again after growing pauses (ADR-060): one line for all the tries. */
   waited: { what: 'Tried again 3 times', result: 'it failed each time', tries: 3 },
@@ -425,7 +432,7 @@ function StuckCard({
         {...fixing}
         onAbandon={() => onAnswer(request.id, { kind: 'abandon' })}
         {...reporting(text.step.publish)}
-        text={text.publish}
+        text={stuck.queued === true ? { ...text.publish, ...text.outOfQueue } : text.publish}
       />
     )
   // Started again, let carry on, or tried once back, a lead's agent says so in its own words; any other tries again.
