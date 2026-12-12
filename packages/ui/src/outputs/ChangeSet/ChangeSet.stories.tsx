@@ -307,6 +307,26 @@ export const ShipWaitsOnChecks: Story = {
 }
 
 /**
+ * Its lead kept working while its pull request waited in the merge queue: said before Ship meets it, which takes it out of
+ * the queue, as the queue locks its branch, then pushes.
+ */
+export const ShipWhileQueued: Story = {
+  args: {
+    ...CHANGE_QUEUED,
+    note: 'PR #1533 is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.',
+    actions: (
+      <ShipButton
+        route={{ review: true, far: ShipFar.Push }}
+        onRoute={fn()}
+        onShip={fn()}
+        readyAlready
+        about={{ commits: '2 commits', to: 'PR #1533', reviewer: 'GPT-6.2 Sol', theirs: false }}
+      />
+    ),
+  },
+}
+
+/**
  * A nightly check its lead stopped, alone on the page: its branch by name, the two commits since it was pushed, and its draft pull
  * request the one thing to do. Each file is listed with its lines: a heading over each lone manifest would only repeat its path.
  */
