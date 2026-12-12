@@ -299,6 +299,10 @@ export const ThreadSnapshot = Schema.Struct({
     handedBack: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why the checks failing on its pull request are the person's, as its card says (ADR-070). */
     checksBack: Schema.optional(Schema.NullOr(Schema.String)),
+    /** What a trusted review bot found after the pull request's rounds ran out, in a line, as its card says. */
+    botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Which hold `botsHeld` says, for the answer to carry. */
+    botHold: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why its conflict with its default branch wasn't asked of its lead, as its card says, beside Resolve now. */
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */

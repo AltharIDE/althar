@@ -29,6 +29,7 @@ import {
 } from '../../shared/tasks/standing'
 import { text as stuckText } from '../task/calls/StuckCall'
 import type { ActionFailure } from '../board/useWorkActions'
+import { BotHoldButtons } from './BotHoldButtons'
 
 /*
  * What waits on the person across every project, as the home and the edge
@@ -93,6 +94,8 @@ export interface Need {
   readonly opens?: string
   /** A step stuck on its agent's sign-in, by the agent's id: its line signs it in again, as the task's card does. */
   readonly signIn?: string
+  /** Findings of a trusted review bot held for want of rounds: the task whose line answers them (Let the lead take another, Leave them). */
+  readonly botHold?: { readonly taskId: string; readonly hold: string }
   /** A ready change: the task, and the one next thing its pull request needs, done from its line where the place offers it. */
   readonly ready?: { readonly task: HomeTask; readonly next: Next }
   /** Answered here: which way, what was said, and where it was kept or what to do instead. */
@@ -198,6 +201,7 @@ export const nextOf = (task: HomeTask): Next | null =>
         : task.kind !== 'change' ||
             task.handedBack != null ||
             task.checksBack != null ||
+            task.botsHeld != null ||
             task.change === null ||
             task.change.state !== 'open'
           ? null
@@ -319,7 +323,12 @@ export const needsOf = ({
     const next = nextOf(task)
     // Its conflict not asked of its lead (the person turned that off, say): why, beside the button, never the button alone.
     const brief =
-      task.checksBack ?? task.handedBack ?? unsentBriefOf(task) ?? (waitsToComeHome(task) ? task.notHome : null) ?? briefOf(task)
+      task.botsHeld ??
+      task.checksBack ??
+      task.handedBack ??
+      unsentBriefOf(task) ??
+      (waitsToComeHome(task) ? task.notHome : null) ??
+      briefOf(task)
     const word = readyWordOf(task)
     return [
       {
@@ -331,6 +340,7 @@ export const needsOf = ({
         title: task.title,
         ...(brief === undefined ? {} : { brief }),
         ...(next === null ? {} : { ready: { task, next } }),
+        ...(task.botsHeld == null || task.botHold == null ? {} : { botHold: { taskId: task.taskId, hold: task.botHold } }),
       },
     ]
   }),
@@ -345,7 +355,7 @@ const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.block
  * the board opens it, and not what else of it is the person's (its lead's answer, what waits for Ship, what a review found).
  */
 const reviews = (task: HomeTask, word: string) =>
-  word === kindWords.drafted || (task.handedBack == null && task.checksBack == null && TO_ACCEPT.has(word))
+  word === kindWords.drafted || (task.handedBack == null && task.checksBack == null && task.botsHeld == null && TO_ACCEPT.has(word))
 
 /** A permission's Allow once on its line: what Enter gives, where focus is put on it. */
 export const DEFAULT_ANSWER = '[data-default-answer]'
@@ -463,6 +473,8 @@ export function needLineOf(
               {doing?.(ready.task.taskId) === true ? doingWords(here) : why === null ? nextWords(here) : standingText.nextFailed.again}
             </Button>
           )
+        ) : need.botHold !== undefined ? (
+          <BotHoldButtons key={need.botHold.hold} taskId={need.botHold.taskId} hold={need.botHold.hold} />
         ) : need.signIn !== undefined && onSignIn !== undefined ? (
           // What puts it right, as the task's card offers first; once signed in, its task's Try again picks up where it stopped.
           <Button size="small" onClick={() => onSignIn(need.signIn ?? '')}>

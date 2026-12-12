@@ -1305,8 +1305,17 @@ export const ArrivalItem = Schema.Struct({
     /**
      * Said by a review or triage bot (code-hosts § Review and triage bots): `trusted`, it reached the lead as findings; not, it didn't, and this, the first it
      * said on the pull request, offers to trust it. Absent for anyone else, and for a bot Althar doesn't recognise as a reviewer.
+     * Of a trusted bot's, `delivery` says what became of it: absent, it went to the lead; `held`, its pull request was out of
+     * rounds and it waits for the person's answer; `repeat`, the lead took it already and it isn't sent again.
      */
-    bot: Schema.optional(Schema.Struct({ login: Schema.String, name: Schema.String, trusted: Schema.Boolean })),
+    bot: Schema.optional(
+      Schema.Struct({
+        login: Schema.String,
+        name: Schema.String,
+        trusted: Schema.Boolean,
+        delivery: Schema.optional(Schema.Literals(['held', 'repeat'])),
+      }),
+    ),
   }),
 })
 
@@ -1839,6 +1848,13 @@ export const TaskCard = Schema.Struct({
    * it, its lead sees them through, or they don't fail.
    */
   checksBack: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * With findings of a review bot the project trusts held back because its pull request is out of rounds, in whatever phase
+   * its lead is in (code-hosts § Review and triage bots): the one line Needs you says. Answered with AnswerBotHold.
+   */
+  botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which hold `botsHeld` says, for the answer to carry: refused where what waits has changed since the card was drawn. */
+  botHold: Schema.optional(Schema.NullOr(Schema.String)),
   /**
    * Its branch conflicts with its default branch, and Althar didn't ask its
    * lead to resolve it though the rules say it resolves conflicts: why, in a

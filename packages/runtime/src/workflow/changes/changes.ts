@@ -36,6 +36,7 @@ import {
   couldntRead,
   listenDue,
 } from './changeRecords'
+import { botStandingOf, heldLine, heldNames, holdIdOf } from './botRounds'
 import { type ChangeShippingDependencies, makeChangeShipping } from './shipping'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
 import type { Conflict } from '../conflicts/conflicts'
@@ -146,6 +147,16 @@ export class Changes extends Context.Service<
      * open.
      */
     fixing(taskId: string): Effect.Effect<Fixing | null, unknown>
+    /**
+     * What a trusted review bot found that waits for the person because the pull request's rounds ran out (code-hosts § Review
+     * and triage bots): the one line Needs you says, or null where nothing waits, or the task has no open pull request.
+     */
+    botHold(taskId: string): Effect.Effect<{ readonly line: string; readonly hold: string } | null, unknown>
+    /**
+     * The person's answer to what `botHold` says, by its `hold`: `again` gives the lead one more round with what waited, `leave`
+     * lets it go. Refused where that hold has changed since it was shown. A lead woken by it takes it as a turn of its own.
+     */
+    answerBotHold(taskId: string, hold: string, answer: 'again' | 'leave'): Effect.Effect<void, unknown>
     /**
      * Settles a task with pull requests as done where every repository of it
      * is merged and no commit is left after its pull requests, as a merge
@@ -1017,6 +1028,7 @@ export class Changes extends Context.Service<
         },
       })
       const {
+        answerHeld,
         arrive,
         checksSent,
         fixesOf,
@@ -1838,6 +1850,29 @@ export class Changes extends Context.Service<
                     spent: all.some((one) => one.given),
                     failuresGo: all.some((one) => one.goes),
                   },
+            ),
+          ),
+        botHold: (taskId) =>
+          provide(
+            Effect.gen(function* () {
+              for (const link of yield* linksOf(taskId)) {
+                if (link.listening !== 1 || (yield* decodeSnapshot(link.snapshot)).state !== 'open') continue
+                const standing = yield* botStandingOf(link)
+                if (standing.held.length > 0)
+                  return { line: heldLine(heldNames(standing.held), standing.taken), hold: holdIdOf(link.id, standing.held) }
+              }
+              return null
+            }),
+          ),
+        answerBotHold: (taskId, hold, answer) =>
+          provide(
+            locked(taskId)(
+              Effect.gen(function* () {
+                const link = (yield* linksOf(taskId)).find((one) => one.id === hold.slice(0, hold.lastIndexOf(':')))
+                if (link === undefined) return yield* new ToolRefused({ message: 'Those findings are not waiting on this task now.' })
+                yield* answerHeld(link, answer, hold)
+                wakeNow(taskId)
+              }),
             ),
           ),
         // Only a task with pull requests: one with none is settled by merging it here, as the person says.

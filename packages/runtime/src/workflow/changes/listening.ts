@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { type CheckLogShown, checkFailuresIn } from '@althar/contracts'
 import type {
   Account,
@@ -13,7 +15,7 @@ import type {
 } from '@althar/connectors'
 import { type ActorId, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
@@ -30,12 +32,26 @@ import {
   refusalOf,
   lastRerunAt,
 } from './changeRecords'
+import {
+  botRoundsOf,
+  botStandingOf,
+  findingKey,
+  findingKnown,
+  heldLine,
+  heldNames,
+  holdIdOf,
+  keep,
+  kept,
+  type HeldFinding,
+} from './botRounds'
+import { roundsNow } from '../../policy/plansAndReviews'
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
 import type { FailedChecks } from '../conflicts/conflicts'
 import type { Connections } from '../../connections/connections'
 import { envelope } from '../../store/records/envelope'
 import type { PushRefused } from '../../kit/errors/errors'
+import { ToolRefused } from '../../kit/errors/toolErrors'
 import { contained } from '../../store/instance/failures'
 import type { FastLane } from '../reviews/fastLane'
 import { commitOf, onHead, remoteTip } from '../../kit/git/git'
@@ -44,6 +60,7 @@ import { Policies, trustedBotsOf } from '../../policy/policies'
 import {
   answerHint,
   botFindingsForLead,
+  botsFindingsForLead,
   checksForLead,
   checksForLeadAlone,
   checksLine,
@@ -421,6 +438,68 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         return lines.join('\n\n')
       })
 
+    /**
+     * What the lead takes of a trusted bot's findings: they are its to fix or set aside, and aren't sent again. A new round, at
+     * the head it answers, unless one was taken for that head already: then they join it.
+     */
+    const sendRound = (link: LinkRow, head: string | null, findings: ReadonlyArray<HeldFinding>, joins: boolean) =>
+      Effect.gen(function* () {
+        for (const finding of findings) yield* heard(link, 'bot_finding', `finding:${finding.key}`, { login: finding.login })
+        if (joins) return
+        const { taken } = yield* botRoundsOf(link.id)
+        yield* heard(link, 'bot_round', `round:${taken + 1}`, {
+          sha: head,
+          bots: [...new Set(findings.map((finding) => finding.name))],
+        })
+      })
+
+    /**
+     * Findings that wait for the person: out of rounds, or sent to a lead that couldn't take them. The line Needs you says is
+     * said once in the thread, however many more come.
+     */
+    const holdBack = (link: LinkRow, findings: ReadonlyArray<HeldFinding>) =>
+      Effect.gen(function* () {
+        const before = yield* botStandingOf(link)
+        for (const finding of findings) yield* heard(link, 'bot_held', `held:${finding.key}`, { ...finding })
+        if (before.held.length === 0) yield* sayOn(link, heldLine(heldNames((yield* botStandingOf(link)).held), before.taken))
+      })
+
+    /**
+     * The person's answer to findings held for want of rounds, the one Needs you showed (`hold`: its link and what it held).
+     * `again` gives the lead one more round, with what was held, in one turn; `leave` lets the findings go, and a bot that says
+     * them again doesn't hold them again. A hold that isn't what was shown any more is refused. `again` goes to the lead first
+     * and is recorded after: one that couldn't be sent stays held, to answer again, rather than lost.
+     */
+    const answerHeld = (link: LinkRow, answer: 'again' | 'leave', hold: string) =>
+      Effect.gen(function* () {
+        const standing = yield* botStandingOf(link)
+        const snapshot = yield* decodeSnapshot(link.snapshot)
+        if (link.listening !== 1 || snapshot.state !== 'open' || holdIdOf(link.id, standing.held) !== hold)
+          return yield* new ToolRefused({
+            message:
+              'What the bot found has changed since you looked: those findings are not waiting now, or there are more. Look at it again.',
+          })
+        if (answer === 'again') {
+          const bots = [...new Set(standing.held.map((one) => one.login))].map((login) => {
+            const own = standing.held.filter((one) => one.login === login)
+            return { name: own[0]?.name ?? login, said: own.map((one) => kept(one.said)) }
+          })
+          // Keyed by the hold: one that was queued but not started is the same message the next time, never a second copy.
+          const told = yield* tellLead(link, [botsFindingsForLead(bots, nameOf(snapshot))], true, 'turn', `hold:${hold}`)
+          if (!told)
+            return yield* new ToolRefused({
+              message: 'The lead couldn’t take them just now, so they still wait here. Try again once it can.',
+            })
+          yield* sendRound(link, snapshot.headSha, standing.held, false)
+          yield* heard(link, 'bot_release', `release:${yield* timestamp}`, { how: 'again' })
+          yield* sayOn(link, 'The lead has what the bot found.')
+        } else {
+          for (const finding of standing.held) yield* heard(link, 'bot_finding', `finding:${finding.key}`, { login: finding.login })
+          yield* heard(link, 'bot_release', `release:${yield* timestamp}`, { how: 'leave' })
+          yield* sayOn(link, 'Left what the bot found.')
+        }
+      })
+
     /** Records something heard once; whether it was new. */
     const heard = (link: LinkRow, kind: string, id: string, payload: Readonly<Record<string, unknown>>) =>
       Effect.gen(function* () {
@@ -439,7 +518,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             })}`
             const [inserted] = yield* sql<{ n: number }>`SELECT changes() AS n`
             const fresh = (inserted?.n ?? 0) > 0
-            if (fresh && ['checks', 'checks_handed', 'review', 'queue_left', 'merged', 'closed'].includes(kind)) {
+            if (
+              fresh &&
+              ['checks', 'checks_handed', 'review', 'queue_left', 'merged', 'closed', 'bot_held', 'bot_release'].includes(kind)
+            ) {
               const revision = yield* change('external_links', link.id, { updatedAt: yield* timestamp })
               yield* fact({
                 projectId: link.projectId,
@@ -1043,7 +1125,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * with its next turn. So is all of it for a task merged or settled, or
      * a pull request merged or closed: nothing Althar says starts its lead.
      */
-    const tellLead = (link: LinkRow, parts: ReadonlyArray<string>, wake = false, how: 'turn' | 'note' = 'turn') =>
+    const tellLead = (link: LinkRow, parts: ReadonlyArray<string>, wake = false, how: 'turn' | 'note' = 'turn', key?: string) =>
       Effect.gen(function* () {
         if (parts.length === 0) return true
         const sql = yield* SqlClient.SqlClient
@@ -1056,7 +1138,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // A note is kept whatever: the lead reads it with its next turn, in this session or the next.
         if (!running && !wake && !note) return false
         const sent = yield* sessions.send({
-          envelope: yield* envelope('thread.send', { threadId: thread.id, heard: link.id }, undefined, instance.systemId),
+          // A message with a `key` is one delivery however often it is asked for: a retry finds it queued and starts the lead again.
+          envelope: yield* envelope(
+            'thread.send',
+            { threadId: thread.id, heard: link.id },
+            key === undefined ? undefined : `cmd_${createHash('sha256').update(key).digest('hex').slice(0, 32)}`,
+            instance.systemId,
+          ),
           threadId: thread.id,
           body: parts.join('\n\n'),
           quiet: true,
@@ -1423,6 +1511,16 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const first = recognised === null ? false : yield* heard(link, 'bot_spoke', `bot:${login}`, { login, name: recognised.name })
             return { login, name, trusted: trustedNow, recognised: recognised !== null, first }
           })
+        // A finding the lead was already told, or that waits held, is the same one however its comment is numbered: by the bot, the
+        // file and the words quoted. It doesn't wake the lead; the thread keeps it, folded.
+        const lookedAt = new Set<string>()
+        const repeated = (bot: { readonly login: string }, said: Comment | Review) =>
+          Effect.gen(function* () {
+            const key = findingKey(bot.login, said)
+            if (lookedAt.has(key)) return true
+            lookedAt.add(key)
+            return yield* findingKnown(link.id, key)
+          })
         const fromBot = (bot: { readonly login: string; readonly name: string }, said: Comment | Review) => {
           const heard = fromBots.get(bot.login) ?? { name: bot.name, said: [] }
           heard.said.push(said)
@@ -1442,6 +1540,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // Only new words from the person, members or a trusted bot, or a queue return, wake a stopped lead.
         // Approvals, other bots, outsiders and state/check updates alone leave a merged task asleep.
         let addressed = false
+        // What each trusted bot's arrival says of its delivery, which the decision below makes: told to the lead, held for the
+        // person, or one the lead already took. So the thread's items are written once it is made.
+        const later: Array<(held: ReadonlySet<string>) => ReturnType<typeof arrive>> = []
+        const deliveryOf = (key: string, folded: boolean, held: ReadonlySet<string>) =>
+          folded ? { delivery: 'repeat' as const } : held.has(key) ? { delivery: 'held' as const } : {}
         for (const review of activity.reviews) {
           const voice = voiceOf(review, account, replies)
           const bot = voice === 'bot' ? yield* botOf(review) : null
@@ -1457,24 +1560,35 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           )
             continue
           happened = true
-          yield* arrive(link, {
-            kind: 'review',
-            from: review.author.login,
-            verdict: review.verdict,
-            where: name,
-            text: review.body,
-            url: review.url,
-            outsider: voice === 'outsider',
-            ...(bot === null || !(passes || (!bot.trusted && bot.first))
-              ? {}
-              : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
-          })
+          const folded = bot !== null && passes && (yield* repeated(bot, review))
+          const reviewKey = bot === null ? '' : findingKey(bot.login, review)
+          later.push((held) =>
+            arrive(link, {
+              kind: 'review',
+              from: review.author.login,
+              verdict: review.verdict,
+              where: name,
+              text: review.body,
+              url: review.url,
+              outsider: voice === 'outsider',
+              ...(bot === null || !(passes || (!bot.trusted && bot.first))
+                ? {}
+                : {
+                    bot: {
+                      login: bot.login,
+                      name: bot.name,
+                      trusted: bot.trusted,
+                      ...(bot.trusted ? deliveryOf(reviewKey, folded, held) : {}),
+                    },
+                  }),
+            }),
+          )
           if ((yield* asked(review)) && review.verdict !== 'approved') forNote.push(reviewForLead(review, name))
           else if ((voice === 'person' || voice === 'member') && review.verdict !== 'approved') {
             addressed = true
             forLead.push(reviewForLead(review, name))
           }
-          if (bot !== null && passes) fromBot(bot, review)
+          if (bot !== null && passes && !folded) fromBot(bot, review)
         }
         for (const comment of activity.comments) {
           const voice = voiceOf(comment, account, replies)
@@ -1484,29 +1598,73 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           if (bot !== null && !bot.trusted && !bot.first) continue
           if (!(yield* heard(link, 'comment', `comment:${comment.id}`, { author: comment.author.login }))) continue
           happened = true
-          yield* arrive(link, {
-            kind: 'comment',
-            from: comment.author.login,
-            where: name,
-            text: comment.body,
-            path: comment.path,
-            line: comment.line,
-            url: comment.url,
-            outsider: voice === 'outsider',
-            ...(bot === null ? {} : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
-          })
+          const folded = bot?.trusted === true && (yield* repeated(bot, comment))
+          const commentKey = bot === null ? '' : findingKey(bot.login, comment)
+          later.push((held) =>
+            arrive(link, {
+              kind: 'comment',
+              from: comment.author.login,
+              where: name,
+              text: comment.body,
+              path: comment.path,
+              line: comment.line,
+              url: comment.url,
+              outsider: voice === 'outsider',
+              ...(bot === null
+                ? {}
+                : {
+                    bot: {
+                      login: bot.login,
+                      name: bot.name,
+                      trusted: bot.trusted,
+                      ...(bot.trusted ? deliveryOf(commentKey, folded, held) : {}),
+                    },
+                  }),
+            }),
+          )
           if (yield* asked(comment)) forNote.push(commentForLead(comment, name))
           else if (voice === 'person' || voice === 'member') {
             addressed = true
             forLead.push(commentForLead(comment, name))
           }
-          if (bot?.trusted === true) fromBot(bot, comment)
+          if (bot?.trusted === true && !folded) fromBot(bot, comment)
         }
         if (forLead.some((part) => !part.startsWith('Checks failed'))) forLead.push(answerHint)
         // A trusted bot's findings come after the hint for what people said: they are weighed, not answered as asked.
-        for (const bot of fromBots.values()) {
-          if (now.state === 'open') addressed = true
-          forLead.push(botFindingsForLead(bot.name, name, bot.said))
+        let holding: ReadonlyArray<HeldFinding> = []
+        let sending: { readonly findings: ReadonlyArray<HeldFinding>; readonly joins: boolean } | null = null
+        const heldKeys = new Set<string>()
+        const botVoices = [...fromBots.entries()].map(([login, bot]) => ({
+          login,
+          name: bot.name,
+          said: bot.said.toSorted((a, b) => (a.at < b.at ? -1 : 1)),
+        }))
+        // Only on an open pull request do they count: one merged or closed starts no turn, and its lead reads them later.
+        if (botVoices.length > 0 && now.state !== 'open') forLead.push(botsFindingsForLead(botVoices, name))
+        else if (botVoices.length > 0) {
+          const standing = yield* botStandingOf(link)
+          const budget = yield* roundsNow
+          const findings = botVoices.flatMap((bot) =>
+            bot.said.map((said) => ({ key: findingKey(bot.login, said), login: bot.login, name: bot.name, said: keep(said) })),
+          )
+          // A push is a round: what is found at the head a round was taken for joins that round, whoever finds it and however many
+          // looks apart. Findings already waiting for the person keep gathering, whatever the budget says now, until they answer.
+          const joins = now.headSha !== null && standing.lastHead === now.headSha
+          if (standing.held.length > 0 || (!joins && standing.taken >= budget + standing.grants)) {
+            holding = findings
+            for (const finding of findings) heldKeys.add(finding.key)
+          } else sending = { findings, joins }
+        }
+        for (const emit of later) yield* emit(heldKeys)
+        if (holding.length > 0) {
+          // Out of rounds: the findings wait for the person, and nothing wakes the lead (code-hosts § Review and triage bots).
+          yield* holdBack(link, holding)
+          happened = true
+        }
+        // Counted once the lead has them (below), never before: what couldn't be told waits for the person instead of being lost.
+        if (sending !== null) {
+          forLead.push(botsFindingsForLead(botVoices, name))
+          addressed = true
         }
         // Out of its merge queue as it merged, though read open still a moment, it is in it until a read says merged. Out of it
         // otherwise, open, the queue took it out unmerged: it is the person's to merge again. Where the host didn't say, it is
@@ -1648,12 +1806,30 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         const forShip = (yield* worktreeOf(link.taskId, before.url))?.heldAt != null || (yield* waitingOn(link.taskId, before.url)) !== null
         yield* tellLead(link, forNote, false, 'note')
         // Merged or closed, what is said on it after starts no turn: its lead reads it with its next one (tellLead).
-        yield* tellLead(
+        const told = yield* tellLead(
           link,
           rounds || forShip ? forLead.filter((part) => !part.startsWith('Checks failed')) : forLead,
           addressed || (after.state === 'open' && alone && !rounds && !forShip),
           after.state === 'open' ? 'turn' : 'note',
+          // The same delivery where the person later lets the lead take what waited (`answerHeld`), if this one only queued.
+          sending === null ? undefined : `hold:${holdIdOf(link.id, sending.findings)}`,
+        ).pipe(
+          // A start that failed after the message was queued holds what a bot found rather than losing it with the look.
+          sending === null
+            ? (self) => self
+            : Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.as(Effect.logWarning('Could not tell the lead what a bot found', cause), false),
+              ),
         )
+        if (sending !== null) {
+          if (told) yield* sendRound(link, now.headSha, sending.findings, sending.joins)
+          else {
+            yield* holdBack(link, sending.findings)
+            happened = true
+          }
+        }
         // Failing checks its lead was to see through but was never told, as when an earlier look heard them and ended before it
         // told the lead: told now, or handed to the person, never neither.
         if (now.state === 'open' && !held && failedNow === null && !rerunning && !rounds && !forShip)
@@ -1669,6 +1845,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       })
 
     return {
+      answerHeld,
       arrive,
       checksSent,
       fixesOf,

@@ -434,6 +434,7 @@ export const callAccess = {
   PinTask: task('project.view'),
   GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
+  AnswerBotHold: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),
   FixAfterMerge: task('tasks.steer'),
   LeaveAfterMerge: task('tasks.steer'),

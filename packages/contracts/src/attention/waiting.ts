@@ -205,6 +205,8 @@ export interface Placed {
   readonly issues?: { readonly drafts: number; readonly changes: number } | undefined
   /** The tasks its plan waits for, and how each stands, before it starts (tasks wait for their blockers). */
   readonly waitsFor?: ReadonlyArray<{ readonly stands: string }> | undefined
+  /** What a trusted review bot found that waits for the person's answer, in a line: its pull request is out of rounds. */
+  readonly botsHeld?: string | null | undefined
 }
 
 /**
@@ -254,7 +256,7 @@ export interface WaitingOn<T, C> {
   readonly issues: ReadonlyArray<T>
   /** Calls no waiting task holds: the coordinator's questions, a held plan's. */
   readonly calls: ReadonlyArray<C>
-  /** Stopped tasks with no open call: held Up next until the person resumes them, outside Needs you. */
+  /** Stopped tasks with no open call: held Up next until the person resumes them, outside Needs you (but for a bot's findings that wait). */
   readonly stopped: ReadonlyArray<T>
   /** Work ready for the person: every ready task, but one its host is merging. */
   readonly ready: ReadonlyArray<T>
@@ -286,12 +288,14 @@ export const waitingOn = <T extends Placed, C extends Asked>(
   const asked = (task: T) => (task.issues?.drafts ?? 0) + (task.issues?.changes ?? 0) > 0
   const issues = waits.filter((task) => !held.has(task.taskId) && asked(task))
   const folded = new Set(waits.map((task) => task.taskId))
+  // Findings that wait for the person's answer are theirs to answer in Needs you, as the task's lead stopped or not.
+  const holds = (task: T) => task.phase === 'stopped' && !held.has(task.taskId) && task.botsHeld != null
   return {
     waiting,
     issues,
     calls: standing.filter((call) => call.taskId === null || !folded.has(call.taskId)),
-    stopped: shown.filter((task) => task.phase === 'stopped' && !held.has(task.taskId)),
-    ready: shown.filter((task) => task.phase === 'ready' && !queuedToMerge(task) && !merging.has(task.taskId)),
+    stopped: shown.filter((task) => task.phase === 'stopped' && !held.has(task.taskId) && !holds(task)),
+    ready: shown.filter((task) => (holds(task) || (task.phase === 'ready' && !queuedToMerge(task))) && !merging.has(task.taskId)),
     abandoned: shown.filter(blockerAbandoned),
     unread: waits.filter((task) => !held.has(task.taskId) && !asked(task)),
   }

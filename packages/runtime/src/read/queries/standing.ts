@@ -496,6 +496,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       // Checks that failed, whoever has looked, are its lead's to see through: under way while the checks on its fix run, and
       // why they are the person's where they are (ADR-070).
       const fixing = task.state === 'open' ? yield* (yield* Changes).fixing(taskId).pipe(Effect.orElseSucceed(() => null)) : null
+      // What a trusted review bot found after its pull request's rounds ran out waits for the person's answer.
+      const botHold = task.state === 'open' ? yield* (yield* Changes).botHold(taskId).pipe(Effect.orElseSucceed(() => null)) : null
       const checksRun = (seeing && hands.running) || fixing?.running === true
       const resolving = round?.state === 'resolving' ? round : undefined
       // Waiting on the checks of the merge a round pushed: under way, the lead asked again should they fail.
@@ -1066,6 +1068,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(round?.state === 'handed_back' && phase === 'ready' ? { handedBack: round.why } : {}),
         // Its checks fail, and its lead brought them to the person, or spent its tries: why, on its card.
         ...(fixing?.why != null && phase === 'ready' ? { checksBack: fixing.why } : {}),
+        // Findings of a trusted review bot held for want of rounds wait for the person's answer, whatever phase its lead is in.
+        ...(botHold !== null ? { botsHeld: botHold.line, botHold: botHold.hold } : {}),
         // Conflicting, and not asked of its lead: why, beside Resolve now (ADR-030).
         ...(round?.state === 'unsent' ? { conflictUnsent: round.why } : {}),
         // Not looked at for a conflict, whatever its host says: why, beside Look again.

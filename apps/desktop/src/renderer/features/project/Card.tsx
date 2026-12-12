@@ -527,9 +527,10 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Ready, in the word the board, its header and Needs you say it in (`readyWordOf`), read from where its pull request stands
   // now, whatever its lead handed back or didn't.
   const word = card.phase === 'ready' ? readyWordOf(card) : null
-  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's
-  // line. Its last work on its worker not home, its word says it isn't ready to accept, and the task alone says why.
-  const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
+  // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person, or a trusted review
+  // bot's findings wait for their answer: why, in its lead's line. Its last work on its worker not home, its word says it isn't
+  // ready to accept, and the task alone says why.
+  const why = card.phase === 'ready' ? (card.handedBack ?? card.botsHeld ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
   // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting
   // on (checks only running, it is under way, never ready). Nothing asks a question, so its way in opens it, rather than
@@ -624,7 +625,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
 /** Where an aside stands, as its card says it: one its lead ended unasked failed; one the person stopped is stopped. */
 const asideStateOf = (card: TaskCardContent): AsideState => {
   if (card.phase === 'ready' || card.phase === 'settled')
-    return (card.handedBack ?? card.checksBack ?? null) === null ? AsideState.Ready : AsideState.Yours
+    return (card.handedBack ?? card.botsHeld ?? card.checksBack ?? null) === null ? AsideState.Ready : AsideState.Yours
   // Kept for later by the person: done, its result standing.
   if (card.phase === 'kept') return AsideState.Kept
   if (card.phase === 'waiting') return AsideState.Yours
