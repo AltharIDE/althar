@@ -1,7 +1,8 @@
-import { Children, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -169,7 +170,7 @@ const OFFERS: readonly Decision[] = [Decision.AllowOnce, Decision.AllowAlways, D
 export function scopeSaid(scope: PermissionScope, request: Pick<PermissionRequest, 'prefix' | 'kind'>, t: PermissionText): ReactNode {
   switch (scope) {
     case PermissionScope.Prefix:
-      return request.prefix ? Children.toArray(t.prefixSaid(<Code key="prefix">{request.prefix}</Code>)) : t.exact
+      return request.prefix ? inOrder(t.prefixSaid(<Code key="prefix">{request.prefix}</Code>)) : t.exact
     case PermissionScope.Exact:
       return t.exact
     case PermissionScope.Kind:
@@ -586,7 +587,7 @@ function By({ who, t }: { who: AnsweredBy; t: PermissionText }) {
     case AllowedBy.Rule:
       return <AskNote>· {t.answeredByRule(who.rule)}</AskNote>
     case AllowedBy.Lead:
-      return <AskNote>· {Children.toArray(t.answeredByLead(<Model key="lead" model={who.lead} short />))}</AskNote>
+      return <AskNote>· {inOrder(t.answeredByLead(<Model key="lead" model={who.lead} short />))}</AskNote>
     default:
       return unreachable(who)
   }
@@ -851,7 +852,7 @@ function Who({ item, t }: { item: AllowedItem; t: PermissionText }) {
     case AllowedBy.Rule:
       return <>{item.rule}</>
     case AllowedBy.Lead:
-      return <>{Children.toArray(t.allowedByLead(<Model key="lead" model={item.lead} short />, item.why))}</>
+      return inOrder(t.allowedByLead(<Model key="lead" model={item.lead} short />, item.why))
     default:
       return unreachable(item)
   }

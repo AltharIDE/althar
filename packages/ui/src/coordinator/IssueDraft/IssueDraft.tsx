@@ -1,7 +1,8 @@
-import { Children, useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { IssueDraftState, unreachable } from '../../foundations/vocabulary'
@@ -147,7 +148,7 @@ export function IssueDraft({
         >
           <BrandMark brand={mark} size={12} className={s.lineMark} />
           <span className={s.said}>
-            {Children.toArray(
+            {inOrder(
               t.filed(
                 source,
                 href ? (

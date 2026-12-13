@@ -1,7 +1,8 @@
-import { Children, type CSSProperties, type ReactNode } from 'react'
+import { type CSSProperties, type ReactNode } from 'react'
 
 import { words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -144,7 +145,7 @@ function Phone() {
           <b>{t.asks}</b>
           <span className={p.noticeWhat}>
             {/* oxlint-disable-next-line althar/worded -- a command */}
-            {Children.toArray(t.run(<code>bun test src/refunds</code>))}
+            {inOrder(t.run(<code>bun test src/refunds</code>))}
           </span>
           <div className={p.noticeWays}>
             <Button size="small" variant="quiet" tabIndex={-1}>

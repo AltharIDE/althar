@@ -1,7 +1,8 @@
-import { Children, createContext, useContext, useEffect, useEffectEvent, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Brand } from '../../foundations/brands/brands'
@@ -735,7 +736,7 @@ export function TaskLaunch({
               {from && (
                 <>
                   {(preset !== undefined || drafting !== undefined) && ' · '}
-                  {Children.toArray(t.from(<IssueRef {...from} />))}
+                  {inOrder(t.from(<IssueRef {...from} />))}
                 </>
               )}
             </span>

@@ -1,7 +1,8 @@
-import { Children, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -599,7 +600,7 @@ export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn,
   return (
     <p className={cx(s.folded, className)} data-rhythm={Rhythm.Fold} {...rest}>
       <Icon name="automation" size={14} className={s.glyph} />
-      <span>{Children.toArray(line)}</span>
+      <span>{inOrder(line)}</span>
       {state !== 'deleted' && onOpen !== undefined && <LinkButton onClick={onOpen}>{t.open}</LinkButton>}
       {state === 'on' && onTurnOff !== undefined && <LinkButton onClick={onTurnOff}>{t.turnOff}</LinkButton>}
       {state === 'paused' && onTurnOn !== undefined && <LinkButton onClick={onTurnOn}>{t.turnOn}</LinkButton>}
@@ -666,7 +667,7 @@ export function AutomationAsk({
     <AskCard
       icon="automation"
       kicker={t.kicker(project)}
-      what={Children.toArray(ask === 'resume' ? t.resume(named) : t.run(named))}
+      what={inOrder(ask === 'resume' ? t.resume(named) : t.run(named))}
       className={className}
       data-rhythm={Rhythm.Card}
       {...rest}

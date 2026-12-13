@@ -1,7 +1,8 @@
-import { Children, useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -159,7 +160,7 @@ export function ReviewDraft({
         <article ref={setLine} tabIndex={-1} className={cx(s.line, className)} data-rhythm={Rhythm.Fold} {...rest}>
           <Icon name="check" size={13} className={s.ok} />
           <span className={s.said}>
-            {Children.toArray(
+            {inOrder(
               t.posted(
                 number,
                 <strong key="verdict" className={s.verdictWord}>

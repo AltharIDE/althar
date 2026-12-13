@@ -1,7 +1,8 @@
-import { Children, useState } from 'react'
+import { useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { LimitAnswer, unreachable } from '../../foundations/vocabulary'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { useControlled } from '../../lib/dom/controlled'
@@ -172,7 +173,7 @@ export function RateLimit({
     <AskCard icon="clock" kicker={t.kicker} who={step} what={t.what(runtime, resets)} quiet={held} className={className} {...rest}>
       {affects.length > 0 && (
         <p className={s.meta}>
-          {Children.toArray(
+          {inOrder(
             t.paused(
               affects.map((a, i) => (
                 <span key={a.id}>
@@ -213,7 +214,7 @@ export function RateLimit({
                 </Menu>
               )}
             >
-              {Children.toArray(t.continueWith(<Model key="model" model={picked.model} short className={s.picked} />))}
+              {inOrder(t.continueWith(<Model key="model" model={picked.model} short className={s.picked} />))}
             </SplitButton>
           )}
           {waiting && (

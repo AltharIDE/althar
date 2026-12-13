@@ -1,7 +1,8 @@
-import { Children, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -87,7 +88,7 @@ export function MergeLine({ rows, branch, label, text, className, ...rest }: Mer
           <Icon name="check" size={11} />
         </span>
         <span className={s.foldedText}>
-          {Children.toArray(
+          {inOrder(
             t.merged(
               rows.map((row, index) => (
                 <span key={row.number}>
@@ -102,7 +103,7 @@ export function MergeLine({ rows, branch, label, text, className, ...rest }: Mer
           {branch != null && (
             <span className={s.branch}>
               {' '}
-              {Children.toArray(
+              {inOrder(
                 t.into(
                   <span key="branch" className={s.mono}>
                     {branch}
@@ -118,7 +119,7 @@ export function MergeLine({ rows, branch, label, text, className, ...rest }: Mer
     <section aria-label={label ?? t.label} className={cx(s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
       {branch != null && (
         <p className={s.head}>
-          {Children.toArray(
+          {inOrder(
             t.into(
               <span key="branch" className={s.mono}>
                 {branch}

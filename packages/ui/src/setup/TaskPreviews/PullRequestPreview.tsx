@@ -1,7 +1,6 @@
-import { Children } from 'react'
-
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -115,7 +114,7 @@ export function PullRequestPreview({ end, screenshots, issues, seal, sample, tex
     return (
       <figure className={cx(s.pushed, className)} aria-label={t.branch}>
         <Icon name="branch" size={14} />
-        <span className={s.pushedWords}>{Children.toArray(t.pushed(<code className={s.ref}>{sample.branch}</code>, sample.pushed))}</span>
+        <span className={s.pushedWords}>{inOrder(t.pushed(<code className={s.ref}>{sample.branch}</code>, sample.pushed))}</span>
         <span inert aria-hidden="true">
           <Button size="small" tabIndex={-1}>
             {t.compare}
@@ -140,7 +139,7 @@ export function PullRequestPreview({ end, screenshots, issues, seal, sample, tex
     >
       <div className={s.body}>
         <span className={s.refs}>
-          {Children.toArray(
+          {inOrder(
             t.wants(
               sample.author,
               sample.commits,

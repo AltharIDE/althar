@@ -1,6 +1,7 @@
-import { Children, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { HOMES_DOCS } from '../../shared/window/links'
 import { device } from '../../shared/words/device'
+import { inOrder } from '@althar/ui/lib'
 import { Icon } from '@althar/ui/foundations'
 import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Spinner } from '@althar/ui/primitives'
 import { SetupFailed, SetupHostKey, type SetupStepState, SetupSteps } from '@althar/ui/setup'
@@ -51,7 +52,7 @@ export const troubleOf = (code: string, setup: HomeSetup): Trouble => {
     case 'AuthFailed':
       return {
         title: troubles.authFailed.title(device.this),
-        body: <>{Children.toArray(troubles.authFailed.body<ReactNode>(<Code key="config">{SSH_CONFIG}</Code>))}</>,
+        body: inOrder(troubles.authFailed.body<ReactNode>(<Code key="config">{SSH_CONFIG}</Code>)),
         command: `ssh-copy-id${port} ${target}`,
         retry: true,
       }
@@ -111,7 +112,7 @@ export const troubleOf = (code: string, setup: HomeSetup): Trouble => {
         title: troubles.noRelease.title,
         body: (
           <>
-            {Children.toArray(
+            {inOrder(
               troubles.noRelease.body<ReactNode>(
                 <a key="byHand" className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
                   {troubles.noRelease.byHand}
@@ -351,7 +352,7 @@ export function InstallSteps({ install }: { install: Install }) {
               <>
                 {state === 'now' && install.phase === 'trust' && install.hostKey !== undefined && (
                   <SetupHostKey kicker={text.firstTime} what={text.isKey(install.host)} fingerprint={install.hostKey.fingerprint}>
-                    {Children.toArray(text.printsKey<ReactNode>(<Code key="keygen">{PRINT_HOST_KEY}</Code>))}
+                    {inOrder(text.printsKey<ReactNode>(<Code key="keygen">{PRINT_HOST_KEY}</Code>))}
                   </SetupHostKey>
                 )}
                 {state === 'failed' && install.problem !== null && <Failed problem={install.problem} />}

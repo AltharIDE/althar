@@ -448,7 +448,7 @@ function LineOf({ line, owner }: { line: Line; owner: string }) {
     case 'asked':
       return (
         <PageLine icon="session" action={{ label: text.outside, onAction: () => void browser.outside(owner, 'page') }} onDismiss={dismiss}>
-          {text.asked(line.host, line.asked)}
+          {text.asked(line.host, words.main.app.pagePermissions[line.asked])}
         </PageLine>
       )
     case 'download':

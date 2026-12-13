@@ -1,7 +1,8 @@
-import { Children, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { commandDown, keys, modKey } from '../../foundations/keys'
 import { device } from '../../foundations/device'
 import type { CodeHost } from '../../foundations/codeHost'
@@ -146,9 +147,9 @@ const said = words.kit.screens.newProject({ this: device.this, createKbd: modKey
 
 export const newProjectText: NewProjectText = {
   ...said,
-  connected: (host, owners, account) => Children.toArray(said.connected(host, owners, account)),
-  unconnected: (remote, host, changes) => Children.toArray(said.unconnected(remote, host, changes)),
-  shared: (name, project) => Children.toArray(said.shared(name, project)),
+  connected: (host, owners, account) => inOrder(said.connected(host, owners, account)),
+  unconnected: (remote, host, changes) => inOrder(said.unconnected(remote, host, changes)),
+  shared: (name, project) => inOrder(said.shared(name, project)),
   swatches: {},
 }
 

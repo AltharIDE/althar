@@ -1,6 +1,6 @@
-import { Children, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { Icon, ProjectMark } from '@althar/ui/foundations'
-import { ListMotion } from '@althar/ui/lib'
+import { inOrder, ListMotion } from '@althar/ui/lib'
 import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
@@ -491,7 +491,7 @@ function Shelf({
   if (projects.list.length === 0)
     return (
       <p className={s.empty}>
-        {Children.toArray(
+        {inOrder(
           text.noProjects<ReactNode>(
             <LinkButton key="new" onClick={onWelcome}>
               {text.newProject}

@@ -1,7 +1,8 @@
-import { Children, useState } from 'react'
+import { useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { device } from '../../foundations/device'
 import type { IconName } from '../../foundations/Icon/Icon'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -127,7 +128,7 @@ export function TaskAsk({
     <AskCard
       icon={ICONS[move]}
       kicker={t.kicker}
-      what={Children.toArray(t.ask[move](named, to, device.this))}
+      what={inOrder(t.ask[move](named, to, device.this))}
       className={className}
       data-rhythm={Rhythm.Card}
       {...rest}

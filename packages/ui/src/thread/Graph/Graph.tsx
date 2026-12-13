@@ -1,6 +1,7 @@
-import { Children, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, GraphAnswer, GraphNodeState, unreachable } from '../../foundations/vocabulary'
@@ -89,7 +90,7 @@ function Cause({ cause, project, t }: { cause: GraphCause; project: string; t: G
     case AllowedBy.Rule:
       return <>{t.byRule(cause.rule, project)}</>
     case AllowedBy.Lead:
-      return <>{Children.toArray(t.byModel(<Model key="model" model={cause.lead} short />, cause.why))}</>
+      return inOrder(t.byModel(<Model key="model" model={cause.lead} short />, cause.why))
     default:
       return unreachable(cause)
   }
@@ -282,7 +283,7 @@ export function GraphProposal({
       className={className}
       icon="branch"
       kicker={t.kicker}
-      who={Children.toArray(t.proposes(<Model key="model" model={by} short />))}
+      who={inOrder(t.proposes(<Model key="model" model={by} short />))}
       what={what}
     >
       <div className={s.proposal}>

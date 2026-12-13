@@ -1,5 +1,6 @@
-import { Children, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Icon, ProjectInk, ProjectMark } from '@althar/ui/foundations'
 import { Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, LiveDot, Problem } from '@althar/ui/primitives'
 import { SetupBoard, SetupField, SetupMethod, type SetupStage } from '@althar/ui/setup'
@@ -108,14 +109,12 @@ export function Routes({
       {route === 'ssh' && installs ? (
         <div className={s.detail} key="ssh">
           <p className={s.copy}>
-            {Children.toArray(
-              text.anyServerInstalls<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this, <Code key="host">{PROGRAM}</Code>),
-            )}
+            {inOrder(text.anyServerInstalls<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this, <Code key="host">{PROGRAM}</Code>))}
           </p>
         </div>
       ) : route === 'ssh' ? (
         <div className={s.detail} key="ssh">
-          <p className={s.copy}>{Children.toArray(text.anyServerByHand<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this))}</p>
+          <p className={s.copy}>{inOrder(text.anyServerByHand<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this))}</p>
           <p className={s.aside}>
             {text.notRunning}{' '}
             <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">

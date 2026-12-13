@@ -1,7 +1,8 @@
-import { Children, useId } from 'react'
+import { useId } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { ComputerPhase, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -154,7 +155,7 @@ function Asking({
         <Button variant="signal" onClick={() => onAnswer?.({ ask: ask.id, allow: true })}>
           {t.allow}
         </Button>
-        {stopKeys !== undefined && <span className={s.stops}>{Children.toArray(t.stopsIt(<Kbd key="keys">{stopKeys}</Kbd>))}</span>}
+        {stopKeys !== undefined && <span className={s.stops}>{inOrder(t.stopsIt(<Kbd key="keys">{stopKeys}</Kbd>))}</span>}
       </AskFoot>
     </AskCard>
   )

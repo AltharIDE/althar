@@ -1,5 +1,6 @@
-import { Children, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { inOrder } from '@althar/ui/lib'
 import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
@@ -408,7 +409,7 @@ export function ConnectHome({
               <CodeField
                 flow={flow}
                 focus={!first && !switched}
-                help={Children.toArray(
+                help={inOrder(
                   text.codeHelp<ReactNode>(
                     <Code key="pair">{PAIR_COMMAND}</Code>,
                     homes.setUp !== undefined && (
@@ -432,7 +433,7 @@ export function ConnectHome({
                 ) : (
                   <p className={c.note}>
                     {flow.method === 'ssh'
-                      ? Children.toArray(text.sameIdentity<ReactNode>(<Code key="status">{STATUS_COMMAND}</Code>))
+                      ? inOrder(text.sameIdentity<ReactNode>(<Code key="status">{STATUS_COMMAND}</Code>))
                       : text.paired(relayed)}
                   </p>
                 )}

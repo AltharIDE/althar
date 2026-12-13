@@ -1,7 +1,8 @@
-import { Children, type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { CommandMatch } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -335,7 +336,7 @@ export function NewCommandHint({ pattern, match, onMatchChange, error, errorId, 
         />
       )}
       <span id={noteId} className={s.holds}>
-        {typed === '' ? t.empty[match] : isExact(match) ? t.holdsLine : Children.toArray(t.holds(<code>{typed} …</code>))}
+        {typed === '' ? t.empty[match] : isExact(match) ? t.holdsLine : inOrder(t.holds(<code>{typed} …</code>))}
       </span>
       <span className={s.keys}>
         <Kbd>{t.enter}</Kbd> {t.adds} <Kbd>{t.esc}</Kbd> {t.leaves}

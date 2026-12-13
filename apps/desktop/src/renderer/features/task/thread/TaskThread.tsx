@@ -1,5 +1,6 @@
-import { Children, type ComponentProps, Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { inOrder } from '@althar/ui/lib'
 import { Verdict } from '@althar/ui/foundations'
 import { LinkButton, type ModelInfo } from '@althar/ui/primitives'
 import {
@@ -72,7 +73,7 @@ function HelperRow({
           ? {}
           : { action: { label: open ? workStepText.hideWork : workStepText.seeWork, onPress: () => setOpen(!open) } })}
       >
-        {Children.toArray(workStepText.helperRow<ReactNode>(<strong key="name">{step.name}</strong>, step.branch))}
+        {inOrder(workStepText.helperRow<ReactNode>(<strong key="name">{step.name}</strong>, step.branch))}
       </StepRow>
       {open && thread !== undefined && <HelperWork threadId={thread} />}
     </>
@@ -543,7 +544,7 @@ export function TaskThread({
                 })}
           >
             {block.task !== undefined && onOpenTask !== undefined
-              ? Children.toArray(
+              ? inOrder(
                   words.app.task.taskThread.started<ReactNode>(
                     <LinkButton key="title" onClick={() => onOpenTask(block.task?.threadId ?? '')}>
                       {block.task.title}
@@ -575,7 +576,7 @@ export function TaskThread({
               tone={step.kind === 'shipped' || step.kind === 'merged' ? 'done' : 'new'}
               title={workStepText.titled(workStepText[step.kind], step.name, step.branch)}
             >
-              {Children.toArray(
+              {inOrder(
                 (step.kind === 'joined'
                   ? workStepText.joinedRow
                   : step.kind === 'dropped'
@@ -592,7 +593,7 @@ export function TaskThread({
             title={`${workStepText.whole(step.name, step.branch, step.toward)}${step.waits === undefined ? '' : workStepText.waits(step.waits)}`}
             {...(action === undefined ? {} : { action })}
           >
-            {Children.toArray(
+            {inOrder(
               workStepText.newRow<ReactNode>(
                 <strong key="name">{step.name}</strong>,
                 <code key="branch">{step.branch}</code>,

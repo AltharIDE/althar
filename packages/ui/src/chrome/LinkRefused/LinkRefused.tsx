@@ -1,7 +1,8 @@
-import { Children, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { Button } from '../../primitives/Button/Button'
@@ -45,8 +46,8 @@ export type LinkRefusedText = Omit<Words['kit']['chrome']['linkRefused'], 'unkno
 
 export const linkRefusedText: LinkRefusedText = {
   ...words.kit.chrome.linkRefused,
-  unknownWhat: (project) => Children.toArray(words.kit.chrome.linkRefused.unknownWhat(project)),
-  severalWhat: (project) => Children.toArray(words.kit.chrome.linkRefused.severalWhat(project)),
+  unknownWhat: (project) => inOrder(words.kit.chrome.linkRefused.unknownWhat(project)),
+  severalWhat: (project) => inOrder(words.kit.chrome.linkRefused.severalWhat(project)),
 }
 
 export interface LinkRefusedProps {

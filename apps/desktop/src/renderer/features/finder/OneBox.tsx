@@ -1,9 +1,10 @@
 import { words } from '@althar/words'
 import './morph.css'
 
-import { Children, type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { FinderQuery, SearchDocument } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { Button, Kbd } from '@althar/ui/primitives'
 
@@ -306,7 +307,7 @@ export function OneBox({
             list={list}
             item={item}
             icon={<Icon name="comment" size={14} />}
-            title={<>{Children.toArray(boxText.askRow(<span className={o.quoted}>{boxText.quoted(text)}</span>))}</>}
+            title={inOrder(boxText.askRow(<span className={o.quoted}>{boxText.quoted(text)}</span>))}
             {...(context.projects.length > 1 ? { facts: <span>{project.name}</span> } : {})}
             end={end}
           />
@@ -395,7 +396,7 @@ export function OneBox({
             list={list}
             item={item}
             icon={<Icon name="plus" size={14} />}
-            title={<>{Children.toArray(boxText.startRow(<span className={o.quoted}>{boxText.quoted(query)}</span>))}</>}
+            title={inOrder(boxText.startRow(<span className={o.quoted}>{boxText.quoted(query)}</span>))}
             facts={<span>{project.name}</span>}
           />
         ),

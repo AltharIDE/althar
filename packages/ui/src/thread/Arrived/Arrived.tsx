@@ -1,6 +1,7 @@
 import { Children, type ReactNode } from 'react'
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -43,7 +44,7 @@ export function Arrived({ from, verb, where, at, count, mark, children, foot, te
       <div className={s.head}>
         <span className={s.glyph}>{mark ? <BrandMark brand={mark} size={12} /> : <Icon name="globe" size={12} />}</span>
         {from && <b>{from}</b>}
-        <span>{Children.toArray(t.line(did, where))}</span>
+        <span>{inOrder(t.line(did, where))}</span>
         {at && <span className={s.at}>{at}</span>}
         {count !== undefined && count > 1 && <span className={s.at}>{count}×</span>}
       </div>

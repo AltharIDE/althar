@@ -1,8 +1,9 @@
 import { Checkbox } from 'radix-ui'
-import { Children, type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
@@ -46,7 +47,7 @@ export type PostScreenshotsText = Omit<Words['kit']['outputs']['postScreenshots'
 
 export const postScreenshotsText: PostScreenshotsText = {
   ...words.kit.outputs.postScreenshots,
-  goes: (count, n, destination) => Children.toArray(words.kit.outputs.postScreenshots.goes(count, n, destination)),
+  goes: (count, n, destination) => inOrder(words.kit.outputs.postScreenshots.goes(count, n, destination)),
   image: {},
 }
 

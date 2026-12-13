@@ -1,6 +1,7 @@
-import { Children, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
@@ -98,7 +99,7 @@ export function UndoTurnDialog({
         >
           {errorKind !== undefined && errorFiles.length > 0 ? (
             <>
-              <span className={s.problemTitle}>{Children.toArray((errorKind === 'edited' ? t.newerEdits : t.stagedEdits)(files))}</span>
+              <span className={s.problemTitle}>{inOrder((errorKind === 'edited' ? t.newerEdits : t.stagedEdits)(files))}</span>
               <span className={s.problemHelp}>{errorKind === 'edited' ? t.keepEdits : t.unstage}</span>
             </>
           ) : (

@@ -1,7 +1,8 @@
-import { Children, useId, useState } from 'react'
+import { useId, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
@@ -136,8 +137,8 @@ export function PresetOffer({ name, near, kept, onKeep, onDecline, onUndo, text 
         placement="above"
         card={
           <span className={s.about}>
-            <span>{Children.toArray(t.parts((term) => <b>{term}</b>))}</span>
-            <span>{Children.toArray(t.presets((term) => <b>{term}</b>))}</span>
+            <span>{inOrder(t.parts((term) => <b>{term}</b>))}</span>
+            <span>{inOrder(t.presets((term) => <b>{term}</b>))}</span>
           </span>
         }
       >

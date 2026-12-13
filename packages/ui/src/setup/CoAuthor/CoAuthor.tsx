@@ -1,7 +1,8 @@
-import { Children, type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Logo } from '../../foundations/Logo/Logo'
 import { cx } from '../../lib/dom/cx'
@@ -108,16 +109,16 @@ export function CoAuthor({ on, onChange, trailer, author, commit, picture, askin
             <PersonFace name={author} />
             <CoAuthorFace picture={picture} ghost={!on} className={s.althar} />
           </span>
-          <span className={s.who}>{Children.toArray(t.committed(<b>{author}</b>, on ? <b>{t.althar}</b> : null, commit.when))}</span>
+          <span className={s.who}>{inOrder(t.committed(<b>{author}</b>, on ? <b>{t.althar}</b> : null, commit.when))}</span>
           <code className={s.sha}>{commit.sha}</code>
         </figcaption>
       </figure>
       <p {...(on ? {} : { ref: said, tabIndex: -1 })} className={s.after}>
         {on
-          ? Children.toArray(
+          ? inOrder(
               t.opened(
                 <span className={s.sub}>
-                  {Children.toArray(
+                  {inOrder(
                     t.openedBy(
                       <a href="https://github.com/AltharIDE/althar" target="_blank" rel="noreferrer">
                         {t.althar}

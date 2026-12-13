@@ -1,9 +1,10 @@
 import type { ReviewInstructions } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Issue } from '@althar/ui/coordinator'
 import { Verdict } from '@althar/ui/foundations'
 import { AltharLine, Markdown, Reviewer } from '@althar/ui/thread'
 import { words } from '@althar/words'
-import { Children, createContext, type ReactNode, useContext } from 'react'
+import { createContext, type ReactNode, useContext } from 'react'
 
 import { productBrand, productName } from '../../../shared/words/products'
 import type { StepResult } from '../../../shared/thread/thread'
@@ -28,7 +29,7 @@ export function ReviewedWith({ instructions }: { instructions: ReadonlyArray<Rev
   const several = repositories.length > 1
   return (
     <AltharLine>
-      {Children.toArray(
+      {inOrder(
         reportText.reviewedWith<ReactNode>(
           repositories.map((repository) => {
             const files = instructions.filter((file) => file.repository === repository)

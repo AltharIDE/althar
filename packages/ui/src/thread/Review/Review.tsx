@@ -1,7 +1,8 @@
-import { Children, useState, type ReactNode, type RefObject } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { FindingState, FindingsReach, Severity, StepState, ToolState, Verdict, unreachable } from '../../foundations/vocabulary'
@@ -387,9 +388,7 @@ function FindingRow({ f, many, pass, canUndo, onAnswer, onUndo, onReason, t }: F
         </div>
         <p className={s.claim}>{f.claim}</p>
         {f.against && live(f) && (
-          <p className={s.against}>
-            {Children.toArray(t.disagrees(<Model key="reviewer" model={f.against.model} short />, f.against.text))}
-          </p>
+          <p className={s.against}>{inOrder(t.disagrees(<Model key="reviewer" model={f.against.model} short />, f.against.text))}</p>
         )}
         <Settled
           f={f}

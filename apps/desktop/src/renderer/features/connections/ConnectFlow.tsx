@@ -1,6 +1,7 @@
-import { Children, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 
 import type { AccessLine, AccessReason, ConnectionCheck, ConnectPlace, Product, Service } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { CanState } from '@althar/ui/foundations'
 import { Button, CopyButton, LinkButton, Skeleton } from '@althar/ui/primitives'
 import {
@@ -559,7 +560,7 @@ function StepBody({ model, step, way, compact, many }: { model: ConnectModel; st
       return (
         <>
           {login !== '' && (
-            <ConnectText>{Children.toArray(text.notInstalled<ReactNode>(<b>{login}</b>, projectsIn(here), <b>{who}</b>))}</ConnectText>
+            <ConnectText>{inOrder(text.notInstalled<ReactNode>(<b>{login}</b>, projectsIn(here), <b>{who}</b>))}</ConnectText>
           )}
           {reason?.url != null && (
             <ConnectActions primary>

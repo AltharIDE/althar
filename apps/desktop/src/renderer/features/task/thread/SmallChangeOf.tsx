@@ -1,6 +1,7 @@
-import { Children, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Model, Problem } from '@althar/ui/primitives'
 import { SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen } from '@althar/ui/thread'
 import { words } from '@althar/words'
@@ -233,7 +234,7 @@ export function SmallChangeOf({
   const holds = card.afterMerge?.holds ?? 'major'
   const leadModel = <Model key="lead" model={lead} short />
   const reviewerModel = reviewer === null ? null : <Model key="reviewer" model={reviewer} short />
-  const explain = Children.toArray(
+  const explain = inOrder(
     beforeShip
       ? reviewerModel === null
         ? text.explain.noReviewer<ReactNode>(leadModel)

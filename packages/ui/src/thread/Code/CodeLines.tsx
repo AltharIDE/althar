@@ -1,7 +1,8 @@
-import { Children, memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/code/chunks'
 import { cssVars } from '../../lib/dom/cssVars'
@@ -194,7 +195,7 @@ function Gap({
     return (
       <span className={s.gap}>
         <span className={s.gapIcon} />
-        <span>{Children.toArray(t.notRead(left, t.inEditor))}</span>
+        <span>{inOrder(t.notRead(left, t.inEditor))}</span>
       </span>
     )
   const more = n === hidden ? (n === 1 ? t.one : t.all(n)) : t.more(n)

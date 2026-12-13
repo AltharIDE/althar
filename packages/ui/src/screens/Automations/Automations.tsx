@@ -1,7 +1,8 @@
-import { Children, type ReactNode, useId } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -40,7 +41,7 @@ export interface AutomationsText extends Omit<Words['kit']['screens']['automatio
 
 const said = words.kit.screens.automations
 
-export const automationsText: AutomationsText = { ...said, empty: (example) => Children.toArray(said.empty(example)) }
+export const automationsText: AutomationsText = { ...said, empty: (example) => inOrder(said.empty(example)) }
 
 /** An automation as its card on the tab shows it. */
 export interface AutomationTile {

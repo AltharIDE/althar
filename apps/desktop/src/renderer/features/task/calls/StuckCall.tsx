@@ -1,8 +1,9 @@
 import type { AgentStatus, AttentionRequest, StuckStep } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Code, type ModelInfo } from '@althar/ui/primitives'
 import { Stuck, type StuckAttempt, type StuckWay } from '@althar/ui/thread'
 import { words } from '@althar/words'
-import { Children, Fragment, type ReactNode, useMemo, useState } from 'react'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
 
 import type { StuckAnswer } from '../../../data/client'
 import { useAgentsOff, useModels } from '../../../data/models'
@@ -105,7 +106,7 @@ export const text = {
   /** What stops its agent on this computer, with the path in it as code (DEV-285). */
   local: (stuck: StuckStep, agent: string): ReactNode => {
     const parts = (stuck.detail ?? '').split('`')
-    return Children.toArray(
+    return inOrder(
       words.app.task.stuck.local(
         agent,
         <Fragment key="reason">{parts.map((part, at) => (at % 2 === 1 ? <Code key={at}>{part}</Code> : part))}</Fragment>,

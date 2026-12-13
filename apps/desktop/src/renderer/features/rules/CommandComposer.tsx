@@ -1,6 +1,7 @@
-import { Children, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import type { CommandRule, ProjectRulesView } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { CommandMatch, Icon, type IconName, RulePlace } from '@althar/ui/foundations'
 import { Button, Field, Segmented } from '@althar/ui/primitives'
 import type { CommandPlace } from '@althar/ui/screens'
@@ -47,7 +48,7 @@ const code = (command: string) => (
 
 /** What the rule will do, in a line. */
 const doing = (decision: Decision, pattern: string, exact: boolean): ReactNode =>
-  Children.toArray(t.doing[decision][exact ? 'exact' : 'prefix'](code(pattern)))
+  inOrder(t.doing[decision][exact ? 'exact' : 'prefix'](code(pattern)))
 
 /** A line of several commands, joined or piped, or one run inside another: a rule by how a command starts reads each alone. */
 const joined = (pattern: string): boolean => /&&|\|\||[;|&\n`]|\$\(/.test(pattern)
@@ -62,10 +63,10 @@ const broaderOf = (rules: ReadonlyArray<CommandRule>, pattern: string): CommandR
 const besideOf = (strongest: CommandRule | undefined, decision: Decision): ReactNode => {
   if (strongest === undefined) return null
   if (RANK[strongest.decision] > RANK[decision])
-    return <span data-tone="warn">{Children.toArray(t.losesTo(code(strongest.pattern), t.name[strongest.decision]))}</span>
+    return <span data-tone="warn">{inOrder(t.losesTo(code(strongest.pattern), t.name[strongest.decision]))}</span>
   if (RANK[strongest.decision] === RANK[decision])
-    return <span data-tone="warn">{Children.toArray(t.sameAs(code(strongest.pattern), t.name[strongest.decision]))}</span>
-  return <span>{Children.toArray(t.winsOver(code(strongest.pattern), t.name[strongest.decision]))}</span>
+    return <span data-tone="warn">{inOrder(t.sameAs(code(strongest.pattern), t.name[strongest.decision]))}</span>
+  return <span>{inOrder(t.winsOver(code(strongest.pattern), t.name[strongest.decision]))}</span>
 }
 
 /** The three outcomes, side by side, as radios: one tab stop, arrows move and choose. */
@@ -177,7 +178,7 @@ export function CommandComposer({
             {problem}
           </span>
         ) : same ? (
-          <span data-tone="warn">{Children.toArray(t.already(code(pattern), t.name[decision]))}</span>
+          <span data-tone="warn">{inOrder(t.already(code(pattern), t.name[decision]))}</span>
         ) : (
           <>
             <span>{doing(decision, pattern, exact)}</span>
