@@ -199,13 +199,19 @@
   position: relative;
   z-index: 3;
 }
+/* One column as wide as the lines' own space: a label that is too long truncates there, never under the picker. */
 .lines {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   line-height: 1.3;
 }
 .label {
   justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13.5px;
   font-weight: 550;
   color: var(--t-1);
@@ -253,6 +259,21 @@
   font-weight: 550;
   color: var(--t-1);
   white-space: nowrap;
+}
+/* The ending's name is what gives way on a narrow card: it truncates, and its branch beside it stays whole. */
+.truncating {
+  min-width: 0;
+  max-width: 100%;
+}
+.truncating > .words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.towardIn,
+.towardIn > .into,
+.towardIn > .branch {
+  flex: none;
 }
 .effort {
   font-weight: 400;

@@ -608,6 +608,20 @@ export const TowardMain: Story = {
   },
 }
 
+/** A ready pull request into main, the longest ending: its name, its branch and the picker's chevron all fit beside its label. */
+export const ReadyPrTowardMain: Story = {
+  render: () => <Toward defaultEnd={TaskEnd.ReadyPr} />,
+}
+
+/** The same ending on a narrow card: the label keeps its place and the picker truncates or wraps, never running under it. */
+export const ReadyPrTowardMainNarrow: Story = {
+  render: () => (
+    <div style={{ width: 300 }}>
+      <Toward defaultEnd={TaskEnd.ReadyPr} />
+    </div>
+  ),
+}
+
 /** Pointed at a release branch, from the coordinator or the person: it starts there and its pull request goes there. */
 export const TowardARelease: Story = {
   render: () => <Toward toward="release/0.8.0" />,
