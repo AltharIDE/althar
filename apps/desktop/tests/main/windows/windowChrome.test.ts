@@ -17,7 +17,15 @@ describe('the window’s chrome, by platform', () => {
 
   it('goes frameless elsewhere, with Althar’s icon on Linux', () => {
     expect(windowOptions('linux', icon)).toEqual({ backgroundColor: '#f4f2ec', frame: false, icon })
-    expect(windowOptions('win32', icon)).toEqual({ backgroundColor: '#f4f2ec', frame: false })
+  })
+
+  it('overlays the Windows system buttons on the app bar in both appearances', () => {
+    expect(windowOptions('win32', icon)).toEqual({
+      backgroundColor: '#f4f2ec',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#00000000', symbolColor: '#141417' },
+    })
+    expect(windowOptions('win32', icon, true).titleBarOverlay).toEqual({ color: '#00000000', symbolColor: '#f4f2ec' })
   })
 
   it('keeps a trimmed menu off a Mac for its accelerators, and leaves macOS’s own menu bar alone', () => {

@@ -76,8 +76,8 @@ export interface DesktopFacts {
   readonly doubleClickMaximizes?: boolean
 }
 
-/** How the window is dressed. mac: the system's traffic lights over Althar's bar. frame: the window manager's own title bar, no buttons of Althar's (only where a frameless window couldn't be moved). drawn: Althar's bar draws them. bare: none at all. */
-export type ChromeKind = 'mac' | 'frame' | 'drawn' | 'bare'
+/** How the window is dressed. mac and overlay: system buttons over Althar's bar. frame: the window manager's own bar. drawn: Althar's bar draws the buttons. bare: no buttons. */
+export type ChromeKind = 'mac' | 'overlay' | 'frame' | 'drawn' | 'bare'
 
 /** Whose manner drawn buttons follow. */
 export type ButtonsLook = 'gnome' | 'kde' | 'windows'
@@ -261,7 +261,7 @@ export const drawnFor = (facts: DesktopFacts): ChromeDecision =>
 
 /**
  * How the window is dressed on this desktop (ADR-098's table): one bar, Althar's, on every Linux desktop that allows it.
- * - a Mac: the system's traffic lights; Windows: Althar's caption buttons, in Windows' manner.
+ * - macOS and Windows: the system's buttons over Althar's bar.
  * - a tiling compositor or window manager: no buttons at all.
  * - an X11 window manager known not to move or resize a window on its asking (no `_NET_WM_MOVERESIZE`, or one from before EWMH
  *   that says so otherwise): the system's frame, since a frameless window could be neither dragged nor resized there.
@@ -272,7 +272,7 @@ export const drawnFor = (facts: DesktopFacts): ChromeDecision =>
  */
 export const decideChrome = (facts: DesktopFacts): ChromeDecision => {
   if (facts.family === 'mac') return { kind: 'mac' }
-  if (facts.family === 'windows') return { kind: 'drawn', look: 'windows' }
+  if (facts.family === 'windows') return { kind: 'overlay' }
   if (facts.family === 'tiling' || (facts.wm !== undefined && TILING.has(facts.wm))) return { kind: 'bare' }
   if (facts.session !== 'wayland' && facts.wmMoves === false) return { kind: 'frame' }
   if (facts.doubleClickMaximizes === false) return { kind: 'frame' }
@@ -659,7 +659,7 @@ const FAMILIES: readonly string[] = [
   'windows',
   'mac',
 ]
-const KINDS: readonly string[] = ['mac', 'frame', 'drawn', 'bare']
+const KINDS: readonly string[] = ['mac', 'overlay', 'frame', 'drawn', 'bare']
 const LOOKS: readonly string[] = ['gnome', 'kde', 'windows']
 const TONES: readonly string[] = ['adwaita', 'legacy', 'yaru']
 const BUTTONS: readonly string[] = ['close', 'minimize', 'maximize']

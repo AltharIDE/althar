@@ -1,9 +1,9 @@
-import type { MenuItemConstructorOptions, NativeImage } from 'electron'
+import type { BrowserWindowConstructorOptions, MenuItemConstructorOptions, NativeImage } from 'electron'
 
 /*
  * How the window is dressed, by platform. macOS keeps its inset title bar
- * and the system's traffic lights; elsewhere the strip the tabs draw is the
- * window's own chrome, and on Linux the window manager reads the app's icon
+ * and the system's traffic lights; Windows overlays its caption buttons on
+ * the app's bar. On Linux the window manager reads the app's icon
  * from here (main/main.ts gives it already small: 256px and up silently overflow
  * X11's property size and leave the window iconless). The paper under the
  * page is the same everywhere, so nothing else shows before its first frame:
@@ -21,16 +21,26 @@ export const PAGE = { light: '#f4f2ec', dark: '#1c1a17' } as const
 /** A raised sheet's colour (the kit's --n-1), light and dark: the menu bar's sheet, which draws its own paper. */
 export const RAISED = { light: '#fcfbf8', dark: '#25231f' } as const
 
+/** The app's bar shows through the caption buttons, with legible symbols in either appearance. */
+export const captionOverlay = (dark: boolean) => ({ color: '#00000000', symbolColor: dark ? PAGE.light : '#141417' })
+
 /**
  * `framed`, on Linux, is only where an X11 window manager can't move or resize a frameless window (desktop.ts decides, ADR-098):
  * the system's title bar goes round the window there, and the page draws no buttons of its own. Everywhere else the window is
- * frameless and its strip is its one bar.
+ * dressed with the app's bar, keeping system controls where supported.
  */
-export const windowOptions = (platform: NodeJS.Platform, icon: NativeImage, dark = false, framed = false) => ({
+export const windowOptions = (
+  platform: NodeJS.Platform,
+  icon: NativeImage,
+  dark = false,
+  framed = false,
+): BrowserWindowConstructorOptions => ({
   backgroundColor: dark ? PAGE.dark : PAGE.light,
   ...(platform === 'darwin'
     ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 14 } }
-    : { frame: platform === 'linux' && framed, ...(platform === 'linux' ? { icon } : {}) }),
+    : platform === 'win32'
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: captionOverlay(dark) }
+      : { frame: platform === 'linux' && framed, ...(platform === 'linux' ? { icon } : {}) }),
 })
 
 /** The menu off a Mac: accelerators without a bar; null on macOS, which keeps the system's own menu bar. */

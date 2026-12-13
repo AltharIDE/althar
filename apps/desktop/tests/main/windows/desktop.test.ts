@@ -183,9 +183,9 @@ describe('how the window is dressed, by desktop', () => {
   const wayland = (desktop: string) => on({ XDG_CURRENT_DESKTOP: desktop, XDG_SESSION_TYPE: 'wayland' })
   const x11 = (desktop: string) => on({ XDG_CURRENT_DESKTOP: desktop, XDG_SESSION_TYPE: 'x11' })
 
-  it('keeps a Mac’s traffic lights, and draws Windows’ caption buttons', () => {
+  it('keeps system-drawn window controls on macOS and Windows', () => {
     expect(decideChrome(factsFromEnv('darwin', {}))).toEqual({ kind: 'mac' })
-    expect(decideChrome(factsFromEnv('win32', {}))).toEqual({ kind: 'drawn', look: 'windows' })
+    expect(decideChrome(factsFromEnv('win32', {}))).toEqual({ kind: 'overlay' })
   })
 
   it('draws GNOME’s buttons on GNOME and the desktops whose apps draw their own bars, X11 too', () => {

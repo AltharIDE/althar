@@ -209,8 +209,7 @@ function TabsBar({
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }
-      // macOS draws its traffic lights over the bar; elsewhere the bar draws the window's own buttons as the desktop has them, or
-      // none where the window manager draws the frame or a tiling compositor has none (useWindowChrome).
+      // Keep space for system buttons over the bar where the desktop supplies them.
       lights={chrome.lights}
       {...(chrome.controls === undefined ? {} : { controls: chrome.controls })}
       text={{ newProjectKbd: modKey('N') }}

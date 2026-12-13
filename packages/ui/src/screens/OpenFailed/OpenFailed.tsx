@@ -1,5 +1,4 @@
-import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
-import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
+import { TitleBar, type TitleBarProps } from '../../chrome/TitleBar/TitleBar'
 import { Logo } from '../../foundations/Logo/Logo'
 import { Button } from '../../primitives/Button/Button'
 import s from './OpenFailed.module.css'
@@ -21,15 +20,10 @@ export const openFailedText: OpenFailedText = {
   retry: 'Try again',
 }
 
-export interface OpenFailedProps {
+export interface OpenFailedProps extends Pick<TitleBarProps, 'lights' | 'window' | 'controls'> {
   /** What went wrong, as it was said. */
   reason: string
   onRetry: () => void
-  /** Off a Mac, the window's own buttons in the bar; on macOS the system draws its lights. */
-  lights?: 'space' | 'drawn' | 'none'
-  window?: TitleBarWindow
-  /** With lights='drawn': which buttons, whose manner, at which end (the desktop's). */
-  controls?: WindowControls
   text?: Partial<OpenFailedText>
 }
 

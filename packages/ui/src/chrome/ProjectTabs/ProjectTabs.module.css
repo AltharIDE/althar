@@ -19,6 +19,12 @@
 .strip :is(button, a, input, [role='radio']) {
   -webkit-app-region: no-drag;
 }
+/* Electron supplies the safe rectangle in CSS pixels, including after zoom or a move between displays. */
+.overlay {
+  min-height: env(titlebar-area-height, 0px);
+  padding-left: calc(var(--bar-pad-start) + env(titlebar-area-x, 0px));
+  padding-right: calc(var(--bar-pad-end) + max(0px, 100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%)));
+}
 /* as wide as macOS draws its lights, from 16px in, with room after them */
 .lights {
   flex: none;

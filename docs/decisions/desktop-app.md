@@ -742,7 +742,7 @@ test holds the list.
 | Desktop | Frame | Althar's buttons | Side and order out of the box | Its own setting, read from |
 | --- | --- | --- | --- | --- |
 | macOS | inset title bar | none: the system's traffic lights | left | |
-| Windows | frameless | Windows' manner, the bar's full height | right: minimize, maximize, close | |
+| Windows | hidden title bar with Window Controls Overlay | none: system caption buttons over the app's bar | right: minimize, maximize, close | |
 | A tiling window manager | frameless | none | | |
 | GNOME and its remixes (Ubuntu, Pop, Zorin) | frameless | GNOME's | right: close | `org.gnome.desktop.wm.preferences button-layout`, through the portal, else gsettings |
 | Budgie | frameless | GNOME's, plain | right: minimize, maximize, close | the same key |
@@ -806,7 +806,7 @@ test holds the list.
   Shell's version, KDE's decoration) don't hold the launch: what they found
   last time is cached in the profile (`window-chrome.json`) for the same
   desktop, and what X11 says now replaces what was cached of it.
-- **The buttons are Althar's own drawing** (`WindowButtons`), in each
+- **The Linux buttons are Althar's own drawing** (`WindowButtons`), in each
   desktop's manner, never its artwork. Each is a real, named button reached
   by keyboard, its glyph always shown.
 - **The accent is a setting** (Settings › Appearance › Accent colour,
@@ -814,9 +814,10 @@ test holds the list.
   shade that keeps WCAG contrast in each use and scheme; where none would,
   Althar keeps its own and says why.
 
-**Not built yet:** Windows' own caption buttons (`titleBarOverlay`), left
-until the build is checked on a real Windows machine. The window manager's
-right-click menu on the strip, on Linux.
+Windows' caption buttons use Electron's Window Controls Overlay. The app's
+bar leaves the button area clear at either side using the rectangle Electron
+supplies. The window manager's right-click menu on the strip remains a
+follow-up on Linux.
 
 ## Motion
 

@@ -1,7 +1,6 @@
 import { useId } from 'react'
 
-import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
-import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
+import { TitleBar, type TitleBarProps } from '../../chrome/TitleBar/TitleBar'
 import { Logo } from '../../foundations/Logo/Logo'
 import { Button } from '../../primitives/Button/Button'
 import s from './ApiVersionMismatch.module.css'
@@ -36,7 +35,7 @@ export const apiVersionMismatchText: ApiVersionMismatchText = {
   retry: 'Try again',
 }
 
-export interface ApiVersionMismatchProps {
+export interface ApiVersionMismatchProps extends Pick<TitleBarProps, 'lights' | 'window' | 'controls'> {
   /** The API version the window speaks; null where the runtime was told none. */
   windowVersion: number | null
   /** The API version the runtime serves. */
@@ -45,11 +44,6 @@ export interface ApiVersionMismatchProps {
   onTryAgain: () => void
   /** Quits Althar, its runtime too: what puts it right, since the window opened again meets the same runtime. With it, Quit comes first. */
   onQuit?: () => void
-  /** Off a Mac, draw the window's own controls; on macOS the system draws its lights. */
-  lights?: 'space' | 'drawn' | 'none'
-  window?: TitleBarWindow
-  /** With lights='drawn': which buttons, whose manner, at which end (the desktop's). */
-  controls?: WindowControls
   text?: Partial<ApiVersionMismatchText>
 }
 

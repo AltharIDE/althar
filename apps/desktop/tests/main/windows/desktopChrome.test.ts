@@ -472,8 +472,7 @@ describe('reading the desktop', () => {
       },
     })
     expect(chromeOf(await followed.first(1000), false)).toEqual({
-      kind: 'drawn',
-      look: 'windows',
+      kind: 'overlay',
       family: 'windows',
       layout: { start: [], end: ['minimize', 'maximize', 'close'] },
       accent: { r: 0, g: 120, b: 212 },
