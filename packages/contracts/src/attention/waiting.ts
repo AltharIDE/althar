@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { ChangeSummary, TaskPhase } from '../api/shared'
 import { isBlocked, pushResolves, standingOf } from './standing'
 
@@ -11,43 +13,63 @@ import { isBlocked, pushResolves, standingOf } from './standing'
  * off it but for a call of theirs.
  */
 
-/** What waits on the person, by kind, in the words every place uses for it (docs/glossary.md): one word a kind. */
+/**
+ * What waits on the person, by kind, in the words every place uses for it (docs/glossary.md): one word a kind.
+ * Each is read as it is asked for, since a process chooses its locale after this module loads.
+ */
 export const kindWords = {
-  /** A call asking whether an agent may do something. */
-  permission: 'Permission',
-  /** A call for a step that can't go on without the person. */
-  stuck: 'Stuck',
-  /** A lead that ended its turn to wait for the person's answer. */
-  waiting: 'Waiting on you',
-  /** A question an agent asks the person. */
-  question: 'Question',
-  /** What Althar asks before a Local task takes the person's checkout (ADR-091). */
-  checkout: 'Local',
-  /** A call for a step a usage limit stopped, which the person moves on or holds for the reset. */
-  limit: 'Out of usage',
-  /** Work done, waiting to be accepted. */
-  ready: 'Ready to accept',
-  /** A change its lead finished with nothing on its branch and no pull request: nothing to accept; the person settles it, answers, or discards it. */
-  nothingBuilt: 'Nothing built',
-  /** Work done with commits after its last pull request, in none yet: a new pull request is the person's to open. */
-  unshipped: 'Ready for a new pull request',
-  /** A review of someone else's pull request, drafted, waiting to be posted. */
-  drafted: 'Review drafted',
-  /** A task that isn't a change, its lead done: the person settles it (Done) or keeps it for later. */
-  finished: 'Finished',
-  /** What the person's turns with its lead committed waits on its branch for Ship (a task is a conversation plus parts). */
-  notShipped: 'Not shipped',
-  /** Its lead answered the person, who hasn't read it yet: it waits in Needs you until they open it. */
-  replied: 'Replied',
-  /** A task whose lead stopped with no agent on it: held Up next until the person resumes it. */
-  stopped: 'Stopped',
-  /** A plan waiting for another task that was abandoned (tasks wait for their blockers): the person starts it anyway, reopens that one, or stops waiting. */
-  abandoned: 'Blocker abandoned',
-  /** Issues its lead drafted, for the person to file. */
-  issues: 'Issues to file',
-  /** Changes its lead proposed to its issue, for the person to apply. */
-  issueChanges: 'Issue changes to apply',
-} as const
+  get permission() {
+    return words.errors.work.waiting.permission
+  },
+  get stuck() {
+    return words.errors.work.waiting.stuck
+  },
+  get waiting() {
+    return words.errors.work.waiting.waiting
+  },
+  get question() {
+    return words.errors.work.waiting.question
+  },
+  get checkout() {
+    return words.errors.work.waiting.checkout
+  },
+  get limit() {
+    return words.errors.work.waiting.limit
+  },
+  get ready() {
+    return words.errors.work.waiting.ready
+  },
+  get nothingBuilt() {
+    return words.errors.work.waiting.nothingBuilt
+  },
+  get unshipped() {
+    return words.errors.work.waiting.unshipped
+  },
+  get drafted() {
+    return words.errors.work.waiting.drafted
+  },
+  get finished() {
+    return words.errors.work.waiting.finished
+  },
+  get notShipped() {
+    return words.errors.work.waiting.notShipped
+  },
+  get replied() {
+    return words.errors.work.waiting.replied
+  },
+  get stopped() {
+    return words.errors.work.waiting.stopped
+  },
+  get abandoned() {
+    return words.errors.work.waiting.abandoned
+  },
+  get issues() {
+    return words.errors.work.waiting.issues
+  },
+  get issueChanges() {
+    return words.errors.work.waiting.issueChanges
+  },
+}
 
 /** What a task's lead left for the person on a tracker, in a word: issues to file first, else changes to its issue. */
 export const issuesWordOf = (issues: { readonly drafts: number; readonly changes: number } | undefined): string =>
@@ -55,27 +77,25 @@ export const issuesWordOf = (issues: { readonly drafts: number; readonly changes
 
 /** A ready change's word, where it isn't plainly ready to accept. */
 export const readyText = {
-  /** A conflict its lead couldn't resolve, or that wasn't asked of it, or the checks on the merge it couldn't fix: the person's now. */
-  mergeConflict: 'Merge conflict',
-  /**
-   * A pull request with a conflict or a failed check in its way, or a change whose lead's last work on its worker hasn't
-   * come home: not yet ready to accept.
-   */
-  blocked: 'Not ready to accept',
-  /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */
-  readyOnPush: 'Ready once pushed',
-  /**
-   * Its checks still run after Althar gave up waiting on them (they ran too long, or it can't read them), with no merge of
-   * the person's carrying it: what they are asked is to look at them. Checks merely running are never the person's: the
-   * task is under way, and with a merge asked for, Althar merges it once they pass.
-   */
-  checksStuck: 'Look at its checks',
-  /** Its checks run on what is up, and commits only the person pushes wait here: pushing them is what is asked. */
-  toPush: 'Push its commits',
+  get mergeConflict() {
+    return words.errors.work.ready.mergeConflict
+  },
+  get blocked() {
+    return words.errors.work.ready.blocked
+  },
+  get readyOnPush() {
+    return words.errors.work.ready.readyOnPush
+  },
+  get checksStuck() {
+    return words.errors.work.ready.checksStuck
+  },
+  get toPush() {
+    return words.errors.work.ready.toPush
+  },
 }
 
 /** What a review after a merge found, in a word: how many. */
-export const foundWords = (n: number) => `Review found ${n}`
+export const foundWords = (n: number) => words.errors.work.found(n)
 
 /** What a review task's card knows of its review: whether it was posted, whether a draft waits since, and whether it ever had one. */
 export type Reviewing =

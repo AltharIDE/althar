@@ -37,6 +37,20 @@ export let locale: Locale | 'pseudo' = 'en'
 export let datesIn: string | undefined
 
 /**
+ * Reads in English whatever is in use, for what is compared with words another process said in English, as an older
+ * home's refusal is. `read` must not wait on anything: the words are the in-use ones again as it returns.
+ */
+export const inEnglish = <T>(read: () => T): T => {
+  const was = words
+  words = en
+  try {
+    return read()
+  } finally {
+    words = was
+  }
+}
+
+/**
  * Puts a locale's words in use; `pseudo` is the pseudo-locale, and a tag there is no locale for is English. A process
  * calls it as it starts, before anything that reads a word, since what is read at a module's top level is read then.
  */
