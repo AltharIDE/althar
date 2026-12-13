@@ -50,6 +50,9 @@ export const inEnglish = <T>(read: () => T): T => {
   }
 }
 
+/** The words of one locale, whatever is in use: for a process that stays on English but says some things to a person. */
+export const wordsIn = (tag: string): Words => (tag === 'pseudo' ? pseudoOf(en) : tag in LOCALES ? LOCALES[tag as Locale] : en)
+
 /**
  * Puts a locale's words in use; `pseudo` is the pseudo-locale, and a tag there is no locale for is English. A process
  * calls it as it starts, before anything that reads a word, since what is read at a module's top level is read then.

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { SecretsUnavailable } from '@althar/runtime'
 import { words } from '@althar/words'
 import { Duration, Effect } from 'effect'
+import { said } from '../startup/language'
 
 /**
  * What the main process answers to a seal or an open: the result, or why not.
@@ -30,7 +31,7 @@ export const resultOf = (answer: Sealed): Effect.Effect<string, SecretsUnavailab
   answer.value === undefined
     ? Effect.fail(
         new SecretsUnavailable({
-          reason: answer.error ?? words.main.processes.keychain.unopened,
+          reason: answer.error ?? said().keychain.unopened,
           ...(answer.keyring === true ? { keyring: true } : {}),
           ...(answer.unreadable === true ? { unreadable: true } : {}),
         }),
@@ -57,7 +58,7 @@ export const sealingWith = (
     }).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(15),
-        orElse: () => Effect.fail(new SecretsUnavailable({ reason: words.main.processes.keychain.noAnswer })),
+        orElse: () => Effect.fail(new SecretsUnavailable({ reason: said().keychain.noAnswer })),
       }),
     )
 

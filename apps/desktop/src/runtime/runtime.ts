@@ -10,7 +10,6 @@ import type { PageDone } from '@althar/runtime/pageBridge'
 import { AfterOpen, Secrets, signInsOf, startup, lagLogged, watchLag } from '@althar/runtime'
 import { backupsIn, databaseIn, taskRoot } from '@althar/runtime/locations'
 import { type Host, startHost } from '@althar/runtime/host'
-import { words } from '@althar/words'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, Queue, Stream } from 'effect'
 import { net } from 'electron'
 import { keepCompiledNow } from '../startup/compileCache'
@@ -35,6 +34,7 @@ import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
 // The worker release built from the same commit as this app (apps/host's package): the one its workers run.
 import hostPackage from '../../../host/package.json'
+import { said, sayIn } from '../startup/language'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -381,7 +381,7 @@ const program = Effect.gen(function* () {
     ).pipe(
       Effect.catchTags({
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
-        ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, words.main.processes.store.rowsMissing(failure.tables)),
+        ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, said().store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
         DatabaseInUse: () => profileInUse((message) => parent.postMessage(message)),
       }),
@@ -537,8 +537,10 @@ parent.on('message', (message) => {
     readonly on?: boolean
     readonly owners?: unknown
     readonly chosen?: unknown
+    readonly locale?: unknown
   } | null
   const port = message.ports[0]
+  if (data?.type === 'language' && typeof data.locale === 'string') sayIn(data.locale)
   if (data?.type === 'sealed' && data.requestId !== undefined) {
     answerSealed(data.requestId, data)
   }

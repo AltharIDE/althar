@@ -6,8 +6,8 @@ import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
-import { words } from '@althar/words'
 import { Clock, Effect, Exit, Scope } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
@@ -133,7 +133,7 @@ export const phonesIn = (profile: string, host: Host) =>
         .pipe(
           Scope.provide(scope),
           Effect.tapError(() => Scope.close(scope, Exit.void)),
-          Effect.mapError(() => failed('port_taken', words.main.processes.phones.portTaken(port))),
+          Effect.mapError(() => failed('port_taken', said().phones.portTaken(port))),
         )
       open = scope
     })

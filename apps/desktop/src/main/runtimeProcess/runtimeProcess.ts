@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { type AttentionEvent, emitterPort } from '@althar/contracts'
 import type { Shot } from '@althar/runtime'
 import { words } from '@althar/words'
+import { locale } from '@althar/words'
 import { app, BrowserWindow, dialog, MessageChannelMain, net, shell, type UtilityProcess, utilityProcess, type WebContents } from 'electron'
 
 import { isStartupStage, type StartupStage } from '../../startup/startup'
@@ -151,6 +152,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         ALTHAR_WORKTREES: options.taskRoot.fallback,
         ALTHAR_CHOSEN_WORKTREES: options.taskRoot.chosen ?? '',
         ALTHAR_APP_VERSION: app.getVersion(),
+        // The language this process chose, for what the runtime's process says to the person (runtime/said.ts).
+        ALTHAR_LOCALE_IN_USE: locale,
         ALTHAR_LOGS: logs.dir,
         // Where it keeps V8's compiled code between launches, as this process does (startup/compileCache.ts).
         ALTHAR_COMPILE_CACHE: compiledIn(app.getPath('userData')),

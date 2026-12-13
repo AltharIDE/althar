@@ -4,8 +4,8 @@ import { homedir } from 'node:os'
 import { dirname, posix } from 'node:path'
 
 import { locate } from '@althar/provider-adapters'
-import { words } from '@althar/words'
 import { Effect } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * The editors on this computer that a task's files open in: found, opened
@@ -52,8 +52,8 @@ export const fileManagerOf = (platform: NodeJS.Platform) =>
   platform === 'darwin'
     ? ({ id: 'finder', name: 'Finder' } as const)
     : platform === 'win32'
-      ? ({ id: 'explorer', name: words.main.processes.fileManagers.windows } as const)
-      : ({ id: 'files', name: words.main.processes.fileManagers.linux } as const)
+      ? ({ id: 'explorer', name: said().fileManagers.windows } as const)
+      : ({ id: 'files', name: said().fileManagers.linux } as const)
 
 const MANAGERS = new Set(['finder', 'explorer', 'files'])
 

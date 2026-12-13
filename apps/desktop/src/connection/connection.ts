@@ -1,4 +1,4 @@
-import { words } from '@althar/words'
+import { setLocale, words } from '@althar/words'
 import { Schema } from 'effect'
 import { ClientPublicKey } from '@althar/contracts'
 import { emitterPort } from '@althar/contracts'
@@ -15,6 +15,9 @@ import { Cause, Effect, Exit, Logger } from 'effect'
 
 import { bridgeHome, sshRuntime, type ConnectionPort } from './bridge'
 import { homeTarget, savedHome } from '../main/homes/store'
+
+/* What this process tells the window is in the language main chose. */
+setLocale(process.env.ALTHAR_LOCALE_IN_USE ?? 'en')
 
 interface ParentEvent {
   readonly data: unknown

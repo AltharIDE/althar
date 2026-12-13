@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
-import { words } from '@althar/words'
+import { locale, words } from '@althar/words'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { followAppearance } from './windows/appearance'
@@ -17,8 +17,9 @@ import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
 import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
+import { putLanguageInUse } from './preferences/language'
 import { startHomeConnections } from './homes/main'
-import { tell } from './ipc/ipc'
+import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
 import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
 import { locations as locationsOf } from './places/locations'
@@ -190,6 +191,20 @@ const appearance = followAppearance(
   () => locations().profile,
 )
 
+/** The app's menu, made again as the language changes; nothing until the app is ready and has made it once. */
+let sayMenu = () => {}
+
+/** The person's new language: the menu says it at once, the runtime's process is told, and the windows load again in it. */
+const changeLanguage = (setting: string) => {
+  const next = putLanguageInUse(setting)
+  sayMenu()
+  runtime.post({ type: 'language', locale: next })
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.reload()
+}
+
+/* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */
+answerNow('althar:language-now', () => locale)
+
 /* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({
   profile: () => locations().profile,
@@ -205,6 +220,7 @@ const preferences = holdPreferences({
     if (key === 'keepWorkingOnClose') quit.keepOn(now.keepWorkingOnClose)
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
+    if (key === 'language') changeLanguage(now.language)
     if (key === 'showLoad') runtime.meter()
     if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
@@ -405,14 +421,16 @@ void ready.then(() => {
     launch.background,
     launch.mark,
   )
-  showMenu({
-    name: app.name,
-    dev: !app.isPackaged,
-    checkForUpdates: updates.check(),
-    // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
-    report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
-    homes: windows.showHomes,
-  })
+  sayMenu = () =>
+    showMenu({
+      name: app.name,
+      dev: !app.isPackaged,
+      checkForUpdates: updates.check(),
+      // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+      report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
+      homes: windows.showHomes,
+    })
+  sayMenu()
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
   if (background) launch.firstScreen()

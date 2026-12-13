@@ -13,6 +13,8 @@
  * defaults and keys too.
  */
 
+import { locales } from '@althar/words'
+
 import { type CookieKeep, isCookieKeep } from '../browser/cookies'
 
 interface Kind<T> {
@@ -40,6 +42,12 @@ export type Appearance = 'light' | 'dark' | 'system'
 const appearance: Kind<Appearance> = {
   starts: 'light',
   holds: (value): value is Appearance => value === 'light' || value === 'dark' || value === 'system',
+}
+
+/** The language Althar's words are in: `system` follows the system's, else a locale's tag (@althar/words). */
+const language: Kind<string> = {
+  starts: 'system',
+  holds: (value): value is string => value === 'system' || (locales as ReadonlyArray<unknown>).includes(value),
 }
 
 /** Which accent the window's focus rings, chosen fills and selection take: Althar's violet, or the system's where it keeps them legible. */
@@ -76,6 +84,8 @@ const folders: Kind<ReadonlyArray<string>> = {
 }
 
 export const PREFERENCES = {
+  /** Settings › Appearance's Language, shown once there is more than one. */
+  language,
   /** Keeps the Mac from sleeping while any work runs or waits; the display may still sleep. */
   keepAwake: onOff(true),
   /** And on battery too; otherwise only while it is plugged in. */

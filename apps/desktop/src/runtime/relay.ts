@@ -6,8 +6,8 @@ import { type ApiError, codedError, RELAY_DOMAIN } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { type RelayKey, relayKey, type RelayLinkEvent } from '@althar/transport-node'
-import { words } from '@althar/words'
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's home
@@ -157,12 +157,12 @@ const refusedAs = ({ reason, status }: { readonly reason: string | null; readonl
   if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
     return { on: true, state: 'signed_out', why: 'lapsed' }
   if (reason === 'home_removed' || reason === 'unknown_actor') return { on: true, state: 'signed_out', why: 'removed' }
-  if (reason === 'too_many_computers') return { on: true, state: 'stopped', problem: words.main.processes.relay.tooManyComputers }
-  if (reason === 'too_many_key_changes') return { on: true, state: 'stopped', problem: words.main.processes.relay.tooManyKeys }
-  if (reason === 'not_found') return { on: true, state: 'stopped', problem: words.main.processes.relay.anotherAccount }
-  return { on: true, state: 'stopped', problem: words.main.processes.relay.refused }
+  if (reason === 'too_many_computers') return { on: true, state: 'stopped', problem: said().relay.tooManyComputers }
+  if (reason === 'too_many_key_changes') return { on: true, state: 'stopped', problem: said().relay.tooManyKeys }
+  if (reason === 'not_found') return { on: true, state: 'stopped', problem: said().relay.anotherAccount }
+  return { on: true, state: 'stopped', problem: said().relay.refused }
 }
-const refusedStanding = (): Standing => ({ on: true, state: 'stopped', problem: words.main.processes.relay.refused })
+const refusedStanding = (): Standing => ({ on: true, state: 'stopped', problem: said().relay.refused })
 
 /** How a link's event leaves the relay standing, where it changes it. */
 export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null => {
@@ -174,7 +174,7 @@ export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null =>
     case 'draining':
       return { on: true, state: 'connecting' }
     case 'unreachable':
-      return { on: true, state: 'connecting', problem: words.main.processes.relay.relayUnreached }
+      return { on: true, state: 'connecting', problem: said().relay.relayUnreached }
     case 'displaced':
       return 'copied'
     default:
@@ -288,7 +288,7 @@ export const relayIn = (
             yield* stand({
               on: true,
               state: 'connecting',
-              problem: answer === 'paused' ? words.main.processes.relay.keysPaused : words.main.processes.relay.cloudUnreached,
+              problem: answer === 'paused' ? said().relay.keysPaused : said().relay.cloudUnreached,
             })
             // Paused new keys clear as revoked passes age out, over days: asked again each hour, not each few minutes.
             yield* Effect.sleep(answer === 'paused' ? PAUSED_AGAIN : wait)

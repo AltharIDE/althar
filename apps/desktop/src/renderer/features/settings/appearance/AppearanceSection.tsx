@@ -1,7 +1,7 @@
 import { EdgeSpot } from '@althar/ui/foundations'
 import { Choices, Problem, Segmented } from '@althar/ui/primitives'
 import { DockPreview, EdgeHere, EdgeMini, EdgePlaces, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
-import { words } from '@althar/words'
+import { locales, words } from '@althar/words'
 
 import type { AccentSource, Appearance } from '../../../../main/preferences/appPreferences'
 import { useServices } from '../../../data/Services'
@@ -75,12 +75,35 @@ export function AppearanceSection({ appIcon, edge }: AppearanceSectionProps) {
               />
             )}
           </SettingRow>
+          {locales.length > 1 && <Language value={preferences.language} onChange={(language) => set('language', language)} />}
         </SettingList>
         <Failed when={failed} />
       </SettingGroup>
       <InOtherApps edge={edge} />
       <AppIcon model={appIcon} />
     </>
+  )
+}
+
+/** A locale by the name its own speakers call it: English, 中文（中国）. */
+const nameOf = (tag: string) => new Intl.DisplayNames([tag], { type: 'language' }).of(tag) ?? tag
+
+/** The language Althar's words are in: the system's, or one of the locales there are. Choosing one loads the window again in it. */
+export function Language({ value, onChange }: { value: string; onChange: (language: string) => void }) {
+  return (
+    <SettingRow title={own.language}>
+      {() => (
+        <Segmented<string>
+          label={own.language}
+          value={value}
+          onChange={onChange}
+          options={[
+            { value: 'system', label: own.languageSystem },
+            ...locales.map((tag) => ({ value: tag as string, label: nameOf(tag) })),
+          ]}
+        />
+      )}
+    </SettingRow>
   )
 }
 

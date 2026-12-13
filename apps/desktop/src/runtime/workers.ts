@@ -5,8 +5,8 @@ import { fileErrorCode } from '@althar/runtime/privateFiles'
 import type { WorkerExecutionPlatform } from '@althar/runtime'
 import type { listenWorkers, WorkerHomePaths, WorkerListener } from '@althar/runtime/workerHome'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
-import { words } from '@althar/words'
 import { Effect, Scope } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * This Mac's home and its workers (ADR-103). A profile that keeps a worker configuration listens for them from the
@@ -44,7 +44,7 @@ export const workersForProfile = (
     let homeId: string | undefined
     const load = Effect.tryPromise({
       try: async () => (home ??= await import('@althar/runtime/workerHome')),
-      catch: () => words.main.processes.workers.transportNotLoaded,
+      catch: () => said().workers.transportNotLoaded,
     })
     /** The home's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
     let toolPort: number | undefined
@@ -64,7 +64,7 @@ export const workersForProfile = (
         () =>
           Effect.gen(function* () {
             if (listener !== undefined) return listener
-            if (homeId === undefined) return yield* Effect.fail(words.main.processes.workers.notReady)
+            if (homeId === undefined) return yield* Effect.fail(said().workers.notReady)
             const opening = yield* loaded.openWorkers(paths, homeId, connectionChanged).pipe(
               Scope.provide(scope),
               Effect.mapError((error) => error.message),
@@ -84,9 +84,8 @@ export const workersForProfile = (
     }
     const loaded = exists ? yield* load.pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), undefined))) : undefined
     // Each call goes to the worker transport once it is loaded; until then the home takes no workers, and adding one loads it.
-    const notYet = (command: string) => new AgentStartFailed({ command, reason: words.main.processes.workers.noneYet })
-    const unloaded = () =>
-      new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: words.main.processes.workers.noneYet })
+    const notYet = (command: string) => new AgentStartFailed({ command, reason: said().workers.noneYet })
+    const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: said().workers.noneYet })
     const delegating: WorkerExecutionPlatform = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
       relayNames: (names) => {
@@ -98,12 +97,10 @@ export const workersForProfile = (
       addresses: () => execution?.addresses?.() ?? null,
       // Not loaded: the profile keeps no worker configuration, so the home adds them itself.
       adds: () => execution?.adds?.() ?? true,
-      revoke: (workerId) =>
-        execution?.revoke === undefined ? Effect.fail(words.main.processes.workers.takesNone) : execution.revoke(workerId),
-      update: (workerId) =>
-        execution?.update === undefined ? Effect.fail(words.main.processes.workers.takesNone) : execution.update(workerId),
+      revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail(said().workers.takesNone) : execution.revoke(workerId)),
+      update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
       cancelUpdate: (workerId) =>
-        execution?.cancelUpdate === undefined ? Effect.fail(words.main.processes.workers.takesNone) : execution.cancelUpdate(workerId),
+        execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
       admin: {
         add: (input) => Effect.flatMap(load, (loading) => platform(loading).admin!.add(input)),
         code: (name) => Effect.flatMap(load, (loading) => platform(loading).admin!.code(name)),

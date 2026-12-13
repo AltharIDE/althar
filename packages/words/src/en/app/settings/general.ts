@@ -249,6 +249,10 @@ export const general = {
   },
   /** Settings › Appearance. */
   appearance: {
+    /** The row that chooses the language, shown once Althar has more than one. */
+    language: 'Language',
+    /** As the system is, whichever language that is. */
+    languageSystem: 'Match the system',
     theme: 'Theme',
     iconMore: 'How Althar shows in the Dock. Some are offered only for a season.',
   },

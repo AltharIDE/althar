@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
 import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
-import { words } from '@althar/words'
+import { locale, words } from '@althar/words'
 import { Effect, Option, Schema } from 'effect'
 import {
   app,
@@ -104,6 +104,7 @@ export const startHomeConnections = ({
       stdio: 'pipe',
       env: {
         ...sshEnvironment(process.env),
+        ALTHAR_LOCALE_IN_USE: locale,
         ...(process.env.FLATPAK_ID === undefined ? {} : { FLATPAK_ID: process.env.FLATPAK_ID }),
         ...(sshTools() === undefined ? {} : { ALTHAR_SSH_TOOLS: sshTools() }),
       },
