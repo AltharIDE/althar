@@ -260,10 +260,16 @@
   color: var(--t-1);
   white-space: nowrap;
 }
-/* The ending's name is what gives way on a narrow card: it truncates, and its branch beside it stays whole. */
+/* The ending's label keeps its own width. Its name, beside the branch, is what truncates. */
+.row:has(.truncating) .lines {
+  flex: 0 0 auto;
+  min-width: max-content;
+}
 .truncating {
+  flex: 1 1 0;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
 }
 .truncating > .words {
   min-width: 0;

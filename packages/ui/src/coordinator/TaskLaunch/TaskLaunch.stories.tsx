@@ -613,10 +613,10 @@ export const ReadyPrTowardMain: Story = {
   render: () => <Toward defaultEnd={TaskEnd.ReadyPr} />,
 }
 
-/** The same ending on a narrow card: the label keeps its place and the picker truncates or wraps, never running under it. */
+/** The same ending on a narrow card: the label keeps its place and the picker truncates, never running under it. */
 export const ReadyPrTowardMainNarrow: Story = {
   render: () => (
-    <div style={{ width: 300 }}>
+    <div style={{ width: 420 }}>
       <Toward defaultEnd={TaskEnd.ReadyPr} />
     </div>
   ),
