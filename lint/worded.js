@@ -63,6 +63,9 @@ const NAMES = new Set(
 /** An object that holds words by its name: `text`, `stuckText`, `WORDS`, `copy`. */
 const WORDS_OBJECT = /^(?:[a-z]\w*(?:Text|Words|Copy)|text|words|copy|TEXT|WORDS|COPY|\w+_(?:TEXT|WORDS|COPY))$/
 
+/** Sides a tooltip or a popover opens to, which share their prop's name with what it says. */
+const SIDES = new Set(['above', 'below', 'top', 'bottom', 'left', 'right', 'start', 'end'])
+
 /** Two letters in a row make a word; a name of a product alone doesn't. */
 const isWords = (value) => /\p{L}{2}/u.test(value) && !NAMES.has(value.trim().toLowerCase())
 
@@ -119,7 +122,10 @@ export const worded = defineRule({
       JSXAttribute(node) {
         const name = node.name.type === 'JSXIdentifier' ? node.name.name : undefined
         if (name === undefined || !SHOWN.has(name) || node.value === null) return
-        check(node.value.type === 'JSXExpressionContainer' ? node.value.expression : node.value, isWords)
+        check(
+          node.value.type === 'JSXExpressionContainer' ? node.value.expression : node.value,
+          (value) => isWords(value) && !SIDES.has(value),
+        )
       },
       Property(node) {
         if (node.parent.type === 'ObjectExpression' && SHOWN_KEYS.has(keyOf(node))) check(node.value, reads)

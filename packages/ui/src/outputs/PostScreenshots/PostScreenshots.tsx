@@ -1,5 +1,7 @@
 import { Checkbox } from 'radix-ui'
-import { type ReactNode, useId, useState } from 'react'
+import { Children, type ReactNode, useId, useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
@@ -35,53 +37,16 @@ export type PostScreenshotsShot = GalleryShot & {
   readonly key: string
 }
 
-export interface PostScreenshotsText {
-  /** The line, before any are posted. */
-  post: (pullRequest: string) => string
-  /** The line, posted and nothing changed since. */
-  posted: (pullRequest: string) => string
-  /** The line, with screenshots that differ from what the pull request shows. */
-  update: (pullRequest: string, changed: number | undefined) => string
-  /** The line, while the project keeps it up to date itself. */
-  synced: (pullRequest: string) => string
-  /** The line, with some left out of this pull request. */
-  withLeftOut: (line: string, leftOut: number) => string
-  /** The sheet's name. */
-  sheet: (pullRequest: string) => string
+/** The sheet's words: what goes where drawn with its count, and the pictures' own words. */
+export type PostScreenshotsText = Omit<Words['kit']['outputs']['postScreenshots'], 'goes'> & {
   /** What goes where. `count` is the number, set to keep its width. */
   goes: (count: ReactNode, n: number, destination: string) => ReactNode
-  /** A screenshot's toggle. */
-  include: (caption: string) => string
-  /** The press, before any are posted. */
-  confirmPost: (n: number, pullRequest: string) => string
-  /** The press, once they are. */
-  confirmUpdate: (pullRequest: string) => string
-  /** Pressed with every screenshot left out. */
-  none: string
-  /** The comment, where it can be opened. */
-  open: (host: string | undefined) => string
-  newTab: string
   image: Partial<ImageViewText>
 }
 
 export const postScreenshotsText: PostScreenshotsText = {
-  post: (pr) => `Post to ${pr}`,
-  posted: (pr) => `Posted to ${pr}`,
-  update: (pr, changed) => (changed ? `Update ${pr} · ${changed} changed` : `Update ${pr}`),
-  synced: (pr) => `Synced to ${pr}`,
-  withLeftOut: (line, n) => `${line} · ${n} left out`,
-  sheet: (pr) => `Screenshots on ${pr}`,
-  goes: (count, n, destination) => (
-    <>
-      {count} {n === 1 ? 'screenshot' : 'screenshots'} → {destination}
-    </>
-  ),
-  include: (caption) => `Include ${caption}`,
-  confirmPost: (n, pr) => `Post ${n} to ${pr}`,
-  confirmUpdate: (pr) => `Update ${pr}`,
-  none: 'Choose at least one screenshot.',
-  open: (host) => (host ? `Open on ${host}` : 'Open the comment'),
-  newTab: '(opens in a new tab)',
+  ...words.kit.outputs.postScreenshots,
+  goes: (count, n, destination) => Children.toArray(words.kit.outputs.postScreenshots.goes(count, n, destination)),
   image: {},
 }
 

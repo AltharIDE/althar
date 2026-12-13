@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Children, useEffect, useRef, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
@@ -57,25 +58,9 @@ export function GraphMark({ state, className }: { state: GraphNodeState; classNa
   }
 }
 
-export interface GraphStripText {
-  /** Each node's state, for assistive technology. */
-  state: Record<GraphNodeState, string>
-  label: string
-}
+export type GraphStripText = Words['kit']['thread']['graphStrip']
 
-export const graphStripText: GraphStripText = {
-  state: {
-    [GraphNodeState.Done]: 'done',
-    [GraphNodeState.Now]: 'running',
-    [GraphNodeState.Next]: 'next',
-    [GraphNodeState.Added]: 'added',
-    [GraphNodeState.Stopped]: 'stopped',
-    [GraphNodeState.Waiting]: 'waits on you',
-    [GraphNodeState.Held]: 'waits for an agent',
-    [GraphNodeState.Proposed]: 'waits for your say',
-  },
-  label: 'The task’s steps',
-}
+export const graphStripText: GraphStripText = words.kit.thread.graphStrip
 
 /** The task's nodes in a row. Added nodes are dashed until they run; a stopped attempt stays, hollow. */
 export function GraphStrip({ nodes, text }: { nodes: readonly GraphNode[]; text?: Partial<GraphStripText> }) {
@@ -104,38 +89,15 @@ function Cause({ cause, project, t }: { cause: GraphCause; project: string; t: G
     case AllowedBy.Rule:
       return <>{t.byRule(cause.rule, project)}</>
     case AllowedBy.Lead:
-      return <>{t.byModel(<Model model={cause.lead} short />, cause.why)}</>
+      return <>{Children.toArray(t.byModel(<Model key="model" model={cause.lead} short />, cause.why))}</>
     default:
       return unreachable(cause)
   }
 }
 
-export interface GraphChangedText {
-  changed: string
-  undone: string
-  rev: (n: number) => string
-  undo: string
-  /** Seconds left to undo, beside Undo. Not part of its name, so the name holds still. */
-  left: (seconds: number) => string
-  detail: string
-  byRule: (rule: string, project: string) => string
-  byModel: (model: ReactNode, why: string) => ReactNode
-}
+export type GraphChangedText = Words['kit']['thread']['graphChanged']
 
-export const graphChangedText: GraphChangedText = {
-  changed: 'Graph changed',
-  undone: 'Graph change undone',
-  rev: (n) => `rev ${n}`,
-  undo: 'Undo',
-  left: (n) => `${n}s`,
-  detail: 'What changed',
-  byRule: (rule, project) => `Added by ${project}’s rule: ${rule}`,
-  byModel: (model, why) => (
-    <>
-      Proposed by {model} {why}
-    </>
-  ),
-}
+export const graphChangedText: GraphChangedText = words.kit.thread.graphChanged
 
 export interface GraphChangedProps extends Disclosable {
   /** The graph's revision after the change. */
@@ -248,27 +210,9 @@ export function GraphChanged({
   )
 }
 
-export interface GraphProposalText {
-  kicker: string
-  proposes: string
-  needs: string
-  budget: string
-  apply: string
-  keep: string
-  said: Record<GraphAnswer, string>
-  undo: string
-}
+export type GraphProposalText = Words['kit']['thread']['graphProposal']
 
-export const graphProposalText: GraphProposalText = {
-  kicker: 'Graph change needs your OK',
-  proposes: 'proposes',
-  needs: 'Needs',
-  budget: 'Budget',
-  apply: 'Apply change',
-  keep: 'Keep the current graph',
-  said: { [GraphAnswer.Apply]: 'Graph change applied', [GraphAnswer.Keep]: 'Kept the current graph' },
-  undo: 'Undo',
-}
+export const graphProposalText: GraphProposalText = words.kit.thread.graphProposal
 
 export interface GraphProposalProps {
   by: ModelInfo
@@ -338,11 +282,7 @@ export function GraphProposal({
       className={className}
       icon="branch"
       kicker={t.kicker}
-      who={
-        <>
-          <Model model={by} short /> {t.proposes}
-        </>
-      }
+      who={Children.toArray(t.proposes(<Model key="model" model={by} short />))}
       what={what}
     >
       <div className={s.proposal}>

@@ -1,4 +1,6 @@
-import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Children, type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { CommandMatch } from '../../foundations/vocabulary'
@@ -76,24 +78,9 @@ export function Clause({ label, headingLevel, fixed = false, off, apart = false,
   )
 }
 
-export interface CharterKeyText {
-  /** What the key is, for a screen reader. */
-  label: string
-  /** An underlined word, shown underlined. */
-  word: string
-  wordMeans: string
-  /** A command, shown as code. */
-  code: string
-  codeMeans: string
-}
+export type CharterKeyText = Words['kit']['setup']['charterKey']
 
-export const charterKeyText: CharterKeyText = {
-  label: 'How to read it',
-  word: 'underlined',
-  wordMeans: 'Built in: Althar knows what it means',
-  code: 'code',
-  codeMeans: 'A command, matched by how it starts',
-}
+export const charterKeyText: CharterKeyText = words.kit.setup.charterKey
 
 export type CharterKeyProps = RootProps<'dl', { text?: Partial<CharterKeyText> }>
 
@@ -195,17 +182,9 @@ export function ChoiceWord<V extends string>({
   )
 }
 
-export interface CommandTokenText {
-  /** Before a rule for the whole line. */
-  exactly: string
-  /** The × that takes it out, by the command as the rule has it. */
-  remove: (command: string) => string
-}
+export type CommandTokenText = Words['kit']['setup']['commandToken']
 
-export const commandTokenText: CommandTokenText = {
-  exactly: 'exactly',
-  remove: (command) => `Remove ${command}`,
-}
+export const commandTokenText: CommandTokenText = words.kit.setup.commandToken
 
 export type CommandTokenProps = RootProps<
   'span',
@@ -236,7 +215,7 @@ export function CommandToken({ pattern, match = CommandMatch.Prefix, onRemove, t
     const element = code.current
     if (element !== null) setCut(element.scrollWidth > element.clientWidth)
   }, [pattern])
-  const command = exact ? `${t.exactly} ${pattern}` : pattern
+  const command = exact ? t.whole(t.exactly, pattern) : pattern
   return (
     <span className={cx(s.token, className)} {...rest}>
       {exact && <span className={s.exact}>{t.exactly} </span>}
@@ -305,36 +284,9 @@ export function NewCommand({ value, invalid = false, className, ...rest }: NewCo
   )
 }
 
-export interface NewCommandHintText {
-  /** The choice of how it matches, for a screen reader. */
-  match: string
-  matches: Record<CommandMatch, string>
-  /** What a rule by how it starts holds for, before the command. */
-  holds: string
-  /** What a rule for the whole line holds for. */
-  holdsLine: string
-  /** Before anything is typed. */
-  empty: Record<CommandMatch, string>
-  enter: string
-  adds: string
-  esc: string
-  leaves: string
-}
+export type NewCommandHintText = Words['kit']['setup']['newCommandHint']
 
-export const newCommandHintText: NewCommandHintText = {
-  match: 'How it matches',
-  matches: { [CommandMatch.Prefix]: 'Starts with', [CommandMatch.Exact]: 'Exactly' },
-  holds: 'Holds for',
-  holdsLine: 'Holds for this line alone',
-  empty: {
-    [CommandMatch.Prefix]: 'How the command starts, * for anything',
-    [CommandMatch.Exact]: 'The whole line, as an agent would run it',
-  },
-  enter: '↵',
-  adds: 'adds it',
-  esc: 'esc',
-  leaves: 'leaves it',
-}
+export const newCommandHintText: NewCommandHintText = words.kit.setup.newCommandHint
 
 export type NewCommandHintProps = RootProps<
   'div',
@@ -383,15 +335,7 @@ export function NewCommandHint({ pattern, match, onMatchChange, error, errorId, 
         />
       )}
       <span id={noteId} className={s.holds}>
-        {typed === '' ? (
-          t.empty[match]
-        ) : isExact(match) ? (
-          t.holdsLine
-        ) : (
-          <>
-            {t.holds} <code>{typed} …</code>
-          </>
-        )}
+        {typed === '' ? t.empty[match] : isExact(match) ? t.holdsLine : Children.toArray(t.holds(<code>{typed} …</code>))}
       </span>
       <span className={s.keys}>
         <Kbd>{t.enter}</Kbd> {t.adds} <Kbd>{t.esc}</Kbd> {t.leaves}

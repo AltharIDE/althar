@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { Children, useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -29,83 +31,9 @@ import s from './IssueDraft.module.css'
  * once, without asking, says so, and you can ask to be asked first.
  */
 
-export interface IssueDraftText {
-  /** What it is and where it goes: Issue draft · Linear · Kestrel. */
-  kicker: (source: string, container: string) => string
-  /** The labels, as quiet text. */
-  labelled: (labels: readonly string[]) => string
-  /** Files this one, and has every later issue filed at once, without a card. */
-  alwaysAtOnce: string
-  /** On one filed at once: have each later one wait on a card again. */
-  alwaysAsk: string
-  /** Before what its tracker left off once filed. */
-  leftOff: string
-  /** Its priority, as quiet text beside them. */
-  prioritised: (priority: string) => string
-  showAll: string
-  showLess: string
-  /** Beside the buttons, while it is being filed. */
-  filing: (source: string) => string
-  /** Beside the buttons, while it waits its turn on the tracker. */
-  waiting: (source: string) => string
-  /** Beside the buttons, while it waits for the time the tracker said, as a clock says it: 14:05. */
-  waitingUntil: (source: string, time: string) => string
-  /** Before why it wasn't filed. */
-  failed: (source: string) => string
-  /** Before why it may be on the tracker already, its answer lost. */
-  uncertain: (source: string) => string
-  discard: string
-  edit: string
-  file: string
-  fileAgain: string
-  /** The edit form's name. */
-  editing: string
-  titleLabel: string
-  bodyLabel: string
-  labelsLabel: string
-  /** Under the labels field: how to write several. */
-  labelsHint: string
-  /** Said when it is saved without a title. */
-  titleMissing: string
-  save: string
-  cancel: string
-  /** Before the issue's key, once filed. */
-  filed: (source: string) => string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-  discarded: string
-}
+export type IssueDraftText = Words['kit']['coordinator']['issueDraft']
 
-export const issueDraftText: IssueDraftText = {
-  kicker: (source, container) => `Issue draft · ${source} · ${container}`,
-  labelled: (labels) => `Labels: ${labels.join(', ')}`,
-  alwaysAtOnce: 'Always file at once',
-  alwaysAsk: 'Always ask first',
-  leftOff: 'Left off:',
-  prioritised: (priority) => `Priority: ${priority}`,
-  showAll: 'Show all',
-  showLess: 'Show less',
-  filing: (source) => `Filing on ${source}…`,
-  waiting: (source) => `Waiting its turn on ${source}…`,
-  waitingUntil: (source, time) => `${source} asked Althar to wait. Filing at ${time}…`,
-  failed: (source) => `Couldn’t file it on ${source}.`,
-  uncertain: (source) => `This may be on ${source} already.`,
-  discard: 'Discard',
-  edit: 'Edit',
-  file: 'File issue',
-  fileAgain: 'File again',
-  editing: 'Edit the issue draft',
-  titleLabel: 'Title',
-  bodyLabel: 'Description',
-  labelsLabel: 'Labels',
-  labelsHint: 'Separate labels with commas.',
-  titleMissing: 'Give it a title first',
-  save: 'Save',
-  cancel: 'Cancel',
-  filed: (source) => `Filed on ${source} as`,
-  newTab: '(opens in a new tab)',
-  discarded: 'Issue draft discarded',
-}
+export const issueDraftText: IssueDraftText = words.kit.coordinator.issueDraft
 
 export interface IssueDraftEdit {
   title: string
@@ -219,14 +147,18 @@ export function IssueDraft({
         >
           <BrandMark brand={mark} size={12} className={s.lineMark} />
           <span className={s.said}>
-            {t.filed(source)}{' '}
-            {href ? (
-              <a className={s.key} href={href} target="_blank" rel="noreferrer">
-                {issue?.key}
-                <VisuallyHidden> {t.newTab}</VisuallyHidden>
-              </a>
-            ) : (
-              <span className={s.key}>{issue?.key}</span>
+            {Children.toArray(
+              t.filed(
+                source,
+                href ? (
+                  <a className={s.key} href={href} target="_blank" rel="noreferrer">
+                    {issue?.key}
+                    <VisuallyHidden> {t.newTab}</VisuallyHidden>
+                  </a>
+                ) : (
+                  <span className={s.key}>{issue?.key}</span>
+                ),
+              ),
             )}
           </span>
           <span className={s.lineTitle}>{title}</span>

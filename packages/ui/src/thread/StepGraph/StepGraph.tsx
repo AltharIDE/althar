@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Logo } from '../../foundations/Logo/Logo'
 import { GraphNodeState } from '../../foundations/vocabulary'
@@ -21,7 +22,7 @@ import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Popover } from '../../primitives/Popover/Popover'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
-import { GraphMark, graphStripText } from '../Graph/Graph'
+import { GraphMark } from '../Graph/Graph'
 import {
   CARD,
   type EdgeLook,
@@ -90,41 +91,9 @@ export interface StepGraphStep {
   warn?: boolean
 }
 
-export interface StepGraphText {
-  label: string
-  /** The lead's lane, after its agent. */
-  lead: string
-  state: Record<GraphNodeState, string>
-  controls: string
-  zoomIn: string
-  zoomOut: string
-  zoom: (percent: number) => string
-  fit: string
-  now: string
-  nowTip: string
-  /** Under what was said, on a marker that goes to it. */
-  toSaid: string
-  /** The markers, for assistive technology. */
-  started: string
-  /** What the canvas's keys do, for assistive technology. */
-  keys: string
-}
+export type StepGraphText = Words['kit']['thread']['stepGraph']
 
-export const stepGraphText: StepGraphText = {
-  label: 'The task’s steps',
-  lead: 'lead',
-  state: graphStripText.state,
-  controls: 'Zoom',
-  zoomIn: 'Zoom in',
-  zoomOut: 'Zoom out',
-  zoom: (percent) => `${percent}%`,
-  fit: 'Fit',
-  now: 'Now',
-  nowTip: 'Back to where the task stands',
-  toSaid: 'Show it in the conversation',
-  started: 'What started each part of the work',
-  keys: 'Arrow keys move around, plus and minus zoom, 0 fits it all.',
-}
+export const stepGraphText: StepGraphText = words.kit.thread.stepGraph
 
 export type StepGraphProps = RootProps<
   'div',

@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useTheme } from '../../lib/dom/theme'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -10,25 +12,9 @@ import { Lightbox, type LightboxText } from '../Lightbox/Lightbox'
 import { diagram, type Drawn } from './drawing'
 import s from './Markdown.module.css'
 
-export interface DiagramText {
-  /** The drawing's name, for a screen reader and over it opened bigger. */
-  name: string
-  /** The switch to the diagram's source, and back. */
-  source: string
-  diagram: string
-  bigger: string
-  /** Said over mermaid's own error, where the source isn't a diagram it can draw. */
-  failed: string
-  lightbox?: Partial<LightboxText>
-}
+export type DiagramText = Words['kit']['thread']['diagram'] & { lightbox?: Partial<LightboxText> }
 
-export const diagramText: DiagramText = {
-  name: 'Diagram',
-  source: 'Source',
-  diagram: 'Diagram',
-  bigger: 'Open bigger',
-  failed: 'Couldn’t draw this diagram',
-}
+export const diagramText: DiagramText = words.kit.thread.diagram
 
 /** A fenced block's text, as code, with its copy in the corner. */
 export function CodeBlock({ text, copy, after }: { text: string; copy: Partial<CopyButtonText> | undefined; after?: ReactNode }) {

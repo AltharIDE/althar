@@ -1,5 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { CanState, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -73,11 +75,9 @@ export function ConnectWaiting({ children }: { children: ReactNode }) {
 
 /* ---- a code to type ------------------------------------------------------------- */
 
-export interface ConnectCodeText {
-  copy: string
-}
+export type ConnectCodeText = Words['kit']['setup']['connectCode']
 
-export const connectCodeText: ConnectCodeText = { copy: 'Copy the code' }
+export const connectCodeText: ConnectCodeText = words.kit.setup.connectCode
 
 export interface ConnectCodeProps {
   code: string
@@ -101,11 +101,9 @@ export function ConnectCode({ code, compact = false, write, text }: ConnectCodeP
 
 /* ---- what to do on a page ------------------------------------------------------- */
 
-export interface ConnectStepsText {
-  title: string
-}
+export type ConnectStepsText = Words['kit']['setup']['connectSteps']
 
-export const connectStepsText: ConnectStepsText = { title: 'On the page' }
+export const connectStepsText: ConnectStepsText = words.kit.setup.connectSteps
 
 /** What to do on the page the step opens, in order. */
 export function ConnectSteps({ items, text }: { items: readonly ReactNode[]; text?: Partial<ConnectStepsText> }) {
@@ -141,16 +139,9 @@ export interface ConnectPermission {
   why?: string
 }
 
-export interface ConnectPermsText {
-  title: string
-  /** The press that shows them, where they are folded away. */
-  see: (count: number) => string
-}
+export type ConnectPermsText = Words['kit']['setup']['connectPerms']
 
-export const connectPermsText: ConnectPermsText = {
-  title: 'Filled in on the page',
-  see: (count) => (count === 1 ? 'See the permission it sets' : `See the ${count} permissions it sets`),
-}
+export const connectPermsText: ConnectPermsText = words.kit.setup.connectPerms
 
 export interface ConnectPermsProps {
   rows: readonly ConnectPermission[]
@@ -226,15 +217,9 @@ export function ConnectFacts({
 
 /* ---- the clipboard -------------------------------------------------------------- */
 
-export interface ConnectClipText {
-  seen: (what: string) => string
-  use: string
-}
+export type ConnectClipText = Words['kit']['setup']['connectClip']
 
-export const connectClipText: ConnectClipText = {
-  seen: (what) => `${what} is on your clipboard`,
-  use: 'Use it',
-}
+export const connectClipText: ConnectClipText = words.kit.setup.connectClip
 
 export interface ConnectClipProps {
   /** What it looks like: A GitHub token. */
@@ -365,22 +350,9 @@ export interface ConnectCan {
   why?: ReactNode
 }
 
-export interface ConnectChecksText {
-  /** Each state, read out after the line. */
-  can: string
-  cannot: string
-  unknown: string
-  checking: string
-  waiting: string
-}
+export type ConnectChecksText = Words['kit']['setup']['connectChecks']
 
-export const connectChecksText: ConnectChecksText = {
-  can: 'it can',
-  cannot: 'it can’t',
-  unknown: 'not known',
-  checking: 'checking',
-  waiting: 'not checked yet',
-}
+export const connectChecksText: ConnectChecksText = words.kit.setup.connectChecks
 
 const said = (state: CanState, t: ConnectChecksText): string => {
   switch (state) {

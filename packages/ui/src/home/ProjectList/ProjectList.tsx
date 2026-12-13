@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { modKey } from '../../foundations/keys'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { TaskStatus } from '../../foundations/vocabulary'
@@ -33,42 +35,9 @@ import s from './ProjectList.module.css'
 /** Past this many projects, the quiet ones fold away. */
 export const QUIET_FOLD = 8
 
-export interface ProjectListText {
-  title: string
-  newProject: string
-  newProjectKbd: string
-  /** Read after a project's name. */
-  yours: (n: number) => string
-  held: (n: number) => string
-  /** Tasks waiting for a free agent, and why: every one the machine runs at once is busy. */
-  /** How many of its tasks wait for a free agent, those tasks by id: the window says what they wait for. */
-  queued: (n: number, ids: ReadonlyArray<string>) => string
-  waiting: (n: number) => string
-  /** Under a project's name, with nothing off: how many tasks are in progress in it. */
-  inProgress: (n: number) => string
-  quiet: (n: number) => string
-  /** The menu at a row's end, read with the project's name. */
-  menu: (project: string) => string
-  talk: string
-  settings: string
-  remove: string
-}
+export type ProjectListText = Words['kit']['home']['projectList'] & { newProjectKbd: string }
 
-export const projectListText: ProjectListText = {
-  title: 'Projects',
-  newProject: 'New project',
-  newProjectKbd: modKey('N'),
-  yours: (n) => (n === 1 ? '1 needs you' : `${n} need you`),
-  held: (n) => `${n} held for a reset`,
-  queued: (n) => `${n} waiting for a free agent`,
-  waiting: (n) => `${n} waiting`,
-  inProgress: (n) => (n === 1 ? '1 task in progress' : `${n} tasks in progress`),
-  quiet: (n) => (n === 1 ? '1 quiet project' : `${n} quiet projects`),
-  menu: (project) => `Manage ${project}`,
-  talk: 'Conversation',
-  settings: 'Project settings',
-  remove: 'Remove from Althar…',
-}
+export const projectListText: ProjectListText = { ...words.kit.home.projectList, newProjectKbd: modKey('N') }
 
 /** A task in progress, as a tick in its project's row: still, when held or waiting. */
 export interface ProjectListTask {
@@ -200,7 +169,7 @@ function Row({ p, t, ways }: { p: ProjectListItem; t: ProjectListText; ways: Row
         <span className={s.yours}>
           <i aria-hidden="true" />
           <span aria-hidden="true">{p.yours}</span>
-          <VisuallyHidden>, {t.yours(p.yours)}</VisuallyHidden>
+          <VisuallyHidden>{t.after(t.yours(p.yours))}</VisuallyHidden>
         </span>
       ) : (
         p.tasks.length > 0 && <WorkTicks tasks={p.tasks} max={5} aria-hidden="true" className={s.ticks} />

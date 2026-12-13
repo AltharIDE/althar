@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskKind, TaskStatus, unreachable } from '../../foundations/vocabulary'
 import { commandGlance } from '../../lib/code/commandGlance'
@@ -46,46 +48,9 @@ export interface BoardChangeMark {
   tone: ChangeMarkTone
 }
 
-export interface BoardCardText {
-  /** A kind's word on the card; a plain task has none. */
-  kind: Record<TaskKind, string>
-  /** A kind's word for a task in the person's own checkout (ADR-091): with Local after it, or Local alone. */
-  local: (kind: string) => string
-  /** The automation whose run it is. */
-  from: (automation: string) => string
-  /** The task whose lead started it (ADR-097). */
-  startedBy: (task: string) => string
-  /** What comes before the parent's title, where the title opens the parent. */
-  startedByLead: string
-  /** What its work goes into, where it isn't the default branch (ADR-093), for a screen reader: the card shows an arrow. */
-  toward: (branch: string) => string
-  /** How many changes it holds, where it holds several (a task is a conversation plus parts). */
-  changes: (count: number) => string
-  /** The worker its task runs on (ADR-103), for a screen reader: the tag shows its name alone. */
-  runsOn: (worker: string) => string
-  /** That worker gone offline, after its name. */
-  offline: string
-  /** An artifact's own chat, said in its kind's place, with the artifact's glyph (ADR-104). */
-  artifact: string
-}
+export type BoardCardText = Words['kit']['board']['boardCard']
 
-export const boardCardText: BoardCardText = {
-  kind: {
-    // A change is the usual kind: unsaid, so the word only shows where a task is something else.
-    [TaskKind.Change]: '',
-    [TaskKind.Review]: 'Review',
-    [TaskKind.Plain]: '',
-  },
-  local: (kind) => (kind === '' ? 'Local' : `${kind} · Local`),
-  from: (automation) => `From ${automation}`,
-  startedBy: (task) => `Started by ${task}`,
-  startedByLead: 'Started by',
-  toward: (branch) => `Toward ${branch}`,
-  changes: (count) => `${count} changes`,
-  runsOn: (worker) => `Runs on ${worker}`,
-  offline: 'Offline',
-  artifact: 'Artifact',
-}
+export const boardCardText: BoardCardText = words.kit.board.boardCard
 
 /** The worker a card's task runs on, where it isn't the home: its name, and whether it is offline now. */
 export interface BoardRunsOn {
@@ -248,7 +213,7 @@ export function StartedBy({
  */
 function RunsOn({ runsOn, text, onOpen }: { runsOn: BoardRunsOn; text: BoardCardText; onOpen: (() => void) | undefined }) {
   const offline = runsOn.offline === true
-  const said = offline ? `${text.runsOn(runsOn.name)}, ${text.offline.toLowerCase()}` : text.runsOn(runsOn.name)
+  const said = offline ? text.runsOnOffline(runsOn.name) : text.runsOn(runsOn.name)
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the card's own button is the keyboard's way in; this only keeps a press on the tag from falling through to nothing
     <p className={cx(s.runsOn, offline && s.runsOnOffline)} title={said} onClick={onOpen}>

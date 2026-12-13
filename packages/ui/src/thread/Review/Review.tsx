@@ -1,4 +1,6 @@
-import { useState, type ReactNode, type RefObject } from 'react'
+import { Children, useState, type ReactNode, type RefObject } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, ModelList, type ModelInfo } from '../../primitives/Model/Model'
@@ -71,92 +73,9 @@ export interface ReviewerInfo {
   meta?: string
 }
 
-export interface ReviewText {
-  label: string
-  round: (n: number) => string
-  severity: Record<Severity, string>
-  verdict: Record<Verdict, string>
-  reviewing: (n: number) => string
-  combine: string
-  tally: {
-    yours: (n: number) => string
-    toLead: (n: number) => string
-    all: (n: number) => string
-    open: (open: number, of: number) => string
-    fixed: (n: number) => string
-    aside: (n: number) => string
-  }
-  byLead: string
-  detail: string
-  needsCall: string
-  disagrees: string
-  haveFixed: string
-  sayWhat: string
-  dismiss: string
-  undo: string
-  reopen: string
-  addReason: string
-  leftToLead: string
-  /** Fixed by the lead, in a round when the consumer says which. */
-  fixedIn: (round?: number) => string
-  askedFix: string
-  toldLead: string
-  setAside: string
-  dismissed: string
-  tellPlaceholder: string
-  reasonPlaceholder: string
-  send: string
-  save: string
-  cancel: string
-  skip: string
-  emptyTell: string
-  emptyReason: string
-  leaveRest: (all: boolean) => string
-  instructions: (name: string) => string
-}
+export type ReviewText = Words['kit']['thread']['review']
 
-export const reviewText: ReviewText = {
-  label: 'Review',
-  round: (n) => `round ${n}`,
-  severity: { [Severity.High]: 'High', [Severity.Medium]: 'Medium', [Severity.Low]: 'Low' },
-  verdict: { [Verdict.Pass]: 'Passed', [Verdict.Changes]: 'Changes requested', [Verdict.Blocked]: 'Blocked' },
-  reviewing: (n) => `${n} reviewers, then combined`,
-  combine: 'Combine',
-  tally: {
-    yours: (n) => `${n} for you`,
-    toLead: (n) => `${n} back to the lead`,
-    all: (n) => `${n} findings`,
-    open: (open, of) => `${open} of ${of} open`,
-    fixed: (n) => `${n} fixed`,
-    aside: (n) => `${n} set aside`,
-  },
-  byLead: 'by the lead',
-  detail: 'Findings',
-  needsCall: 'Needs your call',
-  disagrees: 'disagrees:',
-  haveFixed: 'Have it fixed',
-  sayWhat: 'Say what to do',
-  dismiss: 'Dismiss',
-  undo: 'Undo',
-  reopen: 'Reopen',
-  addReason: 'Add a reason',
-  leftToLead: 'Left to the lead',
-  fixedIn: (round) => (round ? `Fixed by the lead in round ${round}` : 'Fixed by the lead'),
-  askedFix: 'You asked the lead to fix it',
-  toldLead: 'You told the lead',
-  setAside: 'Set aside by the lead',
-  dismissed: 'Dismissed by you',
-  tellPlaceholder: 'What the lead should do instead',
-  reasonPlaceholder: 'Why it doesn’t apply',
-  send: 'Send to the lead',
-  save: 'Save',
-  cancel: 'Cancel',
-  skip: 'Skip',
-  emptyTell: 'Say what the lead should do',
-  emptyReason: 'Write a reason, or skip',
-  leaveRest: (all) => `Leave ${all ? 'them' : 'the rest'} to the lead`,
-  instructions: (name) => `Reviewed with your instructions · ${name}`,
-}
+export const reviewText: ReviewText = words.kit.thread.review
 
 /** A finding you can still act on: nothing has been decided about it. */
 const live = (f: ReviewFinding) => f.state === FindingState.Open || f.state === FindingState.Yours
@@ -169,14 +88,14 @@ function tally(items: readonly ReviewFinding[], pass: boolean, t: ReviewText) {
   const toLead = count(FindingState.ToFix) + count(FindingState.Told) + count(FindingState.Lead)
   const aside = count(FindingState.Aside) + count(FindingState.Dismissed)
   const fixed = count(FindingState.Fixed)
-  const words = (): string => {
+  const said = (): string => {
     if (mine) return t.tally.yours(mine)
     if (toLead && !unsettled) return t.tally.toLead(toLead)
     if (unsettled === items.length) return t.tally.all(items.length)
     if (unsettled) return t.tally.open(unsettled, items.length)
-    return [fixed > 0 && t.tally.fixed(fixed), aside > 0 && t.tally.aside(aside)].filter(Boolean).join(', ')
+    return t.tally.settled(fixed, aside)
   }
-  return { text: words(), mine, unsettled, toLead }
+  return { text: said(), mine, unsettled, toLead }
 }
 
 export interface ReviewProps extends Disclosable {
@@ -319,10 +238,7 @@ export function Review({
             {verdict && (unsettled > 0 || !items.length) && <span className={s.said}>· {t.verdict[verdict]}</span>}
             {/* settled by the lead, it says so in the same words, so a narrow row cuts one phrase rather than two */}
             {items.length > 0 && (
-              <span className={mine ? s.forYou : unsettled ? s.note : s.said}>
-                · {said}
-                {!unsettled && !toLead && <> {t.byLead}</>}
-              </span>
+              <span className={mine ? s.forYou : unsettled ? s.note : s.said}>· {!unsettled && !toLead ? t.byLead(said) : said}</span>
             )}
             {took && <span className={s.took}>· {took}</span>}
           </>
@@ -387,19 +303,11 @@ export function Review({
   )
 }
 
-export interface FindingsReachMenuText {
-  label: string
-  menu: string
+export type FindingsReachMenuText = Words['kit']['thread']['findingsReachMenu'] & {
   option: Record<FindingsReach, ChoiceWords & { short: string }>
-  note: (project: string) => string
 }
 
-export const findingsReachMenuText: FindingsReachMenuText = {
-  label: 'Findings reach you',
-  menu: 'Review findings reach you',
-  option: findingsReachText,
-  note: (project) => `For every review in ${project}`,
-}
+export const findingsReachMenuText: FindingsReachMenuText = { ...words.kit.thread.findingsReachMenu, option: findingsReachText }
 
 const REACHES = [FindingsReach.Stuck, FindingsReach.All, FindingsReach.Learn] as const
 
@@ -480,7 +388,7 @@ function FindingRow({ f, many, pass, canUndo, onAnswer, onUndo, onReason, t }: F
         <p className={s.claim}>{f.claim}</p>
         {f.against && live(f) && (
           <p className={s.against}>
-            <Model model={f.against.model} short /> {t.disagrees} {f.against.text}
+            {Children.toArray(t.disagrees(<Model key="reviewer" model={f.against.model} short />, f.against.text))}
           </p>
         )}
         <Settled

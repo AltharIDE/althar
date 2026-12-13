@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Verdict } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -9,21 +11,9 @@ import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './ReviewLine.module.css'
 
-export interface ReviewLineText {
-  review: string
-  passed: string
-  notes: (count: number) => string
-  findings: (count: number) => string
-  changes: string
-}
+export type ReviewLineText = Words['kit']['thread']['reviewLine']
 
-export const reviewLineText: ReviewLineText = {
-  review: 'Review',
-  passed: 'Passed',
-  notes: (count) => (count === 1 ? '1 note' : `${count} notes`),
-  findings: (count) => (count === 1 ? '1 finding' : `${count} findings`),
-  changes: 'Needs changes',
-}
+export const reviewLineText: ReviewLineText = words.kit.thread.reviewLine
 
 export interface ReviewLineProps extends Disclosable {
   /** Who reviewed. */

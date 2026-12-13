@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Children, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -157,85 +159,9 @@ export function offersFor(request: Pick<PermissionRequest, 'offers' | 'prefix' |
   })
 }
 
-export interface PermissionText {
-  kicker: string
-  /** The command asked for, as the name of its block, which scrolls where it is long. */
-  command: string
-  position: (pos: number, total: number) => string
-  legend: string
-  /** Each answer, as an option. */
-  option: Record<Decision, string>
-  /** Each answer, once given. */
-  decided: Record<Decision, string>
-  scopeLabel: string
-  /** The same, for never allow. */
-  neverScopeLabel: string
-  prefixOption: (prefix: string) => string
-  prefixSaid: (prefix: ReactNode) => ReactNode
-  exact: string
-  inProject: (project: string) => string
-  savedTo: (project: string) => string
-  instead: string
-  insteadPlaceholder: string
-  allow: string
-  deny: string
-  allowAll: (n: number) => string
-  keys: (n: number) => string
-  undo: string
-  stackDone: (allowed: number, denied: number) => string
-  allowedCount: (n: number) => string
-  allowedWho: (byRules: number, byLead: number, project: string) => string
-  /** After an answer someone else gave. */
-  answeredByRule: (rule: string) => string
-  answeredByLead: string
-  /** The kicker of a card that can't be undone. */
-  irreversible: string
-  /** Its no, on the button and once said. */
-  notNow: string
-  notNowSaid: string
-}
+export type PermissionText = Words['kit']['thread']['permission']
 
-export const permissionText: PermissionText = {
-  kicker: 'Needs your permission',
-  command: 'The command, in full',
-  position: (pos, total) => `${pos} of ${total}`,
-  legend: 'Your answer',
-  option: {
-    [Decision.AllowOnce]: 'Yes, this once',
-    [Decision.AllowAlways]: 'Yes, and always allow',
-    [Decision.Deny]: 'No, and say what to do instead',
-    [Decision.DenyAlways]: 'No, and never allow',
-  },
-  decided: {
-    [Decision.AllowOnce]: 'Allowed once',
-    [Decision.AllowAlways]: 'Allowed always',
-    [Decision.Deny]: 'Denied',
-    [Decision.DenyAlways]: 'Denied always',
-  },
-  scopeLabel: 'What to always allow',
-  neverScopeLabel: 'What to never allow',
-  prefixOption: (p) => `commands starting “${p}”`,
-  prefixSaid: (p) => <>commands starting {p}</>,
-  exact: 'this exact command',
-  inProject: (project) => `in ${project}`,
-  savedTo: (project) => `saved to ${project} rules`,
-  instead: 'What to do instead',
-  insteadPlaceholder: 'Say what to do instead',
-  allow: 'Allow',
-  deny: 'Deny',
-  allowAll: (n) => `Allow all ${n}`,
-  keys: (n) => `1–${n} to choose`,
-  undo: 'Undo',
-  stackDone: (allowed, denied) => `Allowed ${allowed}${denied > 0 ? `, denied ${denied}` : ''}`,
-  allowedCount: (n) => `Allowed ${n} requests`,
-  allowedWho: (rules, lead, project) =>
-    [rules > 0 && `${rules} by ${project}’s rules`, lead > 0 && `${lead} by the lead`].filter(Boolean).join(', '),
-  answeredByRule: (rule) => `by ${rule}`,
-  answeredByLead: 'by the lead',
-  irreversible: 'Can’t be undone',
-  notNow: 'Not now',
-  notNowSaid: 'Not now.',
-}
+export const permissionText: PermissionText = words.kit.thread.permission
 
 const OFFERS: readonly Decision[] = [Decision.AllowOnce, Decision.AllowAlways, Decision.Deny]
 
@@ -243,7 +169,7 @@ const OFFERS: readonly Decision[] = [Decision.AllowOnce, Decision.AllowAlways, D
 export function scopeSaid(scope: PermissionScope, request: Pick<PermissionRequest, 'prefix' | 'kind'>, t: PermissionText): ReactNode {
   switch (scope) {
     case PermissionScope.Prefix:
-      return request.prefix ? t.prefixSaid(<Code>{request.prefix}</Code>) : t.exact
+      return request.prefix ? Children.toArray(t.prefixSaid(<Code key="prefix">{request.prefix}</Code>)) : t.exact
     case PermissionScope.Exact:
       return t.exact
     case PermissionScope.Kind:
@@ -660,11 +586,7 @@ function By({ who, t }: { who: AnsweredBy; t: PermissionText }) {
     case AllowedBy.Rule:
       return <AskNote>· {t.answeredByRule(who.rule)}</AskNote>
     case AllowedBy.Lead:
-      return (
-        <AskNote>
-          · {t.answeredByLead} <Model model={who.lead} short />
-        </AskNote>
-      )
+      return <AskNote>· {Children.toArray(t.answeredByLead(<Model key="lead" model={who.lead} short />))}</AskNote>
     default:
       return unreachable(who)
   }
@@ -924,16 +846,12 @@ export type AllowedItem = { id: string; /** The step it came from, where there a
   | { by: AllowedBy.Lead; /** The lead that allowed it, and why. */ lead: ModelInfo; why: string }
 )
 
-function Who({ item }: { item: AllowedItem }) {
+function Who({ item, t }: { item: AllowedItem; t: PermissionText }) {
   switch (item.by) {
     case AllowedBy.Rule:
       return <>{item.rule}</>
     case AllowedBy.Lead:
-      return (
-        <>
-          <Model model={item.lead} short />: {item.why}
-        </>
-      )
+      return <>{Children.toArray(t.allowedByLead(<Model key="lead" model={item.lead} short />, item.why))}</>
     default:
       return unreachable(item)
   }
@@ -967,7 +885,7 @@ export function Allowed({ items, project, text, ...disclosure }: AllowedProps) {
               {it.step !== undefined && <span className={s.allowedStep}>{it.step}</span>}
               <code className={s.allowedCmd}>{it.cmd}</code>
               <span className={s.allowedBy}>
-                <Who item={it} />
+                <Who item={it} t={t} />
               </span>
             </li>
           ))}

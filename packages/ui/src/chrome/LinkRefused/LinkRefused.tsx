@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
@@ -35,35 +37,16 @@ export type LinkRefusal =
   /** `looking` while Althar looks again, as Try again asked. */
   | { readonly kind: 'failed'; readonly why: string; readonly looking?: boolean }
 
-export interface LinkRefusedText {
-  unknown: string
+export type LinkRefusedText = Omit<Words['kit']['chrome']['linkRefused'], 'unknownWhat' | 'severalWhat'> & {
   /** How a link to what it names can be followed: by adding it, then opening the link again. */
   unknownWhat: (project: ReactNode) => ReactNode
-  several: string
   severalWhat: (project: ReactNode) => ReactNode
-  unread: string
-  noProject: string
-  /** A link longer than it may be: its task, mostly, and, rarely, its project or the whole link. */
-  tooLong: (most: number) => string
-  command: string
-  close: string
-  newProject: string
-  tryAgain: string
 }
 
 export const linkRefusedText: LinkRefusedText = {
-  unknown: 'This project isn’t in Althar',
-  unknownWhat: (project) => <>Add {project} as a project, then open the link again.</>,
-  several: 'Which project is it for?',
-  severalWhat: (project) => <>{project} is in more than one project.</>,
-  unread: 'This link can’t be opened',
-  noProject: 'It doesn’t say which project the task is for.',
-  tooLong: (most) =>
-    `It’s longer than a link can be: a task may be at most ${most.toLocaleString('en-US')} characters. Copy the text into the project’s composer instead.`,
-  command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
-  close: 'Close',
-  newProject: 'New project',
-  tryAgain: 'Try again',
+  ...words.kit.chrome.linkRefused,
+  unknownWhat: (project) => Children.toArray(words.kit.chrome.linkRefused.unknownWhat(project)),
+  severalWhat: (project) => Children.toArray(words.kit.chrome.linkRefused.severalWhat(project)),
 }
 
 export interface LinkRefusedProps {

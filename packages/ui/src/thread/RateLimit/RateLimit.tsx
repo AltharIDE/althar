@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { Children, useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { LimitAnswer, unreachable } from '../../foundations/vocabulary'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
@@ -35,58 +37,9 @@ export type RateLimitResult =
   | { kind: LimitAnswer.Again }
   | { kind: LimitAnswer.Skipped }
 
-export interface RateLimitText {
-  kicker: string
-  /** Whose limit, and until when; null where it didn't say. */
-  what: (runtime: string, resets: string | null) => string
-  /** What it paused, around the list of paused work. */
-  paused: (items: ReactNode) => ReactNode
-  /** Between items of that list: before item i of n. */
-  separator: (i: number, n: number) => string
-  /** Every model it could move to is out too. */
-  noneFree: string
-  continueWith: string
-  choose: string
-  /** The menu's heading, for one piece of work paused or several. */
-  menu: (several: boolean) => string
-  /** Under the menu's heading, where there is something to say: that several move together. */
-  note: (several: boolean) => string | undefined
-  wait: (resets: string) => string
-  again: (runtime: string) => string
-  moved: (model: string) => string
-  /** Beside what was answered, where there is something to add; none by default. */
-  movedNote?: string
-  waiting: (resets: string) => string
-  waitingNote?: string
-  /** On work that waits on its own, kept waiting: opens the card again, to move it on after all. */
-  reopen: string
-  tryingAgain: (runtime: string) => string
-  /** Go on without the step: for a review. */
-  skip: string
-  skipped: string
-  skippedNote?: string
-}
+export type RateLimitText = Words['kit']['thread']['rateLimit']
 
-export const rateLimitText: RateLimitText = {
-  kicker: 'Out of usage',
-  what: (runtime, resets) =>
-    resets === null ? `${runtime} reached its usage limit.` : `${runtime} reached its usage limit, until ${resets}.`,
-  paused: (items) => <>Paused {items}.</>,
-  separator: (i, n) => (i === n - 1 ? ' and ' : ', '),
-  noneFree: 'No other model is free now.',
-  continueWith: 'Continue with',
-  choose: 'Choose another model',
-  menu: (several) => (several ? 'Move the paused work to' : 'Continue the step with'),
-  note: (several) => (several ? 'Moves the lead and every paused step' : undefined),
-  wait: (resets) => `Wait until ${resets}`,
-  again: (runtime) => `Try ${runtime} again`,
-  moved: (model) => `Moved to ${model}`,
-  waiting: (resets) => `Waiting until ${resets}`,
-  reopen: 'Pick another model',
-  tryingAgain: (runtime) => `Trying ${runtime} again`,
-  skip: 'Skip the review',
-  skipped: 'Skipped the review',
-}
+export const rateLimitText: RateLimitText = words.kit.thread.rateLimit
 
 export type RateLimitProps = RootProps<
   'div',
@@ -219,13 +172,15 @@ export function RateLimit({
     <AskCard icon="clock" kicker={t.kicker} who={step} what={t.what(runtime, resets)} quiet={held} className={className} {...rest}>
       {affects.length > 0 && (
         <p className={s.meta}>
-          {t.paused(
-            affects.map((a, i) => (
-              <span key={a.id}>
-                {i > 0 && t.separator(i, affects.length)}
-                {a.label} (<Model model={a.model} short />)
-              </span>
-            )),
+          {Children.toArray(
+            t.paused(
+              affects.map((a, i) => (
+                <span key={a.id}>
+                  {i > 0 && t.separator(i, affects.length)}
+                  {a.label} (<Model model={a.model} short />)
+                </span>
+              )),
+            ),
           )}
         </p>
       )}
@@ -258,7 +213,7 @@ export function RateLimit({
                 </Menu>
               )}
             >
-              {t.continueWith} <Model model={picked.model} short className={s.picked} />
+              {Children.toArray(t.continueWith(<Model key="model" model={picked.model} short className={s.picked} />))}
             </SplitButton>
           )}
           {waiting && (

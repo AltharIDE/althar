@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useTheme } from '../../lib/dom/theme'
 import { Choices } from '../../primitives/Choices/Choices'
@@ -17,22 +19,9 @@ import s from './ReviewSeal.module.css'
  * consumer's, in the head of what holds this.
  */
 
-export interface ReviewSealText {
-  /** The pull request, for a screen reader. */
-  pullRequest: string
-  /** What the seal's looks are chosen with. */
-  look: string
-  styles: Record<SealStyle, string>
-  /** What goes out while it is off. */
-  alone: string
-}
+export type ReviewSealText = Words['kit']['setup']['reviewSeal']
 
-export const reviewSealText: ReviewSealText = {
-  pullRequest: 'A pull request as GitHub shows it',
-  look: 'Seal',
-  styles: { ring: 'Ring', wax: 'Wax', colophon: 'Colophon' },
-  alone: 'Pull requests go out with only their description.',
-}
+export const reviewSealText: ReviewSealText = words.kit.setup.reviewSeal
 
 /** A pull request to show the seal on, as the code host would. */
 export interface ReviewSealSample {

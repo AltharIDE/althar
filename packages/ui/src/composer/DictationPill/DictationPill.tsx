@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -25,34 +27,9 @@ import s from './DictationPill.module.css'
 
 export type DictationPillPhase = 'listening' | 'writing' | 'written' | 'failed'
 
-export interface DictationPillText {
-  open: string
-  close: string
-  stop: string
-  discard: string
-  back: string
-  keep: string
-  retry: string
-  writing: string
-  /** Before anything is heard. */
-  nothing: string
-  failed: (said: string) => string
-  edit: string
-}
+export type DictationPillText = Words['kit']['composer']['dictationPill']
 
-export const dictationPillText: DictationPillText = {
-  open: 'Show all of what you said',
-  close: 'Make it small',
-  stop: 'Stop and write it down',
-  discard: 'Throw it away',
-  back: 'Back to it',
-  keep: 'Keep it for later',
-  retry: 'Try again',
-  writing: 'Writing it down…',
-  nothing: 'Listening…',
-  failed: (said) => `${said} not written down`,
-  edit: 'What you said',
-}
+export const dictationPillText: DictationPillText = words.kit.composer.dictationPill
 
 export interface DictationPillProps {
   phase: DictationPillPhase

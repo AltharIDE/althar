@@ -1,5 +1,7 @@
 import type { MouseEvent, ReactElement } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -31,21 +33,9 @@ import s from './SettleWays.module.css'
  * first: what the person decides for the change that merged.
  */
 
-export interface SettleWaysText {
-  done: string
-  keep: string
-  ship: string
-  fix: string
-  leave: string
-}
+export type SettleWaysText = Words['kit']['board']['settleWays']
 
-export const settleWaysText: SettleWaysText = {
-  done: 'Done',
-  keep: 'Keep for later',
-  ship: 'Ship',
-  fix: 'Fix it',
-  leave: 'Leave it',
-}
+export const settleWaysText: SettleWaysText = words.kit.board.settleWays
 
 export type SettleWaysProps = RootProps<
   'span',
@@ -80,8 +70,8 @@ const hinted = (hint: string | undefined, control: ReactElement) =>
   hint === undefined ? control : <Tooltip label={hint}>{control}</Tooltip>
 
 /** What a glyph does, on hover: its name first, as it is all the glyph says. */
-const named = (name: string, hint: string | undefined, control: ReactElement) => (
-  <Tooltip label={hint === undefined ? name : `${name}: ${hint}`}>{control}</Tooltip>
+const named = (name: string, hint: string | undefined, say: SettleWaysText['named'], control: ReactElement) => (
+  <Tooltip label={hint === undefined ? name : say(name, hint)}>{control}</Tooltip>
 )
 
 export function SettleWays({
@@ -155,6 +145,7 @@ export function SettleWays({
           named(
             t.keep,
             keepHint,
+            t.named,
             <button {...part('keep', onKeep)} aria-label={t.keep}>
               {busy === 'keep' ? <Spinner size="small" /> : <Icon name="pin" size={12} />}
             </button>,
@@ -173,6 +164,7 @@ export function SettleWays({
         named(
           t.keep,
           keepHint,
+          t.named,
           <IconButton
             icon="pin"
             label={t.keep}
@@ -187,6 +179,7 @@ export function SettleWays({
         named(
           t.done,
           doneHint,
+          t.named,
           <IconButton
             icon="check"
             label={t.done}

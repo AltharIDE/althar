@@ -1,4 +1,6 @@
-import { useId, useState } from 'react'
+import { Children, useId, useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
@@ -9,47 +11,9 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Popover } from '../../primitives/Popover/Popover'
 import s from './PresetOffer.module.css'
 
-export interface PresetOfferText {
-  keep: string
-  nearly: (preset: string) => string
-  /** What the form is, for assistive technology. */
-  label: string
-  name: string
-  /** Under the name: what keeping it does. */
-  what: string
-  /** Where the parts are a built-in preset but for one thing: what they are. */
-  near: (preset: string, differs: string) => string
-  save: string
-  gotIt: string
-  decline: string
-  kept: (name: string) => string
-  undo: string
-  /** Where Keep failed and said nothing of why. */
-  failed: string
-  /** Behind the info mark: what parts and presets are. */
-  aboutLabel: string
-  parts: string
-  presets: string
-}
+export type PresetOfferText = Words['kit']['coordinator']['presetOffer']
 
-export const presetOfferText: PresetOfferText = {
-  keep: 'Keep as a preset',
-  nearly: (preset) => `Nearly ${preset}`,
-  label: 'Keep as a preset',
-  name: 'Preset name',
-  what: 'New tasks can start from these parts: where it works, who checks it, how it ends, and who leads it.',
-  near: (preset, differs) => `These are ${preset}, ${differs}.`,
-  save: 'Keep',
-  gotIt: 'Got it',
-  decline: 'Don’t offer again',
-  kept: (name) => `Kept as ${name}`,
-  undo: 'Undo',
-  failed: 'It wasn’t kept. Try again.',
-  aboutLabel: 'What are parts and presets?',
-  parts: 'are how a task runs: where it works, who checks it, how it ends, and who leads it. This card shows them.',
-  presets:
-    'is a named set of parts a new task starts from, like Change or Prototype. Changing a task’s parts later never changes its preset. Yours are in Settings › Presets.',
-}
+export const presetOfferText: PresetOfferText = words.kit.coordinator.presetOffer
 
 export interface PresetOfferProps {
   /** The name it offers, in plain words, the person's to change before keeping it. */
@@ -172,12 +136,8 @@ export function PresetOffer({ name, near, kept, onKeep, onDecline, onUndo, text 
         placement="above"
         card={
           <span className={s.about}>
-            <span>
-              <b>Parts</b> {t.parts}
-            </span>
-            <span>
-              <b>A preset</b> {t.presets}
-            </span>
+            <span>{Children.toArray(t.parts((term) => <b>{term}</b>))}</span>
+            <span>{Children.toArray(t.presets((term) => <b>{term}</b>))}</span>
           </span>
         }
       >

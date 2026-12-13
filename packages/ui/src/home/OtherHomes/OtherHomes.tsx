@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -20,17 +22,9 @@ export interface OtherHome {
   yours: number
 }
 
-export interface OtherHomesText {
-  /** The line's name, said before it. */
-  label: string
-  /** A home's button, read whole: studio, 2 things need you there. */
-  home: (name: string, yours: number) => string
-}
+export type OtherHomesText = Words['kit']['home']['otherHomes']
 
-export const otherHomesText: OtherHomesText = {
-  label: 'In your other homes',
-  home: (name, yours) => `${name}, ${yours === 1 ? '1 thing needs you' : `${yours} things need you`} there`,
-}
+export const otherHomesText: OtherHomesText = words.kit.home.otherHomes
 
 export type OtherHomesProps = RootProps<
   'nav',

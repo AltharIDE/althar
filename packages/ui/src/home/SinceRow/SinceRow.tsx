@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -14,14 +16,9 @@ import s from './SinceRow.module.css'
  * stretched over the row, as a running task's title is.
  */
 
-export interface SinceRowText {
-  /** Read before the task's number, which is shown alone. */
-  task: string
-  /** Whose it is, when it is every project's: Leads answered 9 asks. */
-  everywhere: string
-}
+export type SinceRowText = Words['kit']['home']['sinceRow']
 
-export const sinceRowText: SinceRowText = { task: 'Task', everywhere: 'All projects' }
+export const sinceRowText: SinceRowText = words.kit.home.sinceRow
 
 export type SinceRowProps = RootProps<
   'div',
