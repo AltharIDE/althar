@@ -613,10 +613,28 @@ export const ReadyPrTowardMain: Story = {
   render: () => <Toward defaultEnd={TaskEnd.ReadyPr} />,
 }
 
-/** The same ending on a narrow card: the label keeps its place and the picker truncates, never running under it. */
+/** The same ending on a narrow card: the label keeps its place and the branch goes under the ending's name. */
 export const ReadyPrTowardMainNarrow: Story = {
   render: () => (
     <div style={{ width: 420 }}>
+      <Toward defaultEnd={TaskEnd.ReadyPr} />
+    </div>
+  ),
+}
+
+/** A branch name longer than the row: it truncates inside its button, whole on hover, its chevron still there. */
+export const ReadyPrTowardLongBranchNarrow: Story = {
+  render: () => (
+    <div style={{ width: 420 }}>
+      <Toward defaultEnd={TaskEnd.ReadyPr} toward="feature/onboarding-with-a-much-longer-name-than-the-row" />
+    </div>
+  ),
+}
+
+/** The narrowest card: the ending goes under its label. */
+export const ReadyPrTowardMainNarrowest: Story = {
+  render: () => (
+    <div style={{ width: 260 }}>
       <Toward defaultEnd={TaskEnd.ReadyPr} />
     </div>
   ),

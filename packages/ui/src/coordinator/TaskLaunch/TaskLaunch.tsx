@@ -1074,7 +1074,7 @@ export function TaskLaunch({
                         label={t.endLabel}
                         width={420}
                         onOpenChange={onOpenChange}
-                        trigger={<button type="button" aria-label={`${t.endLabel}: ${t.end[end].title}`} />}
+                        trigger={<button type="button" aria-label={`${t.endLabel}: ${t.end[end].title}`} title={t.end[end].title} />}
                       >
                         <MenuRadioGroup label={t.endLabel} value={end} onChange={(v) => setEnd(ENDS.find((x) => x === v) ?? end)}>
                           {ENDS.map((x) => (
