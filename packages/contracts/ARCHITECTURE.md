@@ -23,7 +23,7 @@ The versioned client and runtime schemas of [docs/architecture/02](../../docs/ar
 | `api/internal.ts` | Pieces more than one module uses that the package doesn't export |
 | `versions/open.ts` | Unions a newer home may add to, as an older client reads them (`OpenLiterals`, `OpenUnion`, `KnownArray`, `KnownOrNull`) |
 | `versions/errorCodes.ts` | What went wrong as a code (`ErrorCode`): an open union of stable names, each with the facts its words need, which an `ApiError` carries as `code` and a client reads as `HeardCode`, where one that doesn't read is `Unknown` |
-| `words/errorWords.ts` | What a client says of a code (`codeWords`), and of an error (`errorWords`: its code's words, else its home's message); `codedError`, an error made of a code that can be sent (`SentCode`), as a home or a client makes one; `sendable`, an error without a code it can't send |
+| `words/errorWords.ts` | What a client says of a code (`codeWords`, its sentences in `@althar/words`), and of an error (`errorWords`: its code's words, else its home's message); `codedError`, an error made of a code that can be sent (`SentCode`), as a home or a client makes one; `sendable`, an error without a code it can't send |
 | `api.schema.json` | The wire, as JSON Schema: every call, command and stream, written by `bun run snapshot` and checked against the contract by a test |
 | `protocol/transport.ts` | Effect RPC over a message port: the port shapes each side has, a protocol for each, and a client that refuses a call before it goes (`refusingCalls`) |
 | `pictures/pictures.ts` | What a picture's bytes say it is (PNG, JPEG, GIF or WebP) and how big it is, and what a message's images may be (`MESSAGE_IMAGES`): pure, so the runtime and the window check images alike |
