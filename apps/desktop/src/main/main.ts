@@ -17,7 +17,7 @@ import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
 import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
-import { putLanguageInUse } from './preferences/language'
+import { putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
 import { startHomeConnections } from './homes/main'
 import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
@@ -199,7 +199,8 @@ const changeLanguage = (setting: string) => {
   const next = putLanguageInUse(setting)
   sayMenu()
   runtime.post({ type: 'language', locale: next })
-  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.reload()
+  // A shot, a canvas export and a worker's preview are left as they are (preferences/language.ts).
+  reloadWindowsForLanguage()
 }
 
 /* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */

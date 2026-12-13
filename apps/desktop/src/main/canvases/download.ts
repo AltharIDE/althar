@@ -10,6 +10,7 @@ import { CANVAS_LIMITS, canvasAddress, type CanvasDownload, type CanvasDownloade
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
 import { BOARD_SCALES, type BoardFormat, boardFileName, boardFormats, drawsAt, sized } from '../../overlay/boardDownload'
+import { spareFromLanguageReload } from '../preferences/language'
 import { BOARD_PRINT, boardOutputs, reserveFolder, safeName, safeStoredPath, storedBoards } from './downloadFiles'
 import { fileIn, manifestAt } from './serve'
 import { canvasNavigation, type CanvasTarget, type Canvases } from './views'
@@ -216,6 +217,8 @@ const draw = async <T>(
       },
     })
     const contents = drawing.webContents
+    // A language change must not reload a canvas that is still being drawn.
+    spareFromLanguageReload(contents)
     const steer = (event: { preventDefault(): void; readonly url: string }) => {
       if (canvasNavigation(event.url, request) !== 'go') event.preventDefault()
     }

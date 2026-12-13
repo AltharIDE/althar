@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { chooseLocale, locale, setLocale } from '@althar/words'
-import { app } from 'electron'
+import { app, BrowserWindow, type WebContents } from 'electron'
 
 /*
  * The language Althar's words are in: the person's setting, else the first of the system's languages there is a locale
@@ -29,4 +29,34 @@ export const putLanguageInUse = (setting: string): string => {
   const forced = __ALTHAR_TEST_HOOKS__ ? process.env.ALTHAR_LOCALE : undefined
   setLocale(forced === undefined || forced === '' ? chooseLocale(setting, app.getPreferredSystemLanguages()) : forced)
   return locale
+}
+
+/* A shot, a canvas export or a worker's preview draws off to the side. Reloading it throws away the page it is drawing. */
+const spared = new WeakSet<WebContents>()
+/* An owning window's next navigation, so its preview can tell a language change from the person leaving the page. */
+const reloading = new WeakSet<WebContents>()
+
+/** Leaves this document where it is when the language changes: a shot, a canvas export, a worker's preview. */
+export const spareFromLanguageReload = (contents: WebContents): void => {
+  spared.add(contents)
+}
+
+/** Whether this document's current navigation is the window loading again for a language change. */
+export const reloadingForLanguage = (contents: WebContents): boolean => reloading.has(contents)
+
+/**
+ * Loads each window again in the language now in use. One spared stays as it is. An owning window is marked before it
+ * reloads, and unmarked once that navigation starts, so a preview of it hears the mark and stays open.
+ */
+export const reloadWindowsForLanguage = (): void => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue
+    const contents = window.webContents
+    if (contents.isDestroyed() || spared.has(contents)) continue
+    reloading.add(contents)
+    contents.once('did-start-navigation', () => {
+      reloading.delete(contents)
+    })
+    contents.reload()
+  }
 }
