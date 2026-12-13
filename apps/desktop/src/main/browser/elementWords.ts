@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { Picked } from './picked'
 
 /*
@@ -13,11 +15,10 @@ export const sized = (width: number, height: number): string => `${width} × ${h
 export const sizeLine = (picked: Picked): string => sized(picked.rect.width, picked.rect.height)
 
 /** What something is on: the element at a glance, its words where it has any, and a size, ``On `span.needs` (“x64”), 80 × 24``. */
-export const onLine = (label: string, words: string, size: string): string =>
-  `On \`${label}\`${words === '' ? '' : ` (“${words}”)`}, ${size}`
+export const onLine = (label: string, said: string, size: string): string => words.main.app.elements.on(label, said, size)
 
 /** The element a comment, or a click, is on: ``On `span.needs` (“x64”), 80 × 24``. */
 export const elementLine = (picked: Picked): string => onLine(picked.label, picked.text, sizeLine(picked))
 
 /** The selector that finds it again, ``Selector: `span.needs` ``. */
-export const selectorLine = (selector: string): string => `Selector: \`${selector}\``
+export const selectorLine = (selector: string): string => words.main.app.elements.selector(selector)

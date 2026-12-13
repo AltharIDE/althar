@@ -14,6 +14,7 @@ import {
 import { type RuntimeInfo } from '@althar/ui/composer'
 import { Brand, Lab, labBrand } from '@althar/ui/foundations'
 import { type ModelInfo } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { Client, Start } from '../../data/client'
 import { device } from '../words/device'
@@ -174,8 +175,8 @@ const isNative = (agentId: string, words: string) => AGENT_MAKERS[agentId] !== u
 export const text = {
   agentDefault: agentDefaultName,
   /** Effort levels the agents write as one word. */
-  efforts: { xhigh: 'Extra high' } as Readonly<Record<string, string>>,
-  how: { signed_in: 'signed in', unknown: device.this, signed_out: 'signed out' } satisfies Record<AgentStatus['signIn'], string>,
+  efforts: words.app.conversation.models.efforts,
+  how: words.app.conversation.models.how(device.this) satisfies Record<AgentStatus['signIn'], string>,
 }
 
 export interface Catalog {
@@ -217,7 +218,7 @@ export const effortWord = (name: string): string => text.efforts[name.toLowerCas
 
 /** How a model is reached, said on hover: the agent that runs it, and its account where known. */
 export const viaOf = (agentName: string, account?: string | null): string =>
-  account == null ? `via ${agentName}` : `via ${agentName} · ${account}`
+  account == null ? words.app.conversation.models.via(agentName) : words.app.conversation.models.viaAccount(agentName, account)
 
 /**
  * The agents' models as one list, for the agents a picker offers, but those

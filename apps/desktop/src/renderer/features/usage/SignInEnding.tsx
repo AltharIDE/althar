@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import type { PlanUsage, SignInEnding as Ending } from '@althar/contracts'
 import { SignInEnds } from '@althar/ui/chrome'
+import { words } from '@althar/words'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
@@ -11,7 +12,8 @@ import { clock, useNow } from '../../shared/words/time'
 import { usePlanUsage } from './usePlan'
 
 /** Whose sign-in, as the glossary names an account: the agent, then the account where it has several, Claude Code (work). */
-export const whoseOf = (ending: Ending): string => (ending.several ? `${ending.agentName} (${ending.accountName})` : ending.agentName)
+export const whoseOf = (ending: Ending): string =>
+  ending.several ? words.app.settings.signInEnding.whose(ending.agentName, ending.accountName) : ending.agentName
 
 /** A warning as put aside here: by its sign-in and its stage, so the next stage the runtime raises shows again. */
 const asideKey = (ending: Ending) => `${ending.accountId}\u0000${ending.endsAt}\u0000${ending.stage}`

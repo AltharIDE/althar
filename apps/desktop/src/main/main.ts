@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { words } from '@althar/words'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { followAppearance } from './windows/appearance'
@@ -276,7 +277,7 @@ const windows = startWindows({
   // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
   // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
   lastClosed: () => {
-    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    if (process.platform !== 'darwin') computers.stop(words.main.processes.computer.windowClosed)
     quit.lastClosed()
   },
   opened: usage.windowOpened,
@@ -457,7 +458,7 @@ void ready.then(() => {
 
 // Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
-  computers.stop('The Althar window closed.')
+  computers.stop(words.main.processes.computer.windowClosed)
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
   quit.lastClosed()
@@ -492,7 +493,7 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
-  computers.stop('Althar is quitting.')
+  computers.stop(words.main.processes.computer.quitting)
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)

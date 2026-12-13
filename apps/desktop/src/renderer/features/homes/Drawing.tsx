@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode } from 'react'
 import { PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
 import { Icon, ProjectInk, ProjectMark } from '@althar/ui/foundations'
 import { Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, LiveDot, Problem } from '@althar/ui/primitives'
 import { SetupBoard, SetupField, SetupMethod, type SetupStage } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { device } from '../../shared/words/device'
 import { OptionFields } from './ConnectHome'
@@ -17,6 +18,13 @@ import s from './Connect.module.css'
  * becomes a home; and the fields it asks for.
  */
 
+const text = words.app.connections.drawing
+
+/* Programs and commands, as they are typed: not words. */
+const SSH = 'ssh'
+const PROGRAM = 'althar-host'
+export const PAIR_COMMAND = 'althar-host pair'
+
 export type View = 'intro' | 'setup' | 'form'
 export type Route = 'ssh' | 'pair'
 
@@ -29,29 +37,29 @@ const SAMPLE = [
 export function Board({ flow, view, stage, how }: { flow: Flow; view: View; stage: SetupStage; how: string }) {
   const intro = view === 'intro'
   const found = flow.found !== null && view === 'form'
-  const name = view === 'form' ? flow.name.trim() : 'Your server'
-  const where = view === 'setup' ? 'Not set up yet' : view === 'form' ? flow.where : ''
+  const name = view === 'form' ? flow.name.trim() : text.yourServer
+  const where = view === 'setup' ? text.notSetUpYet : view === 'form' ? flow.where : ''
   return (
     <SetupBoard
       stage={stage}
       how={how}
       className={s.drawing}
-      here={{ icon: 'computer', name: device.This, where: 'Can sleep' }}
+      here={{ icon: 'computer', name: device.This, where: text.canSleep }}
       there={{
         icon: 'home',
-        name: name === '' ? 'New home' : name,
+        name: name === '' ? text.newHome : name,
         unnamed: name === '',
         ...(intro
           ? {}
           : {
-              where: where === '' ? (flow.method === 'ssh' ? 'user@host' : 'From its pairing code') : where,
+              where: where === '' ? (flow.method === 'ssh' ? text.userAtHost : text.fromCode) : where,
               nowhere: where === '' || view === 'setup',
             }),
         found: found || intro,
         aside: flow.stage === 'connected' && view === 'form' && (
           <span className={s.live}>
             <LiveDot />
-            Open
+            {text.open}
           </span>
         ),
         under: intro && (
@@ -86,40 +94,32 @@ export function Routes({
 }) {
   return (
     <div className={s.setup}>
-      <div className={s.routes} role="radiogroup" aria-label="How to set it up">
+      <div className={s.routes} role="radiogroup" aria-label={text.howToSetUp}>
         <RouteCard
           on={route === 'ssh'}
           onPick={() => onRoute('ssh')}
           icon="terminal"
-          title="Over SSH"
-          line={installs ? 'Althar installs it for you.' : 'Set up there, reached with ssh.'}
-          {...(installs ? { tag: 'Easiest' } : {})}
+          title={text.overSsh}
+          line={installs ? text.installsForYou : text.setUpThere}
+          {...(installs ? { tag: text.easiest } : {})}
         />
-        <RouteCard
-          on={route === 'pair'}
-          onPick={() => onRoute('pair')}
-          icon="globe"
-          title="With a pairing code"
-          line="Set up there, it prints one."
-        />
+        <RouteCard on={route === 'pair'} onPick={() => onRoute('pair')} icon="globe" title={text.withCode} line={text.printsOne} />
       </div>
       {route === 'ssh' && installs ? (
         <div className={s.detail} key="ssh">
           <p className={s.copy}>
-            Any Linux server you can reach with <Code>ssh</Code> from {device.this}: a VPS, a machine at home, a spare box. Althar installs{' '}
-            <Code>althar-host</Code>, starts it so it survives restarts, and connects. Nothing to copy.
+            {Children.toArray(
+              text.anyServerInstalls<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this, <Code key="host">{PROGRAM}</Code>),
+            )}
           </p>
         </div>
       ) : route === 'ssh' ? (
         <div className={s.detail} key="ssh">
-          <p className={s.copy}>
-            Any Linux server where althar-host runs that you can reach with <Code>ssh</Code> from {device.this}. Althar from Flathub can’t
-            install it there, as it doesn’t see your SSH keys.
-          </p>
+          <p className={s.copy}>{Children.toArray(text.anyServerByHand<ReactNode>(<Code key="ssh">{SSH}</Code>, device.this))}</p>
           <p className={s.aside}>
-            Not running there yet?{' '}
+            {text.notRunning}{' '}
             <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
-              Set it up by hand
+              {text.byHand}
               <Icon name="external" size={10} />
             </a>
           </p>
@@ -130,16 +130,14 @@ export function Routes({
             <span className={s.prompt} aria-hidden="true">
               $
             </span>
-            <code className={s.command}>althar-host pair</code>
-            <CopyButton value="althar-host pair" tone="onDark" className={s.termCopy} />
+            <code className={s.command}>{PAIR_COMMAND}</code>
+            <CopyButton value={PAIR_COMMAND} tone="onDark" className={s.termCopy} />
           </div>
-          <p className={s.copy}>
-            On a server where althar-host runs and listens over HTTPS, such as on Tailscale. It prints a code to paste here.
-          </p>
+          <p className={s.copy}>{text.overHttps}</p>
           <p className={s.aside}>
-            Not running there yet?{' '}
+            {text.notRunning}{' '}
             <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
-              Set it up by hand
+              {text.byHand}
               <Icon name="external" size={10} />
             </a>
           </p>
@@ -183,12 +181,12 @@ function RouteCard({
 export function MethodSwitch({ flow, onChange }: { flow: Flow; onChange: (next: Flow['method']) => void }) {
   return (
     <SetupMethod
-      label="Connection method"
+      label={text.method}
       value={flow.method}
       onChange={onChange}
       options={[
-        { value: 'pair', label: 'Pairing code', disabled: flow.busy },
-        { value: 'ssh', label: 'SSH', disabled: flow.busy },
+        { value: 'pair', label: text.pairingCode, disabled: flow.busy },
+        { value: 'ssh', label: text.ssh, disabled: flow.busy },
       ]}
     />
   )
@@ -210,13 +208,13 @@ export function HostField({
 }) {
   return (
     <SetupField
-      label="SSH host"
+      label={text.sshHost}
       help={help}
       problem={flow.problem ?? problem ?? null}
       mono
       value={flow.ssh.target}
       readOnly={readOnly || flow.stage === 'connecting'}
-      placeholder="user@host, or a Host from your SSH config"
+      placeholder={text.hostPlaceholder}
       spellCheck={false}
       autoComplete="off"
       maxLength={4096}
@@ -232,7 +230,7 @@ export function Options({ flow }: { flow: Flow }) {
     <Disclosure>
       <DisclosureTrigger>
         <button type="button" className={s.more}>
-          Connection options <Caret />
+          {text.options} <Caret />
         </button>
       </DisclosureTrigger>
       <Fold bleed={false}>
@@ -245,7 +243,7 @@ export function Options({ flow }: { flow: Flow }) {
 export function CodeField({ flow, focus, help }: { flow: Flow; focus: boolean; help: ReactNode }) {
   return (
     <SetupField
-      label="Pairing code"
+      label={text.pairingCode}
       help={help}
       problem={flow.method === 'pair' && flow.pair.info === null ? flow.pair.problem : null}
       type="password"
@@ -264,12 +262,12 @@ export function CodeField({ flow, focus, help }: { flow: Flow; focus: boolean; h
 export function NameField({ flow }: { flow: Flow }) {
   return (
     <SetupField
-      label="Name"
+      label={text.name}
       value={flow.name}
       maxLength={120}
       disabled={flow.stage === 'connecting' || flow.stage === 'connected'}
       autoComplete="off"
-      placeholder="My server"
+      placeholder={text.namePlaceholder}
       onChange={(event) => flow.setName(event.currentTarget.value)}
     />
   )

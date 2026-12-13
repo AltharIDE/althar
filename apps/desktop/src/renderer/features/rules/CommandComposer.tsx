@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Children, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import type { CommandRule, ProjectRulesView } from '@althar/contracts'
 import { CommandMatch, Icon, type IconName, RulePlace } from '@althar/ui/foundations'
 import { Button, Field, Segmented } from '@althar/ui/primitives'
 import type { CommandPlace } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import s from './CommandComposer.module.css'
 import { isExact, patternOf, withCommand } from './ruleLists'
@@ -24,18 +25,7 @@ export interface CommandAdded {
   readonly match: CommandMatch
 }
 
-export const commandComposerText = {
-  field: 'The command',
-  placeholder: 'gh pr merge',
-  matches: 'Matches',
-  prefix: 'How it starts',
-  exact: 'The whole line',
-  runs: 'When an agent runs it',
-  add: 'Add the command',
-  cancel: 'Cancel',
-  name: { ask: 'Ask me', allow: 'Go ahead', never: 'Never' } satisfies Record<Decision, string>,
-  line: { ask: 'Yes or no, each time', allow: 'It runs without asking', never: 'Refused, every time' } satisfies Record<Decision, string>,
-}
+export const commandComposerText = words.app.settings.commandComposer
 
 const t = commandComposerText
 
@@ -48,19 +38,16 @@ const PLACE = { ask: RulePlace.Ask, allow: RulePlace.Allow, never: RulePlace.Nev
 /** Which wins where two rules catch a command: Never, then Ask me, then Go ahead. */
 const RANK: Record<Decision, number> = { never: 3, ask: 2, allow: 1 }
 
-const code = (words: string) => <code className={s.inline}>{words}</code>
+/** A command as its sentence shows it: keyed, as one element of the sentence's parts. */
+const code = (command: string) => (
+  <code key="command" className={s.inline}>
+    {command}
+  </code>
+)
 
 /** What the rule will do, in a line. */
-const doing = (decision: Decision, pattern: string, exact: boolean): ReactNode => {
-  const what = exact ? <>exactly {code(pattern)}</> : <>{code(pattern)} and anything after it</>
-  return decision === 'ask' ? (
-    <>Asks you before {what}</>
-  ) : decision === 'allow' ? (
-    <>Runs {what} without asking</>
-  ) : (
-    <>Refuses {what}, every time</>
-  )
-}
+const doing = (decision: Decision, pattern: string, exact: boolean): ReactNode =>
+  Children.toArray(t.doing[decision][exact ? 'exact' : 'prefix'](code(pattern)))
 
 /** A line of several commands, joined or piped, or one run inside another: a rule by how a command starts reads each alone. */
 const joined = (pattern: string): boolean => /&&|\|\||[;|&\n`]|\$\(/.test(pattern)
@@ -75,22 +62,10 @@ const broaderOf = (rules: ReadonlyArray<CommandRule>, pattern: string): CommandR
 const besideOf = (strongest: CommandRule | undefined, decision: Decision): ReactNode => {
   if (strongest === undefined) return null
   if (RANK[strongest.decision] > RANK[decision])
-    return (
-      <span data-tone="warn">
-        {code(strongest.pattern)} says {t.name[strongest.decision]}, which wins: this would change nothing
-      </span>
-    )
+    return <span data-tone="warn">{Children.toArray(t.losesTo(code(strongest.pattern), t.name[strongest.decision]))}</span>
   if (RANK[strongest.decision] === RANK[decision])
-    return (
-      <span data-tone="warn">
-        {code(strongest.pattern)} already says {t.name[strongest.decision]}: this would change nothing
-      </span>
-    )
-  return (
-    <span>
-      Wins over {code(strongest.pattern)}, which says {t.name[strongest.decision]}
-    </span>
-  )
+    return <span data-tone="warn">{Children.toArray(t.sameAs(code(strongest.pattern), t.name[strongest.decision]))}</span>
+  return <span>{Children.toArray(t.winsOver(code(strongest.pattern), t.name[strongest.decision]))}</span>
 }
 
 /** The three outcomes, side by side, as radios: one tab stop, arrows move and choose. */
@@ -202,13 +177,11 @@ export function CommandComposer({
             {problem}
           </span>
         ) : same ? (
-          <span data-tone="warn">
-            {code(pattern)} already says {t.name[decision]}
-          </span>
+          <span data-tone="warn">{Children.toArray(t.already(code(pattern), t.name[decision]))}</span>
         ) : (
           <>
             <span>{doing(decision, pattern, exact)}</span>
-            {changes !== undefined && <span>Its rule now says {t.name[changes.decision]}; this changes it</span>}
+            {changes !== undefined && <span>{t.changes(t.name[changes.decision])}</span>}
             {besideOf(strongest, decision)}
           </>
         )}

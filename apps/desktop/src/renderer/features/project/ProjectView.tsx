@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { MessageMotion } from '../../shared/thread/MessageMotion'
 import { useSearchReveal } from '../finder/revealSearch'
 import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
@@ -134,34 +135,7 @@ import { usePreferences } from '../../shared/window/usePreferences'
  * its task.
  */
 
-export const text = {
-  /** Dictation carried once the person leaves the coordinator: whose it is, and putting another thread's here. */
-  carriedTo: (project: string) => `To the coordinator · ${project}`,
-  carriedSend: 'Send to the coordinator',
-  carriedTake: 'Move it to the coordinator',
-  project: 'Project',
-  conversation: 'Conversation',
-  coordinator: 'Coordinator',
-  placeholder: 'Tell the coordinator something',
-  /** Another agent's model, picked: nothing happens until the person says something. */
-  handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
-  keep: (from: string) => `Keep ${from}`,
-  queued: 'Queued',
-  queue: (n: number) => (n === 1 ? 'Queued' : `${n} queued`),
-  placeholderBusy: 'Add to the queue, or interrupt the coordinator',
-  placeholderBusySteer: 'Steer the coordinator, or add to the queue',
-  /** Whose usage the composer's ring says, under the context. */
-  usageHeading: 'Today',
-  signedOut: (agent: string, instead: string) => `${agent} isn't signed in. Using ${instead}.`,
-  signIn: 'Sign in again',
-  needsAgent: 'No agent is signed in.',
-  signOneIn: 'Sign one in',
-  dismiss: 'Dismiss',
-  boardFailed: 'Althar couldn’t read the board.',
-  olderFailed: 'Althar couldn’t load older tasks.',
-  boardReading: 'Reading the board',
-  width: 'Width of the conversation',
-}
+export const text = words.app.projects.projectView
 
 /** The class names given, those that apply. */
 const classes = (...names: ReadonlyArray<string | false | undefined>) => names.filter(Boolean).join(' ')
@@ -823,9 +797,9 @@ export function ProjectView({
           setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
-            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
+            modelCommandOf(models, text.coordinatorInSentence, model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
-          interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
+          interruptCommandOf(busy, text.coordinatorInSentence, () => void model.interrupt()),
           clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
         )
 

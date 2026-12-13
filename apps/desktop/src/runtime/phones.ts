@@ -6,6 +6,7 @@ import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { Clock, Effect, Exit, Scope } from 'effect'
 
 /*
@@ -132,12 +133,7 @@ export const phonesIn = (profile: string, host: Host) =>
         .pipe(
           Scope.provide(scope),
           Effect.tapError(() => Scope.close(scope, Exit.void)),
-          Effect.mapError(() =>
-            failed(
-              'port_taken',
-              `Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`,
-            ),
-          ),
+          Effect.mapError(() => failed('port_taken', words.main.processes.phones.portTaken(port))),
         )
       open = scope
     })

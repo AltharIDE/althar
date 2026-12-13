@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
@@ -37,17 +38,14 @@ import s from './Card.module.css'
 /** How long a plan waits before it starts on its own where its card doesn't say: the runtime's countdown unless the person changed it. */
 export const COUNTDOWN = 25
 
-/** A task done, as its card in the coordinator's thread says it: what you asked for there is ready. Its header and the board say Done. */
-const READY = 'Ready'
-
 export const text = {
   label: stepText.label,
-  status: { ...taskStatusText, [TaskStatus.Done]: READY },
+  status: { ...taskStatusText, [TaskStatus.Done]: words.app.projects.card.ready },
   now: stepText.now,
   /** A small change's card, as Team's dialog entry elsewhere is named. */
-  changeTeam: 'Change the team…',
+  changeTeam: words.app.projects.card.changeTeam,
   /** A task discarded once it had begun: its card's word. */
-  discarded: 'Discarded',
+  discarded: words.app.projects.card.discarded,
 }
 
 const STATUS: Readonly<Record<TaskCardContent['phase'], TaskStatus>> = {

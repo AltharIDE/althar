@@ -1,4 +1,5 @@
 import type { AttentionEvent } from '@althar/contracts'
+import { words } from '@althar/words'
 import { app, BrowserWindow, Notification, powerMonitor, powerSaveBlocker } from 'electron'
 
 import type { AppPreferences } from '../preferences/appPreferences'
@@ -69,7 +70,7 @@ export const startAttention = (options: AttentionOptions) => {
     )
       return
     const { threadId } = event
-    const title = home === 'local' ? event.title : `${options.homeName(home) ?? 'Another computer'}: ${event.title}`
+    const title = home === 'local' ? event.title : words.main.attention.notifications.fromHome(options.homeName(home), event.title)
     const notification = new Notification({ title, body: event.body, ...soundOf(preferences.now()) })
     notification.on('click', () => {
       shown.drop(threadId, notification)

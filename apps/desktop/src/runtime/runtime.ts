@@ -10,6 +10,7 @@ import type { PageDone } from '@althar/runtime/pageBridge'
 import { AfterOpen, Secrets, signInsOf, startup, lagLogged, watchLag } from '@althar/runtime'
 import { backupsIn, databaseIn, taskRoot } from '@althar/runtime/locations'
 import { type Host, startHost } from '@althar/runtime/host'
+import { words } from '@althar/words'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, Queue, Stream } from 'effect'
 import { net } from 'electron'
 import { keepCompiledNow } from '../startup/compileCache'
@@ -380,8 +381,7 @@ const program = Effect.gen(function* () {
     ).pipe(
       Effect.catchTags({
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
-        ForeignKeyViolations: (failure) =>
-          storeStopped('moving', failure.backup, `Rows in ${failure.tables.join(', ')} point at rows that aren’t there.`),
+        ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, words.main.processes.store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
         DatabaseInUse: () => profileInUse((message) => parent.postMessage(message)),
       }),

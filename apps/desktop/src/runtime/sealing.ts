@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { SecretsUnavailable } from '@althar/runtime'
+import { words } from '@althar/words'
 import { Duration, Effect } from 'effect'
 
 /**
@@ -29,7 +30,7 @@ export const resultOf = (answer: Sealed): Effect.Effect<string, SecretsUnavailab
   answer.value === undefined
     ? Effect.fail(
         new SecretsUnavailable({
-          reason: answer.error ?? 'Althar couldn’t open its keychain.',
+          reason: answer.error ?? words.main.processes.keychain.unopened,
           ...(answer.keyring === true ? { keyring: true } : {}),
           ...(answer.unreadable === true ? { unreadable: true } : {}),
         }),
@@ -56,7 +57,7 @@ export const sealingWith = (
     }).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(15),
-        orElse: () => Effect.fail(new SecretsUnavailable({ reason: 'Althar’s keychain didn’t answer.' })),
+        orElse: () => Effect.fail(new SecretsUnavailable({ reason: words.main.processes.keychain.noAnswer })),
       }),
     )
 

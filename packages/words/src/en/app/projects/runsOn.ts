@@ -1,6 +1,6 @@
-/* Home, a project’s board and what is around them (the other features). */
+/* Where a plan runs (features/project/runsOn.ts). */
 
-import { formats } from '../../formats'
+import { formats } from '../../../formats'
 
 const { number, plural } = formats('en-GB')
 
@@ -85,4 +85,4 @@ const runsOn = {
   unconfirmed: 'Can’t check it now',
 }
 
-export const projects = { runsOn }
+export { runsOn }

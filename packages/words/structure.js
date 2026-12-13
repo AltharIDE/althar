@@ -16,6 +16,8 @@ export const structure = {
     { path: 'en/errors', purpose: 'What a client says of an error’s code' },
     { path: 'en/kit', purpose: 'The UI kit’s words, a file for each of its areas' },
     { path: 'en/app', purpose: 'The window’s words, a file for each of its areas' },
+    { path: 'en/app/projects', purpose: 'Home, a project’s board and what is around them' },
+    { path: 'en/app/shared', purpose: 'What several of the window’s screens say' },
     { path: 'en/main', purpose: 'The words of the processes outside the window: menus, notifications, dialogs, the report' },
   ],
 }

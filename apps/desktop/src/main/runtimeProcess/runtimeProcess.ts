@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { type AttentionEvent, emitterPort } from '@althar/contracts'
 import type { Shot } from '@althar/runtime'
+import { words } from '@althar/words'
 import { app, BrowserWindow, dialog, MessageChannelMain, net, shell, type UtilityProcess, utilityProcess, type WebContents } from 'electron'
 
 import { isStartupStage, type StartupStage } from '../../startup/startup'
@@ -261,7 +262,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       }
       logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
       options.crashed((sender) => sender.keepsStopping(restarts.length, code))
-      dialog.showErrorBox('Althar stopped', `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`)
+      dialog.showErrorBox(words.main.app.runtime.stoppedTitle, words.main.app.runtime.stopped(code))
       // Its report gets a moment to go.
       void options.sendersStopped().finally(() => app.quit())
     })
@@ -319,7 +320,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     connect,
     /** A port to the runtime, for a worker's preview of this computer's home; it fails where none runs. */
     port: () => {
-      if (runtime === undefined) throw new Error('Start the local home before connecting to the worker.')
+      if (runtime === undefined) throw new Error(words.main.app.runtime.startLocalFirst)
       const { port1, port2 } = new MessageChannelMain()
       runtime.postMessage({ type: 'connect' }, [port1])
       return port2

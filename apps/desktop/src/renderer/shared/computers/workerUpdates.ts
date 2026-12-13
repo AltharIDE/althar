@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 
 import { type HomeWorker, type HomeWorkers, workerName } from '@althar/contracts'
 import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { newer } from '../../../homes/homes'
 import type { Client } from '../../data/client'
@@ -25,11 +26,7 @@ import { tasksOf } from './useWorkers'
  * the update under way.
  */
 
-export const updateText = {
-  noneNewer: 'It found no newer release it trusts.',
-  refused: 'Couldn’t ask it to update.',
-  cancelRefused: 'It had started already, so it goes on.',
-}
+export const updateText = words.app.connections.workerUpdates
 
 /**
  * The release a home's workers are brought to: the home's own, as it says it; from an older home, which names none, the

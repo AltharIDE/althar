@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { words } from '@althar/words'
 import { BrowserWindow, type MessagePortMain, session } from 'electron'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -85,7 +86,7 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       reply({ requestHeaders: { ...request.requestHeaders, [PREVIEW_HEADER]: local.secret } })
     })
     const preview = new BrowserWindow({
-      title: 'Preview',
+      title: words.main.app.preview.title,
       backgroundColor: '#ffffff',
       width: 1_080,
       height: 740,

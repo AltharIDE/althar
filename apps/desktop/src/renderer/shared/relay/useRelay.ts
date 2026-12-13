@@ -1,5 +1,6 @@
 import type { RelayReach } from '@althar/contracts'
 import type { RelayMissedView, RelayStage } from '@althar/ui/setup'
+import { datesIn, words } from '@althar/words'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
@@ -17,6 +18,8 @@ import { useFeature } from '../window/features'
 
 export const RELAY = ['relay', 'reach'] as const
 
+const text = words.app.connections.relay
+
 /** How often it is read again: often while it connects, so On comes as it links. */
 const CONNECTING_EVERY = 1_500
 const RESTING_EVERY = 10_000
@@ -33,7 +36,7 @@ export const stageOf = (reach: RelayReach): RelayStage => {
     case 'copied':
       return { kind: 'copied' }
     case 'stopped':
-      return { kind: 'stopped', problem: reach.problem ?? 'Althar’s relay refused this computer.' }
+      return { kind: 'stopped', problem: reach.problem ?? text.refused }
     default:
       return { kind: 'off' }
   }
@@ -42,9 +45,9 @@ export const stageOf = (reach: RelayReach): RelayStage => {
 /** When a phone missed the home, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
 export const missedWhen = (at: number, now: Date = new Date()): string => {
   const then = new Date(at)
-  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  if (then.toDateString() === now.toDateString()) return `today at ${time}`
-  return `on ${then.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`
+  const time = then.toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
+  if (then.toDateString() === now.toDateString()) return text.missedToday(time)
+  return text.missedOn(then.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' }), time)
 }
 
 export interface RelayView {

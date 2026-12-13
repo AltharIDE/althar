@@ -1,6 +1,7 @@
 import { EdgeSpot } from '@althar/ui/foundations'
 import { Choices, Problem, Segmented } from '@althar/ui/primitives'
 import { DockPreview, EdgeHere, EdgeMini, EdgePlaces, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import type { AccentSource, Appearance } from '../../../../main/preferences/appPreferences'
 import { useServices } from '../../../data/Services'
@@ -32,13 +33,15 @@ export interface AppearanceSectionProps {
   readonly edge: EdgePlaceModel
 }
 
+const own = words.app.settings.appearance
+
 export function AppearanceSection({ appIcon, edge }: AppearanceSectionProps) {
   const { preferences, set, failed } = usePreferences()
   const { host } = useServices()
   const accent = systemAccentState(useDesktopChrome(host)?.accent)
   return (
     <>
-      <SettingGroup title={words.theme}>
+      <SettingGroup title={own.theme}>
         <SettingList>
           <SettingRow title={text.theme}>
             {() => (
@@ -127,7 +130,7 @@ function AppIcon({ model }: { model: AppIconModel }) {
   const icon = model.offered.find((one) => one.value === model.icon)
   if (icon === undefined) return null
   return (
-    <SettingGroup title={text.icon} note={words.iconMore}>
+    <SettingGroup title={text.icon} note={own.iconMore}>
       <div className={s.icons}>
         <DockPreview className={s.dock} name={icon.title} picture={<img src={icon.picture} alt="" />} />
         <Choices
@@ -148,9 +151,4 @@ function AppIcon({ model }: { model: AppIconModel }) {
 function Failed({ when, children = text.failed }: { when: boolean; children?: string }) {
   if (!when) return null
   return <Problem className={s.failed}>{children}</Problem>
-}
-
-const words = {
-  theme: 'Theme',
-  iconMore: 'How Althar shows in the Dock. Some are offered only for a season.',
 }

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { Children, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep } from '@althar/contracts'
 import { Model, Problem } from '@althar/ui/primitives'
 import { SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../../data/client'
 import { type MergeStanding, mergeStandingOf } from '../../../data/merges'
@@ -33,9 +34,7 @@ import s from './FastLaneOf.module.css'
  * where it failed: never Merge again while its host holds it.
  */
 
-export const text = {
-  failed: (why: string) => `That didn’t go through. ${why}`,
-}
+export const text = words.app.task.smallChange
 
 type Step = SmallChangeContent['steps'][number]
 const stepOf = (card: SmallChangeContent, key: Step['key']) => card.steps.find((step) => step.key === key)
@@ -232,29 +231,18 @@ export function SmallChangeOf({
   const effort = effortOf(leadStep.agentId, leadStep.model, leadStep.effort ?? null)
   const team = teamLine(`${lead.name}${effort === null ? '' : ` · ${effort}`}`, reviewer === null ? null : reviewer.name)
   const holds = card.afterMerge?.holds ?? 'major'
-  const explain = beforeShip ? (
-    reviewer === null ? (
-      <>
-        Starts at once on <Model model={lead} short />, with no countdown and no reviewer configured.
-      </>
-    ) : (
-      <>
-        Starts at once on <Model model={lead} short />. <Model model={reviewer} short /> reads the change before Ship.
-      </>
-    )
-  ) : when === 'before' && reviewer !== null ? (
-    <>
-      Made a full task: <Model model={reviewer} short /> reads it before it merges.
-    </>
-  ) : when === 'none' || reviewer === null ? (
-    <>
-      Starts at once on <Model model={lead} short />, with no plan, and no review after it merges.
-    </>
-  ) : (
-    <>
-      Starts at once on <Model model={lead} short />, with no plan. You merge it; <Model model={reviewer} short /> then reads what merged,
-      and {holds === 'all' ? 'what it finds comes back here' : 'only something major comes back here'}.
-    </>
+  const leadModel = <Model key="lead" model={lead} short />
+  const reviewerModel = reviewer === null ? null : <Model key="reviewer" model={reviewer} short />
+  const explain = Children.toArray(
+    beforeShip
+      ? reviewerModel === null
+        ? text.explain.noReviewer<ReactNode>(leadModel)
+        : text.explain.beforeShip<ReactNode>(leadModel, reviewerModel)
+      : when === 'before' && reviewerModel !== null
+        ? text.explain.fullTask<ReactNode>(reviewerModel)
+        : when === 'none' || reviewerModel === null
+          ? text.explain.noReview<ReactNode>(leadModel)
+          : text.explain.after<ReactNode>(leadModel, reviewerModel, holds === 'all'),
   )
   // A review set to read after the merge keeps its timing: only the Review stop changes it, so the dialog leaves it out.
   const leadOnly = card.reviewAfterMerge === true || after !== undefined
@@ -285,10 +273,10 @@ export function SmallChangeOf({
         {...(beforeShip
           ? {
               text: {
-                fullTask: 'Small change',
-                beforeMerge: beforeStep?.what ?? 'Review before Ship',
-                stopped: beforeStep?.what ?? 'Review stopped',
-                clear: 'Reviewed before Ship',
+                fullTask: text.fullTask,
+                beforeMerge: beforeStep?.what ?? text.beforeMerge,
+                stopped: beforeStep?.what ?? text.stopped,
+                clear: text.clear,
               },
             }
           : {})}
