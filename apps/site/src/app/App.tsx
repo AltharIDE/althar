@@ -35,6 +35,7 @@ const PAGES: Record<string, ComponentType> = {
   '/privacy': Privacy,
   /** Althar beside another tool (content/compare.ts), and the guides beside them (content/posts/). */
   '/compare/t3-code': Compare,
+  '/compare/conductor': Compare,
   '/compare/conductor-alternatives': Post,
   '/pair': Pair,
   /** The earlier, enterprise-facing page: kept for the company version, linked from nowhere. */

@@ -44,6 +44,7 @@ export const GROUPS = [
     name: 'Compare',
     links: [
       { href: '/compare/t3-code', name: 'Althar vs T3 Code' },
+      { href: '/compare/conductor', name: 'Althar vs Conductor' },
       { href: '/compare/conductor-alternatives', name: 'Conductor alternatives' },
     ],
   },
