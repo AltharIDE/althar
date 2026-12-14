@@ -1,0 +1,21 @@
+diff --git a/dist/permissions/response.js b/dist/permissions/response.js
+index 7603a12..5c9913b 100644
+--- a/dist/permissions/response.js
++++ b/dist/permissions/response.js
+@@ -6,10 +6,15 @@ export function decodeClaudePermissionResponse(response, toolName, input, toolUs
+     if (!offeredOption) {
+         throw new Error(`Permission option was not offered: ${selection.optionId}`);
+     }
+-    return applyClaudePermissionSelection(selection, {
++    const permissionResult = applyClaudePermissionSelection(selection, {
+         toolName,
+         input,
+         toolUseID,
+         durableChangeSet,
+     });
++    // Althar: a refusal says why in the refused call's own result, from the answer's _meta, rather than in a turn after the reply.
++    const refusal = response._meta?.["althar/refusal"];
++    return permissionResult.behavior === "deny" && typeof refusal === "string" && refusal !== ""
++        ? { ...permissionResult, message: refusal.slice(0, 8000) }
++        : permissionResult;
+ }
