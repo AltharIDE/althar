@@ -97,7 +97,8 @@ test('Quitting and opening Althar again twice in a row carries the step on each 
   for (const times of [1, 2]) {
     const { electronApp, page } = await launch(home)
     try {
-      await expect(page.getByText('Nothing needs you')).toBeVisible()
+      await expect(page.getByRole('textbox', { name: 'Ask anything' })).toBeVisible()
+      await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
       await openTask(page)
       await expect(shown(page, CARRIED)).toHaveCount(times)
       await expect(shown(page, CRASHED)).toHaveCount(0)
@@ -138,7 +139,8 @@ test('A runtime killed twice while the step runs pauses it, offering only what f
   inStore(home, (store) => store.exec("UPDATE thread_items SET content = json_remove(content, '$.crashed') WHERE kind = 'notice'"))
   const { electronApp, page } = await launch(home)
   try {
-    await expect(page.getByText('Nothing needs you')).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Ask anything' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
     await openTask(page)
     await expect(shown(page, CARRIED)).toHaveCount(2)
     await expect(shown(page, CRASHED)).toHaveCount(0)

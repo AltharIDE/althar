@@ -13,14 +13,13 @@ import type { ConnectionsModel } from '../connections/useConnections'
 import type { Tracker } from '../project/front'
 import { RulesSection } from '../rules/RulesSection'
 import { ChangedBy } from '../settings/setting/ChangedBy'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, HomeHolds, type Unshown, useHomePlace } from '../homes/HomeHolds'
 import { type RulesModel, useRules } from '../rules/useRules'
 import { CodeSection } from './CodeSection'
 import { GeneralSection } from './GeneralSection'
 import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 import { NotesSection } from './NotesSection'
-import { ProjectQuickCards } from './ProjectQuickCards'
 import { RunningSection } from './RunningSection'
 import { TasksSection } from './TasksSection'
 import { HEADING, PROJECT_GROUPS, type ProjectSection, projectSectionText } from './sections'
@@ -31,8 +30,8 @@ import type { ProjectSettingsModel } from './useProjectSettings'
  * out as Althar's own Settings are: down the side, its sections by what each
  * is about, a violet dot by Code and issues where a connection waits on the
  * person, and at the foot, apart and in red, taking the project out of
- * Althar, which asks first; beside them, the section open, on a sheet of
- * its own. Each change goes out at once, and one that didn't hold says why
+ * Althar, which asks first; beside them, the section open. No quick
+ * cards above them: those are Althar's own. Each change goes out at once, and one that didn't hold says why
  * where it was made. Connecting a code host or tracker opens over the page.
  */
 
@@ -121,26 +120,23 @@ export function ProjectSettingsPage({
         title={open.title}
         headingLevel={HEADING.title}
         side={
-          <>
-            <ProjectQuickCards model={model} onOpen={() => onSection('tasks')} />
-            <SettingsNav
-              label={text.label}
-              groups={PROJECT_GROUPS.map((group) =>
-                group.map((id) => ({
-                  id,
-                  title: projectSectionText[id].title,
-                  icon: projectSectionText[id].icon,
-                  ...(id === 'code' && connectionsNeedYou ? { yours: true } : {}),
-                })),
-              )}
-              value={section}
-              onChange={onSection}
-              // Removed only where the home lets this window: another computer's home keeps its projects' removal to itself.
-              {...(canCall(client, 'RemoveProject')
-                ? { action: { title: text.remove, icon: 'close' as const, danger: true, onSelect: model.askRemove } }
-                : {})}
-            />
-          </>
+          <SettingsNav
+            label={text.label}
+            groups={PROJECT_GROUPS.map((group) =>
+              group.map((id) => ({
+                id,
+                title: projectSectionText[id].title,
+                icon: projectSectionText[id].icon,
+                ...(id === 'code' && connectionsNeedYou ? { yours: true } : {}),
+              })),
+            )}
+            value={section}
+            onChange={onSection}
+            // Removed only where the home lets this window: another computer's home keeps its projects' removal to itself.
+            {...(canCall(client, 'RemoveProject')
+              ? { action: { title: text.remove, icon: 'close' as const, danger: true, onSelect: model.askRemove } }
+              : {})}
+          />
         }
       >
         <ChangedBy projectId={projectId} section={`project/${section}`} />
@@ -200,11 +196,13 @@ function SectionBody({
   list: ConnectionList | null
   onConnect: (opening: Opening) => void
 }) {
+  // Where the project is kept, as General says it.
+  const home = useHomePlace()
   switch (section) {
     case 'general':
       return (
         <HomeHolds changes={['RenameProject', 'SetProjectInk']} unshown={unshown.general}>
-          <GeneralSection model={model} seed={projectId} />
+          <GeneralSection model={model} seed={projectId} home={home} />
         </HomeHolds>
       )
     case 'tasks':

@@ -151,6 +151,49 @@ step to step, with a track of its steps along its head (`features/start`).
 
 Its scenes are demo data, not the person's own.
 
+## The home
+
+The home is where the person asks first: a composer in its middle, what
+needs them under it, and at its side the projects and their chats with no
+project (`features/home`, the kit's `Home`). Of six directions prototyped
+on one branch (a stream, a desk, a quiet room, a centred composer among
+them), the person kept the centred composer and its ideas.
+
+- **Ideas over the composer.** While the composer is empty, a line over it
+  says "Ask Althar to …" and one idea, and every so often, never often, the
+  idea morphs into the next, letter by letter, from a large pool: one of
+  the computer itself with no project (its own words for the system it
+  runs on, This Mac or This PC), one of a project's code with one. Pressing
+  an idea puts it in the composer to go on with. Nothing to press swaps
+  them (`Ideas`, `features/home/ideas.ts`).
+- **Where it goes, then who answers.** The composer's lower row picks the
+  place (`PlacePick`): No project, a chat on this computer, or a project,
+  to its coordinator, with the model picker beside it for a chat. The
+  last place used is picked again. A home that isn't the person's own
+  computer offers only the projects.
+- **Asked of a project,** the words go to its coordinator as its own
+  composer would send them, and the person is taken to its conversation,
+  where they show at once and the coordinator starts on them.
+- **Asked of no project,** a chat starts, open in the middle at once with
+  the person's words, its lead getting ready behind them
+  ([tasks](tasks.md#chats-with-no-project)).
+- **The chats at the side** (`ChatList`): pinned first, then the latest;
+  a live dot while one's lead works, a violet one while it waits on the
+  person; archived ones folded under them. Pin and Archive are on each
+  row's hover and on the chat open's bar, and show at once.
+- **A chat open** takes the middle by the address (`/?chat=`), so the Home
+  tab keeps it, under its bar (`ChatBar`), on the conversation's edges:
+  the way back home, its title, which renames it in place as a task's
+  does, then Pin and its options (Rename, Make it a task in a project,
+  Archive). Back is the crumb, Escape from the chat, or the Home tab
+  pressed on the home. Its composer takes the focus as it opens. A chat
+  reached another way (a thread link, a notification, ⌘K, a call in Needs
+  you) opens there too, a link opened in a window that holds none of it
+  once its thread is read.
+- **With no project,** the person's chats keep the home: once there is a
+  chat, open or archived, the window opens on the home rather than the
+  welcome, so removing the last project takes none of them away.
+
 ## A thread reads in rounds
 
 A task's thread reads as what was asked, what the lead did, and its handoff.
@@ -930,3 +973,4 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
+- 11 Dec 2026: the home asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back home, the chat's title and its options ([The home](#the-home)).

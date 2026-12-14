@@ -73,9 +73,13 @@
   text-align: left;
   color: var(--t-1);
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
 }
 .row:hover {
   background: var(--hover-faint);
+}
+.row:active {
+  background: var(--hover-paper);
 }
 .row .weight,
 .row .heavy {

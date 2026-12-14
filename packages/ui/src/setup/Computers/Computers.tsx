@@ -20,6 +20,8 @@ import cc from '../ControlCenter/ControlCenter.module.css'
 import { AgentsAtOnce, type AgentsAtOnceText, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
 import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
+import { SetupBoard } from '../SetupWalk/SetupBoard'
+import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
@@ -259,6 +261,9 @@ export interface ComputersText {
   hostSteps: { listen: string; enroll: string }
   hostCommands: { listen: string; enroll: string }
   addWaiting: string
+  /** The drawing's worker, before there is one: set up by hand. */
+  addNew: string
+  addByHand: string
   done: string
 }
 
@@ -402,6 +407,8 @@ export const computersText: ComputersText = {
       'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
   },
   addWaiting: 'It shows here once it connects.',
+  addNew: 'New worker',
+  addByHand: 'Set up by hand',
   done: 'Done',
 }
 
@@ -736,7 +743,7 @@ function HomeSheet({
               </SheetFact>
             </div>
           </div>
-          {settings !== undefined && settings !== null && <div className={cx(tt.sheet, s.settings)}>{settings}</div>}
+          {settings !== undefined && settings !== null && <div className={s.settings}>{settings}</div>}
         </div>
       </ControlDetail>
     </div>
@@ -1225,22 +1232,6 @@ function Agents({
   )
 }
 
-/** A step of adding a worker: what to do, and the line to run for it, to copy. */
-function Step({ n, words, command }: { n: number; words: string; command: string }) {
-  return (
-    <li className={s.step}>
-      <span className={s.stepWords}>
-        <span className={s.stepN}>{n}</span>
-        {words}
-      </span>
-      <span className={s.command}>
-        <Code className={s.commandLine}>{command}</Code>
-        <CopyButton value={command} ghost />
-      </span>
-    </li>
-  )
-}
-
 export interface AddWorkerByHandDialogProps {
   /** The home it joins, by name. */
   home: string
@@ -1273,14 +1264,23 @@ export function AddWorkerByHandDialog({ home, enabled, standalone = false, onClo
       description={t.addNote}
       onClose={onClose}
       actions={<Button onClick={onClose}>{t.done}</Button>}
-      width={560}
+      width={660}
+      tall
     >
-      <ol className={s.steps}>
-        {steps.map((step, i) => (
-          <Step key={step.command} n={i + 1} words={step.words} command={step.command} />
-        ))}
-      </ol>
-      <span className={s.waiting}>{t.addWaiting}</span>
+      <div className={s.adding}>
+        <SetupBoard
+          stage="empty"
+          how="https"
+          here={{ icon: 'house', name: home, where: t.homeLine }}
+          there={{ icon: 'worker', name: t.addNew, unnamed: true, where: t.addByHand, nowhere: true, found: false }}
+        />
+        <SetupSteps
+          label={t.addTitle(home)}
+          numbered
+          steps={steps.map((step) => ({ label: step.words, state: 'later', children: <SetupCommand command={step.command} /> }))}
+        />
+        <span className={s.addressHint}>{t.addWaiting}</span>
+      </div>
     </Dialog>
   )
 }

@@ -1,3 +1,4 @@
+/* Where it stands on its own, as in the home's middle, the page lifts it a little more (--composer-lift): one edge, never a second ring. */
 .composer {
   position: relative;
   display: flex;
@@ -7,8 +8,9 @@
   background: var(--paper);
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  box-shadow: var(--lift);
+  box-shadow: var(--composer-lift, var(--lift));
   transition:
+    background var(--fast) var(--ease),
     border-color var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease);
 }
@@ -145,6 +147,7 @@
   border-radius: 7px;
   font-size: 12.5px;
   color: var(--t-2);
+  transition: background var(--fast) var(--ease);
 }
 
 .queued:hover {
@@ -448,7 +451,8 @@
   color: var(--t-3);
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .inputs:hover {
   background: var(--hover-paper);
@@ -457,6 +461,9 @@
 .inputs[aria-expanded='true'] {
   background: var(--pressed-paper);
   color: var(--t-1);
+}
+.inputs:active {
+  transform: scale(var(--scale-press));
 }
 
 /* dictating is you talking, not a warning: ink, with your voice drawn as bars */
@@ -471,10 +478,17 @@
   color: var(--t-1);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .recButton:hover {
   background: var(--pressed-paper);
+}
+
+.recButton:active {
+  transform: scale(var(--scale-press));
 }
 
 .wave {
@@ -504,4 +518,24 @@
   .wave i {
     transition: none;
   }
+}
+
+/* The picks in the words, drawn over the field as it is set: it scrolls as the field does, a scrollbar of its own where the
+   field has one, so the two wrap alike and stay letter for letter. */
+.pickedWords {
+  position: relative;
+  max-height: 200px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 1px 4px 0 1px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  align-self: start;
+}
+
+.composer textarea.marked {
+  color: transparent;
+  caret-color: var(--t-1);
 }

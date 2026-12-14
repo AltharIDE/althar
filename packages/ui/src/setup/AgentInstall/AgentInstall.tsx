@@ -5,6 +5,7 @@ import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Problem } from '../../primitives/Problem/Problem'
 import type { PinnedDownload } from '../Runtimes/Runtimes'
+import { useInSettingsPage } from '../SettingParts/inSettingsPage'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -95,6 +96,8 @@ export function AgentInstall({
   ...rest
 }: AgentInstallProps) {
   const t = { ...agentInstallText, ...text }
+  // On a settings page, on a panel of its own as every section's rows are, rather than loose on the canvas.
+  const page = useInSettingsPage()
   const can = size !== undefined && onInstall !== undefined
   // Looking again leads where there is nothing to download, and follows the download where there is.
   const check = onCheck && (
@@ -103,7 +106,7 @@ export function AgentInstall({
     </Button>
   )
   return (
-    <section aria-label={t.missing(name)} className={cx(s.install, className)} {...rest}>
+    <section aria-label={t.missing(name)} className={cx(s.install, page && s.panel, className)} {...rest}>
       <BrandChip {...(brand === undefined ? {} : { brand })} size={44} className={s.chip} />
       <div className={s.words}>
         <h3 className={s.title}>{t.missing(name)}</h3>

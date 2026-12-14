@@ -1,43 +1,53 @@
+import { useState } from 'react'
+
 import type { ConnectionList } from '@althar/contracts'
 import { BrandMark } from '@althar/ui/foundations'
-import { Button, LinkButton } from '@althar/ui/primitives'
-import { ControlLine, EmptyState, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui/setup'
+import { Button, IconButton, Problem } from '@althar/ui/primitives'
+import {
+  ControlLine,
+  SettingGroup,
+  SettingInfo,
+  SettingItem,
+  SettingItems,
+  SettingList,
+  SettingNote,
+  TrackerBinding,
+  upstreamOfferText,
+} from '@althar/ui/setup'
 
+import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { productBrand, productName } from '../../shared/words/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { serviceOfProduct } from '../connections/ways'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { text as frontText, trackerIdOf, type Tracker } from '../project/front'
-import { ForkOffer, useForkOffer } from '../repositories/ForkOffer'
-import { ArtifactsGroup } from './ArtifactsGroup'
+import { useForkOffer } from '../repositories/ForkOffer'
 import { Repositories } from '../repositories/Repositories'
 import { useRepositories } from '../repositories/useRepositories'
-import s from './ProjectSettings.module.css'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { ArtifactsGroup } from './ArtifactsGroup'
 import { HEADING } from './sections'
 import { type Standing, standingOf } from './standing'
 import { useProjectTracker } from './useProjectTracker'
 
 /*
- * What a project's code and issues are: its repositories, where each is and
- * where its work goes, with the code hosts they push to; then the trackers
- * its tasks' issues are on, each by its mark as it is, saying who Althar is
- * there, or in violet that it isn't connected or is signed out, with the
- * button that connects it or signs in again. Above them, where its issues
- * go: one tracker connected, a workspace of Linear's say, and its team, or,
- * unset, where its issues already are (ADR-059). Connections are Althar's,
- * for every project: managing them is in Althar's own settings.
+ * What a project's code and issues are: its repositories, as modules fanning into the code hosts their work goes to,
+ * each opening its own page in place of the section's; then the trackers its tasks' issues are on, where its issues go
+ * above them (one tracker connected, a workspace of Linear's say, and its team, or, unset, where its issues already are,
+ * ADR-059), each by its mark, saying who Althar is there, or in violet that it isn't connected or is signed out, with
+ * the button that connects it or signs in again; one quiet line where there are none; then where artifacts are saved.
+ * Connections are Althar's, for every project: managing them is in Althar's own settings.
  */
 
 export const text = {
   trackers: 'Trackers',
+  trackersNote:
+    'Where its issues are. Connected, an issue can become a task, and a task’s issue moves along with it. Connections are Althar’s, for every project.',
   connectTracker: 'Connect a tracker',
-  /** Beside a tracker already there: connecting another is still valid, and no call to action. */
+  /** Beside trackers already there: connecting another is still valid, and no call to action. */
   connectAnother: 'Connect another',
-  /** On a tracker its issues are on, where another is the one drafts go to. */
-  draftsElsewhere: 'Its drafts go to the tracker above',
-  issuesOnly: 'Only its issues are here; the bound workspace is above',
-  none: 'No tracker yet',
-  noneLine: 'Connect Linear, Jira, GitHub, Trello or ClickUp in Settings › Code hosts and trackers, and its issues can become tasks here.',
+  none: 'None yet: Linear, Jira, GitHub, Trello or ClickUp',
+  /** On the tracker its drafts go to, where its issues are on others too. */
+  draftsHere: 'Drafts go here',
   /** KES issues · Linear; a tracker whose issues share no key by its name alone: Trello cards. */
   issues: (tracker: Tracker) =>
     tracker.key === null ? frontText.issues(tracker) : `${frontText.issues(tracker)} · ${productName(tracker.product)}`,
@@ -49,7 +59,7 @@ export const text = {
   connect: 'Connect',
   signIn: 'Sign in again',
   openOn: (tracker: Tracker) => `Open on ${productName(tracker.product)}`,
-  manage: 'Manage connections',
+  manage: 'Connections',
 }
 
 /** Where Althar stands there, in a line: who it is, or in violet what can't happen. */
@@ -64,19 +74,16 @@ function StandingLine({ standing }: { standing: Standing }) {
   }
 }
 
-function TrackerRow({
+function TrackerItem({
   tracker,
   list,
+  draftsHere,
   onConnect,
-  elsewhere,
-  byTeam,
 }: {
   tracker: Tracker
   list: ConnectionList | null
-  /** Another tracker is the one bound: drafts don't go to this one. */
-  elsewhere: boolean
-  /** The bound one is a team: its drafts go there. Bound to a workspace alone, each draft's team is chosen with it. */
-  byTeam: boolean
+  /** Its drafts go here, where its issues are on others too. */
+  draftsHere: boolean
   onConnect: (opening: Opening) => void
 }) {
   const standing = standingOf(list, tracker)
@@ -87,30 +94,55 @@ function TrackerRow({
       ? { service: serviceOfProduct(tracker.product), again: standing.connectionId }
       : openingFor(list, tracker.product, tracker.at)
   return (
-    <SettingRow
-      title={text.issues(tracker)}
-      note={
-        <>
-          <StandingLine standing={standing} />
-          {elsewhere && <> · {byTeam ? text.draftsElsewhere : text.issuesOnly}</>}
-        </>
-      }
-      mark={<BrandMark brand={productBrand(tracker.product)} size={18} />}
-    >
-      {() => (
-        <>
-          {standing.kind !== 'connected' && (
-            <Button size="small" variant="signal" onClick={() => onConnect(opening)}>
-              {standing.kind === 'signedOut' ? text.signIn : text.connect}
+    <SettingItem
+      mark={<BrandMark brand={productBrand(tracker.product)} size={16} />}
+      name={text.issues(tracker)}
+      detail={<StandingLine standing={standing} />}
+      {...(draftsHere ? { aside: text.draftsHere } : {})}
+      // Signed out, its page is still there to open; the window opens web pages in the person's browser.
+      {...(url !== null && standing.kind !== 'notConnected'
+        ? {
+            actions: (
+              <IconButton icon="external" size="small" label={text.openOn(tracker)} onClick={() => void window.open(url, '_blank')} />
+            ),
+          }
+        : {})}
+      {...(standing.kind === 'connected'
+        ? {}
+        : {
+            control: (
+              <Button size="small" variant="signal" onClick={() => onConnect(opening)}>
+                {standing.kind === 'signedOut' ? text.signIn : text.connect}
+              </Button>
+            ),
+          })}
+    />
+  )
+}
+
+/** The offer, once, to push a fork's tasks' branches to the repository it forks, where its host says the person can now. */
+function ForkOfferNote({ offer: { offering, error, answer } }: { offer: ReturnType<typeof useForkOffer> }) {
+  const fork = offering?.fork
+  if (offering === null || fork == null) return null
+  return (
+    <>
+      <SettingNote
+        tone="yours"
+        action={
+          <>
+            <Button variant="quiet" size="small" onClick={() => answer(offering.id, { notNow: true })}>
+              {upstreamOfferText.notNow}
             </Button>
-          )}
-          {/* Signed out, its page is still there to open; the window opens web pages in the person's browser. */}
-          {url !== null && standing.kind !== 'notConnected' && (
-            <LinkButton onClick={() => void window.open(url, '_blank')}>{text.openOn(tracker)}</LinkButton>
-          )}
-        </>
-      )}
-    </SettingRow>
+            <Button size="small" onClick={() => answer(offering.id, { changeTarget: 'upstream_branch' })}>
+              {upstreamOfferText.accept}
+            </Button>
+          </>
+        }
+      >
+        {upstreamOfferText.what(fork.upstream)} <SettingInfo>{upstreamOfferText.stays}</SettingInfo>
+      </SettingNote>
+      {error !== null && <Problem size="small">{error}</Problem>}
+    </>
   )
 }
 
@@ -123,6 +155,9 @@ const unshownText = {
     line: `${farText('them')} Its tasks there still use them.`,
   },
 } satisfies Record<string, Unshown>
+
+/** The calls a change to its repositories makes. */
+const REPOSITORY_CHANGES = ['SetRepository', 'AddRepositories', 'LeaveOutRepository']
 
 export function CodeSection({
   projectId,
@@ -143,31 +178,63 @@ export function CodeSection({
 }) {
   const repositories = useRepositories(projectId)
   const offer = useForkOffer(projectId, repositories.repositories)
+  const toward = useWorkToward(projectId)
   const bound = useProjectTracker(projectId, list)
-  // Once one is bound, drafts go there alone: the rest are only where its issues are.
-  const binding = trackers.some((tracker) => tracker.bound === true)
+  // The repository whose page is open in place of the section's, and the one last closed, whose card has the focus again.
+  const [opened, setOpened] = useState<string | null>(null)
+  const [closed, setClosed] = useState<string | undefined>(undefined)
+  const repository = opened === null ? undefined : repositories.repositories?.find((one) => one.id === opened)
+  if (repository !== undefined)
+    return (
+      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+        <Repositories
+          model={repositories}
+          connections={list}
+          onConnect={onConnect}
+          onOpen={setOpened}
+          opened={{
+            id: repository.id,
+            toward,
+            onBack: () => {
+              setClosed(repository.id)
+              setOpened(null)
+            },
+          }}
+        />
+      </HomeHolds>
+    )
   return (
     <>
-      <ForkOffer offer={offer} />
-      <HomeHolds changes={['SetRepository', 'AddRepositories', 'LeaveOutRepository']} unshown={unshownText.repositories}>
-        <Repositories model={repositories} connections={list} onConnect={onConnect} />
+      <ForkOfferNote offer={offer} />
+      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+        <Repositories
+          model={repositories}
+          connections={list}
+          onConnect={onConnect}
+          onOpen={setOpened}
+          {...(closed === undefined ? {} : { focused: closed })}
+        />
       </HomeHolds>
       <HomeHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
         <SettingGroup
           title={text.trackers}
+          note={text.trackersNote}
           headingLevel={HEADING.part}
           action={
-            !binding ? (
-              <Button size="small" icon="plug" onClick={() => onConnect('all')}>
-                {text.connectTracker}
+            <>
+              {trackers.length > 0 && (
+                <Button variant="quiet" size="small" icon="plug" onClick={() => onConnect('all')}>
+                  {text.connectAnother}
+                </Button>
+              )}
+              <Button variant="quiet" size="small" onClick={onManage}>
+                {text.manage}
               </Button>
-            ) : (
-              <LinkButton onClick={() => onConnect('all')}>{text.connectAnother}</LinkButton>
-            )
+            </>
           }
         >
-          <SettingList>
-            {bound.trackers.length > 0 && (
+          {bound.trackers.length > 0 && (
+            <SettingList>
               <TrackerBinding
                 trackers={bound.trackers}
                 value={bound.value}
@@ -177,31 +244,33 @@ export function CodeSection({
                 onChange={bound.choose}
                 onContainer={bound.chooseContainer}
               />
-            )}
-            {bound.failed !== null && (
-              <p role="alert" className={s.quiet}>
-                <ControlLine tone="yours">{bound.failed}</ControlLine>
-              </p>
-            )}
-            {trackers.length === 0 ? (
-              <EmptyState icon="plug" variant="flush" title={text.none} line={text.noneLine} headingLevel={4} />
-            ) : (
-              trackers.map((tracker) => (
-                <TrackerRow
+            </SettingList>
+          )}
+          {bound.failed !== null && <Problem size="small">{bound.failed}</Problem>}
+          {trackers.length === 0 ? (
+            <SettingNote
+              action={
+                <Button variant="quiet" size="small" icon="plug" onClick={() => onConnect('all')}>
+                  {text.connectTracker}
+                </Button>
+              }
+            >
+              {text.none}
+            </SettingNote>
+          ) : (
+            <SettingItems label={text.trackers}>
+              {trackers.map((tracker) => (
+                <TrackerItem
                   key={trackerIdOf(tracker)}
                   tracker={tracker}
                   list={list}
+                  draftsHere={tracker.bound === true && trackers.length > 1}
                   onConnect={onConnect}
-                  elsewhere={binding && tracker.bound !== true}
-                  byTeam={bound.container !== null}
                 />
-              ))
-            )}
-          </SettingList>
+              ))}
+            </SettingItems>
+          )}
         </SettingGroup>
-        <p className={s.quiet}>
-          <LinkButton onClick={onManage}>{text.manage}</LinkButton>
-        </p>
         <ArtifactsGroup projectId={projectId} />
       </HomeHolds>
     </>

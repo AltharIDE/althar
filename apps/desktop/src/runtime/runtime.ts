@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -136,6 +137,18 @@ const appFetch: Fetch = async (input, init) => {
     ),
   )
 }
+
+/*
+ * What the person calls this computer, for the place their chats with no project go: on a Mac, the name System Settings
+ * gives it, else its host name, as elsewhere. Read off the thread from the moment the runtime starts.
+ */
+const computerName = new Promise<string>((resolve) => {
+  if (process.platform !== 'darwin') return resolve(hostname())
+  execFile('scutil', ['--get', 'ComputerName'], { timeout: 2_000 }, (error, stdout) => {
+    const name = error === null ? stdout.trim() : ''
+    resolve(name === '' ? hostname() : name)
+  })
+})
 
 /** OpenRouter's public list of models, with each one's scores and prices (ADR-015). */
 const MODEL_LIST = 'https://openrouter.ai/api/v1/models'
@@ -339,6 +352,11 @@ const program = Effect.gen(function* () {
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
   const workerOptions = { workers: workerHome.execution }
+  // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
+  // tests' is named as a test says, else Test Mac, never the computer running them.
+  const ownComputer = {
+    name: fake === undefined ? yield* Effect.promise(() => computerName) : (process.env.ALTHAR_COMPUTER_NAME ?? 'Test Mac'),
+  }
   const host = yield* startup(
     'services',
     startHost(
@@ -347,6 +365,7 @@ const program = Effect.gen(function* () {
           ? {
               ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
               ...workerOptions,
+              ownComputer,
               ...signIns,
               secrets,
               fetch: appFetch,
@@ -356,7 +375,7 @@ const program = Effect.gen(function* () {
               ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
               ...fakeHost,
             }
-          : { ...options, ...fake, ...workerOptions },
+          : { ...options, ...fake, ...workerOptions, ownComputer },
       ),
     ).pipe(
       Effect.catchTags({

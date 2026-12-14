@@ -31,6 +31,20 @@ import { repository, runtime, tick } from '../../support/support'
  */
 const BEFORE_0110 = [
   "DELETE FROM vocab_automation_state WHERE word = 'finished'",
+  'DELETE FROM schema_migrations WHERE migration_id = 123',
+  'DROP INDEX pins_latest',
+  'DROP TABLE pins',
+  'DROP VIEW finder_conversation_source',
+  `CREATE VIEW finder_conversation_source AS SELECT t.id AS source_id, t.project_id, t.id AS thread_id, NULL AS task_id, NULL AS item_id,
+      p.name || '’s conversation' AS title, '' AS body, '' AS ref, NULL AS url, t.created_at AS changed_at, '' AS state
+    FROM threads t JOIN projects p ON p.id = t.project_id WHERE t.kind = 'coordinator'`,
+  'DROP INDEX projects_computer',
+  'ALTER TABLE projects DROP COLUMN device_id',
+  'ALTER TABLE projects DROP COLUMN kind',
+  'DELETE FROM schema_migrations WHERE migration_id = 122',
+  'ALTER TABLE workspaces DROP COLUMN toward_opening',
+  'ALTER TABLE workspaces DROP COLUMN toward_asked_id',
+  'ALTER TABLE workspaces DROP COLUMN toward_asked',
   'DELETE FROM schema_migrations WHERE migration_id = 121',
   'DROP TABLE instructions',
   'DELETE FROM schema_migrations WHERE migration_id = 120',

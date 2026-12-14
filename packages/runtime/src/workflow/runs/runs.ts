@@ -362,10 +362,11 @@ export class Runs extends Context.Service<
       readonly fromLastTurn?: boolean
     }): Effect.Effect<TaskPlaced, unknown>
     /**
-     * Points a running task at another branch to work toward (a task is a conversation plus parts, "Changing the branch a
-     * task works toward"), or its default with null: between its lead's turns, the person's word waiting for one under way;
-     * its lead's own, from its tool, at once. A conflict goes to its lead; a change pushed already opens its new pull
-     * request into the new branch, unless it waits for Ship. What it did, in words.
+     * Points a task at another branch to work toward (a task is a conversation plus parts, "Changing the branch a task works
+     * toward"), or its default with null, at whatever stage it is. Its lead's own word, from its tool, moves it at once.
+     * Anyone else's is answered at once and moved behind the call: the branch fetched, then, between its lead's turns, the
+     * change moved, with a line in the task's thread however it went. A conflict goes to its lead; a change pushed already
+     * opens its new pull request into the new branch, unless it waits for Ship. What it did, or what it does now, in words.
      */
     workToward(input: {
       readonly taskId: string
@@ -373,6 +374,8 @@ export class Runs extends Context.Service<
       readonly change?: string | null
       /** Its lead asked, in its turn: no turn to wait for. */
       readonly byLead?: boolean
+      /** Who asked, where it isn't the person. */
+      readonly actorId?: ActorId
     }): Effect.Effect<ReadonlyArray<string>, unknown>
   }
 >()('@althar/runtime/Runs') {
@@ -2828,8 +2831,19 @@ export class Runs extends Context.Service<
         stuck: stuckAsked,
         usageLimitOfRun,
       })
-      const { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, place, placeFirst, workToward, worksInOf } =
-        yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
+      const {
+        answerCheckout,
+        checkoutWakes,
+        checkoutsEvery,
+        lookAtCheckouts,
+        lookAtTowards,
+        moving,
+        place,
+        placeFirst,
+        towardWakes,
+        workToward,
+        worksInOf,
+      } = yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
 
       const background = yield* Background
       yield* background.run('Runs.checkouts', (loop) =>
@@ -2843,6 +2857,25 @@ export class Runs extends Context.Service<
               Effect.forever(
                 Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
                   waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+
+      // Tasks asked to work toward another branch (runCheckouts.ts, `moveToward`): each branch fetched as it is asked, each
+      // change moved once its lead's turn ends, looked at again every few seconds while one waits. It looks first, so an ask
+      // a launch that stopped left is taken up again.
+      yield* background.run('Runs.towards', (loop) =>
+        provide(
+          keptGoing(
+            'Runs.towards',
+            Effect.andThen(
+              loop.claim(towardWakes),
+              Effect.forever(
+                Effect.flatMap(loop.round(lookAtTowards), (waits) =>
+                  waits ? loop.take(towardWakes, checkoutsEvery) : loop.take(towardWakes),
                 ),
               ),
             ),

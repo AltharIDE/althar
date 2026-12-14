@@ -550,20 +550,20 @@ export const backToWork = (page: Page) => showPanes(page, { conversation: true, 
 
 /**
  * Has the project ask about more than what can't be undone, as it did before
- * allowing everything was the default (ADR-097): from its Rules' What asks;
+ * allowing everything was the default (ADR-097): its Rules' Do anything without asking, switched off;
  * then back to the conversation.
  */
 export const askAboutMore = async (page: Page) => {
   await projectSettings(page, 'Rules')
-  await page.getByRole('button', { name: 'Ask about more' }).click()
-  await page.getByRole('listitem', { name: 'The rest' }).waitFor()
+  await page.getByRole('switch', { name: 'Do anything without asking' }).click()
+  await page.getByRole('combobox', { name: 'Anything else', exact: true }).waitFor()
   await backToWork(page)
 }
 
 /** Leaves what the lead commits for the person's Push, as before it went up on its own (ADR-072); then back to the conversation. */
 export const pushByHand = async (page: Page) => {
   await projectSettings(page, 'Tasks')
-  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits automatically' })
+  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits as it works' })
   await pushes.click()
   await expect(pushes).not.toBeChecked()
   await backToWork(page)

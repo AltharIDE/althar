@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
+import type { ConnectionList, ProjectRepository, RepositoryHost } from '@althar/contracts'
 import { ChangeTarget, HostReach } from '@althar/ui/foundations'
 import { Problem } from '@althar/ui/primitives'
 import { type MapHost, type MapRepository } from '@althar/ui/setup'
@@ -9,55 +9,42 @@ import { ProjectRepositories } from '@althar/ui/screens'
 import { device } from '../../shared/words/device'
 import { shortFolder } from '../../shared/words/folders'
 import { PartPending, pendingText } from '../../shared/window/Pending'
-import { useWorkToward, type WorkTowardModel } from '../../shared/repositories/useWorkToward'
 import { productBrand } from '../../shared/words/products'
-import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
-import { serviceOfProduct } from '../connections/ways'
+import type { WorkTowardModel } from '../../shared/repositories/useWorkToward'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
-import { canCall } from '../../data/client'
-import { useServices } from '../../data/Services'
 import { useHomeName } from '../homes/useHomes'
-import { HEADING } from '../projectSettings/sections'
+import { HEADING, projectSectionText } from '../projectSettings/sections'
 import { CloneInto } from './CloneInto'
+import { RepositoryPage } from './RepositoryPage'
 import s from './Repositories.module.css'
 import type { RepositoriesModel } from './useRepositories'
 
 /*
- * A project's repositories, in its settings: where each is on this computer
- * and where its work goes, the branch its new tasks work toward, and for a
- * fork, where its pull requests open. The kit's part; a folder is added through the system's picker or
- * dropped on it, or a repository cloned into it, chosen as a new project's
- * is, and a host its work goes to is connected over the page, as the
- * section connects a tracker.
+ * A project's repositories, in its settings: the kit's map of them, each folder on this computer a module fanning into
+ * the code host its work goes to, pressed to open the repository's own page (RepositoryPage). A folder is added through
+ * the system's picker or dropped on them, or a repository cloned into it, chosen as a new project's is; a host their
+ * work goes to is connected, or signed in to again, over the page, as the section connects a tracker.
  */
 
 /** Where a clone is, said of the home a window on another computer is on: on runner-1, not this Mac. */
-const placedOn = (home: string) => ({
-  here: `On ${home}`,
-  elsewhere: `Not on ${home}`,
-  stays: `Stays on ${home}`,
-  staysHere: `Its work stays on ${home}.`,
-})
+export const placeOf = (home: { readonly remote: boolean; readonly name: string }) => (home.remote ? home.name : device.this)
 
 export const text = {
-  /** The project, where its name isn't known. */
-  project: 'The project',
-  /** The kit's words for this computer. */
-  map: {
-    here: `On ${device.this}`,
-    elsewhere: `Not on ${device.this}`,
-    stays: `Stays on ${device.this}`,
-    staysHere: `Its work stays on ${device.this}.`,
-  },
+  /** Under the heading's ⓘ: what they are, and where tasks work, never in the person's own. */
+  note: (place: string, worktrees: string | null) =>
+    `Where each is on ${place}, and the host its work goes to. Tasks work in their own worktrees${
+      worktrees === null ? '' : `, in ${worktrees}`
+    }, never in yours.`,
+  map: (place: string) => ({ here: `On ${place}`, elsewhere: `Not on ${place}`, staysHere: `Its work stays on ${place}.` }),
 }
 
 const TARGETS = { upstream: ChangeTarget.Upstream, fork: ChangeTarget.Fork, upstream_branch: ChangeTarget.UpstreamBranch } as const
 
 /** A host by what its repositories share: the code host and its instance, or, for one Althar doesn't know, its address. */
-const hostId = (host: RepositoryHost) => `${host.product ?? 'elsewhere'}:${host.instance ?? host.name}`
+export const hostId = (host: RepositoryHost) => `${host.product ?? 'elsewhere'}:${host.instance ?? host.name}`
 
 /** Whether Althar reaches the host, as the person's sign-in there stands. */
-const reachOf = (host: RepositoryHost): HostReach =>
+export const reachOf = (host: RepositoryHost): HostReach =>
   host.product === null
     ? HostReach.Unknown
     : host.account === null
@@ -66,28 +53,17 @@ const reachOf = (host: RepositoryHost): HostReach =>
         ? HostReach.Connected
         : HostReach.SignInAgain
 
-/**
- * A repository as the kit's map draws it; with `toward`, the branch its new
- * tasks work toward, as the person changes it, for every repository, as Work
- * toward in the Tasks section offers it, a remote or none.
- */
-export const entryOf = (repository: ProjectRepository, toward?: WorkTowardModel['shown']): MapRepository => ({
+/** A repository as the kit's map draws it: where it is here, and where its work goes. */
+export const entryOf = (repository: ProjectRepository): MapRepository => ({
   id: repository.id,
   name: repository.name,
   ...(repository.path === null
     ? {}
     : { where: shortFolder(repository.folder === null ? repository.path : `${repository.path}/${repository.folder}`) }),
-  ...(repository.branch === null ? {} : { branch: repository.branch }),
-  ...(toward === undefined ? {} : { toward: towardOf(repository, toward) }),
-  tasks: repository.tasks,
   ...(repository.host === null
     ? {}
     : {
-        remote: {
-          host: hostId(repository.host),
-          path: repository.host.path,
-          ...(repository.host.url === null ? {} : { href: repository.host.url }),
-        },
+        remote: { host: hostId(repository.host), path: repository.host.path },
         ...(repository.fork === null
           ? {}
           : {
@@ -95,21 +71,10 @@ export const entryOf = (repository: ProjectRepository, toward?: WorkTowardModel[
                 upstream: repository.fork.upstream,
                 target: TARGETS[repository.fork.target],
                 ...(repository.fork.canPush === null ? {} : { canPush: repository.fork.canPush }),
-                remote: repository.fork.remote,
               },
             }),
       }),
 })
-
-/** The branch a repository's new tasks work toward, its default unless the person chose another, among those it has. */
-const towardOf = (repository: ProjectRepository, shown: WorkTowardModel['shown']) => {
-  const defaultBranch = repository.defaultBranch ?? 'main'
-  return {
-    branch: shown(repository.id, repository.workToward ?? null) ?? defaultBranch,
-    defaultBranch,
-    branches: repository.branches ?? [defaultBranch],
-  }
-}
 
 /** The hosts the repositories' work goes to, each once, in the order their repositories come. */
 export const hostsOf = (repositories: ReadonlyArray<ProjectRepository>): MapHost[] =>
@@ -130,106 +95,76 @@ export const hostsOf = (repositories: ReadonlyArray<ProjectRepository>): MapHost
     ]
   })
 
+/** What connecting a host opens: its own walk in, or its sign-in again, where Althar knows it; else every connection. */
+export const openingOfHost = (connections: ConnectionList | null, host: RepositoryHost | undefined): Opening =>
+  host === undefined || host.product === null ? 'all' : openingFor(connections, host.product, host.instance)
+
 export function Repositories({
   model,
   connections,
   onConnect,
+  onOpen,
+  focused,
+  opened,
 }: {
   model: RepositoriesModel
   /** The code hosts and trackers connected, for what connecting a host opens on. */
   connections: ConnectionList | null
   /** Connects a host the work goes to, over the page: its walk in, or all of them where it is connected. */
   onConnect: (opening: Opening) => void
+  /** Opens a repository's own page, in place of the section's. */
+  onOpen: (id: string) => void
+  /** The repository whose page the person came back from: its card has the focus again. */
+  focused?: string
+  /** A repository's own page, open in place of the section's: which, the branch new tasks work toward, and the way back. */
+  opened?: { readonly id: string; readonly toward: WorkTowardModel; readonly onBack: () => void }
 }) {
-  const { client } = useServices()
-  const where = useHomeName()
-  // Put on a host only where this window may: an older home doesn't let a window on another computer.
-  const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
-  // A repository only on this computer being put on a host: which, and through which connection.
-  const [putting, setPutting] = useState<{ readonly repository: string; readonly connection: string } | null>(null)
+  const home = useHomeName()
   // A repository being chosen to clone into it.
   const [cloning, setCloning] = useState(false)
-  const toward = useWorkToward(model.projectId ?? '')
   const repositories = model.repositories
   if (repositories === null)
     return model.error === null ? <PartPending label={pendingText.page} /> : <Problem className={s.error}>{model.error}</Problem>
+  const place = placeOf(home)
+  const open = opened === undefined ? undefined : repositories.find((one) => one.id === opened.id)
+  if (opened !== undefined && open !== undefined)
+    return (
+      <RepositoryPage
+        repository={open}
+        model={model}
+        toward={opened.toward}
+        connections={connections}
+        onConnect={onConnect}
+        place={place}
+        back={projectSectionText.code.title}
+        headingLevel={HEADING.part}
+        onBack={opened.onBack}
+      />
+    )
   return (
     <ProjectRepositories
-      project={model.project ?? text.project}
-      repositories={repositories.map((repository) => entryOf(repository, model.projectId === null ? undefined : toward.shown))}
+      note={text.note(place, model.worktrees)}
+      repositories={repositories.map(entryOf)}
       hosts={hostsOf(repositories)}
       reading={model.reading}
-      {...(model.worktrees === null ? {} : { worktrees: model.worktrees })}
       adding={model.adding}
-      onTowardChange={toward.change}
-      onTowardCreate={toward.create}
-      onTargetChange={model.setTarget}
-      onAddRemote={(id) => void model.addParentRemote(id)}
-      onLeaveOut={(id) => void model.leaveOut(id)}
       onAdd={() => void model.add()}
       onDrop={(files) => void model.addDropped(files)}
       onClone={() => setCloning((now) => !now)}
       cloning={cloning ? <CloneInto model={model} list={connections} have={repositories} onDone={() => setCloning(false)} /> : null}
-      // The window opens web pages in the person's browser.
-      onOpen={(href) => void window.open(href, '_blank')}
-      onConnect={(id) => {
-        const host = repositories
-          .flatMap((repository) => (repository.host === null ? [] : [repository.host]))
-          .find((one) => hostId(one) === id)
-        const product = host?.product ?? null
-        onConnect(host === undefined || product === null ? 'all' : openingFor(connections, product, host.instance))
-      }}
-      {...(model.projectId === null || !publishes
-        ? {}
-        : { putOnHost: putOnHostIn(model.projectId, repositories, connections, putting, setPutting, onConnect) })}
-      {...(model.error === null && toward.failed === null ? {} : { error: model.error ?? toward.failed?.message })}
+      onOpen={onOpen}
+      onConnect={(id) =>
+        onConnect(
+          openingOfHost(
+            connections,
+            repositories.flatMap((repository) => (repository.host === null ? [] : [repository.host])).find((one) => hostId(one) === id),
+          ),
+        )
+      }
+      {...(focused === undefined ? {} : { focused })}
+      {...(model.error === null ? {} : { error: model.error })}
       headingLevel={HEADING.part}
-      // Where each clone is: this computer, or the home the window is on, by its name.
-      mapText={{ ...text.map, ...(where.remote ? placedOn(where.name) : {}) }}
+      mapText={text.map(place)}
     />
   )
-}
-
-/** For each repository only on this computer: the hosts it can be put on, and the form that puts it on the one chosen. */
-const putOnHostIn = (
-  projectId: string,
-  repositories: ReadonlyArray<ProjectRepository>,
-  list: ConnectionList | null,
-  putting: { readonly repository: string; readonly connection: string } | null,
-  setPutting: (next: { readonly repository: string; readonly connection: string } | null) => void,
-  onConnect: (opening: Opening) => void,
-) => {
-  const { ready, hosts } = hostChoices(list)
-  const repository = repositories.find((one) => one.id === putting?.repository && one.host === null)
-  const connection = ready.find((one) => one.id === putting?.connection)
-  return {
-    hosts,
-    onPut: (id: string, host: string) => {
-      // A host not connected yet connects first, over the page; then it's offered as the others are.
-      if (ready.some((one) => one.id === host)) setPutting({ repository: id, connection: host })
-      else onConnect({ service: host as Service })
-    },
-    putting:
-      repository === undefined || connection === undefined
-        ? null
-        : {
-            repository: repository.id,
-            form: (
-              <PutOnHost
-                projectId={projectId}
-                repository={repository.id}
-                name={repository.name}
-                branch={repository.branch ?? 'main'}
-                connection={{
-                  id: connection.id,
-                  name: connection.name,
-                  product: connection.product,
-                  thing: thingOn(serviceOfProduct(connection.product)),
-                }}
-                onDone={() => setPutting(null)}
-                onBack={() => setPutting(null)}
-              />
-            ),
-          },
-  }
 }

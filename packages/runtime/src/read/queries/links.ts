@@ -56,14 +56,14 @@ const isNamed = (named: NamedRepository, remote: string) => {
 const Remotes = Schema.fromJsonString(Schema.Array(Schema.String))
 
 export const linkReads = ({ run, onReaders }: QueriesKit) => {
-  /** The projects not archived that `named` names, newest first. */
+  /** The projects not archived that `named` names, newest first; never this computer's place for chats, which is none. */
   const projectsNamed = (named: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const rows = yield* sql<{ id: string; remotes: string | null }>`
         SELECT p.id, b.remote_fingerprints AS remotes FROM projects p
         LEFT JOIN repository_bindings b ON b.project_id = p.id AND b.detached_at IS NULL
-        WHERE p.archived_at IS NULL ORDER BY p.created_at DESC, p.id DESC, b.created_at, b.rowid`
+        WHERE p.archived_at IS NULL AND p.kind = 'repository' ORDER BY p.created_at DESC, p.id DESC, b.created_at, b.rowid`
       if (rows.some((row) => row.id === named)) return [named]
       const repository = repositoryNamed(named)
       if (repository === null) return []

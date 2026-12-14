@@ -13,6 +13,7 @@ import { draftActions, draftsOf, inkOf } from '../newProject/draft'
 import { FIRST_SECTION, type Section } from '../settings/setting/sections'
 import { originStoreOf } from '../task/origin'
 import { useWelcoming } from '../start/welcome'
+import { keptStoreOf } from './kept'
 import { arrived, closed, moved, settingsClosed, settingsOn, tabsStoreOf } from './store'
 import { afterClosing, firstOpen, type Place, tabOf, whereOf } from './tabs'
 import { useWarmHome, useWarmTabs } from './warm'
@@ -129,9 +130,14 @@ export const useTabs = (): TabsModel => {
     if (section !== undefined && seeded) store.change(settingsOn(section))
   }, [store, section, seeded])
 
+  const onHome = where.kind === 'home'
   const go = useCallback(
     (id: string | null, places: Readonly<Record<string, Place>>): Promise<void> => {
-      if (id === null) return navigate({ to: '/' })
+      if (id === null) {
+        // Back to the home as it was left, a chat open in it; from the home itself, the home bare: the way back from its chat.
+        const chat = onHome ? undefined : keptStoreOf(client).homeChat()
+        return navigate({ to: '/', ...(chat === undefined ? {} : { search: { chat } }) })
+      }
       const at = places[id] ?? { kind: 'project' }
       switch (at.kind) {
         case 'project':
@@ -142,7 +148,7 @@ export const useTabs = (): TabsModel => {
           return navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
       }
     },
-    [navigate, origins],
+    [navigate, origins, onHome, client],
   )
 
   const byId = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project])), [projects])

@@ -17,6 +17,7 @@ import { Coordinator } from '../coordinator/coordinator'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { Sessions } from '../sessions/sessions'
+import { Queries } from '../read/queries/queries'
 import { askToFix } from '../agents/installs/startCause'
 import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
@@ -42,6 +43,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations
+    const queries = yield* Queries
     return {
       StartSession: ({ threadId, agentId, model, effort }) =>
         api(
@@ -53,6 +55,7 @@ export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, 
             waitsAside: true,
           }),
         ),
+      ListAgentCommands: ({ threadId, agentId }) => api(queries.agentCommands(threadId, agentId)),
       // Interrupted by the person, a conflict its lead was resolving is theirs (ADR-030): handed over first, so the turn's end doesn't ask the lead again.
       // A lead between turns, a turn Althar asked of it waiting for a place up next: that turn is let go (stop_task with turn).
       Interrupt: ({ threadId }) =>

@@ -1,7 +1,6 @@
-/* The docs: the contents down the left, the page, its sections down the right; the site's bar over them and its footer under. */
+/* The docs: the contents down the left, the page, its sections down the right; the site's nav over them and its footer under. */
 
 .page { min-height: 100vh; background: var(--n-2); }
-.narrow { display: none; }
 /* The kit's controls expect the app's reset of a button; the site has none, so a native button's edge and fill go here, at no specificity. */
 :where(.page) button { border: 0; background: none; font-family: inherit; color: inherit; }
 
@@ -78,7 +77,6 @@
 
 /* A tablet or a phone: the contents open from a bar under the site's own nav. */
 @media (max-width: 900px) {
-  .narrow { display: contents; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }
   .phoneBar {

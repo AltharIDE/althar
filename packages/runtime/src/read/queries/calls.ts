@@ -70,6 +70,8 @@ export const stuckOf = (payload: unknown): StuckStep => {
     ...(typeof model === 'string' ? { model } : {}),
     ...(typeof provider === 'string' ? { provider } : {}),
     ...(why === 'local_cause' ? { cause: causeOf(field(payload, 'cause')) } : {}),
+    ...(typeof field(payload, 'into') === 'string' ? { into: text(payload, 'into') } : {}),
+    ...(field(payload, 'queued') === true ? { queued: true } : {}),
   }
 }
 

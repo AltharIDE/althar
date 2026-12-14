@@ -51,9 +51,15 @@
 }
 button.image {
   cursor: zoom-in;
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 button.image:hover {
   box-shadow: 0 0 0 1px var(--line-3);
+}
+button.image:active {
+  transform: scale(var(--scale-press));
 }
 .frame {
   display: block;

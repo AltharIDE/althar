@@ -173,6 +173,8 @@ export interface PartsActions {
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
+    /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
+    readonly shipMerges?: boolean
   }
   /** Posts a review as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
   readonly postReview: (draftId: string, revision?: number) => void
@@ -385,6 +387,7 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
     const waitsGreen = green?.waiting(change) === true && change.state === 'open'
     const offersGreen =
       green !== undefined &&
+      green.shipMerges !== true &&
       !waitsGreen &&
       offersMergeWhenGreen(change, {
         merging: merge,

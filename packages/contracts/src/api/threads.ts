@@ -106,8 +106,12 @@ export const ShipRouteOf = Schema.Struct({
 })
 export type ShipRouteOf = typeof ShipRouteOf.Type
 
-/** A Ship under way: its route, as chosen or changed since, and the stop it is at. */
-export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop })
+/**
+ * A Ship under way: its route, as chosen or changed since, and the stop it is at. At its merge stop, `waiting` names the
+ * pull requests, by address, whose merge waits on their checks there, none while it hasn't found any yet; absent from an
+ * older home.
+ */
+export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop, waiting: Schema.optional(Schema.Array(Schema.String)) })
 export type ShipUnderWay = typeof ShipUnderWay.Type
 
 /**

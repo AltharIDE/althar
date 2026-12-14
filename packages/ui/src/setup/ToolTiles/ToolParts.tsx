@@ -366,6 +366,20 @@ export function SheetFact({ label, children, id }: { label: string; children: Re
   )
 }
 
+/** The rank of a heading one under another. */
+export const under = (level: HeadingLevel) => Math.min(level + 1, 6) as HeadingLevel
+
+/** Remove…, at the foot of an opened one: set apart from what it holds, quiet, in the danger colour. It asks first. */
+export function RemoveAction({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <div className={s.remove}>
+      <Button variant="quiet" size="small" className={s.removeButton} onClick={onClick}>
+        {children}
+      </Button>
+    </div>
+  )
+}
+
 /** The three roles as round switches, each named under it: black where the role gets it. */
 export function RoleSwitches({
   name,
