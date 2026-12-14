@@ -7,6 +7,7 @@ import { searchDocuments } from '../read/finder/searchDocuments'
 import { findDocuments } from '../read/finder/finderIndex'
 import { searchFiles } from '../read/finder/searchFiles'
 import { Sessions } from '../sessions/sessions'
+import { seeTaskDiff } from '../workspace/tasks/diffSeen'
 import type { ApiKit } from './kit'
 
 /**
@@ -37,7 +38,16 @@ export const searchHandlers = ({ api }: ApiKit) =>
       FindCode: ({ threadId, messages }) => api(queries.findCode(threadId, messages)),
       ReadCode: ({ threadId, path, commit, line, image }) =>
         api(image === true ? queries.readCodeImage(threadId, path) : queries.readCode(threadId, path, commit, line)),
-      GetFileDiff: ({ taskId, path, untouched }) => api(queries.fileDiff(taskId, path, untouched === true)),
+      GetFileDiff: ({ taskId, path, untouched, from }) =>
+        api(
+          from === undefined || from.kind === 'base' || untouched === true
+            ? queries.fileDiff(taskId, path, untouched === true)
+            : queries.fileSince(taskId, path, from),
+        ),
+      GetChangedFiles: ({ taskId, from }) => api(queries.changedSince(taskId, from)),
+      GetDiffRanges: ({ taskId }) => api(queries.diffRanges(taskId)),
+      // The person's look, kept as they open the diff: a command's, not a screen's.
+      SeeTaskDiff: ({ taskId }) => api(seeTaskDiff(taskId)),
       GetTaskFindings: ({ taskId, review }) => api(queries.findings(taskId, review)),
       GetLineComments: ({ taskId }) => api(queries.lineComments(taskId)),
     } satisfies Partial<ApiHandlers>

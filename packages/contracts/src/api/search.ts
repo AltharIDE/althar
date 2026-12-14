@@ -1,8 +1,9 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
 import { TaskLineComments } from '../messages/lineComments'
+import { OpenLiterals, OpenUnion } from '../versions/open'
 import { CodeLine } from './internal'
-import { call, ClientAuthority } from './rpc'
+import { call, ClientAuthority, command } from './rpc'
 import { ChangedFile, Finding, TaskPhase } from './shared'
 
 /** A line of a diff: a hunk's head, or a line of the file, with its numbers and, for a changed line, the stretch that differs. */
@@ -81,6 +82,71 @@ export const FileDiff = Schema.Struct({
   whole: Schema.optional(Schema.Boolean),
 })
 export type FileDiff = typeof FileDiff.Type
+
+/**
+ * Where a task's diff is measured from (decisions: desktop-app § A diff since you looked): its base, the whole
+ * change; the end of one of its lead's turns, as Since you looked is, from the turn that had ended when the person
+ * last opened it; or the start of one, a round. A turn by its delivery's id, read from the files Althar kept of the
+ * task's worktrees at that moment. Left out, it is the base, as it always was. A payload, so closed: a client sends
+ * only a point its home offered it (`DiffRanges`), whose open unions are where a newer home's kinds are read.
+ */
+export const DiffFrom = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('base') }),
+  Schema.Struct({ kind: Schema.Literal('after'), turn: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('before'), turn: Schema.String }),
+])
+export type DiffFrom = typeof DiffFrom.Type
+
+/**
+ * What a round of a task's lead began with: the person's words, with how many comments on lines of the diff they
+ * sent with them; a review's findings, how many; or news from outside, as a check that failed or a pull request's
+ * comment. One a newer home has that this client doesn't know is still a round, said plainly.
+ */
+export const RoundAsk = OpenUnion(
+  'kind',
+  [
+    Schema.Struct({ kind: Schema.Literal('person'), text: Schema.String, comments: Schema.Number }),
+    Schema.Struct({ kind: Schema.Literal('review'), findings: Schema.Number }),
+    Schema.Struct({ kind: Schema.Literal('news'), text: Schema.String }),
+  ],
+  'other',
+)
+export type RoundAsk = typeof RoundAsk.Type
+
+/** A round of a task's lead, by the turn it began with and when, and what it was asked. */
+export const DiffRound = Schema.Struct({ turn: Schema.String, at: Schema.String, ask: RoundAsk })
+export type DiffRound = typeof DiffRound.Type
+
+/** What a task's diff holds from a point on: the files changed since, and how many more the whole change has that changed only before it. */
+export const ChangedSince = Schema.Struct({ files: Schema.Array(ChangedFile), earlier: Schema.Number })
+export type ChangedSince = typeof ChangedSince.Type
+
+/**
+ * The points a task's diff can be measured from besides its base: since the person last looked, with what changed
+ * since, where they opened it before and it changed since; and since each of its rounds, newest first. Only from
+ * a turn whose files Althar kept whole in every worktree of the task: where one wasn't, `missing` says why those
+ * points aren't offered, and null where nothing is missing.
+ */
+export const DiffRanges = Schema.Struct({
+  seen: Schema.NullOr(
+    Schema.Struct({
+      /** When the person last opened the diff. */
+      at: Schema.String,
+      /** The turn that had ended by then, whose end it is measured from. */
+      turn: Schema.String,
+      ...ChangedSince.fields,
+    }),
+  ),
+  rounds: Schema.Array(DiffRound),
+  /** A round since the person last looked answered a review's findings or their comments on lines: the diff opens on what changed since. */
+  answered: Schema.Boolean,
+  /**
+   * Why a point isn't offered: the task works in a folder of the person's own (`local`), where Althar keeps no turn's
+   * files; a turn's files weren't kept whole, as before Althar kept them (`unkept`); or its folders moved since (`moved`).
+   */
+  missing: Schema.NullOr(OpenLiterals(['local', 'unkept', 'moved'], 'other')),
+})
+export type DiffRanges = typeof DiffRanges.Type
 
 /**
  * Where the code a thread's agent names is read from: a task's worktrees as
@@ -264,15 +330,24 @@ export const SearchApi = RpcGroup.make(
     socket: true,
   }),
   call('GetSearchFiles', { threadId: Schema.String }, Schema.Struct({ files: Schema.Array(Schema.String) }), { socket: true }),
-  /** One file a task changed, as a diff from its base to its worktree. */
   /**
    * One file a task changed, as a diff from its base to its worktree; with
    * `untouched`, a file it left as it was, every line of it unchanged, as a
-   * review's finding may name one.
+   * review's finding may name one. With `from`, from that point to its
+   * worktree: only a file changed since.
    */
-  call('GetFileDiff', { taskId: Schema.String, path: Schema.String, untouched: Schema.optional(Schema.Boolean) }, FileDiff, {
-    socket: true,
-  }),
+  call(
+    'GetFileDiff',
+    { taskId: Schema.String, path: Schema.String, untouched: Schema.optional(Schema.Boolean), from: Schema.optional(DiffFrom) },
+    FileDiff,
+    { socket: true },
+  ),
+  /** The files a task changed from a point to its worktree, committed or not, and how many it changed only before; from its base, all of them. */
+  call('GetChangedFiles', { taskId: Schema.String, from: Schema.optional(DiffFrom) }, ChangedSince, { socket: true }),
+  /** The points a task's diff can be measured from besides its base, read before the person's look is kept (SeeTaskDiff). */
+  call('GetDiffRanges', { taskId: Schema.String }, DiffRanges, { socket: true }),
+  /** The person opened a task's diff: kept, with the turn that had ended by then, as what Since you looked is measured from next time. */
+  command('SeeTaskDiff', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * What the reviews of a task's run found, each where it is in the change
    * now and what became of it: the run of the review whose report is
