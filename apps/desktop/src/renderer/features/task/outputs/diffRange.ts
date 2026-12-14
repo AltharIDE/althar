@@ -45,6 +45,8 @@ export const missingWords = (missing: DiffRanges['missing']): string | null => {
       return 'Some points aren’t offered: Althar didn’t keep the files of their turns.'
     case 'moved':
       return 'Some points aren’t offered: the task’s folders moved since.'
+    case 'gone':
+      return 'Only the whole change: one of the task’s folders is gone, so what changed in it since can’t be read.'
     default:
       return 'Some points aren’t offered here.'
   }

@@ -142,9 +142,10 @@ export const DiffRanges = Schema.Struct({
   answered: Schema.Boolean,
   /**
    * Why a point isn't offered: the task works in a folder of the person's own (`local`), where Althar keeps no turn's
-   * files; a turn's files weren't kept whole, as before Althar kept them (`unkept`); or its folders moved since (`moved`).
+   * files; a turn's files weren't kept whole, as before Althar kept them (`unkept`); its folders moved since (`moved`);
+   * or one of them is gone, so what changed in it can't be read (`gone`).
    */
-  missing: Schema.NullOr(OpenLiterals(['local', 'unkept', 'moved'], 'other')),
+  missing: Schema.NullOr(OpenLiterals(['local', 'unkept', 'moved', 'gone'], 'other')),
 })
 export type DiffRanges = typeof DiffRanges.Type
 
@@ -344,9 +345,15 @@ export const SearchApi = RpcGroup.make(
   ),
   /** The files a task changed from a point to its worktree, committed or not, and how many it changed only before; from its base, all of them. */
   call('GetChangedFiles', { taskId: Schema.String, from: Schema.optional(DiffFrom) }, ChangedSince, { socket: true }),
-  /** The points a task's diff can be measured from besides its base, read before the person's look is kept (SeeTaskDiff). */
-  call('GetDiffRanges', { taskId: Schema.String }, DiffRanges, { socket: true }),
-  /** The person opened a task's diff: kept, with the turn that had ended by then, as what Since you looked is measured from next time. */
+  /**
+   * The points a task's diff can be measured from besides its base. Since you looked is from the look kept last; with
+   * `opened`, read as the diff opens once its look is kept (SeeTaskDiff), from the look before that one.
+   */
+  call('GetDiffRanges', { taskId: Schema.String, opened: Schema.optional(Schema.Boolean) }, DiffRanges, { socket: true }),
+  /**
+   * The person opened a task's diff: kept as they open it, with the turn that had ended by then, as what Since you
+   * looked is measured from next time; the look before it kept beside it, for the diff open now.
+   */
   command('SeeTaskDiff', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * What the reviews of a task's run found, each where it is in the change

@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { DiffLine, LineComment } from '@althar/contracts'
@@ -105,6 +105,35 @@ describe('a task’s diff since a point', () => {
       assert.instanceOf(yield* Effect.flip(queries.fileSince(taskId, 'first.txt', after)), NotFound)
       // A point the task doesn't offer is refused, never read as a part of the change.
       assert.instanceOf(yield* Effect.flip(queries.changedSince(taskId, { kind: 'after', turn: 'turn_none' })), NotFound)
+
+      // Opened again: the look is kept as it opens, and the diff open now is from the look before it; once it closes, the
+      // next is from this one, with nothing changed since.
+      yield* seeTaskDiff(taskId)
+      assert.deepStrictEqual((yield* queries.diffRanges(taskId, true)).seen, seen)
+      assert.isNull((yield* queries.diffRanges(taskId)).seen)
+
+      // The first turn's file put back to the base without a commit: in the range, not in the whole change, and still
+      // said to be uncommitted, as only commits go up.
+      const sql = yield* SqlClient.SqlClient
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`
+      rmSync(join(workspace?.path ?? '', 'first.txt'))
+      const reverted = (yield* queries.diffRanges(taskId)).seen ?? assert.fail('Since you looked is offered once a file changed since')
+      assert.deepStrictEqual(
+        reverted.files.map((file) => [file.path, file.status, file.uncommitted]),
+        [['first.txt', 'deleted', true]],
+      )
+      assert.notInclude(
+        (yield* queries.changedSince(taskId, undefined)).files.map((file) => file.path),
+        'first.txt',
+      )
+
+      // A second worktree of the task whose folder is gone: no point is whole, so none is offered or read, and a line says why.
+      yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, kind)
+        SELECT 'ws_' || lower(hex(randomblob(16))), project_id, task_id, binding_id, device_id, access, path || '-gone', base_ref, base_commit,
+          branch || '-gone', state, created_at, kind FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`
+      assert.deepStrictEqual(yield* queries.diffRanges(taskId), { seen: null, rounds: [], answered: false, missing: 'gone' })
+      assert.instanceOf(yield* Effect.flip(queries.changedSince(taskId, { kind: 'after', turn: reverted.turn })), NotFound)
+      assert.instanceOf(yield* Effect.flip(queries.fileSince(taskId, 'first.txt', { kind: 'after', turn: reverted.turn })), NotFound)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { script: agent })))))
   })
 

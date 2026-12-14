@@ -96,6 +96,30 @@ describe('a task’s diff since a point', () => {
     expect(within(view).getByRole('button', { name: /README\.md/ })).toBeTruthy()
   })
 
+  it('keeps the look as the diff opens, and opens on what changed since where a round answered while the task stayed open', async () => {
+    // Read as the task opened: nothing since the look. Read as the diff opens, once its look is kept: a round since
+    // answered comments, from the look before.
+    const order: string[] = []
+    const getDiffRanges = vi.fn(async ({ opened }: { taskId: string; opened?: boolean }) => {
+      order.push(opened === true ? 'points from the look before' : 'points')
+      return opened === true ? RANGES : { ...RANGES, seen: null, answered: false }
+    })
+    const seeTaskDiff = vi.fn(async () => {
+      order.push('look')
+    })
+    opened({ getDiffRanges, seeTaskDiff })
+    await userEvent.keyboard('o')
+    await waitFor(() => expect(order).toContain('points'))
+    await userEvent.click(await screen.findByRole('button', { name: /Review the diff/ }))
+    const view = await screen.findByRole('dialog', { name: 'Changes' })
+
+    expect(await within(view).findByRole('button', { name: 'since you looked' })).toBeTruthy()
+    expect(within(view).getByText('12 lines in 1 file')).toBeTruthy()
+    // The look first, at once, then the points it opens with.
+    expect(seeTaskDiff).toHaveBeenCalledOnce()
+    expect(order.indexOf('look')).toBeLessThan(order.indexOf('points from the look before'))
+  })
+
   it('shows a round as it is picked, reads its files behind it, and goes back with a line where they can’t be read', async () => {
     let answer: (value: { files: ReturnType<typeof file>[]; earlier: number }) => void = () => {}
     const getChangedFiles = vi.fn(

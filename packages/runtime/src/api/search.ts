@@ -45,7 +45,7 @@ export const searchHandlers = ({ api }: ApiKit) =>
             : queries.fileSince(taskId, path, from),
         ),
       GetChangedFiles: ({ taskId, from }) => api(queries.changedSince(taskId, from)),
-      GetDiffRanges: ({ taskId }) => api(queries.diffRanges(taskId)),
+      GetDiffRanges: ({ taskId, opened }) => api(queries.diffRanges(taskId, opened === true)),
       // The person's look, kept as they open the diff: a command's, not a screen's.
       SeeTaskDiff: ({ taskId }) => api(seeTaskDiff(taskId)),
       GetTaskFindings: ({ taskId, review }) => api(queries.findings(taskId, review)),

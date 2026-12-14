@@ -8,7 +8,15 @@ import { NotFound } from '../../kit/errors/errors'
 import { treeOf } from '../../kit/git/git'
 import { TurnCheckpoints } from '../../sessions/turns/snapshots'
 import { contentOf } from '../../store/threads/itemContent'
-import { baseOf, changedBetween, type ChangedFile, changedFiles, fileDiff, type FileDiff } from '../../workspace/worktrees/diffs'
+import {
+  baseOf,
+  changedBetween,
+  type ChangedFile,
+  changedFiles,
+  fileDiff,
+  type FileDiff,
+  uncommittedPaths,
+} from '../../workspace/worktrees/diffs'
 import type { QueriesKit } from './kit'
 
 /*
@@ -16,8 +24,9 @@ import type { QueriesKit } from './kit'
  * end of the turn its lead had ended when the person last opened the diff, or the start of a round. Each point is
  * the files Althar kept of the task's worktrees at that moment, a commit under a private ref that holds what wasn't
  * added too (sessions/turns/undo.ts); the diff goes from it to the files as they are now, read the same way
- * (`treeOf`). A point is offered only where every worktree of the task has its files kept there, in the folder it is
- * in now: never a part of the change shown as if it were all of it. Read from git and the store's readers, never kept.
+ * (`treeOf`). A point is offered only where every worktree of the task is still there to read and has its files kept
+ * there, in the folder it is in now: never a part of the change shown as if it were all of it. Read from git and the
+ * store's readers, never kept.
  */
 
 /** The most rounds offered: the newest. */
@@ -34,7 +43,7 @@ interface LeadTurn {
 type Worktree = Effect.Success<ReturnType<QueriesKit['worktreesOf']>>[number]
 
 /** Why a point can't be offered, as `DiffRanges.missing` says it. */
-type Missing = 'unkept' | 'moved'
+type Missing = 'unkept' | 'moved' | 'gone'
 
 const decodeCheckpoints = Schema.decodeUnknownOption(TurnCheckpoints)
 
@@ -78,11 +87,19 @@ const named = (several: boolean, slug: string, file: ChangedFile): ChangedFile =
 const firstLine = (text: string) => text.trim().split('\n')[0]?.trim() ?? ''
 
 export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
-  /** The task's worktrees here that can be read: made from a base, and still in their folders. */
-  const readable = (taskId: string) =>
-    Effect.map(worktreesOf(taskId), (worktrees) =>
-      worktrees.filter((worktree) => worktree.baseCommit !== null && existsSync(worktree.path)),
-    )
+  /** Whether a worktree can be read: made from a base, and still in its folder. */
+  const canRead = (worktree: Worktree) => worktree.baseCommit !== null && existsSync(worktree.path)
+
+  /** The task's worktrees here that can be read, as its whole change is read. */
+  const readable = (taskId: string) => Effect.map(worktreesOf(taskId), (worktrees) => worktrees.filter(canRead))
+
+  /** Every worktree of the task here, as a point is read: refused where one can't be, so none is left out of the range. */
+  const everyWorktree = (taskId: string) =>
+    Effect.gen(function* () {
+      const worktrees = yield* worktreesOf(taskId)
+      if (!worktrees.every(canRead)) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
+      return worktrees
+    })
 
   /** Its lead's turns, oldest first, those taken back aside. */
   const turnsOf = (taskId: string) =>
@@ -100,14 +117,15 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
     Effect.gen(function* () {
       const now = yield* treeOf(worktree.path)
       const base = yield* baseOf(worktree.path, worktree.baseRef, worktree.baseCommit ?? '')
-      const [since, whole] = yield* Effect.all([changedBetween(worktree.path, ref, now), changedFiles(worktree.path, base)], {
-        concurrency: 'unbounded',
-      })
-      // What isn't committed yet, as the whole change has it: only commits go up, whatever the range.
-      const uncommitted = new Set(whole.flatMap((file) => (file.uncommitted ? [file.path] : [])))
+      const [since, whole, dirty] = yield* Effect.all(
+        [changedBetween(worktree.path, ref, now), changedFiles(worktree.path, base), uncommittedPaths(worktree.path)],
+        { concurrency: 'unbounded' },
+      )
+      // What isn't committed yet, against the worktree's HEAD as the whole change reads it: only commits go up, whatever
+      // the range, and a file put back to its base without a commit is in the range but not in the whole change.
       const paths = new Set(since.map((file) => file.path))
       return {
-        files: since.map((file) => ({ ...file, uncommitted: uncommitted.has(file.path) })),
+        files: since.map((file) => ({ ...file, uncommitted: dirty.has(file.path) || (file.from !== null && dirty.has(file.from)) })),
         earlier: whole.filter((file) => !paths.has(file.path)).length,
       }
     })
@@ -153,13 +171,14 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
         )
         return { files: each.flat().toSorted((a, b) => (a.path < b.path ? -1 : 1)), earlier: 0 } satisfies ChangedSince
       }
-      return yield* sinceRefs(worktrees, yield* refsFor(taskId, worktrees, from))
+      const every = yield* everyWorktree(taskId)
+      return yield* sinceRefs(every, yield* refsFor(taskId, every, from))
     })
 
   /** One file's diff from a point the task offers to its worktree now: only a file changed since, named as the list names it. */
   const fileSince = (taskId: string, path: string, from: Exclude<DiffFrom, { kind: 'base' }>) =>
     Effect.gen(function* () {
-      const worktrees = yield* readable(taskId)
+      const worktrees = yield* everyWorktree(taskId)
       const several = worktrees.length > 1
       const slash = path.indexOf('/')
       const worktree = several ? worktrees.find((one) => one.slug === path.slice(0, slash)) : worktrees[0]
@@ -228,18 +247,27 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
 
   /**
    * The points the task's diff can be measured from besides its base: since the person last looked, where it changed
-   * since, and its rounds that were kept whole; and why any other isn't offered.
+   * since, and its rounds that were kept whole; and why any other isn't offered. `opened`, as the diff opens once its
+   * look is kept: since the look before that one.
    */
-  const diffRanges = (taskId: string) =>
+  const diffRanges = (taskId: string, opened: boolean) =>
     Effect.gen(function* () {
       const none: DiffRanges = { seen: null, rounds: [], answered: false, missing: null }
       const sql = yield* SqlClient.SqlClient
-      const worktrees = yield* readable(taskId)
-      if (worktrees.length === 0) return none
+      const worktrees = yield* worktreesOf(taskId)
+      if (!worktrees.some(canRead)) return none
       const turns = yield* turnsOf(taskId)
       const rounds = yield* roundsOf(taskId, turns)
-      const [look] = yield* sql<{ seenAt: string; turnId: string | null }>`
-        SELECT seen_at, turn_id FROM task_diff_seen WHERE task_id = ${taskId}`
+      const [kept] = yield* sql<{ seenAt: string; turnId: string | null; beforeAt: string | null; beforeTurnId: string | null }>`
+        SELECT seen_at, turn_id, before_at, before_turn_id FROM task_diff_seen WHERE task_id = ${taskId}`
+      const look =
+        kept === undefined
+          ? undefined
+          : opened
+            ? kept.beforeAt === null
+              ? undefined
+              : { seenAt: kept.beforeAt, turnId: kept.beforeTurnId }
+            : kept
       const seenAt = look?.turnId == null ? -1 : turns.findIndex((turn) => turn.id === look.turnId)
       // Nothing would be offered but the base: nothing to say.
       if (rounds.length === 0 && seenAt === -1) return none
@@ -247,6 +275,8 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
       const [local] = yield* sql<{ one: number }>`
         SELECT 1 AS one FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND coalesce(kind, 'worktree') <> 'worktree' LIMIT 1`
       if (local !== undefined) return { ...none, missing: 'local' } satisfies DiffRanges
+      // A worktree gone, or never made from a base: what changed in it can't be read, so no point is whole.
+      if (!worktrees.every(canRead)) return { ...none, missing: 'gone' } satisfies DiffRanges
       let missing: Missing | null = null
       const offered = rounds.filter((round) => {
         const kept = keptAt(turns[round.index] as LeadTurn, 'before', worktrees)
@@ -281,7 +311,7 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
     })
 
   return {
-    diffRanges: (taskId: string) => run(onReaders(diffRanges(taskId))),
+    diffRanges: (taskId: string, opened = false) => run(onReaders(diffRanges(taskId, opened))),
     changedSince: (taskId: string, from: DiffFrom | undefined) => run(onReaders(changedSince(taskId, from))),
     fileSince: (taskId: string, path: string, from: Exclude<DiffFrom, { kind: 'base' }>) => run(onReaders(fileSince(taskId, path, from))),
   }

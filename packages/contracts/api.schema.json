@@ -8004,14 +8004,14 @@
         "missing": {
           "anyOf": [
             {
-              "enum": ["local", "unkept", "moved"],
+              "enum": ["local", "unkept", "moved", "gone"],
               "type": "string"
             },
             {
               "allOf": [
                 {
                   "not": {
-                    "enum": ["local", "unkept", "moved"]
+                    "enum": ["local", "unkept", "moved", "gone"]
                   }
                 }
               ],
@@ -33818,6 +33818,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "opened": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "taskId": {
             "type": "string"
           }

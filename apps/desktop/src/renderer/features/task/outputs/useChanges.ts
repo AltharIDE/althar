@@ -20,11 +20,13 @@ import { isGenerated } from '../../../shared/tasks/generated'
  *
  * And what it is measured from (decisions: desktop-app § A diff since you
  * looked): the base, the whole change; since the person last looked; or since
- * a round. The points it offers are read as the task opens and again as the
- * diff does, before the look is kept, so Since you looked is from the look
- * before; opened from Review the diff after a round that answered a review or
- * their comments, it opens on it. Picking one shows at once and reads its
- * files behind it; Since you looked's came with the points.
+ * a round. The look is kept as the diff opens, before anything is read, and
+ * the points it offers then are from the look before it; closed, they are read
+ * again as the task changes, from the look kept. Opened from Review the diff
+ * after a round that answered a review or their comments, it opens on Since
+ * you looked, as the points read as it opens say, unless the person picked
+ * first. Picking one shows at once and reads its files behind it; Since you
+ * looked's came with the points.
  */
 
 /** Whether the diff is measured from its base, since the person looked, or since a round, by the turn it began with. */
@@ -139,6 +141,13 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     readonly read: ChangedSince
   } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  // The look kept as the diff opened, for the task it was kept for, and whether it was; and the opening that waits on
+  // the points read then to choose what it opens on, until the person picks.
+  const [look, setLook] = useState<{ readonly taskId: string; readonly kept: boolean } | null>(null)
+  const looking = useRef<Promise<unknown>>(Promise.resolve())
+  const pending = useRef(false)
+  const isOpen = useRef(open)
+  isOpen.current = open
   const ranges = offered?.taskId === taskId ? offered.read : null
   const held = useRef(ranges)
   held.current = ranges
@@ -170,26 +179,51 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   const whole = from === undefined && path !== null && untouched.includes(path)
   const key = `${taskId ?? ''}:${path ?? ''}:${whole}:${attempt}:${moved}:${value}`
 
-  // The points offered, read as the task opens and again as the diff does; and the look, kept once they are read, so
-  // Since you looked is measured from the one before. A home without them offers the base alone.
+  // The look, kept as the diff opens: whether it is still open when it lands or not, it is the moment it opened.
   useEffect(() => {
-    if (taskId === null) return
+    if (!open || taskId === null) return
     let current = true
-    client.getDiffRanges({ taskId }).then(
-      (read) => {
-        if (!current) return
-        setOffered({ taskId, moved, read })
-        // The look: nothing waits on it, and a home that can't keep it measures the next look as this one.
-        if (open) client.seeTaskDiff({ taskId }).catch(() => undefined)
+    const sent = client.seeTaskDiff({ taskId })
+    looking.current = sent.catch(() => undefined)
+    sent.then(
+      () => {
+        if (current) setLook({ taskId, kept: true })
       },
-      () => undefined,
+      // A home that can't keep it measures the next look from the one it kept, as it does this one.
+      () => {
+        if (current) setLook({ taskId, kept: false })
+      },
     )
     return () => {
       current = false
     }
-    // Read again as the diff opens or closes, not as the change moves: the look is kept as it opens.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [client, open, taskId])
+
+  // The points offered: read as the task opens and again as it changes, from the look kept; open, once its look is
+  // kept, from the look before it. A home without them offers the base alone.
+  const lookKept = open ? (look?.taskId === taskId ? look.kept : null) : false
+  useEffect(() => {
+    if (taskId === null || lookKept === null) return
+    let current = true
+    looking.current
+      .then(() => client.getDiffRanges({ taskId, ...(lookKept ? { opened: true } : {}) }))
+      .then(
+        (read) => {
+          if (!current) return
+          setOffered({ taskId, moved, read })
+          // Opened from Review the diff and nothing picked since: on what changed since the look where a round since
+          // answered a review or comments, as read now rather than as the task last had it.
+          if (open && pending.current) {
+            pending.current = false
+            setValue(read.answered && read.seen !== null ? SINCE_SEEN : SINCE_BASE)
+          }
+        },
+        () => undefined,
+      )
+    return () => {
+      current = false
+    }
+  }, [client, open, taskId, lookKept, moved])
 
   // What changed since the point picked, read again as the change moves while it is open.
   const stale = shownSince !== null && shownSince.moved !== moved
@@ -212,6 +246,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   const pick = useCallback(
     (next: string) => {
       if (taskId === null) return
+      pending.current = false
       const was = value
       const point = fromOf(next, held.current)
       void press({
@@ -306,7 +341,9 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
       setAsked(undefined)
       // Review the diff after a round that answered a review or their comments: since they looked, the whole change a
       // press away. A file asked for opens on the whole change, where it is.
+      // Until the points read as it opens say otherwise: as the task last had them.
       const read = held.current
+      pending.current = at === undefined && !isOpen.current
       setValue(at === undefined && read?.answered === true && read.seen !== null ? SINCE_SEEN : SINCE_BASE)
       setFailed(null)
       setOpen(true)
@@ -314,7 +351,9 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     select: setSelected,
     retry: useCallback(() => setAttempt((count) => count + 1), []),
     close: useCallback(() => {
+      pending.current = false
       setOpen(false)
+      setLook(null)
       setValue(SINCE_BASE)
     }, []),
     findings: findings.map(viewedFinding),
@@ -327,6 +366,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
       setAsked(review)
       setWanted(index === undefined ? {} : { index })
       // Each finding's note opens at its line in the whole change.
+      pending.current = false
       setValue(SINCE_BASE)
       setOpen(true)
     }, []),

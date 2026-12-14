@@ -674,19 +674,23 @@ lead changed for the findings and the person's comments (DEV-332).
   person last opened the diff** (`SeeTaskDiff`, one row a task in
   `task_diff_seen`): never from the moment they looked, so what a turn under
   way wrote as they looked shows again rather than being taken as read. It is
-  offered once something changed since. The points are read before the look
-  is kept, so the view open is measured from the look before.
+  offered once something changed since. The look is kept as the diff opens,
+  before anything is read, the look before beside it: a turn that ends while
+  the points are read is after it, and the view open is measured from the
+  look before. Closed, the points are read again as the task changes.
 - **A round is named by what it was asked:** the person's first line, with
   how many comments on lines they sent, a review's findings settled, or news.
   Its diff is from the start of its first turn.
 - **It never guesses.** A point is offered only where every worktree of the
-  task kept its files at that turn, whole, in the folder it is in now: a
-  folder of the person's own keeps none, and a turn from before keeps none.
+  task is still there to read and kept its files at that turn, whole, in the
+  folder it is in now: a folder of the person's own keeps none, a turn from
+  before keeps none, and with one worktree of several gone, none is whole.
   The choice's foot, or a line where there is nothing to choose, says why,
   and a point not offered is refused by the runtime too.
 - **Review the diff opens on Since you looked** where a round since the look
-  answered a review or the person's comments; a file asked for, or a
-  finding's note, opens on the whole change, where it is.
+  answered a review or the person's comments, as the points read as it opens
+  say, unless the person picked first; a file asked for, or a finding's note,
+  opens on the whole change, where it is.
 - **Comments work in any range.** A comment is on the file as it is now, so
   one made since a point anchors as on the whole change. Lines only taken out
   are numbered as the file was at the point, not the base, so they aren't

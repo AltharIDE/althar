@@ -246,6 +246,13 @@ const untrackedPaths = (worktree: string, path?: string) =>
     split,
   )
 
+/** The paths a worktree hasn't committed: changed against its HEAD, or new and not added. */
+export const uncommittedPaths = (worktree: string): Effect.Effect<ReadonlySet<string>, unknown> =>
+  Effect.map(
+    Effect.all([git(worktree, 'diff', '--name-only', '-z', 'HEAD'), untrackedPaths(worktree)], { concurrency: 'unbounded' }),
+    ([changed, untracked]) => new Set([...split(changed), ...untracked]),
+  )
+
 /** A new file as the list shows it; nothing for what git wouldn't add. A link counts as its one line, its target. */
 const newEntry = (path: string, content: NewFile): ChangedFile | null =>
   content.kind === 'other'
