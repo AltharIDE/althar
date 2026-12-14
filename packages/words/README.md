@@ -34,10 +34,12 @@ Follow [the glossary](../../docs/glossary.md): it says what each thing in Althar
 ## Checking it is complete
 
 ```bash
-cd packages/words && bun run check
+cd packages/words && bun run check && bun run test
 ```
 
-The type check fails where a key is missing, misspelt or extra, or a function's parameters differ. A string left in English is the one thing it can't see: search your folder for words you didn't translate.
+`bun run check` fails where a key is missing, or a function's parameters have the wrong types, including inside an area the folder imports. It does not fail an extra key nested in one of those imported objects: TypeScript allows extra properties there. It also allows a function that drops a parameter, such as a count written with no argument. `bun run test` walks every locale against English (`gapsIn` in `src/locale.ts`) and fails on either, and on a list of a different length.
+
+A string left in English is the one thing neither sees: search your folder for words you didn't translate.
 
 To see the app in your language, run it from a clone with `ALTHAR_LOCALE=zh-CN bun run dev` in `apps/desktop`; a story takes `?althar-locale=zh-CN` in its address.
 

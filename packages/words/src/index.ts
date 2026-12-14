@@ -10,7 +10,7 @@ import { pseudoOf } from './pseudo'
 
 export type { Formats, PluralForms } from './formats'
 
-/** The words of one locale: what English holds, key for key. A locale missing a key, or with one more, fails the type check. */
+/** The words of one locale: what English holds, key for key. `gapsIn` (locale.ts) is what fails an extra nested key or a sentence that drops a parameter. */
 export type Words = typeof en
 
 /** Every locale there is, by its tag. */

@@ -7,7 +7,7 @@ export const structure = {
   file: 'packages/words/structure.js',
   entries: [
     { path: 'index.ts', purpose: "The package's one entry: the words in use, the locales there are and how one is chosen" },
-    { path: 'locale.ts', purpose: 'Which locale a person gets, from their setting and the system’s languages' },
+    { path: 'locale.ts', purpose: 'Which locale a person gets, and where a locale is not key for key with English' },
     { path: 'formats.ts', purpose: 'Numbers, plurals and lists in a locale, for the locale files' },
     { path: 'pseudo.ts', purpose: 'English marked and accented, to see on screen which words come from no locale file' },
   ],
