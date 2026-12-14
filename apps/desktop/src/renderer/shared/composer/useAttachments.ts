@@ -9,14 +9,28 @@ import {
   type SentCanvasComment,
   type SentImage,
 } from '@althar/contracts'
-import { type AddedBy, type ComposerFile, type ComposerImage, putBack } from '@althar/ui/composer'
-import { useState } from 'react'
+import { type AddedBy, type ComposerFile, type ComposerImage, type Mark, notesText, putBack } from '@althar/ui/composer'
+import { useEffect, useState } from 'react'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 import type { Host } from '../../data/Services'
 import { draftHistory, draftOf, nextImageId as next, setDraftDictated, setDraftFiles, setDraftImages, useDraftAttached } from './drafts'
+import { draftImages, type KeptImage } from './draftImages'
 import { type Attached, metaOf, refusedText, text as filesText } from '../items/files'
-import { pictureOf, previewOf, readImage, remember, type Shrink, sentOf, shrinkInWindow, text } from '../items/images'
+import {
+  type Flatten,
+  flattenInWindow,
+  pictureOf,
+  previewOf,
+  type Reading,
+  readImage,
+  readMarked,
+  remember,
+  type Shrink,
+  sentOf,
+  shrinkInWindow,
+  text,
+} from '../items/images'
 
 /*
  * What waits to go with what the person writes in one composer: images and
@@ -56,6 +70,10 @@ export interface Outgoing {
   readonly comments?: ReadonlyArray<LineComment>
   /** The person's comments on canvases, kept with the message as it is sent (ADR-104). */
   readonly canvasComments?: ReadonlyArray<SentCanvasComment>
+  /** The pins' notes of its marked images, as the message says them under the person's words: `1: …`. */
+  readonly notes?: string
+  /** The images as they waited, with the marks still on them, to put back where Althar didn't take the message. */
+  readonly held?: ReadonlyArray<Waiting>
   /** Runs in the window as soon as the runtime accepts the message. */
   readonly onAccepted?: () => void
 }
@@ -105,7 +123,21 @@ export interface Waiting {
   readonly id: string
   readonly name: string
   /** Null while it is read. */
-  readonly ready: { readonly data: string | null; readonly picture: Picture & { readonly digest: string }; readonly src: string } | null
+  readonly ready: Ready | null
+}
+
+/**
+ * An image as it was added (its bytes, picture and copy to draw), and what the person has drawn on it since. The marks
+ * are data beside the original, which they never change, so marking up again stays editable; they are drawn into the
+ * pixels as it is sent, ahead of time here so sending waits for nothing (`drawn`).
+ */
+export interface Ready {
+  readonly data: string | null
+  readonly picture: Picture & { readonly digest: string }
+  readonly src: string
+  readonly marks?: ReadonlyArray<Mark>
+  /** The image with its marks drawn into it, as it will be sent: null while it is drawn. Present as long as there are marks. */
+  readonly drawn?: Reading | null
 }
 
 /** A file or folder waiting in a thread's draft. */
@@ -129,6 +161,7 @@ export interface Attachments {
     readonly files: ReadonlyArray<ComposerFile>
     readonly onAddFiles: (files: ReadonlyArray<File>, how?: AddedBy) => void
     readonly onRemoveImage: (id: string) => void
+    readonly onMarkUp: (id: string, marks: ReadonlyArray<Mark>) => void
     readonly onRemoveFile: (id: string) => void
     readonly fileNote?: string
   }
@@ -205,13 +238,118 @@ const takeOff = <T extends Waiting | WaitingFile>(
   })
 }
 
+/** Whether two sets of marks are the same, as drawn. */
+const sameMarks = (a: ReadonlyArray<Mark>, b: ReadonlyArray<Mark>) => JSON.stringify(a) === JSON.stringify(b)
+
+/** An image with these marks on it, or as it was added where there are none. */
+const markedAs = (ready: Ready, marks: ReadonlyArray<Mark>): Ready => {
+  const { marks: _marks, drawn: _drawn, ...original } = ready
+  return marks.length === 0 ? original : { ...original, marks, drawn: null }
+}
+
+/** The marks an image has, none where it has none. */
+const marksOf = (ready: Ready | null): ReadonlyArray<Mark> => ready?.marks ?? []
+
+/*
+ * Draws an image's marks into it, behind the press that made them, so the person can go on: its result is kept with the
+ * image, which is held back from sending until it is there. An answer for marks the image has since changed is dropped.
+ */
+const draw = (key: string, id: string, name: string, ready: Ready, shrink: Shrink, flatten: Flatten) => {
+  const { marks } = ready
+  if (marks === undefined || ready.data === null) return
+  void readMarked({ name, data: ready.data }, marks, shrink, flatten).then((drawn) => {
+    setDraftImages<Waiting>(key, (now) =>
+      now.map((one) => (one.id === id && one.ready?.marks === marks ? { ...one, ready: { ...one.ready, drawn } } : one)),
+    )
+  })
+}
+
+/** The kind of a stored image's bytes, drawn as an image waiting. */
+const waitingFrom = (kept: KeptImage): Waiting => ({
+  id: next(),
+  name: kept.name,
+  ready: {
+    data: kept.data,
+    picture: {
+      digest: kept.digest,
+      mediaType: kept.mediaType,
+      bytes: kept.bytes,
+      width: kept.width,
+      height: kept.height,
+      name: kept.name,
+      unkept: null,
+    },
+    src: `data:${kept.mediaType};base64,${kept.data}`,
+    ...(kept.marks.length === 0 ? {} : { marks: kept.marks, drawn: null }),
+  },
+})
+
+const keptFrom = (waiting: ReadonlyArray<Waiting>): ReadonlyArray<KeptImage> =>
+  waiting.flatMap((one) =>
+    one.ready === null || one.ready.data === null
+      ? []
+      : [
+          {
+            name: one.name,
+            mediaType: one.ready.picture.mediaType,
+            data: one.ready.data,
+            digest: one.ready.picture.digest,
+            bytes: one.ready.picture.bytes,
+            width: one.ready.picture.width,
+            height: one.ready.picture.height,
+            marks: marksOf(one.ready),
+          },
+        ],
+  )
+
+/* What each draft's kept images were last written as, so one drawn or read again isn't written over itself. */
+const written = new Map<string, string>()
+
+/** Keeps a draft's images in the window's profile, where they differ from what was kept last. */
+const keep = (key: string, kept: ReadonlyArray<KeptImage>) => {
+  const as = JSON.stringify(kept.map((one) => [one.name, one.digest, one.marks]))
+  if (written.get(key) === as) return
+  written.set(key, as)
+  void draftImages.write(key, kept).catch(() => written.delete(key))
+}
+
+/* The drafts whose kept images this window has read (or found none of): until then what it holds isn't written over them. */
+const loaded = new Set<string>()
+
 /** The images and files waiting in the draft kept under `key` (`drafts.ts`). */
-export function useAttachments(key: string, host: Attacher, shrink: Shrink = shrinkInWindow): Attachments {
+export function useAttachments(
+  key: string,
+  host: Attacher,
+  shrink: Shrink = shrinkInWindow,
+  flatten: Flatten = flattenInWindow,
+): Attachments {
   // Not the words: a screen with its images isn't drawn again for each one typed.
   const { images: waiting, files: waitingFiles, dictated } = useDraftAttached<Waiting, WaitingFile>(key)
   const setWaiting = (change: (now: ReadonlyArray<Waiting>) => ReadonlyArray<Waiting>) => setDraftImages(key, change)
   const setFiles = (change: (now: ReadonlyArray<WaitingFile>) => ReadonlyArray<WaitingFile>) => setDraftFiles(key, change)
   const [note, setNote] = useState<string | null>(null)
+
+  // The images the draft held when the window last closed, with their marks: back once, as the window first shows the draft.
+  useEffect(() => {
+    if (loaded.has(key)) return
+    void draftImages
+      .read(key)
+      .catch(() => [])
+      .then((kept) => {
+        loaded.add(key)
+        // Added since in this window: those are the draft's, and kept now.
+        if (draftOf(key).images.length > 0) return keep(key, keptFrom(draftOf<Waiting>(key).images))
+        if (kept.length === 0) return
+        const back = kept.slice(0, MESSAGE_IMAGES.count).map(waitingFrom)
+        setWaiting(() => back)
+        for (const one of back) if (one.ready !== null) draw(key, one.id, one.name, one.ready, shrink, flatten)
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for a draft, whatever else changes
+  }, [key])
+  // What the draft holds is kept as it changes, once what was kept is read.
+  useEffect(() => {
+    if (loaded.has(key)) keep(key, keptFrom(waiting))
+  }, [key, waiting])
 
   const addImages = (files: ReadonlyArray<File>) => {
     // Clipboard reads can finish after another paste or drop has added attachments.
@@ -299,6 +437,24 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
     )
   }
 
+  /** Gives an image these marks, or takes them all off: at once, with its picture drawn behind. False where it can't be marked. */
+  const setMarks = (id: string, marks: ReadonlyArray<Mark>): boolean => {
+    const one = draftOf<Waiting>(key).images.find((image) => image.id === id)
+    if (one?.ready == null || one.ready.data === null) return false
+    const ready = markedAs(one.ready, marks)
+    setWaiting((now) => now.map((image) => (image.id === id ? { ...image, ready } : image)))
+    setNote(null)
+    draw(key, id, one.name, ready, shrink, flatten)
+    return true
+  }
+
+  /** The marks an image ended up with: a step Undo takes back to the image as it was, without them. */
+  const marking = (id: string, marks: ReadonlyArray<Mark>) => {
+    const was = marksOf(draftOf<Waiting>(key).images.find((image) => image.id === id)?.ready ?? null)
+    if (sameMarks(was, marks) || !setMarks(id, marks)) return
+    draftHistory(key).push({ undo: () => setMarks(id, was), redo: () => setMarks(id, marks) })
+  }
+
   const props = (receiver: Receiver) => {
     // Waiting for an agent that doesn't take them, images hold the message back, and say so before it is sent.
     const shown = waiting.length > 0 && receiver.takes === false ? text.blocked(receiver.name) : note
@@ -306,7 +462,17 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       images: waiting.map((one): ComposerImage => ({
         id: one.id,
         name: one.name,
-        ...(one.ready === null ? { reading: true } : { src: one.ready.src }),
+        ...(one.ready === null
+          ? { reading: true }
+          : {
+              src: one.ready.src,
+              ...(one.ready.picture.width === null || one.ready.picture.height === null
+                ? {}
+                : { width: one.ready.picture.width, height: one.ready.picture.height }),
+              ...(one.ready.marks === undefined ? {} : { marks: one.ready.marks }),
+              // Marks are drawn over its own bytes: one the window holds none of, as a queued message's, can't have them.
+              ...(one.ready.data === null ? { markable: false } : {}),
+            }),
       })),
       files: waitingFiles.map((one): ComposerFile => ({
         id: one.id,
@@ -320,6 +486,7 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
         setNote(null)
         takeOff(key, () => draftOf<Waiting>(key).images, setWaiting, id)
       },
+      onMarkUp: marking,
       onRemoveFile: (id: string) => {
         setNote(null)
         takeOff(key, () => draftOf<unknown, WaitingFile>(key).files, setFiles, id)
@@ -347,18 +514,42 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       setNote(filesText.stillReading)
       return null
     }
-    // Each by the name it shows under, which its picture carries too.
-    const ready = waiting.flatMap((one) =>
-      one.ready === null ? [] : [{ ...one.ready, picture: { ...one.ready.picture, name: one.name } }],
-    )
+    // Marks are drawn into the pixels as it goes: not before they are, and not where they couldn't be.
+    for (const one of waiting) {
+      const drawn = one.ready?.marks === undefined ? undefined : one.ready.drawn
+      if (drawn === null) {
+        setNote(text.stillReading)
+        return null
+      }
+      if (drawn !== undefined && !drawn.ok) {
+        setNote(drawn.note)
+        return null
+      }
+    }
+    // Each by the name it shows under, which its picture carries too; one marked up as it is with its marks drawn in.
+    const ready = waiting.flatMap((one) => {
+      if (one.ready === null) return []
+      const { drawn } = one.ready
+      if (drawn?.ok === true) {
+        const { image } = drawn
+        return [{ data: image.data, picture: { ...pictureOf(image), digest: image.digest, name: one.name }, src: image.src }]
+      }
+      return [{ ...one.ready, picture: { ...one.ready.picture, name: one.name } }]
+    })
     const files = waitingFiles.flatMap((one) => (one.ready === null ? [] : [one.ready]))
     // Drawn from its own bytes in the thread, the moment it is sent.
     for (const one of ready) if (one.data !== null) remember(one.picture.digest, one.src)
+    const notes = notesText(
+      waiting.flatMap((one) => (one.ready === null ? [] : [{ marks: marksOf(one.ready) }])),
+      text.image,
+    )
     return {
       sent: ready.map((one) => sentOf({ data: one.data, digest: one.picture.digest, name: one.picture.name })),
       pictures: ready.map((one) => one.picture),
       files: files.map((one) => one.sent),
       attached: files.map((one) => one.attached),
+      ...(notes === '' ? {} : { notes }),
+      ...(ready.length === 0 ? {} : { held: waiting.filter((one) => one.ready !== null) }),
       ...(dictated ? { dictated: true } : {}),
     }
   }
@@ -374,14 +565,21 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       draftHistory(key).clear()
     },
     giveBack: (outgoing) => {
-      const given = outgoing.pictures.flatMap((picture, index): ReadonlyArray<Waiting> => {
-        const sent = outgoing.sent[index]
-        if (picture.digest === null || sent === undefined) return []
-        const data = 'data' in sent ? sent.data : null
-        const src =
-          data === null ? (previewOf(picture.digest) ?? pictureUrl(picture.digest, true)) : `data:${picture.mediaType};base64,${data}`
-        return [{ id: next(), name: picture.name ?? text.pasted, ready: { data, picture: { ...picture, digest: picture.digest }, src } }]
-      })
+      // As they waited, original and marks: the message goes again from the same draft.
+      const held = outgoing.held?.map((one): Waiting => ({ ...one, id: next() }))
+      const given =
+        (held ?? []).length > 0
+          ? (held ?? [])
+          : outgoing.pictures.flatMap((picture, index): ReadonlyArray<Waiting> => {
+              const sent = outgoing.sent[index]
+              if (picture.digest === null || sent === undefined) return []
+              const data = 'data' in sent ? sent.data : null
+              const src =
+                data === null ? (previewOf(picture.digest) ?? pictureUrl(picture.digest, true)) : `data:${picture.mediaType};base64,${data}`
+              return [
+                { id: next(), name: picture.name ?? text.pasted, ready: { data, picture: { ...picture, digest: picture.digest }, src } },
+              ]
+            })
       setWaiting((now) => [...given, ...now])
       const files = outgoing.attached.flatMap((attached, index): ReadonlyArray<WaitingFile> => {
         const sent = outgoing.files[index]

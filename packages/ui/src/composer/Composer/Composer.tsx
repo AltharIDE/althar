@@ -33,6 +33,9 @@ import { type CommandRow, CommandPanel, commandRows } from '../Commands/CommandP
 import { type ComposerCommand, commandState, doneAsPicked } from '../Commands/commands'
 import { namedBy, type PickSource, pickedIn, pickState, takePick } from '../Commands/picks'
 import { PickedWords } from '../PickedWords/PickedWords'
+import { MarkedThumb } from '../MarkUp/MarkedThumb'
+import { MarkUp } from '../MarkUp/MarkUp'
+import type { Mark } from '../MarkUp/marks'
 import s from './Composer.module.css'
 import type { ComposerHistory, ComposerTyping } from './history'
 
@@ -103,6 +106,13 @@ export interface ComposerImage {
   src?: string
   /** Still being read, or made smaller: it turns until it is ready. */
   reading?: boolean
+  /** Its size in pixels, where it is known before it loads. */
+  width?: number
+  height?: number
+  /** What is drawn on it, to go into it as it is sent: shown over its thumbnail, and where Mark up goes on from. */
+  marks?: ReadonlyArray<Mark>
+  /** Whether it can be marked up: not for one the window holds no bytes of. */
+  markable?: boolean
 }
 
 /** How files came to the composer: dropped on it, pasted into it, or picked with its button. */
@@ -178,6 +188,8 @@ export interface ComposerText {
   /** The images, files and folders waiting to go, as a list. */
   attachments: (n: number) => string
   removeImage: (name: string) => string
+  /** Opens an image large, to mark it up. */
+  markUp: (name: string) => string
   readingImage: (name: string) => string
   /** The list of commands' name, while a slash starts what is written. */
   commands: string
@@ -216,6 +228,7 @@ export const composerText: ComposerText = {
   dropFiles: 'Drop to add to your message',
   attachments: (n) => (n === 1 ? '1 attachment to send' : `${n} attachments to send`),
   removeImage: (name) => `Remove ${name}`,
+  markUp: (name) => `Mark up ${name}`,
   readingImage: (name) => `Reading ${name}`,
   commands: 'Commands',
 }
@@ -276,6 +289,11 @@ export interface ComposerProps {
   onAddFiles?: (files: readonly File[], how: AddedBy) => void
   /** Takes an image off. Without it, images have no remove button. */
   onRemoveImage?: (id: string) => void
+  /**
+   * Marks an image up: its thumbnail has Mark up, and a double press opens it, large, with Pin, Box and Arrow. Done gives
+   * the marks it ends with here, none if all were taken off. Without it, images can't be marked.
+   */
+  onMarkUp?: (id: string, marks: ReadonlyArray<Mark>) => void
   /** Takes a file or folder off. Without it, they have no remove button. */
   onRemoveFile?: (id: string) => void
   /**
@@ -355,6 +373,7 @@ export function Composer({
   onRemoveComment,
   onAddFiles,
   onRemoveImage,
+  onMarkUp,
   onRemoveFile,
   history,
   fileNote,
@@ -469,6 +488,12 @@ export function Composer({
    * of Althar's shares its name (the agent's `/compact`, a skill named `ship`), and lapses once they don't.
    */
   const [pickedFirst, setPickedFirst] = useState<string | null>(null)
+  /* the image being marked up: open over the composer, until it is done or given up */
+  const [marking, setMarking] = useState<string | null>(null)
+  const sizeOf = (image: ComposerImage) =>
+    image.width !== undefined && image.height !== undefined ? { size: { width: image.width, height: image.height } } : {}
+  const markable = (image: ComposerImage) => onMarkUp !== undefined && image.markable !== false && !image.reading && Boolean(image.src)
+  const marked = marking === null ? undefined : images.find((image) => image.id === marking && markable(image))
   const keptPick = pickedFirst !== null && value.startsWith(pickedFirst) && !/^\S/.test(value.slice(pickedFirst.length))
   if (pickedFirst !== null && !keptPick) setPickedFirst(null)
   /*
@@ -830,15 +855,36 @@ export function Composer({
                 </li>
               ))}
               {images.map((image) => (
-                <li key={image.id} data-move={image.id} className={s.image}>
+                <li
+                  key={image.id}
+                  data-move={image.id}
+                  className={s.image}
+                  onDoubleClick={markable(image) ? () => setMarking(image.id) : undefined}
+                >
                   {image.reading ? (
                     <Spinner size="small" label={t.readingImage(image.name)} />
                   ) : image.src ? (
-                    <img src={image.src} alt={image.name} className={s.imageThumb} />
+                    <MarkedThumb
+                      src={image.src}
+                      alt={image.name}
+                      marks={image.marks ?? []}
+                      box={56}
+                      {...sizeOf(image)}
+                      className={s.imageThumb}
+                    />
                   ) : (
                     <span role="img" aria-label={image.name} className={s.imagePlaceholder}>
                       <Icon name="image" size={14} />
                     </span>
+                  )}
+                  {markable(image) && (
+                    <IconButton
+                      className={s.imageMark}
+                      icon="pencil"
+                      size="small"
+                      label={t.markUp(image.name)}
+                      onClick={() => setMarking(image.id)}
+                    />
                   )}
                   {onRemoveImage && (
                     <IconButton
@@ -878,6 +924,19 @@ export function Composer({
             </ul>
           )}
         </ListMotion>
+        {marked !== undefined && (
+          <MarkUp
+            src={marked.src ?? ''}
+            name={marked.name}
+            {...sizeOf(marked)}
+            marks={marked.marks ?? []}
+            onDone={(marks) => {
+              setMarking(null)
+              onMarkUp?.(marked.id, marks)
+            }}
+            onCancel={() => setMarking(null)}
+          />
+        )}
         <div className={s.field} onWheel={interim ? readEarlier : undefined}>
           {/* the words still arriving, faint where they will land; while they show, this draws what is written too, and the field's own text goes clear */}
           {interim && (

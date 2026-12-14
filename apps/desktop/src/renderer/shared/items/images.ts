@@ -1,4 +1,5 @@
 import { MESSAGE_IMAGES, type Picture, pictureSize, pictureType, type PictureType, type SentImage } from '@althar/contracts'
+import { drawMarks, type Mark } from '@althar/ui/composer'
 import { AttachmentKind } from '@althar/ui/foundations'
 import { type MessageAttachment } from '@althar/ui/thread'
 
@@ -33,6 +34,8 @@ export const text = {
   /** Images waiting for an agent picked since, which doesn't take them. */
   blocked: (agent: string) => `${agent} doesn’t take images. Remove them to send this, or pick an agent that does.`,
   stillReading: 'The images are still being read. Send again in a moment.',
+  /** The marks couldn't be drawn into an image: it is sent only once they are, or it is taken off. */
+  unmarkable: (name: string) => `Althar couldn’t draw the marks into ${name}. Mark it up again, or remove it.`,
   /** What went with a queued message. */
   attached: (n: number) => (n === 1 ? '1 image' : `${n} images`),
   image: (n: number) => `Image ${n}`,
@@ -144,6 +147,56 @@ export const shrinkInWindow: Shrink = async (bytes, type, edge) => {
   } finally {
     bitmap.close()
   }
+}
+
+/** Draws marks into a picture's pixels; null where it can't be drawn. */
+export type Flatten = (
+  bytes: Uint8Array,
+  type: PictureType,
+  marks: ReadonlyArray<Mark>,
+) => Promise<{ readonly bytes: Uint8Array; readonly type: PictureType } | null>
+
+/**
+ * Draws marks into a picture with the window's own offscreen canvas, off what answers the person: a JPEG stays a JPEG,
+ * and any other kind goes as a PNG, which keeps the marks clear.
+ */
+export const flattenInWindow: Flatten = async (bytes, type, marks) => {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type }))
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext('2d')
+    if (context === null) return null
+    const as: PictureType = type === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+    if (as === 'image/jpeg') {
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, bitmap.width, bitmap.height)
+    }
+    context.drawImage(bitmap, 0, 0)
+    drawMarks(context, bitmap.width, bitmap.height, marks)
+    const blob = await canvas.convertToBlob({ type: as, quality: 0.92 })
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), type: as }
+  } finally {
+    bitmap.close()
+  }
+}
+
+const fromBase64 = (data: string): Uint8Array => Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+
+/**
+ * An image with its marks drawn into it, as it is sent: read again as any image is, so it is held to the same limits
+ * (`MESSAGE_IMAGES`), made smaller where it is too large, and refused where it is still too large.
+ */
+export const readMarked = async (
+  original: { readonly name: string; readonly data: string },
+  marks: ReadonlyArray<Mark>,
+  shrink: Shrink,
+  flatten: Flatten = flattenInWindow,
+): Promise<Reading> => {
+  const bytes = fromBase64(original.data)
+  const type = pictureType(bytes)
+  const drawn = type === null ? null : await flatten(bytes, type, marks).catch(() => null)
+  if (drawn === null) return { ok: false, note: text.unmarkable(original.name) }
+  return readImage(new File([new Uint8Array(drawn.bytes)], original.name, { type: drawn.type }), shrink)
 }
 
 /*

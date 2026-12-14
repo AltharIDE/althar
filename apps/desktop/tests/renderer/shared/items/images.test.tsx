@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { Mark } from '@althar/ui/composer'
+
 import { MESSAGE_FILES, MESSAGE_IMAGES } from '@althar/contracts'
 import { AttachmentKind } from '@althar/ui/foundations'
 
@@ -14,11 +16,15 @@ import {
   remember,
   sentAttachments,
   sentOf,
+  type Flatten,
+  readMarked,
   type Shrink,
   shrinkInWindow,
   text,
 } from '../../../../src/renderer/shared/items/images'
+import { draftImages } from '../../../../src/renderer/shared/composer/draftImages'
 import { draftHistory, draftOf } from '../../../../src/renderer/shared/composer/drafts'
+import { takeMessage } from '../../../../src/renderer/shared/conversation/useComposer'
 import { sentWith, takesImages, useAttachments } from '../../../../src/renderer/shared/composer/useAttachments'
 import { models } from '../../../fixtures'
 
@@ -52,6 +58,11 @@ const png = (width: number, height: number, padding = 0) =>
 const fileOf = (bytes: Uint8Array, name: string, type = 'image/png') => new File([new Uint8Array(bytes)], name, { type })
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const asIs: Shrink = () => Promise.resolve(null)
+
+/* Where IndexedDB would keep the draft's images: nowhere, and what a test says a restart finds. */
+vi.mock('../../../../src/renderer/shared/composer/draftImages', () => ({
+  draftImages: { read: vi.fn(async () => []), write: vi.fn(async () => undefined) },
+}))
 /** A host with no file behind anything added: as a picture made in the window, or pasted. */
 const noFiles = { attach: async () => null, attachPasted: async () => [] }
 
@@ -520,8 +531,9 @@ describe('the images waiting in a composer', () => {
       }),
     )
     expect(result.current.props(claude).images).toEqual([
-      { id: 'image-1', name: 'shot.png', src: `althar-picture://shot/${'d'.repeat(64)}?w=1120` },
-      { id: 'image-2', name: 'Image 2', src: `althar-picture://shot/${'e'.repeat(64)}?w=1120` },
+      // The window holds none of their bytes, so they can't be marked up.
+      { id: 'image-1', name: 'shot.png', src: `althar-picture://shot/${'d'.repeat(64)}?w=1120`, width: 1, height: 1, markable: false },
+      { id: 'image-2', name: 'Image 2', src: `althar-picture://shot/${'e'.repeat(64)}?w=1120`, width: 1, height: 1, markable: false },
     ])
     let outgoing: ReturnType<typeof result.current.take> | undefined
     act(() => {
@@ -531,5 +543,203 @@ describe('the images waiting in a composer', () => {
       { digest: 'd'.repeat(64), name: 'shot.png' },
       { digest: 'e'.repeat(64), name: 'Image 2' },
     ])
+  })
+})
+
+describe('marking up an image waiting in a composer', () => {
+  const claude = { name: 'Claude Code', takes: true }
+  const noFiles = { attach: async () => null, attachPasted: async () => [] }
+  const pin = (id: string, note: string): Mark => ({ id, kind: 'pin', x: 0.5, y: 0.5, note })
+  const box: Mark = { id: 'box', kind: 'box', x: 0.1, y: 0.1, width: 0.2, height: 0.2 }
+  const original = png(640, 400)
+  /** What drawing the marks into the pixels comes to: another picture of the same size. */
+  const marked = png(640, 400, 9)
+  const drawnAs: Flatten = async () => ({ bytes: marked, type: 'image/png' })
+  const added = async (key: string, flatten: Flatten = drawnAs) => {
+    const hook = renderHook(() => useAttachments(key, noFiles, asIs, flatten))
+    act(() => hook.result.current.props(claude).onAddFiles([fileOf(original, 'shot.png')]))
+    await waitFor(() => expect(hook.result.current.props(claude).images[0]?.src).toBeDefined())
+    const id = hook.result.current.props(claude).images[0]!.id
+    return { ...hook, id }
+  }
+
+  it('shows the marks over its thumbnail at once, with the picture as it was under them', async () => {
+    const { result, id } = await added('thread:mark-1')
+    const marks = [pin('a', 'this padding should be 16px'), box]
+    act(() => result.current.props(claude).onMarkUp(id, marks))
+    const [image] = result.current.props(claude).images
+    expect(image).toMatchObject({ name: 'shot.png', marks, width: 640, height: 400 })
+    expect(image?.src).toBe(`data:image/png;base64,${Buffer.from(original).toString('base64')}`)
+  })
+
+  it('sends it with its marks drawn into its pixels, and the pins’ notes under the person’s words', async () => {
+    const { result, id } = await added('thread:mark-2')
+    act(() =>
+      result.current.props(claude).onMarkUp(id, [pin('a', 'this padding should be 16px'), pin('b', ''), pin('c', 'make 2 match 1')]),
+    )
+    let message: ReturnType<typeof takeMessage> = null
+    await waitFor(() => {
+      act(() => {
+        message = takeMessage('thread:mark-2', result.current, claude, 'Fix the spacing.')
+      })
+      expect(message).not.toBeNull()
+    })
+    expect(message!.words).toBe('Fix the spacing.\n\n1: this padding should be 16px\n3: make 2 match 1')
+    expect(message!.outgoing.sent).toEqual([{ data: Buffer.from(marked).toString('base64'), name: 'shot.png' }])
+    expect(message!.outgoing.pictures[0]).toMatchObject({ digest: digest(marked), name: 'shot.png' })
+    // The thread draws it with the marks, from its own bytes.
+    expect(previewOf(digest(marked))).toMatch(/^data:image\/png/)
+  })
+
+  it('sends the notes alone where nothing else was said, and none where no pin has one', async () => {
+    const { result, id } = await added('thread:mark-3')
+    act(() => result.current.props(claude).onMarkUp(id, [pin('a', ''), box]))
+    let message: ReturnType<typeof takeMessage> = null
+    await waitFor(() => {
+      act(() => {
+        message = takeMessage('thread:mark-3', result.current, claude, 'Fix it.')
+      })
+      expect(message).not.toBeNull()
+    })
+    expect(message!.words).toBe('Fix it.')
+  })
+
+  it('holds the message back until its marks are drawn into it, and says so', async () => {
+    let finish: () => void = () => undefined
+    const slow: Flatten = () => new Promise((resolve) => (finish = () => resolve({ bytes: marked, type: 'image/png' })))
+    const { result, id } = await added('thread:mark-4', slow)
+    act(() => result.current.props(claude).onMarkUp(id, [box]))
+    let outgoing: ReturnType<typeof result.current.take> = null
+    act(() => {
+      outgoing = result.current.take(claude)
+    })
+    expect(outgoing).toBeNull()
+    expect(result.current.props(claude).fileNote).toBe(text.stillReading)
+    await act(async () => finish())
+    await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
+  })
+
+  it('holds it back, saying why, where its marks couldn’t be drawn in', async () => {
+    const { result, id } = await added('thread:mark-5', async () => null)
+    act(() => result.current.props(claude).onMarkUp(id, [box]))
+    await waitFor(() => {
+      act(() => {
+        result.current.take(claude)
+      })
+      expect(result.current.props(claude).fileNote).toBe(text.unmarkable('shot.png'))
+    })
+    expect(result.current.take(claude)).toBeNull()
+  })
+
+  it('goes through the limits every image does: one drawn too large is made smaller, or refused', async () => {
+    const big: Flatten = async () => ({ bytes: png(640, 400, MESSAGE_IMAGES.bytes), type: 'image/png' })
+    const smaller: Shrink = async () => ({ bytes: png(320, 200), type: 'image/png' })
+    const base64 = Buffer.from(original).toString('base64')
+    await expect(readMarked({ name: 'shot.png', data: base64 }, [box], smaller, big)).resolves.toMatchObject({
+      ok: true,
+      image: { width: 320, height: 200 },
+    })
+    await expect(readMarked({ name: 'shot.png', data: base64 }, [box], asIs, big)).resolves.toEqual({
+      ok: false,
+      note: text.tooLarge('shot.png'),
+    })
+  })
+
+  it('takes the picture back as it was with Undo, and marks it again with Redo, in the composer’s one history', async () => {
+    const { result, id } = await added('thread:mark-6')
+    const first = [pin('a', 'one')]
+    const second = [pin('a', 'one'), box]
+    act(() => result.current.props(claude).onMarkUp(id, first))
+    act(() => result.current.props(claude).onMarkUp(id, second))
+    const marks = () => result.current.props(claude).images[0]?.marks
+    expect(marks()).toEqual(second)
+    act(() => void draftHistory('thread:mark-6').undo(() => undefined))
+    expect(marks()).toEqual(first)
+    act(() => void draftHistory('thread:mark-6').undo(() => undefined))
+    // The image without its marks, as it was added.
+    expect(result.current.props(claude).images[0]).toMatchObject({ name: 'shot.png' })
+    expect(marks()).toBeUndefined()
+    act(() => void draftHistory('thread:mark-6').redo(() => undefined))
+    expect(marks()).toEqual(first)
+    // Done with no change is no step.
+    act(() => result.current.props(claude).onMarkUp(id, first))
+    act(() => void draftHistory('thread:mark-6').undo(() => undefined))
+    expect(marks()).toBeUndefined()
+  })
+
+  it('takes the marks off where Done leaves none, and sends the picture as it was', async () => {
+    const { result, id } = await added('thread:mark-7')
+    act(() => result.current.props(claude).onMarkUp(id, [box]))
+    act(() => result.current.props(claude).onMarkUp(id, []))
+    expect(result.current.props(claude).images[0]?.marks).toBeUndefined()
+    let outgoing: ReturnType<typeof result.current.take> = null
+    act(() => {
+      outgoing = result.current.take(claude)
+    })
+    expect(outgoing).toMatchObject({ sent: [{ data: Buffer.from(original).toString('base64') }] })
+  })
+
+  it('stays editable until it is sent: where Althar didn’t take the message, it is back with its marks, the original under them', async () => {
+    const { result, id } = await added('thread:mark-8')
+    const marks = [pin('a', 'kept')]
+    act(() => result.current.props(claude).onMarkUp(id, marks))
+    let outgoing: ReturnType<typeof result.current.take> = null
+    await waitFor(() => {
+      act(() => {
+        outgoing = result.current.take(claude)
+      })
+      expect(outgoing).not.toBeNull()
+    })
+    act(() => result.current.clear())
+    expect(result.current.props(claude).images).toEqual([])
+    act(() => result.current.giveBack(outgoing!))
+    const [image] = result.current.props(claude).images
+    expect(image).toMatchObject({ name: 'shot.png', marks })
+    expect(image?.src).toBe(`data:image/png;base64,${Buffer.from(original).toString('base64')}`)
+    // And goes again with its marks drawn in.
+    await waitFor(() => expect(result.current.take(claude)).toMatchObject({ sent: [{ data: Buffer.from(marked).toString('base64') }] }))
+  })
+
+  it('offers no marking for an image the window holds none of the bytes of', () => {
+    const { result } = renderHook(() => useAttachments('thread:mark-9', noFiles, asIs, drawnAs))
+    act(() =>
+      result.current.restore({
+        pictures: [{ digest: 'd'.repeat(64), mediaType: 'image/png', bytes: 68, width: 1, height: 1, name: 'kept.png', unkept: null }],
+        files: [],
+      }),
+    )
+    expect(result.current.props(claude).images[0]).toMatchObject({ markable: false })
+    act(() => result.current.props(claude).onMarkUp(result.current.props(claude).images[0]!.id, [box]))
+    expect(result.current.props(claude).images[0]?.marks).toBeUndefined()
+  })
+
+  it('is kept with the draft, original and marks, and comes back after a restart, drawn into again for sending', async () => {
+    vi.mocked(draftImages.write).mockClear()
+    const { result, id } = await added('thread:mark-10')
+    const marks = [pin('a', 'kept'), box]
+    act(() => result.current.props(claude).onMarkUp(id, marks))
+    await waitFor(() =>
+      expect(draftImages.write).toHaveBeenLastCalledWith('thread:mark-10', [
+        expect.objectContaining({ name: 'shot.png', digest: digest(original), data: Buffer.from(original).toString('base64'), marks }),
+      ]),
+    )
+    // The window comes back: what was kept is what the draft holds, marks and all.
+    vi.mocked(draftImages.read).mockResolvedValueOnce([
+      {
+        name: 'shot.png',
+        mediaType: 'image/png',
+        data: Buffer.from(original).toString('base64'),
+        digest: digest(original),
+        bytes: original.length,
+        width: 640,
+        height: 400,
+        marks,
+      },
+    ])
+    const back = renderHook(() => useAttachments('thread:mark-11', noFiles, asIs, drawnAs))
+    await waitFor(() => expect(back.result.current.props(claude).images[0]).toMatchObject({ name: 'shot.png', marks, width: 640 }))
+    await waitFor(() =>
+      expect(back.result.current.take(claude)).toMatchObject({ sent: [{ data: Buffer.from(marked).toString('base64') }] }),
+    )
   })
 })
