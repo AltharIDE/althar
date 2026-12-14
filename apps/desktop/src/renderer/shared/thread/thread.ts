@@ -453,7 +453,33 @@ export interface Streamed {
   readonly at: string
 }
 
-const noticeText = (content: NoticeContent) => (content.description === null ? content.title : `${content.title} ${content.description}`)
+/**
+ * A notice as the window says it. One the runtime marked with a key is the locale's sentence; the title and description
+ * it stored are the English, which is what shows for a key this window doesn't know, and for what an agent wrote.
+ */
+export const noticeWords = (content: {
+  readonly title: string
+  readonly description: string | null
+  readonly copy?: { readonly key: string; readonly with?: Readonly<Record<string, string>> }
+}): { readonly title: string; readonly description: string | null } => {
+  const host = content.copy?.with?.host
+  const notices = words.app.task.notices
+  switch (content.copy?.key) {
+    case 'endsOnBranch':
+      return { title: notices.endsOnBranch, description: null }
+    case 'endsOnBranchHost':
+      return host === undefined || host === ''
+        ? { title: content.title, description: content.description }
+        : { title: notices.endsOnBranchHost(host), description: notices.connectHost(host) }
+    default:
+      return { title: content.title, description: content.description }
+  }
+}
+
+const noticeText = (content: NoticeContent) => {
+  const shown = noticeWords(content)
+  return shown.description === null || shown.description === '' ? shown.title : `${shown.title} ${shown.description}`
+}
 
 const partOf = (
   item: Extract<

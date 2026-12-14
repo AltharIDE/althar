@@ -46,7 +46,7 @@ To see the app in your language, run it from a clone with `ALTHAR_LOCALE=zh-CN b
 To find words that are written in the code instead of a locale file:
 
 - The lint rule `althar/worded` (`lint/worded.js`) fails a literal word in a component, so `bun run check` in a package says so.
-- `ALTHAR_LOCALE=pseudo` shows English with every word marked ⟦lìké thís⟧ and accented: whatever reads plain on screen is not from a locale file. Words Althar's runtime writes into a task's record, and everything agents say, are not the app's words and stay as written.
+- `ALTHAR_LOCALE=pseudo` shows English with every word marked ⟦lìké thís⟧ and accented: whatever reads plain on screen is not from a locale file. A notice the runtime marks with a `copy` key is said from these files, and the English on the notice is what a window that doesn't know the key still shows. Other lines the runtime writes into a task's record, and everything agents say, stay as written.
 
 ## Writing the words
 

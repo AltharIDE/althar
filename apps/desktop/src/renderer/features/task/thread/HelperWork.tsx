@@ -4,6 +4,7 @@ import type { ThreadItem } from '@althar/contracts'
 import { words } from '@althar/words'
 
 import { useServices } from '../../../data/Services'
+import { noticeWords } from '../../../shared/thread/thread'
 import s from './HelperWork.module.css'
 
 /*
@@ -27,7 +28,7 @@ const lineOf = (item: ThreadItem): string | null => {
     case 'tool_call':
       return helperWorkText.ran(item.content.title)
     case 'notice':
-      return item.content.title
+      return noticeWords(item.content).title
     default:
       return null
   }

@@ -259,6 +259,19 @@ const computerUse = {
   stopping: 'Stopping…',
 }
 
+/**
+ * A notice the runtime marks with a key, so the window says it in the language in use. The English kept on the notice
+ * is what an older window, and a key it doesn't know, still show.
+ */
+const notices = {
+  /** The task ends on its branch, and there is no code host to open a pull request on. */
+  endsOnBranch: 'The task ends on its branch.',
+  /** The task ends on its branch because `host` isn't connected. */
+  endsOnBranchHost: (host: string) => `The task ends on its branch: ${host} isn't connected.`,
+  /** How the pull request can still open, once `host` is connected. */
+  connectHost: (host: string) => `Connect ${host} from the project, then open the pull request.`,
+}
+
 export const thread = {
   graph,
   graphFace,
@@ -276,4 +289,5 @@ export const thread = {
   turnUndo,
   backgroundOutput,
   computerUse,
+  notices,
 }
