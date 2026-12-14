@@ -2,17 +2,23 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { DiffLine, LineComment } from '@althar/contracts'
+import { makeFakeService } from '@althar/connectors/testing'
+import { identify } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { played, script } from '@althar/provider-adapters/testing'
-import { Effect, Layer, Option } from 'effect'
+import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Connections } from '../../../src/connections/connections'
+import { Coordinator } from '../../../src/coordinator/coordinator'
 import { NotFound } from '../../../src/kit/errors/errors'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Instance } from '../../../src/store/instance/instance'
+import { Projects } from '../../../src/workspace/projects/projects'
 import { seeTaskDiff } from '../../../src/workspace/tasks/diffSeen'
-import { runtime, task, turns, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, runtime, task, turns, until } from '../../support/support'
 
 /*
  * A task's diff since the person looked, or since a round (decisions: desktop-app § A diff since you looked): measured
@@ -147,5 +153,51 @@ describe('a task’s diff since a point', () => {
       assert.isTrue(ranges.answered)
       assert.deepStrictEqual(ranges.rounds[0]?.ask, { kind: 'person', text: 'One comment.', comments: 1 })
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { script: agent })))))
+  })
+
+  it.live('names a round that settled a review by how many it found, and offers it from where its turn began', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const queries = yield* Queries
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const coordinator = yield* Coordinator
+      const threadId = yield* coordinator.thread(project.projectId)
+      // Its plan: the work, a review that finds something, the lead settling it, a check of the fixes, its pull request.
+      const body = 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [review:findings]'
+      yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
+      const [ready] = yield* until(
+        Effect.map(Effect.orDie(queries.coordinator(project.projectId)), (snapshot) =>
+          snapshot.items.flatMap((item) => (item.kind === 'task' ? [item.content] : [])),
+        ),
+        (all) => all[0]?.phase === 'ready' && all[0].change !== null,
+      )
+      const taskId = ready?.taskId ?? assert.fail('no task')
+      const sql = yield* SqlClient.SqlClient
+      const [found] = yield* sql<{ n: number }>`
+        SELECT count(*) AS n FROM findings f JOIN node_attempts a ON a.id = f.review_attempt_id JOIN nodes n ON n.id = a.node_id
+        JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${taskId} AND n.iteration = 0 AND f.state <> 'dismissed'`
+      // The settling's round, its turn's files kept from the plan's first turn on: what it changed since it began is the fix.
+      const ranges = yield* queries.diffRanges(taskId)
+      assert.isAbove(found?.n ?? 0, 0)
+      assert.deepStrictEqual(
+        ranges.rounds.map((round) => round.ask),
+        [{ kind: 'review', findings: found?.n ?? 0 }],
+      )
+      assert.isNull(ranges.missing)
+      const since = yield* queries.changedSince(taskId, { kind: 'before', turn: ranges.rounds[0]?.turn ?? '' })
+      assert.isAbove(since.files.length, 0)
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
+        ),
+      ),
+    )
   })
 })
