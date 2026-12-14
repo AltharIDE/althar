@@ -39,6 +39,7 @@ import {
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
+import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
 import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
@@ -718,6 +719,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       sender?: MessageSender,
       /** What the thread's line for `said` says Althar dealt with: a usage limit, or a step without its report. */
       about: 'limit' | 'stall' = 'limit',
+      /**
+       * The record of a step handed on as its agent ended without its report (`node_attempt.no_report`), kept with the
+       * attempt's end where the hand-over ends it, so only a hand-over that ended it records one.
+       */
+      missed?: Readonly<Record<string, unknown>>,
     ) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -754,6 +760,16 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                   })
                   if (revision === undefined) return false
                   yield* change('nodes', attempt.nodeId, { state })
+                  if (missed !== undefined)
+                    yield* fact({
+                      projectId: current.projectId,
+                      aggregateType: 'node_attempt',
+                      aggregateId: attempt.id,
+                      revision,
+                      type: NO_REPORT,
+                      payload: missed,
+                      actorId: instance.systemId,
+                    })
                   yield* fact({
                     projectId: current.projectId,
                     aggregateType: 'node_attempt',
