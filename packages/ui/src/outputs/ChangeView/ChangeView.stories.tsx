@@ -487,12 +487,21 @@ const Measured = (args: ChangeViewProps) => {
 export const SinceYouLooked: Story = {
   args: { range: { value: 'seen', seen: { when: 'Tuesday 14:02' }, rounds: ROUNDS, onChange: fn() } },
   render: (args) => <Measured {...args} />,
-  play: async ({ args, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body)
     await expect(body.getByText('30 lines in 2 files')).toBeInTheDocument()
     await expect(body.getByRole('button', { name: 'since you looked' })).toBeInTheDocument()
     await expect(body.getByText(', Tuesday 14:02')).toBeInTheDocument()
-    // The rest of the change is one press away.
+    await expect(body.getByRole('button', { name: '5 more changed earlier' })).toBeInTheDocument()
+  },
+}
+
+/** The rest of the change is one press away: the row under the files opens it whole. */
+export const TheWholeChangeAPressAway: Story = {
+  args: { range: { value: 'seen', seen: { when: 'Tuesday 14:02' }, rounds: ROUNDS, onChange: fn() } },
+  render: (args) => <Measured {...args} />,
+  play: async ({ args, canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
     await userEvent.click(body.getByRole('button', { name: '5 more changed earlier' }))
     await expect(args.range?.onChange).toHaveBeenLastCalledWith('base')
     await expect(body.getByText('7 files')).toBeInTheDocument()
@@ -511,6 +520,17 @@ export const ChoosingWhatFrom: Story = {
     await userEvent.click(body.getByRole('menuitemradio', { name: 'Review: 3 findings' }))
     await expect(args.range?.onChange).toHaveBeenLastCalledWith('round:2')
     await expect(body.getByRole('button', { name: 'since the review’s 3 findings' })).toBeInTheDocument()
+  },
+}
+
+/** The choice open, as the person sees it before picking: the whole change, since you looked, and the rounds. */
+export const TheChoiceOpen: Story = {
+  args: { range: { value: 'seen', seen: { when: 'Tuesday 14:02' }, rounds: ROUNDS, onChange: fn() } },
+  render: (args) => <Measured {...args} />,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(body.getByRole('button', { name: 'since you looked' }))
+    await expect(await body.findByRole('menuitemradio', { name: 'Since you looked' })).toHaveAttribute('aria-checked', 'true')
   },
 }
 

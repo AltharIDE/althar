@@ -74,8 +74,8 @@
 }
 .since {
   /* the words line up with the line's, the button's padding into the space before them */
-  margin: -4px 0 -4px -4px;
-  padding-inline: 4px;
+  margin: -4px -2px -4px -4px;
+  padding-inline: 4px 2px;
   max-width: 34ch;
   font-size: 12px;
   color: var(--t-2);
