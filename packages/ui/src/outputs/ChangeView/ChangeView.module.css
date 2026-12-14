@@ -66,6 +66,59 @@
   color: var(--t-3);
   white-space: nowrap;
 }
+/* what the diff is measured from: the "since" of its line, a quiet choice inside the sentence */
+.range {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.since {
+  /* the words line up with the line's, the button's padding into the space before them */
+  margin: -4px 0 -4px -4px;
+  padding-inline: 4px;
+  max-width: 34ch;
+  font-size: 12px;
+  color: var(--t-2);
+}
+.sinceWords {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a round in the choice, by what it was asked: one line, the rest on hover */
+.roundLabel {
+  display: block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* why only the whole change is offered */
+.why {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--t-3);
+}
+/* under the files since a point: how many more the whole change has, which opens it */
+.earlier {
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--t-3);
+  cursor: pointer;
+}
+.earlier:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
 .close {
   margin-left: auto;
 }
@@ -194,10 +247,16 @@ div.made {
   margin-top: 12px;
 }
 .empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
   margin: 0;
   padding: 24px 20px;
   font-size: 13px;
   color: var(--t-3);
+}
+.empty p {
+  margin: 0;
 }
 /* Narrow: the files above, the diff below */
 @media (max-width: 760px) {

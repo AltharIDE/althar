@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { DiffLine as ApiDiffLine, TaskFinding } from '@althar/contracts'
+import type { ChangedSince, DiffLine as ApiDiffLine, DiffFrom, DiffRanges, TaskFinding } from '@althar/contracts'
 import { DiffLineKind } from '@althar/ui/foundations'
 import { type FileView, type ViewedFinding, worstFirst } from '@althar/ui/outputs'
 import { type DiffLine } from '@althar/ui/thread'
 
 import { messageOf } from '../../../data/client'
+import { usePress } from '../../../data/press'
 import { useServices } from '../../../data/Services'
 import { useImagesFollow } from '../../../shared/code/finds'
+import { isGenerated } from '../../../shared/tasks/generated'
 
 /*
  * A task's change, over the whole window: whether it's open, the file you're
@@ -15,7 +17,42 @@ import { useImagesFollow } from '../../../shared/code/finds'
  * what its reviews found, read each time it opens and as the change moves,
  * each where it is in the change now: the finding you're on, and a way to
  * open it on a review's findings.
+ *
+ * And what it is measured from (decisions: desktop-app § A diff since you
+ * looked): the base, the whole change; since the person last looked; or since
+ * a round. The points it offers are read as the task opens and again as the
+ * diff does, before the look is kept, so Since you looked is from the look
+ * before; opened from Review the diff after a round that answered a review or
+ * their comments, it opens on it. Picking one shows at once and reads its
+ * files behind it; Since you looked's came with the points.
  */
+
+/** Whether the diff is measured from its base, since the person looked, or since a round, by the turn it began with. */
+export const SINCE_BASE = 'base'
+export const SINCE_SEEN = 'seen'
+const ROUND = 'round:'
+export const roundKey = (turn: string) => `${ROUND}${turn}`
+
+/** The point a choice names, as the runtime reads it; none for the base, or one the points read don't offer. */
+export const fromOf = (value: string, ranges: DiffRanges | null): Exclude<DiffFrom, { kind: 'base' }> | undefined => {
+  if (value === SINCE_SEEN) return ranges?.seen == null ? undefined : { kind: 'after', turn: ranges.seen.turn }
+  if (!value.startsWith(ROUND)) return undefined
+  const turn = value.slice(ROUND.length)
+  return ranges?.rounds.some((round) => round.turn === turn) === true ? { kind: 'before', turn } : undefined
+}
+
+/** What the diff is measured from, the points it offers, and what it holds from there. */
+export interface ChangesRange {
+  /** `base`, `seen`, or a round's key. */
+  readonly value: string
+  /** The points offered, as last read; null before they are, or where the runtime has none to offer. */
+  readonly ranges: DiffRanges | null
+  /** The files changed since the point, and how many more only before; null for the base, or while they are read. */
+  readonly since: ChangedSince | null
+  /** Why the point last picked couldn't be read: the diff went back to what it was. */
+  readonly failed: string | null
+  readonly pick: (value: string) => void
+}
 
 export interface ChangesModel {
   /** Open, on a file or on the first. */
@@ -35,6 +72,7 @@ export interface ChangesModel {
   readonly goToFinding: (id: string) => void
   /** Opens on a review's findings, by its report: its worst first, or with `index`, that one, in the reviewer's order. */
   readonly showFindings: (review: string, index?: number) => void
+  readonly range: ChangesRange
 }
 
 const KINDS: Readonly<Record<ApiDiffLine['kind'], DiffLineKind>> = {
@@ -92,12 +130,110 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   // The review opened on, by its report: its run's findings are the ones shown until the view opens another way.
   const [asked, setAsked] = useState<string | undefined>(undefined)
   const [wanted, setWanted] = useState<{ readonly index?: number } | null>(null)
+  // What it is measured from, the points it offers as read for this task, and the files since the point picked, by when read.
+  const [value, setValue] = useState(SINCE_BASE)
+  const [offered, setOffered] = useState<{ readonly taskId: string; readonly moved: string; readonly read: DiffRanges } | null>(null)
+  const [since, setSince] = useState<{
+    readonly key: string
+    readonly moved: string
+    readonly read: ChangedSince
+  } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const ranges = offered?.taskId === taskId ? offered.read : null
+  const held = useRef(ranges)
+  held.current = ranges
+  const from = fromOf(value, ranges)
+  const rangeKey = `${taskId ?? ''}:${value}`
+  // Since you looked came with the points; another point, once read for it.
+  const shownSince =
+    from === undefined
+      ? null
+      : since?.key === rangeKey
+        ? since
+        : value === SINCE_SEEN && ranges?.seen != null && offered !== null
+          ? { key: rangeKey, moved: offered.moved, read: { files: ranges.seen.files, earlier: ranges.seen.earlier } }
+          : null
   const findings = found?.taskId === taskId ? found.findings : []
-  const path = selected ?? first
+  // Since a point, a file changed since: the one you're on where it is one, else the first; none while they are read.
+  const onFile = selected ?? first
+  const sinceFiles = shownSince?.read.files
+  const path =
+    from === undefined
+      ? onFile
+      : sinceFiles === undefined
+        ? null
+        : sinceFiles.some((file) => file.path === onFile)
+          ? onFile
+          : ((sinceFiles.find((file) => !isGenerated(file.path)) ?? sinceFiles[0])?.path ?? null)
   // A file the change left alone that a finding names is read whole, every line unchanged.
   const untouched = [...new Set(findings.flatMap((one) => (one.at?.untouched === true ? [one.at.path] : [])))]
-  const whole = path !== null && untouched.includes(path)
-  const key = `${taskId ?? ''}:${path ?? ''}:${whole}:${attempt}:${moved}`
+  const whole = from === undefined && path !== null && untouched.includes(path)
+  const key = `${taskId ?? ''}:${path ?? ''}:${whole}:${attempt}:${moved}:${value}`
+
+  // The points offered, read as the task opens and again as the diff does; and the look, kept once they are read, so
+  // Since you looked is measured from the one before. A home without them offers the base alone.
+  useEffect(() => {
+    if (taskId === null) return
+    let current = true
+    client.getDiffRanges({ taskId }).then(
+      (read) => {
+        if (!current) return
+        setOffered({ taskId, moved, read })
+        // The look: nothing waits on it, and a home that can't keep it measures the next look as this one.
+        if (open) client.seeTaskDiff({ taskId }).catch(() => undefined)
+      },
+      () => undefined,
+    )
+    return () => {
+      current = false
+    }
+    // Read again as the diff opens or closes, not as the change moves: the look is kept as it opens.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, open, taskId])
+
+  // What changed since the point picked, read again as the change moves while it is open.
+  const stale = shownSince !== null && shownSince.moved !== moved
+  useEffect(() => {
+    if (!open || taskId === null || from === undefined || !stale) return
+    let current = true
+    client.getChangedFiles({ taskId, from }).then(
+      (read) => {
+        if (current) setSince({ key: rangeKey, moved, read })
+      },
+      // Read again with the next move; what was read stays meanwhile.
+      () => undefined,
+    )
+    return () => {
+      current = false
+    }
+  }, [client, open, taskId, from, stale, rangeKey, moved])
+
+  const press = usePress({ latest: true })
+  const pick = useCallback(
+    (next: string) => {
+      if (taskId === null) return
+      const was = value
+      const point = fromOf(next, held.current)
+      void press({
+        show: () => {
+          setFailed(null)
+          setValue(point === undefined ? SINCE_BASE : next)
+        },
+        send: () =>
+          point === undefined || (next === SINCE_SEEN && held.current?.seen != null)
+            ? Promise.resolve(null)
+            : client.getChangedFiles({ taskId, from: point }),
+        kept: (read) => {
+          if (read !== null) setSince({ key: `${taskId}:${next}`, moved, read })
+        },
+        back: (failure) => {
+          setValue(was)
+          setFailed(messageOf(failure))
+        },
+      })
+    },
+    [client, press, taskId, value, moved],
+  )
 
   useEffect(() => {
     if (!open || taskId === null) return
@@ -131,7 +267,11 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   useEffect(() => {
     if (!open || waiting || taskId === null || path === null) return
     let current = true
-    const diff = whole ? client.getFileDiff({ taskId, path, untouched: true }) : client.getFileDiff({ taskId, path })
+    const diff = whole
+      ? client.getFileDiff({ taskId, path, untouched: true })
+      : from === undefined
+        ? client.getFileDiff({ taskId, path })
+        : client.getFileDiff({ taskId, path, from })
     diff.then(
       (read) => {
         if (current)
@@ -152,6 +292,8 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     return () => {
       current = false
     }
+    // `from` is in the key, by the value it is read for.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [client, open, waiting, taskId, path, whole, key])
 
   useImagesFollow(read ?? undefined)
@@ -162,11 +304,19 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     show: useCallback((at?: string) => {
       if (at !== undefined) setSelected(at)
       setAsked(undefined)
+      // Review the diff after a round that answered a review or their comments: since they looked, the whole change a
+      // press away. A file asked for opens on the whole change, where it is.
+      const read = held.current
+      setValue(at === undefined && read?.answered === true && read.seen !== null ? SINCE_SEEN : SINCE_BASE)
+      setFailed(null)
       setOpen(true)
     }, []),
     select: setSelected,
     retry: useCallback(() => setAttempt((count) => count + 1), []),
-    close: useCallback(() => setOpen(false), []),
+    close: useCallback(() => {
+      setOpen(false)
+      setValue(SINCE_BASE)
+    }, []),
     findings: findings.map(viewedFinding),
     untouched,
     finding,
@@ -176,7 +326,10 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
       setFound(null)
       setAsked(review)
       setWanted(index === undefined ? {} : { index })
+      // Each finding's note opens at its line in the whole change.
+      setValue(SINCE_BASE)
       setOpen(true)
     }, []),
+    range: { value: from === undefined ? SINCE_BASE : value, ranges, since: shownSince?.read ?? null, failed, pick },
   }
 }

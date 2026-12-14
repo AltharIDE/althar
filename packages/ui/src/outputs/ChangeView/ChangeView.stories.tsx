@@ -451,3 +451,91 @@ export const MarkdownInHunks: Story = {
     await expect(body.getByRole('group', { name: 'README.md' })).toBeInTheDocument()
   },
 }
+
+/* Since you looked: what the lead changed for a review and the person's comments, measured from where they last read it. */
+const ROUNDS = [
+  { key: 'round:2', label: 'Review: 3 findings', since: 'since the review’s 3 findings', when: '15:40' },
+  { key: 'round:1', label: 'You: also handle the empty cart', since: 'since “also handle the empty cart”', when: 'Tuesday 16:05' },
+]
+
+/** Picks what the diff is measured from, as the app does: the list and the line follow at once. */
+const Measured = (args: ChangeViewProps) => {
+  const [value, setValue] = useState(args.range?.value ?? 'base')
+  const since = value !== 'base'
+  return (
+    <ChangeView
+      {...args}
+      files={since ? FILES.slice(0, 2) : FILES}
+      range={{
+        ...(args.range ?? { onChange: () => {} }),
+        value,
+        when: value === 'seen' ? 'Tuesday 14:02' : (ROUNDS.find((round) => round.key === value)?.when ?? null),
+        earlier: since ? FILES.length - 2 : 0,
+        onChange: (next) => {
+          args.range?.onChange(next)
+          setValue(next)
+        },
+      }}
+    />
+  )
+}
+
+/**
+ * Since you looked: only the files the lead changed after the person last read the diff, the line saying how much and
+ * from when, and a row for the rest of the change, which opens it whole.
+ */
+export const SinceYouLooked: Story = {
+  args: { range: { value: 'seen', seen: { when: 'Tuesday 14:02' }, rounds: ROUNDS, onChange: fn() } },
+  render: (args) => <Measured {...args} />,
+  play: async ({ args, canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await expect(body.getByText('30 lines in 2 files')).toBeInTheDocument()
+    await expect(body.getByRole('button', { name: 'since you looked' })).toBeInTheDocument()
+    await expect(body.getByText(', Tuesday 14:02')).toBeInTheDocument()
+    // The rest of the change is one press away.
+    await userEvent.click(body.getByRole('button', { name: '5 more changed earlier' }))
+    await expect(args.range?.onChange).toHaveBeenLastCalledWith('base')
+    await expect(body.getByText('7 files')).toBeInTheDocument()
+    await expect(body.getByRole('button', { name: 'since the base' })).toBeInTheDocument()
+  },
+}
+
+/** The choice open: the whole change, since you looked, and each round by what it was asked. */
+export const ChoosingWhatFrom: Story = {
+  args: { range: { value: 'seen', seen: { when: 'Tuesday 14:02' }, rounds: ROUNDS, onChange: fn() } },
+  render: (args) => <Measured {...args} />,
+  play: async ({ args, canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(body.getByRole('button', { name: 'since you looked' }))
+    await expect(await body.findByRole('menuitemradio', { name: 'Since the base' })).toBeInTheDocument()
+    await userEvent.click(body.getByRole('menuitemradio', { name: 'Review: 3 findings' }))
+    await expect(args.range?.onChange).toHaveBeenLastCalledWith('round:2')
+    await expect(body.getByRole('button', { name: 'since the review’s 3 findings' })).toBeInTheDocument()
+  },
+}
+
+/** A round's files still being read: said in place, never the whole change shown as if it were the round's. */
+export const ReadingARound: Story = {
+  args: { range: { value: 'round:1', seen: null, rounds: ROUNDS, reading: true, onChange: fn() } },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await expect(body.getByText('Reading what changed')).toBeInTheDocument()
+    await expect(body.queryByRole('navigation', { name: 'Changed files' })).toBeNull()
+  },
+}
+
+/** Where no turn's files were kept, as in a folder of the person's own, only the whole change is offered, and a line says why. */
+export const OnlyTheWholeChange: Story = {
+  args: {
+    range: {
+      value: 'base',
+      missing: 'Only the whole change: Althar keeps no turns’ files in a folder of your own.',
+      onChange: fn(),
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await expect(body.getByText('Only the whole change: Althar keeps no turns’ files in a folder of your own.')).toBeInTheDocument()
+    await expect(body.queryByRole('button', { name: 'since the base' })).toBeNull()
+  },
+}

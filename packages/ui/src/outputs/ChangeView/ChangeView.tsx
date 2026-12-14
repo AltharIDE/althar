@@ -33,6 +33,7 @@ import {
   pickedLines,
   type ViewedComment,
 } from '../LineComments/LineComments'
+import { ChangeRange, type ChangeRangeProps, SINCE_BASE } from './ChangeRange'
 import s from './ChangeView.module.css'
 
 /*
@@ -57,6 +58,14 @@ import s from './ChangeView.module.css'
  * waiting to go are notes under their lines, numbered as the composer's
  * chips are, until Send takes them to the lead in one message; sent ones
  * stay there, stepping back once a commit addresses them.
+ *
+ * The line that says how much it holds says what from: the base, the whole
+ * change, unless the person picks since they looked or since a round
+ * (ChangeRange). Then the list holds only what changed since, with a row for
+ * how many more changed only before that opens the whole change. A comment
+ * made there is on lines of the file as it is now, as on the whole change;
+ * lines only taken out aren't picked, as their numbers are of the file then,
+ * not the base, and one made on the whole change sits above the file.
  */
 
 /** A comment the person wrote on lines of a file, to gather. */
@@ -84,6 +93,18 @@ export interface ViewedFile {
   untouched?: boolean
 }
 
+/** What the diff is measured from, and the choice of it (ChangeRange), where there is one. */
+export interface ChangeViewRange extends Omit<ChangeRangeProps, 'text'> {
+  /** When what it is measured from was: `Tuesday 14:02`; none for the base. */
+  when?: string | null
+  /** How many files of the whole change changed only before it: not in the list. */
+  earlier?: number
+  /** Its files are being read. */
+  reading?: boolean
+  /** Why the point last picked couldn't be read, where it couldn't: the diff went back to what it was. */
+  failed?: string | null
+}
+
 /** A review's finding, where it is in the change now. */
 export interface ViewedFinding extends NotedFinding {
   /** The file it is about, as the list names it; null for one about no file of the change. */
@@ -109,6 +130,15 @@ export interface ChangeViewText {
   close: string
   closeKey: string
   files: (count: number) => string
+  /** How much a diff since a point holds: `12 lines in 3 files`, its "since" after it. */
+  measured: (lines: number, files: number) => string
+  /** Files of the whole change that changed only before the point: they open it. */
+  earlier: (count: number) => string
+  /** Nothing changed since the point. */
+  emptySince: string
+  reading: string
+  /** Comments made on the whole change on lines it took out, which a diff since a point numbers otherwise. */
+  commentsTakenOut: string
   /** Where the change goes: `branch into main`. */
   into: (branch: string, base: string) => string
   status: Record<Exclude<ChangedFileStatus, 'modified'>, string>
@@ -156,6 +186,11 @@ export const changeViewText: ChangeViewText = {
   close: 'Close',
   closeKey: 'esc',
   files: (count) => (count === 1 ? '1 file' : `${count} files`),
+  measured: (lines, files) => `${lines === 1 ? '1 line' : `${lines} lines`} in ${files === 1 ? '1 file' : `${files} files`}`,
+  earlier: (count) => `${count} more changed earlier`,
+  emptySince: 'Nothing changed since then.',
+  reading: 'Reading what changed',
+  commentsTakenOut: 'On lines the whole change took out.',
   into: (branch, base) => `${branch} into ${base}`,
   status: { added: 'New', deleted: 'Deleted', renamed: 'Moved' },
   movedFrom: (from) => `from ${from}`,
@@ -235,6 +270,8 @@ export interface ChangeViewProps {
   sendingComments?: boolean
   /** What else opens it, beside Close: an editor, at the file. */
   actions?: ReactNode
+  /** What it is measured from, and the choice of it; without it, the base, with no choice. */
+  range?: ChangeViewRange
   /** What a markdown file's images and links need of the host. */
   markdown?: ChangeViewMarkdown
   /**
@@ -276,11 +313,16 @@ export function ChangeView({
   onSendComments,
   sendingComments = false,
   actions,
+  range,
   markdown,
   lights = 'none',
   text,
 }: ChangeViewProps) {
   const t = { ...changeViewText, ...text }
+  // Measured from a point other than the base: only what changed since is listed.
+  const since = range !== undefined && range.value !== SINCE_BASE
+  const choosing = range !== undefined && (range.seen != null || (range.rounds?.length ?? 0) > 0)
+  const reading = since && range.reading === true
   const waiting = comments.filter((one) => one.state === 'draft')
   const findings = worstFirst(raised)
   const loose = findings.filter((one) => one.path === null)
@@ -426,9 +468,27 @@ export function ChangeView({
             <Dialog.Title className={s.title}>{t.title}</Dialog.Title>
             <span className={s.branch}>{base ? t.into(branch, base) : branch}</span>
             <span className={s.sum}>
-              {t.files(files.filter((file) => file.untouched !== true).length)}
-              <Delta {...counts(add, del)} />
+              {since ? (
+                !reading && t.measured(add + del, files.filter((file) => file.untouched !== true).length)
+              ) : (
+                <>
+                  {t.files(files.filter((file) => file.untouched !== true).length)}
+                  <Delta {...counts(add, del)} />
+                </>
+              )}
+              {range !== undefined && choosing && (
+                <span className={s.range}>
+                  <ChangeRange {...range} />
+                  {since && range.when != null && <span>{`, ${range.when}`}</span>}
+                </span>
+              )}
             </span>
+            {range !== undefined && !choosing && range.missing != null && <span className={s.why}>{range.missing}</span>}
+            {range?.failed != null && (
+              <span className={s.why} role="status">
+                {range.failed}
+              </span>
+            )}
             {findings.length > 0 && <span className={s.sum}>{t.findingsSum(open, fixed, findings.length - open - fixed)}</span>}
             {(actions !== undefined || (waiting.length > 0 && onSendComments !== undefined)) && (
               <span className={s.actions}>
@@ -450,11 +510,23 @@ export function ChangeView({
               </ActionButton>
             </Dialog.Close>
           </header>
-          {current === undefined && loose.length === 0 ? (
+          {reading ? (
+            <p className={cx(s.quiet, s.empty)}>
+              <Spinner size="small" />
+              {t.reading}
+            </p>
+          ) : current === undefined && loose.length === 0 ? (
             detached.length > 0 ? (
               detachedNotes
             ) : (
-              <p className={s.empty}>{t.empty}</p>
+              <div className={s.empty}>
+                <p>{since ? t.emptySince : t.empty}</p>
+                {since && (range.earlier ?? 0) > 0 && (
+                  <Button size="small" variant="quiet" onClick={() => range.onChange(SINCE_BASE)}>
+                    {t.earlier(range.earlier ?? 0)}
+                  </Button>
+                )}
+              </div>
             )
           ) : (
             <div className={s.body}>
@@ -501,6 +573,12 @@ export function ChangeView({
                     )
                   })}
                 </ul>
+                {/* What the whole change has besides: one press opens it. */}
+                {since && (range.earlier ?? 0) > 0 && (
+                  <button type="button" className={s.earlier} onClick={() => range.onChange(SINCE_BASE)}>
+                    {t.earlier(range.earlier ?? 0)}
+                  </button>
+                )}
               </nav>
               {showingLoose || current === undefined ? (
                 <section className={s.code} ref={code} aria-label={t.loose}>
@@ -545,6 +623,7 @@ export function ChangeView({
                   {current.uncommitted && <p className={s.note}>{t.uncommittedNote}</p>}
                   <FileBody
                     key={current.path}
+                    since={since}
                     file={current}
                     view={view}
                     notes={notes}
@@ -583,6 +662,7 @@ function FindingMark({ here, t }: { here: readonly ViewedFinding[]; t: ChangeVie
 }
 
 function FileBody({
+  since,
   file,
   view,
   notes: found,
@@ -599,6 +679,8 @@ function FileBody({
   onEditComment,
   onRemoveComment,
 }: {
+  /** Measured from a point other than the base: its old lines are numbered as the file was then. */
+  since: boolean
   file: ViewedFile
   view: FileView
   notes: readonly DiffNote[]
@@ -632,7 +714,8 @@ function FileBody({
       ? null
       : { from: Math.min(picking.anchor, picking.focus), to: Math.max(picking.anchor, picking.focus) }
   const setPick = (next: null) => setPicking(next)
-  const picked = pick === null ? null : pickedLines(lines, pick)
+  // Lines only taken out, in a diff since a point, are numbered as the file was then, not as the base: not picked.
+  const picked = pick === null ? null : ((found) => (since && found?.side === 'old' ? null : found))(pickedLines(lines, pick))
   const onPick =
     onComment === undefined
       ? undefined
@@ -645,8 +728,10 @@ function FileBody({
           })
         }
   const ct = { ...lineCommentsText, ...t.comments }
+  // One on lines the whole change took out sits above a diff since a point, whose old lines are numbered otherwise.
+  const takenOut = since ? comments.filter((one) => one.line !== null && one.side === 'old') : []
   const said: DiffNote[] = comments.flatMap((one) =>
-    one.line === null
+    one.line === null || takenOut.includes(one)
       ? []
       : [
           {
@@ -710,15 +795,24 @@ function FileBody({
           },
         ]
   const notes = [...found, ...said, ...box]
-  // Comments whose lines are gone from the file's change: above it, saying so.
+  // Comments whose lines are gone from the file's change: above it, saying so; and, since a point, those on lines taken out.
   const gone = (
-    <EarlierLineNotes
-      comments={comments.filter((one) => one.line === null)}
-      current={comment}
-      text={t.comments}
-      onRemove={onRemoveComment}
-      caption={t.commentsGone}
-    />
+    <>
+      <EarlierLineNotes
+        comments={comments.filter((one) => one.line === null)}
+        current={comment}
+        text={t.comments}
+        onRemove={onRemoveComment}
+        caption={t.commentsGone}
+      />
+      <EarlierLineNotes
+        comments={takenOut.map((one) => ({ ...one, line: null }))}
+        current={comment}
+        text={t.comments}
+        onRemove={onRemoveComment}
+        caption={t.commentsTakenOut}
+      />
+    </>
   )
   // A generated file's diff stays folded until asked for: its lines are a tool's, not the work's.
   const [shown, setShown] = useState(file.generated !== true || notes.length > 0 || comments.length > 0)

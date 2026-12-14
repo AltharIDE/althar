@@ -210,3 +210,59 @@ describe('a markdown file in the change', () => {
     expect(screen.getByRole('radio', { name: /Source/ })).toBeChecked()
   })
 })
+
+describe('a diff since a point', () => {
+  const LINES = [
+    { kind: DiffLineKind.Hunk, text: '@@ -1,2 +1,2 @@' },
+    { kind: DiffLineKind.Removed, old: 1, text: 'const wait = 100' },
+    { kind: DiffLineKind.Added, new: 1, text: 'const wait = 250' },
+    { kind: DiffLineKind.Context, old: 2, new: 2, text: 'export { wait }' },
+  ] as const
+  const since = { value: 'seen', seen: { when: '14:02' }, when: '14:02', earlier: 3, onChange: vi.fn() }
+
+  it('takes a comment on the file as it is now, but not on lines only taken out, numbered as the file was then', () => {
+    const onComment = vi.fn()
+    open({ view: { state: 'ready', lines: [...LINES] }, onComment, range: since })
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on removed line 1' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 1' }))
+    expect(screen.getByRole('textbox', { name: 'Comment on line 1' })).toBeInTheDocument()
+  })
+
+  it('puts a comment made on the whole change on lines it took out above the file, its numbers being the base’s', () => {
+    open({
+      view: { state: 'ready', lines: [...LINES] },
+      range: since,
+      comments: [
+        {
+          id: 'item_1:1',
+          path: 'src/refunds/router.ts',
+          side: 'old',
+          start: 1,
+          end: 1,
+          under: 0,
+          code: [{ kind: 'removed', text: 'const wait = 100' }],
+          note: 'Keep the old wait.',
+          state: 'sent',
+          line: 1,
+        },
+      ],
+    })
+    expect(screen.getByText('On lines the whole change took out.')).toBeInTheDocument()
+    expect(screen.getByText('Keep the old wait.')).toBeInTheDocument()
+  })
+
+  it('says nothing changed since then, and opens the whole change from there', () => {
+    const onChange = vi.fn()
+    open({ files: [], selected: null, range: { ...since, onChange } })
+    expect(screen.getByText('Nothing changed since then.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '3 more changed earlier' }))
+    expect(onChange).toHaveBeenCalledWith('base')
+  })
+
+  it('offers no choice where there is only the base, and says why where it was asked', () => {
+    open({ range: { value: 'base', onChange: vi.fn() } })
+    expect(screen.queryByRole('button', { name: 'since the base' })).not.toBeInTheDocument()
+    expect(screen.getByText('2 files')).toBeInTheDocument()
+  })
+})

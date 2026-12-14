@@ -69,6 +69,7 @@ import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
 import { text as boardText } from '../board/BoardView'
 import { doing } from './outputs/actions'
+import { viewedRange } from './outputs/diffRange'
 import { useHomeName } from '../../shared/words/homeName'
 import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/models/agents'
 import { useModels } from '../../data/models'
@@ -147,7 +148,7 @@ import { NoOutputsView } from './outputs/NoOutputsView'
 import { conflictsOf, hasOutputs, hasOutputsToShow, Outputs } from './Outputs'
 import s from './Task.module.css'
 import { OpenFinding } from './thread/Reports'
-import { useChanges } from './outputs/useChanges'
+import { SINCE_BASE, useChanges } from './outputs/useChanges'
 import { useLineComments } from './outputs/useLineComments'
 import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
@@ -2416,16 +2417,22 @@ export function TaskView({
               lights="space"
               branch={snapshot.task.branch ?? ''}
               {...(snapshot.task.baseRef === null ? {} : { base: snapshot.task.baseRef.replace(/^origin\//, '') })}
-              files={[
-                ...files.map((file) => ({ ...file, generated: isGenerated(file.path) })),
-                ...changes.untouched
-                  .filter((path) => !files.some((file) => file.path === path))
-                  .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0, untouched: true })),
-                // A refused file can be absent from an older file list, or have been edited back to the task's base.
-                ...turnUndo.reviewFiles
-                  .filter((path) => !files.some((file) => file.path === path) && !changes.untouched.includes(path))
-                  .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0 })),
-              ]}
+              files={
+                // Since a point: what changed since, the rest of the change a row below them.
+                changes.range.value !== SINCE_BASE
+                  ? (changes.range.since?.files ?? []).map((file) => ({ ...file, generated: isGenerated(file.path) }))
+                  : [
+                      ...files.map((file) => ({ ...file, generated: isGenerated(file.path) })),
+                      ...changes.untouched
+                        .filter((path) => !files.some((file) => file.path === path))
+                        .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0, untouched: true })),
+                      // A refused file can be absent from an older file list, or have been edited back to the task's base.
+                      ...turnUndo.reviewFiles
+                        .filter((path) => !files.some((file) => file.path === path) && !changes.untouched.includes(path))
+                        .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0 })),
+                    ]
+              }
+              range={viewedRange(changes.range)}
               selected={changes.selected}
               onSelect={changes.select}
               findings={changes.findings}
