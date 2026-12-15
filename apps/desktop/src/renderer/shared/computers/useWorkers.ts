@@ -94,11 +94,14 @@ export const useWorkerTasks = (workerId: string | null): { readonly tasks: Worke
   const tasks: WorkerTasksRead | undefined =
     workerId === null || lacks
       ? undefined
-      : read.data !== undefined && !read.isFetching
-        ? { state: 'read', tasks: read.data.tasks }
-        : read.isError && !read.isFetching
+      : read.isFetching
+        ? { state: 'reading' }
+        : // A refresh that failed says so over what an earlier read found: tasks may have been put on it since.
+          read.isError
           ? { state: 'failed' }
-          : { state: 'reading' }
+          : read.data !== undefined
+            ? { state: 'read', tasks: read.data.tasks }
+            : { state: 'reading' }
   return { tasks, retry }
 }
 

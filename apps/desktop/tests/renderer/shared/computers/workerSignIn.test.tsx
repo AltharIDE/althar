@@ -19,6 +19,7 @@ import {
   useWorkerCheck,
   useWorkerProjects,
   useWorkerSignIn,
+  useWorkerTasks,
   workerStateOf,
 } from '../../../../src/renderer/shared/computers/useWorkers'
 import { fakeClient, fakeHost } from '../../../fixtures'
@@ -280,6 +281,22 @@ describe('a worker taken out, or its projects changed', () => {
     act(() => result.current.remove({ ...box, ssh: undefined, anyProject: undefined } as HomeWorker, false))
     expect(result.current.removed).toEqual([])
     expect(uninstall).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the tasks its Remove names afresh, and says a refresh that failed over what an earlier read found', async () => {
+    const { client } = fakeClient()
+    const task = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel', on: 'placed' as const }
+    vi.mocked(client.getWorkerTasks).mockResolvedValueOnce({ tasks: [] })
+    const { result } = hosted(() => useWorkerTasks(box.workerId), fakeHost(), client)
+    expect(result.current.tasks).toEqual({ state: 'reading' })
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'read', tasks: [] }))
+    // Read again, and refused: not the empty list from before, which may hide a task put on it since.
+    vi.mocked(client.getWorkerTasks).mockRejectedValueOnce(new Error('The runtime is busy.'))
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'failed' }))
+    vi.mocked(client.getWorkerTasks).mockResolvedValueOnce({ tasks: [task] })
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'read', tasks: [task] }))
   })
 
   it('shows its projects at once, on it alone, and takes them back with why where the home refuses', async () => {
