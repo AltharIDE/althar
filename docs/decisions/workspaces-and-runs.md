@@ -355,7 +355,9 @@ them.
   within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
   task's folder once nothing is left in it but what agents' tools keep there
-  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like)
+  and what holds nothing at all: the empty folders and files an agent's
+  sandbox puts at the names it guards (`.git`, `.aws`, `.agents`).
   The branch stays, and the folder's last commit is kept under
   `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
   removed as the task finished · 2.3 GB"); a folder someone deleted by hand
@@ -364,9 +366,15 @@ them.
   deleted by hand.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
+- **A removed project's finished tasks' folders** are held back from the
+  sweep while it is gone, as it comes back as it was, but Settings lists
+  them, and Clean up and Remove take them: a removed project may never come
+  back, as where another project has its folder now.
 - **What holds a folder back:** uncommitted changes that never left it (a
   picture its lead handed as evidence, or showed, did: Althar keeps its own
-  copy); something running from it or setting it up; being opened from
+  copy), files its agents wrote in the task's folder beside its worktrees
+  (a report, an export, a build of their own) counted among them; something
+  running from it or setting it up; being opened from
   Althar today; or git not being able to say what's in it. Its commits never
   do: they stay on its branch, and the last under its kept ref. An
   artifact's own chat keeps its folder while the artifact is there, as its
@@ -809,3 +817,4 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a home's window opens terminals on the home and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
+- 15 Dec 2026: what an agent wrote in a task's folder beside its worktrees holds the task's folders as uncommitted files, listed and removed by hand, rather than staying unseen after a line said the folder was removed; a sandbox's empty placeholders don't; and a removed project's finished folders are listed, and go on Clean up, rather than staying for good where the project can't come back.
