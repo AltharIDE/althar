@@ -499,10 +499,11 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
-  for (const [what, place] of [
-    ['another tool’s', 'tool'],
-    ['one of its own not ready', 'preparing'],
-    ['another task’s, deeper in', 'nested'],
+  for (const [what, place, removed] of [
+    ['another tool’s', 'tool', false],
+    ['one of its own not ready', 'preparing', false],
+    ['one of its own not ready, its project removed with it at work', 'preparing', true],
+    ['another task’s, deeper in', 'nested', false],
   ] as const)
     it.live(`never counts or erases a task’s folder that holds ${what}, though its own worktree goes, by itself or by hand`, () =>
       Effect.gen(function* () {
@@ -519,6 +520,10 @@ describe('finished tasks’ folders', () => {
             ${place === 'preparing' ? 'preparing' : 'ready'}, created_at,
             ${place === 'tool' ? sql`(SELECT word FROM vocab_other_tool ORDER BY word LIMIT 1)` : null}
           FROM workspaces WHERE id = ${other.workspaceId}`
+        if (removed) {
+          yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
+          yield* (yield* Projects).remove(task.projectId)
+        }
         const cleanup = yield* FolderCleanup
         // Nothing in the folder is counted as the task's own: its worktree alone is asked, and goes by hand as the person was told.
         const listed = (yield* measured).folders.find((one) => one.taskId === task.taskId)
