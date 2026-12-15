@@ -44,10 +44,14 @@ const appearance: Kind<Appearance> = {
   holds: (value): value is Appearance => value === 'light' || value === 'dark' || value === 'system',
 }
 
-/** The language Althar's words are in: `system` follows the system's, else a locale's tag (@althar/words). */
+/**
+ * The language Althar's words are in: `system` follows the system's, else a locale's tag (@althar/words). `pseudo` is
+ * kept too: a build with the tests' hooks offers it, and one that doesn't follows the system as for `system`
+ * (preferences/language.ts).
+ */
 const language: Kind<string> = {
   starts: 'system',
-  holds: (value): value is string => value === 'system' || (locales as ReadonlyArray<unknown>).includes(value),
+  holds: (value): value is string => value === 'system' || value === 'pseudo' || (locales as ReadonlyArray<unknown>).includes(value),
 }
 
 /** Which accent the window's focus rings, chosen fills and selection take: Althar's violet, or the system's where it keeps them legible. */

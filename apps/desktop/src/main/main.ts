@@ -17,7 +17,7 @@ import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
 import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
-import { putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
+import { languagesOffered, putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
 import { startHomeConnections } from './homes/main'
 import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
@@ -205,6 +205,8 @@ const changeLanguage = (setting: string) => {
 
 /* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */
 answerNow('althar:language-now', () => locale)
+/* And the languages Settings lists, once there are two. */
+answerNow('althar:languages-now', () => languagesOffered())
 
 /* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { chooseLocale, locale, setLocale } from '@althar/words'
+import { chooseLocale, locale, locales, setLocale } from '@althar/words'
 import { app, BrowserWindow, type WebContents } from 'electron'
 
 /*
@@ -22,12 +22,21 @@ export const savedLanguage = (profile: string): string => {
 }
 
 /**
+ * The languages the person can choose in Settings: each locale there is. A build with the tests' hooks offers the
+ * pseudo-locale too where ALTHAR_OFFER_PSEUDO is set, so a test chooses a second language as a person would, sees it
+ * kept after a relaunch and reads the menu in it (e2e/language.spec.ts); a release never offers it.
+ */
+export const languagesOffered = (): ReadonlyArray<string> =>
+  __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_OFFER_PSEUDO === '1' ? [...locales, 'pseudo'] : locales
+
+/**
  * Puts the words of a setting in use and says which locale that is. A build with the tests' hooks takes
  * ALTHAR_LOCALE over it, a locale or `pseudo`, to see a screen in one (packages/words/README.md).
  */
 export const putLanguageInUse = (setting: string): string => {
   const forced = __ALTHAR_TEST_HOOKS__ ? process.env.ALTHAR_LOCALE : undefined
-  setLocale(forced === undefined || forced === '' ? chooseLocale(setting, app.getPreferredSystemLanguages()) : forced)
+  const chosen = setting === 'pseudo' && languagesOffered().includes('pseudo') ? 'pseudo' : undefined
+  setLocale(forced !== undefined && forced !== '' ? forced : (chosen ?? chooseLocale(setting, app.getPreferredSystemLanguages())))
   return locale
 }
 

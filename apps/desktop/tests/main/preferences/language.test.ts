@@ -6,7 +6,7 @@ import { locale, setLocale } from '@althar/words'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { holds } from '../../../src/main/preferences/appPreferences'
-import { putLanguageInUse, savedLanguage } from '../../../src/main/preferences/language'
+import { languagesOffered, putLanguageInUse, savedLanguage } from '../../../src/main/preferences/language'
 
 /* The language the words are in, as the main process chooses it while it starts and as the person changes it. */
 
@@ -17,6 +17,7 @@ vi.stubGlobal('__ALTHAR_TEST_HOOKS__', true)
 afterEach(() => {
   setLocale('en')
   delete process.env.ALTHAR_LOCALE
+  delete process.env.ALTHAR_OFFER_PSEUDO
 })
 
 const profileWith = (file?: string) => {
@@ -46,12 +47,25 @@ describe('the app’s language', () => {
     expect(putLanguageInUse('system')).toBe('pseudo')
   })
 
-  it('keeps `system` or a locale there is, and nothing else', () => {
-    expect([holds('language', 'system'), holds('language', 'en'), holds('language', 'xx'), holds('language', 1)]).toEqual([
-      true,
-      true,
-      false,
-      false,
-    ])
+  it('keeps `system`, a locale there is or the pseudo-locale, and nothing else', () => {
+    expect([
+      holds('language', 'system'),
+      holds('language', 'en'),
+      holds('language', 'pseudo'),
+      holds('language', 'xx'),
+      holds('language', 1),
+    ]).toEqual([true, true, true, false, false])
+  })
+
+  it('offers the pseudo-locale only where a build with the tests’ hooks is asked to, and follows the system otherwise', () => {
+    expect(languagesOffered()).toEqual(['en'])
+    expect(putLanguageInUse('pseudo')).toBe('en')
+    process.env.ALTHAR_OFFER_PSEUDO = '1'
+    expect(languagesOffered()).toEqual(['en', 'pseudo'])
+    expect(putLanguageInUse('pseudo')).toBe('pseudo')
+    vi.stubGlobal('__ALTHAR_TEST_HOOKS__', false)
+    expect(languagesOffered()).toEqual(['en'])
+    expect(putLanguageInUse('pseudo')).toBe('en')
+    vi.stubGlobal('__ALTHAR_TEST_HOOKS__', true)
   })
 })
