@@ -150,6 +150,9 @@ uid=$(id -u)
 case "${XDG_DATA_HOME:-$HOME/.local/share}" in /*) ;; *) fail setup InvalidRequest ;; esac
 root=${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program.setup-v1
 if [ "$role" = worker ]; then root=${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program; fi
+# What enrolling a worker on this login and taking one off it hold while they change it, so neither works from what the
+# other changes under it: beside the worker's folders, which taking it off removes, as a lock in them would go with them.
+worker_lock=${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker.lock
 if printf '%s' "$root" | grep -q '[[:cntrl:]]' || [ "$(printf '%s' "$root" | wc -l)" != 0 ]; then fail setup InvalidRequest; fi
 
 # A machine without SSH adds itself with a one-time code (Settings › Computers › Add a worker › With a code): the
@@ -213,6 +216,9 @@ if [ "$role" = worker ]; then
       first=''
       if [ "$2" = 1 ] && [ -n "${SSH_CONNECTION:-}" ]; then first=${SSH_CONNECTION%% *}; fi
       case "$first" in *[!0-9a-fA-F.:]*) first='' ;; esac
+      # Held through the enrollment, which the program keeps open: no uninstall takes this login's worker off meanwhile.
+      exec 9>"$worker_lock"
+      flock -w 60 9 || fail start LockHeld
       exec "$current/node/bin/node" "$entry" ${via:+"$via"} enroll --grant "$1" --first "$first"
       ;;
     agents)
@@ -308,13 +314,21 @@ if [ "$role" = worker ]; then
         # Its folder there and naming no worker: it can't be told whose it is, so nothing is started.
         if [ -e "$folder" ] && [ -z "$now" ]; then fail uninstall Unverified; fi
         if [ "$now" = "$expected" ] && [ -x "$root/current/althar-worker" ]; then
-          systemd-run --user --collect --quiet --unit "$unit" "$root/current/althar-worker" uninstall "$folder" >/dev/null 2>&1 || :
+          # The unit runs later, on its own: it takes the lock enrolling takes, reads the enrollment again under it, and only
+          # where it still names this worker takes it off, the lock held until it is done, so no worker enrolled meanwhile
+          # is touched.
+          guard='exec 9>"$1"; flock -w 60 9 || exit 75; [ "$(sed -n 2p "$2/enrollment" 2>/dev/null)" = "$3" ] || exit 76; exec "$4" uninstall "$2"'
+          systemd-run --user --collect --quiet --unit "$unit" /bin/sh -c "$guard" sh "$worker_lock" "$folder" "$expected" \
+            "$root/current/althar-worker" >/dev/null 2>&1 || :
           sleep 1
         fi
       fi
       waited=0
       while running && [ "$waited" -lt 120 ]; do sleep 1; waited=$((waited + 1)); done
       if running; then fail uninstall StillRunning; fi
+      # Enrolled as another worker meanwhile: what is there is that worker's, and nothing of it is said to stay.
+      now=$(enrolled)
+      if [ -n "$now" ] && [ "$now" != "$expected" ]; then fail uninstall OtherEnrollment; fi
       stays=''
       for path in "$folder" "$root" "$units/althar-worker.service" "$units/althar-worker-check.service" \
         "$units/althar-worker-update.service" "$units/althar-worker-update.timer"; do
@@ -431,6 +445,9 @@ private_dir "$root" || fail get UnsafeState
   event get done ",\"bytes\":$bytes,\"totalBytes\":$bytes"
   if [ "$role" = worker ]; then
     worker_entry "$bundle" || fail get NoWorker
+    # Its install and enrollment under the lock an uninstall takes: none takes this login's worker off meanwhile.
+    exec 8>"$worker_lock"
+    flock -w 60 8 || fail get LockHeld
     "$bundle/node/bin/node" "$entry" ${via:+"$via"} install --program "$bundle"
     if [ -n "$join_code" ]; then
       "$bundle/node/bin/node" "$entry" ${via:+"$via"} join --code "$join_code" --name "$(hostname)"
