@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 
-import type { ChangedSince, DiffFrom, DiffRanges, DiffRound } from '@althar/contracts'
+import type { ChangedSince, DiffFrom, DiffLook, DiffRanges, DiffRound } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -247,10 +247,10 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
 
   /**
    * The points the task's diff can be measured from besides its base: since the person last looked, where it changed
-   * since, and its rounds that were kept whole; and why any other isn't offered. `opened`, as the diff opens once its
-   * look is kept: since the look before that one.
+   * since, and its rounds that were kept whole; and why any other isn't offered. With `looked`, since that look, as
+   * SeeTaskDiff answered it as the diff opened (null, none); without, since the look kept last.
    */
-  const diffRanges = (taskId: string, opened: boolean) =>
+  const diffRanges = (taskId: string, looked: DiffLook | null | undefined) =>
     Effect.gen(function* () {
       const none: DiffRanges = { seen: null, rounds: [], answered: false, missing: null }
       const sql = yield* SqlClient.SqlClient
@@ -258,16 +258,12 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
       if (!worktrees.some(canRead)) return none
       const turns = yield* turnsOf(taskId)
       const rounds = yield* roundsOf(taskId, turns)
-      const [kept] = yield* sql<{ seenAt: string; turnId: string | null; beforeAt: string | null; beforeTurnId: string | null }>`
-        SELECT seen_at, turn_id, before_at, before_turn_id FROM task_diff_seen WHERE task_id = ${taskId}`
-      const look =
-        kept === undefined
-          ? undefined
-          : opened
-            ? kept.beforeAt === null
-              ? undefined
-              : { seenAt: kept.beforeAt, turnId: kept.beforeTurnId }
-            : kept
+      // The look the diff open now is measured from, as its opening was answered; else the one kept last.
+      const [kept] =
+        looked === undefined
+          ? yield* sql<{ seenAt: string; turnId: string | null }>`SELECT seen_at, turn_id FROM task_diff_seen WHERE task_id = ${taskId}`
+          : []
+      const look = looked === undefined ? kept : looked === null ? undefined : { seenAt: looked.at, turnId: looked.turn }
       const seenAt = look?.turnId == null ? -1 : turns.findIndex((turn) => turn.id === look.turnId)
       // Nothing would be offered but the base: nothing to say.
       if (rounds.length === 0 && seenAt === -1) return none
@@ -311,7 +307,7 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
     })
 
   return {
-    diffRanges: (taskId: string, opened = false) => run(onReaders(diffRanges(taskId, opened))),
+    diffRanges: (taskId: string, looked?: DiffLook | null) => run(onReaders(diffRanges(taskId, looked))),
     changedSince: (taskId: string, from: DiffFrom | undefined) => run(onReaders(changedSince(taskId, from))),
     fileSince: (taskId: string, path: string, from: Exclude<DiffFrom, { kind: 'base' }>) => run(onReaders(fileSince(taskId, path, from))),
   }

@@ -675,9 +675,10 @@ lead changed for the findings and the person's comments (DEV-332).
   `task_diff_seen`): never from the moment they looked, so what a turn under
   way wrote as they looked shows again rather than being taken as read. It is
   offered once something changed since. The look is kept as the diff opens,
-  before anything is read, the look before beside it: a turn that ends while
-  the points are read is after it, and the view open is measured from the
-  look before. Closed, the points are read again as the task changes.
+  before anything is read, and its keeping answers the look it took the place
+  of, in the same write: a turn that ends while the points are read is after
+  it, and the view open is measured from that look, whoever opens the diff
+  meanwhile. Closed, the points are read again as the task changes.
 - **A round is named by what it was asked:** the person's first line, with
   how many comments on lines they sent, a review's findings settled, or news.
   Its diff is from the start of its first turn.

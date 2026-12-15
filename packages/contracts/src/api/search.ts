@@ -127,6 +127,10 @@ export type ChangedSince = typeof ChangedSince.Type
  * a turn whose files Althar kept whole in every worktree of the task: where one wasn't, `missing` says why those
  * points aren't offered, and null where nothing is missing.
  */
+/** A look at a task's diff: when, and the turn of its lead that had ended by then, if any had. */
+export const DiffLook = Schema.Struct({ at: Schema.String, turn: Schema.NullOr(Schema.String) })
+export type DiffLook = typeof DiffLook.Type
+
 export const DiffRanges = Schema.Struct({
   seen: Schema.NullOr(
     Schema.Struct({
@@ -346,15 +350,16 @@ export const SearchApi = RpcGroup.make(
   /** The files a task changed from a point to its worktree, committed or not, and how many it changed only before; from its base, all of them. */
   call('GetChangedFiles', { taskId: Schema.String, from: Schema.optional(DiffFrom) }, ChangedSince, { socket: true }),
   /**
-   * The points a task's diff can be measured from besides its base. Since you looked is from the look kept last; with
-   * `opened`, read as the diff opens once its look is kept (SeeTaskDiff), from the look before that one.
+   * The points a task's diff can be measured from besides its base. Since you looked is from `looked`, the look before
+   * the diff's opening as SeeTaskDiff answered it (null: none before); left out, from the look kept last.
    */
-  call('GetDiffRanges', { taskId: Schema.String, opened: Schema.optional(Schema.Boolean) }, DiffRanges, { socket: true }),
+  call('GetDiffRanges', { taskId: Schema.String, looked: Schema.optional(Schema.NullOr(DiffLook)) }, DiffRanges, { socket: true }),
   /**
    * The person opened a task's diff: kept as they open it, with the turn that had ended by then, as what Since you
-   * looked is measured from next time; the look before it kept beside it, for the diff open now.
+   * looked is measured from next time. Answers the look it took the place of, in the same write, for the diff open now
+   * to be measured from, whoever else opens it meanwhile; null where there was none.
    */
-  command('SeeTaskDiff', { taskId: Schema.String }, Schema.Void, { socket: true }),
+  command('SeeTaskDiff', { taskId: Schema.String }, Schema.NullOr(DiffLook), { socket: true }),
   /**
    * What the reviews of a task's run found, each where it is in the change
    * now and what became of it: the run of the review whose report is

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { ChangedSince, DiffLine as ApiDiffLine, DiffFrom, DiffRanges, TaskFinding } from '@althar/contracts'
+import type { ChangedSince, DiffLine as ApiDiffLine, DiffFrom, DiffLook, DiffRanges, TaskFinding } from '@althar/contracts'
 import { DiffLineKind } from '@althar/ui/foundations'
 import { type FileView, type ViewedFinding, worstFirst } from '@althar/ui/outputs'
 import { type DiffLine } from '@althar/ui/thread'
@@ -141,9 +141,10 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     readonly read: ChangedSince
   } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  // The look kept as the diff opened, for the task it was kept for, and whether it was; and the opening that waits on
-  // the points read then to choose what it opens on, until the person picks.
-  const [look, setLook] = useState<{ readonly taskId: string; readonly kept: boolean } | null>(null)
+  // The look kept as the diff opened, for the task it was kept for: the look before it, as its keeping answered, that
+  // the diff open now is measured from; undefined where it couldn't be kept. And the opening that waits on the points
+  // read then to choose what it opens on, until the person picks.
+  const [look, setLook] = useState<{ readonly taskId: string; readonly before: DiffLook | null | undefined } | null>(null)
   const looking = useRef<Promise<unknown>>(Promise.resolve())
   const pending = useRef(false)
   const isOpen = useRef(open)
@@ -186,12 +187,12 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     const sent = client.seeTaskDiff({ taskId })
     looking.current = sent.catch(() => undefined)
     sent.then(
-      () => {
-        if (current) setLook({ taskId, kept: true })
+      (before) => {
+        if (current) setLook({ taskId, before })
       },
       // A home that can't keep it measures the next look from the one it kept, as it does this one.
       () => {
-        if (current) setLook({ taskId, kept: false })
+        if (current) setLook({ taskId, before: undefined })
       },
     )
     return () => {
@@ -200,13 +201,15 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   }, [client, open, taskId])
 
   // The points offered: read as the task opens and again as it changes, from the look kept; open, once its look is
-  // kept, from the look before it. A home without them offers the base alone.
-  const lookKept = open ? (look?.taskId === taskId ? look.kept : null) : false
+  // kept, from the look its keeping answered, whoever else opens the diff meanwhile. A home without them offers the
+  // base alone.
+  const ready = !open || look?.taskId === taskId
+  const looked = open && look?.taskId === taskId ? look.before : undefined
   useEffect(() => {
-    if (taskId === null || lookKept === null) return
+    if (taskId === null || !ready) return
     let current = true
     looking.current
-      .then(() => client.getDiffRanges({ taskId, ...(lookKept ? { opened: true } : {}) }))
+      .then(() => client.getDiffRanges({ taskId, ...(looked === undefined ? {} : { looked }) }))
       .then(
         (read) => {
           if (!current) return
@@ -223,7 +226,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     return () => {
       current = false
     }
-  }, [client, open, taskId, lookKept, moved])
+  }, [client, open, taskId, ready, looked, moved])
 
   // What changed since the point picked, read again as the change moves while it is open.
   const stale = shownSince !== null && shownSince.moved !== moved

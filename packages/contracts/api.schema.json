@@ -7995,6 +7995,26 @@
         }
       ]
     },
+    "DiffLook": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["at", "turn"],
+      "type": "object"
+    },
     "DiffRanges": {
       "additionalProperties": true,
       "properties": {
@@ -33818,10 +33838,13 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
-          "opened": {
+          "looked": {
             "anyOf": [
               {
-                "type": "boolean"
+                "$ref": "#/$defs/DiffLook"
+              },
+              {
+                "type": "null"
               },
               {
                 "type": "null"
@@ -39298,7 +39321,14 @@
       },
       "socket": true,
       "success": {
-        "type": "null"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DiffLook"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "Send": {

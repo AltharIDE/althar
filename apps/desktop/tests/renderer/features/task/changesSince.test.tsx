@@ -51,7 +51,7 @@ const diffOf = async ({ path }: { path: string }) => ({
 
 const opened = (more: Parameters<typeof fakeClient>[0] = {}) => {
   const getFileDiff = vi.fn(diffOf)
-  const seeTaskDiff = vi.fn(async () => undefined)
+  const seeTaskDiff = vi.fn(async () => null)
   const { client } = fakeClient({
     getFileDiff,
     seeTaskDiff,
@@ -98,14 +98,16 @@ describe('a task’s diff since a point', () => {
 
   it('keeps the look as the diff opens, and opens on what changed since where a round answered while the task stayed open', async () => {
     // Read as the task opened: nothing since the look. Read as the diff opens, once its look is kept: a round since
-    // answered comments, from the look before.
+    // answered comments, from the look its keeping answered, not whatever is kept by then.
+    const before = { at: '2026-12-14T13:02:00.000Z', turn: 'turn_seen' }
     const order: string[] = []
-    const getDiffRanges = vi.fn(async ({ opened }: { taskId: string; opened?: boolean }) => {
-      order.push(opened === true ? 'points from the look before' : 'points')
-      return opened === true ? RANGES : { ...RANGES, seen: null, answered: false }
+    const getDiffRanges = vi.fn(async ({ looked }: { taskId: string; looked?: { at: string; turn: string | null } | null }) => {
+      order.push(looked === undefined ? 'points' : 'points from the look before')
+      return looked?.turn === before.turn ? RANGES : { ...RANGES, seen: null, answered: false }
     })
     const seeTaskDiff = vi.fn(async () => {
       order.push('look')
+      return before
     })
     opened({ getDiffRanges, seeTaskDiff })
     await userEvent.keyboard('o')

@@ -106,11 +106,18 @@ describe('a task’s diff since a point', () => {
       // A point the task doesn't offer is refused, never read as a part of the change.
       assert.instanceOf(yield* Effect.flip(queries.changedSince(taskId, { kind: 'after', turn: 'turn_none' })), NotFound)
 
-      // Opened again: the look is kept as it opens, and the diff open now is from the look before it; once it closes, the
-      // next is from this one, with nothing changed since.
-      yield* seeTaskDiff(taskId)
-      assert.deepStrictEqual((yield* queries.diffRanges(taskId, true)).seen, seen)
+      // Opened again, in two windows, both before either reads its points: each look is kept as it opens and answers
+      // the one it took the place of. The first is measured from the look before both, whatever the second kept since;
+      // the second from the first, with nothing changed since; and once they close, the next is from the second.
+      const first = yield* seeTaskDiff(taskId)
+      const second = yield* seeTaskDiff(taskId)
+      assert.strictEqual(first?.turn, seen.turn)
+      assert.deepStrictEqual((yield* queries.diffRanges(taskId, first)).seen, seen)
+      assert.notStrictEqual(second?.turn, seen.turn)
+      assert.isNull((yield* queries.diffRanges(taskId, second)).seen)
       assert.isNull((yield* queries.diffRanges(taskId)).seen)
+      // Opened with no look before it: none offered.
+      assert.isNull((yield* queries.diffRanges(taskId, null)).seen)
 
       // The first turn's file put back to the base without a commit: in the range, not in the whole change, and still
       // said to be uncommitted, as only commits go up.

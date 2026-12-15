@@ -1594,8 +1594,6 @@ CREATE TABLE task_diff_seen (
   project_id TEXT NOT NULL REFERENCES projects (id),
   seen_at TEXT NOT NULL CHECK (seen_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   turn_id TEXT,
-  before_at TEXT,
-  before_turn_id TEXT,
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id) ON DELETE CASCADE
 ) STRICT;
 
