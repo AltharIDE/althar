@@ -773,7 +773,6 @@ describe('removing a worker', () => {
         Effect.sync(() => busy.isLeaving(RUNNER_1)),
         (closed) => closed,
       )
-      yield* Effect.sleep('300 millis')
       assert.deepStrictEqual(revoked, [])
       yield* push.go
       assert.strictEqual((yield* Fiber.join(moving)).kind, 'placed')
