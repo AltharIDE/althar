@@ -107,10 +107,17 @@
   background: var(--n-4);
   color: var(--t-2);
   cursor: pointer;
+  transition:
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .clear:hover {
   color: var(--t-1);
+}
+
+.clear:active {
+  transform: scale(var(--scale-press));
 }
 
 /* it grows from the field's end, where it was typed, and its rows change in place as the words do */
@@ -304,6 +311,10 @@
 
 .row:hover td {
   background: var(--n-1);
+}
+
+.row:active td {
+  background: var(--pressed-paper);
 }
 
 .name {
@@ -532,12 +543,15 @@
   text-align: left;
   transition:
     box-shadow var(--fast) var(--ease),
-    transform var(--fast) var(--ease);
+    transform var(--press) var(--ease-out);
 }
 .card:hover {
   box-shadow:
     inset 0 0 0 1px var(--line-2),
     var(--lift-card);
+}
+.card:active {
+  transform: scale(var(--scale-press));
 }
 .card:focus-visible {
   outline: 2px solid var(--signal);
@@ -638,8 +652,8 @@
 .cardVersions > * {
   grid-area: 1 / 1;
   transition:
-    opacity var(--move) var(--ease-out),
-    transform var(--move) var(--ease-out);
+    opacity var(--enter) var(--ease-out),
+    transform var(--enter) var(--ease-out);
 }
 .cardFresh {
   display: inline-flex;
@@ -656,8 +670,8 @@
   height: 6px;
   border-radius: 99px;
   background: var(--signal);
-  transform: scale(0);
-  transition: transform var(--move) var(--ease-out);
+  transform: scale(0.9);
+  transition: transform var(--enter) var(--ease-out);
 }
 .cardMarked .cardFresh {
   opacity: 1;

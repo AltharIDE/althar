@@ -37,6 +37,7 @@ import {
   WebSearch,
   VirtualBlocks,
 } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { useAgentsOff } from '../../data/models'
@@ -75,7 +76,6 @@ import type {
   QuestionContent,
   RunContent,
   SetupContent,
-  StepResult,
   TaskCardContent,
 } from './thread'
 import { setupStanding } from './thread'
@@ -101,94 +101,7 @@ import { duration, lineOf, spentWords } from './turnTime'
 /** How long a command can be before its row, at the thread's width, clips it. */
 const LONG_COMMAND = 72
 
-export const text = {
-  /** Under a call the person's own rule refused: what the lead was told, and the way to the rules. */
-  refused: (words: string) => `${words} The lead was told so.`,
-  rules: 'Rules',
-  /** Under a call to a server that was down: what it was, and the way in. */
-  server: {
-    'needs-auth': (agent: string, server: string) => `${agent} isn’t signed in to ${server}, so this didn’t go through.`,
-    failed: (_agent: string, server: string) => `${server} didn’t start, so this didn’t go through.`,
-    signIn: 'Sign in',
-  },
-  readSkill: (names: ReadonlyArray<string>) => `read skill ${names.join(', ')}`,
-  /** A sub-agent's row, after what it was asked: its kind, where the agent says, and how many calls it has made. */
-  subAgent: (type: string | undefined, calls: number) =>
-    [type, calls === 0 ? null : calls === 1 ? '1 call' : `${calls} calls`].filter((one) => one != null).join(' · '),
-  compaction: {
-    /** A compaction's line, as it stands, with how far it took the context where Althar knows. */
-    line: (status: Extract<Block, { kind: 'compacted' }>['status'], span: string | null, error: string | null) => {
-      const words = {
-        in_progress: 'Compacting context…',
-        completed: 'Context compacted',
-        failed: 'Couldn’t compact the context',
-        cancelled: 'Compacting the context stopped',
-      }[status]
-      const after = status === 'completed' ? span : status === 'failed' ? error : null
-      return after === null || after === '' ? words : `${words} · ${after}`
-    },
-  },
-  shell: 'Shell',
-  step: { implement: 'Implement', review: 'Review', settle: 'Settle', publish: 'Pull request' } satisfies Record<
-    StepResult['step'],
-    string
-  >,
-  pushed: 'Push',
-  change: {
-    draft: 'Draft',
-    open: 'Open',
-    merged: 'Merged',
-    closed: 'Closed',
-  } satisfies Record<Extract<Unfurl, { kind: 'change' }>['state'], string>,
-  heard: {
-    comment: 'commented on',
-    approved: 'approved',
-    changes_requested: 'asked for changes on',
-    commented: 'reviewed',
-    checksPassed: 'Checks passed on',
-    checksFailed: (failed: number, total: number) => (failed === total ? 'Checks failed on' : `${failed} of ${total} checks failed on`),
-    merged: 'Merged',
-    closed: 'Closed',
-    ready: 'Ready for review:',
-  },
-  /** The checks that failed: by name while there are two at most, else how many. */
-  failing: (names: ReadonlyArray<string>) => (names.length > 2 ? `${names.length} failed` : `Failed: ${names.join(', ')}`),
-  /** Checks its host doesn't require that failed (#1117): nothing held back by them. */
-  optional: (names: ReadonlyArray<string>) =>
-    names.length > 2 ? `${names.length} optional checks failed` : `Optional, failed: ${names.join(', ')}`,
-  outsider: (from: string) => `Not passed to the lead: ${from} can’t write to the repository.`,
-  passOn: 'Pass it on',
-  /** A review or triage bot's words (code-hosts § Review and triage bots): passed to the lead as findings where the project trusts it, else not, with a way to. */
-  bot: {
-    heard: (name: string) => `Passed to the lead as findings from ${name}, to weigh.`,
-    /** Its pull request is out of rounds: the findings wait for the person's answer, in Needs you. */
-    held: (name: string) => `Not passed to the lead yet: ${name} found this after the rounds ran out. It waits for your answer.`,
-    /** The lead took this finding already (by file and words, not by comment): it isn't sent again. */
-    repeat: (name: string) => `The lead already took this finding from ${name}. It isn’t sent again.`,
-    quiet: (name: string) => `The lead doesn’t hear ${name}: this project doesn’t trust it yet.`,
-    trust: (name: string) => `Trust ${name}`,
-    trusting: 'Trusting…',
-    trusted: (name: string) => `Trusted. The lead hears what ${name} says from now on.`,
-  },
-  /** Althar setting up a repository's worktree: installing the dependencies its lockfile names, or the setup kept for it. */
-  setup: {
-    running: (setup: SetupContent) => (setup.kept ? `Setting up ${setup.repository}…` : `Installing dependencies in ${setup.repository}…`),
-    done: (setup: SetupContent) => (setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`),
-    failed: (setup: SetupContent) =>
-      `${setup.kept ? `Couldn’t set up ${setup.repository}` : `Couldn’t install dependencies in ${setup.repository}`}.`,
-    stopped: (setup: SetupContent) => `Setting up ${setup.repository} stopped when Althar quit.`,
-    /** A recorded setup that ran, but couldn't copy files it names from the person's checkout. */
-    missing: (setup: SetupContent, files: ReadonlyArray<string>) => `Couldn’t copy ${files.join(', ')} into ${setup.repository}’s folder.`,
-    timedOut: 'Timed out.',
-  },
-  /** What passing it on says to the lead, in the person's name. */
-  passed: (said: string, text: string) =>
-    `${said}:\n\n${text
-      .trim()
-      .split('\n')
-      .map((line) => `> ${line}`)
-      .join('\n')}`,
-}
+export const text = words.app.conversation.threadBlocks
 
 /**
  * Althar setting up the task's worktree before its lead starts (ADR-023): a
@@ -404,7 +317,7 @@ function CallView({
       )}
       {server !== undefined && (
         <AltharLine tone="warning">
-          {text.server[server.down](AGENT_NAMES[server.agentId ?? ''] ?? 'The agent', serverName(server.name))}{' '}
+          {text.server[server.down](AGENT_NAMES[server.agentId ?? ''] ?? text.theAgent, serverName(server.name))}{' '}
           {server.down === 'needs-auth' && server.agentId !== undefined && !off.has(server.agentId) && ways.onSignIn && (
             <LinkButton onClick={() => ways.onSignIn?.(server.agentId ?? '')}>{text.server.signIn}</LinkButton>
           )}
@@ -552,13 +465,13 @@ function ArrivalView({
   const optional =
     arrival.kind === 'checks' && arrival.optional !== undefined && arrival.optional.length > 0 ? text.optional(arrival.optional) : null
   const failing = arrival.kind === 'checks' && arrival.failing.length > 0 ? text.failing(arrival.failing) : null
-  const body = arrival.kind === 'checks' ? [failing, optional].filter((one) => one !== null).join('. ') || null : arrival.text
+  const body = arrival.kind === 'checks' ? text.checksSaid([failing, optional].filter((one) => one !== null)) || null : arrival.text
   const from = arrival.from ?? ''
   const foot = arrival.outsider ? (
     <>
       <span>{text.outsider(from)}</span>
       {onPassOn !== undefined && body !== null && body !== '' && (
-        <LinkButton onClick={() => onPassOn(text.passed(`${from} ${verb} ${where}`, body))}>{text.passOn}</LinkButton>
+        <LinkButton onClick={() => onPassOn(text.passed(from, verb, where, body))}>{text.passOn}</LinkButton>
       )}
     </>
   ) : arrival.bot === undefined ? (

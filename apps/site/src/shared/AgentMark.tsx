@@ -2,7 +2,7 @@ import { Brand, BrandMark } from '@althar/ui/foundations'
 
 import { Agent } from '../content/agents'
 
-const BRAND_OF: Partial<Record<Agent, Brand>> = {
+export const BRAND_OF: Partial<Record<Agent, Brand>> = {
   [Agent.Claude]: Brand.ClaudeCode,
   [Agent.Codex]: Brand.Codex,
   [Agent.Gemini]: Brand.GeminiCli,

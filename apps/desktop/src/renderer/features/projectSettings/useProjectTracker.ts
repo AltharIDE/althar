@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 
 import type { ConnectionList, ProjectTracker, TrackerContainer } from '@althar/contracts'
 import type { ContainerChoice, TrackerChoice } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { productBrand } from '../../shared/words/products'
 import { messageOf } from '../../data/client'
@@ -36,7 +37,10 @@ export interface ProjectTrackerModel {
 /** A team as it is offered: its key, and its name where that says more. */
 const choiceOf = (container: TrackerContainer): ContainerChoice => ({
   id: container.id,
-  label: container.key === null || container.key === container.name ? container.name : `${container.key} (${container.name})`,
+  label:
+    container.key === null || container.key === container.name
+      ? container.name
+      : words.app.settings.tracker.keyed(container.key, container.name),
 })
 
 type Product = ConnectionList['products'][number]
@@ -71,7 +75,11 @@ const goneChoice = (list: ConnectionList | null, bound: ProjectTracker | null): 
   const gone = bound?.gone
   const product = list?.products.find((option) => option.product === gone?.product)
   if (bound === null || gone === undefined || gone === null || product === undefined) return null
-  return { id: bound.connectionId, label: `${labelOf(product, gone)} (disconnected)`, brand: productBrand(product.product) }
+  return {
+    id: bound.connectionId,
+    label: words.app.settings.tracker.disconnected(labelOf(product, gone)),
+    brand: productBrand(product.product),
+  }
 }
 
 export const useProjectTracker = (projectId: string, list: ConnectionList | null): ProjectTrackerModel => {

@@ -34,7 +34,7 @@ export function Example({ onStart }: { onStart: () => void }) {
 
 - **Styles.** Import `@althar/ui/styles.css` once. It holds only the tokens and a base layer that any component rule overrides. Wrap the UI in `.ch-root`, which sets the type the components inherit, in portals too.
 - **Fonts.** The tokens ask for Inter and JetBrains Mono, and fall back to system fonts. The consumer loads them; the example uses the Fontsource packages Storybook uses.
-- **Copy.** A component's own words come from its `text` prop, with English defaults exported beside it (`workedForText`). Translations live in the consumer. Content such as a message or a title is an ordinary prop.
+- **Copy.** A component's own words come from its `text` prop, with defaults exported beside it (`workedForText`), read from `@althar/words` in the language in use. Content such as a message or a title is an ordinary prop.
 - **Entries.** Each area of the kit is an entry of its own: `@althar/ui/primitives`, `@althar/ui/thread`, `@althar/ui/setup` and the rest, one for each folder under `src`. A name is imported from the entry of the area that makes it. Whole screens (Welcome, Home, NewProject, ProjectRules) are `@althar/ui/screens`, so the parts' entries stay general. There is no entry for the whole kit.
 - **Peers.** React 19. Overlays are built on Radix (`radix-ui`), which comes with the package.
 

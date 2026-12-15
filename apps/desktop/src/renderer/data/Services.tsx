@@ -234,6 +234,10 @@ export interface Host {
   readonly platform: string
   /** This app's version: on another computer's home, its runtime says the home's own, not this. */
   readonly appVersion?: string
+  /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
+  readonly language?: () => string
+  /** The languages the person can choose, by tag, as main offers them; the locales there are without. */
+  readonly languages?: () => ReadonlyArray<string>
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
   /** Work on main that isn't released yet, each off until it is (`main/preferences/featureFlags`); absent, all off. */

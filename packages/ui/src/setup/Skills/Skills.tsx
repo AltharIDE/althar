@@ -1,5 +1,7 @@
 import { type FormEvent, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -18,25 +20,9 @@ import s from './Skills.module.css'
 
 /* ---- installing from GitHub ------------------------------------------------------- */
 
-export interface SkillInstallText {
-  label: string
-  placeholder: string
-  find: string
-  finding: string
-  choose: string
-  review: string
-  none: string
-}
+export type SkillInstallText = Words['kit']['setup']['skillInstall']
 
-export const skillInstallText: SkillInstallText = {
-  label: 'Install a skill from GitHub',
-  placeholder: 'github.com/owner/repository, or a skill’s folder in it',
-  find: 'Find skills',
-  finding: 'Looking…',
-  choose: 'Skills in it',
-  review: 'Review',
-  none: 'It has no folder with a SKILL.md.',
-}
+export const skillInstallText: SkillInstallText = words.kit.setup.skillInstall
 
 export type SkillInstallProps = RootProps<
   'div',
@@ -116,45 +102,9 @@ export interface SkillReviewModel {
   }[]
 }
 
-export interface SkillReviewText {
-  from: string
-  license: string
-  noLicense: string
-  files: string
-  script: string
-  instructions: string
-  changes: string
-  /** A first install's files besides `SKILL.md`, each in full. */
-  rest: string
-  /** A file whose lines can't be shown: binary, or too long to compare. */
-  unshown: string
-  noted: string
-  refused: string
-  install: string
-  update: string
-  replace: (from: string) => string
-  cancel: string
-  change: Record<'added' | 'removed' | 'changed', string>
-}
+export type SkillReviewText = Words['kit']['setup']['skillReview']
 
-export const skillReviewText: SkillReviewText = {
-  from: 'From',
-  license: 'Licence',
-  noLicense: 'None given',
-  files: 'Files',
-  script: 'script: an agent may run it, Althar never does',
-  instructions: 'What the agent is told',
-  changes: 'What changes',
-  rest: 'Its other files',
-  unshown: 'Can’t be shown here: binary, or too long to compare. Read it on GitHub before installing.',
-  noted: 'Look at these first',
-  refused: 'It can’t be installed',
-  install: 'Install',
-  update: 'Update',
-  replace: (from) => `Install in place of the one from ${from}`,
-  cancel: 'Cancel',
-  change: { added: 'new', removed: 'gone', changed: 'changed' },
-}
+export const skillReviewText: SkillReviewText = words.kit.setup.skillReview
 
 export type SkillReviewProps = RootProps<
   'section',
@@ -166,8 +116,6 @@ export type SkillReviewProps = RootProps<
     text?: Partial<SkillReviewText>
   }
 >
-
-const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 102.4) / 10} KB`)
 
 /** One version of a skill from GitHub, as it would be installed: read it, then install it or not. */
 export function SkillReview({ card, busy, onInstall, onCancel, text, className, ...rest }: SkillReviewProps) {
@@ -200,7 +148,7 @@ export function SkillReview({ card, busy, onInstall, onCancel, text, className, 
             <li key={file.path}>
               <code>{file.path}</code>
               <span className={s.quiet}>
-                {sizeOf(file.bytes)}
+                {t.size(file.bytes)}
                 {file.executable && ` · ${t.script}`}
               </span>
             </li>

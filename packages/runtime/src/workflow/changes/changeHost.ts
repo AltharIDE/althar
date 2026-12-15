@@ -682,6 +682,34 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     })
 
   /**
+   * Before Ship pushes: each of the task's open pull requests its host has in their target's merge queue, which locks their
+   * branch while they wait, is taken out of it, a line saying so; only those from the worktree, or at the address, given.
+   * One its host won't take out is refused as `queued`, in plain words, and nothing is pushed.
+   */
+  const outOfQueue = (taskId: string, only: { readonly workspaceId?: string; readonly url?: string } = {}) =>
+    Effect.gen(function* () {
+      for (const link of yield* linksOf(taskId)) {
+        if (link.listening !== 1) continue
+        const seen = yield* decodeSnapshot(link.snapshot)
+        if (seen.state !== 'open' || seen.queued !== true || (only.url !== undefined && seen.url !== only.url)) continue
+        const workspace = yield* worktreeOf(taskId, seen.url)
+        if (workspace === undefined || (only.workspaceId !== undefined && workspace.id !== only.workspaceId)) continue
+        const { host, repository } = yield* current(taskId, seen.url)
+        const now = yield* host.change(repository, seen.number, { queue: true })
+        if (now.state !== 'open' || now.queued !== true) continue
+        const name = nameOf(seen)
+        const out = yield* host.leaveQueue(repository, now).pipe(Effect.option)
+        if (Option.isNone(out) || out.value.queued === true) return yield* new PushRefused({ taskId, why: 'queued', remote: name })
+        yield* addItem({ projectId: link.projectId, threadId: workspace.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: `Took ${name} out of ${now.target}’s merge queue, which locks its branch while it waits, so the new commits could go up. Merge it again once they pass.`,
+          description: null,
+        })
+      }
+    })
+
+  /**
    * Pushes the task's branch to its open pull request, up to `seen`: the
    * person's Push, Althar's own course, or Ship (`ship`). A worktree held
    * for Ship goes up only with Ship, which reviewed it first: nothing else
@@ -691,6 +719,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const push = (taskId: string, seen: string, url?: string, by: 'person' | 'althar' | 'ship' = 'person') =>
     Effect.gen(function* () {
       if (by !== 'ship') yield* dependencies.holdBeforePush(taskId)
+      // Ship's push meets a merge queue holding its pull request: taken out first, as the queue locks its branch.
+      if (by === 'ship') yield* outOfQueue(taskId, url === undefined ? {} : { url })
       const { link, snapshot, workspace, pushTarget, sent, destination } = yield* pushingTo(taskId, url)
       if (workspace.heldAt !== null && by !== 'ship') return yield* new ShipRefused({ taskId, why: 'held' })
       // Onto the pull request's own branch, which for one attached to the task may be called otherwise (ADR-052).
@@ -2167,6 +2197,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     mergeHere,
     mergeNote,
     nextOpening,
+    outOfQueue,
     push,
     pushBranch,
     pushHere,

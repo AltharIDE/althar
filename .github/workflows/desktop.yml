@@ -17,6 +17,7 @@ on:
         'apps/desktop/**',
         'packages/connectors/**',
         'packages/contracts/**',
+        'packages/words/**',
         'packages/transport-node/**',
         'packages/domain/**',
         'packages/persistence-sqlite/**',

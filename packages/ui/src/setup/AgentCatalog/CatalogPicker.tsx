@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -17,21 +19,7 @@ import s from './CatalogPicker.module.css'
  * registry again are the dialog's quiet ways at its foot. Arrow keys go from the field down the agents and back.
  */
 
-export const catalogPickerText = {
-  title: 'Connect an agent',
-  find: 'Search agents',
-  label: 'Agent catalog',
-  connect: (name: string) => `Connect ${name}`,
-  guide: 'Setup',
-  noBuild: 'No distribution for this device',
-  refreshing: 'Refreshing the agent registry…',
-  empty: 'No agents in the registry yet',
-  emptyLine: 'Refresh it, or connect one by its own command.',
-  noMatch: (query: string) => `No agents match “${query}”`,
-  noMatchLine: 'Connect it by its own command instead.',
-  refresh: 'Refresh registry',
-  custom: 'Use a custom command',
-}
+export const catalogPickerText = words.kit.setup.catalogPicker
 
 const matches = (item: CatalogAgent, query: string) => `${item.name} ${item.description}`.toLowerCase().includes(query.toLowerCase())
 

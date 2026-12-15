@@ -16,10 +16,11 @@ import {
   PR_416,
 } from '../../fixtures/work/outputs'
 import { States, statesParameters } from '../../storybook/States'
-import { ChangeState, CheckState, ShipFar } from '../../foundations/vocabulary'
+import { ChangeState, CheckState, ShipFar, ShipStop } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { MergeButton } from '../../primitives/MergeButton/MergeButton'
 import { visiblePath } from '../../primitives/Path/Path'
+import { ChecksWait } from '../ChecksWait/ChecksWait'
 import { ShipButton } from '../ShipButton/ShipButton'
 import { ChangeSet, foldersOf, groupsOf } from './ChangeSet'
 
@@ -273,6 +274,54 @@ export const ShipOrMergeHere: Story = {
         />
         <Button>Merge into main on this Mac</Button>
       </>
+    ),
+  },
+}
+
+/**
+ * Ship to merge, its merge refused while its required check ran, so it waits on it: one wait, Ship sunk at its merge stop
+ * and under it what's left, with Don't merge. Never Merge when checks pass again beside it.
+ */
+export const ShipWaitsOnChecks: Story = {
+  args: {
+    ...CHANGE_ONE_REPO,
+    actions: (
+      <>
+        <ShipButton
+          route={{ review: true, far: ShipFar.Merge }}
+          onRoute={fn()}
+          about={{ commits: '1 commit', to: 'PR #1533', reviewer: 'GPT-6.2 Sol', theirs: false }}
+          readyAlready
+          underWay={{ label: 'Merges once checks pass', at: ShipStop.Merge }}
+          waiting
+        />
+        <ChecksWait checks={[{ name: 'merge queue', state: 'running' }]} have={0} need={1} onLeave={fn()} />
+      </>
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+    await expect(c.queryByRole('button', { name: 'Merge when checks pass' })).not.toBeInTheDocument()
+  },
+}
+
+/**
+ * Its lead kept working while its pull request waited in the merge queue: said before Ship meets it, which takes it out of
+ * the queue, as the queue locks its branch, then pushes.
+ */
+export const ShipWhileQueued: Story = {
+  args: {
+    ...CHANGE_QUEUED,
+    note: 'PR #1533 is in the merge queue, which locks its branch. Ship takes it out of the queue, then pushes.',
+    actions: (
+      <ShipButton
+        route={{ review: true, far: ShipFar.Push }}
+        onRoute={fn()}
+        onShip={fn()}
+        readyAlready
+        about={{ commits: '2 commits', to: 'PR #1533', reviewer: 'GPT-6.2 Sol', theirs: false }}
+      />
     ),
   },
 }

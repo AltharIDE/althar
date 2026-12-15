@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -17,16 +19,18 @@ import { levelOf, PlanPeek, planPeekText, type PlanPeekText } from './PlanPeek'
  * or the consumer's shortcut, opens the peek (`PlanPeek`).
  */
 
-export interface PlanGaugeText extends PlanPeekText {
-  short: string
-  /** The gauge's name, with the figure that counts. */
-  label: (agent: string, percent: number, until: string | null) => string
-}
+export type PlanGaugeText = Omit<PlanPeekText, 'level'> &
+  Omit<Words['kit']['chrome']['planGauge'], 'level'> & {
+    level: PlanPeekText['level']
+    /** The gauge's name with no figure: the heading, then how the plans stand. */
+    unmetered: Words['kit']['chrome']['planGauge']['level']
+  }
 
 export const planGaugeText: PlanGaugeText = {
   ...planPeekText,
-  short: 'PLAN',
-  label: (agent, n, until) => `Plan usage: ${agent} has ${n}% left${until === null ? '' : `, until ${until}`}`,
+  short: words.kit.chrome.planGauge.short,
+  label: words.kit.chrome.planGauge.label,
+  unmetered: words.kit.chrome.planGauge.level,
 }
 
 export type PlanGaugeProps = RootProps<
@@ -65,7 +69,7 @@ export function PlanGauge({ agents, headingLevel, open, defaultOpen, onOpenChang
           <button
             type="button"
             className={meter.button}
-            aria-label={first === undefined ? `${t.heading}: ${levelOf(agents, t)}` : t.label(first.name, first.left, first.until)}
+            aria-label={first === undefined ? t.unmetered(t.heading, levelOf(agents, t)) : t.label(first.name, first.left, first.until)}
           >
             <Gauge name={t.short} lit={stepsUsed(left, STEPS)} ours={0} full={low} />
           </button>

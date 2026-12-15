@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -47,44 +49,9 @@ export interface FirstConnectionsRow {
   readonly end?: ReactNode
 }
 
-export interface FirstConnectionsText {
-  title: string
-  line: string
-  /** With a code host connected, only a tracker is asked for. */
-  issuesTitle: string
-  issuesLine: string
-  code: string
-  issues: string
-  connect: string
-  /** Its host's sign-in may not push to these: GitHub can’t push to acme/api. */
-  cantPush: (names: readonly string[]) => string
-  /** Signs in to the host again, with a sign-in that may push. */
-  connectAgain: string
-  /** What × does, said and read out. */
-  hide: string
-  /** The services behind a menu, by name: Linear, Jira or Trello. */
-  either: (names: readonly string[]) => string
-  /** The menus, read when they open. */
-  hostsLabel: string
-  trackersLabel: string
-}
+export type FirstConnectionsText = Words['kit']['setup']['firstConnections']
 
-export const firstConnectionsText: FirstConnectionsText = {
-  title: 'Before the first pull request',
-  line: 'Tasks start without these. Connect them before a task needs to open a pull request or take an issue.',
-  issuesTitle: 'Bring in your issues',
-  issuesLine: 'Hand the coordinator an issue, and its task links back to it.',
-  code: 'Code',
-  issues: 'Issues',
-  connect: 'Connect',
-  cantPush: (names) =>
-    `Can’t push to ${names.length <= 2 ? names.join(' or ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`}`,
-  connectAgain: 'Connect again',
-  hide: 'Not now',
-  either: (names) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`),
-  hostsLabel: 'Code hosts',
-  trackersLabel: 'Trackers',
-}
+export const firstConnectionsText: FirstConnectionsText = words.kit.setup.firstConnections
 
 export type FirstConnectionsProps = RootProps<
   'section',

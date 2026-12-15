@@ -1,0 +1,29 @@
+/* The review's three steps (Steps.tsx), in the review's own colours (Reviewed.module.css). */
+
+/* Each drawing over its name and a line, the three on one ground. A column is the list's width less its two gaps, over three; the ground two fifths of one high. */
+.linked { --col: calc((100cqw - 56px) / 3); position: relative; container-type: inline-size; margin-top: 28px; }
+.drawn { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin: 0; padding: 0; list-style: none; }
+.drawn li { display: grid; align-content: start; gap: 4px; }
+.frame { box-sizing: border-box; display: grid; place-items: center; width: 100%; overflow: hidden; aspect-ratio: 5 / 2; padding: 12px 8%; }
+.iso { width: 100%; height: 100%; min-height: 0; }
+.drawn b { margin-top: 12px; font-size: 16px; font-weight: 600; letter-spacing: -0.015em; color: var(--r-ink); }
+.drawn li > span { font-size: 14.5px; line-height: 1.45; color: var(--r-ink2); text-wrap: pretty; }
+
+/* The one ground, the light under the step at work going along it. */
+.ground { position: absolute; top: 0; left: 0; right: 0; height: calc(var(--col) * 0.4); overflow: hidden; border-radius: 18px; background: var(--r-frame); }
+.pool { position: absolute; top: 56%; left: calc(var(--col) * (var(--reach) + 0.5) + 28px * var(--reach)); width: calc(var(--col) * 0.95); aspect-ratio: 2 / 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--r-beat) 17%, transparent), transparent); opacity: 0; transition: left 1100ms cubic-bezier(0.4, 0, 0.2, 1), opacity 600ms ease; }
+.pool[data-on] { opacity: 1; }
+
+@media (max-width: 699px) {
+  /* A step a row, each in its own frame, joined to the last by a short wire down between them, lit once it's reached. */
+  .ground { display: none; }
+  .drawn { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .frame { padding: 10px 6%; border-radius: 18px; background: var(--r-frame); box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 500ms ease; }
+  .frame[data-on] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-beat) 35%, transparent); }
+  .drawn li + li { position: relative; }
+  .drawn li + li::before { content: ''; position: absolute; top: -32px; left: 50%; height: 24px; border-left: 1.5px dashed color-mix(in srgb, var(--r-ink) 26%, transparent); transition: border-color 500ms ease; }
+  .drawn li[data-reached]::before { border-color: var(--r-beat); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pool { transition: opacity 600ms ease; }
+}

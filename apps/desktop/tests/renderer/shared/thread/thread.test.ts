@@ -1,6 +1,7 @@
 import type { ThreadItem } from '@althar/contracts'
 import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
-import { describe, expect, it } from 'vitest'
+import { setLocale } from '@althar/words'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   type Block,
@@ -932,4 +933,34 @@ describe('merges on their way, pinned on the composer’s edge', () => {
     const blocks = blocksOf(source([items.notice({ title: 'Switched to Codex', source: 'runtime' }, null)]), new Map(), at)
     expect(blocks.map((block) => block.kind)).toEqual(['divider'])
   })
+
+  it('says a notice in the language in use when it names its sentence, and keeps an agent’s words as written', () => {
+    const branch = items.notice({ source: 'runtime', title: 'The task ends on its branch.', copy: { key: 'endsOnBranch' } }, null)
+    const host = items.notice(
+      {
+        source: 'runtime',
+        title: 'stored title',
+        description: 'stored description',
+        copy: { key: 'endsOnBranchHost', with: { host: 'GitHub' } },
+      },
+      null,
+    )
+    const agent = items.notice({ title: 'Look at the diff.' })
+    const old = items.notice({ source: 'runtime', title: 'Switched to Codex' }, null)
+    setLocale('pseudo')
+    const blocks = blocksOf(source([branch, host, agent, old]), new Map(), at)
+    const text = blocks.flatMap((block) => {
+      if (block.kind === 'divider') return [block.text]
+      if (block.kind !== 'turn') return []
+      return block.parts.flatMap((part) => (part.kind === 'notice' ? [part.text] : []))
+    })
+    expect(text).toEqual([
+      '⟦Thé tásk énds ón íts bránch.⟧',
+      "⟦Thé tásk énds ón íts bránch: GítHúb ísn't cónnéctéd.⟧ ⟦Cónnéct GítHúb fróm thé prójéct, thén ópén thé púll réqúést.⟧",
+      'Look at the diff.',
+      'Switched to Codex',
+    ])
+  })
 })
+
+afterEach(() => setLocale('en'))

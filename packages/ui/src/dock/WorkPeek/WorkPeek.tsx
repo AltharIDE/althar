@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus, TrackStep, unreachable } from '../../foundations/vocabulary'
@@ -24,24 +26,9 @@ export interface PeekStep {
   added?: boolean
 }
 
-export interface WorkPeekText {
-  steps: string
-  waiting: string
-  /** In the lead's place, before there is one. */
-  chosenLater: string
-  lead: string
-  added: string
-  state: Record<TrackStep, string>
-}
+export type WorkPeekText = Words['kit']['dock']['workPeek']
 
-export const workPeekText: WorkPeekText = {
-  steps: 'Steps',
-  waiting: 'Waiting for',
-  chosenLater: 'Its lead is chosen when it starts',
-  lead: 'Lead',
-  added: 'added by rule',
-  state: { [TrackStep.Done]: 'done', [TrackStep.Now]: 'now', [TrackStep.Seen]: 'reached, then sent back', [TrackStep.Next]: 'to come' },
-}
+export const workPeekText: WorkPeekText = words.kit.dock.workPeek
 
 function Mark({ step, status }: { step: TrackStep; status: TaskStatus }) {
   switch (step) {
@@ -86,7 +73,7 @@ export function WorkPeek({ title, note, status = TaskStatus.Running, steps, wait
                 <span className={s.text}>
                   <span className={s.label}>
                     {step.label}
-                    <VisuallyHidden>, {t.state[step.state]}</VisuallyHidden>
+                    <VisuallyHidden>{t.after(t.state[step.state])}</VisuallyHidden>
                     {step.added && <span className={s.added}>{t.added}</span>}
                   </span>
                   {step.meta && <span className={s.meta}>{step.meta}</span>}
@@ -98,7 +85,7 @@ export function WorkPeek({ title, note, status = TaskStatus.Running, steps, wait
       ) : (
         waiting && (
           <PeekSection label={t.waiting}>
-            <PeekDetail>{waiting}.</PeekDetail>
+            <PeekDetail>{t.waitingSays(waiting)}</PeekDetail>
           </PeekSection>
         )
       )}
@@ -115,11 +102,9 @@ export function WorkPeek({ title, note, status = TaskStatus.Running, steps, wait
   )
 }
 
-export interface SettledPeekText {
-  kept: string
-}
+export type SettledPeekText = Words['kit']['dock']['settledPeek']
 
-export const settledPeekText: SettledPeekText = { kept: 'Kept by the project' }
+export const settledPeekText: SettledPeekText = words.kit.dock.settledPeek
 
 /** Settled work in the dock: what it came to. */
 export function SettledPeek({ title, meta, text }: { title: string; meta?: string; text?: Partial<SettledPeekText> }) {

@@ -104,23 +104,23 @@
 .live {
   background: var(--live);
 }
-/* going: its room closes, the gap before it too, as the dot shrinks into nothing */
+/* going: its room closes, the gap before it too, as the dot shrinks and fades */
 .dotLeaving {
   width: 0;
   margin-left: -7px;
 }
 .dotLeaving .dot {
-  transform: scale(0);
+  transform: scale(0.5);
   opacity: 0;
 }
-/* coming: from nothing, its room opening; drawn with the switch, it is simply there */
+/* coming: its room opening as it grows from half its size, never from nothing; drawn with the switch, it is simply there */
 @starting-style {
   .dotSlot {
     width: 0;
     margin-left: -7px;
   }
   .dot {
-    transform: scale(0);
+    transform: scale(0.5);
     opacity: 0;
   }
 }

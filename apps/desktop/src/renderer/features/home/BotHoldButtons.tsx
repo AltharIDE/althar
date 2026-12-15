@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { Button } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -12,12 +13,7 @@ import { useServices } from '../../data/Services'
  * answer didn't go through (the UI is instant).
  */
 
-export const botHoldText = {
-  again: 'Let the lead take another',
-  leave: 'Leave them',
-  sent: 'Sent to the lead.',
-  left: 'Left.',
-}
+export const botHoldText = words.app.projects.needs.botHold
 
 export function BotHoldButtons({ taskId, hold }: { taskId: string; hold: string }) {
   const { client, cache } = useServices()

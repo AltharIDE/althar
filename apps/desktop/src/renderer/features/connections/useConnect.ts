@@ -10,6 +10,7 @@ import {
   type Service,
   refusedAs,
 } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
@@ -686,8 +687,4 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
 }
 
 /** What the view model says itself, where nothing was given. */
-export const text = {
-  emptyToken: 'Paste the token first',
-  emptyEmail: 'Type the email your Atlassian account signs in with',
-  emptyKey: 'Paste the Power-Up’s API key first',
-}
+export const text = words.app.connections.walk

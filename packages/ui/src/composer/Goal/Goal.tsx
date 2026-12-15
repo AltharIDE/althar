@@ -1,20 +1,14 @@
 import { useId, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './Goal.module.css'
 
-const goalStatus = {
-  active: 'Active',
-  paused: 'Paused',
-  blocked: 'Blocked',
-  complete: 'Complete',
-  limited: 'Limit reached',
-}
-
 interface GoalView {
   readonly objective: string
-  readonly status: keyof typeof goalStatus
+  readonly status: keyof typeof words.kit.composer.goal.status
   readonly rounds: number
   readonly roundLimit: number
   readonly progress: string | null
@@ -47,12 +41,13 @@ export function Goal({
   readonly onEdit?: (objective: string) => void
   readonly onClear?: () => void
 }) {
+  const t = words.kit.composer.goal
   const detailsId = useId()
   const [edit, setEdit] = useState<string | null>(null)
-  const status = goal.waiting ? 'Waiting' : goalStatus[goal.status]
+  const status = goal.waiting ? t.waiting : t.status[goal.status]
   const update = goal.detail ?? goal.progress
   return (
-    <section aria-label="Goal" className={s.goal}>
+    <section aria-label={t.label} className={s.goal}>
       <div className={s.line}>
         <ActionButton
           className={s.summary}
@@ -61,15 +56,15 @@ export function Goal({
           title={goal.objective}
           onClick={() => onExpand(!expanded)}
         >
-          <span className={s.label}>Goal</span>
+          <span className={s.label}>{t.label}</span>
           <span className={s.objective}>{expanded ? null : goal.objective}</span>
-          {goal.setBy === 'anotherConnection' && <span className={s.setBy}>Set from another connection</span>}
+          {goal.setBy === 'anotherConnection' && <span className={s.setBy}>{t.fromAnotherConnection}</span>}
           <output className={s.status}>{status}</output>
         </ActionButton>
         {goal.status === 'active'
-          ? onPause !== undefined && <LinkButton onClick={onPause}>Pause</LinkButton>
+          ? onPause !== undefined && <LinkButton onClick={onPause}>{t.pause}</LinkButton>
           : goal.status !== 'complete'
-            ? onResume !== undefined && <LinkButton onClick={onResume}>Resume</LinkButton>
+            ? onResume !== undefined && <LinkButton onClick={onResume}>{t.resume}</LinkButton>
             : null}
       </div>
       <div id={detailsId} hidden={!expanded} className={s.details}>
@@ -77,19 +72,17 @@ export function Goal({
           <>
             <p>{goal.objective}</p>
             {update !== null && <p className={s.detail}>{update}</p>}
-            <p className={s.detail}>
-              {goal.rounds} of {goal.roundLimit} automatic turns used
-            </p>
+            <p className={s.detail}>{t.turns(goal.rounds, goal.roundLimit)}</p>
             {(onEdit !== undefined || onClear !== undefined) && (
               <div className={s.actions}>
-                {onEdit !== undefined && <LinkButton onClick={() => setEdit(goal.objective)}>Edit</LinkButton>}
-                {onClear !== undefined && <LinkButton onClick={onClear}>Clear</LinkButton>}
+                {onEdit !== undefined && <LinkButton onClick={() => setEdit(goal.objective)}>{t.edit}</LinkButton>}
+                {onClear !== undefined && <LinkButton onClick={onClear}>{t.clear}</LinkButton>}
               </div>
             )}
           </>
         ) : (
           <>
-            <label htmlFor={detailsId + '-edit'}>Objective</label>
+            <label htmlFor={detailsId + '-edit'}>{t.objective}</label>
             <textarea
               id={detailsId + '-edit'}
               maxLength={objectiveLimit}
@@ -98,7 +91,7 @@ export function Goal({
               onChange={(event) => setEdit(event.target.value)}
             />
             <div className={s.actions}>
-              <LinkButton onClick={() => setEdit(null)}>Cancel</LinkButton>
+              <LinkButton onClick={() => setEdit(null)}>{t.cancel}</LinkButton>
               <LinkButton
                 disabled={edit.trim() === ''}
                 onClick={() => {
@@ -106,7 +99,7 @@ export function Goal({
                   onEdit?.(edit)
                 }}
               >
-                Save
+                {t.save}
               </LinkButton>
             </div>
           </>

@@ -261,6 +261,8 @@ export const WatchEvent = Schema.Union([
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
+  /** The agent on a thread said again what skills and commands it has: its composer reads them again (`ListAgentCommands`). */
+  Schema.Struct({ _tag: Schema.Literal('Commands'), threadId: Schema.String }),
   /** What the session on a thread has left running, whole each time it changes. */
   Schema.Struct({ _tag: Schema.Literal('Background'), threadId: Schema.String, background: Schema.Array(BackgroundCommand) }),
   /** What Althar runs of a project itself, whole each time it changes. */

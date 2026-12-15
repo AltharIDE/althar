@@ -1,5 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 
+import { datesIn, type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { RootProps } from '../../lib/dom/props'
 import { Rhythm } from '../../lib/dom/rhythm'
@@ -51,78 +53,14 @@ export interface SmallChangeReview {
   readonly at: string | null
 }
 
-export interface SmallChangeText {
-  kicker: string
-  fullTask: string
-  change: string
-  checks: string
-  merge: string
-  review: string
-  started: (at: string) => string
-  checksRunning: (passed: number, total: number) => string
-  checksPassed: string
-  checksFailed: (name: string | null) => string
-  checksNone: string
-  ready: string
-  merging: string
-  queued: string
-  afterMerge: string
-  beforeMerge: string
-  reviewing: string
-  clear: string
-  quiet: string
-  found: (count: number) => string
-  fixing: string
-  left: (count: number) => string
-  stopped: string
-  addReview: string
-  changeTeam: string
-  seeFindings: string
-  choices: string
-  before: string
-  beforeNote: string
-  after: string
-  none: string
-}
+export type SmallChangeText = Words['kit']['thread']['smallChange']
 
-export const smallChangeText: SmallChangeText = {
-  kicker: 'Small change',
-  fullTask: 'Full task',
-  change: 'Change',
-  checks: 'Checks',
-  merge: 'Merge',
-  review: 'Review',
-  started: (at) => `Started ${at}`,
-  checksRunning: (passed, total) => `${passed} of ${total}`,
-  checksPassed: 'Passed',
-  checksFailed: (name) => (name === null ? 'Failed' : `${name} failed`),
-  checksNone: 'None',
-  ready: 'Ready',
-  merging: 'Merging',
-  queued: 'In the queue',
-  afterMerge: 'After merge',
-  beforeMerge: 'Before merge',
-  reviewing: 'Reading',
-  clear: 'Nothing found',
-  quiet: 'Nothing major',
-  found: (count) => `${count} found`,
-  fixing: 'Being fixed',
-  left: (count) => `${count} left as is`,
-  stopped: 'Stopped',
-  addReview: 'Review',
-  changeTeam: 'Change the team…',
-  seeFindings: 'See findings',
-  choices: 'Review',
-  before: 'Before it merges',
-  beforeNote: 'Makes it a full task',
-  after: 'After it merges',
-  none: 'No review',
-}
+export const smallChangeText: SmallChangeText = words.kit.thread.smallChange
 
 /** A time as a thread says it: the clock's hour and minute, nothing where there is no time. */
 const when = (iso: string | null): string => {
   if (iso === null || Number.isNaN(new Date(iso).getTime())) return ''
-  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return new Date(iso).toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
 }
 const joined = (...parts: ReadonlyArray<string | null>) => parts.filter((part) => part !== null && part !== '').join(' · ')
 

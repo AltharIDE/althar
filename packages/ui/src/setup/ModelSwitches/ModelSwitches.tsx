@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { RootProps } from '../../lib/dom/props'
 import { CheckList } from '../../primitives/CheckList/CheckList'
 import { Field } from '../../primitives/Field/Field'
@@ -21,23 +23,9 @@ export interface SwitchedModel {
   name: string
 }
 
-export interface ModelSwitchesText {
-  title: string
-  count: (on: number, all: number) => string
-  list: (agent: string) => string
-  search: string
-  none: string
-  empty: string
-}
+export type ModelSwitchesText = Words['kit']['setup']['modelSwitches']
 
-export const modelSwitchesText: ModelSwitchesText = {
-  title: 'Models',
-  count: (on, all) => (on === all ? `all ${all} used` : `${on} of ${all} used`),
-  list: (agent) => `${agent} models`,
-  search: 'Find a model',
-  none: 'No model matches',
-  empty: 'No models yet',
-}
+export const modelSwitchesText: ModelSwitchesText = words.kit.setup.modelSwitches
 
 /** A list this long is found in by name. */
 const LONG = 8
