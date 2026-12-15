@@ -217,7 +217,9 @@ export interface Says {
   'althar:paste': () => void
   'althar:homes-report': (projects: ReadonlyArray<HomeProject>) => void
   /** A task a link names isn't on the home the window is on: main asks the window of the next home, with the homes already asked. */
-  'althar:link-missed': (task: string, project: string | null, tried: ReadonlyArray<string>) => void
+  'althar:link-missed': (task: string, project: string | null, tried: ReadonlyArray<string>, unreached: boolean) => void
+  /** The window a link was passed on to has the task: it is brought forward, as the window that shows it. */
+  'althar:link-found': () => void
   // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
   'althar:edge-drawn': (rect: Rect) => void
   'althar:edge-size': (height: number) => void

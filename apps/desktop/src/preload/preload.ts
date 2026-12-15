@@ -137,8 +137,10 @@ const isAppLink = (value: unknown): value is AppLink => {
 }
 const huntOf = (value: unknown): LinkHunt | undefined => {
   if (typeof value !== 'object' || value === null) return undefined
-  const { tried, nowhere } = value as Record<string, unknown>
-  return Array.isArray(tried) && tried.every((one) => typeof one === 'string') ? { tried, nowhere: nowhere === true } : undefined
+  const { tried, nowhere, unreached } = value as Record<string, unknown>
+  return Array.isArray(tried) && tried.every((one) => typeof one === 'string')
+    ? { tried, nowhere: nowhere === true, unreached: unreached === true }
+    : undefined
 }
 hear('althar:link', (_event, link: unknown, hunt: unknown) => {
   if (!isAppLink(link)) return
@@ -600,5 +602,7 @@ contextBridge.exposeInMainWorld('althar', {
     for (const [link, hunt] of linksHeld.splice(0)) listener(link, hunt)
     return () => void linking.delete(listener)
   },
-  linkMissed: (task: string, project: string | null, tried: ReadonlyArray<string>): void => say('althar:link-missed', task, project, tried),
+  linkMissed: (task: string, project: string | null, tried: ReadonlyArray<string>, unreached: boolean): void =>
+    say('althar:link-missed', task, project, tried, unreached),
+  linkFound: (): void => say('althar:link-found'),
 } satisfies Host)

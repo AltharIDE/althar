@@ -322,8 +322,10 @@ export interface Host {
    * link reaches the window, as on the edge's pages and in a test's.
    */
   readonly onLink?: (listener: (link: AppLink, hunt?: LinkHunt) => void) => () => void
-  /** The task a link names isn't on this window's home: main asks the window of the next home, or says it is nowhere. */
-  readonly linkMissed?: (task: string, project: string | null, tried: ReadonlyArray<string>) => void
+  /** The task a link names isn't on this window's home (or it couldn't say): main asks the window of the next home, or says it is nowhere. */
+  readonly linkMissed?: (task: string, project: string | null, tried: ReadonlyArray<string>, unreached: boolean) => void
+  /** A link main passed on found its task here: main brings this window forward. */
+  readonly linkFound?: () => void
   /**
    * Where Althar shows while the person is in another app (`shared/edge`): the place chosen, whether a screen has a notch to
    * choose the island by, the system, and whether it has a tray to put the mark in; null before the main process knows.

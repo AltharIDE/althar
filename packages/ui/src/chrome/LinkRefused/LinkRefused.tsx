@@ -34,8 +34,11 @@ export type LinkRefusal =
   | { readonly kind: 'no-project' }
   | { readonly kind: 'too-long'; readonly most: number }
   | { readonly kind: 'command' }
-  /** A task Althar has on no home it's connected to; its project's board is the way on where the project is here. */
-  | { readonly kind: 'task-gone'; readonly board: LinkProject | null }
+  /**
+   * A task Althar has on no home it's connected to; its project's board is the way on where the project is here. `unreached`
+   * where a home couldn't be looked on, so the task may be there: Try again looks again, `looking` while it does.
+   */
+  | { readonly kind: 'task-gone'; readonly board: LinkProject | null; readonly unreached?: boolean; readonly looking?: boolean }
   /** A link to a task that holds more than its task and project, or less, or is too long. */
   | { readonly kind: 'task-unread' }
   /** `looking` while Althar looks again, as Try again asked. */
@@ -55,6 +58,8 @@ export interface LinkRefusedText {
   /** A task the link names that Althar doesn't have: deleted, or on a home this computer isn't connected to. */
   taskGone: string
   taskGoneWhat: string
+  /** A home Althar is connected to couldn't be looked on, so the task may be on it. */
+  taskGoneUnreached: string
   taskUnreadWhat: string
   board: string
   close: string
@@ -74,6 +79,7 @@ export const linkRefusedText: LinkRefusedText = {
   command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
   taskGone: 'This task isn’t in Althar',
   taskGoneWhat: 'It may have been deleted, or it may be on a computer this one isn’t connected to.',
+  taskGoneUnreached: 'Althar couldn’t look on every computer it’s connected to, so the task may be on one of them.',
   taskUnreadWhat: 'A link to a task holds its task and its project, and nothing else.',
   board: 'Open the board',
   close: 'Close',
@@ -137,12 +143,17 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
       return (
         <Dialog
           title={t.taskGone}
-          description={t.taskGoneWhat}
+          description={refusal.unreached === true ? t.taskGoneUnreached : t.taskGoneWhat}
           onClose={onClose}
           width={440}
           actions={
             <>
               {close}
+              {refusal.unreached === true && (
+                <Button variant="quiet" onClick={onTryAgain} busy={refusal.looking}>
+                  {t.tryAgain}
+                </Button>
+              )}
               {refusal.board !== null && onBoard !== undefined && <Button onClick={() => onBoard(refusal.board!.id)}>{t.board}</Button>}
             </>
           }

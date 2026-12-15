@@ -142,6 +142,8 @@ export const taskLinkOf = (task: string, project: string | null): string =>
 export interface LinkHunt {
   readonly tried: ReadonlyArray<string>
   readonly nowhere: boolean
+  /** A home that couldn't say whether it has the task was asked: where none has it, the task may be there. */
+  readonly unreached: boolean
 }
 
 /** What any link to Althar asks, or null for an address of Althar's that isn't one the window follows (the phone's pairing link). */

@@ -54,11 +54,11 @@ describe('the links the preload forwards', () => {
     const listener = vi.fn()
     exposed.onLink(listener)
     const task = { kind: 'task', task: `task_${'a1'.repeat(16)}`, project: null }
-    send({}, task, { tried: ['local'], nowhere: true })
+    send({}, task, { tried: ['local'], nowhere: true, unreached: true })
     send({}, task, { tried: [1], nowhere: true })
     send({}, { kind: 'task', task: 7, project: null })
     expect(listener.mock.calls).toEqual([
-      [task, { tried: ['local'], nowhere: true }],
+      [task, { tried: ['local'], nowhere: true, unreached: true }],
       [task, undefined],
     ])
   })

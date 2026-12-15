@@ -45,6 +45,17 @@ const idsOf = (home: string, title: string) => {
   }
 }
 
+/** How many tasks and runs the store holds: what opening a link must leave as it was. */
+const countsOf = (home: string) => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  try {
+    const count = (table: string) => (store.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
+    return { tasks: count('tasks'), runs: count('runs') }
+  } finally {
+    store.close()
+  }
+}
+
 test('copies a task’s link, and opens the task from it, saying why where it can’t', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
@@ -85,10 +96,13 @@ test('copies a task’s link, and opens the task from it, saying why where it ca
 
     // Handed to the running app from the home, the link brings the window to the task's thread.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+    const before = countsOf(home)
     const menu = page.getByRole('button', { name: 'More for this task' })
     await expect(menu).toBeHidden()
     await openedAgain(electronApp, link)
     await expect(menu).toBeVisible()
+    // It only opened: no task was made and no run started by it.
+    expect(countsOf(home)).toEqual(before)
 
     // A task Althar hasn't: said over the window, with the project's board instead.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()

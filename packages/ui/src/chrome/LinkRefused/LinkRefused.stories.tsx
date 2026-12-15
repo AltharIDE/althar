@@ -99,6 +99,13 @@ export const TaskGone: Story = {
   },
 }
 
+/** A link to a task no home has, where one couldn't be looked on: it may be there, and Try again looks again. */
+export const TaskGoneUnreached: Story = {
+  args: {
+    refusal: { kind: 'task-gone', board: { id: 'p1', name: 'kestrel', seed: 'proj_kestrel', ink: ProjectInk.Teal }, unreached: true },
+  },
+}
+
 /** A link to a task whose project isn't here either: only Close. */
 export const TaskGoneNoBoard: Story = { args: { refusal: { kind: 'task-gone', board: null } } }
 
