@@ -1,6 +1,8 @@
 import { Dialog } from 'radix-ui'
 import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { useModalExit } from '../../lib/motion/leaveBehind'
 import { Button } from '../../primitives/Button/Button'
 import { Segmented } from '../../primitives/Segmented/Segmented'
@@ -17,35 +19,9 @@ import { drawn, type Mark, type MarkTool, pinNumber, pinsOf, within } from './ma
  * was. Mount it to open it.
  */
 
-export interface MarkUpText {
-  title: string
-  tools: string
-  pin: string
-  box: string
-  arrow: string
-  done: string
-  cancel: string
-  remove: string
-  /** The image under the marks, for assistive technology. */
-  stage: (name: string, marks: number) => string
-  /** A pin's note field, by its number. */
-  note: (pin: number) => string
-  notePlaceholder: string
-}
+export type MarkUpText = typeof words.kit.composer.markUp
 
-export const markUpText: MarkUpText = {
-  title: 'Mark up',
-  tools: 'Tool',
-  pin: 'Pin',
-  box: 'Box',
-  arrow: 'Arrow',
-  done: 'Done',
-  cancel: 'Cancel',
-  remove: 'Remove',
-  stage: (name, marks) => (marks === 0 ? name : `${name}, ${marks} ${marks === 1 ? 'mark' : 'marks'}`),
-  note: (pin) => `Note for pin ${pin}`,
-  notePlaceholder: 'Add a note',
-}
+export const markUpText: MarkUpText = words.kit.composer.markUp
 
 export interface MarkUpProps {
   /** The image as it was, with no marks: what it is drawn over. */

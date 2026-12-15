@@ -82,7 +82,7 @@ export function WorkedFor({ text, ...props }: WorkedForProps) {
 
 The prop named `text` is always the component's copy. Content that happens to be text gets another name: `content` for streamed prose, `value` for what CopyButton copies, `question`, `label`.
 
-Translations live in the consumer. It passes `text` from its own translation files, or wraps components once to do so. The English defaults exist so that stories read naturally. They are not the product's copy source.
+The defaults' words come from `@althar/words` (`words.kit.<area>.<component>`), in the language in use, so a translation is a locale there and changes no component; a component's own words are never written in it (`althar/worded`). A consumer passes `text` only to say something differently in one place.
 
 The same holds for formatting: dates, durations, counts and file sizes arrive formatted.
 

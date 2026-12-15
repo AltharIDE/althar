@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type {
   BoardTask,
   ConnectionList,
@@ -23,18 +24,10 @@ import type { Lanes } from '../board/lanes'
  */
 
 export const text = {
+  ...words.app.projects.front,
   /** The tracker its tasks name, by the key their issues share, else by its name: KES issues, Trello cards, ClickUp tasks. */
   issues: (tracker: Pick<Tracker, 'product' | 'key'>) =>
-    `${tracker.key ?? productName(tracker.product)} ${tracker.product === 'trello' ? 'cards' : tracker.product === 'clickup' ? 'tasks' : 'issues'}`,
-  /** What opening a repository or tracker part says it does: Open on GitHub, Open on Linear. */
-  openOn: (where: string) => `Open on ${where}`,
-  moreTrackers: (n: number) => `+${n} more`,
-  alwaysAsks: (what: string) => `Always asks you: ${what}.`,
-  /** More than two: how many, rather than a list that runs on. */
-  alwaysAsksMany: (n: number) => `${n} things always ask you.`,
-  nothingAsks: 'Nothing always asks you.',
-  /** Everything allowed: what always asks is kept, but doesn't ask. */
-  nothingWaits: 'Nothing waits for you.',
+    words.app.projects.front.issues(tracker.key ?? productName(tracker.product), tracker.product),
 }
 
 /** The code host or tracker a project is on, as its coordinator's thread says. */
@@ -245,7 +238,7 @@ export const rulesLineOf = (rules: ProjectRulesView): { readonly policy: string;
     ...KINDS.filter((kind) => rules.alwaysAsk.includes(kind) && !rules.never.includes(kind)).map(
       (kind) => projectRulesText.kinds[kind].name,
     ),
-    ...rules.commands.filter((rule) => rule.decision === 'ask').map((rule) => `“${rule.pattern}”`),
+    ...rules.commands.filter((rule) => rule.decision === 'ask').map((rule) => text.command(rule.pattern)),
   ]
   return {
     policy: permissionPolicyText[rules.allowEverything ? PermissionPolicy.AllowAll : POLICY[rules.permissions]].title,
@@ -256,7 +249,7 @@ export const rulesLineOf = (rules: ProjectRulesView): { readonly policy: string;
         ? text.nothingAsks
         : asking.length > 2
           ? text.alwaysAsksMany(asking.length)
-          : text.alwaysAsks(asking.map((what, i) => (i === 0 ? what : what.charAt(0).toLowerCase() + what.slice(1))).join(', ')),
+          : text.alwaysAsks(asking),
   }
 }
 

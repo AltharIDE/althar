@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { Launch, OfferedRefs, ProjectRepository, RepositoryScript, Runnable } from '@althar/contracts'
 import {
   type AddWay,
@@ -61,23 +62,13 @@ const runOf = (launch: Launch, now: string): RunTargetRun =>
         ? { state: 'starting' }
         : { state: 'running', ...onOf(launch.workerId), since: running(launch.startedAt, now) }
 
-export const text = {
-  /** Work toward moved while something runs on the old branch's copy. */
-  runsOn: (names: ReadonlyArray<string>, where: string, next: string) =>
-    `${names.join(', ')} ${names.length === 1 ? 'runs' : 'run'} on ${where} until stopped. The next run takes ${next}.`,
-}
+export const text = words.app.projects.runs
 
 /** The default branch, where the project's Run runs until another place is picked. */
 export const MAIN: RunPlace = { key: 'main', kind: 'main', label: 'main' }
 
 /** Said of several repositories that go different ways: which one moved, and how many stay on their defaults. */
-export const mixText = {
-  /** None moved, and their defaults differ. */
-  defaults: 'Default branches',
-  one: (repository: string, branch: string, rest: number) => `${repository}: ${branch} · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  several: (moved: number, rest: number) => `${moved} moved · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  all: (moved: number) => `${moved} repositories moved`,
-}
+export const mixText = words.app.projects.runsMix
 
 /** The branch a repository's Run copies: the one its project works toward in it, else its default. */
 const branchOf = (one: Pick<ProjectRepository, 'defaultBranch' | 'workToward'>) => one.workToward ?? one.defaultBranch ?? MAIN.label
@@ -523,16 +514,16 @@ const saidAt = (
   const failed = [
     ...here
       .filter((launch) => launch.ended !== null && launch.ended.code !== 0)
-      .map((launch) => `${nameOf(launch.runnableId)} exited${launch.ended?.code == null ? '' : ` ${launch.ended.code}`}`),
+      .map((launch) => text.exited(nameOf(launch.runnableId), launch.ended?.code ?? null)),
     ...runnables
       .filter((one) => attempts.get(attemptKey(place, one.id))?.state === 'unfetched')
-      .map((one) => `${nameOf(one.id)} couldn’t be fetched`),
+      .map((one) => text.unfetched(nameOf(one.id))),
   ]
   const live = here.filter((launch) => launch.ended === null).map((launch) => nameOf(launch.runnableId))
   return {
     ...place,
     ...(live.length === 0 ? {} : { running: live }),
-    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : `${failed.length} failed` }),
+    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : text.failed(failed.length) }),
   }
 }
 

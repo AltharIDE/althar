@@ -2,6 +2,7 @@ import { MESSAGE_IMAGES, type Picture, pictureSize, pictureType, type PictureTyp
 import { drawMarks, type Mark } from '@althar/ui/composer'
 import { AttachmentKind } from '@althar/ui/foundations'
 import { type MessageAttachment } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 import { bytesText } from './handed'
@@ -22,24 +23,9 @@ import { bytesText } from './handed'
 export const INPUT_LIMIT = 50 * 1024 * 1024
 
 export const text = {
-  pasted: 'Pasted image',
-  unsupported: (name: string) => `${name} isn’t a PNG, JPEG, GIF or WebP image, so it can’t be sent.`,
-  tooLarge: (name: string) => `${name} is too large to send, even made smaller.`,
-  unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  tooMany: `A message can carry at most ${MESSAGE_IMAGES.count} images.`,
-  /** A queued message taken back to edit whose images wouldn't fit beside those waiting: it stays in the queue. */
-  noRoom: `Its images don’t fit beside these: a message can carry at most ${MESSAGE_IMAGES.count} images. Remove some first.`,
-  /** Images dropped for an agent that says it doesn't take them. */
-  refused: (agent: string) => `${agent} doesn’t take images.`,
-  /** Images waiting for an agent picked since, which doesn't take them. */
-  blocked: (agent: string) => `${agent} doesn’t take images. Remove them to send this, or pick an agent that does.`,
-  stillReading: 'The images are still being read. Send again in a moment.',
-  /** The marks couldn't be drawn into an image: it is sent only once they are, or it is taken off. */
-  unmarkable: (name: string) => `Althar couldn’t draw the marks into ${name}. Mark it up again, or remove it.`,
-  /** What went with a queued message. */
-  attached: (n: number) => (n === 1 ? '1 image' : `${n} images`),
-  image: (n: number) => `Image ${n}`,
-  size: (width: number, height: number) => `${width} × ${height}`,
+  ...words.app.conversation.images,
+  tooMany: words.app.conversation.images.tooMany(MESSAGE_IMAGES.count),
+  noRoom: words.app.conversation.images.noRoom(MESSAGE_IMAGES.count),
 }
 
 /** Draws a picture smaller, at most `edge` pixels on its long side; null where it can't be drawn. */

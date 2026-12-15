@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -19,47 +21,12 @@ import s from './TaskFolderPlace.module.css'
  * next try.
  */
 
-export interface TaskFolderPlaceText {
-  title: string
-  free: (size: string) => string
-  /** Little room left: new tasks' folders may not fit. */
-  low: (size: string) => string
-  missing: (inUse: string) => string
-  unwritable: (inUse: string) => string
-  earlier: (count: number, folder: string) => string
-  environment: string
-  sandboxed: string
-  menu: string
-  goIn: string
-  default: string
-  useInstead: (folder: string) => string
-  choose: string
-  show: string
-}
+export type TaskFolderPlaceText = ReturnType<Words['kit']['setup']['taskFolderPlace']>
 
 /** Bytes as GB, or TB from a thousand: 612 GB, 1.2 GB, 2.1 TB. */
-const sizeOf = (bytes: number): string => {
-  const gb = bytes / 1024 ** 3
-  if (gb >= 1000) return `${(gb / 1024).toFixed(1)} TB`
-  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
-}
+const sizeOf = words.kit.setup.taskFolderPlaceSize
 
-export const taskFolderPlaceText: TaskFolderPlaceText = {
-  title: 'Task folders',
-  free: (size) => `${size} free`,
-  low: (size) => `${size} left`,
-  missing: (inUse) => `Not connected · new tasks use ${inUse}`,
-  unwritable: (inUse) => `Can’t be written to · new tasks use ${inUse}`,
-  earlier: (count, folder) => (count === 1 ? `1 earlier folder still in ${folder}` : `${count} earlier folders still in ${folder}`),
-  environment: 'Set by ALTHAR_WORKTREES',
-  sandboxed: 'Kept beside Althar’s data in the Flatpak',
-  menu: 'Where task folders go',
-  goIn: 'New tasks’ folders go in',
-  default: 'Default',
-  useInstead: (folder) => `Use ${folder} instead`,
-  choose: 'Choose another folder…',
-  show: `Show in ${device.files}`,
-}
+export const taskFolderPlaceText: TaskFolderPlaceText = words.kit.setup.taskFolderPlace(device.files)
 
 /** Under this much free space a task's folder may not fit: a fresh worktree and its setup's installs take a few GB. */
 export const TASK_FOLDERS_LOW = 5 * 1024 ** 3

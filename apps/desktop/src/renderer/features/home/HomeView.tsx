@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type DragEvent, useEffect, useState } from 'react'
 
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
@@ -70,25 +71,7 @@ import { useAsk } from './useAsk'
  * go.
  */
 
-export const text = {
-  ...needText,
-  lastWork: (when: string) => `Last task ${when}`,
-  noWork: 'No tasks yet',
-  dismiss: 'Dismiss',
-  /** Before the person ever left the home here, it shows the last day. */
-  firstLook: 'the last day',
-  event: {
-    opened: (noun: string, number: string) => `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${number} opened`,
-    implemented: 'Implement finished',
-    passed: 'Review passed',
-    found: (n: number) => (n === 1 ? 'Review found 1 issue' : `Review found ${n} issues`),
-    asked: 'Review asked for changes',
-    settled: 'Review settled',
-    answered: (n: number) => (n === 1 ? 'Answered 1 permission ask' : `Answered ${n} permission asks`),
-    coordinatorAnswered: (n: number) => (n === 1 ? 'Coordinator answered 1 permission ask' : `Coordinator answered ${n} permission asks`),
-    since: (at: string) => `since ${at}`,
-  },
-}
+export const text = { ...needText, ...words.app.projects.homeView }
 
 export { refOf }
 

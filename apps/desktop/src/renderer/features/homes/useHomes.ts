@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 import type { HomeUpdateOffer, HomeUpdateRun } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import {
   LAST_WITHOUT_MAKING_PROJECTS,
@@ -22,10 +23,10 @@ import { useFollowed, useHomeName, useHomeState } from '../../shared/words/homeN
  * the window: the chip's menu, Connect a home, or Manage homes.
  */
 
+const text = words.app.connections.useHomes
+
 export const homeProblem = (error: unknown) =>
-  error instanceof Error
-    ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
-    : 'The home connection could not be changed. Try again.'
+  error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : text.unchanged
 
 // The window's own home, by its state and its name: what several features say of where things are (shared/words/homeName.ts).
 export { useHomeName, useHomeState }
@@ -218,13 +219,13 @@ export const livenessOf = (overview: HomesOverview | null, home: RemoteHome | 'l
 
 /** "40 minutes ago", "Yesterday", "6 days ago": when a home was last opened. */
 export const openedAgo = (at: number | undefined, now = Date.now()) => {
-  if (at === undefined) return 'Not opened yet'
+  if (at === undefined) return text.notOpened
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
-  if (minutes < 2) return 'Just now'
-  if (minutes < 60) return `${minutes} minutes ago`
-  if (minutes < 60 * 24) return Math.round(minutes / 60) === 1 ? 'An hour ago' : `${Math.round(minutes / 60)} hours ago`
-  if (minutes < 60 * 48) return 'Yesterday'
-  return `${Math.round(minutes / 60 / 24)} days ago`
+  if (minutes < 2) return text.justNow
+  if (minutes < 60) return text.minutesAgo(minutes)
+  if (minutes < 60 * 24) return text.hoursAgo(Math.round(minutes / 60))
+  if (minutes < 60 * 48) return text.yesterday
+  return text.daysAgo(Math.round(minutes / 60 / 24))
 }
 
 /** The host, without its user. */

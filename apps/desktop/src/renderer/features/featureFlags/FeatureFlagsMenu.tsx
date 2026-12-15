@@ -1,5 +1,6 @@
 import { primaryDown } from '@althar/ui/foundations'
 import { Dialog, FormRow, Problem, Switch } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 import { useEffect, useState } from 'react'
 
 import { FEATURE_FLAGS, type FeatureFlag, type FeatureFlags } from '../../../main/preferences/featureFlags'
@@ -14,16 +15,11 @@ import { useFeatures } from '../../shared/window/features'
  * draws nothing there and its shortcut does nothing.
  */
 
+const w = words.app.settings.featureFlags
+
 export const featureFlagsText = {
-  title: 'Feature flags',
-  description: 'Work on main that isn’t released yet. Only a development build can turn one on; a release has each off.',
-  failed: 'Althar couldn’t keep that flag. Try again.',
-  flags: {
-    accounts: {
-      label: 'Accounts',
-      note: 'Signing in to Althar on first run, Your account in Settings, and the runtime’s calls to Althar Cloud.',
-    },
-  } satisfies Record<FeatureFlag, { readonly label: string; readonly note: string }>,
+  ...w,
+  flags: w.flags satisfies Record<FeatureFlag, { readonly label: string; readonly note: string }>,
 }
 
 /** ⌘⌥⇧F, Ctrl+Alt+Shift+F off a Mac. */
@@ -69,10 +65,10 @@ function FlagsDialog({ set, onClose }: { set: (flag: FeatureFlag, on: boolean) =
   return (
     <Dialog title={featureFlagsText.title} description={featureFlagsText.description} onClose={onClose}>
       {FEATURE_FLAGS.map((flag) => {
-        const words = featureFlagsText.flags[flag]
+        const named = featureFlagsText.flags[flag]
         return (
-          <FormRow key={flag} label={words.label} note={words.note}>
-            <Switch checked={shown[flag] ?? flags[flag]} onChange={(on) => toggle(flag, on)} label={words.label} />
+          <FormRow key={flag} label={named.label} note={named.note}>
+            <Switch checked={shown[flag] ?? flags[flag]} onChange={(on) => toggle(flag, on)} label={named.label} />
           </FormRow>
         )
       })}

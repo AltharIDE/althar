@@ -4,6 +4,7 @@ import type { AgentStatus } from '@althar/contracts'
 import { ModelBrowser, modelBrowserText, ModelPick, type ModelPickText } from '@althar/ui/composer'
 import { modKey } from '@althar/ui/foundations'
 import { type ModelInfo } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { useModels, useSetDefaultEffort, useSetModelBlocked } from '../../data/models'
 import {
@@ -167,10 +168,7 @@ export function ModelChoice({
 }
 
 /** What the full picker says of a change that didn't go through. */
-const text = {
-  notKept: (model: string, effort: string) => `Couldn’t set ${model}’s default effort to ${effort}.`,
-  notSwitched: (model: string, off: boolean) => (off ? `Couldn’t switch ${model} off.` : `Couldn’t switch ${model} on again.`),
-}
+const text = words.app.conversation.modelChoice
 
 export interface ModelsBrowserProps {
   /** The agents whose models it lists: installed, and signed in or not saying (see `canPick`). */
@@ -245,7 +243,7 @@ export function ModelsBrowser({ agents: all, without = null, value, onPick, onCl
       onTogglePin={(key) => togglePin(key, pins)}
       onSetDefaultEffort={makeDefault}
       text={{
-        columns: { model: 'Model', runtime: 'Agent', context: 'Context', effort: 'Default effort' },
+        columns: text.columns,
         // The pin's shortcut as this system writes it.
         keys: { ...modelBrowserText.keys, pin: modKey('P') },
       }}

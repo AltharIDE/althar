@@ -28,6 +28,7 @@ import {
   useThreadShell,
   Workbench,
 } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -304,11 +305,7 @@ export const useThreadHost = (
   }
 }
 
-const text = {
-  beside: '(opens beside the conversation)',
-  outside: '(opens in your browser)',
-  unsaved: 'This picture can’t be saved.',
-} as const
+const text = words.app.conversation.threadHost
 
 export interface DocumentPanelProps {
   threadId: string

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQueries } from '@tanstack/react-query'
 
 import { canCall, type Client } from '../../data/client'
@@ -28,7 +29,8 @@ import { ago } from '../words/time'
 export const HOST_SERVICES: ReadonlyArray<Service> = ['github', 'gitlab', 'bitbucket']
 
 /** What a host calls a repository. */
-export const thingOf = (service: Service) => (service === 'gitlab' ? 'project' : 'repository')
+export const thingOf = (service: Service) =>
+  service === 'gitlab' ? words.app.shared.hostRepositories.project : words.app.shared.hostRepositories.repository
 
 /** A repository's path on a host, as its URL says it: https://github.com/a/b, git@github.com:a/b.git. Null for anything else. */
 const pastedOf = (typed: string) => {
@@ -119,10 +121,10 @@ export const useHostRepositories = (
       connected: codeHosts.some((connection) => serviceOfProduct(connection.product) === service),
       how:
         option?.browserSignIn === true
-          ? 'In your browser'
+          ? words.app.shared.hostRepositories.browser
           : option?.tokenNeeds === 'email'
-            ? 'With an Atlassian API token'
-            : 'With a token',
+            ? words.app.shared.hostRepositories.atlassianToken
+            : words.app.shared.hostRepositories.token,
     }
   })
 
@@ -162,7 +164,7 @@ export const useHostRepositories = (
   // On another computer's home, this computer's projects, by where their code is: one the home lists already says so; the
   // rest are cloned by their address, with the home's own sign-in to that host where it has one.
   const projectsHere = useProjectsHere(list)
-  const onHere = `On ${device.this}`
+  const onHere = words.app.shared.hostRepositories.onDevice(device.this)
   // Listed through the home's connection to that very server, for its product, by the same path: another server on the same
   // host, at a base path of its own, may list a repository of the same path that isn't it.
   const homeHas = (one: ProjectHere) =>

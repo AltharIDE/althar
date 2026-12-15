@@ -10,6 +10,8 @@ import {
   useState,
 } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -79,7 +81,7 @@ export function SettingGroup({ title, note, action, headingLevel = 2, children, 
             <Heading level={headingLevel} id={id} className={p.sectionTitle}>
               {title}
             </Heading>
-            {note !== undefined && <SettingInfo text={{ label: `About ${title.toLowerCase()}` }}>{note}</SettingInfo>}
+            {note !== undefined && <SettingInfo text={{ label: words.kit.setup.settingGroup.about(title) }}>{note}</SettingInfo>}
           </span>
           {action !== undefined && <div className={p.sectionAction}>{action}</div>}
         </header>
@@ -144,7 +146,9 @@ export function SettingRow({ title, note, more, glyph, mark, indent = false, chi
               </span>
             )}
             <span id={ids.labelledBy}>{title}</span>
-            {tip !== null && tip !== undefined && <SettingInfo text={{ label: `More about ${title.toLowerCase()}` }}>{tip}</SettingInfo>}
+            {tip !== null && tip !== undefined && (
+              <SettingInfo text={{ label: words.kit.setup.settingRow.moreAbout(title) }}>{tip}</SettingInfo>
+            )}
           </span>
           {shown && (
             <span id={ids.describedBy} className={p.rowLine}>
@@ -208,22 +212,9 @@ export function SettingSwitch({ title, note, more, glyph, mark, checked, onChang
 
 /* ---- keep awake ------------------------------------------------------------------ */
 
-export interface KeepAwakeText {
-  title: string
-  note: string
-  battery: string
-  /** On a settings page, on battery as a row of its own beside it: named whole, with what it costs. */
-  batteryRow: string
-  batteryNote: string
-}
+export type KeepAwakeText = ReturnType<Words['kit']['setup']['keepAwake']>
 
-export const keepAwakeText: KeepAwakeText = {
-  title: `Keep ${device.this} awake while work runs`,
-  note: 'The display can still sleep.',
-  battery: 'On battery too',
-  batteryRow: 'Stay awake on battery',
-  batteryNote: 'Drains the battery faster.',
-}
+export const keepAwakeText: KeepAwakeText = words.kit.setup.keepAwake(device.this)
 
 export interface KeepAwakeProps {
   on: boolean
@@ -271,36 +262,12 @@ export interface AtOnceMachine {
   readonly cores: number
 }
 
-export interface AgentsAtOnceText {
-  title: string
-  /** What the number means as it moves: at the default, what it comes from; past it, what that does to this Mac. */
-  note: (count: number, machine: AtOnceMachine) => string
-  /** Compact, one plain line whatever the number. */
-  short: string
+export type AgentsAtOnceText = ReturnType<Words['kit']['setup']['agentsAtOnce']> & {
   /** Fewer may work for now than the number says, and until when: said at the number, in its note's place. */
   fewer: (atOnce: number, why: AgentsWhy) => string
-  /** The default's mark on the scale. */
-  mark: (machine: AtOnceMachine) => string
-  /** The number as a screen reader says it: the default's, said to be. */
-  value: (count: number, machine: AtOnceMachine) => string
-  /** Goes back to the default. */
-  reset: string
 }
 
-export const agentsAtOnceText: AgentsAtOnceText = {
-  title: 'Agents at once',
-  note: (n, { count, memory, cores }) => {
-    if (n === count) return `Default for ${memory} GB and ${cores} cores`
-    if (n <= count) return 'Below the default'
-    if (n <= count + 2) return 'Tests may slow down'
-    return 'May run hot'
-  },
-  short: 'The rest wait their turn',
-  fewer: fewerWords,
-  mark: ({ count }) => `${count} · ${device.this}`,
-  value: (n, { count }) => (n === count ? `${n}, ${device.this}’s default` : String(n)),
-  reset: 'Use the default',
-}
+export const agentsAtOnceText: AgentsAtOnceText = { ...words.kit.setup.agentsAtOnce(device.this), fewer: fewerWords }
 
 export interface AgentsAtOnceProps {
   /** How many tasks' agents work at once now: the person's number, else the default. */
@@ -489,24 +456,9 @@ export function AgentsAtOnce({
 
 /* ---- open files in --------------------------------------------------------------- */
 
-export interface OpenFilesInText {
-  title: string
-  /** What the choice is for, under the section's ⓘ. */
-  note: string
-  /** With no editor found: what will be here, and how one gets here. */
-  none: string
-  noneLine: string
-  /** Looks for editors again, once one is installed. */
-  lookAgain: string
-}
+export type OpenFilesInText = ReturnType<Words['kit']['setup']['openFilesIn']>
 
-export const openFilesInText: OpenFilesInText = {
-  title: 'Open files in',
-  note: 'A task’s files and its folder open in this editor, from its changes, its conversation and its menu.',
-  none: 'No editor found',
-  noneLine: `Install an editor such as VS Code, Cursor or Zed, and it shows here. Until then, files open in ${device.files}.`,
-  lookAgain: 'Look again',
-}
+export const openFilesInText: OpenFilesInText = words.kit.setup.openFilesIn(device.files)
 
 export interface EditorOption<V extends string> {
   value: V
@@ -583,51 +535,9 @@ export function OpenFilesIn<V extends string>({
 
 /* ---- dictation -------------------------------------------------------------------- */
 
-export interface DictationSettingsText {
-  microphone: string
-  microphoneNote: string
-  systemDefault: string
-  permission: string
-  allowed: string
-  denied: string
-  /** Where the system asks the first time (macOS). */
-  ask: string
-  /** Where Althar can't tell (Linux). */
-  unknown: string
-  openSettings: string
-  /** The word at the row's end, for each. */
-  states: Record<DictationPermission, string>
-  model: string
-  remove: string
-  /** Under Remove, once the model is here. */
-  removeNote: string
-  /** Where the model isn't on the computer: what dictating does. */
-  absent: (name: string, size: string) => string
-  present: (name: string, onDisk: string) => string
-  /** A download that stopped part-way left some of it on disk. */
-  partial: (name: string, onDisk: string, size: string) => string
-  downloading: (name: string, got: string, size: string) => string
-}
+export type DictationSettingsText = Words['kit']['setup']['dictationSettings']
 
-export const dictationSettingsText: DictationSettingsText = {
-  microphone: 'Microphone',
-  microphoneNote: 'Which input dictation listens to.',
-  systemDefault: 'System default',
-  permission: 'Permission',
-  allowed: 'Dictation is allowed to use the microphone.',
-  denied: 'The microphone is turned off for Althar, so dictation can’t hear you.',
-  ask: 'The system asks the first time you dictate.',
-  unknown: 'Althar can’t check this on your system. Dictation tells you if the microphone can’t be used.',
-  openSettings: 'Open System Settings',
-  states: { allowed: 'Allowed', denied: 'Not allowed', ask: 'Not asked yet', unknown: 'Not checked' },
-  model: 'Speech model',
-  remove: 'Remove',
-  removeNote: 'Removing it frees the space. The next time you dictate, Althar downloads it again.',
-  absent: (name, size) => `${name} isn’t on this computer. Dictating downloads it first (${size}).`,
-  present: (name, onDisk) => `${name}, ${onDisk} on disk.`,
-  partial: (name, onDisk, size) => `${name} is only partly here: ${onDisk} of ${size} on disk.`,
-  downloading: (name, got, size) => `Downloading ${name}: ${got} of ${size}.`,
-}
+export const dictationSettingsText: DictationSettingsText = words.kit.setup.dictationSettings
 
 export type DictationPermission = 'allowed' | 'denied' | 'ask' | 'unknown'
 
@@ -716,7 +626,7 @@ export function DictationSettings({
       </SettingRow>
       <SettingRow
         title={t.model}
-        note={model.state === 'present' || model.state === 'partial' ? `${modelNote} ${t.removeNote}` : modelNote}
+        note={model.state === 'present' || model.state === 'partial' ? t.withRemoveNote(modelNote, t.removeNote) : modelNote}
       >
         {() =>
           model.state === 'present' || model.state === 'partial' ? (
@@ -744,21 +654,9 @@ export interface NotifyChoices {
   readonly badge: boolean
 }
 
-export interface NotificationSettingsText {
-  calls: string
-  callsNote: string
-  ready: string
-  stopped: string
-  badge: string
-}
+export type NotificationSettingsText = Words['kit']['setup']['notificationSettings']
 
-export const notificationSettingsText: NotificationSettingsText = {
-  calls: 'A call waits on you',
-  callsNote: 'A permission, a plan to look at, a question.',
-  ready: 'A task is ready for you',
-  stopped: 'Work stopped and couldn’t start again',
-  badge: 'Count them on the Dock icon',
-}
+export const notificationSettingsText: NotificationSettingsText = words.kit.setup.notificationSettings
 
 export interface NotificationSettingsProps {
   value: NotifyChoices
@@ -784,21 +682,9 @@ export function NotificationSettings({ value, onChange, count = true, text }: No
   )
 }
 
-export interface NotificationSoundText {
-  title: string
-  note?: string
-  none: string
-  /** The system's own sound, where there are no named ones to choose from. */
-  system: string
-  play: (sound: string) => string
-}
+export type NotificationSoundText = Words['kit']['setup']['notificationSound']
 
-export const notificationSoundText: NotificationSoundText = {
-  title: 'Sound',
-  none: 'None',
-  system: 'The system’s sound',
-  play: (sound) => `Play ${sound}`,
-}
+export const notificationSoundText: NotificationSoundText = words.kit.setup.notificationSound
 
 export interface NotificationSoundProps {
   /** The sounds there are, by name. */
@@ -847,18 +733,9 @@ export function NotificationSound({ sounds, value, onChange, onPlay, system, tex
 
 /* ---- usage data ------------------------------------------------------------------ */
 
-export interface UsageDataText {
-  title: string
-  note: string
-  /** Why it is off, whatever was chosen. */
-  doNotTrack: string
-}
+export type UsageDataText = Words['kit']['setup']['usageData']
 
-export const usageDataText: UsageDataText = {
-  title: 'Usage data',
-  note: 'Anonymous. Never your code or any name.',
-  doNotTrack: 'Off while DO_NOT_TRACK is set.',
-}
+export const usageDataText: UsageDataText = words.kit.setup.usageData
 
 export interface UsageDataProps {
   on: boolean
@@ -884,18 +761,9 @@ export function UsageData({ on, onChange, doNotTrack = false, text }: UsageDataP
 
 /* ---- crash reports ----------------------------------------------------------------- */
 
-export interface CrashReportsText {
-  title: string
-  note: string
-  /** Why it is off, whatever was chosen. */
-  doNotTrack: string
-}
+export type CrashReportsText = Words['kit']['setup']['crashReports']
 
-export const crashReportsText: CrashReportsText = {
-  title: 'Crash reports',
-  note: 'What failed, and where. Never your code or any name.',
-  doNotTrack: 'Off while DO_NOT_TRACK is set.',
-}
+export const crashReportsText: CrashReportsText = words.kit.setup.crashReports
 
 export interface CrashReportsProps {
   on: boolean
@@ -919,17 +787,9 @@ export function CrashReports({ on, onChange, doNotTrack = false, text }: CrashRe
   )
 }
 
-export interface CrashReportsLineText {
-  title: string
-  note: string
-  doNotTrack: string
-}
+export type CrashReportsLineText = Words['kit']['setup']['crashReportsLine']
 
-export const crashReportsLineText: CrashReportsLineText = {
-  title: 'Crash reports',
-  note: 'go to Althar’s team. Never your code or any name.',
-  doNotTrack: 'are off while DO_NOT_TRACK is set.',
-}
+export const crashReportsLineText: CrashReportsLineText = words.kit.setup.crashReportsLine
 
 export interface CrashReportsLineProps extends CrashReportsProps {
   text?: Partial<CrashReportsLineText>
@@ -1001,7 +861,8 @@ export function EdgeScene({ notch = false, top, menuItem, sheet, time = '14:32',
         <div className={s.menuBar}>
           <span className={s.apple} />
           <span className={s.menuWords}>
-            <b>Xcode</b> File Edit View
+            {/* oxlint-disable-next-line althar/worded -- a product's name */}
+            <b>Xcode</b> {words.kit.setup.edgeScene.menus}
           </span>
           {notch && <span className={s.notch} />}
           <span className={s.menuEnd}>
@@ -1102,45 +963,9 @@ export type LinksOpen = 'local' | 'beside' | 'outside'
 /** How long pages keep cookies: until the page closes, until Althar quits, until the task is done, or as long as each site asks. */
 export type CookieKeep = 'page' | 'quit' | 'task' | 'site'
 
-export interface BrowserPreferencesText {
-  links: string
-  linksNote: string
-  linksNoteBeside: string
-  linksNoteOutside: string
-  local: string
-  beside: string
-  outside: string
-  keep: string
-  keepNote: string
-  keeps: Readonly<Record<CookieKeep, string>>
-  stored: string
-  storedNote: string
-  cleared: string
-  clear: string
-}
+export type BrowserPreferencesText = Words['kit']['setup']['browserPreferences']
 
-export const browserPreferencesText: BrowserPreferencesText = {
-  links: 'Links from threads',
-  linksNote:
-    'What runs on this computer opens beside; the web, where you’re signed in, opens in your browser. A task’s run always opens beside.',
-  linksNoteBeside: 'Every link opens beside the conversation, the web too. A task’s run always opens beside.',
-  linksNoteOutside: 'Every link opens in your browser. A task’s run still opens beside its conversation.',
-  local: 'Local only',
-  beside: 'All beside',
-  outside: 'All in your browser',
-  keep: 'Keep cookies',
-  keepNote: 'Each task’s pages keep their own, apart from your browser’s and other tasks’.',
-  keeps: {
-    page: 'Until the page closes',
-    quit: 'Until Althar quits',
-    task: 'Until the task is done',
-    site: 'As long as each site asks',
-  },
-  stored: 'Cookies and storage',
-  storedNote: 'What every page beside a conversation has kept.',
-  cleared: 'None kept.',
-  clear: 'Clear all',
-}
+export const browserPreferencesText: BrowserPreferencesText = words.kit.setup.browserPreferences
 
 export interface BrowserPreferencesProps {
   links: LinksOpen

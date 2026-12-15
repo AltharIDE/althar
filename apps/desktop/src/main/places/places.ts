@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 
 import { chosenWorktrees, taskRoot } from '@althar/runtime/locations'
+import { words } from '@althar/words'
 import { BrowserWindow, dialog, shell } from 'electron'
 
 import type { TaskFolders } from '../preferences/appPreferences'
@@ -116,13 +117,13 @@ export const answerPlaces = ({
 
   // Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
   answerLocal(onThisComputer, 'althar:choose-task-folders', async (event) => {
-    if (env !== undefined || sandboxed) return { refused: 'Where task folders go is set outside Althar here.' }
+    if (env !== undefined || sandboxed) return { refused: words.main.app.taskFolders.setOutside }
     const window = BrowserWindow.fromWebContents(event.sender)
     const options = {
       properties: ['openDirectory' as const, 'createDirectory' as const],
-      title: 'Choose where task folders go',
-      message: 'Althar makes a folder named Althar in the one you choose.',
-      buttonLabel: 'Choose',
+      title: words.main.app.taskFolders.title,
+      message: words.main.app.taskFolders.message,
+      buttonLabel: words.main.app.taskFolders.choose,
       defaultPath: dirname(root.root()),
     }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)

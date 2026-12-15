@@ -1,5 +1,7 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
@@ -21,23 +23,9 @@ import s from './PlacePick.module.css'
  * where it goes, then who answers.
  */
 
-export interface PlacePickText {
-  /** What the button and its menu are: read before the place it names. */
-  label: string
-  /** No project: a chat on this computer. */
-  none: string
-  /** What no project means, on the computer it is named by. */
-  noneNote: (computer: string) => string
-  /** What picking a project means. */
-  projectNote: string
-}
+export type PlacePickText = Words['kit']['composer']['placePick']
 
-export const placePickText: PlacePickText = {
-  label: 'Where it goes',
-  none: 'No project',
-  noneNote: (computer) => `A chat on ${computer}`,
-  projectNote: 'To its coordinator',
-}
+export const placePickText: PlacePickText = words.kit.composer.placePick
 
 /** A project it can go to. */
 export interface PlacePickProject {
@@ -73,7 +61,7 @@ export function PlacePick({ value, projects, computer, onChange, className, text
       width={288}
       descriptions="foot"
       trigger={
-        <button type="button" className={cx(s.button, className)} aria-label={name === t.label ? name : `${t.label}: ${name}`}>
+        <button type="button" className={cx(s.button, className)} aria-label={name === t.label ? name : t.named(t.label, name)}>
           {chosen !== undefined ? (
             <ProjectMark seed={chosen.project.seed} ink={chosen.project.ink} size={14} className={s.glyph} />
           ) : (

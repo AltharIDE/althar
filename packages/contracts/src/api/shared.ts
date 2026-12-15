@@ -985,6 +985,12 @@ export const NoticeItem = Schema.Struct({
     severity: Schema.Literals(['info', 'warning', 'error']),
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
+    /**
+     * Which sentence this is, so the window says it in its language. `key` names it; `with` is what the sentence places,
+     * such as a host's name. Absent from a notice an agent wrote, and from one a home wrote before there was a key:
+     * `title` and `description` stay the English either way.
+     */
+    copy: Schema.optional(Schema.Struct({ key: Schema.String, with: Schema.optional(Schema.Record(Schema.String, Schema.String)) })),
     /** What the line is built on, kept apart from it: a host's raw answer, pretty-printed, drawn folded under "Details". */
     details: Schema.optional(Schema.String),
     /**

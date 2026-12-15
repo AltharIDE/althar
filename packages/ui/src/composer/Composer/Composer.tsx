@@ -13,6 +13,8 @@ import {
   type RefObject,
 } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { commandDown, isMac, keys, modKey, primaryDown } from '../../foundations/keys'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -131,107 +133,9 @@ export interface ComposerFile {
   reading?: boolean
 }
 
-export interface ComposerText {
-  send: string
-  /** The key that takes a suggestion into the field, shown where the send button would be. */
-  takeKey: string
-  /** The key that sends or queues, shown in the button's tooltip. */
-  sendKey: string
-  /** Sending while the agent works: it waits until the agent is done with what it is doing. */
-  queue: string
-  /** Stops the agent's turn; the task keeps going, and the agent waits for you. */
-  stop: string
-  /** The host's shortcut for stopping, shown in the button's tooltip. */
-  stopKey: string
-  /** Sends while the agent works, instead of queueing: it stops at a safe point and carries on with both. */
-  sendNow: string
-  /** What Send now does, in its tooltip. */
-  sendNowNote: string
-  /** What Queue does, in its tooltip, while Enter sends now instead. */
-  queueNote: string
-  sendNowKey: string
-  newlineNote: string
-  dictate: string
-  /** The microphone while what was said is written down, or the speech model is made ready. */
-  dictateBusy: string
-  /** The send button while it waits for what was said to be written down, to send it with the rest. */
-  finishing: string
-  /** Over the field, when sending waited for what was said and it couldn't be written down: nothing went. */
-  notSent: string
-  /** Takes the not-sent line away. */
-  dismissNotSent: string
-  /** The microphone while the speech model downloads. */
-  dictateProgress: (percent: number) => string
-  stopDictating: (elapsed: string) => string
-  /** The button beside the microphone that opens the list of microphones. */
-  chooseInput: string
-  /** The list's name and heading. */
-  inputs: string
-  /** The first choice: whichever microphone the system uses. */
-  systemDefault: string
-  /** Under the list, while the system names no microphones. */
-  inputsNote: string
-  /** The field's placeholder while dictating. */
-  listening: string
-  /** Over the field, when what was said was written down while you were away. */
-  dictatedAway: string
-  queued: (n: number) => string
-  /** Takes a queued message back into the field. */
-  editQueued: string
-  /** Sends a queued message now, interrupting the agent with it, rather than when the agent is done. */
-  sendQueuedNow: string
-  unqueue: (text: string) => string
-  /** The button that picks files, images among them, from the computer. */
-  addFiles: string
-  /** Over the composer while files are held over it. */
-  dropFiles: string
-  /** The images, files and folders waiting to go, as a list. */
-  attachments: (n: number) => string
-  removeImage: (name: string) => string
-  /** Opens an image large, to mark it up. */
-  markUp: (name: string) => string
-  readingImage: (name: string) => string
-  /** The list of commands' name, while a slash starts what is written. */
-  commands: string
-}
+export type ComposerText = ReturnType<Words['kit']['composer']['composer']>
 
-export const composerText: ComposerText = {
-  send: 'Send',
-  takeKey: 'Tab',
-  sendKey: '↵',
-  queue: 'Queue',
-  stop: 'Interrupt the lead',
-  stopKey: modKey('.'),
-  sendNow: 'Send now',
-  sendNowNote: 'Interrupts the lead',
-  queueNote: 'Waits for the lead to finish',
-  sendNowKey: modKey(keys.enter),
-  newlineNote: 'Shift+Enter for a new line',
-  dictate: 'Dictate',
-  dictateBusy: 'Writing down what you said',
-  finishing: 'Finishing the transcription',
-  notSent: 'Not sent. The voice note couldn’t be written down.',
-  dismissNotSent: 'Dismiss',
-  dictateProgress: (percent) => `Dictate, downloading ${percent}%`,
-  stopDictating: (elapsed) => `Stop dictating, ${elapsed}`,
-  chooseInput: 'Choose the microphone',
-  inputs: 'Microphone',
-  systemDefault: 'System default',
-  inputsNote: 'Others show once the microphone is allowed',
-  listening: 'Listening…',
-  dictatedAway: 'Written down while you were away',
-  queued: (n) => (n === 1 ? 'Queued' : `${n} queued`),
-  editQueued: 'Edit',
-  sendQueuedNow: 'Send now',
-  unqueue: (text) => `Take “${text}” out of the queue`,
-  addFiles: 'Add files',
-  dropFiles: 'Drop to add to your message',
-  attachments: (n) => (n === 1 ? '1 attachment to send' : `${n} attachments to send`),
-  removeImage: (name) => `Remove ${name}`,
-  markUp: (name) => `Mark up ${name}`,
-  readingImage: (name) => `Reading ${name}`,
-  commands: 'Commands',
-}
+export const composerText: ComposerText = words.kit.composer.composer({ stop: modKey('.'), sendNow: modKey(keys.enter) })
 
 export interface ComposerProps {
   value: string
