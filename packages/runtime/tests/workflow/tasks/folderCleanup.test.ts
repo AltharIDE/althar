@@ -404,6 +404,7 @@ describe('finished tasks’ folders', () => {
 
   it.live('removes a finished task’s own folder left with only the empty placeholders an agent’s sandbox puts at the names it guards', () =>
     Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
       const sandboxed = yield* finished('done', 0, 'Ran sandboxed')
       const real = yield* finished('done', 0, 'Made a repository there')
       // As Codex's and Claude Code's sandboxes leave them in the folder their agent started in: empty folders, empty files.
@@ -416,12 +417,28 @@ describe('finished tasks’ folders', () => {
       placeholders(dirname(real.worktree))
       // A repository an agent made there holds something.
       writeFileSync(join(dirname(real.worktree), '.git', 'HEAD'), 'ref: refs/heads/main\n')
+      // An empty file or folder at a name no sandbox guards is someone's: kept, and counted, its worktree gone already or not.
+      const marked = yield* finished('done', 0, 'Left a marker')
+      placeholders(dirname(marked.worktree))
+      writeFileSync(join(dirname(marked.worktree), 'KEEP'), '')
+      const old = yield* finished('done', 0, 'Left a folder from before')
+      git(old.root, 'worktree', 'remove', '--force', old.worktree)
+      yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${old.workspaceId}`
+      placeholders(dirname(old.worktree))
+      mkdirSync(join(dirname(old.worktree), 'out'))
       yield* (yield* FolderCleanup).sweep
       assert.isFalse(existsSync(dirname(sandboxed.worktree)))
       assert.isTrue(existsSync(join(dirname(real.worktree), '.git', 'HEAD')))
+      assert.isTrue(existsSync(join(dirname(marked.worktree), 'KEEP')))
+      assert.isTrue(existsSync(join(dirname(old.worktree), 'out')))
       assert.deepStrictEqual(
         (yield* measured).folders.map((folder) => [folder.taskId, folder.held]),
-        [[real.taskId, { why: 'uncommitted', count: 1 }]],
+        [
+          [old.taskId, { why: 'uncommitted', count: 1 }],
+          [marked.taskId, { why: 'uncommitted', count: 1 }],
+          // Its repository's files, empty ones too, and the folder it holds empty.
+          [real.taskId, { why: 'uncommitted', count: 3 }],
+        ],
       )
     }).pipe(Effect.provide(withCleanup())),
   )
@@ -482,26 +499,60 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
-  it.live('never counts or takes a task’s folder that holds another tool’s, though its own worktree goes', () =>
+  for (const [what, place] of [
+    ['another tool’s', 'tool'],
+    ['one of its own not ready', 'preparing'],
+    ['another task’s, deeper in', 'nested'],
+  ] as const)
+    it.live(`never counts or erases a task’s folder that holds ${what}, though its own worktree goes, by itself or by hand`, () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* finished('done', 3)
+        const other = place === 'nested' ? yield* finished('abandoned', 0, 'Someone else') : task
+        const folder = dirname(task.worktree)
+        const theirs = place === 'nested' ? join(folder, 'deep', 'theirs') : join(folder, 'theirs')
+        mkdirSync(theirs, { recursive: true })
+        writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
+        writeFileSync(join(folder, 'notes.md'), 'mine\n')
+        yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at, made_by)
+          SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, binding_id, device_id, access, ${theirs}, base_ref, 'theirs',
+            ${place === 'preparing' ? 'preparing' : 'ready'}, created_at,
+            ${place === 'tool' ? sql`(SELECT word FROM vocab_other_tool ORDER BY word LIMIT 1)` : null}
+          FROM workspaces WHERE id = ${other.workspaceId}`
+        const cleanup = yield* FolderCleanup
+        // Nothing in the folder is counted as the task's own: its worktree alone is asked, and goes by hand as the person was told.
+        const listed = (yield* measured).folders.find((one) => one.taskId === task.taskId)
+        assert.isNull(listed?.held)
+        yield* cleanup.remove(task.taskId, null, yield* person)
+        assert.isFalse(existsSync(task.worktree))
+        yield* cleanup.sweep
+        yield* cleanup.cleanUp(yield* person)
+        assert.isTrue(existsSync(join(theirs, 'work.ts')))
+        assert.isTrue(existsSync(join(folder, 'notes.md')))
+        assert.isUndefined((yield* cleanup.list).folders.find((one) => one.taskId === task.taskId))
+      }).pipe(Effect.provide(withCleanup())),
+    )
+
+  it.live('holds a review copy git can’t read, its agents’ access to it read-only, and takes it only by hand', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const task = yield* finished('done', 3)
-      const folder = dirname(task.worktree)
-      const theirs = join(folder, 'theirs')
-      mkdirSync(theirs)
-      writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
-      writeFileSync(join(folder, 'notes.md'), 'mine\n')
-      yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at, made_by)
-        SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, binding_id, device_id, access, ${theirs}, base_ref, 'theirs', 'ready', created_at,
-          (SELECT word FROM vocab_other_tool ORDER BY word LIMIT 1)
-        FROM workspaces WHERE id = ${task.workspaceId}`
+      const task = yield* finished('abandoned', 3)
+      yield* sql`UPDATE workspaces SET access = 'read' WHERE id = ${task.workspaceId}`
+      // As one whose objects were on a disk no longer mounted: its copy borrowed them from a store that is gone, and git
+      // can't say what is in it.
+      const store = realpathSync(mkdtempSync(join(tmpdir(), 'althar-store-')))
+      git(store, 'init', '-q')
+      commit(store, 'read.md', 'read\n')
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      git(task.root, 'clone', '-q', '--shared', store, task.worktree)
+      removeTreeSync(store)
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
       yield* cleanup.cleanUp(yield* person)
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+      yield* cleanup.remove(task.taskId, { why: 'unreadable', count: null }, yield* person)
       assert.isFalse(existsSync(task.worktree))
-      assert.isTrue(existsSync(join(theirs, 'work.ts')))
-      assert.isTrue(existsSync(join(folder, 'notes.md')))
-      assert.deepStrictEqual((yield* cleanup.list).folders, [])
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -540,14 +591,11 @@ describe('finished tasks’ folders', () => {
         const cleanup = yield* FolderCleanup
         yield* cleanup.sweep
         assert.isTrue(existsSync(idle.worktree))
-        assert.deepStrictEqual(
-          (yield* measured).folders.map((folder) => [folder.taskId, folder.kind, folder.held]),
-          // The latest removed first.
-          [
-            [changed.taskId, 'abandoned', { why: 'uncommitted', count: 1 }],
-            [idle.taskId, 'abandoned', null],
-          ],
-        )
+        const listed = (yield* measured).folders
+        const row = (taskId: string) => listed.find((folder) => folder.taskId === taskId)
+        assert.strictEqual(listed.length, 2)
+        assert.deepStrictEqual([row(idle.taskId)?.kind, row(idle.taskId)?.held], ['abandoned', null])
+        assert.deepStrictEqual([row(changed.taskId)?.kind, row(changed.taskId)?.held], ['abandoned', { why: 'uncommitted', count: 1 }])
         yield* cleanup.cleanUp(yield* person)
         // Its branch and last commit stay: it comes back from there, as any task's folder that went.
         assert.isFalse(existsSync(idle.worktree))

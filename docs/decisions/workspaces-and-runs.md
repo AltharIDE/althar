@@ -356,8 +356,13 @@ them.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
   task's folder once nothing is left in it but what agents' tools keep there
   as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like)
-  and what holds nothing at all: the empty folders and files an agent's
-  sandbox puts at the names it guards (`.git`, `.aws`, `.agents`).
+  and the empty folders and files an agent's sandbox puts at the names it
+  guards (`.git`, `.aws`, `.agents`), taken an empty file and an empty
+  folder at a time, so what was written into one meanwhile stays. An empty
+  file or folder at any other name is someone's. A task's folder is its own
+  only where every folder in it, under it or around it is its own worktree,
+  ready or gone: one with another task's, another tool's or one not ready
+  is never counted or erased whole.
   The branch stays, and the folder's last commit is kept under
   `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
   removed as the task finished · 2.3 GB"); a folder someone deleted by hand
@@ -376,7 +381,8 @@ them.
 - **What holds a folder back:** uncommitted changes that never left it (a
   picture its lead handed as evidence, or showed, did: Althar keeps its own
   copy), files its agents wrote in the task's folder beside its worktrees
-  (a report, an export, a build of their own) counted among them; something
+  (a report, an export, a build of their own) counted among them, and a
+  review's read-only copy asked the same as a worktree; something
   running from it or setting it up; being opened from
   Althar today; or git not being able to say what's in it. Its commits never
   do: they stay on its branch, and the last under its kept ref. An

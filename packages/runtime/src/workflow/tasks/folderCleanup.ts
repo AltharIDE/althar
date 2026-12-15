@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { lstat, readdir, rmdir, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { lstat, readdir, rmdir, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, join, sep } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
@@ -104,8 +104,8 @@ export const EVERY_SWEEP = Duration.minutes(5)
 /**
  * What agents' tools keep in a task's own folder, around its repositories' worktrees, as they start there: their state,
  * never anyone's work. A task's folder holding nothing else goes once its worktrees have. Althar's own (`.althar`) holds
- * the files the person sent its lead, which are copies. So does what holds nothing at all, whatever its name: the empty
- * folders and files an agent's sandbox puts at the names it protects (`.git`, `.aws`, `.agents`) and leaves as it ends.
+ * the files the person sent its lead, which are copies. So do the empty folders and files an agent's sandbox puts at the
+ * names it guards (`GUARDED`: `.git`, `.aws`, `.agents`) and leaves as it ends.
  */
 const LEFT_BY_TOOLS: ReadonlySet<string> = new Set([
   '.althar',
@@ -330,15 +330,59 @@ const keep = (checkout: string, ref: string) =>
     yield* git(checkout, 'update-ref', ref, head)
   })
 
-/** How many files with something in them are at a path, itself or under it: a link counts, and what can't be read counts as one. */
+/**
+ * The names an agent's sandbox guards in the folder it starts in, and leaves there as it ends as empty files and folders
+ * (Codex's and Claude Code's on Linux mask each with one): one at such a name holding nothing is no one's work.
+ */
+const GUARDED: ReadonlySet<string> = new Set([
+  '.agents',
+  '.aws',
+  '.bash_profile',
+  '.bashrc',
+  '.git',
+  '.gitconfig',
+  '.gitmodules',
+  '.idea',
+  '.mcp.json',
+  '.profile',
+  '.ripgreprc',
+  '.vscode',
+  '.zprofile',
+  '.zshrc',
+])
+
+/** What is at a path, deepest first, where it is only empty files and folders, as a sandbox's placeholder; null where anything else is in it, or can't be read. */
+const hollow = async (path: string): Promise<ReadonlyArray<{ readonly path: string; readonly folder: boolean }> | null> => {
+  const found: Array<{ readonly path: string; readonly folder: boolean }> = []
+  const left = [path]
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    try {
+      const one = await lstat(next)
+      if (one.isDirectory()) {
+        found.push({ path: next, folder: true })
+        for (const name of await readdir(next)) left.push(join(next, name))
+      } else if (one.isFile() && one.size === 0) found.push({ path: next, folder: false })
+      else return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
+    }
+  }
+  return found.toReversed()
+}
+
+/** How many files are at a path, itself or under it, and an empty folder as one: a link counts, and what can't be read counts as one. */
 const filesIn = async (path: string): Promise<number> => {
   let count = 0
   const left = [path]
   for (let next = left.pop(); next !== undefined; next = left.pop()) {
     try {
       const found = await lstat(next)
-      if (found.isDirectory()) for (const name of await readdir(next)) left.push(join(next, name))
-      else if (!found.isFile() || found.size > 0) count += 1
+      if (!found.isDirectory()) count += 1
+      else {
+        const names = await readdir(next)
+        if (names.length === 0) count += 1
+        for (const name of names) left.push(join(next, name))
+      }
     } catch (error) {
       // Gone meanwhile is nothing; anything else that can't be read may be someone's.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') count += 1
@@ -353,30 +397,51 @@ const filesIn = async (path: string): Promise<number> => {
  * agents wrote there rather than in a repository (a report, an export,
  * screenshots, a build of their own), which nothing else keeps. Never
  * committed, they would be lost with it, as a worktree's changes would.
- * Empty folders and files, as a sandbox leaves, count nothing.
+ * Only what a sandbox leaves at a name it guards, holding nothing, counts
+ * nothing: an empty file or folder anywhere else is someone's.
  */
 const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
   Effect.promise(async () => {
     const names = await readdir(folder).catch(() => [])
     let count = 0
-    for (const name of names) if (!own.has(name) && !LEFT_BY_TOOLS.has(name)) count += await filesIn(join(folder, name))
+    for (const name of names) {
+      if (own.has(name) || LEFT_BY_TOOLS.has(name)) continue
+      const path = join(folder, name)
+      if (!GUARDED.has(name) || (await hollow(path)) === null) count += await filesIn(path)
+    }
     return count
   })
 
 /**
  * Removes a folder once nothing is left in it but what agents' tools keep
- * there (`LEFT_BY_TOOLS`), and what holds nothing at all: the task's own,
- * beside its repositories' worktrees. What Althar keeps there of its own,
- * the files the person sent its lead (`.althar/attachments`, ADR-064), goes
- * with it, as does what an agent's tool kept there as it started in it
- * (`.claude`, `.playwright-mcp`) and the empty placeholders its sandbox left.
+ * there (`LEFT_BY_TOOLS`), and the placeholders a sandbox left at the names
+ * it guards, holding nothing: the task's own, beside its repositories'
+ * worktrees. What Althar keeps there of its own, the files the person sent
+ * its lead (`.althar/attachments`, ADR-064), goes with it, as does what an
+ * agent's tool kept there as it started in it (`.claude`, `.playwright-mcp`).
+ * A placeholder goes an empty file and an empty folder at a time, never
+ * whole, so what was written into it meanwhile stays, and the folder with it.
  */
 const eraseEmpty = (path: string) =>
   Effect.gen(function* () {
     const left = yield* Effect.try(() => readdirSync(path)).pipe(Effect.orElseSucceed(() => null))
     // One that went already stays gone; one with files of its own stays, held for them where its task is listed.
     if (left === null || (yield* filesOfItsOwn(path, new Set())) > 0) return
-    for (const name of left) yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+    for (const name of left) {
+      if (LEFT_BY_TOOLS.has(name)) {
+        yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+        continue
+      }
+      // Only a placeholder at a name a sandbox guards: anything else that came meanwhile stays, and the folder with it.
+      if (!GUARDED.has(name)) continue
+      yield* Effect.promise(async () => {
+        for (const part of (await hollow(join(path, name))) ?? []) {
+          // oxlint-disable-next-line althar/one-removal -- a placeholder's folder removed only if it is empty, as `eraseEmpty`'s own
+          if (part.folder) await rmdir(part.path).catch(() => undefined)
+          else if ((await lstat(part.path).catch(() => null))?.size === 0) await unlink(part.path).catch(() => undefined)
+        }
+      })
+    }
     // oxlint-disable-next-line althar/one-removal
     yield* Effect.ignore(Effect.tryPromise(() => rmdir(path)))
   })
@@ -469,12 +534,11 @@ export class FolderCleanup extends Context.Service<
                 AND NOT EXISTS (SELECT 1 FROM workspaces o WHERE o.task_id = k.id AND o.device_id = ${instance.deviceId}
                   AND o.state != 'cleaned')))
           ORDER BY COALESCE(k.settled_at, p.archived_at) DESC, k.id`
-        // Where each one's folders here are, or were, whoever made them: a worktree's folder is the task's own where it is
-        // named for it, as Althar makes them, and nothing in it is another tool's or the person's.
+        // Every folder here, or where one was, whatever its task and whoever made it: a worktree's folder is its task's own
+        // where it is named for it, as Althar makes them, and nothing else is in it, under it or around it.
         const places = yield* sql<{ taskId: string; path: string; state: string; ours: number }>`
           SELECT w.task_id, w.path, w.state, (w.kind IS NULL AND w.made_by IS NULL) AS ours FROM workspaces w
-          JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
-          WHERE w.device_id = ${instance.deviceId} AND ${over}`
+          WHERE w.device_id = ${instance.deviceId}`
         const workspaces = yield* sql<Workspace>`
           SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
@@ -512,9 +576,21 @@ export class FolderCleanup extends Context.Service<
                 .map((place) => dirname(place.path)),
             ),
           ].flatMap((path): ReadonlyArray<Folder> => {
-            const inIt = its.filter((place) => place.state !== 'cleaned' && dirname(place.path) === path)
-            if (basename(path) !== task.slug || inIt.some((place) => place.ours !== 1) || !existsSync(path)) return []
-            return [{ path, own: new Set(inIt.map((place) => basename(place.path))) }]
+            if (basename(path) !== task.slug || !existsSync(path)) return []
+            // Every folder here in it, under it or around it, whatever its task: each must be this task's own worktree, ready
+            // or gone, right in it, or the folder is no task's alone, and nothing of it is counted or erased whole.
+            const near = places.filter(
+              (place) => place.path === path || place.path.startsWith(path + sep) || path.startsWith(place.path + sep),
+            )
+            const alone = near.every(
+              (place) =>
+                place.taskId === task.taskId &&
+                place.ours === 1 &&
+                (place.state === 'ready' || place.state === 'cleaned') &&
+                dirname(place.path) === path,
+            )
+            if (!alone) return []
+            return [{ path, own: new Set(near.filter((place) => place.state === 'ready').map((place) => basename(place.path))) }]
           })
           // Its worktrees and its own folder all gone already: nothing of it is here.
           if (mine.length === 0 && folders.length === 0) return []
@@ -560,14 +636,16 @@ export class FolderCleanup extends Context.Service<
        * gravest where several repositories differ: changes not committed, or
        * what git can't read. A picture its lead handed as evidence, or showed
        * in its thread, that Althar keeps its own copy of isn't lost; one it
-       * couldn't keep (too large, or of a kind it doesn't keep) is.
+       * couldn't keep (too large, or of a kind it doesn't keep) is. A copy
+       * its agents only read, as a review's, is asked the same: read-only to
+       * them is no word on what is in it, or that git can still read it.
        */
       const lostWith = (candidate: Candidate) =>
         Effect.gen(function* () {
           const found: Array<FolderHeld> = []
           const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const workspace of candidate.workspaces) {
-            if (workspace.access !== 'write' || !existsSync(workspace.path)) continue
+            if (!existsSync(workspace.path)) continue
             const changed = yield* uncommittedFiles(workspace.path).pipe(Effect.option)
             if (changed._tag === 'None') {
               found.push({ why: 'unreadable', count: null })
