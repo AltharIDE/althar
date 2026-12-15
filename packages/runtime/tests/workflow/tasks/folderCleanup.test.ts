@@ -443,6 +443,30 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('takes placeholders only as their folder goes, under its lock: with Only when I clean up, not until Clean up', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 30)
+      const folder = dirname(task.worktree)
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${task.workspaceId}`
+      mkdirSync(join(folder, '.git'), { recursive: true })
+      writeFileSync(join(folder, '.git', 'config.worktree'), '')
+      yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', 'never', ${new Date().toISOString()})`
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(join(folder, '.git', 'config.worktree')))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((one) => [one.taskId, one.held]),
+        [[task.taskId, null]],
+      )
+      yield* cleanup.cleanUp(yield* person)
+      assert.isFalse(existsSync(folder))
+      // Gone already as a worktree, it says nothing more of it.
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('holds a task’s folder for what its agents wrote beside its worktree, counted and measured, and by hand removes it all', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 3)
@@ -504,19 +528,35 @@ describe('finished tasks’ folders', () => {
     ['one of its own not ready', 'preparing', false],
     ['one of its own not ready, its project removed with it at work', 'preparing', true],
     ['another task’s, deeper in', 'nested', false],
+    ['one of its own whose repository isn’t on this computer', 'unplaced', false],
+    ['another task’s, in what agents’ tools keep there', 'toolState', false],
   ] as const)
     it.live(`never counts or erases a task’s folder that holds ${what}, though its own worktree goes, by itself or by hand`, () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const task = yield* finished('done', 3)
-        const other = place === 'nested' ? yield* finished('abandoned', 0, 'Someone else') : task
+        const other = place === 'nested' || place === 'toolState' ? yield* finished('abandoned', 0, 'Someone else') : task
         const folder = dirname(task.worktree)
-        const theirs = place === 'nested' ? join(folder, 'deep', 'theirs') : join(folder, 'theirs')
+        const theirs =
+          place === 'nested'
+            ? join(folder, 'deep', 'theirs')
+            : place === 'toolState'
+              ? join(folder, '.claude', 'theirs')
+              : join(folder, 'theirs')
         mkdirSync(theirs, { recursive: true })
         writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
-        writeFileSync(join(folder, 'notes.md'), 'mine\n')
+        // Beside it, only what tools keep, where it is in their state: else a note of the task's own.
+        const mine = place === 'toolState' ? join(folder, '.claude', 'settings.local.json') : join(folder, 'notes.md')
+        writeFileSync(mine, 'mine\n')
+        // A repository of its project with no place on this computer: its worktree here is no one cleanup asks.
+        const unplaced = `repo_${'c'.repeat(32)}`
+        if (place === 'unplaced')
+          yield* sql`INSERT INTO repository_bindings (id, project_id, slug, role, display_name, created_at)
+            SELECT ${unplaced}, project_id, 'unplaced', role, 'unplaced', created_at FROM repository_bindings
+            WHERE id = (SELECT binding_id FROM workspaces WHERE id = ${task.workspaceId})`
         yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at, made_by)
-          SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, binding_id, device_id, access, ${theirs}, base_ref, 'theirs',
+          SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, ${place === 'unplaced' ? unplaced : sql`binding_id`}, device_id, access,
+            ${theirs}, base_ref, 'theirs',
             ${place === 'preparing' ? 'preparing' : 'ready'}, created_at,
             ${place === 'tool' ? sql`(SELECT word FROM vocab_other_tool ORDER BY word LIMIT 1)` : null}
           FROM workspaces WHERE id = ${other.workspaceId}`
@@ -533,7 +573,7 @@ describe('finished tasks’ folders', () => {
         yield* cleanup.sweep
         yield* cleanup.cleanUp(yield* person)
         assert.isTrue(existsSync(join(theirs, 'work.ts')))
-        assert.isTrue(existsSync(join(folder, 'notes.md')))
+        assert.isTrue(existsSync(mine))
         assert.isUndefined((yield* cleanup.list).folders.find((one) => one.taskId === task.taskId))
       }).pipe(Effect.provide(withCleanup())),
     )

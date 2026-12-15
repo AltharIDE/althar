@@ -62,8 +62,9 @@ import { workerCalled } from '../../workspace/workers/workerRun'
  * lead still held on it stops first. Its thread says it went, as a line.
  * The task's own folder, around its repositories' worktrees, goes once
  * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`)
- * and what holds nothing, as a sandbox's placeholders, as do those left so
- * from before. Files its agents wrote there beside the worktrees, never
+ * and a sandbox's empty placeholders; one left so from before, its worktrees
+ * gone already, is listed and goes as a finished task's folder does, on the
+ * same wait and checks. Files its agents wrote there beside the worktrees, never
  * committed, hold the task's folders as a worktree's changes do, and are
  * listed so, its worktrees gone already or not, and go with it by hand.
  *
@@ -421,6 +422,9 @@ const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
  * agent's tool kept there as it started in it (`.claude`, `.playwright-mcp`).
  * A placeholder goes an empty file and an empty folder at a time, never
  * whole, so what was written into it meanwhile stays, and the folder with it.
+ * Only for a folder that is its task's alone, as it goes under the folder's
+ * lock with its task's agents, runs and terminals stopped: nothing that
+ * could write in a placeholder is left running then.
  */
 const eraseEmpty = (path: string) =>
   Effect.gen(function* () {
@@ -577,16 +581,18 @@ export class FolderCleanup extends Context.Service<
             ),
           ].flatMap((path): ReadonlyArray<Folder> => {
             if (basename(path) !== task.slug || !existsSync(path)) return []
-            // Every folder here in it, under it or around it, whatever its task: each must be this task's own worktree, ready
-            // or gone, right in it, or the folder is no task's alone, and nothing of it is counted or erased whole.
+            // Every folder here in it, under it or around it, whatever its task: each must be this task's own worktree, gone or
+            // one asked as it goes, right in it, or the folder is no task's alone, and nothing of it is counted or erased.
             const near = places.filter(
               (place) => place.path === path || place.path.startsWith(path + sep) || path.startsWith(place.path + sep),
             )
+            const inspected = new Set(mine.map((workspace) => workspace.path))
             const alone = near.every(
               (place) =>
                 place.taskId === task.taskId &&
                 place.ours === 1 &&
-                (place.state === 'ready' || place.state === 'cleaned') &&
+                // A worktree still here only where it is one cleanup asks and removes itself, its repository found here.
+                (place.state === 'cleaned' || (place.state === 'ready' && inspected.has(place.path))) &&
                 dirname(place.path) === path,
             )
             if (!alone) return []
@@ -803,7 +809,6 @@ export class FolderCleanup extends Context.Service<
               }
               yield* git(workspace.repository, 'worktree', 'prune').pipe(Effect.ignore)
             } else yield* erase(workspace.path)
-            yield* eraseEmpty(dirname(workspace.path))
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 const at = yield* timestamp
@@ -820,8 +825,9 @@ export class FolderCleanup extends Context.Service<
               }),
             )
           }
-          // Its own folder, its worktrees gone: by hand with whatever its agents wrote there, which the person was told goes;
-          // by itself only once nothing is left in it but what holds nothing, and it was asked as it went.
+          // Its own folder, its worktrees gone, and only one that is its alone: by hand with whatever its agents wrote there,
+          // which the person was told goes; by itself only once nothing is left in it but tools' state and placeholders. Either
+          // only here, under its folder's lock with its agents, runs and terminals stopped, so nothing writes in it meanwhile.
           for (const { path } of candidate.folders) yield* why === 'hand' ? erase(path) : eraseEmpty(path)
           // What its reviews read, beside its folders: their copies went with them, and what is left is the reviewers' evidence.
           const [first] = candidate.workspaces
@@ -924,34 +930,8 @@ export class FolderCleanup extends Context.Service<
           return { freed: Math.max(measured, onDisk), failed } satisfies FoldersFreed
         })
 
-      /** Task folders found gone or kept: asked once each while Althar runs. */
-      const lookedAt = new Set<string>()
-
-      /**
-       * The folders of finished tasks whose worktrees all went, left with nothing in them but what agents' tools kept there,
-       * as those before folders' own went with them: removed as the last worktree's would be. One with anything else in it
-       * stays, as does one another tool made.
-       */
-      const leftovers = Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
-        const rows = yield* sql<{ path: string }>`
-          SELECT DISTINCT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id
-          WHERE w.device_id = ${instance.deviceId} AND w.state = 'cleaned' AND w.kind IS NULL AND w.made_by IS NULL
-            AND k.state IN ('done', 'abandoned')
-            AND NOT EXISTS (SELECT 1 FROM workspaces o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.state != 'cleaned')`
-        for (const row of rows) {
-          const folder = dirname(row.path)
-          if (lookedAt.has(folder)) continue
-          lookedAt.add(folder)
-          if (existsSync(folder)) yield* eraseEmpty(folder)
-        }
-      })
-
       const sweep = one.withPermits(1)(
         Effect.gen(function* () {
-          yield* leftovers.pipe(
-            Effect.catchCause((cause) => Effect.logWarning('Could not look at finished tasks’ folders left behind', cause)),
-          )
           const chosen = yield* wait
           if (chosen === 'never') return
           const now = yield* Clock.currentTimeMillis

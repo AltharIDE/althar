@@ -361,14 +361,17 @@ them.
   folder at a time, so what was written into one meanwhile stays. An empty
   file or folder at any other name is someone's. A task's folder is its own
   only where every folder in it, under it or around it is its own worktree,
-  ready or gone: one with another task's, another tool's or one not ready
-  is never counted or erased whole.
+  gone or one cleanup asks as it goes (its repository found here): one
+  with another task's, another tool's, one not ready or one whose
+  repository isn't here is never counted or erased.
   The branch stays, and the folder's last commit is kept under
   `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
   removed as the task finished · 2.3 GB"); a folder someone deleted by hand
-  is only marked gone, with no line. Task folders left behind before, holding
-  only what tools kept, go at the next sweep, as do the records of folders
-  deleted by hand.
+  is only marked gone, with no line. A task's folder left behind before, its
+  worktrees gone, is listed and goes as a finished task's folder does, on
+  the same wait, checks and lock; so do the records of folders deleted by
+  hand. Placeholders and tools' state go only so, as their folder goes,
+  with its task's agents, runs and terminals stopped.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
 - **A removed project's tasks' folders** are held back from the sweep
