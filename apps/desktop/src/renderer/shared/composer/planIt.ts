@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import type { ThreadItem } from '@althar/contracts'
+import { words } from '@althar/words'
 
 /*
  * What the coordinator is asked when the person wants a draft with no plan
@@ -8,7 +9,7 @@ import type { ThreadItem } from '@althar/contracts'
  * it, or says why it can't.
  */
 export const planIt = (task: { readonly title: string; readonly slug: string }) =>
-  `Plan “${task.title}” (${task.slug}): it is a draft with no plan. Call propose_plan for it, or tell me why you can't.`
+  words.app.conversation.planIt.message(task.title, task.slug)
 
 /**
  * Whether a draft's plan, asked for at `askedAt` (ms), is still on its way: its message, `said` as the thread has it, not
@@ -46,10 +47,10 @@ export const planAskIn = (
   items: ReadonlyArray<ThreadItem>,
   task: { readonly title: string; readonly slug: string; readonly before?: string | null },
 ) => {
-  const words = planIt(task)
+  const asked = planIt(task)
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at]
-    if (item?.kind === 'user_message' && item.content.text === words)
+    if (item?.kind === 'user_message' && item.content.text === asked)
       return item.id === task.before ? undefined : { id: item.id, input: item.input }
   }
   return undefined

@@ -32,6 +32,16 @@
   position: relative;
   height: 100%;
 }
+/* the app's narrowest window, as the window's own size */
+.narrowest {
+  position: relative;
+  width: 880px;
+  height: 600px;
+  overflow: hidden;
+}
+.narrowest .window {
+  position: absolute;
+}
 /* the story's own control, outside the home */
 .toggle {
   position: fixed;

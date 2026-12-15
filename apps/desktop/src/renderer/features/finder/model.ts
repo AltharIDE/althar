@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { IconName } from '@althar/ui/foundations'
 import { fold, type Hit, matchWord, type Part, partsOf, passageOf, type Ranges, wordsOf } from './match'
 export interface Use {
@@ -49,6 +50,8 @@ export interface Act {
 export interface Stand {
   readonly word: string
   readonly tone: 'live' | 'signal' | 'quiet' | 'bad'
+  /** Finished with, so it ranks below what isn't. */
+  readonly over?: boolean
 }
 
 export interface Entry {
@@ -129,7 +132,7 @@ const standWeight = (entry: Entry) => {
     case 'bad':
       return 2
     default:
-      return entry.stand?.word === 'Merged' || entry.stand?.word === 'Done' || entry.stand?.word === 'Abandoned' ? -1 : 0
+      return entry.stand?.over === true ? -1 : 0
   }
 }
 
@@ -260,16 +263,6 @@ export const actionsHere = (entries: ReadonlyArray<Entry>, _context: Context): R
   return entries.filter((entry) => entry.kind === 'action' && (entry.scope === 'project' || entry.scope === 'app'))
 }
 
-export const KINDS_NAMED: Readonly<Record<Kind, string>> = {
-  task: 'Tasks',
-  pull: 'Pull requests',
-  issue: 'Issues',
-  conversation: 'Conversations',
-  said: 'What was said',
-  note: 'Notes',
-  file: 'Files',
-  place: 'Places',
-  action: 'Actions',
-}
+export const KINDS_NAMED: Readonly<Record<Kind, string>> = words.app.projects.finderKinds
 
 export type { Hit }

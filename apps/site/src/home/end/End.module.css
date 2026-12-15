@@ -1,0 +1,85 @@
+/* The download, on cobalt, its light along the foot (End.tsx). Its words and buttons in the middle of the cobalt: the room over the line a little less, for the room its line height leaves over the letters. */
+
+.end { position: relative; padding: 89px 0 96px; overflow: hidden; background: var(--cobalt); color: #fff; text-align: center; container-type: inline-size; }
+.under { position: absolute; inset: 0; pointer-events: none; }
+/* The light is a square picture, 1440px a side at least and as wide as the section, standing on its foot. It is
+   painted as a background on layers no larger than the section (and the 140px it rises by), not as six pictures the
+   square's size: each of those is a layer of its own (the blocks move), 1440px a side whatever the screen, and a phone
+   ran out of memory drawing them as the section came into sight. The blocks' masks are placed as the picture is. */
+.aurora {
+  --side: max(1440px, 100cqw);
+  --tall: var(--side);
+  position: absolute;
+  inset: -140px 0 0;
+  transform: translateY(calc((1 - var(--p, 1)) * 140px));
+  pointer-events: none;
+}
+.aurora i { position: absolute; inset: 0; background: url('./aurora.webp') center bottom / var(--side) var(--tall) no-repeat; }
+.block {
+  --mask: radial-gradient(var(--mw) 22% at var(--mx) 100%, #000 0, rgba(0, 0, 0, 0.6) 45%, transparent 100%);
+  opacity: 0;
+  filter: saturate(2.4) brightness(1.06) contrast(1.08);
+  mask: var(--mask) center bottom / var(--side) var(--tall) no-repeat;
+  animation: brighten var(--md) cubic-bezier(0.35, 0.6, 0.3, 1) var(--dl) infinite;
+}
+.block[data-block='1'] { --mx: 8%; --mw: 20%; --md: 4.4s; --dl: -0.7s; }
+.block[data-block='2'] { --mx: 30%; --mw: 22%; --md: 5.4s; --dl: -2.8s; }
+.block[data-block='3'] { --mx: 50%; --mw: 26%; --md: 4.8s; --dl: -3.8s; }
+.block[data-block='4'] { --mx: 70%; --mw: 22%; --md: 6s; --dl: -1.5s; }
+.block[data-block='5'] { --mx: 92%; --mw: 20%; --md: 5.1s; --dl: -4.6s; }
+/* Pinch-zoomed in (lib/zoom.ts) the blocks aren't drawn: their pulse is stopped there, so they show nothing, and a
+   filtered, masked box is still drawn whole, off screen, at the zoom's sharpness; five of them the section's size were
+   more than a phone's browser has, and it reloaded the page. The light under them stays. */
+:global(html[data-zoomed]) .block { display: none; }
+@keyframes brighten {
+  0% { opacity: 0; }
+  12% { opacity: 0.8; }
+  24% { opacity: 0.6; }
+  32% { opacity: 0.72; }
+  50%, 100% { opacity: 0; }
+}
+
+.line { position: relative; font-family: var(--head); font-size: clamp(38px, 4.4vw, 64px); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; }
+/* Its second beat in the italic serif, white on the cobalt. */
+.line b {
+  font-family: var(--beat);
+  font-size: 1.14em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.015em;
+  color: #fff;
+  -webkit-text-stroke: 0.018em currentColor;
+}
+.ctas { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 44px; }
+.get,
+.star {
+  display: inline-flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  transition: color var(--fast) ease, box-shadow var(--fast) ease, transform 160ms var(--ease-out);
+}
+.get:active, .star:active { transform: scale(var(--scale-press)); }
+.get:focus-visible, .star:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.get { background: #fff; color: var(--t-1); }
+.star { color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5); }
+@media (hover: hover) and (pointer: fine) {
+  .get:hover { color: var(--cobalt); }
+  .star:hover { box-shadow: inset 0 0 0 1px #fff; }
+}
+
+@media (max-width: 900px) {
+  /* The light as wide as the section, so a phone sees all its colours, end to end, as a wide screen does; drawn taller
+     than wide, or the band of light along its foot would be a sliver. */
+  .aurora { --side: 100cqw; --tall: 900px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .block { animation: none; }
+  .get, .star { transition: none; }
+}

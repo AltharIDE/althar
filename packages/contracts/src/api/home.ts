@@ -85,6 +85,12 @@ export const Machine = Schema.Struct({
   disk: Schema.NullOr(Schema.Struct({ free: Schema.Number, size: Schema.Number })),
   /** git's version (2.43.0), or null where it isn't installed. */
   git: Schema.NullOr(Schema.String),
+  /**
+   * Where the person's chats with no project go on this computer: a place of the computer's own, which the list of projects
+   * leaves out, by its id, and the computer's name as the person knows it. Absent where the home isn't the person's own
+   * computer, as a shared or cloud home isn't, whose host a chat would otherwise have the run of; and from an older home.
+   */
+  chats: Schema.optional(Schema.Struct({ projectId: Schema.String, computer: Schema.String })),
 })
 export type Machine = typeof Machine.Type
 
@@ -255,6 +261,8 @@ export const WatchEvent = Schema.Union([
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
+  /** The agent on a thread said again what skills and commands it has: its composer reads them again (`ListAgentCommands`). */
+  Schema.Struct({ _tag: Schema.Literal('Commands'), threadId: Schema.String }),
   /** What the session on a thread has left running, whole each time it changes. */
   Schema.Struct({ _tag: Schema.Literal('Background'), threadId: Schema.String, background: Schema.Array(BackgroundCommand) }),
   /** What Althar runs of a project itself, whole each time it changes. */

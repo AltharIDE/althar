@@ -701,7 +701,7 @@ describe('a task that ends in a pull request', () => {
       assert.isDefined(taken)
       assert.strictEqual(
         taken?.['description'],
-        'Its lead wasn’t asked to fix anything: test fails on main too. Put it back in the queue when you want, or ask its lead to look.',
+        'Its lead wasn’t asked to fix anything: test fails on main too. Put it back in the queue when you want, or tell its lead to put it back or to look.',
       )
     }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
   })

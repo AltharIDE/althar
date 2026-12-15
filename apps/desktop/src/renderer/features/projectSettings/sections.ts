@@ -1,5 +1,6 @@
 import { PROJECT_SETTINGS_SECTIONS } from '@althar/contracts'
 import type { IconName } from '@althar/ui/foundations'
+import { words } from '@althar/words'
 
 /*
  * A project's settings, by what each is about, as its Settings view lists
@@ -32,13 +33,15 @@ export const PROJECT_GROUPS: ReadonlyArray<ReadonlyArray<ProjectSection>> = [
   ['instructions', 'notes'],
 ]
 
+const titles = words.app.settings.projectSections
+
 /** Each section's name and icon. */
 export const projectSectionText: Readonly<Record<ProjectSection, { readonly title: string; readonly icon: IconName }>> = {
-  general: { title: 'General', icon: 'gear' },
-  code: { title: 'Code and issues', icon: 'plug' },
-  tasks: { title: 'Tasks', icon: 'work' },
-  rules: { title: 'Rules', icon: 'lock' },
-  running: { title: 'Running', icon: 'play' },
-  instructions: { title: 'Instructions', icon: 'pencil' },
-  notes: { title: 'Notes', icon: 'quote' },
+  general: { title: titles.general, icon: 'gear' },
+  code: { title: titles.code, icon: 'plug' },
+  tasks: { title: titles.tasks, icon: 'work' },
+  rules: { title: titles.rules, icon: 'lock' },
+  running: { title: titles.running, icon: 'play' },
+  instructions: { title: titles.instructions, icon: 'pencil' },
+  notes: { title: titles.notes, icon: 'quote' },
 }

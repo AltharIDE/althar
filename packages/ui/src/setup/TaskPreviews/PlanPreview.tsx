@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -34,24 +36,9 @@ export interface PlanPreviewSample {
   steps: readonly PlanPreviewStep[]
 }
 
-export interface PlanPreviewText {
-  /** What it is, for a screen reader. */
-  label: string
-  task: (task: string) => string
-  startsIn: (seconds: number) => string
-  started: string
-  hold: string
-  startNow: string
-}
+export type PlanPreviewText = Words['kit']['setup']['planPreview']
 
-export const planPreviewText: PlanPreviewText = {
-  label: 'A plan as the thread shows it',
-  task: (task) => `Task ${task}`,
-  startsIn: (n) => `Starts in ${n}s`,
-  started: 'Started',
-  hold: 'Hold',
-  startNow: 'Start now',
-}
+export const planPreviewText: PlanPreviewText = words.kit.setup.planPreview
 
 export type PlanPreviewProps = RootProps<
   'figure',

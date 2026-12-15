@@ -90,6 +90,11 @@ button.row:focus-visible {
   gap: 6px;
   margin: 2px 0 6px;
 }
+/* a shot and its Download over it */
+.held {
+  position: relative;
+  display: block;
+}
 .shot {
   display: block;
   width: 120px;
@@ -98,6 +103,10 @@ button.row:focus-visible {
   border-radius: 6px;
   background: var(--paper);
   box-shadow: 0 0 0 1px var(--line-2);
+  transition: transform var(--press) var(--ease-out);
+}
+button.shot:active {
+  transform: scale(var(--scale-press));
 }
 .shot img {
   width: 100%;

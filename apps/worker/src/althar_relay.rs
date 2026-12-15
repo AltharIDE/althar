@@ -262,16 +262,19 @@ pub(crate) async fn relayed_channel(
         .ok_or_else(|| invalid("Not one of the home's names at Althar's relay"))?;
     let tls = worker_tls(enrollment)?;
     Ok(
-        tonic::transport::Endpoint::from_shared(format!("http://{}", relay.name))?
-            .connect_with_connector(service_fn(move |_| {
-                let (relay, tls) = (relay.clone(), tls.clone());
-                async move {
-                    let stream =
-                        handshake((relay.nodes.as_str(), RELAY_PORT), &relay.name, tls).await?;
-                    Ok::<_, io::Error>(TokioIo::new(stream))
-                }
-            }))
-            .await?,
+        crate::grpc::kept_alive(tonic::transport::Endpoint::from_shared(format!(
+            "http://{}",
+            relay.name
+        ))?)
+        .connect_with_connector(service_fn(move |_| {
+            let (relay, tls) = (relay.clone(), tls.clone());
+            async move {
+                let stream =
+                    handshake((relay.nodes.as_str(), RELAY_PORT), &relay.name, tls).await?;
+                Ok::<_, io::Error>(TokioIo::new(stream))
+            }
+        }))
+        .await?,
     )
 }
 

@@ -6,7 +6,8 @@ import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, isAside, 
 
 import type { Client } from '../../../../src/renderer/data/client'
 import { lanesOf } from '../../../../src/renderer/features/board/lanes'
-import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
+import { asidesOf, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
+import { asideTitle } from '../../../../src/renderer/shared/tasks/asideTitle'
 import { fakeClient } from '../../../fixtures'
 import { makeQueryClient } from '../../../../src/renderer/data/reads'
 

@@ -275,7 +275,7 @@ export const QueueTakeOutUnclaimed: Story = {
     children: (
       <>
         {TAKEN_OUT} Its lead wasn’t asked to fix anything: harness / coverage (packages/runtime) fails on main too. Put it back in the queue
-        when you want, or ask its lead to look.
+        when you want, or tell its lead to put it back or to look.
       </>
     ),
     logs: LOGS,

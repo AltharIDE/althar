@@ -1,6 +1,8 @@
 import { Popover as P } from 'radix-ui'
 import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -17,24 +19,9 @@ import s from './WorkStatus.module.css'
  * header's: no pill or dot of its own, the chip's colour and glyph saying it.
  */
 
-export interface WorkStatusText {
-  running: (n: number) => string
-  yours: (n: number) => string
-  none: string
-  /** The preview's name, for its landmark. */
-  preview: string
-  /** Said of the need already on screen, in place of how long it has waited. */
-  here: string
-}
+export type WorkStatusText = Words['kit']['chrome']['workStatus']
 
-export const workStatusText: WorkStatusText = {
-  running: (n) => `${n} running`,
-  yours: (n) => (n === 1 ? '1 needs you' : `${n} need you`),
-  /* scoped to this project: another one may still need you, and says so beside it */
-  none: 'Nothing here needs you',
-  preview: 'What needs you',
-  here: 'This task',
-}
+export const workStatusText: WorkStatusText = words.kit.chrome.workStatus
 
 /** One thing that waits on you, as the preview lists it. */
 export interface WorkNeed {

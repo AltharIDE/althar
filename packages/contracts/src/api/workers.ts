@@ -29,6 +29,8 @@ export const WorkerCapacity = Schema.Struct({
   freeDiskMib: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })),
   /** All the memory its runs may use, free or not: what its default for tasks at once comes from. None from an older worker. */
   totalMemoryMib: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 0xffffffff }))),
+  /** How busy its CPUs were across its cores when it last reported, 0 to 100. None from an older worker, or before it has a reading. */
+  cpuPercent: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
 })
 
 export type WorkerCapacity = typeof WorkerCapacity.Type
@@ -67,6 +69,23 @@ export const ToolNeed = Schema.Struct({
 })
 export type ToolNeed = typeof ToolNeed.Type
 
+/**
+ * Whether a worker can fetch one of a project's repositories from its code host with its own sign-in, as its check of the
+ * project last found (an `ls-remote`, which reads and writes nothing): where it can't, git's words there, and the commands
+ * that sign its git in, in order, where its host has them (`gh auth login`, then `gh auth setup-git`).
+ */
+export const RepositoryAccess = Schema.Struct({
+  projectId: Schema.String,
+  /** The repository, as its host names it (`AltharIDE/althar`), or its address where no connection knows it. */
+  repository: Schema.String,
+  /** Its host, as a person calls it (GitHub); none where no connection knows it. */
+  host: Schema.optionalKey(Schema.String),
+  fetches: Schema.Boolean,
+  problem: Schema.optionalKey(Schema.String),
+  signIn: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+export type RepositoryAccess = typeof RepositoryAccess.Type
+
 /** A connected worker the home has granted access to this project. */
 export const ProjectWorker = Schema.Struct({
   workerId: Schema.String,
@@ -88,6 +107,8 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /** Whether it can fetch each of the project's repositories from its code host, where it has checked. None from an older home. */
+  access: Schema.optionalKey(Schema.Array(RepositoryAccess)),
   /**
    * It runs tasks side by side, as many at once as the home starts there, and keeps a task's folder through the home's
    * absence; `busy` is then only while it updates. An older release runs one task at a time.
@@ -102,15 +123,29 @@ export const ProjectWorker = Schema.Struct({
 export type ProjectWorker = typeof ProjectWorker.Type
 
 /**
- * Where an update the person asked of a worker stands on its home: asked (until the worker is between runs and held for
- * no task, or connects), started (told to the worker, so no longer taken back), waiting (the worker said something of
- * its own runs: it's asked again before long), or how it ended: on a new release (`done`), with nothing newer it trusts
- * (`current`), or failed, and why. One that ended is said for a while, then not at all.
+ * What of its home's an update asked of a worker waits for: a task whose agent is at work there (`work`), a command the
+ * person runs in a task's folder there (`commands`), or a task's last changes there, which haven't come home yet
+ * (`unsent`). Open: a newer home may say more, read here as `work`.
+ */
+export const WorkerUpdateWait = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  why: OpenLiterals(['work', 'commands', 'unsent'], 'work'),
+})
+export type WorkerUpdateWait = typeof WorkerUpdateWait.Type
+
+/**
+ * Where a worker's update to its home's own release stands on its home, asked as it connected on another or by the person:
+ * asked (until it connects; connected, it waits), started (told to the worker, so no longer taken back), waiting
+ * (something runs there: the home's work, which it says where it knows it, or the worker's own; it's told as soon as
+ * that's over, or at once where the person says to update anyway, and takes no new task meanwhile), or how it ended: on a
+ * new release (`done`), on the one named already (`current`), or failed, and why. One that ended is said for a while,
+ * then not at all.
  */
 export const WorkerUpdate = Schema.Union([
   Schema.Struct({ state: Schema.Literal('asked') }),
   Schema.Struct({ state: Schema.Literal('started') }),
-  Schema.Struct({ state: Schema.Literal('waiting') }),
+  Schema.Struct({ state: Schema.Literal('waiting'), for: Schema.optionalKey(Schema.Array(WorkerUpdateWait)) }),
   Schema.Struct({ state: Schema.Literal('done'), version: Schema.String }),
   Schema.Struct({ state: Schema.Literal('current'), version: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ state: Schema.Literal('failed'), message: Schema.String }),
@@ -135,6 +170,8 @@ export const HomeWorker = Schema.Struct({
    * offline, it still holds the workspace of a task it went offline during, until it says it stopped.
    */
   busy: Schema.Boolean,
+  /** What a connected worker is doing, independent of whether it is holding a workspace or taking more tasks. */
+  activity: Schema.optionalKey(OpenLiterals(['idle', 'working', 'updating'], 'unknown')),
   /**
    * The home's tasks whose agents are at work there now, however many. None from an older home, which says only `task`.
    */
@@ -165,15 +202,25 @@ export const HomeWorker = Schema.Struct({
   /** It updates when its home asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
   updatesOnRequest: Schema.optionalKey(Schema.Boolean),
   /**
+   * Its updater takes its home's release and moves anyway where the person says (`UpdateWorker` `anyway`): one of 0.3.4
+   * or before updates to the newest release it finds, and only between its runs.
+   */
+  takesNamedRelease: Schema.optionalKey(Schema.Boolean),
+  /**
    * Of it and its home, the one to update for the protocol they speak, where one is: connected, the worker, a version
    * behind its home, which serves it all the same; not, the one whose version keeps it from connecting. None from an
    * older home; `unknown`, one a newer home names that this client doesn't.
    */
   behind: Schema.optionalKey(OpenLiterals(['worker', 'home'], 'unknown')),
-  /** Where an update the person asked of it stands, where one was. */
+  /** Where its update to its home's release stands, where one was asked. */
   update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
   readiness: Schema.optionalKey(WorkerReadiness),
+  /**
+   * Whether it can fetch each repository of its projects from its code host, as its check of each found, while it is
+   * connected and has checked. None from an older home, or an older worker, which takes its task's code from its home.
+   */
+  access: Schema.optionalKey(Schema.Array(RepositoryAccess)),
   /** It works on whatever project it is given, as one the home set up does: its projects are picked in the window. */
   anyProject: Schema.optionalKey(Schema.Boolean),
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
@@ -203,6 +250,11 @@ export const HomeWorkers = Schema.Struct({
   adds: Schema.optionalKey(Schema.Boolean),
   /** Where a worker may reach the home now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
   addresses: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * The worker release the home brings its workers to as they connect, its own (0.3.5); none from an older home, which
+   * named none.
+   */
+  release: Schema.optionalKey(Schema.String),
 })
 
 export type HomeWorkers = typeof HomeWorkers.Type
@@ -240,10 +292,11 @@ export const WorkersApi = RpcGroup.make(
   /** Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. */
   command('RemoveWorker', { workerId: WorkerId }, Schema.Void, { socket: true, admin: true }),
   /**
-   * Asks a worker to update now, as its hourly timer would: at once where it is between runs, else once its run ends or
-   * it connects. Its update unfolds on `HomeWorker.update`. Refused for a worker that can't be asked.
+   * Asks a worker to update to the home's own release now, as the home does as it connects on another: at once where it is
+   * between runs, else once its run ends or it connects; `anyway`, at once whatever runs there, which stops. Its update
+   * unfolds on `HomeWorker.update`. Refused for a worker that can't be asked.
    */
-  command('UpdateWorker', { workerId: WorkerId }, Schema.Void, { socket: true }),
+  command('UpdateWorker', { workerId: WorkerId, anyway: Schema.optionalKey(Schema.Boolean) }, Schema.Void, { socket: true }),
   /** Takes back an update asked of a worker that hasn't started yet. */
   command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /**

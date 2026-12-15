@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -21,20 +22,11 @@ import s from './SaveCanvas.module.css'
  * press away in Settings.
  */
 
-export const text = {
-  save: 'Save to repo',
-  saving: 'Saving…',
-  inGit: 'In git',
-  failed: 'Saving failed',
-  label: 'Save to repo',
-  pr: 'A pull request of its own',
-  main: 'Straight to its default branch',
-  follow: 'a commit each version',
-  once: 'committed when you save',
-} as const
+export const text = words.app.projects.saveCanvas
 
 /** The project's rule for its artifacts, in a few words: “A pull request of its own, a commit each version”. */
-export const ruleOf = (how: ArtifactsHow, follow: boolean) => `${how === 'pr' ? text.pr : text.main}, ${follow ? text.follow : text.once}`
+export const ruleOf = (how: ArtifactsHow, follow: boolean) =>
+  text.rule(how === 'pr' ? text.pr : text.main, follow ? text.follow : text.once)
 
 /** A canvas's summary as saving it makes it at once: saving to the place asked, the commit to follow. */
 export const savingOf = (

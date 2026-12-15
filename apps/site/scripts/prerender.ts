@@ -34,6 +34,8 @@ const LAZY: Partial<Record<PagePath, string>> = {
   '/thesis': 'src/thesis/Thesis.tsx',
   '/changelog': 'src/changelog/Changelog.tsx',
   '/enterprise': 'src/enterprise/Home.tsx',
+  '/compare/t3-code': 'src/compare/Compare.tsx',
+  '/compare/conductor-alternatives': 'src/posts/Post.tsx',
 }
 type Manifest = Record<string, { file: string; css?: string[]; imports?: string[]; dynamicImports?: string[]; isEntry?: boolean }>
 const manifest = JSON.parse(await readFile(resolve(dist, '.vite/manifest.json'), 'utf8')) as Manifest

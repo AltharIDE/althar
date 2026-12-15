@@ -92,6 +92,11 @@ export interface HostConfig {
   readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
   readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
   readonly computerEnded?: (owner: ComputerOwner) => void
+  /**
+   * This computer is the person's own, theirs alone, so its home keeps a place for their chats with no project, which work
+   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud home.
+   */
+  readonly ownComputer?: { readonly name: string }
 }
 
 /**
@@ -221,6 +226,13 @@ export interface ConnectionsConfig {
   readonly connectivity?: ConnectivityOptions
   /** Althar Cloud, where this computer signs in to the person's Althar account (`connections/cloudAccount.ts`): its origin. Without it, https://althar.ai. */
   readonly cloudOrigin?: string
+  /**
+   * Whether the person's Althar account is on as the runtime starts: a feature flag, off until accounts ship, which only a
+   * development build of the desktop turns on. Off, nothing reaches Althar Cloud (no sign-in, no account read, no session
+   * renewed or ended) and a session kept from before stays as it is (`connections/cloudAccount.ts`). The host switches it
+   * while the runtime runs (`Host.accounts`).
+   */
+  readonly accounts?: boolean
 }
 
 /** The rules and what they keep for the person (the policy's area). */

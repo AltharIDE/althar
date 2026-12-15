@@ -26,8 +26,12 @@ export class RelayReaches extends Context.Service<
   RelayReaches,
   {
     read(): Effect.Effect<RelayReach>
-    set(on: boolean): Effect.Effect<RelayReach, ApiError>
-    newKey(): Effect.Effect<RelayReach, ApiError>
+    /**
+     * A window's switch, made once the switches before it are; `allowed` is asked again then, just before the host is
+     * told, and where it says no the switch is refused as one no host takes (the Accounts flag gone off meanwhile, say).
+     */
+    set(on: boolean, allowed?: Effect.Effect<boolean>): Effect.Effect<RelayReach, ApiError>
+    newKey(allowed?: Effect.Effect<boolean>): Effect.Effect<RelayReach, ApiError>
     /** A paired device back on the home's network couldn't reach it from away at `at`, with no relay to try. */
     missed(deviceId: string, at: number): Effect.Effect<void, ApiError>
     /** The host that runs the relay lets a window switch it, standing as given. */
@@ -55,16 +59,19 @@ export class RelayReaches extends Context.Service<
           ...standing,
           ...(missed === null || standing.state === 'on' ? {} : { missed }),
         }))
-      const controlled = (act: (given: RelayControl) => Effect.Effect<void, ApiError>) =>
+      const controlled = (
+        act: (given: RelayControl) => Effect.Effect<void, ApiError>,
+        allowed: Effect.Effect<boolean> = Effect.succeed(true),
+      ) =>
         Effect.gen(function* () {
-          if (control === null) return yield* codedError({ _tag: 'Forbidden', why: 'network' })
+          if (control === null || !(yield* allowed)) return yield* codedError({ _tag: 'Forbidden', why: 'network' })
           yield* act(control)
           return yield* read()
         }).pipe((effect) => lock.withPermit(effect))
       return RelayReaches.of({
         read,
-        set: (on) => controlled((given) => given.set(on)),
-        newKey: () => controlled((given) => given.newKey),
+        set: (on, allowed) => controlled((given) => given.set(on), allowed),
+        newKey: (allowed) => controlled((given) => given.newKey, allowed),
         missed: (deviceId, at) =>
           Effect.gen(function* () {
             if (standing.state === 'on') return

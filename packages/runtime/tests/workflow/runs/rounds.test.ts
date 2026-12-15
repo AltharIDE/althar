@@ -860,6 +860,84 @@ describe('a task’s first pull request in a repository, and a reported round wi
       assert.isNotNull((yield* cards(project.projectId))[0]?.unshipped)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live(
+    'settles as done once its pull request merges, a repository it changed nothing in counting as merged though main here is behind',
+    () => {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+      const bares: Record<string, string> = {}
+      for (const name of ['api', 'web']) {
+        const path = join(folder, name)
+        mkdirSync(path)
+        git(path, 'init', '-q', '-b', 'main')
+        writeFileSync(join(path, 'README.md'), `# ${name}\n`)
+        git(path, 'add', '.')
+        git(path, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'Start')
+        git(path, 'remote', 'add', 'origin', `${HOST}/meridian/${name}.git`)
+        bares[name] = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'main'], { cwd: bares[name] })
+        git(path, 'push', '-q', bares[name] ?? '', 'main')
+      }
+      // web's main on its host has moved on since this Mac's copy, which the person hasn't pulled: web's remote is its bare one,
+      // as git reaches it, and its main follows it there.
+      const web = join(folder, 'web')
+      git(web, 'config', `url.${bares.web}.insteadOf`, `${HOST}/meridian/web.git`)
+      git(web, 'config', 'branch.main.remote', 'origin')
+      git(web, 'config', 'branch.main.merge', 'refs/heads/main')
+      const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+      execFileSync('git', ['clone', '-q', bares.web ?? '', elsewhere])
+      appendFileSync(join(elsewhere, 'later.txt'), 'Later\n')
+      git(elsewhere, 'add', '-A')
+      git(elsewhere, '-c', 'user.name=Else', '-c', 'user.email=else@althar.test', 'commit', '-q', '-m', 'Later')
+      git(elsewhere, 'push', '-q', 'origin', 'main')
+      const github = makeFakeService({ pushUrl: (path) => bares[path.at(-1) ?? ''] ?? '' })
+      github.addRepository(['meridian', 'api'])
+      github.addRepository(['meridian', 'web'])
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const instance = yield* Instance
+        yield* connect()
+        const projects = yield* Projects
+        const plans = yield* Plans
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: folder })
+        const task = yield* projects.createTask({
+          envelope: yield* Runtime.envelope('task.create', {}),
+          projectId: project.projectId,
+          title: 'Share the retry',
+          description: '[lead:finish]',
+          draft: true,
+          repositories: ['api', 'web'],
+        })
+        const worktrees = yield* sql<{ path: string }>`
+        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        const [api = ''] = worktrees.map((worktree) => worktree.path)
+        // Only api changes: web's worktree stays where it started, its host's main, which main here doesn't have.
+        appendFileSync(join(api, 'retry.txt'), 'Retry\n')
+        git(api, 'add', '-A')
+        git(api, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Retry')
+        const planId = yield* plans.propose({
+          projectId: project.projectId as Parameters<typeof plans.propose>[0]['projectId'],
+          taskId: task.taskId,
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          reason: null,
+          actorId: instance.personId,
+        })
+        yield* plans.start(planId, instance.personId)
+        yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready' && all[0].change !== null)
+        assert.deepStrictEqual(
+          (yield* (yield* Queries).thread(task.threadId)).task.here.map((one) => one.repository),
+          [],
+          'web offers no merge here: it has nothing of its own',
+        )
+
+        squashMerge(bares.api ?? '', task.branch)
+        github.mergeByHand(1)
+        yield* (yield* Changes).refresh(task.taskId)
+        yield* until(taskRow(task.taskId), (row) => row?.state === 'done')
+        assert.isFalse((yield* notices(task.threadId)).some((notice) => notice.title?.startsWith('Not done yet') === true))
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
 })
 
 describe('a round of work and a restart', () => {

@@ -91,7 +91,7 @@ test('pairs a phone with This Mac from the homes menu, over HTTPS, and takes it 
     await asking.getByRole('button', { name: 'Remove' }).click()
     await expect(dialog.getByText('Paired with a code')).toBeHidden()
     await page.keyboard.press('Escape')
-    await expect(phones.getByText(/^No phones paired with This (Mac|computer) yet\.$/)).toBeVisible()
+    await expect(phones.getByRole('button', { name: /^Pair a phone\s*Answer your tasks/ })).toBeVisible()
   } finally {
     await electronApp.close()
   }

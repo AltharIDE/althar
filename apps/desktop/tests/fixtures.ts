@@ -1,4 +1,5 @@
 import { isoAfter } from '@althar/testing'
+import { ALL_OFF, type FeatureFlag, type FeatureFlags } from '../src/main/preferences/featureFlags'
 import type {
   HostReach,
   HostRepository,
@@ -1131,6 +1132,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
   const starts = new Set<() => void>()
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
+    listAgentCommands: vi.fn(async () => ({ started: false, said: false, commands: [] })),
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
@@ -1219,7 +1221,10 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
+    getPins: vi.fn(async (): Promise<ReadonlyArray<string>> => []),
     getOlderSettled: vi.fn(async () => []),
+    // A project made in the spring, with nothing merged yet.
+    getProjectPulse: vi.fn(async () => ({ since: '2026-03-02T09:00:00.000Z', days: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [
@@ -1472,6 +1477,32 @@ export const fakePagesHost = (overrides: Partial<PagesHost> = {}): PagesHost => 
   onClosed: () => () => {},
   ...overrides,
 })
+
+/** The feature flags as a host hands them, each off unless given: `set` only where it is a build from source's (`dev`). */
+export const featuresHost = (flags: Partial<FeatureFlags> = {}, dev = false): NonNullable<Host['features']> => {
+  let now: FeatureFlags = { ...ALL_OFF, ...flags }
+  const listeners = new Set<(flags: FeatureFlags) => void>()
+  return {
+    // Copied each time, as the preload's contextBridge hands it over.
+    now: () => ({ ...now }),
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    ...(dev
+      ? {
+          set: vi.fn(async (flag: FeatureFlag, on: boolean) => {
+            now = { ...now, [flag]: on }
+            for (const listener of listeners) listener(now)
+            return now
+          }),
+        }
+      : {}),
+  }
+}
+
+/** A host with the person's Althar account on, as a build from source with its feature flag on hands it. */
+export const accountsOn = (): Partial<Host> => ({ features: featuresHost({ accounts: true }) })
 
 export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   ...keptPreferences(),

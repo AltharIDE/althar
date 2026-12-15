@@ -1,4 +1,5 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import { useTypedTitle } from '../../lib/motion/typedTitle'
@@ -14,12 +15,12 @@ import s from './Asides.module.css'
 /*
  * Asides (a task is a conversation plus parts, "Asides"): quick chats beside
  * the coordinator's conversation, with its tools, kept off the board. Over the
- * conversation, a heading as a lane names itself: the conversation open, which
+ * conversation's top edge floats a pill naming the conversation open, which
  * opens a search over every conversation (by name or by what was said last;
- * those left a week among them, cleared together there); then the latest few
- * others as quiet words, one press each, the coordinator's first while an aside
- * is open; an open aside's ×, and + to start one. In an open aside, its move to
- * the board sits over its composer (AsideMoves).
+ * those left a week among them, cleared together there); while an aside is
+ * open, the way back to the coordinator beside it; an open aside's ×, and + to
+ * start one. In an open aside, its move to the board sits over its composer
+ * (AsideMoves).
  */
 
 /** A title as drawn, typed in where an agent renamed it. */
@@ -46,35 +47,11 @@ export interface Aside {
   running?: boolean
 }
 
-export interface AsideTabsText {
-  label: string
-  coordinator: string
-  newAside: string
-  add: string
-  search: string
-  noneFound: (words: string) => string
-  older: (count: number) => string
-  clearOlder: (count: number) => string
-  /** The ×'s name, for the aside it clears. */
-  clearOne: (title: string) => string
-}
+export type AsidePillText = Words['kit']['thread']['asidePill']
 
-export const asideTabsText: AsideTabsText = {
-  label: 'Conversations',
-  coordinator: 'Coordinator',
-  newAside: 'New aside',
-  add: 'New aside',
-  search: 'Search conversations',
-  noneFound: (words) => `No conversation says “${words}”`,
-  older: (count) => `${count} older`,
-  clearOlder: (count) => (count === 1 ? 'Clear it' : `Clear these ${count}`),
-  clearOne: (title) => `Clear ${title}`,
-}
+export const asidePillText: AsidePillText = words.kit.thread.asidePill
 
-/** The latest others beside the heading, at most. */
-const RECENT = 3
-
-export type AsideTabsProps = RootProps<
+export type AsidePillProps = RootProps<
   'div',
   {
     /** The coordinator's mark, before its name. */
@@ -85,7 +62,7 @@ export type AsideTabsProps = RootProps<
     older?: readonly Aside[]
     /**
      * The one open, by its id; null for the coordinator's conversation. A new one is among `asides` from the moment it is
-     * started, by the id it keeps, so the heading is the one element it has as its title fills in.
+     * started, by the id it keeps, so the pill is the one element it has as its title fills in.
      */
     current: string | null
     onPick: (id: string | null) => void
@@ -100,15 +77,21 @@ export type AsideTabsProps = RootProps<
     newKbd?: string
     /** The keys that open the search, as it says them; the window owns them, and opens it with `searching`. */
     searchKbd?: string
-    /** The search over every conversation is open; without it, the heading opens and shuts it on its own. */
+    /** The search over every conversation is open; without it, the pill opens and shuts it on its own. */
     searching?: boolean
     onSearchingChange?: (open: boolean) => void
     onSearch?: (text: string) => void
-    text?: Partial<AsideTabsText>
+    text?: Partial<AsidePillText>
   }
 >
 
-export function AsideTabs({
+/**
+ * Who the conversation is with, floating over its top edge: the open one's name on a pill, which opens the search over every
+ * conversation, with how many asides there are (a dot where one is at work); while an aside is open, the way back to the
+ * coordinator beside it; at the far end, the open aside's × and + to start one. Nothing else is drawn, so opening one
+ * changes the pill's name and nothing moves.
+ */
+export function AsidePill({
   mark,
   asides,
   older = [],
@@ -126,8 +109,8 @@ export function AsideTabs({
   text,
   className,
   ...rest
-}: AsideTabsProps) {
-  const t = { ...asideTabsText, ...text }
+}: AsidePillProps) {
+  const t = { ...asidePillText, ...text }
   const [own, setOwn] = useState(false)
   const shown = searching ?? own
   const setShown = (next: boolean) => {
@@ -137,17 +120,9 @@ export function AsideTabs({
   }
   const open = [...asides, ...older].find((one) => one.id === current) ?? null
   const name = open === null ? t.coordinator : open.title || t.newAside
-  // Where else to go: the coordinator's first while an aside is open, then the latest named asides; as many as fit.
-  const others = [
-    ...(open === null ? [] : [{ id: null, title: t.coordinator, running: false }]),
-    ...asides.filter((one) => one.id !== current && one.title !== ''),
-  ].slice(0, RECENT)
-  const [place, fitting] = useFitCount(others.map((one) => `${one.id}:${one.title}`).join('|'), others.length)
-  const inSight = others.slice(0, fitting)
-  // At work out of sight: a dot by the heading's chevron.
-  const elsewhere = [...asides, ...older].some(
-    (one) => one.running === true && one.id !== current && !inSight.some((seen) => seen.id === one.id),
-  )
+  const count = asides.length + older.length
+  // At work, and not the one open: a dot in the count.
+  const atWork = [...asides, ...older].some((one) => one.running === true && one.id !== current)
   const clearKey = (id: string) => (event: KeyboardEvent) => {
     if (onClear === undefined || (event.key !== 'Delete' && event.key !== 'Backspace')) return
     event.preventDefault()
@@ -177,7 +152,12 @@ export function AsideTabs({
               {open === null ? mark : open.running === true ? <LiveDot pulse /> : null}
               <span className={s.name}>{open === null || open.title === '' ? name : <Titled title={name} byAgent={open.byAgent} />}</span>
               <Icon name="chevronD" size={12} className={s.chev} />
-              {elsewhere && <LiveDot pulse />}
+              {count > 0 && (
+                <span className={s.count} title={t.count(count)} aria-hidden>
+                  {atWork && <LiveDot pulse />}
+                  {count}
+                </span>
+              )}
             </button>
           }
         >
@@ -198,69 +178,27 @@ export function AsideTabs({
             }}
           />
         </Popover>
-        <div ref={place} className={s.recents}>
-          {inSight.map((one) => (
-            <button
-              key={one.id ?? 'coordinator'}
-              type="button"
-              role="tab"
-              aria-selected={false}
-              className={s.recent}
-              data-aside={one.id ?? undefined}
-              title={one.title}
-              onClick={() => onPick(one.id)}
-              {...(one.id === null ? {} : { onKeyDown: clearKey(one.id) })}
-            >
-              {one.id === null ? mark : one.running === true ? <LiveDot pulse /> : null}
-              <span className={s.title}>
-                <Titled title={one.title} byAgent={'byAgent' in one ? one.byAgent : null} />
-              </span>
-            </button>
-          ))}
-        </div>
+        {open !== null && (
+          <button type="button" role="tab" aria-selected={false} className={s.back} onClick={() => onPick(null)}>
+            <Icon name="chevronL" size={12} />
+            {t.coordinator}
+          </button>
+        )}
       </div>
       {open !== null && onClear !== undefined && (
-        <IconButton icon="close" size="small" label={t.clearOne(name)} onClick={() => onClear(open.id)} />
+        <IconButton icon="close" size="small" label={t.clearOne(name)} className={s.float} onClick={() => onClear(open.id)} />
       )}
       <IconButton
         icon="plus"
         size="small"
         label={t.add}
         tooltipAlign="end"
+        className={s.float}
         {...(newKbd === undefined ? {} : { kbd: newKbd })}
         onClick={onNew}
       />
     </div>
   )
-}
-
-/**
- * How many of `total` things fit their place: drawn, and while they overflow it one fewer, before the frame is painted;
- * the place grown, all are tried again. `key` names what they are, so new ones are all tried.
- */
-function useFitCount(key: string, total: number) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [fit, setFit] = useState({ key, count: total, width: 0 })
-  if (fit.key !== key) setFit({ key, count: total, width: fit.width })
-  const count = Math.min(fit.key === key ? fit.count : total, total)
-  useLayoutEffect(() => {
-    const place = ref.current
-    if (place !== null && count > 0 && place.scrollWidth > place.clientWidth + 1) setFit((was) => ({ ...was, count: count - 1 }))
-  }, [count, key, fit.width])
-  useEffect(() => {
-    const place = ref.current
-    if (place === null) return
-    const sizes = new ResizeObserver(() =>
-      setFit((was) => {
-        const width = place.clientWidth
-        if (Math.abs(width - was.width) < 1) return was
-        return { ...was, width, count: width > was.width ? Number.MAX_SAFE_INTEGER : was.count }
-      }),
-    )
-    sizes.observe(place)
-    return () => sizes.disconnect()
-  }, [])
-  return [ref, count] as const
 }
 
 /* ---------- The search over every conversation ---------- */
@@ -320,7 +258,7 @@ const rowsOf = (
   asides: readonly Aside[],
   older: readonly Aside[],
   coordinatorWords: readonly string[],
-  t: AsideTabsText,
+  t: AsidePillText,
   query: string,
 ): Row[] => {
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -387,7 +325,7 @@ function Search({
   older: readonly Aside[]
   current: string | null
   coordinatorWords?: readonly string[]
-  t: AsideTabsText
+  t: AsidePillText
   kbd?: string
   onClearOlder?: (ids: readonly string[]) => void
   onChoose: (id: string | null) => void
@@ -510,13 +448,9 @@ function Search({
 
 /* oxlint-enable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus */
 
-export interface AsideMovesText {
-  makeTask: string
-}
+export type AsideMovesText = Words['kit']['thread']['asideMoves']
 
-export const asideMovesText: AsideMovesText = {
-  makeTask: 'Make it a task',
-}
+export const asideMovesText: AsideMovesText = words.kit.thread.asideMoves
 
 export type AsideMovesProps = RootProps<
   'div',

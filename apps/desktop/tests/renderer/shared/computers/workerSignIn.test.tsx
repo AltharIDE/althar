@@ -8,14 +8,17 @@ import type { WorkerAgent, WorkerCheck, WorkerSignInEvent, WorkersHost } from '.
 import { keys } from '../../../../src/renderer/data/reads'
 import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
 import {
+  checkedAgents,
   checkedUnready,
   checkedWorker,
   checkText,
+  computerWorkerOf,
   unreadyOf,
   useRemoveWorker,
   useWorkerCheck,
   useWorkerProjects,
   useWorkerSignIn,
+  workerStateOf,
 } from '../../../../src/renderer/shared/computers/useWorkers'
 import { fakeClient, fakeHost } from '../../../fixtures'
 import { servicesFor } from '../../../render'
@@ -311,5 +314,90 @@ describe('Check again on a worker’s sandbox problem', () => {
     act(() => result.current.check({ ...blocked, ssh: undefined }))
     expect(check).toHaveBeenCalledTimes(3)
     expect(view()).toEqual({ kind: 'unsaid' })
+  })
+})
+
+describe('Check again on an agent signed in on a worker that couldn’t start', () => {
+  const said = (agents: NonNullable<NonNullable<HomeWorker['readiness']>['agents']>): HomeWorker => ({
+    ...box,
+    signedIn: ['claude-code'],
+    readiness: { sandbox: { starts: true }, tools: [], models: [], agents },
+  })
+  const failing = said([{ providerId: 'claude-code', starts: false, problem: 'Invalid API key · Please run /login' }])
+  const starts = said([{ providerId: 'claude-code', starts: true }])
+  const claude = { id: 'claude-code', name: 'Claude Code', signedIn: true }
+  /** Its row as Settings › Computers shows it, with the press as it stands. */
+  const rowOf = (worker: HomeWorker, view: Parameters<typeof checkedAgents>[1]) =>
+    checkedAgents(computerWorkerOf(checkedWorker(worker, view), (id) => id, true).agents, view, 'box').find(
+      (agent) => agent.id === 'claude-code',
+    )
+
+  it('runs the worker’s whole check, says so at once, and takes it as started until the home says so too', async () => {
+    let answer: (agents: WorkerCheck['agents']) => void = () => undefined
+    const agents = vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve)))
+    const check = vi.fn(async () => null)
+    const { bridge } = bridgeOf(agents, check)
+    const { result } = hosted(useWorkerCheck, fakeHost({ workers: bridge }))
+    const view = () => result.current.checks.get(box.workerId)
+    act(() => result.current.check(failing))
+    // Its sandbox starts, so it is the agents that are checked: each signed in, started once.
+    expect(agents).toHaveBeenCalledWith('althar@box:2222')
+    expect(check).not.toHaveBeenCalled()
+    expect(rowOf(failing, view())).toMatchObject({ started: false, problem: 'Invalid API key · Please run /login', checking: true })
+    act(() => result.current.confirmed([failing]))
+    expect(view()).toEqual({ kind: 'checking' })
+    await act(async () => answer([{ ...claude, started: true }]))
+    // It starts now: the worker takes a task at once, though the home hasn't heard yet.
+    expect(rowOf(failing, view())).toMatchObject({ started: true })
+    expect(rowOf(failing, view())).not.toHaveProperty('note')
+    expect(workerStateOf(checkedWorker(failing, view()))).toBe('free')
+    act(() => result.current.confirmed([failing]))
+    expect(view()).toBeDefined()
+    act(() => result.current.confirmed([starts]))
+    expect(view()).toBeUndefined()
+  })
+
+  it('says it still can’t start, with why as the check found it; signed out, where it found that; and why it couldn’t check', async () => {
+    const answers: Array<() => Promise<WorkerCheck['agents']>> = [
+      async () => [{ ...claude, started: false, message: 'OAuth token has expired.' }],
+      async () => [{ ...claude, signedIn: false }],
+      async () => {
+        throw new Error('Unreachable')
+      },
+      async () => [],
+    ]
+    const agents = vi.fn(() => (answers.shift() ?? (async () => []))())
+    const { bridge } = bridgeOf(agents)
+    const { result } = hosted(useWorkerCheck, fakeHost({ workers: bridge }))
+    const view = () => result.current.checks.get(box.workerId)
+    act(() => result.current.check(failing))
+    await waitFor(() => expect(view()?.kind).toBe('agents'))
+    expect(rowOf(failing, view())).toMatchObject({ problem: 'OAuth token has expired.', note: checkText.stillFails })
+    expect(workerStateOf(checkedWorker(failing, view()))).toBe('unready')
+    // The home agreeing it fails keeps the line, until the next press.
+    act(() => result.current.confirmed([failing]))
+    expect(view()?.kind).toBe('agents')
+    // Signed out there: its row offers its sign-in, held until the home says so too.
+    act(() => result.current.check(failing))
+    await waitFor(() => expect(view()).toMatchObject({ kind: 'agents', agents: [{ signedIn: false }] }))
+    expect(rowOf(failing, view())).toMatchObject({ signedIn: false })
+    expect(rowOf(failing, view())).not.toHaveProperty('note')
+    act(() => result.current.confirmed([failing]))
+    expect(view()?.kind).toBe('agents')
+    act(() => result.current.confirmed([{ ...failing, signedIn: [] }]))
+    expect(view()).toBeUndefined()
+    act(() => result.current.check(failing))
+    await waitFor(() => expect(view()).toEqual({ kind: 'failed' }))
+    expect(rowOf(failing, view())?.note).toBe('Couldn’t check box over SSH. Althar’s log says why.')
+    // A release that doesn't say its check: the home's reads stand, with why nothing changed.
+    act(() => result.current.check(failing))
+    await waitFor(() => expect(view()).toEqual({ kind: 'unsaid' }))
+    expect(rowOf(failing, view())).toMatchObject({
+      started: false,
+      note: 'box’s release doesn’t say what its check found. Update it, then check again.',
+    })
+    // Its note goes once the home says it starts after all.
+    act(() => result.current.confirmed([starts]))
+    expect(view()).toBeUndefined()
   })
 })

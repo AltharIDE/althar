@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { keys } from '../../../../src/renderer/data/reads'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { AccountRelay, ComputersRelay, RelayOfferHere } from '../../../../src/renderer/shared/relay/RelayPlaces'
-import { fakeClient, fakeHost, onLinuxHome } from '../../../fixtures'
+import { accountsOn, fakeClient, fakeHost, onLinuxHome } from '../../../fixtures'
 import { servicesFor, withServices } from '../../../render'
 
 /*
@@ -24,6 +24,9 @@ const CODE: CloudSignInState = {
   link: 'https://althar.ai/device?code=KX4-27Q',
   expiresAt: isoAfter(600_000),
 }
+
+/** A window with the person's Althar account on, as its feature flag (main/preferences/featureFlags.ts) has it, and the relay with it. */
+const on = (given: Parameters<typeof fakeHost>[0] = {}) => fakeHost({ ...accountsOn(), ...given })
 
 const reach = (given: Partial<RelayReach> = {}): RelayReach => ({ switchable: true, on: false, state: 'off', ...given })
 
@@ -44,7 +47,7 @@ const relayHome = (first: RelayReach) => {
 describe('the relay on Your account', () => {
   it('turns on at once with its switch, and stands as the home answers', async () => {
     const home = relayHome(reach({ missed: { deviceId: 'dev_1', name: 'Mara’s iPhone', at: Date.now() } }))
-    withServices(<AccountRelay />, fakeClient(home.calls).client)
+    withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
     const card = await screen.findByRole('region', { name: /from anywhere/ })
     // A phone that tried from away while it was off is said under the switch.
@@ -62,7 +65,7 @@ describe('the relay on Your account', () => {
 
   it('goes back to how it stood where the home refuses, in the home’s words', async () => {
     const home = relayHome(reach())
-    withServices(<AccountRelay />, fakeClient(home.calls).client)
+    withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
     await userEvent.click(await screen.findByRole('switch', { name: /from anywhere/ }))
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
@@ -74,7 +77,7 @@ describe('the relay on Your account', () => {
 
   it('offers a new key where another computer took its place', async () => {
     const home = relayHome(reach({ on: true, state: 'copied' }))
-    withServices(<AccountRelay />, fakeClient(home.calls).client)
+    withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
     await userEvent.click(await screen.findByRole('button', { name: 'Make a new key' }))
     expect(home.calls.newRelayKey).toHaveBeenCalled()
@@ -86,7 +89,7 @@ describe('the relay on Your account', () => {
 
   it('says a press the runtime never answered in the window’s words, not what broke inside it', async () => {
     const home = relayHome(reach({ on: true, state: 'copied' }))
-    withServices(<AccountRelay />, fakeClient(home.calls).client)
+    withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
     await userEvent.click(await screen.findByRole('button', { name: 'Make a new key' }))
     home.refuse(new Error('port closed'))
@@ -96,13 +99,13 @@ describe('the relay on Your account', () => {
   })
 
   it('reads a relay stopped without its words as refused', async () => {
-    withServices(<AccountRelay />, fakeClient(relayHome(reach({ on: true, state: 'stopped' })).calls).client)
+    withServices(<AccountRelay />, fakeClient(relayHome(reach({ on: true, state: 'stopped' })).calls).client, on())
     expect(await screen.findByText('Althar’s relay refused this computer.')).toBeTruthy()
   })
 
   it('offers nothing where the home runs no relay of its own, or the window is on another computer’s home', async () => {
     const hosts = relayHome(reach({ switchable: false, on: true, state: 'on' }))
-    const { container } = withServices(<AccountRelay />, fakeClient(hosts.calls).client)
+    const { container } = withServices(<AccountRelay />, fakeClient(hosts.calls).client, on())
     await waitFor(() => expect(hosts.calls.getRelayReach).toHaveBeenCalled())
     expect(container.innerHTML).toBe('')
 
@@ -111,7 +114,7 @@ describe('the relay on Your account', () => {
     const other = withServices(
       <AccountRelay />,
       fakeClient({ ...away.calls, connection: studio.connection }).client,
-      fakeHost({ homes: studio.homes }),
+      on({ homes: studio.homes }),
     )
     await waitFor(() => expect(away.calls.getRelayReach).toHaveBeenCalled())
     expect(other.container.innerHTML).toBe('')
@@ -122,7 +125,7 @@ describe('the band at the head of Computers', () => {
   it('signs in in place, with the code under it', async () => {
     const home = relayHome(reach({ on: true, state: 'signed_out', why: 'lapsed' }))
     const startCloudSignIn = vi.fn(async () => ({ flowId: 'cloud_1', state: CODE }))
-    withServices(<ComputersRelay />, fakeClient({ ...home.calls, startCloudSignIn }).client)
+    withServices(<ComputersRelay />, fakeClient({ ...home.calls, startCloudSignIn }).client, on())
 
     const band = await screen.findByRole('region', { name: /from anywhere/ })
     expect(within(band).getByText(/Your sign-in here ran out/)).toBeTruthy()
@@ -136,7 +139,7 @@ describe('the band at the head of Computers', () => {
 
   it('turns on from the band where it is off', async () => {
     const home = relayHome(reach())
-    withServices(<ComputersRelay />, fakeClient(home.calls).client)
+    withServices(<ComputersRelay />, fakeClient(home.calls).client, on())
 
     await userEvent.click(await screen.findByRole('button', { name: 'Reach it from anywhere' }))
     expect(home.calls.setRelayReach).toHaveBeenCalledWith({ on: true })
@@ -145,7 +148,7 @@ describe('the band at the head of Computers', () => {
 
   it('reads the relay again as the person signs in elsewhere in the window', async () => {
     const home = relayHome(reach({ state: 'signed_out' }))
-    const services = servicesFor(fakeClient(home.calls).client)
+    const services = servicesFor(fakeClient(home.calls).client, on())
     render(
       <ServicesProvider value={services}>
         <ComputersRelay />
@@ -163,7 +166,7 @@ describe('the band at the head of Computers', () => {
 describe('the line at the foot of Pair a phone and Add a worker', () => {
   it('turns on from a worker’s foot, and says once that it’s on', async () => {
     const home = relayHome(reach())
-    withServices(<RelayOfferHere at="worker" />, fakeClient(home.calls).client)
+    withServices(<RelayOfferHere at="worker" />, fakeClient(home.calls).client, on())
 
     expect(await screen.findByText(/Only a worker on this Mac’s network reaches it/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Reach it from anywhere' }))
@@ -176,11 +179,28 @@ describe('the line at the foot of Pair a phone and Add a worker', () => {
   it('signs in from a phone’s foot while signed out, the code holding its place', async () => {
     const home = relayHome(reach({ state: 'signed_out' }))
     const startCloudSignIn = vi.fn(async () => ({ flowId: 'cloud_1', state: CODE }))
-    withServices(<RelayOfferHere at="phone" />, fakeClient({ ...home.calls, startCloudSignIn }).client)
+    withServices(<RelayOfferHere at="phone" />, fakeClient({ ...home.calls, startCloudSignIn }).client, on())
 
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
     expect(startCloudSignIn).toHaveBeenCalled()
     expect(await screen.findByText('Code K X 4 2 7 Q')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+  })
+})
+
+describe('with Accounts off, as its feature flag is until it ships', () => {
+  it('offers the relay nowhere, and never reads it from the home', async () => {
+    const home = relayHome(reach())
+    const { container } = withServices(
+      <>
+        <AccountRelay />
+        <ComputersRelay />
+        <RelayOfferHere at="phone" />
+        <RelayOfferHere at="worker" />
+      </>,
+      fakeClient(home.calls).client,
+    )
+    expect(container.innerHTML).toBe('')
+    expect(home.calls.getRelayReach).not.toHaveBeenCalled()
   })
 })

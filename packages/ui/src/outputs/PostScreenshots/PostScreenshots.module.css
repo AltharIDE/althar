@@ -73,10 +73,14 @@
   cursor: pointer;
   transition:
     box-shadow var(--fast) var(--ease),
-    opacity var(--fast) var(--ease);
+    opacity var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .thumb:hover {
   box-shadow: 0 0 0 1px var(--line-3);
+}
+.thumb:active {
+  transform: scale(var(--scale-press));
 }
 .thumb:focus-visible {
   outline: 1.5px solid var(--signal);

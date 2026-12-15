@@ -25,7 +25,7 @@ test('waits on the home and in its thread with the lead’s question, not as don
 
     // On the home, it waits on the person with the lead's question, and no Ready to accept.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
-    const needs = page.getByRole('region', { name: /needs? you/ })
+    const needs = page.getByRole('region', { name: 'Needs you' })
     const card = needs.getByRole('article').filter({ hasText: 'Compact the ADRs' })
     await expect(card).toBeVisible()
     await expect(card.getByText('Waiting on you', { exact: true })).toBeVisible()
@@ -58,7 +58,7 @@ test('closes the lead’s Waiting on you card when the person answers in the com
     await openFirstProject(electronApp, page, repo)
     await startTask(page, 'Compact the ADRs', '[lead:wait-for-person]')
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
-    const needs = page.getByRole('region', { name: /needs? you/ })
+    const needs = page.getByRole('region', { name: 'Needs you' })
     const card = needs.getByRole('article').filter({ hasText: 'Compact the ADRs' })
     await expect(card.getByText('Waiting on you', { exact: true })).toBeVisible()
     await card.getByRole('button', { name: 'Open' }).click()

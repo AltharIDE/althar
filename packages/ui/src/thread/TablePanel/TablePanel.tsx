@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent, type UIEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { useControlled } from '../../lib/dom/controlled'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
@@ -15,41 +17,9 @@ import { Table } from '../Table/Table'
 import s from './TablePanel.module.css'
 
 /** A CSV or TSV in the side panel: as a table, its rows read as the person nears their end, or its source. */
-export interface TablePanelText extends SidePanelText {
-  open: string
-  /** Its ways to show: as a table, or its source as written. */
-  show: string
-  table: string
-  tableTip: string
-  source: string
-  sourceTip: string
-  /** The key through them. */
-  showKey: string
-  /** How many rows it has past its head. */
-  rows: (n: number) => string
-  /** The rows it shows of more than it holds: the first so many of all of them. */
-  held: (shown: number, total: number) => string
-  /** A table with nothing in it. */
-  empty: string
-  /** Its source can't be read: too large to show as written, or gone. */
-  unsourced: string
-  copy?: Partial<CopyButtonText>
-}
+export type TablePanelText = SidePanelText & Words['kit']['thread']['tablePanel'] & { copy?: Partial<CopyButtonText> }
 
-export const tablePanelText: TablePanelText = {
-  ...sidePanelText,
-  open: 'Open in editor',
-  show: 'Show',
-  table: 'Table',
-  tableTip: 'As a table',
-  source: 'Source',
-  sourceTip: 'The file, as written',
-  showKey: 'm',
-  rows: (n) => (n === 1 ? '1 row' : `${n.toLocaleString('en')} rows`),
-  held: (shown, total) => `The first ${shown.toLocaleString('en')} of ${total.toLocaleString('en')} rows show here.`,
-  empty: 'Nothing in this file.',
-  unsourced: 'This file can’t be shown as written here. Open it in your editor.',
-}
+export const tablePanelText: TablePanelText = { ...sidePanelText, ...words.kit.thread.tablePanel }
 
 export type TableWay = 'table' | 'source'
 

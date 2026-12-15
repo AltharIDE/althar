@@ -291,3 +291,54 @@
 .troubled {
   color: var(--danger);
 }
+
+/* ---- a worker on one line: its name, and its load at its end; ink, offline in grey ---- */
+.markLine {
+  margin-top: 0;
+  align-self: center;
+}
+.line {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.line > .title {
+  flex: 0 1 auto;
+}
+.away {
+  color: var(--t-3);
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.meterName {
+  font-size: 10px;
+  color: var(--t-3);
+}
+.meterTrack {
+  display: flex;
+  width: 28px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--chip);
+  overflow: hidden;
+}
+.meterFill {
+  background: var(--t-3);
+  border-radius: 99px;
+}
+.usage > .figure {
+  min-width: 34px;
+  text-align: right;
+}
+/* near its whole, the meter warns */
+.meterHigh {
+  background: var(--danger, var(--t-2));
+}

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import type { Fields } from '@althar/runtime/logFile'
 import { sshArguments } from '@althar/transport-node'
+import { words } from '@althar/words'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
 import type { SshHomeTarget } from '../../homes/homes'
@@ -283,19 +284,19 @@ export const workerSetups = (
     // Its deadline, before what SSH exits with when stopped (255, as for a connection that failed).
     if (ran.timedOut === true && late !== undefined && !events.some((one) => one.state === 'failed')) throw late()
     if (ran.code === 255 && !events.some((one) => one.state === 'failed')) {
-      const words = lastWords(ran.stderr)
-      if (/HOST IDENTIFICATION HAS CHANGED/i.test(ran.stderr)) throw new Stopped('HostKeyChanged', STEP.reach, words)
+      const last = lastWords(ran.stderr)
+      if (/HOST IDENTIFICATION HAS CHANGED/i.test(ran.stderr)) throw new Stopped('HostKeyChanged', STEP.reach, last)
       if (/Host key verification failed|No .*host key is known/i.test(ran.stderr)) throw new Unknown(await scan(target, signal))
       if (/Permission denied|Authentication failed|no supported authentication methods/i.test(ran.stderr))
-        throw new Stopped('AuthFailed', STEP.reach, words)
-      throw new Stopped('Unreachable', STEP.reach, words)
+        throw new Stopped('AuthFailed', STEP.reach, last)
+      throw new Stopped('Unreachable', STEP.reach, last)
     }
     const failed = events.find((one) => one.state === 'failed')
     if (failed !== undefined) {
       const step = (STEP as Record<string, number>)[failed.step] ?? STEP.start
       // Its words, or the line that puts it right, as LingerOff gives it.
-      const words = typeof failed.message === 'string' ? failed.message : typeof failed.command === 'string' ? failed.command : undefined
-      throw new Stopped(typeof failed.code === 'string' ? failed.code : 'Failed', step, words)
+      const why = typeof failed.message === 'string' ? failed.message : typeof failed.command === 'string' ? failed.command : undefined
+      throw new Stopped(typeof failed.code === 'string' ? failed.code : 'Failed', step, why)
     }
     return { ...ran, events }
   }
@@ -379,7 +380,7 @@ export const workerSetups = (
     if (look === undefined) throw new Stopped('Unreachable', STEP.reach)
     const arch = typeof look.arch === 'string' ? look.arch : 'x64'
     set({ at: STEP.look })
-    const facts = `Linux · ${arch} · ${Math.round((typeof look.freeKiB === 'number' ? look.freeKiB : 0) / 1_048_576)} GB free`
+    const facts = words.main.app.workerSetup.facts(arch, Math.round((typeof look.freeKiB === 'number' ? look.freeKiB : 0) / 1_048_576))
     set({ facts })
     say(facts)
     // A regular login without lingering would stop the worker as this login ends: turned on here where it may be, else
@@ -393,10 +394,10 @@ export const workerSetups = (
     if (look.root === true) {
       // As a home is, a worker runs as a user of its own, reached with the key that logged in.
       const key = await acceptedKey(target, probed.stderr, signal)
-      say('useradd --create-home althar · your SSH key to ~althar/.ssh/authorized_keys · loginctl enable-linger althar')
+      say(words.main.app.workerSetup.makeUser)
       const made = await bootstrap(target, 'root-login', [key], signal)
       if (made.events.some((one) => one.step === 'setup' && one.state === 'done' && one.sandboxRule === true))
-        say('AppArmor: bubblewrap may make namespaces for the worker (/etc/apparmor.d/althar-worker-bwrap)')
+        say(words.main.app.workerSetup.sandboxRule)
       target = { ...target, target: `althar@${hostOf(target.target)}` }
       set({ target })
       say(`$ ssh ${target.target}`)
@@ -430,17 +431,17 @@ export const workerSetups = (
       })
       const key = ran.events.find((one) => one.step === 'key' && one.state === 'done')
       if (typeof key?.publicKey !== 'string') throw new Stopped('NoWorker', STEP.get)
-      say(`althar-worker ${release.version}: checked against Althar’s release key`)
+      say(words.main.app.workerSetup.checked(release.version))
       return key.publicKey
     }
     try {
-      say(`Release ${release.version}: downloading on the machine`)
+      say(words.main.app.workerSetup.downloading(release.version))
       return await install('download', base?.url ?? release.url)
     } catch (error) {
       if (!(error instanceof Stopped) || error.code !== 'CannotDownload') throw error
     }
     // It can't download it: sent from here instead, into a folder the machine made for it.
-    say(`Release ${release.version}: sending from this computer`)
+    say(words.main.app.workerSetup.sending(release.version))
     set({ sending: true })
     const prepared = await bootstrap(target, 'worker-prepare-upload', signed.slice(1), signal)
     const started = prepared.events.find((one) => one.step === 'get' && one.state === 'started')
@@ -497,7 +498,7 @@ export const workerSetups = (
           .map((agent) => `${agent.id}:${agent.started === undefined ? 'signed out' : agent.started ? 'started' : 'failed'}`)
           .join(' '),
       })
-    if (check !== undefined && !check.sandbox.starts) say(`Sandbox: ${check.sandbox.problem}`)
+    if (check !== undefined && !check.sandbox.starts) say(words.main.app.workerSetup.sandbox(String(check.sandbox.problem)))
     set({ phase: 'done', at: ready ? STEP.check + 1 : STEP.check, checking: false, ...(check === undefined ? {} : { check }) })
   }
 
@@ -622,7 +623,7 @@ export const workerSetups = (
           if (setup.phase !== 'trust' || pendingKey === undefined) return
           const kept = (await system.readFile(pendingKey.file).catch(() => null)) ?? ''
           await system.writeFile(pendingKey.file, `${kept}${kept === '' || kept.endsWith('\n') ? '' : '\n'}${pendingKey.line}\n`)
-          say(`Trusted ${setup.hostKey?.fingerprint ?? 'its key'}: added to ${pendingKey.file}`)
+          say(words.main.app.workerSetup.trusted(setup.hostKey?.fingerprint ?? null, pendingKey.file))
           pendingKey = undefined
           return begin()
         }
@@ -631,7 +632,7 @@ export const workerSetups = (
           set({ phase: 'running', at: STEP.start })
           return go(async (signal) => {
             const grant = Buffer.from(JSON.stringify(action.grant)).toString('base64url')
-            say(`Signed by the home as ${action.grant.workerId}: starting the worker’s service`)
+            say(words.main.app.workerSetup.signed(action.grant.workerId))
             const ran = await bootstrap(setup!.target, 'worker-enroll', [grant, here ? '1' : '0'], signal, {
               timeout: 5 * 60_000,
               event: (one) => {
@@ -654,7 +655,11 @@ export const workerSetups = (
               if (one.step === 'check' && one.state === 'done') last = one
             }
             try {
-              say(action.kind === 'sandbox' ? `$ sudo -n sh -c '…' on ${setup!.name}` : `Checking ${setup!.name} again`)
+              say(
+                action.kind === 'sandbox'
+                  ? words.main.app.workerSetup.sandboxCommand(setup!.name)
+                  : words.main.app.workerSetup.checkingAgain(setup!.name),
+              )
               const ran = await bootstrap(setup!.target, action.kind === 'sandbox' ? 'worker-sandbox' : 'worker-check', [], signal, {
                 timeout: 5 * 60_000,
                 event: keep,
@@ -677,7 +682,7 @@ export const workerSetups = (
           if (setup.phase !== 'done' || setup.reaching === true) return
           set({ reaching: true })
           return go(async (signal) => {
-            say(`Checking whether ${setup!.name} reaches its home`)
+            say(words.main.app.workerSetup.checkingReach(setup!.name))
             try {
               const workerId = setup!.workerId
               if (workerId === undefined) return set({ reaching: false })
@@ -707,13 +712,10 @@ export const workerSetups = (
     },
     /**
      * The worker's agents and their sign-ins, by its whole check over SSH: each signed in started once, as a task would
-     * start it, which also says its models to the home. One that can't say whether it is signed in (Junie, Qwen Code, Mistral
-     * Vibe, signed in in a terminal) is signed in only once it starts.
+     * start it, which also says its models to the home, and whether it did, with why where not. One that can't say whether
+     * it is signed in (Junie, Qwen Code, Mistral Vibe, signed in in a terminal) is signed in only once it starts.
      */
-    agents: async (ssh: string) => {
-      const check = await checkOver(ssh)
-      return (check?.agents ?? []).map(({ id, name, signedIn }) => ({ id, name, signedIn }))
-    },
+    agents: async (ssh: string) => (await checkOver(ssh))?.agents ?? [],
     /**
      * The worker's sandbox, by its check run now over SSH, as Check again runs it: said as soon as the check sees it, while
      * the rest of the check (each agent started) goes on there. Null from a release that doesn't say it; it fails where the
@@ -790,7 +792,7 @@ export const workerSetups = (
               code: textOf(one.code),
               message: forTheLog(textOf(one.message), 3),
             })
-            said({ kind: 'failed', message: typeof one.message === 'string' ? one.message : 'The sign-in stopped.' })
+            said({ kind: 'failed', message: typeof one.message === 'string' ? one.message : words.main.app.workerSetup.signInStopped })
           }
         }
       })
@@ -804,7 +806,7 @@ export const workerSetups = (
         if (signingIn?.controller === controller) signingIn = undefined
         if (code === 255 && !controller.signal.aborted)
           log.warn('Worker sign-in couldn’t reach the worker', { target: ssh, agent, exit: code, stderr: forTheLog(stderr) })
-        if (code === 255 && !controller.signal.aborted) said({ kind: 'failed', message: 'The worker couldn’t be reached over SSH.' })
+        if (code === 255 && !controller.signal.aborted) said({ kind: 'failed', message: words.main.app.workerSetup.signInUnreachable })
       })
       signingIn = { controller, write: (line) => child.stdin.write(`${line}\n`) }
       return Promise.resolve()

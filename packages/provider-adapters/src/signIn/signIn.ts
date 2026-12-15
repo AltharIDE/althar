@@ -48,14 +48,15 @@ export const signInCheck = (
       // A command that lives out on the device (a Flatpak's host) is run there, with what this assembled.
       const launched = spec.onDevice === undefined ? spec : spec.onDevice({ env })
       execFile(launched.command, [...launched.args], { timeout: 15_000, env, windowsHide: true }, (error, stdout, stderr) => {
-        if (error !== null && typeof error.code !== 'number') return again === undefined ? resume(Effect.succeed(unknown)) : again()
+        // A missing command or a timeout is no rejection: the plain command would ask the service every account shares.
+        if (error !== null && typeof error.code !== 'number') return resume(Effect.succeed(unknown))
         const exitCode = error === null ? 0 : typeof error.code === 'number' ? error.code : null
         const output = `${stdout}\n${stderr}`
         // Its own server didn't start in time (OpenCode 2's private one, loading the person's plugins): the same, asked again.
         if (exitCode !== 0 && tries > 0 && agent.notStarted?.(output) === true) return run(spec, again, tries - 1)
         const signedIn = agent.signIn.read(output, exitCode)
-        // The fallback is for a version that rejects the first's flags: one that answered, even with nothing to read, said what it knows.
-        if (signedIn === undefined && exitCode !== 0 && again !== undefined) return again()
+        // The fallback is for a version that rejects the first's flags: one that answered, even with nothing to read, or failed another way, said what it knows.
+        if (again !== undefined && agent.signIn.statusRejected?.(output, exitCode) === true) return again()
         const providers = agent.signIn.providers?.read(output) ?? []
         const endsAt = agent.signIn.endsAt?.(output)
         resume(

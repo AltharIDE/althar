@@ -5,11 +5,13 @@ import type { AgentStatus, Preset } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Field, FieldArea, FormRow, Segmented, Switch, Problem } from '@althar/ui/primitives'
 import { SettingList, SettingRow } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useGoneAtOnce } from '../../../data/goneAtOnce'
 import { canCall } from '../../../data/client'
 import { useServices } from '../../../data/Services'
 import { ModelChoice, type ModelChoiceProps } from '../../../shared/models/ModelChoice'
+import { presetAbout, presetName } from '../../../shared/words/presets'
 
 /*
  * The person's presets (a task is a conversation plus parts, "Presets"):
@@ -25,40 +27,7 @@ import { ModelChoice, type ModelChoiceProps } from '../../../shared/models/Model
 type Parts = Preset['parts']
 type Choice = ModelChoiceProps['value']
 
-export const presetsText = {
-  title: 'Presets',
-  builtIn: 'Built in',
-  tuned: 'Tuned',
-  edit: 'Edit',
-  tune: 'Tune',
-  reset: 'Reset',
-  lead: 'Lead',
-  reviewer: 'Reviewer',
-  picked: 'Picked for each task',
-  pickedNote: 'By your defaults and the coordinator’s choice, as for any task.',
-  setOne: 'Choose a model',
-  unset: 'Back to picked for each task',
-  remove: 'Remove',
-  save: 'Save',
-  cancel: 'Cancel',
-  none: 'Save one from any task’s menu, or keep the one the coordinator offers.',
-  keptTo: (project: string) => `Only in ${project}`,
-  name: 'Name',
-  workspace: 'Works in',
-  checked: 'Checked by',
-  end: 'Ends',
-  shelf: 'Sits',
-  brief: 'Brief',
-  briefNote: 'A few lines its lead reads first.',
-  team: (lead: string | null, reviewer: string | null) =>
-    `Led by ${lead ?? 'the lead the coordinator picks'}${reviewer === null ? '' : `, reviewed by ${reviewer}`}. Change them on a task, then save it again.`,
-  onlyIn: (project: string) => `Only in ${project}`,
-  onlyInNote: 'Kept to the project of the task it was saved from; off, it works in every project.',
-  workspaces: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
-  checks: { before: 'Before it ships', after: 'After it merges', none: 'Nobody' },
-  ends: { project: 'As the project says', draft: 'Draft pull request', ready: 'Ready for review', none: 'Here' },
-  shelves: { board: 'The board', scratch: 'Scratch' },
-} as const
+export const presetsText = words.app.settings.presets
 
 const PRESETS = ['presets'] as const
 
@@ -165,8 +134,8 @@ function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: Reado
   )
 }
 
-const options = <K extends string>(words: Readonly<Record<K, string>>) =>
-  (Object.keys(words) as Array<K>).map((value) => ({ value, label: words[value] }))
+const options = <K extends string>(labels: Readonly<Record<K, string>>) =>
+  (Object.keys(labels) as Array<K>).map((value) => ({ value, label: labels[value] }))
 
 /** One of the person's presets, as its row opens to edit it. */
 function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }) {
@@ -247,7 +216,8 @@ function useResetAtOnce(items: ReadonlyArray<Preset> | undefined) {
   }
   const asBuilt = (one: Preset): Preset => {
     if (!held.has(one.id) || one.asBuilt === undefined) return one
-    const { tuned: _tuned, asBuilt: built, ...rest } = one
+    // The built-in names no model: the names that came with its tuning go with it.
+    const { tuned: _tuned, asBuilt: built, leadName: _lead, reviewerName: _reviewer, ...rest } = one
     return { ...rest, parts: built.parts, about: built.about }
   }
   return {
@@ -283,8 +253,8 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
       {presets.map((preset) => (
         <SettingRow
           key={preset.id}
-          title={preset.name}
-          note={preset.keptTo === undefined ? preset.about : `${presetsText.keptTo(preset.keptTo)}. ${preset.about}`}
+          title={presetName(preset)}
+          note={preset.keptTo === undefined ? presetAbout(preset) : presetsText.keptToAbout(preset.keptTo, presetAbout(preset))}
           glyph={<Icon name="list" size={15} />}
           {...(editing === preset.id
             ? {

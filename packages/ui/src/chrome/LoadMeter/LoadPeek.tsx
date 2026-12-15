@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -17,7 +19,6 @@ import {
   type LoadRow,
   type LoadWorker,
   percent,
-  type WorkerState,
 } from './load'
 import s from './LoadPeek.module.css'
 
@@ -35,64 +36,14 @@ import s from './LoadPeek.module.css'
  * Computers' too, for the home.
  */
 
-export interface LoadPeekText {
+export type LoadPeekText = Words['kit']['chrome']['loadPeek'] & {
   /** The computer, as the peek titles it. */
   machine: string
-  cpu: string
-  memory: string
-  percent: (percent: number) => string
-  memoryFigure: (used: string, total: string) => string
-  /** Althar's work's part, under a bar. */
-  work: (percent: number) => string
-  agents: string
-  /** How many are at work, of the number. */
-  agentsFigure: (busy: number, configured: number) => string
   /** Fewer may work for now, and until when. */
   fewer: (atOnce: number, why: AgentsWhy) => string
-  /** Tasks waiting for an agent. */
-  waiting: (n: number) => string
-  /** Of those at work, the ones on the home's workers rather than here. */
-  onWorkers: (n: number) => string
-  running: string
-  /** Over what runs here, where the home's workers are listed above it. */
-  runningOn: (machine: string) => string
-  workers: string
-  /** Where a worker stands, at its row's end. */
-  workerState: Record<WorkerState, string>
-  processes: (n: number) => string
-  otherApps: string
-  nothingRuns: string
-  /** The ends of the trace. */
-  ago: string
-  now: string
-  show: string
-  showNote: string
 }
 
-export const loadPeekText: LoadPeekText = {
-  machine: device.This,
-  cpu: 'CPU',
-  memory: 'Memory',
-  percent: (p) => `${p}%`,
-  memoryFigure: (used, total) => `${used} of ${total}`,
-  work: (p) => `Althar’s work ${p}%`,
-  agents: 'Agents',
-  agentsFigure: (busy, configured) => `${busy} of ${configured}`,
-  fewer: fewerWords,
-  waiting: (n) => (n === 1 ? '1 task waiting' : `${n} tasks waiting`),
-  onWorkers: (n) => (n === 1 ? '1 more on a worker' : `${n} more on workers`),
-  running: 'Running',
-  runningOn: (machine) => `Running on ${machine}`,
-  workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
-  processes: (n) => (n === 1 ? '1 process' : `${n} processes`),
-  otherApps: 'Other apps',
-  nothingRuns: 'Nothing running',
-  ago: '2 min ago',
-  now: 'now',
-  show: 'Show in the bar',
-  showNote: 'Settings brings it back.',
-}
+export const loadPeekText: LoadPeekText = { ...words.kit.chrome.loadPeek, machine: device.This, fewer: fewerWords }
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -234,18 +185,58 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
   )
 }
 
-/** Where a worker stands, said at its row's end; offline or full, in the danger colour. */
-const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
+/** Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its number. */
+function standingOf(worker: LoadWorker, t: LoadPeekText) {
+  const standing = standingNow(worker, t)
+  // An update waiting holds it from new work: in place of Free, else beside where it stands (At work, 2 of 3, Full, Not ready).
+  if (worker.updateNext !== true) return standing
+  return standing === t.workerState.free ? t.workerUpdateNext : t.workerStandingThen(standing, t.workerUpdateNext)
+}
 
+function standingNow(worker: LoadWorker, t: LoadPeekText) {
+  if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
+  if (worker.state === 'full' || worker.state === 'updating' || worker.state === 'unready') return t.workerState[worker.state]
+  const agents = worker.agents
+  if (agents === undefined || (agents.running === 0 && worker.state === 'free')) return t.workerState[worker.state]
+  return t.workerAgents(agents.running, agents.atOnce)
+}
+
+/** A small meter, its share filled: a worker's CPU or memory, its number in its label. */
+function Meter({ name, short, share }: { name: string; short: string; share: number }) {
+  return (
+    <span className={s.meter} role="img" aria-label={name} title={name}>
+      <span className={s.meterName}>{short}</span>
+      <span className={s.meterTrack}>
+        <i className={cx(s.meterFill, share >= 0.9 && s.meterHigh)} style={{ width: `${clamp(share) * 100}%` }} />
+      </span>
+    </span>
+  )
+}
+
+/**
+ * A worker, on one line: its name, its CPU and memory where it reports them, and its agents at work of its number. Never
+ * one task under it: it runs as many as its number.
+ */
 function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
+  const off = worker.state === 'offline'
   return (
     <>
-      <Icon name="worker" size={13} className={s.mark} />
-      <span className={s.words}>
-        <span className={s.title}>{worker.name}</span>
-        <span className={s.meta}>{worker.detail}</span>
+      <Icon name="worker" size={13} className={cx(s.mark, s.markLine)} />
+      <span className={cx(s.words, s.line)}>
+        <span className={cx(s.title, off && s.away)}>{worker.name}</span>
       </span>
-      <span className={cx(s.figure, s.standing, troubled(worker.state) && s.troubled)}>{t.workerState[worker.state]}</span>
+      <span className={s.usage}>
+        {!off && worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} short={t.workerCpuShort} share={worker.cpu} />}
+        {!off && worker.memory !== undefined && (
+          <Meter name={t.workerMemory(percent(worker.memory))} short={t.workerMemoryShort} share={worker.memory} />
+        )}
+        <span
+          className={cx(s.figure, s.standing, off && s.away, (worker.state === 'full' || worker.state === 'unready') && s.troubled)}
+          title={worker.why}
+        >
+          {standingOf(worker, t)}
+        </span>
+      </span>
     </>
   )
 }

@@ -1340,7 +1340,102 @@ function Design() {
   )
 }
 
+/* ---- 0.12.0: polish and fixes ---- */
+
+/*
+ * The beats: a project's tasks, each at a place that used to hold it up: a
+ * check waiting on another, a Codex review, the merge queue, Up next. One by
+ * one each goes on through it: the check runs again and passes, the review's
+ * findings come in and are fixed, a send-back names the test that failed and
+ * the lead fixes it and asks, and on the person's word the task goes back in
+ * the queue and merges; the task in Up next starts.
+ * Then it holds, and clears. It rests with every one through.
+ */
+const THROUGH: Timeline = { beats: [0, 1500, 3000, 4500, 6000, 7500, 11500], loop: 12300, rest: 5 }
+
+type Mark = 'live' | 'held' | 'ok'
+interface Step {
+  at: number
+  mark: Mark
+  text: string
+}
+
+/** Each task, and its line from the beat it says it on. */
+const STEADY: readonly { title: string; steps: readonly [Step, ...Step[]] }[] = [
+  {
+    title: 'Partial refunds',
+    steps: [
+      { at: 0, mark: 'live', text: 'Checks · lint waits on build' },
+      { at: 2, mark: 'live', text: 'Build passed · lint runs again' },
+      { at: 4, mark: 'ok', text: 'Checks passed on the first push' },
+    ],
+  },
+  {
+    title: 'Retry failed payouts',
+    steps: [
+      { at: 0, mark: 'live', text: 'Codex reviewing' },
+      { at: 1, mark: 'live', text: 'Review in · 2 findings' },
+      { at: 3, mark: 'ok', text: 'Reviewed · 2 findings fixed' },
+    ],
+  },
+  {
+    title: 'Export the ledger as CSV',
+    steps: [
+      { at: 0, mark: 'live', text: 'In the merge queue' },
+      { at: 1, mark: 'held', text: 'Sent back · ledger.test.ts failed' },
+      { at: 2, mark: 'held', text: 'Fixed · put it back?' },
+      { at: 3, mark: 'live', text: 'Back in the queue, on your word' },
+      { at: 5, mark: 'ok', text: 'Merged' },
+    ],
+  },
+  {
+    title: 'Rate-limit webhooks',
+    steps: [
+      { at: 0, mark: 'held', text: 'Up next' },
+      { at: 2, mark: 'live', text: 'Running' },
+    ],
+  },
+]
+
+function Steady() {
+  const ref = useRef<HTMLDivElement>(null)
+  const beat = useBeat(ref, THROUGH)
+  const out = beat === THROUGH.beats.length - 1
+  return (
+    <Frame
+      label="A project’s tasks go on through what used to hold them up: a check waiting on another runs again and passes, a Codex review’s findings come in and are fixed, a merge queue send-back names the failed test, and once it’s fixed and you say so, the task goes back in the queue and merges, and a task in Up next starts"
+      w={52}
+      n={32}
+    >
+      <div ref={ref} className={p.win}>
+        <Bar>
+          <span className={p.tab}>
+            <Logo size={12} className={p.logo} />
+            Home
+          </span>
+          <Tab name="Tally" ink="#2f6f7a" on />
+        </Bar>
+        <div className={p.stList} data-out={out}>
+          {STEADY.map((task) => {
+            const step = [...task.steps].reverse().find((one) => one.at <= beat) ?? task.steps[0]
+            return (
+              <div key={task.title} className={p.stTask}>
+                <b>{task.title}</b>
+                <span key={step.text} className={p.stLine} data-mark={step.mark}>
+                  <i />
+                  {step.text}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </Frame>
+  )
+}
+
 const PICTURES: Record<Picture, () => ReactNode> = {
+  steady: Steady,
   design: Design,
   home: Home,
   undo: Undo,

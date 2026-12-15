@@ -1,5 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { modKey } from '../../foundations/keys'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -25,7 +27,8 @@ import { type Dragging, useReorder } from '../../lib/motion/useReorder'
  * with the running arc while work runs there, and a violet dot after its
  * name while anything there waits on you; the home's has the dot while
  * anything waits in any project. How many is read out, not shown. Each tab
- * is as wide as its name; the × shows on the one pointed at. The + opens one
+ * is as wide as its name; the × shows on the one pointed at, where its dot
+ * was, the dot turning into it. The + opens one
  * of the other projects, or a new project in a tab of its own; with no other
  * project to open, it opens the new one at once. However many are open,
  * the home's tab stays put; the others give way together, down to their
@@ -39,7 +42,8 @@ import { type Dragging, useReorder } from '../../lib/motion/useReorder'
  * at, closed by its × until the next. On macOS the system draws the traffic
  * lights over its start, so it keeps their space; where the system draws
  * none, the same three dots are the window's own buttons (close, minimize,
- * maximize), and the app behind them does what they ask.
+ * maximize), and the app behind them does what they ask. Before the tabs,
+ * the window may put what they belong to: the home it's on (`start`).
  */
 
 /** A project as its tab shows it. */
@@ -88,57 +92,9 @@ export interface SettingsTab {
   onClose: () => void
 }
 
-export interface ProjectTabsText {
-  label: string
-  home: string
-  /** The settings' tab, and closing it. */
-  settings: string
-  closeSettings: string
-  /** Althar's own tab, closing it, and what its dot says. */
-  althar: string
-  closeAlthar: string
-  news: string
-  close: (name: string) => string
-  /** The pages' tabs, as a list. */
-  pages: string
-  /** Read after a tab's count. */
-  yours: (n: number) => string
-  running: string
-  open: string
-  others: string
-  newProject: string
-  newProjectKbd: string
-  /** The menu of every open project, when more are open than fit. */
-  all: string
-  /** The window's own buttons, where the system draws none. */
-  closeWindow: string
-  minimizeWindow: string
-  maximizeWindow: string
-  restoreWindow: string
-}
+export type ProjectTabsText = Words['kit']['chrome']['projectTabs'] & { newProjectKbd: string }
 
-export const projectTabsText: ProjectTabsText = {
-  label: 'Projects',
-  home: 'Home',
-  settings: 'Settings',
-  closeSettings: 'Close Settings',
-  althar: 'Althar',
-  closeAlthar: 'Close Althar',
-  news: 'what’s new in this version',
-  close: (name) => `Close ${name}`,
-  pages: 'Pages',
-  yours: (n) => (n === 1 ? '1 call waits on you' : `${n} calls wait on you`),
-  running: 'work running',
-  open: 'Open a project',
-  others: 'Other projects',
-  newProject: 'New project',
-  newProjectKbd: modKey('N'),
-  all: 'All open projects',
-  closeWindow: 'Close the window',
-  minimizeWindow: 'Minimize the window',
-  maximizeWindow: 'Maximize the window',
-  restoreWindow: 'Restore the window',
-}
+export const projectTabsText: ProjectTabsText = { ...words.kit.chrome.projectTabs, newProjectKbd: modKey('N') }
 
 export type ProjectTabsProps = RootProps<
   'header',
@@ -170,6 +126,8 @@ export type ProjectTabsProps = RootProps<
     onOpen?: (id: string) => void
     /** Starts a new project, in a tab of its own. Without it or any others to open, there is no +. */
     onNewProject?: () => void
+    /** Before the tabs, after the window's buttons: what they belong to, such as the home the window is on. */
+    start?: ReactNode
     /** At the far end: what the screen under the tabs puts in the bar. */
     end?: ReactNode
     /** space: leave room for the system's lights. drawn: draw the window's own buttons. none: no room. */
@@ -193,7 +151,7 @@ function Yours({ n, text }: { n: number; text: ProjectTabsText }) {
   return (
     <>
       <span className={s.yours} aria-hidden="true" />
-      <VisuallyHidden>, {text.yours(n)}</VisuallyHidden>
+      <VisuallyHidden>{text.after(text.yours(n))}</VisuallyHidden>
     </>
   )
 }
@@ -228,6 +186,7 @@ export function ProjectTabs({
   pages,
   onOpen,
   onNewProject,
+  start,
   end,
   lights = 'space',
   onCloseWindow,
@@ -318,6 +277,7 @@ export function ProjectTabs({
               <i />
             </span>
           )}
+      {start !== undefined && <div className={s.start}>{start}</div>}
       <nav className={s.nav} aria-label={t.label}>
         <ul className={s.pinned}>
           {home && (
@@ -353,7 +313,7 @@ export function ProjectTabs({
                 className={s.select}
                 aria-current={althar.current ? 'page' : undefined}
                 // Named whole, so every reader says it as one: "Althar, what's new in this version".
-                aria-label={althar.news === true ? `${t.althar}, ${t.news}` : undefined}
+                aria-label={althar.news === true ? t.altharNews(t.althar, t.news) : undefined}
                 onClick={althar.onSelect}
               >
                 <Icon name="news" size={15} className={s.logo} />
@@ -388,7 +348,7 @@ export function ProjectTabs({
                   {/* The dot after its name says what waits; the mark says only that work runs. */}
                   <ProjectMark seed={tab.seed} ink={tab.ink} size={15} running={tab.running} className={s.mark} />
                   <span className={s.name}>{tab.name}</span>
-                  {tab.running && <VisuallyHidden>, {t.running}</VisuallyHidden>}
+                  {tab.running && <VisuallyHidden>{t.after(t.running)}</VisuallyHidden>}
                   <Yours n={tab.yours} text={t} />
                 </button>
                 <IconButton icon="close" label={t.close(tab.name)} size="small" className={s.close} onClick={() => onClose(tab.id)} />

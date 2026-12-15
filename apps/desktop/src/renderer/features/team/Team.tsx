@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AgentStatus, BoardTask, PlanStep, TaskEnd as End } from '@althar/contracts'
 import { TeamDialog } from '@althar/ui/coordinator'
 import { IconButton, Menu, MenuItem, MenuSeparator } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
@@ -28,34 +29,7 @@ import { ENDS, endOf } from '../project/Card'
  * a done one, and can be added at any time.
  */
 
-export const text = {
-  /** A row's menu, named apart from the task's own ⋯ in its header. */
-  more: 'The team',
-  menu: 'The team',
-  start: 'Start',
-  hold: 'Hold',
-  change: 'Change the team…',
-  /** Gives up a row's task, asked first: last in its menu, grey until pointed at, as in a task's own ⋯. */
-  abandon: 'Abandon',
-  /** The team in a line, at the head of a row's menu: Opus 5.5 · High, GPT-6.1 Sol reviews. */
-  team: (lead: string, review: string | null) => (review === null ? lead : `${lead}, ${review}`),
-  reviews: (name: string) => `${name} reviews`,
-  noReview: 'no review',
-  /** The board is being read for the task. */
-  reading: 'Reading its team…',
-  /** Where the board couldn't be read: Save's words, which read it again. */
-  again: 'Try again',
-  /** The task is no longer available to change. */
-  begun: 'This task is no longer available to change.',
-  /** A task that has begun: when each change takes effect. */
-  nextTurn: 'From its next turn.',
-  nextRound: 'From the next round.',
-  /** Its review ran, or it merged: the reviewer named reads what it ships next. */
-  nextShip: 'It reads what ships next.',
-  /** A review added to a change whose work is up already: it starts on saving. */
-  readsNow: 'Its review starts now, on the change as it stands.',
-  settled: 'It’s settled, so its team stays.',
-}
+export const text = words.app.task.team
 
 type Plan = NonNullable<BoardTask['plan']>
 

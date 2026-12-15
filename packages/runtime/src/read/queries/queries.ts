@@ -1,4 +1,5 @@
 import type {
+  AgentCommands,
   BoardSnapshot,
   CodeFound,
   CodePlace,
@@ -6,9 +7,12 @@ import type {
   CoordinatorSnapshot,
   DocumentText,
   HomeSnapshot,
+  HomeWorkers,
   LineComment,
   OutputText,
   ProjectList,
+  ProjectPulse,
+  ProjectWorker,
   TablePage,
   TablePlace,
   TaskCard,
@@ -36,8 +40,10 @@ import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
+import { projectSettingsReads } from './projectSettings'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
+import { workerReads } from './workers'
 
 /*
  * What screens show, read from the store (docs/architecture/02: queries
@@ -75,6 +81,8 @@ export class Queries extends Context.Service<
       page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
     ): Effect.Effect<ThreadSnapshot, SqlError.SqlError | NotFound>
     item(threadId: string, itemId: string): Effect.Effect<ThreadItem, SqlError.SqlError | NotFound>
+    /** The skills and commands an agent has in a thread, for its composer's `/`: as its session said, else as found in its folders. */
+    agentCommands(threadId: string, agentId: string): Effect.Effect<AgentCommands, SqlError.SqlError>
     /** One item as a window reads it, by id: null for one the thread keeps for Althar and never shows. */
     shown(threadId: string, itemId: string): Effect.Effect<ThreadItem | null, SqlError.SqlError | NotFound>
     /** What a command in a thread printed, as kept when it ended. */
@@ -119,8 +127,14 @@ export class Queries extends Context.Service<
      * its card out, and the calls that wait. What the Dock's badge and the notifications go by; it works no card out.
      */
     readonly waiting: Effect.Effect<Waiting, unknown>
+    /** This device's place for the person's chats with no project, by its id; null where the home keeps none (home.ts). */
+    readonly computerPlace: Effect.Effect<string | null, SqlError.SqlError>
+    /** The tasks a person pinned in a project, latest first: theirs alone (home.ts). */
+    pins(actorId: string, projectId: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** The projects a link names, newest first: the one whose id it is, else each with the repository it names (links.ts). */
     projectsNamed(named: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
+    /** A project's pulse, as the head of its settings shows it: when it was made, and its tasks merged each day of the last 26 weeks. */
+    pulse(projectId: string): Effect.Effect<ProjectPulse, SqlError.SqlError | NotFound>
     /** The project's coordinator thread, with the newest `limit` items before `before`. */
     coordinator(
       projectId: string,
@@ -130,6 +144,10 @@ export class Queries extends Context.Service<
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<ThreadChange>, SqlError.SqlError>
     /** The newest cursor in the feed. */
     readonly cursor: Effect.Effect<number, SqlError.SqlError>
+    /** The home's workers as Settings › Computers lists them: each it enrolled, whether it is connected, what it runs and where. */
+    readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+    /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
+    projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
   }
 >()('@althar/runtime/Queries') {
   static readonly layer: Layer.Layer<Queries, never, Store> = Layer.effect(
@@ -151,7 +169,9 @@ export class Queries extends Context.Service<
         ...boardReads(kit, cards),
         ...homeReads(kit, cards),
         ...linkReads(kit),
+        ...projectSettingsReads(kit),
         ...feedReads(kit),
+        ...(yield* workerReads(kit)),
       })
     }),
   )

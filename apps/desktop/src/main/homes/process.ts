@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 import type { DeviceKey } from '@althar/transport-node'
 import { HttpsHomeTarget } from '@althar/contracts'
@@ -12,7 +13,40 @@ export interface HomeProcess {
   kill(): boolean
 }
 export type ForkHomeProcess = () => HomeProcess
-const closedProblem = 'The home connection closed. Check the host and reconnect.'
+const closedProblem = () => words.main.app.homeProcess.closed
+
+/**
+ * A home as it is dialed: through Althar's relay too, by the relay names kept with it, only where `relayed`, the person's
+ * Althar account being on (its feature flag, main/preferences/featureFlags.ts). Off, it's reached at its own address
+ * alone, as before the relay; its names stay kept, for when it is on again.
+ */
+export const dialed = (home: RemoteHome, relayed: boolean): RemoteHome => {
+  if (relayed || home.https?.relays === undefined) return home
+  const { relays: _kept, ...https } = home.https
+  return { id: home.id, name: home.name, homeId: home.homeId, https }
+}
+
+/**
+ * The windows whose home was last dialed through Althar's relay too, by their web contents' id: those to dial again,
+ * at the home's own address alone, as Accounts go off, so neither a connection under way nor one made through the relay
+ * goes on reaching it.
+ */
+export const relayedDials = () => {
+  const ids = new Set<number>()
+  return {
+    /** A window's home dialed as given: through the relay too where it went with relay names. */
+    dialed: (id: number, home: RemoteHome) => {
+      if ((home.https?.relays?.length ?? 0) > 0) ids.add(id)
+      else ids.delete(id)
+    },
+    /** Every window dialed through the relay too, each once: they're dialed again. */
+    take: (): ReadonlyArray<number> => {
+      const all = [...ids]
+      ids.clear()
+      return all
+    },
+  }
+}
 
 /** One SSH process owner per window, independent of the local runtime's lifecycle. */
 export const connectHomeProcess = (
@@ -39,7 +73,7 @@ export const connectHomeProcess = (
   }
   child.on('exit', () => {
     ended = true
-    disconnected(closedProblem)
+    disconnected(closedProblem())
     finish()
   })
   child.on('message', (message) => {
@@ -50,7 +84,7 @@ export const connectHomeProcess = (
       try {
         events.connected(message.identity)
       } catch {
-        disconnected('The home returned an unexpected identity or authority.')
+        disconnected(words.main.app.homeProcess.unexpectedIdentity)
         try {
           child.postMessage({ type: 'disconnect' })
         } catch {
@@ -60,7 +94,7 @@ export const connectHomeProcess = (
     }
     if (message.type === 'disconnected')
       disconnected(
-        'problem' in message && typeof message.problem === 'string' && message.problem.length <= 1024 ? message.problem : closedProblem,
+        'problem' in message && typeof message.problem === 'string' && message.problem.length <= 1024 ? message.problem : closedProblem(),
       )
   })
   child.postMessage({ type: 'connect', home, ...(key === undefined ? {} : { key }) }, [port])
@@ -90,14 +124,14 @@ const requestHomeProcess = <A>(
 ): Promise<A> =>
   new Promise((resolve, reject) => {
     if (signal.aborted) {
-      reject(new Error('The home check was cancelled.'))
+      reject(new Error(words.main.app.homeProcess.cancelled))
       return
     }
     const child = fork()
     let finished = false
     let force: ReturnType<typeof setTimeout> | undefined
-    const deadline = setTimeout(() => cancel('The host did not answer its check. Check its SSH configuration and service.'), 45_000)
-    const finish = (status?: A, problem = 'The host did not answer its check. Check its SSH configuration and service.') => {
+    const deadline = setTimeout(() => cancel(words.main.app.homeProcess.noAnswer), 45_000)
+    const finish = (status?: A, problem = words.main.app.homeProcess.noAnswer) => {
       if (finished) return
       finished = true
       clearTimeout(deadline)
@@ -115,7 +149,7 @@ const requestHomeProcess = <A>(
       force = setTimeout(() => child.kill(), 12_000)
       finish(undefined, problem)
     }
-    const abort = () => cancel('The home check was cancelled.')
+    const abort = () => cancel(words.main.app.homeProcess.cancelled)
     signal.addEventListener('abort', abort, { once: true })
     child.on('exit', () => {
       clearTimeout(force)
@@ -127,7 +161,7 @@ const requestHomeProcess = <A>(
         const value = read({ ...message })
         if (value !== undefined) finish(value)
       } catch {
-        cancel('The home returned invalid connection information.')
+        cancel(words.main.app.homeProcess.invalid)
       }
       if (message.type === 'disconnected')
         finish(
@@ -138,7 +172,7 @@ const requestHomeProcess = <A>(
     try {
       child.postMessage(request)
     } catch {
-      cancel('The host check could not start.')
+      cancel(words.main.app.homeProcess.couldNotStart)
     }
   })
 

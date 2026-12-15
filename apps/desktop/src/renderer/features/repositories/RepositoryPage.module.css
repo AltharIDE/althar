@@ -1,0 +1,31 @@
+/* A repository's own page: a path is code, flat, mono; leaving it out is a quiet word in red under its rows. */
+
+.remote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.path {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+
+.leave {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-left: -8px;
+}
+
+.leave > button.leaveButton,
+.leave > button.leaveButton:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.keeps {
+  font-size: 12px;
+  color: var(--t-3);
+}

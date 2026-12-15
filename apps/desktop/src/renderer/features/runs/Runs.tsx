@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { Launch, OfferedRefs, ProjectRepository, RepositoryScript, Runnable } from '@althar/contracts'
 import {
   type AddWay,
@@ -61,25 +62,13 @@ const runOf = (launch: Launch, now: string): RunTargetRun =>
         ? { state: 'starting' }
         : { state: 'running', ...onOf(launch.workerId), since: running(launch.startedAt, now) }
 
-export const text = {
-  /** At the foot of where Run runs: a branch picked there is the project's (ADR-093). */
-  picks: 'A branch picked here is what new tasks work toward too. A task or pull request is only where Run runs.',
-  /** Work toward moved while something runs on the old branch's copy. */
-  runsOn: (names: ReadonlyArray<string>, where: string, next: string) =>
-    `${names.join(', ')} ${names.length === 1 ? 'runs' : 'run'} on ${where} until stopped. The next run takes ${next}.`,
-}
+export const text = words.app.projects.runs
 
 /** The default branch, where the project's Run runs until another place is picked. */
 export const MAIN: RunPlace = { key: 'main', kind: 'main', label: 'main' }
 
 /** Said of several repositories that go different ways: which one moved, and how many stay on their defaults. */
-export const mixText = {
-  /** None moved, and their defaults differ. */
-  defaults: 'Default branches',
-  one: (repository: string, branch: string, rest: number) => `${repository}: ${branch} · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  several: (moved: number, rest: number) => `${moved} moved · ${rest} on ${rest === 1 ? 'default' : 'defaults'}`,
-  all: (moved: number) => `${moved} repositories moved`,
-}
+export const mixText = words.app.projects.runsMix
 
 /** The branch a repository's Run copies: the one its project works toward in it, else its default. */
 const branchOf = (one: Pick<ProjectRepository, 'defaultBranch' | 'workToward'>) => one.workToward ?? one.defaultBranch ?? MAIN.label
@@ -448,7 +437,7 @@ function PlaceSwitcher({
   /** Opens where a code host is connected. */
   readonly onConnect: (() => void) | undefined
   /** A line at the list's foot, where the remote has nothing to say: what a branch picked here does. */
-  readonly about: string
+  readonly about: string | undefined
 }) {
   const { client } = useServices()
   const [open, setOpen] = useState(false)
@@ -489,7 +478,7 @@ function PlaceSwitcher({
       remote={
         offered.isError ? [] : offered.data === undefined ? null : [...listed, ...found.filter((choice) => !keys.has(choiceKey(choice)))]
       }
-      note={note}
+      {...(note === undefined ? {} : { note })}
       searching={searching}
       query={query}
       onQueryChange={setQuery}
@@ -525,16 +514,16 @@ const saidAt = (
   const failed = [
     ...here
       .filter((launch) => launch.ended !== null && launch.ended.code !== 0)
-      .map((launch) => `${nameOf(launch.runnableId)} exited${launch.ended?.code == null ? '' : ` ${launch.ended.code}`}`),
+      .map((launch) => text.exited(nameOf(launch.runnableId), launch.ended?.code ?? null)),
     ...runnables
       .filter((one) => attempts.get(attemptKey(place, one.id))?.state === 'unfetched')
-      .map((one) => `${nameOf(one.id)} couldn’t be fetched`),
+      .map((one) => text.unfetched(nameOf(one.id))),
   ]
   const live = here.filter((launch) => launch.ended === null).map((launch) => nameOf(launch.runnableId))
   return {
     ...place,
     ...(live.length === 0 ? {} : { running: live }),
-    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : `${failed.length} failed` }),
+    ...(failed.length === 0 ? {} : { failed: failed.length === 1 ? failed[0]! : text.failed(failed.length) }),
   }
 }
 
@@ -629,7 +618,8 @@ export function Runs({
   }
   // Where the new branch starts: the default branch, where the repositories share one.
   const defaults = [...new Set((repositories ?? []).map((one) => one.defaultBranch ?? MAIN.label))]
-  // What the list's foot says: why a branch picked didn't hold; that a run goes on where it is until it stops; or what picking does.
+  // What the list's foot says: why a branch picked didn't hold, or that a run goes on where it is until it stops; nothing
+  // otherwise (what picking does is under the field's ⓘ).
   const staying = launches
     .filter((launch) => launch.taskId === null && launch.branch == null && launch.ended === null)
     .flatMap((launch) => {
@@ -648,7 +638,7 @@ export function Runs({
           staying[0].launch.where,
           staying[0].next,
         )
-      : text.picks)
+      : undefined)
 
   const opener = usePageOpener()
   const live = (runnableId: string) =>

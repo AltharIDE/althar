@@ -101,6 +101,15 @@ const fakeCloud = (signedIn = true) => {
       }),
     /** The person edits their profile, or their picture is fetched again: the account says it changed, still theirs. */
     edited: Effect.suspend(() => told),
+    /**
+     * The Accounts flag turned off or on, as CloudAccount has it: off, nobody reads as signed in, though the session kept
+     * stays the same one; on, the same person, on the same session.
+     */
+    accounts: (on: boolean) =>
+      Effect.suspend(() => {
+        who = on ? 'person_ada' : null
+        return told
+      }),
   }
 }
 
@@ -109,6 +118,34 @@ const profileHere = () => mkdtempSync(join(tmpdir(), 'althar-relay-'))
 const until = (check: () => boolean) => Effect.promise(() => waitFor(check))
 
 describe('reaching This Mac from anywhere', () => {
+  it.effect('closes a live link as Accounts go off, and links again on the same key and session as they come back on', () =>
+    Effect.gen(function* () {
+      const profile = profileHere()
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profile, fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+      const key = fake.served[0]?.relayKey.publicKey
+
+      // Off: the link closes, and nothing more is asked of the cloud; what is kept of the relay stays.
+      yield* cloud.accounts(false)
+      yield* until(() => fake.closed() === 1)
+      assert.strictEqual(fake.last()?.state, 'signed_out')
+      assert.lengthOf(fake.served, 1)
+      assert.deepStrictEqual(yield* readKept(profile), { linked: true, registered: key })
+
+      // On again, as the same person: it links again, on the key it had, registered once.
+      yield* cloud.accounts(true)
+      yield* until(() => fake.served.length === 2)
+      assert.strictEqual(fake.served[1]?.relayKey.publicKey, key)
+      assert.deepStrictEqual(cloud.keys, [key])
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l2' })
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('offers nothing where this build has no account to ask for a pass', () =>
     Effect.gen(function* () {
       const fake = fakeHost()

@@ -10,9 +10,9 @@ import { launch, openFirstProject, still } from './support'
 
 /*
  * Settings › MCP servers and Settings › Skills, in the real app, with a home of the profile's own for the person's
- * agents: with no server, what will be here and where it comes from; a server added to the one agent its form presses, in
- * that agent's own file; opened in place, with that file's lines and back to its tile; removed after saying so, and the
- * empty state again. Skills with none says where they come from, and what Althar does and doesn't ship.
+ * agents: with no server, one line, and where they come from under its ⓘ; a server added to the one agent its form
+ * presses, in that agent's own file; opened in place of the page, with that file's lines and back to its module; removed
+ * after saying so, and the line again. Skills with none says where they come from, and what Althar does and doesn't ship.
  */
 
 const toSettings = async (page: Page, section: string) => {
@@ -31,10 +31,11 @@ test('shows with none where servers come from, adds one to an agent’s own file
     await toSettings(page, 'MCP servers')
     const main = page.getByRole('main')
 
-    // With none: what will be here, each agent's own file, the servers often added, and the switch for the agents outside Althar.
-    await expect(main.getByRole('heading', { name: 'No MCP servers yet' })).toBeVisible()
+    // With none: one line, each agent's own file under its ⓘ, the servers often added, and the switch for the agents outside Althar.
+    await expect(main.getByText('No MCP servers yet')).toBeVisible()
+    await main.getByRole('button', { name: 'Where your agents keep their servers' }).hover()
     for (const file of ['~/.claude.json', '~/.codex/config.toml', '~/.config/opencode/opencode.json'])
-      await expect(main.getByText(file, { exact: true }).first()).toBeVisible()
+      await expect(page.getByText(file, { exact: true }).first()).toBeVisible()
     for (const name of ['github', 'linear', 'figma', 'notion', 'playwright'])
       await expect(main.getByRole('button', { name: `Add ${name}` })).toBeVisible()
     await expect(main.getByRole('switch', { name: 'Same servers everywhere' })).toBeVisible()
@@ -62,36 +63,36 @@ test('shows with none where servers come from, adds one to an agent’s own file
     const file = join(agentHomeIn(home), '.config', 'opencode', 'opencode.json')
     await expect.poll(() => readFileSync(file, 'utf8')).toContain('"playwright"')
 
-    // A tile now; the empty state is gone.
-    await expect(main.getByRole('heading', { name: 'No MCP servers yet' })).toHaveCount(0)
+    // A module now; the line is gone.
+    await expect(main.getByText('No MCP servers yet')).toHaveCount(0)
     const tile = main.getByRole('button', { name: /^playwright/ })
     await expect(tile).toBeVisible()
 
-    // Opened in place: OpenCode's own file with the server's lines, and back to its tile.
+    // Opened in place of the page: OpenCode's own file with the server's lines, and back to its module.
     await tile.click()
     await expect(main.getByRole('heading', { name: 'playwright' })).toBeVisible()
     await expect(main.getByText('~/.config/opencode/opencode.json').first()).toBeVisible()
     await expect(main.getByText('"node"').first()).toBeVisible()
     await still(page)
     await page.screenshot({ path: 'test-results/tools-mcp-opened.png', scale: 'css', animations: 'disabled' })
-    await main.getByRole('button', { name: 'Back' }).click()
+    await main.getByRole('button', { name: 'MCP servers' }).click()
     await expect(tile).toBeFocused()
 
-    // Removed, after it says which agent it comes out of; the empty state again, and the file without it.
+    // Removed, after it says which agent it comes out of; the line again, and the file without it.
     await tile.click()
     await main.getByRole('button', { name: 'Remove…' }).click()
     const asking = page.getByRole('dialog', { name: 'Remove playwright?' })
     await expect(asking).toContainText('OpenCode')
     await asking.getByRole('button', { name: 'Remove' }).click()
     await expect(asking).toBeHidden()
-    await expect(main.getByRole('heading', { name: 'No MCP servers yet' })).toBeVisible()
+    await expect(main.getByText('No MCP servers yet')).toBeVisible()
     await expect.poll(() => readFileSync(file, 'utf8')).not.toContain('"playwright"')
   } finally {
     await electronApp.close()
   }
 })
 
-test('shows an agent’s own server as a tile, a round switch giving it to every role or none, and keeps it across a visit elsewhere', async () => {
+test('shows an agent’s own server as a module, its switch giving it to every role or none, and keeps it across a visit elsewhere', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   seedOpenCode(home, { context7: { type: 'local', command: ['npx', '-y', '@upstash/context7-mcp'] } })
   const { electronApp, page } = await launch(home)
@@ -101,10 +102,9 @@ test('shows an agent’s own server as a tile, a round switch giving it to every
     const main = page.getByRole('main')
     const toggle = main.getByRole('switch', { name: 'context7' })
     await expect(toggle).toBeChecked()
-    await expect(main.getByRole('button', { name: 'context7' })).toBeVisible()
+    await expect(main.getByRole('button', { name: /^context7/ })).toBeVisible()
     await toggle.click()
     await expect(toggle).not.toBeChecked()
-    await expect(main.getByRole('button', { name: 'context7 Off' })).toBeVisible()
     await page
       .getByRole('navigation', { name: 'Settings' })
       .getByRole('button', { name: /^Skills/ })
@@ -126,9 +126,10 @@ test('says with no skill where skills come from, and offers Add from GitHub and 
     await openFirstProject(electronApp, page, repository(home))
     await toSettings(page, 'Skills')
     const main = page.getByRole('main')
-    await expect(main.getByRole('heading', { name: 'No skills yet' })).toBeVisible()
+    await expect(main.getByText('No skills yet')).toBeVisible()
+    await main.getByRole('button', { name: 'Where your agents keep their skills' }).hover()
     for (const folder of ['~/.claude/skills', '~/.agents/skills', '~/.config/opencode/skills'])
-      await expect(main.getByText(folder, { exact: true }).first()).toBeVisible()
+      await expect(page.getByText(folder, { exact: true }).first()).toBeVisible()
     await expect(main.getByRole('button', { name: 'Add from GitHub' })).toBeVisible()
     await expect(main.getByRole('switch', { name: 'Same skills everywhere' })).toBeVisible()
     // Althar ships none of its own.
