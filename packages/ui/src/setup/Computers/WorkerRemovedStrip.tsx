@@ -10,8 +10,9 @@ import s from './Computers.module.css'
  * A worker the person removed, and what came of it taking itself off its computer (apps/worker/src/uninstall.rs), at the
  * head of Computers' workers once its sheet has closed. Found out over SSH where the window may reach it: whether all of
  * it went; where the sandbox's AppArmor rule stays, which only root takes away, the line an administrator runs there; and
- * where more of it stays, or it couldn't be found out, the line that takes it off, run there. Drawn as the reach strip
- * is, flat on the sheet: quiet while it is found out, green once it is gone, red where something is left to do.
+ * where more of it stays, or it couldn't be found out, the line that takes it off, run there. Each line is the window's
+ * own (`UNINSTALL`, `UNINSTALL_RULE` in Computers.tsx), never words the computer sent. Drawn as the reach strip is, flat on
+ * the sheet: quiet while it is found out, green once it is gone, red where something is left to do.
  */
 
 /** What a worker's uninstall left, by its own line to run there, as `UNINSTALL` in Computers.tsx says it. */
@@ -20,13 +21,13 @@ export interface WorkerRemovedView {
   name: string
   /**
    * `asking` while it is found out; `gone`, nothing of it stays; `stays`, some of it does (`stays`, its paths); `later`,
-   * it does so once it next reaches its home, as this window can't ask it; `off`, SSH can't reach it from here;
-   * `unknown`, it couldn't be found out.
+   * it does so once it next reaches its home, as this window can't ask it; `elsewhere`, its computer is set up as another
+   * worker now, and nothing there was touched; `off`, SSH can't reach it from here; `unknown`, it couldn't be found out.
    */
-  state: 'asking' | 'gone' | 'stays' | 'later' | 'off' | 'unknown'
+  state: 'asking' | 'gone' | 'stays' | 'later' | 'elsewhere' | 'off' | 'unknown'
   stays?: readonly string[] | undefined
-  /** Where the sandbox's AppArmor rule stays: the line an administrator runs there. */
-  administrator?: string | undefined
+  /** The sandbox's AppArmor rule stays, which only an administrator takes away there. */
+  rule?: boolean | undefined
 }
 
 export interface WorkerRemovedText {
@@ -40,6 +41,8 @@ export interface WorkerRemovedText {
   staysLine: string
   thenRule: string
   later: (name: string, home: string) => string
+  elsewhere: (name: string) => string
+  elsewhereLine: string
   off: (name: string) => string
   offLine: (home: string) => string
   unknown: (name: string) => string
@@ -57,6 +60,8 @@ export const workerRemovedText: WorkerRemovedText = {
   staysLine: 'Run this there, as the worker’s own login:',
   thenRule: 'Then, as an administrator:',
   later: (name, home) => `${name} takes itself off its computer once it next reaches ${home}`,
+  elsewhere: (name) => `${name}’s computer is set up as another worker now`,
+  elsewhereLine: 'So nothing there was touched.',
   off: (name) => `Couldn’t reach ${name} over SSH to see it go`,
   offLine: (home) => `It takes itself off once it next reaches ${home}. To do it now, run this there:`,
   unknown: (name) => `Couldn’t tell whether ${name} is off its computer`,
@@ -78,6 +83,7 @@ export function WorkerRemovedStrip({
   removed,
   home,
   uninstall,
+  administrator,
   onDismiss,
   className,
   text,
@@ -86,15 +92,19 @@ export function WorkerRemovedStrip({
   home: string
   /** The line that takes a worker off its computer, run there as its login. */
   uninstall: string
+  /** The line that takes the sandbox's AppArmor rule away, run there by its administrator. */
+  administrator: string
   onDismiss?: (() => void) | undefined
   className?: string | undefined
   text?: Partial<WorkerRemovedText> | undefined
 }) {
   const t = { ...workerRemovedText, ...text }
-  const { name, state, administrator } = removed
+  const { name, state } = removed
   const stays = removed.stays ?? []
-  const onlyRule = state === 'gone' && administrator !== undefined
-  const tone = state === 'asking' || state === 'later' ? 'waiting' : state === 'gone' && !onlyRule ? 'ok' : 'failed'
+  const rule = removed.rule === true && (state === 'gone' || state === 'stays')
+  const onlyRule = state === 'gone' && rule
+  const tone =
+    state === 'asking' || state === 'later' ? 'waiting' : (state === 'gone' && !onlyRule) || state === 'elsewhere' ? 'ok' : 'failed'
   const title =
     state === 'asking'
       ? t.asking(name)
@@ -106,9 +116,11 @@ export function WorkerRemovedStrip({
           ? t.stays(name)
           : state === 'later'
             ? t.later(name, home)
-            : state === 'off'
-              ? t.off(name)
-              : t.unknown(name)
+            : state === 'elsewhere'
+              ? t.elsewhere(name)
+              : state === 'off'
+                ? t.off(name)
+                : t.unknown(name)
   const line =
     state === 'gone'
       ? onlyRule
@@ -120,7 +132,9 @@ export function WorkerRemovedStrip({
           ? t.offLine(home)
           : state === 'unknown'
             ? t.unknownLine
-            : undefined
+            : state === 'elsewhere'
+              ? t.elsewhereLine
+              : undefined
   // Its own line to run there, where more than the rule stays or it can't be told; the administrator's after it.
   const runs = state === 'stays' || state === 'later' || state === 'off' || state === 'unknown'
   return (
@@ -143,7 +157,7 @@ export function WorkerRemovedStrip({
           </span>
         )}
       </div>
-      {(runs || administrator !== undefined) && (
+      {(runs || rule) && (
         <div className={s.reachBody}>
           {state === 'stays' && stays.length > 0 && (
             <ul className={s.removedStays}>
@@ -155,8 +169,8 @@ export function WorkerRemovedStrip({
             </ul>
           )}
           {runs && <Line value={uninstall} />}
-          {runs && administrator !== undefined && <span className={s.addressHint}>{t.thenRule}</span>}
-          {administrator !== undefined && <Line value={administrator} />}
+          {runs && rule && <span className={s.addressHint}>{t.thenRule}</span>}
+          {rule && <Line value={administrator} />}
         </div>
       )}
     </section>

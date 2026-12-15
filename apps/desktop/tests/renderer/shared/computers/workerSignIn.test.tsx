@@ -53,7 +53,7 @@ const bridgeOf = (agents: WorkersHost['agents'] = vi.fn(async () => []), check: 
     onSetup: vi.fn(() => () => undefined),
     agents,
     check,
-    uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
+    uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
     reach: vi.fn(async () => ({ kind: 'unknown' as const })),
     signIn: vi.fn(async () => undefined),
     signInAct: vi.fn(async () => undefined),
@@ -213,16 +213,29 @@ describe('an agent’s sign-in on a worker', () => {
 describe('a worker taken out, or its projects changed', () => {
   const read: HomeWorkers = { enabled: true, workers: [box, { ...box, workerId: `wrk_${'8'.repeat(32)}`, name: 'other' }] }
 
-  it('is off the list at once, and back with the home’s words or ours where it refuses', async () => {
+  it('is off the list at once, kept off over every read until one no longer lists it, and back with why where it refuses', async () => {
     const { client } = fakeClient()
-    const { result, services } = hosted(() => useRemoveWorker(), fakeHost(), client)
-    services.cache.setQueryData(keys.workers, read)
+    const { result } = hosted(() => useRemoveWorker(), fakeHost(), client)
+    // Its tasks coming home take a while: the home answers once they are.
+    let answered: () => void = () => undefined
+    vi.mocked(client.removeWorker).mockImplementationOnce(() => new Promise<void>((done) => (answered = () => done())))
+    act(() => result.current.remove(box, false))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    expect(client.removeWorker).toHaveBeenCalledWith({ workerId: box.workerId })
+    // A read landing meanwhile still lists it: it stays off.
+    act(() => result.current.confirmed(read.workers))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    await act(async () => answered())
+    // Removed, and a read from before it went still lists it: still off, until a read doesn't.
+    act(() => result.current.confirmed(read.workers))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    act(() => result.current.confirmed(read.workers.filter((one) => one.workerId !== box.workerId)))
+    expect(result.current.hidden.size).toBe(0)
+    // Refused as its leads are at work there: back on the list, with the home's words, and its Remove now offers to stop them.
     vi.mocked(client.removeWorker).mockRejectedValueOnce(codedError({ _tag: 'WorkerRemoveRefused', why: 'working', name: 'box', count: 2 }))
     act(() => result.current.remove(box, false))
-    expect(services.cache.getQueryData<HomeWorkers>(keys.workers)?.workers.map(({ name }) => name)).toEqual(['other'])
-    expect(client.removeWorker).toHaveBeenCalledWith({ workerId: box.workerId })
     await waitFor(() => expect(result.current.failed).toBe('box is at work on 2 tasks. Stop its work to remove it.'))
-    // Refused as its leads are at work there: its Remove now stops them.
+    expect(result.current.hidden.size).toBe(0)
     expect(result.current.working).toBe(box.workerId)
     expect(result.current.removed).toEqual([])
     vi.mocked(client.removeWorker).mockRejectedValueOnce('gone')
@@ -230,17 +243,11 @@ describe('a worker taken out, or its projects changed', () => {
     expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: box.workerId, stopWork: true })
     await waitFor(() => expect(result.current.failed).toBe("Althar's runtime didn't answer. If it keeps happening, restart Althar."))
     expect(result.current.working).toBeNull()
-    // With nothing read yet, there is nothing to take it off.
-    services.cache.removeQueries({ queryKey: keys.workers })
-    act(() => result.current.remove(box, false))
-    expect(services.cache.getQueryData(keys.workers)).toBeUndefined()
-    await waitFor(() => expect(result.current.failed).toBeNull())
+    expect(result.current.hidden.size).toBe(0)
   })
 
   it('says what came of a removed worker taking itself off its computer, asked over SSH, or that it does so later', async () => {
     const { client } = fakeClient()
-    const administrator =
-      "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'"
     let answer: (found: WorkerUninstall) => void = () => undefined
     const uninstall = vi.fn(
       () =>
@@ -248,25 +255,31 @@ describe('a worker taken out, or its projects changed', () => {
           answer = resolve
         }),
     )
-    const { result, services } = hosted(() => useRemoveWorker({ uninstall }), fakeHost(), client)
-    services.cache.setQueryData(keys.workers, read)
+    const { result } = hosted(() => useRemoveWorker({ uninstall }), fakeHost(), client)
     act(() => result.current.remove(box, false))
-    // At once: being found out, over the SSH address it was set up at, once the home has removed it.
+    // At once: being found out, over the SSH address it was set up at, for that worker, once the home has removed it.
     expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'asking' }])
-    await waitFor(() => expect(uninstall).toHaveBeenCalledWith('althar@box:2222'))
-    act(() => answer({ kind: 'done', stays: [], command: administrator }))
+    await waitFor(() => expect(uninstall).toHaveBeenCalledWith('althar@box:2222', box.workerId))
+    act(() => answer({ kind: 'done', stays: [], rule: true }))
     await waitFor(() =>
-      expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'gone', administrator }]),
+      expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'gone', rule: true }]),
     )
+    act(() => result.current.dismiss(box.workerId))
+    // Offline, its home knows only the SSH address it set it up at, not what it runs: it is asked all the same.
+    act(() => result.current.remove({ ...box, connected: false, anyProject: undefined } as HomeWorker, false))
+    expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'asking' }])
+    await waitFor(() => expect(uninstall).toHaveBeenCalledTimes(2))
+    act(() => answer({ kind: 'elsewhere' }))
+    await waitFor(() => expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'elsewhere' }]))
     act(() => result.current.dismiss(box.workerId))
     expect(result.current.removed).toEqual([])
     // One with no SSH address does so once it next reaches its home; one enrolled by command has nothing to take off.
     act(() => result.current.remove({ ...box, ssh: undefined } as HomeWorker, false))
     expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'later' }])
     act(() => result.current.dismiss(box.workerId))
-    act(() => result.current.remove({ ...box, anyProject: undefined } as HomeWorker, false))
+    act(() => result.current.remove({ ...box, ssh: undefined, anyProject: undefined } as HomeWorker, false))
     expect(result.current.removed).toEqual([])
-    expect(uninstall).toHaveBeenCalledTimes(1)
+    expect(uninstall).toHaveBeenCalledTimes(2)
   })
 
   it('shows its projects at once, on it alone, and takes them back with why where the home refuses', async () => {

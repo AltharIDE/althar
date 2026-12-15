@@ -33,7 +33,7 @@ const mainAdding = (more: Partial<WorkersHost> = {}) => {
     onSignIn: vi.fn(() => () => undefined),
     agents: vi.fn(async () => []),
     check: vi.fn(async () => null),
-    uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
+    uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
     reach: vi.fn(async () => ({ kind: 'unknown' as const })),
     ...more,
   }

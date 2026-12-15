@@ -272,35 +272,57 @@ if [ "$role" = worker ]; then
     uninstall)
       # What came of taking the worker off this computer once its home removed it (apps/worker/src/uninstall.rs): it
       # starts its own uninstall as it hears so, in a unit of its own; where none has begun within a while (it is offline,
-      # or stopped), it is started here, as that unit. Then what stays is looked for, rather than read from its words: its
-      # folders and its service, and the sandbox's AppArmor rule where it names this worker's releases, which only root
-      # takes away, with the line that does.
-      [ "$#" -eq 0 ] || fail uninstall InvalidRequest
+      # or stopped), it is started here, as that unit, but only for the worker the window removed (its first argument),
+      # as its enrollment names it: never one enrolled since on this login, by this home or another, nor one whose
+      # enrollment can't be read. Then what stays is looked for, rather than read from its words: its folders and the
+      # unit files its uninstall takes away, and whether the sandbox's AppArmor rule still names this worker's releases,
+      # which only root takes away; the window says the line that does.
+      [ "$#" -eq 1 ] || fail uninstall InvalidRequest
+      case "$1" in wrk_*) ;; *) fail uninstall InvalidRequest ;; esac
+      case "$1" in *[!a-z0-9_]*) fail uninstall InvalidRequest ;; esac
+      [ "${#1}" -le 128 ] || fail uninstall InvalidRequest
+      expected=$1
       folder=${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker
-      service=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service
+      units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
       rule=/etc/apparmor.d/althar-worker-bwrap
       unit=althar-worker-uninstall
       event uninstall started
+      # The worker its enrollment names, its second line; empty where there is none, or it can't be read.
+      enrolled() { sed -n 2p "$folder/enrollment" 2>/dev/null || :; }
+      # Another worker on this login now: nothing of it is touched, nor said to stay.
+      now=$(enrolled)
+      if [ -n "$now" ] && [ "$now" != "$expected" ]; then fail uninstall OtherEnrollment; fi
       running() { systemctl --user is-active --quiet "$unit.service" 2>/dev/null; }
-      there() { [ -e "$folder" ] || [ -e "$root" ] || [ -e "$service" ]; }
+      there() {
+        [ -e "$folder" ] || [ -e "$root" ] && return 0
+        for file in althar-worker.service althar-worker-check.service althar-worker-update.service althar-worker-update.timer; do
+          [ -e "$units/$file" ] && return 0
+        done
+        return 1
+      }
       waited=0
       while there && ! running && [ "$waited" -lt 20 ]; do sleep 1; waited=$((waited + 1)); done
-      if there && ! running && [ -x "$root/current/althar-worker" ]; then
-        systemd-run --user --collect --quiet --unit "$unit" "$root/current/althar-worker" uninstall "$folder" >/dev/null 2>&1 || :
-        sleep 1
+      if there && ! running; then
+        now=$(enrolled)
+        if [ -n "$now" ] && [ "$now" != "$expected" ]; then fail uninstall OtherEnrollment; fi
+        # Its folder there and naming no worker: it can't be told whose it is, so nothing is started.
+        if [ -e "$folder" ] && [ -z "$now" ]; then fail uninstall Unverified; fi
+        if [ "$now" = "$expected" ] && [ -x "$root/current/althar-worker" ]; then
+          systemd-run --user --collect --quiet --unit "$unit" "$root/current/althar-worker" uninstall "$folder" >/dev/null 2>&1 || :
+          sleep 1
+        fi
       fi
       waited=0
       while running && [ "$waited" -lt 120 ]; do sleep 1; waited=$((waited + 1)); done
       if running; then fail uninstall StillRunning; fi
       stays=''
-      for path in "$folder" "$root" "$service"; do
+      for path in "$folder" "$root" "$units/althar-worker.service" "$units/althar-worker-check.service" \
+        "$units/althar-worker-update.service" "$units/althar-worker-update.timer"; do
         if [ -e "$path" ]; then stays="$stays${stays:+,}$(json_string "$path")"; fi
       done
-      command=''
-      if [ -r "$rule" ] && grep -qF -- " $root/bundle-*/" "$rule"; then
-        command=$(json_string "sudo sh -c 'apparmor_parser -R $rule 2>/dev/null; rm -f -- $rule'")
-      fi
-      event uninstall done ",\"stays\":[$stays]${command:+,\"command\":$command}"
+      ours=false
+      if [ -r "$rule" ] && grep -qF -- " $root/bundle-*/" "$rule"; then ours=true; fi
+      event uninstall done ",\"stays\":[$stays],\"rule\":$ours"
       exit
       ;;
     status|resume) fail setup InvalidRequest ;;

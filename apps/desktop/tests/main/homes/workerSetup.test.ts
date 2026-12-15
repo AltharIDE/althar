@@ -611,31 +611,31 @@ it('asks a worker it added that hasn’t connected whether it reaches its home, 
   expect(told.some((one) => one?.reaching === true)).toBe(true)
 })
 
-it('finds out over SSH what came of a removed worker taking itself off its computer, and the line its administrator runs', async () => {
+it('finds out over SSH what came of a removed worker taking itself off its computer, for that worker only', async () => {
   const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
-  const administrator =
-    "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'"
-  const gone = machine({ 'worker-uninstall': { stdout: event('uninstall', 'done', { stays: [], command: administrator }) } })
-  expect(
-    await workerSetups(gone.system, vi.fn(), vi.fn(), vi.fn(), { log: gone.log, release: vi.fn() }).uninstall('althar@box:2222'),
-  ).toEqual({ kind: 'done', stays: [], command: administrator })
+  const workerId = `wrk_${'7'.repeat(32)}`
+  const uninstall = (one: ReturnType<typeof machine>) =>
+    workerSetups(one.system, vi.fn(), vi.fn(), vi.fn(), { log: one.log, release: vi.fn() }).uninstall('althar@box:2222', workerId)
+  // Asked of the worker removed: the computer there checks it is still enrolled as it before taking anything off.
+  const gone = machine({ 'worker-uninstall': { stdout: event('uninstall', 'done', { stays: [], rule: true }) } })
+  expect(await uninstall(gone)).toEqual({ kind: 'done', stays: [], rule: true })
   expect(gone.asked).toEqual(['worker-uninstall'])
-  // What stays, as paths; a line it didn't make itself is never given to run.
+  expect(gone.commands.at(-1)).toContain(`'worker-uninstall' '${workerId}'`)
+  // What stays, as paths; whatever line it sends is never kept: the window says its own.
   const stays = machine({
     'worker-uninstall': {
       stdout: event('uninstall', 'done', { stays: ['/home/althar/.local/share/althar-worker', 'relative'], command: 'sudo rm -rf /' }),
     },
   })
-  expect(
-    await workerSetups(stays.system, vi.fn(), vi.fn(), vi.fn(), { log: stays.log, release: vi.fn() }).uninstall('althar@box:2222'),
-  ).toEqual({ kind: 'done', stays: ['/home/althar/.local/share/althar-worker'] })
-  // SSH can't reach it: it may be off; nothing said of it: it can't be told.
+  expect(await uninstall(stays)).toEqual({ kind: 'done', stays: ['/home/althar/.local/share/althar-worker'], rule: false })
+  // Enrolled as another worker now: nothing there was touched.
+  const elsewhere = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'OtherEnrollment' }) } })
+  expect(await uninstall(elsewhere)).toEqual({ kind: 'elsewhere' })
+  // SSH can't reach it: it may be off; nothing said of it, or whose its files are can't be told: it can't be told.
   const off = machine({ 'worker-uninstall': { code: 255, stderr: 'ssh: connect to host box port 22: Operation timed out' } })
-  expect(
-    await workerSetups(off.system, vi.fn(), vi.fn(), vi.fn(), { log: off.log, release: vi.fn() }).uninstall('althar@box:2222'),
-  ).toEqual({ kind: 'off' })
+  expect(await uninstall(off)).toEqual({ kind: 'off' })
   const still = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'StillRunning' }) } })
-  expect(
-    await workerSetups(still.system, vi.fn(), vi.fn(), vi.fn(), { log: still.log, release: vi.fn() }).uninstall('althar@box:2222'),
-  ).toEqual({ kind: 'unknown' })
+  expect(await uninstall(still)).toEqual({ kind: 'unknown' })
+  const unverified = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'Unverified' }) } })
+  expect(await uninstall(unverified)).toEqual({ kind: 'unknown' })
 })

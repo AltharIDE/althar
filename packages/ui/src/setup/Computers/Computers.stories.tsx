@@ -280,7 +280,7 @@ const ON_WORKER = [
  * are doing there rather than refusing.
  */
 export const RemovesAWorkerAtWork: Story = {
-  args: { opened: WORKER_AT_WORK.id, removeTasks: ON_WORKER },
+  args: { opened: WORKER_AT_WORK.id, removeTasks: { state: 'read', tasks: ON_WORKER } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' }))
@@ -298,7 +298,7 @@ export const RemovesAWorkerAtWork: Story = {
 
 /** Remove asked of a worker at work, the dialog open on the tasks that move home. */
 export const RemoveAskedAtWork: Story = {
-  args: { opened: WORKER_AT_WORK.id, removeTasks: ON_WORKER },
+  args: { opened: WORKER_AT_WORK.id, removeTasks: { state: 'read', tasks: ON_WORKER } },
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Remove Linux worker 3c3f9a' }))
     await expect(within(canvasElement.ownerDocument.body).getByRole('button', { name: 'Stop its work and remove' })).toBeInTheDocument()
@@ -309,7 +309,7 @@ export const RemoveAskedAtWorkDark: Story = { ...RemoveAskedAtWork, globals: { t
 
 /** A free worker with a task placed and one planned on it: both move home, and nothing stops. */
 export const RemovesAWorkerWithTasks: Story = {
-  args: { opened: WORKER_FREE.id, removeTasks: ON_WORKER.slice(2) },
+  args: { opened: WORKER_FREE.id, removeTasks: { state: 'read', tasks: ON_WORKER.slice(2) } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 98b21d' }))
@@ -317,6 +317,50 @@ export const RemovesAWorkerWithTasks: Story = {
     await expect(dialog.getByText('Retry the release upload on a dropped connection')).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
     await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id, false)
+  },
+}
+
+/**
+ * Remove waits for the tasks that move home: while they are found out it can't be pressed, nor where they couldn't be,
+ * until they are read again.
+ */
+export const RemoveWaitsForItsTasks: Story = {
+  args: { opened: WORKER_FREE.id, removeTasks: { state: 'reading' } },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Remove Linux worker 98b21d' }))
+    const dialog = within(within(canvasElement.ownerDocument.body).getByRole('dialog', { name: 'Remove Linux worker 98b21d?' }))
+    await expect(dialog.getByText('Finding the tasks that move home with it…')).toBeInTheDocument()
+    await expect(dialog.getByRole('button', { name: 'Remove' })).toBeDisabled()
+  },
+}
+
+const onRetryRemoveTasks = fn()
+
+/** The tasks on it couldn't be read: Remove waits, and they are read again from the dialog. */
+export const RemoveCantReadItsTasks: Story = {
+  args: { opened: WORKER_FREE.id, removeTasks: { state: 'failed' }, onRetryRemoveTasks },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Remove Linux worker 98b21d' }))
+    const dialog = within(within(canvasElement.ownerDocument.body).getByRole('dialog', { name: 'Remove Linux worker 98b21d?' }))
+    await expect(dialog.getByText('Couldn’t find which tasks move home with it, so it can’t be removed yet.')).toBeInTheDocument()
+    await expect(dialog.getByRole('button', { name: 'Remove' })).toBeDisabled()
+    await userEvent.click(dialog.getByRole('button', { name: 'Try again' }))
+    await expect(onRetryRemoveTasks).toHaveBeenCalled()
+  },
+}
+
+/**
+ * Its removal was refused as its leads were at work there, though its sheet, read before, showed it free: asked again,
+ * the dialog says their work stops, and its button stops it.
+ */
+export const RemoveAgainAfterRefusedAtWork: Story = {
+  args: { opened: WORKER_FREE.id, removeTasks: { state: 'read', tasks: [] }, removeRefusedAtWork: WORKER_FREE.id },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Remove Linux worker 98b21d' }))
+    const dialog = within(within(canvasElement.ownerDocument.body).getByRole('dialog', { name: 'Remove Linux worker 98b21d?' }))
+    await expect(dialog.getByText('The leads at work there stop first, and pick up on This Mac where they left off.')).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Stop its work and remove' }))
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id, true)
   },
 }
 
@@ -331,8 +375,7 @@ export const AfterRemoving: Story = {
         id: 'wrk_3',
         name: 'ubuntu-runner',
         state: 'gone',
-        administrator:
-          "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'",
+        rule: true,
       },
       { id: 'wrk_4', name: 'old-laptop', state: 'off' },
     ],
@@ -362,11 +405,11 @@ export const AfterRemovingSomeStays: Story = {
         name: 'build-box',
         state: 'stays',
         stays: ['/home/althar/.local/share/althar-worker'],
-        administrator:
-          "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'",
+        rule: true,
       },
       { id: 'wrk_6', name: 'studio-pc', state: 'later' },
       { id: 'wrk_7', name: 'nas', state: 'unknown' },
+      { id: 'wrk_8', name: 'spare-box', state: 'elsewhere' },
     ],
     onDismissRemoved: fn(),
   },

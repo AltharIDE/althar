@@ -60,12 +60,14 @@ export type WorkerReachFound =
 
 /**
  * What came of taking a removed worker off its computer, as found over SSH once its uninstall ran there
- * (apps/worker/src/uninstall.rs): `done`, what stays of it (its folders, its service), none where it is all gone, and the
- * line an administrator runs there where the sandbox's AppArmor rule stays, which only root takes away; `off`, SSH can't
- * reach it from here, so it may be off or off this network; `unknown`, it couldn't be found out.
+ * (apps/worker/src/uninstall.rs): `done`, what stays of it (its folders, its unit files), none where it is all gone, and
+ * whether the sandbox's AppArmor rule stays (`rule`), which only root takes away, the window saying the line that does;
+ * `elsewhere`, the computer there is enrolled as another worker now, which nothing touched; `off`, SSH can't reach it
+ * from here, so it may be off or off this network; `unknown`, it couldn't be found out, nor whose its files there are.
  */
 export type WorkerUninstall =
-  | { readonly kind: 'done'; readonly stays: ReadonlyArray<string>; readonly command?: string }
+  | { readonly kind: 'done'; readonly stays: ReadonlyArray<string>; readonly rule: boolean }
+  | { readonly kind: 'elsewhere' }
   | { readonly kind: 'off' }
   | { readonly kind: 'unknown' }
 
@@ -176,8 +178,11 @@ export interface WorkersHost {
    * `addresses`: where the home asks workers to reach it now, given it first, as a home that moved since needs.
    */
   readonly reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => Promise<WorkerReachFound>
-  /** What came of the removed worker at `ssh` taking itself off its computer, its uninstall waited for, or started there. */
-  readonly uninstall: (ssh: string) => Promise<WorkerUninstall>
+  /**
+   * What came of the removed worker `workerId` at `ssh` taking itself off its computer, its uninstall waited for, or
+   * started there where the computer is still enrolled as that worker.
+   */
+  readonly uninstall: (ssh: string, workerId: string) => Promise<WorkerUninstall>
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
