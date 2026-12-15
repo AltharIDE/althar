@@ -1,0 +1,46 @@
+/* The number and the name share one place: one gives way to the other. */
+.who {
+  display: inline-grid;
+  align-items: center;
+  justify-items: start;
+  min-width: 0;
+}
+.who > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--enter) var(--ease-out),
+    transform var(--enter) var(--ease-out);
+}
+.number {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--chip);
+  font: 600 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--t-1);
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.who[data-masked] .number {
+  opacity: 1;
+  transform: none;
+}
+.who[data-masked] .name {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .who > * {
+    transform: none !important;
+  }
+}

@@ -1,0 +1,72 @@
+/* One task, two leads: a column each under the task's own bar. */
+.screen {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--n-2);
+}
+.leads {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.lead {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lead + .lead {
+  border-left: 1px solid var(--line-2);
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  background: var(--n-1);
+}
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 400 11.5px/1 var(--mono);
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.grow {
+  flex: 1;
+}
+.facts {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.body > * {
+  flex: 1;
+  min-height: 0;
+}
+.body[data-face='page'] {
+  padding: 14px 14px 0;
+}
+.none {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-size: 13px;
+  color: var(--t-3);
+}

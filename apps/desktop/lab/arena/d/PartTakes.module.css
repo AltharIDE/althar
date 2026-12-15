@@ -1,0 +1,136 @@
+.ground {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--n-2);
+}
+/* the page as it was and with each take, all there all along: a flip is one frame */
+.page {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.page[data-on] {
+  visibility: visible;
+}
+.makers {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  padding: 4px 6px;
+  white-space: nowrap;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+}
+.redrawing {
+  position: absolute;
+  border-radius: 12px;
+  background: var(--n-1);
+  box-shadow: 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
+.ring {
+  position: absolute;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1.5px var(--signal);
+  pointer-events: none;
+}
+.flip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+}
+.pinned {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.pin {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 12px 12px 12px 4px;
+  background: var(--t-1);
+  color: var(--paper);
+  font: 600 12px/1 var(--font);
+  cursor: pointer;
+}
+.pin:focus-visible,
+.crop:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.card {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 10px);
+  width: max-content;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+}
+.words {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--t-1);
+}
+.pair {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.crop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.cropWell {
+  position: relative;
+  display: block;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
+.crop[aria-pressed='true'] .cropWell {
+  box-shadow: 0 0 0 1.5px var(--t-1);
+}
+.cropWell iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.cropName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: 12px;
+  color: var(--t-2);
+}

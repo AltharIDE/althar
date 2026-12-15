@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kiln · Wheel throwing</title>
+    <style>
+      :root {
+        --clay: #a4532f;
+        --clay-deep: #7d3a1f;
+        --cream: #f6efe4;
+        --sand: #eadfcd;
+        --ink: #2a211b;
+        --ink-2: #6b5b4e;
+        --line: #dccdb6;
+        font-family: 'Inter Variable', 'Inter', system-ui, sans-serif;
+        color: var(--ink);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--cream);
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding: 26px 64px;
+        font-size: 14px;
+        color: var(--ink-2);
+      }
+      .mark {
+        font: 600 22px/1 Georgia, 'Times New Roman', serif;
+        letter-spacing: 0.02em;
+        color: var(--ink);
+        margin-right: auto;
+      }
+      .mark span {
+        color: var(--clay);
+      }
+      main {
+        display: grid;
+        grid-template-columns: 540px 1fr;
+        gap: 64px;
+        padding: 14px 64px 48px;
+      }
+      .photo {
+        height: 640px;
+        border-radius: 20px;
+        background:
+          radial-gradient(120% 80% at 30% 20%, #d98b5f 0%, transparent 60%),
+          radial-gradient(90% 70% at 80% 90%, #6e3a22 0%, transparent 70%),
+          linear-gradient(160deg, #c26a40, #8a4426);
+        display: grid;
+        place-items: end center;
+        padding-bottom: 80px;
+      }
+      .info {
+        padding-top: 22px;
+      }
+      .eyebrow {
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--clay);
+        font-weight: 600;
+      }
+      h1 {
+        margin: 14px 0 16px;
+        font: 500 52px/1.04 Georgia, 'Times New Roman', serif;
+        letter-spacing: -0.01em;
+      }
+      .lede {
+        margin: 0 0 30px;
+        font-size: 17px;
+        line-height: 1.55;
+        color: var(--ink-2);
+        max-width: 480px;
+      }
+      /* The part: when it is, what it costs, and Book. Its box is 548 wide and 300 tall at 1280. */
+      .booking {
+        min-height: 300px;
+      }
+      .facts {
+        display: grid;
+        gap: 12px;
+        padding: 22px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        font-size: 15px;
+      }
+      .fact {
+        display: flex;
+        gap: 14px;
+      }
+      .fact b {
+        width: 74px;
+        font-weight: 500;
+        color: var(--ink-2);
+      }
+      .price {
+        margin: 26px 0 20px;
+        font: 500 30px/1 Georgia, serif;
+      }
+      .price small {
+        font: 400 14px/1 'Inter Variable', system-ui, sans-serif;
+        color: var(--ink-2);
+        margin-left: 6px;
+      }
+      .book {
+        border: 0;
+        border-radius: 999px;
+        background: var(--ink);
+        color: var(--cream);
+        font: 600 15px/1 'Inter Variable', system-ui, sans-serif;
+        padding: 15px 28px;
+      }
+    </style>
+  </head>
+  <body>
+    <nav data-part="header">
+      <span class="mark">Kiln<span>.</span></span>
+      <span>Classes</span>
+      <span>Studio</span>
+      <span>Gift a class</span>
+      <span>Sign in</span>
+    </nav>
+    <main>
+      <div class="photo" data-part="photo">
+        <svg width="320" height="258" viewBox="0 0 260 210" aria-hidden="true">
+          <ellipse cx="130" cy="196" rx="118" ry="12" fill="rgba(42,33,27,0.28)" />
+          <path d="M42 70 C 44 150, 80 190, 130 190 C 180 190, 216 150, 218 70 Z" fill="#efe2cf" />
+          <ellipse cx="130" cy="70" rx="88" ry="20" fill="#e4d2b8" />
+          <ellipse cx="130" cy="72" rx="74" ry="14" fill="#c9ad8c" />
+        </svg>
+      </div>
+      <div class="info">
+        <span class="eyebrow">Beginners · 2½ hours</span>
+        <h1 data-part="heading">Wheel throwing for beginners</h1>
+        <p class="lede" data-part="words">
+          Centre clay on the wheel, throw a bowl and a cup, and choose a glaze. We fire them; you collect in two weeks.
+        </p>
+        <section class="booking" data-part="booking">
+          <div class="facts">
+            <div class="fact"><b>When</b><span>Saturday 9 January, 10:00–12:30</span></div>
+            <div class="fact"><b>Where</b><span>Kiln, 14 Mill Lane, Margate</span></div>
+            <div class="fact"><b>Group</b><span>Up to 8 · 3 places left</span></div>
+          </div>
+          <div class="price">£48<small>a place</small></div>
+          <button class="book" type="button">Book a place</button>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

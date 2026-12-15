@@ -1,0 +1,58 @@
+.duel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--n-2);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--n-1);
+}
+.grow {
+  flex: 1;
+}
+.ground {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* one at a time, in the same place: the one aside is drawn all the same, so it is there at once */
+.take {
+  position: absolute;
+  inset: 14px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  visibility: hidden;
+}
+.take[data-on] {
+  visibility: visible;
+}
+.ground[data-size='phone'] .take {
+  bottom: 14px;
+}
+.ground[data-both] .take:first-child {
+  right: calc(50% + 7px);
+}
+.ground[data-both] .take:last-child {
+  left: calc(50% + 7px);
+}
+.page {
+  flex: 1;
+  min-height: 0;
+}
+.name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  font-size: 12.5px;
+}

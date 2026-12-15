@@ -1,0 +1,66 @@
+.ground {
+  position: absolute;
+  inset: 0;
+  background: var(--n-2);
+}
+.page {
+  position: absolute;
+  inset: 0;
+}
+/* the other take, small, at the corner of the one that goes on */
+.aside {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.other {
+  width: 176px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+  text-align: left;
+  cursor: pointer;
+}
+.other:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+/* only its name until it is pointed at: the design it lies on keeps its corner */
+.well {
+  display: block;
+  height: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    height var(--enter) var(--ease-out),
+    margin var(--enter) var(--ease-out),
+    opacity var(--enter) var(--ease-out);
+}
+.other:hover .well,
+.other:focus-visible .well,
+.other[aria-pressed='true'] .well {
+  height: 104px;
+  margin-top: 5px;
+  opacity: 1;
+}
+.name {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 5px;
+  font-size: 12px;
+  color: var(--t-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .well {
+    transition: none;
+  }
+}
