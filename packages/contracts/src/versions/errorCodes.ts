@@ -490,6 +490,20 @@ export const ErrorCode = OpenUnion(
       why: OpenLiterals(['not_removed', 'not_updated', 'not_added', 'not_changed', 'file_unread'], 'unknown'),
     }),
     /**
+     * A worker not removed, by its name: at work on the home's tasks (`working`, how many), which Remove stops only where the
+     * person says to; gone offline during a task (`stranded`), which it stops only once it is back; or one of the tasks on
+     * it (`kept`, by its title) that couldn't come home, with what its move said (`problem`). Nothing moved in the first
+     * two; in the last, the tasks before it are home, and the worker and the rest stay.
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('WorkerRemoveRefused'),
+      why: OpenLiterals(['working', 'stranded', 'kept'], 'unknown'),
+      name: Schema.String,
+      count: Schema.optional(Schema.Int),
+      task: Schema.optional(Schema.String),
+      problem: Schema.optional(Schema.String),
+    }),
+    /**
      * A workspace snapshot not made: an earlier one still downloading, the worker unavailable, staged files missing, the
      * checkout moved meanwhile, or none verified; or, which its home says, the home's copy behind or the worker's refusal.
      */

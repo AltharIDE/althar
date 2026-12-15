@@ -643,6 +643,33 @@ const HOME: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'RelayRefused', why }),
   ),
+  { code: { _tag: 'WorkerRemoveRefused', why: 'working', name: 'runner-1' }, said: 'runner-1 is at work. Stop its work to remove it.' },
+  {
+    code: { _tag: 'WorkerRemoveRefused', why: 'working', name: 'runner-1', count: 1 },
+    said: 'runner-1 is at work on a task. Stop its work to remove it.',
+  },
+  {
+    code: { _tag: 'WorkerRemoveRefused', why: 'working', name: 'runner-1', count: 3 },
+    said: 'runner-1 is at work on 3 tasks. Stop its work to remove it.',
+  },
+  {
+    code: { _tag: 'WorkerRemoveRefused', why: 'stranded', name: 'runner-1' },
+    said: 'runner-1 went offline during a task. Start it again so it can stop that work, then remove it.',
+  },
+  {
+    code: { _tag: 'WorkerRemoveRefused', why: 'kept', name: 'runner-1', task: 'Wander' },
+    said: '“Wander” couldn’t come home from runner-1, so runner-1 stays. Try again in a moment.',
+  },
+  {
+    code: {
+      _tag: 'WorkerRemoveRefused',
+      why: 'kept',
+      name: 'runner-1',
+      task: 'Wander',
+      problem: 'runner-1 has work that hasn’t come home yet, so the task stays there with it.',
+    },
+    said: '“Wander” couldn’t come home from runner-1, so runner-1 stays: runner-1 has work that hasn’t come home yet, so the task stays there with it.',
+  },
 ]
 
 /** A pull request attached to a task, refused: PR #12, on northwind/web. */

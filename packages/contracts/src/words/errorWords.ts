@@ -15,6 +15,7 @@ import {
   phonesRefused,
   relayRefused,
   snapshotRequired,
+  workerRemoveRefused,
   workersOff,
   workspaceSnapshotRefused,
 } from './homeWords'
@@ -409,6 +410,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     // In the words of what manages the home's workers, which the home says.
     case 'WorkerRefused':
       return undefined
+    case 'WorkerRemoveRefused':
+      return workerRemoveRefused(code)
     case 'WorkspaceSnapshotRefused':
       return workspaceSnapshotRefused[code.why]
     case 'AgentConnectionRefused':

@@ -1,5 +1,7 @@
 import { type ApiHandlers, codedError } from '@althar/contracts'
 import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
+import type { Ledger } from '@althar/persistence-sqlite'
 import { SqlClient } from 'effect/sql'
 
 import { taskWorker } from '../store/plans/workerExecution'
@@ -11,6 +13,10 @@ import { Instance } from '../store/instance/instance'
 import { Launches } from '../workspace/launches/launches'
 import { Busy } from '../workflow/busy/busy'
 import { Queries } from '../read/queries/queries'
+import { removeWorker } from '../workflow/runs/workerRemoval'
+import { Runs } from '../workflow/runs/runs'
+import { Plans } from '../workflow/plans/plans'
+import { Sessions } from '../sessions/sessions'
 import type { ApiKit } from './kit'
 
 const off = codedError({ _tag: 'WorkersOff', why: 'none' })
@@ -24,7 +30,7 @@ const refused = (why: 'not_removed' | 'not_updated' | 'not_added' | 'not_changed
  * The workers a home enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
-export const workersHandlers = ({ identity, api }: ApiKit) =>
+export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
   Effect.gen(function* () {
     const launches = yield* Launches
     const workerSnapshots = yield* WorkerSnapshots
@@ -35,16 +41,21 @@ export const workersHandlers = ({ identity, api }: ApiKit) =>
     const config = yield* RuntimeConfig
     const busy = yield* Busy
     const queries = yield* Queries
+    const removal = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans }
+    // What moving its tasks home writes with: the store, as the person's own moves have it.
+    const store = yield* Effect.context<Ledger | Instance | SecureRandom.SecureRandom>()
     return {
       // What everything that shows workers reads again every few seconds, on the store's readers (read/queries/workers.ts).
       ListProjectWorkers: ({ projectId }) => api(queries.projectWorkers(projectId)),
       GetWorkers: () => api(queries.workers),
       // Adding, changing and removing workers is only the person's own clients', as pairing a device is (`admin` in the
       // calls' rules): a device paired over the network can't, nor can an agent's socket on another device.
-      RemoveWorker: ({ workerId }) =>
+      // Its tasks come home first, each as Move to the home moves it (workflow/runs/workerRemoval.ts).
+      RemoveWorker: ({ workerId, stopWork }) =>
         config.workers?.revoke === undefined
           ? Effect.fail(off)
-          : config.workers.revoke(workerId).pipe(Effect.mapError(refused('not_removed', 'WorkerNotRemoved'))),
+          : api(Effect.provideContext(removeWorker(removal, { workerId, stopWork: stopWork === true, actorId }), store)),
+      GetWorkerTasks: ({ workerId }) => api(queries.workerTasks(workerId)),
       // Updating a worker brings it to the home's own release, as the home does as it connects on another, between its
       // runs or anyway: any of the home's clients may ask.
       UpdateWorker: ({ workerId, anyway }) =>

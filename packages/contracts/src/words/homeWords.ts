@@ -85,6 +85,25 @@ export const workersOff = {
   unknown: undefined,
 } as const satisfies Record<CodeOf<'WorkersOff'>['why'], string | undefined>
 
+/** A worker not removed, by why: what keeps it, and where a task couldn't come home, which and what its move said. */
+export const workerRemoveRefused = (code: CodeOf<'WorkerRemoveRefused'>): string | undefined => {
+  const { name } = code
+  switch (code.why) {
+    case 'working':
+      return code.count === undefined || code.count === 0
+        ? `${name} is at work. Stop its work to remove it.`
+        : `${name} is at work on ${code.count === 1 ? 'a task' : `${code.count} tasks`}. Stop its work to remove it.`
+    case 'stranded':
+      return `${name} went offline during a task. Start it again so it can stop that work, then remove it.`
+    case 'kept':
+      return `${code.task === undefined ? 'A task' : `“${code.task}”`} couldn’t come home from ${name}, so ${name} stays${
+        code.problem === undefined ? '. Try again in a moment.' : `: ${code.problem}`
+      }`
+    case 'unknown':
+      return undefined
+  }
+}
+
 /** A workspace snapshot not made, by why: the home's copy behind, or the worker's own refusal, as the home says it. */
 export const workspaceSnapshotRefused = {
   downloading: 'Finish downloading an earlier workspace snapshot first.',

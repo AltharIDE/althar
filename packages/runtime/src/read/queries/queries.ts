@@ -13,6 +13,7 @@ import type {
   ProjectList,
   ProjectPulse,
   ProjectWorker,
+  WorkerTask,
   TablePage,
   TablePlace,
   TaskCard,
@@ -148,6 +149,8 @@ export class Queries extends Context.Service<
     readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
     /** A project's workers as Runs on lists them: those connected, how busy and what each lacks of its needs, and those away. */
     projectWorkers(projectId: string): Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
+    /** The home's tasks planned or placed on a worker, as Remove names them before it moves them home. */
+    workerTasks(workerId: string): Effect.Effect<{ readonly tasks: ReadonlyArray<WorkerTask> }, SqlError.SqlError>
   }
 >()('@althar/runtime/Queries') {
   static readonly layer: Layer.Layer<Queries, never, Store> = Layer.effect(

@@ -7,7 +7,7 @@ import { Duplex, PassThrough, Readable, Writable } from 'node:stream'
 import { once } from 'node:events'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, clientProtocol, emitterPort, type ClientIdentity, type ThreadSnapshot } from '@althar/contracts'
+import { Api, ApiError, clientProtocol, emitterPort, type ClientIdentity, type ThreadSnapshot } from '@althar/contracts'
 import { AgentRequestFailed, AgentStartFailed, agents as registry } from '@althar/provider-adapters'
 import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
@@ -581,8 +581,17 @@ describe('a normal task assigned to a worker', () => {
         ])
         yield* client.RemoveWorker({ commandId: commandId(), workerId: away })
         assert.deepStrictEqual(revoked, [away])
+        // At work on a task there, it is refused unless the person says to stop that work, and nothing moves.
         const refused = yield* Effect.flip(client.RemoveWorker({ commandId: commandId(), workerId }))
-        assert.strictEqual(refused.message, 'It runs a task.')
+        assert.deepStrictEqual((refused as ApiError).code, {
+          _tag: 'WorkerRemoveRefused',
+          why: 'working',
+          name: 'Linux worker 444444',
+          count: 1,
+        })
+        assert.deepStrictEqual(yield* client.GetWorkerTasks({ workerId }), {
+          tasks: [{ taskId: task.id, threadId: task.threadId, title: 'Run it on the worker', project: project.name, on: 'placed' }],
+        })
       }),
     ),
   )
