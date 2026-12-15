@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
@@ -82,7 +83,7 @@ export const needsOf = (
     if (agent.problem !== null) return { ...base, state: 'unchecked', why: agent.problem }
     if (!agent.installed) return { ...base, state: 'missing', ...(agent.guide === null ? {} : { guide: agent.guide }) }
     if (agent.signIn === 'signed_out') return { ...base, state: 'signedOut', command: agent.login }
-    if (agent.signIn === 'unknown') return { ...base, state: 'unchecked', why: 'Sign-in not checked' }
+    if (agent.signIn === 'unknown') return { ...base, state: 'unchecked', why: words.app.projects.homeWelcome.signInUnchecked }
     return { ...base, state: 'ready', ...(agent.version === null ? {} : { note: agent.version }) }
   })
   if (machine !== null)
@@ -100,7 +101,7 @@ export const needsOf = (
       name: connection.name,
       brand: productBrand(connection.product),
       state: 'ready',
-      note: `as ${connection.account.login}`,
+      note: words.app.projects.homeWelcome.signedInAs(connection.account.login),
     })
   if (connects && list !== null && hosts.length === 0)
     for (const service of OFFERED) needs.push({ id: service, name: serviceName(service), brand: serviceBrand(service), state: 'connect' })
@@ -125,9 +126,7 @@ export const useHomeWelcome = (
   // A home from before windows made projects there says neither what it is nor what it finds: it's asked to update.
   const makes = canCall(client, 'FindHomeFolders')
   const status = useQuery(read.status()).data ?? null
-  const machine =
-    useQuery({ queryKey: ['machine'], queryFn: () => client.getMachine(), staleTime: 60_000, enabled: canCall(client, 'GetMachine') })
-      .data ?? null
+  const machine = useQuery({ ...read.machine(), enabled: canCall(client, 'GetMachine') }).data ?? null
   const list = useQuery({ ...read.connections(), enabled: canCall(client, 'ListConnections') }).data ?? null
   const found = useFound(makes)
   const off = useAgentsOff()
@@ -161,7 +160,7 @@ export const useHomeWelcome = (
 
   if (host.homes !== undefined && here === null) return null
   return {
-    name: home?.name ?? 'this home',
+    name: home?.name ?? words.app.projects.homeWelcome.thisHome,
     at: home === null ? '' : home.ssh !== undefined ? home.ssh.target : new URL(home.https.origin).host,
     machine,
     ...(machine === null ? {} : { git: machine.git }),

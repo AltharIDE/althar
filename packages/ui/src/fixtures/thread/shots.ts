@@ -126,3 +126,16 @@ export const SHOT_UNSIZED: ImageRef & { id: string } = {
   label: 'Wide',
   src: svg(1600, 600, 'Size not given', '#f6e3e1'),
 }
+
+/** A short recording with a long caption, from an earlier update; its still is its poster. */
+export const SHOT_RECORDING: ImageRef & { id: string } = {
+  id: 'recording',
+  name: 'card-move-before.gif',
+  label: 'Before, three times slower: the card’s move from Running to Needs you, the copy wrong for the whole move and snapping at its end',
+  meta: 'From an earlier update · 460 × 330 · 452 KB',
+  src: svg(460, 330, 'Running → Needs you', '#f3f2ee'),
+  poster: svg(460, 330, 'Running → Needs you', '#f3f2ee'),
+  animated: true,
+  width: 460,
+  height: 330,
+}

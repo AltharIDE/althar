@@ -8,6 +8,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { sshArguments, sshEnvironment } from '@althar/transport-node'
+import { words } from '@althar/words'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
 import { SETUP_STEPS, type HomeSetup, type SetupAction, type SetupStep, type SshHomeTarget } from '../../homes/homes'
@@ -146,7 +147,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
       setup = {
         ...value,
         phase: 'stopped',
-        log: ['(Althar quit partway: the server keeps what it had)'],
+        log: [words.main.app.setup.quitPartway],
       }
       changed(setup)
     })
@@ -340,14 +341,14 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
         facts,
         ...(action?.code === 'LingerOff' && typeof action.command === 'string' ? { linger: `sudo ${action.command}` } : {}),
       })
-      say(`Linux · ${facts.arch} · ${Math.round(facts.freeKiB / 1_048_576)} GB free${facts.git ? ' · git' : ''}`)
+      say(words.main.app.setup.facts(facts.arch, Math.round(facts.freeKiB / 1_048_576), facts.git))
       return { root: found.root === true, stderr: ran.stderr, arch: facts.arch }
     }
 
     /** Logged in as root: the home gets a user of its own, althar, with this computer's key, and is reached as it. */
     const makeUser = async (stderr: string) => {
       const key = await acceptedKey(stderr)
-      say('useradd --create-home althar · your SSH key to ~althar/.ssh/authorized_keys · loginctl enable-linger althar')
+      say(words.main.app.setup.makeUser)
       const ran = await bootstrap('root-login', [key])
       const failed = ran.events.find((one) => one.state === 'failed')
       if (failed !== undefined) throw new Stopped(typeof failed.code === 'string' ? failed.code : 'AccountCreationFailed', 1)
@@ -355,7 +356,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
         throw new Stopped('AccountCreationFailed', 1)
       const own = { ...setup!.target, target: `althar@${hostOf(setup!.target.target)}` }
       set({ target: own, madeUser: true })
-      say(`$ ssh ${own.target}  (from here on, the home is althar's)`)
+      say(`$ ssh ${own.target}  ${words.main.app.setup.asAlthar}`)
     }
 
     /** How the setup stands on the server: none yet, its transfer, or the host's own setup and its state. */
@@ -401,7 +402,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
             if (one.step === 'get' && typeof one.bytes === 'number' && typeof one.totalBytes === 'number')
               set({ progress: { bytes: one.bytes, total: one.totalBytes } })
             if (one.step === 'get' && one.state === 'done') {
-              say(`althar-host ${release.version}: checked against Althar’s release key`)
+              say(words.main.app.setup.checked(release.version))
               advance(3)
             }
             if (one.step === 'setup' && one.state === 'started' && one.detached === true) detached = true
@@ -412,10 +413,10 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
         if (!detached) throw new Dropped()
       }
       if (!setup!.upload) {
-        say(`althar-host ${release.version}: downloading on the server`)
+        say(words.main.app.setup.downloading(release.version))
         return install('download', release.url)
       }
-      say(`althar-host ${release.version}: sending from this computer`)
+      say(words.main.app.setup.sending(release.version))
       const prepared = await bootstrap('prepare-upload', signed.slice(1))
       failedIn(prepared.events)
       const started = prepared.events.find((one) => one.step === 'get' && one.state === 'started')
@@ -495,7 +496,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
         } catch (error) {
           if (!(error instanceof Stopped) || error.code !== 'LockHeld' || held >= 3) throw error
         }
-        say('(a transfer is under way on the server: following it)')
+        say(words.main.app.setup.followingTransfer)
         if ((await watch()) === 'staged') return
       }
     }
@@ -520,7 +521,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
             if (one.state !== 'done' || said.has(key)) continue
             said.add(key)
             if (one.step === 'setup') {
-              say(`althar-host init: a new home, ${typeof one.homeId === 'string' ? `${one.homeId.slice(0, 13)}…` : ''}`)
+              say(words.main.app.setup.newHome(typeof one.homeId === 'string' ? `${one.homeId.slice(0, 13)}…` : ''))
               advance(4)
             }
             if (one.step === 'start') {
@@ -532,7 +533,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
             // The home it made, as it says: the one the window connects to must be it.
             const identity = now.events.find((one) => one.step === 'identity' && one.state === 'done')
             if (typeof identity?.homeId !== 'string' || typeof identity.hostDeviceId !== 'string') throw new Stopped('IdentityMismatch', 5)
-            say(`althar-host status: ready, ${identity.homeId}`)
+            say(words.main.app.setup.statusReady(identity.homeId))
             set({
               phase: 'done',
               at: 5,
@@ -545,7 +546,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
           if (now.state === 'interrupted') {
             if (resumed) throw new Stopped('InstallFailed', setup!.at)
             resumed = true
-            say('(it stopped on the server: picking up where it got to)')
+            say(words.main.app.setup.interrupted)
             failedIn((await bootstrap('resume', [], { timeout: 60_000 })).events)
           }
           if (now.state === 'absent' && ++absent > 20) throw new Stopped('SetupLaunchFailed', 3)
@@ -570,7 +571,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
       if (known.kind === 'host' && known.state !== 'absent') {
         advance(3)
         if (known.state === 'failed') {
-          say(`(trying again from: ${SETUP_STEPS[setup!.at]})`)
+          say(words.main.app.setup.tryingFrom(String(SETUP_STEPS[setup!.at])))
           failedIn((await bootstrap('resume', [], { timeout: 60_000 })).events)
         }
         return follow()
@@ -590,7 +591,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
           if (error instanceof Dropped && drops < 5) {
             drops++
             set({ phase: 'reconnecting' })
-            say(`Connection to ${hostOf(setup!.target.target)} closed. Reconnecting: the setup goes on there meanwhile.`)
+            say(words.main.app.setup.reconnecting(hostOf(setup!.target.target)))
             try {
               await system.wait(2000 * drops, signal)
             } catch {
@@ -601,9 +602,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
           }
           if (error instanceof Unknown) {
             pendingKey = { file: error.key.file, line: error.key.line, run: stop }
-            say(
-              `The authenticity of host '${error.key.host}' can't be established. ${error.key.type} key fingerprint is ${error.key.fingerprint}.`,
-            )
+            say(words.main.app.setup.unknownHost(error.key.host, error.key.type, error.key.fingerprint))
             set({ phase: 'trust', hostKey: { host: error.key.host, type: error.key.type, fingerprint: error.key.fingerprint } })
             return
           }
@@ -665,17 +664,14 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
               phase: 'failed',
               problem: 'KnownHostsUnwritable',
               hostKey: undefined,
-              log: [
-                ...setup.log,
-                `Couldn’t keep the key in ${key.file}: ${kept instanceof Error ? kept.message : 'it couldn’t be written'}`,
-              ],
+              log: [...setup.log, words.main.app.setup.keyNotKept(key.file, kept instanceof Error ? kept.message : null)],
             }
             changed(setup)
             return
           }
           setup = {
             ...setup,
-            log: [...setup.log, `Trusted ${setup.hostKey?.host ?? ''} (${setup.hostKey?.fingerprint ?? ''}), kept in ${key.file}`],
+            log: [...setup.log, words.main.app.setup.trusted(setup.hostKey?.host ?? '', setup.hostKey?.fingerprint ?? '', key.file)],
           }
           return begin()
         }
@@ -683,7 +679,7 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
           if (setup.phase !== 'running' && setup.phase !== 'reconnecting' && setup.phase !== 'trust') return
           running?.abort()
           running = null
-          setup = { ...setup, phase: 'stopped', log: [...setup.log, '(stopped: what it had done stays, and it picks up from there)'] }
+          setup = { ...setup, phase: 'stopped', log: [...setup.log, words.main.app.setup.stopped] }
           changed(setup)
           return
         case 'upload':
@@ -693,7 +689,10 @@ export const homeSetups = (system: SetupSystem, changed: (setup: HomeSetup | nul
         case 'resume':
           if (setup.phase !== 'failed' && setup.phase !== 'stopped') return
           if (setup.phase === 'failed' && FINAL.has(setup.problem ?? '')) return
-          setup = { ...setup, log: [...setup.log, setup.phase === 'stopped' ? '(resuming: the server has what it had)' : '(trying again)'] }
+          setup = {
+            ...setup,
+            log: [...setup.log, setup.phase === 'stopped' ? words.main.app.setup.resuming : words.main.app.setup.tryingAgain],
+          }
           return begin()
         case 'dismiss':
           running?.abort()
@@ -789,12 +788,12 @@ export const nativeSetupSystem = (profile: string, release: SetupSystem['release
     release,
     fetchArchive: async (found, to, progress, signal) => {
       const response = await fetch(found.url, { signal, redirect: 'follow' })
-      if (!response.ok || response.body === null) throw new Error('The release could not be downloaded.')
+      if (!response.ok || response.body === null) throw new Error(words.main.app.setup.downloadFailed)
       const hash = createHash('sha256')
       let bytes = 0
       const counted = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>).map((chunk: Buffer) => {
         bytes += chunk.length
-        if (bytes > found.bytes) throw new Error('The release is larger than its manifest says.')
+        if (bytes > found.bytes) throw new Error(words.main.app.setup.tooLarge)
         hash.update(chunk)
         progress(bytes)
         return chunk
@@ -802,7 +801,7 @@ export const nativeSetupSystem = (profile: string, release: SetupSystem['release
       await pipeline(counted, createWriteStream(to, { flags: 'wx', mode: 0o600 }), { signal })
       if (bytes !== found.bytes || hash.digest('hex') !== found.sha256) {
         await fs.rm(to, { force: true })
-        throw new Error('The release did not match its signed digest.')
+        throw new Error(words.main.app.setup.wrongDigest)
       }
     },
     readFile: async (path) => {

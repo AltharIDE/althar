@@ -1,5 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -40,109 +42,9 @@ import s from './Code.module.css'
  * lines, and the ways out of Althar to it: the editor, its path.
  */
 
-export interface CodeViewText {
-  lines?: Partial<CodeLinesText>
-  /** The task's folder, as the peek says where it read it. */
-  task: string
-  now: string
-  said: (ago: string) => string
-  inTask: string
-  changedHere: string
-  byName: string
-  show: string
-  whenSaid: string
-  whenSaidTip: string
-  nowLabel: string
-  nowTip: string
-  file: string
-  change: string
-  changeTip: string
-  rewritten: string
-  seeNow: string
-  gone: string
-  asThey: string
-  moved: (then: number, now: number) => string
-  past: (line: number, name: string, lines: number) => string
-  cut: (name: string, size: string, from: number, to: number, total: number) => string
-  missingTitle: string
-  missing: (where: string) => string
-  missingWhere: { task: string; default: (branch: string) => string }
-  near: string
-  severalTitle: (n: number, name: string) => string
-  several: string
-  binaryTitle: string
-  binary: (size: string) => string
-  largeTitle: string
-  large: (size: string) => string
-  unreadable: string
-  unchanged: string
-  rendered: string
-  renderedTip: string
-  /** A markdown file the task changed, as a page with what it changed marked. */
-  changes: string
-  changesTip: string
-  source: string
-  /** The key through a markdown file's ways: as a page, with its change marked, and its source. */
-  showKey: string
-  copy: string
-  beside: string
-  inEditor: (editor: string) => string
-  orClick: string
-  before: string
-  next: string
-  at: (at: number, of: number) => string
-  back: string
-}
+export type CodeViewText = Words['kit']['thread']['codeView'] & { lines?: Partial<CodeLinesText> }
 
-export const codeViewText: CodeViewText = {
-  task: 'this task',
-  now: 'now',
-  said: (ago) => `as it was when said, ${ago}`,
-  inTask: 'in the task’s folder',
-  changedHere: 'changed here',
-  byName: 'found by its name',
-  show: 'Show',
-  whenSaid: 'When said',
-  whenSaidTip: 'As it was when it was said',
-  nowLabel: 'Now',
-  nowTip: 'As it is now',
-  file: 'File',
-  change: 'Change',
-  changeTip: 'What the task changed in it',
-  rewritten: 'Rewritten since; shown as they were',
-  seeNow: 'See it now',
-  gone: 'Those lines were rewritten since',
-  asThey: 'As they were',
-  moved: (then, now) => `Line ${then} then is line ${now} now`,
-  past: (line, name, lines) => `Line ${line} is past the end: ${name} has ${lines} lines`,
-  cut: (_name, _size, from, to, total) => `Lines ${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()}`,
-  missingTitle: 'There’s no such file',
-  missing: (where) => `Nothing is at this path ${where}.`,
-  missingWhere: { task: 'in the task’s folder', default: (branch) => `on ${branch}` },
-  near: 'Files of nearly that name:',
-  severalTitle: (n, name) => `${n} files are called ${name}`,
-  several: 'Pick one:',
-  binaryTitle: 'Not text',
-  binary: (size) => `It is ${size}.`,
-  largeTitle: 'Too large to show',
-  large: (size) => `It is ${size}. Open it in your editor.`,
-  unreadable: 'Couldn’t read this file.',
-  unchanged: 'The task didn’t change this file.',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what the task changed marked',
-  source: 'Source',
-  showKey: 'm',
-  copy: 'Copy path',
-  beside: 'Open beside',
-  inEditor: (editor) => `Open in ${editor}`,
-  orClick: 'Or ⌘-click its name',
-  before: 'The reference before',
-  next: 'The next reference',
-  at: (at, of) => `${at} of ${of}`,
-  back: 'Back to the document',
-}
+export const codeViewText: CodeViewText = words.kit.thread.codeView
 
 /* ——— Its title ——— */
 

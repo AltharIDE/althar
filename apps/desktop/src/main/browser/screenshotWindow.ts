@@ -1,5 +1,6 @@
 import { BrowserWindow, type Session, session } from 'electron'
 
+import { spareFromLanguageReload } from '../preferences/language'
 import type { Allowed, Blocked, PageWindow } from './screenshots'
 
 /*
@@ -55,6 +56,8 @@ export const pageWindow = (width: number, height: number, allowed: Allowed, bloc
       spellcheck: false,
     },
   })
+  // A language change must not reload a shot that is still drawing.
+  spareFromLanguageReload(window.webContents)
   window.webContents.setAudioMuted(true)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   // A frame of the page that would go elsewhere stays empty; the page itself, held, draws nothing more, so the shot ends there.

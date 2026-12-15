@@ -7,7 +7,7 @@ import type { Section } from '../../../../../src/renderer/features/settings/sett
 import { SettingsPage } from '../../../../../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../../../../../src/renderer/features/start/useStart'
 import { fakeClient } from '../../../../fixtures'
-import { withServices } from '../../../../render'
+import { infoOf, withServices } from '../../../../render'
 
 /*
  * Settings › Tasks: how long work goes on alone, and what the rules of a new
@@ -72,7 +72,7 @@ describe('new projects start with', () => {
     )
     // There is no permission request to choose: Allow everything is the default.
     expect(within(page).queryByRole('combobox', { name: 'Permission requests' })).toBeNull()
-    expect(within(page).getByText('Changing one here leaves the projects you have as they are.')).toBeTruthy()
+    expect(await infoOf(within(page), 'About new projects start with')).toBe('Changing one here leaves the projects you have as they are.')
     await choose(page, 'When an account runs out', 'Wait for the reset')
     expect(client.setNewProjectDefaults).toHaveBeenLastCalledWith({ usageLimit: 'wait' })
     await choose(page, 'Account strategy', 'Most depleted first')

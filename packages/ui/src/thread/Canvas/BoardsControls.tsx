@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -20,47 +22,9 @@ export type BoardsView = 'every' | 'one'
 export type BoardsTool = 'point' | 'hand' | 'use'
 export type BoardsZoom = number | 'fit' | 'in' | 'out'
 
-export interface BoardsControlsText {
-  pages: string
-  everyPage: string
-  boards: string
-  every: string
-  one: string
-  before: string
-  after: string
-  of: (n: number, all: number) => string
-  tools: string
-  point: string
-  hand: string
-  use: string
-  zoom: string
-  zoomIn: string
-  zoomOut: string
-  fit: string
-  fitOne: string
-  percent: (zoom: number) => string
-}
+export type BoardsControlsText = Words['kit']['thread']['boardsControls']
 
-export const boardsControlsText: BoardsControlsText = {
-  pages: 'Pages',
-  everyPage: 'Every page',
-  boards: 'Boards',
-  every: 'Every board',
-  one: 'One board at a time',
-  before: 'Board before',
-  after: 'Next board',
-  of: (n, all) => `${n} of ${all}`,
-  tools: 'Tools',
-  point: 'Point at a part',
-  hand: 'Move around',
-  use: 'Use the boards',
-  zoom: 'Zoom',
-  zoomIn: 'Zoom in',
-  zoomOut: 'Zoom out',
-  fit: 'Fit every board',
-  fitOne: 'Fit the board',
-  percent: (zoom) => `${Math.round(zoom * 100)}%`,
-}
+export const boardsControlsText: BoardsControlsText = words.kit.thread.boardsControls
 
 export interface BoardsControlsPage {
   readonly name: string
@@ -119,7 +83,7 @@ export function BoardsControls({
           <Menu
             label={t.pages}
             trigger={
-              <Button variant="quiet" size="small" trailingIcon="chevronD" className={s.pageMenu} aria-label={`${t.pages}: ${pageName}`}>
+              <Button variant="quiet" size="small" trailingIcon="chevronD" className={s.pageMenu} aria-label={t.named(t.pages, pageName)}>
                 <span className={s.pageWord}>{pageName}</span>
               </Button>
             }
@@ -178,7 +142,7 @@ export function BoardsControls({
           label={t.zoom}
           align="end"
           trigger={
-            <Button variant="quiet" size="small" trailingIcon="chevronD" className={s.zoom} aria-label={`${t.zoom}: ${t.percent(zoom)}`}>
+            <Button variant="quiet" size="small" trailingIcon="chevronD" className={s.zoom} aria-label={t.named(t.zoom, t.percent(zoom))}>
               {t.percent(zoom)}
             </Button>
           }

@@ -143,7 +143,7 @@ describe('adding something to run', () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot({ runnables })) })
     withServices(<Project room={Room.Settings} />, client)
     await userEvent.click(await screen.findByRole('button', { name: /^Running/ }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Add something to run' }))
+    await userEvent.click(within(await screen.findByRole('region', { name: 'What Run starts' })).getByRole('button', { name: 'Add' }))
     const add = within(await screen.findByRole('dialog', { name: 'Add something to run' }))
     await userEvent.click(add.getByRole('radio', { name: 'Ask the coordinator' }))
     await userEvent.click(add.getByRole('button', { name: 'Ask the coordinator' }))

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import { TaskAsk } from '@althar/ui/coordinator'
@@ -17,9 +18,7 @@ import s from './TaskAskOf.module.css'
  * under it.
  */
 
-export const text = {
-  failed: (why: string) => `That didn’t go through. ${why}`,
-}
+export const text = words.app.projects.taskAsk
 
 export function TaskAskOf({
   ask,

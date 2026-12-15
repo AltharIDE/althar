@@ -12,6 +12,7 @@ export const isMac = platform === 'darwin'
 export const keys = {
   /** The primary modifier: ⌘ on a Mac, Ctrl elsewhere. */
   mod: isMac ? '⌘' : 'Ctrl',
+  // oxlint-disable-next-line althar/worded -- the key's name as printed on the keyboard, as Ctrl and Shift are
   alt: isMac ? '⌥' : 'Alt',
   shift: isMac ? '⇧' : 'Shift',
   /** The enter key, as the composer draws it: ↵ on a Mac. */

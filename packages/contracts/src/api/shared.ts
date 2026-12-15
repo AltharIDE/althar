@@ -985,6 +985,12 @@ export const NoticeItem = Schema.Struct({
     severity: Schema.Literals(['info', 'warning', 'error']),
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
+    /**
+     * Which sentence this is, so the window says it in its language. `key` names it; `with` is what the sentence places,
+     * such as a host's name. Absent from a notice an agent wrote, and from one a home wrote before there was a key:
+     * `title` and `description` stay the English either way.
+     */
+    copy: Schema.optional(Schema.Struct({ key: Schema.String, with: Schema.optional(Schema.Record(Schema.String, Schema.String)) })),
     /** What the line is built on, kept apart from it: a host's raw answer, pretty-printed, drawn folded under "Details". */
     details: Schema.optional(Schema.String),
     /**
@@ -2755,6 +2761,10 @@ export const StuckStep = Schema.Struct({
   provider: Schema.optional(Schema.String),
   /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
   cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
+  /** For Ship's push refused where it went to a pull request open already: which, by name (PR #1533), as nothing was opening. */
+  into: Schema.optional(Schema.String),
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out of the queue, then pushes. */
+  queued: Schema.optional(Schema.Boolean),
 })
 export type StuckStep = typeof StuckStep.Type
 

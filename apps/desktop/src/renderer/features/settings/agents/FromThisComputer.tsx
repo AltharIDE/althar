@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { SyncedAgent } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
 import { Button } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { OwnSkill, ServerHere } from '../../../../homes/homes'
 import { messageOf } from '../../../data/client'
@@ -29,36 +30,24 @@ import type { useAgentTools } from './useAgentTools'
  * window, or where nothing's missing.
  */
 
+const w = words.app.settings.fromThisComputer
+
 export const fromThisComputerText = {
+  ...w,
   missing: {
-    servers: (count: number, home: string) =>
-      count === 1 ? `An MCP server on ${device.this} isn’t on ${home}` : `${count} MCP servers on ${device.this} aren’t on ${home}`,
-    skills: (count: number, home: string) =>
-      count === 1 ? `A skill on ${device.this} isn’t on ${home}` : `${count} skills on ${device.this} aren’t on ${home}`,
+    servers: (count: number, home: string) => w.missing.servers(count, device.this, home),
+    skills: (count: number, home: string) => w.missing.skills(count, device.this, home),
   },
-  adding: (home: string) => `Adding to ${home}…`,
   /** The variables the home needs set too, where a server reads one; nothing where none does. */
   servers: (servers: ReadonlyArray<ServerHere>, home: string) =>
     servers
       .filter((one) => one.reads.length > 0)
-      .map((one) => `${one.name} reads ${namesOf(one.reads)}: set ${one.reads.length === 1 ? 'it' : 'them'} on ${home} too.`)
+      .map((one) => w.reads(one.name, one.reads, home))
       .join(' '),
-  skills: 'From GitHub, as you approved them here.',
-  add: (home: string) => `Add to ${home}`,
-  /** A skill whose commit GitHub no longer gives with the files approved here. */
-  changed: (name: string) => `${name} isn’t on GitHub as you approved it here, so it wasn’t added.`,
-  /** Past this many, the rest are counted. */
-  more: (count: number) => `+${count} more`,
 }
 
 /** The names a line shows before it counts the rest. */
 const SHOWN = 8
-
-/** A few names, in words: one, two, three, then how many more. */
-const namesOf = (names: ReadonlyArray<string>) => {
-  const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names
-  return shown.length === 1 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1) ?? ''}`
-}
 
 /** What this computer has that the home hasn't, by name. */
 export const missingOn = <A extends { readonly name: string }>(

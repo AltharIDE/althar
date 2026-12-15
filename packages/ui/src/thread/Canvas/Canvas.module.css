@@ -423,9 +423,15 @@ button.pinMark:hover {
 }
 button.chipName {
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 button.chipName:hover {
   background: var(--sunk);
+}
+button.chipName:active {
+  transform: scale(var(--scale-press));
 }
 button.chipName:focus-visible {
   outline: 1.5px solid var(--signal);

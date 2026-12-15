@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { SearchDialog } from '@althar/ui/chrome'
@@ -19,7 +20,7 @@ import s from './search.module.css'
 const cx = (...names: ReadonlyArray<string | false | undefined | null>) => names.filter(Boolean).join(' ')
 
 const isMac = /Mac/.test(navigator.platform)
-export const ENTER = isMac ? '↵' : 'Enter'
+export const ENTER = isMac ? '↵' : words.app.projects.finderParts.enterKey
 
 /** The words, the matched ones darker. */
 function Marked({ parts }: { parts: ReadonlyArray<Part> }) {
@@ -42,7 +43,7 @@ function Marked({ parts }: { parts: ReadonlyArray<Part> }) {
 export const shows = (crossing: boolean | string, project: string | undefined) =>
   project !== undefined && (crossing === true || (typeof crossing === 'string' && crossing !== project))
 
-const WHO = { you: 'You', lead: 'Lead', coordinator: 'Coordinator' } as const
+const WHO = words.app.projects.finderParts.who
 const whoOf = (entry: Entry) => (entry.who === undefined ? undefined : WHO[entry.who])
 
 /** One selectable row of a list, as the list's keys know it. */

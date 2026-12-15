@@ -263,11 +263,11 @@ describe('AgentConnection', () => {
     }),
   )
 
-  it.live('passes on plans, context usage, notices and the agent changing its own options', () =>
+  it.live('passes on plans, context usage, notices, its commands and the agent changing its own options', () =>
     Effect.gen(function* () {
       const { events, options } = yield* turn(scenarios.updates)
       // The mode update repeats the mode the session is already in, so it is not passed on.
-      assert.deepStrictEqual(tags(events), ['Plan', 'ContextUsage', 'Notice', 'OptionsChanged', 'Other', 'TurnEnded'])
+      assert.deepStrictEqual(tags(events), ['Plan', 'ContextUsage', 'Notice', 'OptionsChanged', 'CommandsSeen', 'TurnEnded'])
       assert.strictEqual(options.find((option) => option.id === 'model')?.currentValue, 'large')
     }),
   )
@@ -384,7 +384,7 @@ describe('AgentConnection', () => {
           const between = yield* Effect.forkChild(Stream.runCollect(Stream.take(session.events, 1)))
           yield* Effect.sleep('10 millis')
           yield* Stream.runCollect(session.prompt(scenarios.afterTurn))
-          assert.deepStrictEqual(tags(yield* Fiber.join(between)), ['Other'])
+          assert.deepStrictEqual(tags(yield* Fiber.join(between)), ['CommandsSeen'])
         }),
       ),
     )

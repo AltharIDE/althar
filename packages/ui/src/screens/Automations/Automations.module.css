@@ -159,13 +159,19 @@
   background: var(--n-1);
   box-shadow: inset 0 0 0 1px var(--line-2);
   cursor: pointer;
-  transition: box-shadow var(--fast) var(--ease);
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .starter:hover {
   box-shadow:
     inset 0 0 0 1px var(--line-3),
     var(--lift-card);
+}
+
+.starter:active {
+  transform: scale(var(--scale-press));
 }
 
 .starter:focus-visible {
@@ -279,7 +285,8 @@
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
-    border-color var(--fast) var(--ease);
+    border-color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .idea:nth-child(n + 3) {
@@ -302,6 +309,10 @@
 .idea:hover {
   background: var(--n-1);
   border-color: var(--t-4);
+}
+
+.idea:active {
+  transform: scale(var(--scale-press));
 }
 
 .idea:focus-visible {
@@ -377,13 +388,20 @@
   border-radius: var(--r-lg);
   background: var(--n-1);
   box-shadow: inset 0 0 0 1px var(--line-2);
-  transition: box-shadow var(--fast) var(--ease);
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .card:hover {
   box-shadow:
     inset 0 0 0 1px var(--line-3),
     var(--lift-card);
+}
+
+/* pressed on its name, which covers it, it gives a little; not for a press on a mark of its own */
+.card:has(.cardName:active) {
+  transform: scale(var(--scale-press));
 }
 
 .card:has(.cardName:focus-visible) {

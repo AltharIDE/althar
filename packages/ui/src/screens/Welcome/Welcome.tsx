@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { keys, modKey } from '../../foundations/keys'
@@ -65,136 +67,11 @@ const SCENES: Record<TourStep, ComponentType<SceneProps>> = {
   review: ReviewScene,
 }
 
-export interface WelcomePageText {
-  /** Its name on the track. */
-  label: string
-  title: string
-  body: string
-}
+export type WelcomePageText = WelcomeText['tour']['projects']
 
-export interface WelcomeText {
-  name: string
-  /** The track, read out. */
-  steps: string
-  skip: string
-  back: string
-  next: string
-  /** The tour's last page goes on to the setup. */
-  setUp: string
-  tour: Record<TourStep, WelcomePageText>
-  /** Every agent Althar runs, a mark each on the makers' page, read out. */
-  makers: string
-  agents: {
-    label: string
-    title: string
-    line: string
-    /** Over the agents on this computer. */
-    here: string
-    list: string
-    asking: string
-    /** None on this computer, with those it could have under it. */
-    noneHere: string
-    /** None at all: none here, and none offered. */
-    noneAtAll: string
-    /** Asks the agents again, after their list couldn't be read. */
-    retry: string
-    go: string
-    without: string
-  }
-  project: {
-    label: string
-    title: string
-    line: string
-    over: string
-    name: string
-    make: string
-    makeKbd: string
-    /** Make the project, with nothing ticked. */
-    nothing: string
-  }
-  /** What other tools left in the project's folders, brought in: its worktrees, setup and conversations. */
-  bring: { label: string; title: string; line: string; notNow: string }
-  code: { label: string; title: string; line: string; go: string; notNow: string }
-  issues: { label: string; title: string; line: string; open: (project: string) => string; theProject: string }
-  /** The live region, as each step arrives. */
-  arrived: (n: number, of: number, title: string) => string
-}
+export type WelcomeText = ReturnType<Words['kit']['screens']['welcome']>
 
-export const welcomeText: WelcomeText = {
-  name: 'Althar',
-  steps: 'Steps',
-  skip: 'Skip',
-  back: 'Back',
-  next: 'Next',
-  setUp: 'Set up Althar',
-  tour: {
-    projects: {
-      label: 'Projects',
-      title: 'Work happens in projects',
-      body: 'One repository or several, with its own coordinator, board, rules and notes. Each task works on its own branch, in a copy of its own, so your folders stay as they are.',
-    },
-    coordinator: {
-      label: 'Coordinator',
-      title: 'Meet the coordinator',
-      body: 'Tell it what you want done. It plans the work into tasks, gives each an agent to lead it, and brings you only what needs your decision. It writes no code itself.',
-    },
-    makers: {
-      label: 'Makers',
-      title: 'Agents from different makers',
-      body: 'The agents you already use, each signed in as you, on your own plan. One leads a task, and another maker’s agent reviews its work.',
-    },
-    review: {
-      label: 'Review',
-      title: 'Reviewed before you see it',
-      body: 'Each change ends in a pull request that carries its review. Merging it stays yours.',
-    },
-  },
-  makers: 'The agents Althar runs',
-  agents: {
-    label: 'Agents',
-    title: 'Your agents',
-    line: 'Althar runs the agents you already use, on your own plans. One signed in is enough to start.',
-    here: `On ${device.this}`,
-    list: `Agents on ${device.this}`,
-    asking: 'Asking the agents',
-    noneHere: 'None yet: download one below, or install one yourself.',
-    noneAtAll: 'None found.',
-    retry: 'Check again',
-    go: 'Continue',
-    without: 'Continue without one',
-  },
-  project: {
-    label: 'Project',
-    title: 'Your first project',
-    line: 'One repository or several. More can be added later, in its settings.',
-    over: 'Let go to add it',
-    name: 'Project name',
-    make: 'Make the project',
-    makeKbd: modKey(keys.return),
-    nothing: 'Tick a repository, or choose a folder.',
-  },
-  bring: {
-    label: 'Bring in',
-    title: 'Already under way',
-    line: 'What other tools left in its folders. Nothing there changes.',
-    notNow: 'Not now',
-  },
-  code: {
-    label: 'Code',
-    title: 'Pull requests',
-    line: 'So tasks can open pull requests and read their checks.',
-    go: 'Continue',
-    notNow: 'Not now',
-  },
-  issues: {
-    label: 'Issues',
-    title: 'Issues',
-    line: 'Hand the coordinator an issue, and its task links back to it.',
-    open: (project) => `Open ${project}`,
-    theProject: 'the project',
-  },
-  arrived: (n, of, title) => `Step ${n} of ${of}: ${title}`,
-}
+export const welcomeText: WelcomeText = words.kit.screens.welcome({ this: device.this, makeKbd: modKey(keys.return) })
 
 export interface WelcomeProps extends Pick<RuntimesProps, 'onSignIn' | 'onCancel' | 'onCheck' | 'onHelp' | 'onInstall'> {
   /** The step on show. */

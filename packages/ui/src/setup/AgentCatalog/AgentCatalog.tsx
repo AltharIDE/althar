@@ -1,10 +1,16 @@
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
+
+import { words } from '@althar/words'
 
 import { Button } from '../../primitives/Button/Button'
+import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'
 import { Problem } from '../../primitives/Problem/Problem'
+import { SettingGroup } from '../Preferences/Preferences'
+import { SettingItem, SettingItems } from '../SettingParts/SettingItem'
 import s from './AgentCatalog.module.css'
+import { CatalogPicker } from './CatalogPicker'
 
 export interface AcpConnectionDraft {
   readonly id: string
@@ -57,14 +63,13 @@ export interface AgentCatalogProps {
   onCheck: (id: string) => void
   onRemove: (id: string) => void
   onGuide: (url: string) => void
+  /** The rank of the section's name. */
+  headingLevel?: HeadingLevel
+  /** First in the section, over the commands added: the agents the app runs that aren't on the computer yet, to install. */
+  children?: ReactNode
 }
 
-const status = {
-  unchecked: 'Not checked',
-  checking: 'Checking compatibility…',
-  ready: 'Available for work',
-  failed: 'Compatibility check failed',
-}
+const said = words.kit.setup.agentCatalog
 
 /** Registry discovery and saved commands. The host owns execution and compatibility results. */
 export function AgentCatalog({
@@ -80,9 +85,10 @@ export function AgentCatalog({
   onCheck,
   onRemove,
   onGuide,
+  headingLevel = 2,
+  children,
 }: AgentCatalogProps) {
   const [browse, setBrowse] = useState(false)
-  const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<AcpConnectionDraft | null>(null)
   const add = (item?: CatalogAgent) => {
     setBrowse(false)
@@ -102,113 +108,93 @@ export function AgentCatalog({
       registryVersion: item?.version ?? null,
     })
   }
+  // Each saved command, as a module: how its check stands; checked, at its end, until it is ready for work.
   return (
-    <section className={s.catalog} aria-label="More agents">
-      <div className={s.head}>
-        <h2>More agents</h2>
-        <div className={s.actions}>
+    <SettingGroup
+      title={said.title}
+      headingLevel={headingLevel}
+      note={connections.length === 0 ? said.intro : said.introAndChecks}
+      action={
+        <>
           <Button
             size="small"
+            variant="quiet"
             onClick={() => {
               setBrowse(true)
               onRefresh()
             }}
           >
-            Browse agents
+            {said.browse}
           </Button>
-          <Button size="small" variant="quiet" onClick={() => add()}>
-            Add command
+          <Button size="small" variant="quiet" icon="plus" onClick={() => add()}>
+            {said.addCommand}
           </Button>
-        </div>
-      </div>
+        </>
+      }
+    >
+      {children}
       {error != null && <Problem>{error}</Problem>}
-      {connections.length === 0 && <p className={s.note}>Connect another coding agent from the ACP registry or use its own command.</p>}
-      <ul className={s.list} aria-label="Added agent connections">
-        {connections.map((saved) => (
-          <li key={saved.connection.id} className={s.row}>
-            <div className={s.words}>
-              <strong>{saved.connection.name}</strong>
-              <span role={saved.state === 'checking' ? 'status' : undefined}>
-                {status[saved.state]}
-                {saved.version === null ? '' : ` · ${saved.version}`}
-              </span>
-              {saved.reason !== null && <Problem size="small">{saved.reason}</Problem>}
-            </div>
-            <div className={s.actions}>
-              {saved.state !== 'checking' && (
-                <>
-                  <Button size="small" onClick={() => onCheck(saved.connection.id)}>
-                    Check compatibility
-                  </Button>
-                  <Button size="small" variant="quiet" onClick={() => setDraft(saved.connection)}>
-                    Edit
-                  </Button>
-                </>
-              )}
-              <Button size="small" variant="danger" onClick={() => onRemove(saved.connection.id)}>
-                {saved.state === 'checking' ? 'Cancel and remove' : 'Remove'}
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
       {connections.length > 0 && (
-        <p className={s.note}>
-          Compatibility checks send short prompts using the agent’s account. Sign in with the agent’s own tools first.
-        </p>
-      )}
-      {browse && active && (
-        <Dialog
-          title="Connect an agent"
-          width={620}
-          tall
-          onClose={() => setBrowse(false)}
-          actions={
-            <>
-              <Button variant="quiet" onClick={() => add()}>
-                Use a custom command
+        <SettingItems label={said.added}>
+          {connections.map((saved) => {
+            const checking = saved.state === 'checking'
+            const check = (
+              <Button size="small" onClick={() => onCheck(saved.connection.id)}>
+                {said.check}
               </Button>
-              <Button busy={refreshing} onClick={onRefresh}>
-                Refresh registry
-              </Button>
-            </>
-          }
-        >
-          <Field aria-label="Search agents" placeholder="Search agents" value={query} onChange={(event) => setQuery(event.target.value)} />
-          {refreshing && (
-            <p className={s.note} role="status">
-              Refreshing the agent registry…
-            </p>
-          )}
-          {problem != null && <Problem size="small">{problem}</Problem>}
-          <ul className={s.results} aria-label="Agent catalog">
-            {items
-              .filter((item) => `${item.name} ${item.description}`.toLowerCase().includes(query.toLowerCase()))
-              .map((item) => (
-                <li key={item.id} className={s.row}>
-                  <div className={s.words}>
-                    <strong>{item.name}</strong>
-                    <span>{item.description}</span>
-                    {item.version !== null && <span>{item.version}</span>}
-                    {item.command === null && <span>{item.problem ?? 'No distribution for this device'}</span>}
-                  </div>
-                  <div className={s.actions}>
-                    {item.guide !== null && (
-                      <Button variant="quiet" size="small" onClick={() => onGuide(item.guide!)}>
-                        Setup
+            )
+            return (
+              <SettingItem
+                key={saved.connection.id}
+                icon="terminal"
+                name={saved.connection.name}
+                detail={
+                  <span role={checking ? 'status' : undefined} className={saved.state === 'failed' ? s.failed : undefined}>
+                    {said.state[saved.state]}
+                    {saved.version === null ? '' : ` · ${saved.version}`}
+                  </span>
+                }
+                actions={
+                  <>
+                    {saved.state === 'ready' && check}
+                    {!checking && (
+                      <Button size="small" variant="quiet" onClick={() => setDraft(saved.connection)}>
+                        {said.edit}
                       </Button>
                     )}
-                    <Button size="small" disabled={item.command === null} onClick={() => add(item)}>
-                      Connect {item.name}
+                    <Button size="small" variant="quiet" onClick={() => onRemove(saved.connection.id)}>
+                      {checking ? said.cancelAndRemove : said.remove}
                     </Button>
-                  </div>
-                </li>
-              ))}
-          </ul>
-          {items.every((item) => !`${item.name} ${item.description}`.toLowerCase().includes(query.toLowerCase())) && (
-            <p className={s.note}>No agents match this search. Use a custom command to connect another.</p>
-          )}
-        </Dialog>
+                  </>
+                }
+                // Not yet checked, or checked and refused: its check stays in view.
+                {...(saved.state === 'unchecked' || saved.state === 'failed' ? { control: check } : {})}
+              />
+            )
+          })}
+        </SettingItems>
+      )}
+      {/* Why a check failed, each said under the list by the command it is about. */}
+      {connections.flatMap((saved) =>
+        saved.reason === null
+          ? []
+          : [
+              <Problem key={saved.connection.id} size="small">
+                {said.reason(saved.connection.name, saved.reason)}
+              </Problem>,
+            ],
+      )}
+      {browse && active && (
+        <CatalogPicker
+          items={items}
+          refreshing={refreshing}
+          problem={problem}
+          onClose={() => setBrowse(false)}
+          onConnect={add}
+          onCustom={() => add()}
+          onRefresh={onRefresh}
+          onGuide={onGuide}
+        />
       )}
       {draft !== null && (
         <ConnectionForm
@@ -221,7 +207,7 @@ export function AgentCatalog({
           onSave={(connection) => onSave(connection, () => setDraft(null))}
         />
       )}
-    </section>
+    </SettingGroup>
   )
 }
 
@@ -256,11 +242,11 @@ function ConnectionForm({
       element?.focus()
     }
     if (draft.name.trim() === '') {
-      fail('name', 'Give this connection a name.')
+      fail('name', said.needsName)
       return
     }
     if (draft.command.trim() === '') {
-      fail('command', 'Enter the agent’s executable or its full path.')
+      fail('command', said.needsCommand)
       return
     }
     let argv: unknown
@@ -268,17 +254,17 @@ function ConnectionForm({
     try {
       argv = JSON.parse(args) as unknown
     } catch {
-      fail('args', 'Use a JSON array of arguments, such as ["acp"].')
+      fail('args', said.argsNotJson)
       return
     }
     if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === 'string')) {
-      fail('args', 'Each argument must be a string in a JSON array.')
+      fail('args', said.argNotString)
       return
     }
     try {
       holds = JSON.parse(held) as unknown
     } catch {
-      fail('held', 'Use a JSON object of options and their values.')
+      fail('held', said.heldNotJson)
       return
     }
     if (
@@ -287,7 +273,7 @@ function ConnectionForm({
       Array.isArray(holds) ||
       !Object.values(holds).every((value) => typeof value === 'string')
     ) {
-      fail('held', 'Each held option needs a string value.')
+      fail('held', said.heldNotString)
       return
     }
     setInvalid(null)
@@ -295,7 +281,7 @@ function ConnectionForm({
     try {
       env = JSON.parse(environment) as unknown
     } catch {
-      fail('env', 'Use a JSON object of environment variables and values.')
+      fail('env', said.envNotJson)
       return
     }
     if (
@@ -304,7 +290,7 @@ function ConnectionForm({
       Array.isArray(env) ||
       !Object.entries(env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === 'string')
     ) {
-      fail('env', 'Each environment variable needs a valid name and a string value.')
+      fail('env', said.envInvalid)
       return
     }
     onSave({
@@ -336,8 +322,8 @@ function ConnectionForm({
   if (!active) return null
   return (
     <Dialog
-      title={initial.name === '' ? 'Add an agent command' : `Connect ${initial.name}`}
-      description="Save the command, then check its compatibility before using it for work."
+      title={initial.name === '' ? said.addTitle : said.connectTitle(initial.name)}
+      description={said.formNote}
       width={560}
       tall
       onClose={onClose}
@@ -345,18 +331,18 @@ function ConnectionForm({
       actions={
         <>
           <Button variant="quiet" onClick={onClose}>
-            Close
+            {said.close}
           </Button>
           <Button type="submit" busy={saving}>
-            Save connection
+            {said.save}
           </Button>
         </>
       }
     >
-      {input('name', 'Name')}
-      {input('command', 'Executable')}
+      {input('name', said.name)}
+      {input('command', said.executable)}
       <label className={s.field} htmlFor={field('args')}>
-        Arguments
+        {said.arguments}
         <FieldArea
           id={field('args')}
           className={s.code}
@@ -368,15 +354,15 @@ function ConnectionForm({
         />
       </label>
       <div className={s.pair}>
-        {input('mode', 'Mode that asks before commands')}
-        {input('readerMode', 'Mode for reading')}
+        {input('mode', said.mode)}
+        {input('readerMode', said.readerMode)}
       </div>
-      <p className={s.note}>Use the agent’s mode identifiers. Leave a mode empty only if the agent exposes no modes.</p>
+      <p className={s.note}>{said.modeNote}</p>
       <details>
-        <summary>Session options</summary>
+        <summary>{said.sessionOptions}</summary>
         <div className={s.options}>
           <label className={s.field} htmlFor={field('env')}>
-            Environment variables
+            {said.environment}
             <FieldArea
               id={field('env')}
               className={s.code}
@@ -387,11 +373,11 @@ function ConnectionForm({
               onChange={(event) => setEnvironment(event.target.value)}
             />
           </label>
-          {input('modeOption', 'Mode option')}
-          {input('modelOption', 'Model option')}
-          {input('effortOption', 'Effort option')}
+          {input('modeOption', said.modeOption)}
+          {input('modelOption', said.modelOption)}
+          {input('effortOption', said.effortOption)}
           <label className={s.field} htmlFor={field('held')}>
-            Options to keep fixed
+            {said.held}
             <FieldArea
               id={field('held')}
               className={s.code}

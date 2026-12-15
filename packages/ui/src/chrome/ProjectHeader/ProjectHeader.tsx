@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
@@ -38,25 +40,12 @@ import s from './ProjectHeader.module.css'
  * each opening where it lives. The project's colour is in its mark alone.
  */
 
-export interface ProjectHeaderText {
-  /** The views, for their landmark. */
-  views: string
-  /** Nothing waits and nothing runs. */
-  quiet: string
-  /** ⋯, its button and its menu. */
-  more: string
-  /** What the project is made of, as ⋯ heads it. */
-  madeOf: string
+export type ProjectHeaderText = Words['kit']['chrome']['projectHeader'] & {
   /** The views' own names and dots' words (RoomSwitch). */
   rooms?: Partial<RoomSwitchText>
 }
 
-export const projectHeaderText: ProjectHeaderText = {
-  views: 'View',
-  quiet: 'Nothing running',
-  more: 'More',
-  madeOf: 'Made of',
-}
+export const projectHeaderText: ProjectHeaderText = words.kit.chrome.projectHeader
 
 /** Something the project is made of: a repository with its host's mark, or the tracker its tasks name. */
 export interface ProjectPart {

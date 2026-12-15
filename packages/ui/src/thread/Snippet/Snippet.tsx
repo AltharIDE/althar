@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -7,13 +9,9 @@ import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/Cop
 import { Rhythm } from '../../lib/dom/rhythm'
 import s from './Snippet.module.css'
 
-export interface SnippetText {
-  showAll: string
-  less: string
-  copy: Partial<CopyButtonText>
-}
+export type SnippetText = Omit<Words['kit']['thread']['snippet'], 'copy'> & { copy: Partial<CopyButtonText> }
 
-export const snippetText: SnippetText = { showAll: 'Show all', less: 'Show less', copy: { copy: 'Copy command' } }
+export const snippetText: SnippetText = words.kit.thread.snippet
 
 export type SnippetProps = RootProps<
   'div',

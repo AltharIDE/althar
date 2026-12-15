@@ -37,7 +37,7 @@ export function KeptScreens() {
   return (ahead === null ? screens : [...screens, ahead]).map(({ key, place, visit }) => (
     <Activity key={key} mode={key === shown ? 'visible' : 'hidden'}>
       {place.kind === 'home' ? (
-        <HomeScreen />
+        <HomeScreen chat={place.chat} onLeaveChat={store.leaveHomeChat} />
       ) : place.kind === 'project' ? (
         <ProjectScreen projectId={place.projectId} search={place.search} visit={visit} />
       ) : (

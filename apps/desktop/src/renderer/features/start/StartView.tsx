@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 
@@ -49,30 +50,24 @@ const LOOK_MOST = 4_000
  */
 
 export const text = {
-  removeAnyway: 'Remove anyway',
-  staysHere: (name: string) => `${name} is only on ${device.this}.`,
-  putOn: 'Put it on a host',
-  pushTo: 'Push to…',
-  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
-  /** Asks every agent again, after one couldn't be checked. */
-  checkAgain: 'Check again',
-  /** An agent signed in, on its row in the welcome. */
-  signedIn: 'Signed in',
-  /** Over another computer's home's welcome, an agent signing in there. */
-  signInOn: (agent: string, home: string) => `Sign ${agent} in on ${home}`,
+  ...words.app.projects.startView,
+  staysHere: (name: string) => words.app.projects.startView.staysHere(name, device.this),
   /** The welcome, in this computer's words, with the keys this system has. */
-  first: () => ({
-    welcome: {
-      agents: { ...welcomeText.agents, here: `On ${device.this}`, list: `Agents on ${device.this}` },
-      project: { ...welcomeText.project, makeKbd: modKey(keys.return) },
-    },
-    away: { title: `Not on ${device.this}`, label: `Agents not on ${device.this}` },
-    repositories: {
-      find: `Find a repository on ${device.this}`,
-      add: { title: 'Choose a folder…', note: 'or drop one here', kbd: modKey('N') },
-    },
-    runtimes: { missing: `Not installed on ${device.this}` },
-  }),
+  first: () => {
+    const first = words.app.projects.startView.first
+    return {
+      welcome: {
+        agents: { ...welcomeText.agents, here: first.agentsHere(device.this), list: first.agentsList(device.this) },
+        project: { ...welcomeText.project, makeKbd: modKey(keys.return) },
+      },
+      away: { title: first.awayTitle(device.this), label: first.awayLabel(device.this) },
+      repositories: {
+        find: first.find(device.this),
+        add: { title: first.addTitle, note: first.addNote, kbd: modKey('N') },
+      },
+      runtimes: { missing: first.missing(device.this) },
+    }
+  },
 }
 
 /** An agent's sign-in, as a row of the kit's list of agents, with what goes under it: its accounts. */
@@ -116,7 +111,7 @@ export const runtimeEntry = (agent: AgentStatus, detail?: RuntimeEntry['detail']
     case 'signed_out':
       return { ...base, state: RuntimeState.SignedOut }
     case 'unknown':
-      return { ...base, state: RuntimeState.Ready, account: 'Signed in' }
+      return { ...base, state: RuntimeState.Ready, account: words.app.projects.startView.signedIn }
   }
 }
 
@@ -473,7 +468,7 @@ function First({
       return service !== undefined && hostsCode(service)
     }) ?? false
   const trackersOffered = list === null || list.products.some((product) => !hostsCode(product.service))
-  const words = text.first()
+  const said = text.first()
   return (
     <div className={`${s.window} ${s.bare}`}>
       <BareBar className={s.over} />
@@ -484,14 +479,14 @@ function First({
         onToured={markToured}
         // Still asking until the runtime answers, or says it can't.
         runtimes={model.status === null && model.error === null ? null : runtimesOf(model, accounts)}
-        runtimesText={words.runtimes}
-        awayText={words.away}
+        runtimesText={said.runtimes}
+        awayText={said.away}
         onSignIn={(id) => signInTo(model, accounts, id)}
         onCheck={() => void model.recheck()}
         onInstall={(id) => void model.install(id)}
         onHelp={(id) => openGuide(model, id)}
         repositories={project.candidates}
-        repositoryText={words.repositories}
+        repositoryText={said.repositories}
         picked={
           folderWay
             ? project.picked
@@ -528,7 +523,7 @@ function First({
                   picked={project.picked}
                   onPick={project.toggle}
                   onAdd={() => void project.add()}
-                  text={words.repositories}
+                  text={said.repositories}
                 />
               }
             />
@@ -588,7 +583,7 @@ function First({
             />
           </>
         }
-        text={words.welcome}
+        text={said.welcome}
       />
       {model.unremoved !== null && <StartError model={model} />}
     </div>

@@ -49,6 +49,7 @@
 }
 .away .chip {
   opacity: 0.55;
+  transition: opacity var(--fast) var(--ease);
 }
 .away[data-state='active'] .chip,
 .away:hover .chip {
@@ -77,16 +78,10 @@
   border-radius: 15px;
   background: var(--page-sheet, var(--frost-raised));
   box-shadow: var(--frost-ring);
-  animation: in var(--base) var(--ease-fold);
 }
 .panel:focus-visible {
   outline: 1.5px solid var(--signal);
   outline-offset: 2px;
-}
-@keyframes in {
-  from {
-    opacity: 0;
-  }
 }
 .head {
   display: flex;
@@ -139,11 +134,5 @@
   .body {
     grid-template-columns: minmax(0, 1fr);
     gap: 22px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .panel {
-    animation: none;
   }
 }
