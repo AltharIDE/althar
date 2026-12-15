@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index 0054e82..2368420 100755
+index 0000000..0000000 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33598,16 +33598,49 @@ function stripShellPrefix(command) {
+@@ -33598,16 +33598,49 @@
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,7 +61,7 @@ index 0054e82..2368420 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -40211,15 +40244,23 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40214,15 +40247,23 @@
        return null;
      }
      const permissionProfileId = agentMode.permissionProfileId;
@@ -87,7 +87,7 @@ index 0054e82..2368420 100755
        summary: disableSummary ? "none" : "auto",
        effort,
        model: modelId.model,
-@@ -46923,6 +46964,7 @@ function sameNetworkAmendment(left, right) {
+@@ -46926,6 +46967,7 @@
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -95,7 +95,7 @@ index 0054e82..2368420 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -46996,6 +47038,7 @@ function fileChangeDecisionOptions() {
+@@ -46999,6 +47041,7 @@
        "allow_always",
        "acceptForSession"
      ),

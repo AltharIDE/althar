@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.117.1",
-    "@agentclientprotocol/codex-acp": "2.14.1",
+    "@agentclientprotocol/codex-acp": "2.15.0",
     "@agentclientprotocol/sdk": "1.5.1",
     "@althar/domain": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",

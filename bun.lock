@@ -21,7 +21,7 @@
       },
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.117.1",
-        "@agentclientprotocol/codex-acp": "2.14.1",
+        "@agentclientprotocol/codex-acp": "2.15.0",
         "@althar/contracts": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
         "@althar/runtime": "workspace:*",
@@ -45,7 +45,7 @@
       "version": "0.12.0",
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.117.1",
-        "@agentclientprotocol/codex-acp": "2.14.1",
+        "@agentclientprotocol/codex-acp": "2.15.0",
         "@althar/connectors": "workspace:*",
         "@althar/contracts": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
@@ -95,7 +95,7 @@
       },
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.117.1",
-        "@agentclientprotocol/codex-acp": "2.14.1",
+        "@agentclientprotocol/codex-acp": "2.15.0",
         "@althar/contracts": "workspace:*",
         "@althar/persistence-sqlite": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
@@ -273,7 +273,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.117.1",
-        "@agentclientprotocol/codex-acp": "2.14.1",
+        "@agentclientprotocol/codex-acp": "2.15.0",
         "@agentclientprotocol/sdk": "1.5.1",
         "@althar/domain": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.2",
@@ -456,7 +456,7 @@
     "node-pty",
   ],
   "patchedDependencies": {
-    "@agentclientprotocol/codex-acp@2.14.1": "patches/@agentclientprotocol%2Fcodex-acp@2.14.1.patch",
+    "@agentclientprotocol/codex-acp@2.15.0": "patches/@agentclientprotocol%2Fcodex-acp@2.15.0.patch",
     "@agentclientprotocol/claude-agent-acp@0.117.1": "patches/@agentclientprotocol%2Fclaude-agent-acp@0.117.1.patch",
   },
   "overrides": {
@@ -471,7 +471,7 @@
 
     "@agentclientprotocol/claude-agent-acp": ["@agentclientprotocol/claude-agent-acp@0.117.1", "", { "dependencies": { "@agentclientprotocol/sdk": "2.14.0", "@anthropic-ai/claude-agent-sdk": "0.3.341", "diff": "9.0.0", "zod": "4.6.7" }, "bin": { "claude-agent-acp": "dist/index.js" } }, "sha512-Rop5/GkKlJxsEolZKiWgXafiEWv5zFV4EjiMekAGYJAhGGZRoHuAZ6iIptRIuxfeswGKc7QCwOymkSzbpFUOXw=="],
 
-    "@agentclientprotocol/codex-acp": ["@agentclientprotocol/codex-acp@2.14.1", "", { "dependencies": { "@agentclientprotocol/sdk": "~2.14.0", "@openai/codex": "^0.177.3", "cross-spawn": "^7.0.6", "diff": "^9.0.0", "open": "^11.0.1", "vscode-jsonrpc": "^9.0.1", "zod": "^4.0.0" }, "bin": { "codex-acp": "dist/index.js" } }, "sha512-EMERhUTjDFSj1w/yt5f/dp3uSri+cn0qmrPpGE0ez5dDjdmDUouqGYKDJBcWwAcD1NXJ0CG4wspCilLct+hxuw=="],
+    "@agentclientprotocol/codex-acp": ["@agentclientprotocol/codex-acp@2.15.0", "", { "dependencies": { "@agentclientprotocol/sdk": "~2.14.0", "@openai/codex": "^0.177.4", "cross-spawn": "^7.0.6", "diff": "^9.0.0", "open": "^11.0.1", "vscode-jsonrpc": "^9.0.1", "zod": "^4.0.0" }, "bin": { "codex-acp": "dist/index.js" } }, "sha512-OVSf/4r1x0C9qPABdJTxmcMk18JlkabAAvYFGo5T9/zXqKEtcqwbwDc07XtUJVRstfj/+U8jHLmj4a1DlV3uIg=="],
 
     "@agentclientprotocol/sdk": ["@agentclientprotocol/sdk@1.5.1", "", { "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" } }, "sha512-nSUIrC1fOR9+ppKfx9KdwjBBND2sAPzFHo4yVQrGbXZHnayUYpwL8CDVR5LSxbapY/oKMOzNP0wvwfyx3PS2KA=="],
 
