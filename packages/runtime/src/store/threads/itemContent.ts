@@ -301,6 +301,8 @@ const Canvas = Schema.Struct({
   name: Text,
   title: Text,
   canvasKind: Text,
+  /** The file of it drawn first. */
+  entry: Text,
   version: Count,
   note: Words,
   action: Text,

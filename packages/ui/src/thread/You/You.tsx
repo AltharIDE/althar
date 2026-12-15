@@ -14,7 +14,13 @@ import s from './You.module.css'
 /** Something you attached to a message. */
 export type MessageAttachment =
   | ({ id: string; kind: AttachmentKind.Image } & ImageRef)
-  | { id: string; kind: AttachmentKind.File | AttachmentKind.Folder | AttachmentKind.Paste; name: string; meta?: string }
+  | {
+      id: string
+      kind: AttachmentKind.File | AttachmentKind.Folder | AttachmentKind.Paste
+      name: string
+      meta?: string
+      /** False for one that has nowhere to open: its chip is still. */ opens?: boolean
+    }
 
 export interface YouText {
   you: string
@@ -250,7 +256,7 @@ function AttachmentChip({
           </span>
         </>
       )
-      if (!onOpen) return <span className={cx(s.chip, s.still)}>{body}</span>
+      if (!onOpen || a.opens === false) return <span className={cx(s.chip, s.still)}>{body}</span>
       return (
         <button type="button" className={s.chip} aria-label={paste ? t.showPaste(a.name) : t.open(a.name)} onClick={() => onOpen(a)}>
           {body}

@@ -102,7 +102,15 @@ export const artifactsText: ArtifactsText = {
   table: 'The project’s artifacts',
   kind: 'Kind',
   all: 'All kinds',
-  kindsOf: { boards: 'Boards', html: 'Pages', markdown: 'Documents', mermaid: 'Diagrams', svg: 'Drawings', picture: 'Pictures' },
+  kindsOf: {
+    boards: 'Boards',
+    html: 'Pages',
+    markdown: 'Documents',
+    mermaid: 'Diagrams',
+    svg: 'Drawings',
+    picture: 'Pictures',
+    file: 'Files',
+  },
   search: 'Find an artifact',
   clear: 'Clear',
   found: 'Best matches',
@@ -186,6 +194,7 @@ const GLYPHS: Readonly<Record<CanvasKind, IconName>> = {
   mermaid: 'canvas',
   svg: 'canvas',
   picture: 'image',
+  file: 'file',
   html: 'globe',
   boards: 'boards',
 }
@@ -254,13 +263,14 @@ const DRAWING_OF: Readonly<Record<CanvasKind, () => ReactNode>> = {
   mermaid: Diagram,
   svg: Chart,
   picture: Picture,
+  file: Document,
 }
 
 /** Three rows of six, each row shifted two along, so no column repeats down the wall. */
 const WALL = Array.from({ length: 18 }, (_, i) => DRAWINGS[(i * 5 + Math.floor(i / 6) * 2) % DRAWINGS.length]!)
 
 /** The order the kinds are offered in, where the project has them. */
-const KINDS: ReadonlyArray<CanvasKind> = ['boards', 'html', 'markdown', 'mermaid', 'svg', 'picture']
+const KINDS: ReadonlyArray<CanvasKind> = ['boards', 'html', 'markdown', 'mermaid', 'svg', 'picture', 'file']
 
 /** Numbers and times start newest or largest first; words start at A. */
 const FIRST_DESCENDING: ReadonlySet<SortKey> = new Set(['versions', 'comments', 'updated'])

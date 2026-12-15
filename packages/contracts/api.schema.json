@@ -4946,6 +4946,16 @@
             "canvasKind": {
               "$ref": "#/$defs/CanvasKind"
             },
+            "entry": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "name": {
               "type": "string"
             },

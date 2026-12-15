@@ -24,6 +24,8 @@ export interface FileAsked {
   readonly side?: FileSide
   /** What it was last changed by: a new one is a new address, so it is read again. */
   readonly version?: string
+  /** As a JPEG, for a photo only the system can read. */
+  readonly jpeg?: boolean
 }
 
 const query = (more: Readonly<Record<string, string | undefined>>) => {
@@ -34,12 +36,15 @@ const query = (more: Readonly<Record<string, string | undefined>>) => {
 }
 
 /** A file's address, for the window's viewer. */
-export const fileUrl = ({ threadId, path, side, version }: FileAsked): string =>
-  `${FILE_SCHEME}://thread/${threadId}/${encodeURIComponent(path)}${query({ side, v: version })}`
+export const fileUrl = ({ threadId, path, side, version, jpeg }: FileAsked): string =>
+  `${FILE_SCHEME}://thread/${threadId}/${encodeURIComponent(path)}${query({ side, v: version, as: jpeg === true ? 'jpeg' : undefined })}`
 
 /** A canvas version's entry's address, where a viewer draws it. */
-export const canvasFileUrl = (canvasId: string, number: number, entry: string): string =>
-  `${FILE_SCHEME}://canvas/${canvasId}/${number}/${encodeURIComponent(entry)}`
+export const canvasFileUrl = (canvasId: string, number: number, entry: string, jpeg = false): string =>
+  `${FILE_SCHEME}://canvas/${canvasId}/${number}/${encodeURIComponent(entry)}${query({ as: jpeg ? 'jpeg' : undefined })}`
+
+/** Where the window's bundle has a file of the viewer's code, as its build addresses it, for a worker to load it from. */
+export const viewerCodeUrl = (url: string): string => `${VIEWER_SCHEME}://app/${url.slice(url.lastIndexOf('/assets/') + '/assets/'.length)}`
 
 /** What an address asks for, and whether as a JPEG, for a photo only the system can read; null for anything else. */
 export const fileAsked = (url: string): { readonly file: FileNamed; readonly jpeg: boolean } | null => {

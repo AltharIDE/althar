@@ -128,9 +128,10 @@ export interface CanvasPanelProps {
   actionsIn?: Element | null
   /**
    * Beside a conversation, never in its header: no head of its own, and what it is floats on it (its name, which opens the
-   * artifact itself, a comment on the whole of it, and its close), drawn here unless the canvas's own view draws it.
+   * artifact itself, a comment on the whole of it, and its close), drawn here unless the canvas's own view draws it. Over a
+   * file with a bar of its own (`apart`), it has a row above it, so it covers none of it.
    */
-  chip?: { readonly onOpen?: () => void; readonly drawnByView?: boolean }
+  chip?: { readonly onOpen?: () => void; readonly drawnByView?: boolean; readonly apart?: boolean }
   /** A comment in the list pressed: its pin shows on its part. */
   onCommentPick?: (id: string) => void
   onClose: () => void
@@ -289,6 +290,7 @@ export function CanvasPanel({
         {chip.drawnByView !== true && (
           <CanvasChip
             title={title}
+            {...(chip.apart === true ? { className: s.chipApart ?? '' } : {})}
             {...(chip.onOpen === undefined ? {} : { onOpen: chip.onOpen })}
             onClose={onClose}
             {...(onComment !== undefined && error === undefined

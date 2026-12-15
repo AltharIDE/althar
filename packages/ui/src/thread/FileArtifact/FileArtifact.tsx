@@ -18,6 +18,8 @@ export interface FileArtifactText {
   lines: (n: number) => string
   open: string
   readMore: string
+  /** Opens one shown in the side panel with no preview here: a PDF, a workbook, a film. */
+  view: string
   /** A file with nothing in it. */
   empty: string
   /** A table's rows and columns past those its preview shows. */
@@ -32,6 +34,7 @@ export const fileArtifactText: FileArtifactText = {
   lines: (n) => (n === 1 ? '1 line' : `${n.toLocaleString('en')} lines`),
   open: 'Open in editor',
   readMore: 'Read in the panel',
+  view: 'View',
   empty: 'Empty file',
   moreRows: (n) => (n === 1 ? '1 more row' : `${n.toLocaleString('en')} more rows`),
   moreColumns: (n) => (n === 1 ? '1 more column' : `${n.toLocaleString('en')} more columns`),
@@ -69,6 +72,8 @@ export type FileArtifactProps = RootProps<
     loading?: boolean
     /** Its contents couldn't be read, in words: shown where the preview would be. */
     error?: string
+    /** Its kind shows in the side panel and has no preview here, as a PDF or a film: the whole card opens it there. */
+    shows?: boolean
     /** How many blocks the preview shows. */
     preview?: number
     /** Open it in the editor. Without it, there is no Open. */
@@ -94,6 +99,7 @@ export function FileArtifact({
   counting = table?.total === undefined,
   loading = false,
   error,
+  shows = false,
   preview = 4,
   onOpen,
   text,
@@ -101,7 +107,7 @@ export function FileArtifact({
   ...rest
 }: FileArtifactProps) {
   const t = { ...fileArtifactText, ...text }
-  const { openDoc } = useThreadShell()
+  const { openDoc, openFile } = useThreadShell()
   const titleId = useId()
   const name = path.split('/').pop() ?? path
   const tabled = table !== undefined && table.head.length > 0 && !loading && error === undefined
@@ -131,8 +137,9 @@ export function FileArtifact({
         </span>
       </button>
     )
+  const viewed = shows && openFile !== undefined
   return (
-    <article className={cx(s.art, className)} aria-labelledby={titleId} {...rest}>
+    <article className={cx(s.art, viewed && s.viewed, className)} aria-labelledby={titleId} {...rest}>
       <div className={s.head}>
         <span className={s.icon}>
           <Icon name="file" size={14} />
@@ -154,6 +161,17 @@ export function FileArtifact({
           </span>
         </span>
         <span className={s.actions}>
+          {viewed && (
+            <button
+              type="button"
+              className={s.view}
+              aria-describedby={titleId}
+              onClick={() => openFile({ path, ...(source === undefined ? {} : { source }) })}
+            >
+              <span>{t.view}</span>
+              <Icon name="arrow" size={11} />
+            </button>
+          )}
           {readable && table === undefined && body !== undefined && <CopyButton value={body} text={t.copy} />}
           {onOpen && (
             <ActionButton icon="external" onClick={onOpen}>

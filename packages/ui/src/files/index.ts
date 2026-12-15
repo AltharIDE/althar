@@ -5,6 +5,6 @@
 
 export * from './FileViewer/FileViewer'
 export * from './FilePanel/FilePanel'
-export * from './formats'
+export * from '../lib/files/formats'
 export { type FileViewerText, fileViewerText } from './text'
 export type { Readers, Trouble, ViewedSource } from './readers'

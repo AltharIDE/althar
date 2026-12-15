@@ -1,7 +1,7 @@
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { SidePanel, SidePanelTitle, sidePanelText, type SidePanelText } from '../../primitives/SidePanel/SidePanel'
 import { FileViewer, type FileViewerProps } from '../FileViewer/FileViewer'
-import { nameOf } from '../formats'
+import { nameOf } from '../../lib/files/formats'
 import { type FileViewerText, fileViewerText } from '../text'
 import s from './FilePanel.module.css'
 

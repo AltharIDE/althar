@@ -405,6 +405,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             canvasKind === 'boards'
               ? canvasKind
               : 'html',
+          ...(content.entry == null ? {} : { entry: content.entry }),
           version: content.version ?? 1,
           note: note === '' ? null : note,
           action: content.action === 'opened' ? 'opened' : 'published',

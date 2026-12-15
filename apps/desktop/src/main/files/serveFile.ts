@@ -29,6 +29,8 @@ const TYPES: Readonly<Record<string, string>> = {
   webp: 'image/webp',
   avif: 'image/avif',
   svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
   mp4: 'video/mp4',
   m4v: 'video/mp4',
   // A QuickTime movie holds what an MP4 does, and Chromium plays it under that name alone.
@@ -37,6 +39,8 @@ const TYPES: Readonly<Record<string, string>> = {
   mp3: 'audio/mpeg',
   m4a: 'audio/mp4',
   wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
 }
 
 const typeOf = (path: string) => TYPES[/\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''] ?? 'application/octet-stream'
@@ -47,6 +51,8 @@ const HEADERS = {
   'cache-control': 'no-store',
   // The window is a page of a file's origin, and so is what it runs apart.
   'access-control-allow-origin': 'null',
+  // How much there is, which the viewer counts its reading by.
+  'access-control-expose-headers': 'content-length, content-range',
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
 } as const
 

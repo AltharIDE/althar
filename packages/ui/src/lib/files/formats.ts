@@ -39,5 +39,11 @@ export const formatOf = (path: string): FileFormat | null => {
   return extension === undefined ? null : (FORMATS[extension] ?? null)
 }
 
+/** The formats kept as text, which a diff reads too: an SVG, a CSV or TSV, a notebook. */
+const WRITTEN = /\.(svg|csv|tsv|ipynb)$/i
+
+/** Whether a file that is text shows as something else first: a drawing, a table, a notebook. */
+export const isWrittenFormat = (path: string) => WRITTEN.test(path)
+
 /** A file's own name, without the folders it is in. */
 export const nameOf = (path: string) => path.split('/').pop() ?? path

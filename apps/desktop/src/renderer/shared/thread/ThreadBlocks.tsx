@@ -33,6 +33,7 @@ import {
   Compacted,
   Interrupted,
   SubAgents,
+  useThreadShell,
   WebFetch,
   WebSearch,
   VirtualBlocks,
@@ -45,9 +46,10 @@ import { CommandOutput } from './CommandOutput'
 import { holdsItem, stopOf } from './virtual'
 import { SettingChangeOf } from './SettingChangeOf'
 import { shotsOf } from './evidence'
+import { artifactKind } from '../files/shown'
 import { HandedBack } from './HandedBack'
 import { documentVersions } from '../items/handed'
-import { fileAttachments } from '../items/files'
+import { fileAttachments, sentFile } from '../items/files'
 import { sentAttachments } from '../items/images'
 import { useModelNames } from '../models/modelNames'
 import { FailedTurn } from './WayOut'
@@ -230,7 +232,13 @@ export function CanvasOf({ part }: { part: Extract<Part, { kind: 'canvas' | 'art
   return (
     <CanvasLine
       data-item={part.id}
-      canvas={{ canvasId: canvas.canvasId, name: canvas.name, title: canvas.title, kind: canvas.canvasKind, version: canvas.version }}
+      canvas={{
+        canvasId: canvas.canvasId,
+        name: canvas.name,
+        title: canvas.title,
+        kind: artifactKind({ kind: canvas.canvasKind, ...(canvas.entry === undefined ? {} : { entry: canvas.entry }) }),
+        version: canvas.version,
+      }}
       action={canvas.action}
       note={canvas.note}
     />
@@ -791,6 +799,8 @@ export function ThreadBlocks({
     const who = agentId ?? session?.agentId ?? null
     return onSignIn === undefined || who === null || off.has(who) ? undefined : () => onSignIn(who)
   }
+  // A file sent with a message opens beside the thread, as what it is.
+  const beside = useThreadShell().openFile
   const draw = (block: Block) => {
     switch (block.kind) {
       case 'you':
@@ -812,7 +822,10 @@ export function ThreadBlocks({
             // The images sent with it, each opening full size with the others; then its files and folders, a chip each.
             {...(block.pictures.length + block.files.length === 0
               ? {}
-              : { attach: [...sentAttachments(block.pictures), ...fileAttachments(block.files)] })}
+              : {
+                  attach: [...sentAttachments(block.pictures), ...fileAttachments(block.files)],
+                  ...(beside === undefined ? {} : { onOpenAttachment: (one) => beside(sentFile(one.id, one.name)) }),
+                })}
             // The links in it that unfurled, in the bubble under the words, so they read as part of what the person said.
             {...(block.links.length === 0 ? {} : { unfurl: block.links.map((link) => <LinkView key={link.url} link={link} />) })}
             // What they said of lines of the diff, after their words, each with its code.

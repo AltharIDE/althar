@@ -1,3 +1,4 @@
+import { isWrittenFormat } from '../../lib/files/formats'
 import { isMarkdownPath } from '../Markdown/changes'
 
 /*
@@ -104,12 +105,24 @@ export const firstMode = (found: FoundCode): CodeMode => (found.kind === 'file' 
 export const isMarkdown = (found: FoundCode): found is FoundFile =>
   found.kind === 'file' && found.content === 'text' && isMarkdownPath(found.path)
 
+/** A file that is text and shows as something else first, where the host shows it: a drawing, a table, a notebook. */
+export const isWritten = (found: FoundCode): found is FoundFile =>
+  found.kind === 'file' && found.content === 'text' && isWrittenFormat(found.path)
+
 /**
  * How the panel first shows a file: a markdown file as a page, with what the task changed in it marked where it changed it,
- * unless the lines named in it are what was asked for.
+ * unless the lines named in it are what was asked for; a drawing, a table or a notebook as what it is.
  */
 export const panelMode = (found: FoundCode): CodeMode =>
-  isMarkdown(found) && found.line === undefined ? (found.changed === null ? 'rendered' : 'change') : firstMode(found)
+  found.kind !== 'file' || found.line !== undefined
+    ? firstMode(found)
+    : isMarkdown(found)
+      ? found.changed === null
+        ? 'rendered'
+        : 'change'
+      : isWritten(found)
+        ? 'rendered'
+        : firstMode(found)
 
 /** The lines to mark in what is shown: those named, followed to where they are now; none past the file's end, nor rewritten. */
 export const markOf = (found: FoundFile, mode: CodeMode): { readonly line: number; readonly end: number } | null => {
