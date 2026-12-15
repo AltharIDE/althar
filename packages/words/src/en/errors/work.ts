@@ -447,6 +447,43 @@ export const work = {
   /** What a review after a merge found, in a word: how many. */
   found: (n: number) => `Review found ${n}`,
 
+  /**
+   * The body of a notification of what needs the person (attention/nudges.ts), each sentence by what it places. A question
+   * or a reason is the agent's own words, as it asked; a summary its lead's, as it said it.
+   */
+  nudges: {
+    /** A step, as a notification that it is stuck names it. */
+    steps: { implement: 'Implement', review: 'Review', settle: 'Settling the review', publish: 'Opening the pull request' },
+    /** Where a step was as its agent ran out of usage; the pull request's opening says none. */
+    during: {
+      implement: 'while working on the task',
+      settle: 'while fixing what the review found',
+      review: 'during the review',
+      publish: '',
+    },
+    usage: (agent: string, during: string) => `Needs you: ${agent} ran out of usage${during === '' ? '' : ` ${during}`}`,
+    stuck: (step: string) => `Needs you: ${step} is stuck`,
+    /** A lead's question, as it waits on the answer; empty where it asked nothing in words. */
+    waiting: (asked: string) => (asked === '' ? 'Needs you: A step waits on your answer' : `Needs you: ${asked}`),
+    /** An agent's question, and how many more it asks with it. */
+    question: (asked: string, more: number) => (asked === '' ? 'Question' : `Question: ${asked}${more > 0 ? ` (and ${more} more)` : ''}`),
+    /** A command an agent asks to run, by its program alone: its arguments may hold a secret. */
+    command: (program: string) => `Needs you: ${program}`,
+    /** Why an agent asks first, in its words; empty where it gave none. */
+    reason: (reason: string) => (reason === '' ? 'Needs you: An agent asks first' : `Needs you: ${reason}`),
+    /** Issues a lead drafted to file, else changes it proposed to its issue. */
+    issues: (drafts: number, changes: number) =>
+      drafts > 0
+        ? plural(drafts, { one: 'An issue to file', other: `${drafts} issues to file` })
+        : plural(changes, { one: 'An issue change to apply', other: `${changes} issue changes to apply` }),
+    /** A task a plan waits for was abandoned: its title, where it is known. */
+    abandoned: (title: string | undefined) => `${title ?? 'A task it waits for'} was abandoned`,
+    /** A task ready, with the first line of what its lead said it did; empty where it said nothing. */
+    ready: (said: string) => (said === '' ? 'Ready to look at' : `Ready: ${said}`),
+    /** A review drafted of someone's pull request. */
+    drafted: (number: number, author: string) => `Review drafted: #${number} by ${author}`,
+  },
+
   /** When an automation runs, as its card and page say it. */
   schedule: {
     /** A day of the week, as ISO numbers it: 1 is Monday, 7 is Sunday. */

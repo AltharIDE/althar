@@ -143,8 +143,29 @@ export interface ReadyTask {
 export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held'>): boolean =>
   task.notHome != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
 
+/** Which word `readyWordOf` says, so a notification can say the same one in the window's language. */
+export type ReadyKind = { readonly key: 'found'; readonly findings: number } | { readonly key: Exclude<ReadyWord, 'found'> }
+
+/** Each word a ready task may be in, as `ReadyKind` names it. */
+export const READY_WORDS = [
+  'found',
+  'drafted',
+  'blocked',
+  'notShipped',
+  'finished',
+  'replied',
+  'mergeConflict',
+  'nothingBuilt',
+  'unshipped',
+  'ready',
+  'readyOnPush',
+  'toPush',
+  'checksStuck',
+] as const
+export type ReadyWord = (typeof READY_WORDS)[number]
+
 /**
- * A ready task in a word, as its card, its header, the home, the edge, the
+ * Which word a ready task is in, as its card, its header, the home, the edge, the
  * bar and a notification all say it. What a review after a merge found
  * comes first; then a review drafted; a change, or what waits for Ship,
  * whose lead's last work on its worker hasn't come home; what waits for
@@ -157,33 +178,67 @@ export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held
  * asked, never a state alone: its lead's answer, unread, comes before checks
  * that only run.
  */
-export const readyWordOf = (task: ReadyTask): string => {
-  if (task.afterMerge?.state === 'found') return foundWords(task.afterMerge.findings)
-  if (task.kind === 'review' && !isAnswered(task.reviewing)) return kindWords.drafted
+export const readyKindOf = (task: ReadyTask): ReadyKind => {
+  if (task.afterMerge?.state === 'found') return { key: 'found', findings: task.afterMerge.findings }
+  if (task.kind === 'review' && !isAnswered(task.reviewing)) return { key: 'drafted' }
   // Its lead's last work still on its worker: nothing of it ships or merges until it comes home.
-  if (waitsToComeHome(task)) return readyText.blocked
-  if (task.held !== undefined) return kindWords.notShipped
-  if (task.kind === 'plain' || task.kind === 'review') return kindWords.finished
+  if (waitsToComeHome(task)) return { key: 'blocked' }
+  if (task.held !== undefined) return { key: 'notShipped' }
+  if (task.kind === 'plain' || task.kind === 'review') return { key: 'finished' }
   const latest = task.change ?? null
   const change = task.unshipped == null || latest?.state === 'open' ? latest : null
-  if (task.replied !== undefined && latest?.state !== 'open' && task.unshipped == null) return kindWords.replied
+  if (task.replied !== undefined && latest?.state !== 'open' && task.unshipped == null) return { key: 'replied' }
   // Its lead's answer, unread, beside an open pull request whose checks only run: reading it is what is asked, not the checks.
   const blockers = latest?.state === 'open' ? standingOf(latest).blockers : []
   const quiet = blockers.some((one) => one.kind === 'running') && blockers.every((one) => one.kind === 'running' || one.kind === 'going')
-  if (task.replied !== undefined && quiet && task.handedBack == null && task.conflictUnsent == null) return kindWords.replied
-  if (task.handedBack != null || task.conflictUnsent != null) return readyText.mergeConflict
-  if (task.nothingBuilt === true) return kindWords.nothingBuilt
-  if (change === null && task.unshipped != null) return kindWords.unshipped
-  if (change?.state !== 'open') return kindWords.ready
+  if (task.replied !== undefined && quiet && task.handedBack == null && task.conflictUnsent == null) return { key: 'replied' }
+  if (task.handedBack != null || task.conflictUnsent != null) return { key: 'mergeConflict' }
+  if (task.nothingBuilt === true) return { key: 'nothingBuilt' }
+  if (change === null && task.unshipped != null) return { key: 'unshipped' }
+  if (change?.state !== 'open') return { key: 'ready' }
   const standing = standingOf(change)
-  if (isBlocked(standing)) return readyText.blocked
-  if (pushResolves(standing)) return readyText.readyOnPush
+  if (isBlocked(standing)) return { key: 'blocked' }
+  if (pushResolves(standing)) return { key: 'readyOnPush' }
   // Its checks still run: commits the person pushes come first, as pushing runs them again; else Althar gave up waiting on
   // them, the person's to look at. Never "Ready to accept", nor a state alone.
   if (standing.blockers.some((one) => one.kind === 'running'))
-    return standing.next?.kind === 'push' ? readyText.toPush : readyText.checksStuck
-  return kindWords.ready
+    return standing.next?.kind === 'push' ? { key: 'toPush' } : { key: 'checksStuck' }
+  return { key: 'ready' }
 }
+
+/** A ready task's word, by its kind, in the language in use. */
+export const readyKindWord = (kind: ReadyKind): string => {
+  switch (kind.key) {
+    case 'found':
+      return foundWords(kind.findings)
+    case 'drafted':
+      return kindWords.drafted
+    case 'blocked':
+      return readyText.blocked
+    case 'notShipped':
+      return kindWords.notShipped
+    case 'finished':
+      return kindWords.finished
+    case 'replied':
+      return kindWords.replied
+    case 'mergeConflict':
+      return readyText.mergeConflict
+    case 'nothingBuilt':
+      return kindWords.nothingBuilt
+    case 'unshipped':
+      return kindWords.unshipped
+    case 'ready':
+      return kindWords.ready
+    case 'readyOnPush':
+      return readyText.readyOnPush
+    case 'toPush':
+      return readyText.toPush
+    case 'checksStuck':
+      return readyText.checksStuck
+  }
+}
+
+export const readyWordOf = (task: ReadyTask): string => readyKindWord(readyKindOf(task))
 
 /** The pull request a task's card shows, out of all of them: the first still open, else the latest. */
 export const shownChangeOf = <C extends { readonly state: string }>(changes: ReadonlyArray<C>): C | null =>
