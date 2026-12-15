@@ -47,6 +47,7 @@ To find words that are written in the code instead of a locale file:
 
 - The lint rule `althar/worded` (`lint/worded.js`) fails a literal word in a component, so `bun run check` in a package says so.
 - `ALTHAR_LOCALE=pseudo` shows English with every word marked ⟦lìké thís⟧ and accented: whatever reads plain on screen is not from a locale file. A notice the runtime marks with a `copy` key, and a notification's body (`errors.work.nudges`, which the home names by its sentence and facts), are said from these files; the English the home wrote is what an app that doesn't know the key still shows. Other lines the runtime writes into a task's record, and everything agents say, stay as written.
+- `ALTHAR_OFFER_PSEUDO=1` lists the pseudo-locale in Settings › Appearance › Language beside English, in a build from source or the tests' (never a release), so you can choose it as a person would choose zh-CN: the window loads again in it, the app's own items in its menu follow, and it is kept for the next launch. `apps/desktop/e2e/language.spec.ts` does that. The menu's standard items (Edit, View, Window and the like) are Electron's and the system's, not these files'.
 
 ## Writing the words
 

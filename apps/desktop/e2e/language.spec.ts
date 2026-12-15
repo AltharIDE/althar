@@ -5,18 +5,21 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { launch, openFirstProject, still } from './support'
 
 /*
  * A second language, chosen as a person would: Settings › Appearance lists it once there are two, and choosing it puts
- * the window and the app's menu in it at once, and keeps it, so the app opens in it again. There is one locale yet, so
+ * the window and the app's own items in its menu in it at once, and keeps it, so the app opens in it again. There is one locale yet, so
  * the build offers the pseudo-locale beside English (ALTHAR_OFFER_PSEUDO, a build with the tests' hooks alone), whose
  * every sentence is marked ⟦like this⟧: what is marked was read from the locale files.
  */
 
 const MARKED = /⟦/
 
-/** The labels of the app's menu, its own first (named after the app, never translated) left out. */
+/** The app's own items in its menu: the rest are Electron's roles (Edit, View, Window), which it and the system name. */
+const OWN = ['Computers…', 'Report a Problem…']
+
+/** The labels of the app's menu and of each of its menus' items. */
 const menu = (electronApp: Awaited<ReturnType<typeof launch>>['electronApp']) =>
   electronApp.evaluate(({ Menu }) =>
     (Menu.getApplicationMenu()?.items ?? []).flatMap((item) => [item.label, ...(item.submenu?.items ?? []).map((one) => one.label)]),
@@ -30,6 +33,7 @@ test('chooses a second language in Settings, puts the window and the menu in it 
     const { electronApp, page } = first
     await openFirstProject(electronApp, page, repository(home))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    expect(await menu(electronApp)).toEqual(expect.arrayContaining(OWN))
     expect((await menu(electronApp)).filter((label) => MARKED.test(label))).toEqual([])
 
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
@@ -42,7 +46,10 @@ test('chooses a second language in Settings, puts the window and the menu in it 
     // The pseudo-locale, the last of them: the window loads again in it, and the menu is made again in it.
     await languages.getByRole('radio').nth(2).click()
     await expect(page.getByRole('main').getByRole('radiogroup', { name: MARKED }).first()).toBeVisible()
-    await expect.poll(async () => (await menu(electronApp)).filter((label) => MARKED.test(label)).length).toBeGreaterThan(5)
+    await expect.poll(async () => (await menu(electronApp)).filter((label) => MARKED.test(label)).length).toBe(OWN.length)
+    expect((await menu(electronApp)).filter((label) => OWN.includes(label))).toEqual([])
+    // Loaded again, the window lifts its veil once it has started: what is shown under it is what is pictured.
+    await still(page)
     await page.screenshot({ path: 'test-results/language-pseudo.png', scale: 'css', animations: 'disabled' })
     expect(JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8'))).toMatchObject({ language: 'pseudo' })
   } finally {
@@ -54,7 +61,8 @@ test('chooses a second language in Settings, puts the window and the menu in it 
   try {
     const { electronApp, page } = again
     await expect(page.getByText(MARKED).first()).toBeVisible()
-    expect((await menu(electronApp)).filter((label) => MARKED.test(label)).length).toBeGreaterThan(5)
+    expect((await menu(electronApp)).filter((label) => MARKED.test(label)).length).toBe(OWN.length)
+    await still(page)
     await page.screenshot({ path: 'test-results/language-pseudo-relaunched.png', scale: 'css', animations: 'disabled' })
   } finally {
     await again.electronApp.close()
