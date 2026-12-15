@@ -36,6 +36,8 @@ import { BoardCard } from './BoardCard'
 import { BranchChip, Fact, FactLine, PullChip } from './Chips'
 import { GITHUB } from '../../fixtures/work/outputs'
 import { NextStep } from '../../primitives/NextStep/NextStep'
+import { IconButton } from '../../primitives/IconButton/IconButton'
+import { Menu, MenuItem } from '../../primitives/Menu/Menu'
 
 const resolveNow = fn()
 
@@ -89,6 +91,22 @@ export const ChangeRunning: Story = {
     await expect(card.getAllByRole('button')).toHaveLength(1)
   },
 }
+/** Its menu, in the corner beside what a card has there: Copy link, and whatever else it can do without opening the card. */
+export const WithItsMenu: Story = {
+  args: {
+    ...CHANGE_RUNNING,
+    menu: (
+      <Menu trigger={<IconButton icon="more" size="small" label="More for this task" />} label="This task" align="end" defaultOpen>
+        <MenuItem icon="copy" onSelect={fn()}>
+          Copy link
+        </MenuItem>
+      </Menu>
+    ),
+  },
+}
+
+export const WithItsMenuDark: Story = { ...WithItsMenu, globals: { theme: 'dark' } }
+
 /** A follow-up on a change whose pull request is open: the pull request, and its checks so far. */
 export const ChangeRunningWithItsPullRequest: Story = { args: CHANGE_RUNNING_PR }
 /** In the person's own checkout, Local (ADR-091): said with its kind's word, nothing else about it changes. */

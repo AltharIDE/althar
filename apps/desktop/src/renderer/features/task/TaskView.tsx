@@ -70,6 +70,7 @@ import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../..
 import { text as boardText } from '../board/BoardView'
 import { doing } from './outputs/actions'
 import { useHomeName } from '../../shared/words/homeName'
+import { useCopyTaskLink } from '../../shared/links/useCopyTaskLink'
 import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/models/agents'
 import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/models/contextMeter'
@@ -645,6 +646,7 @@ export function TaskView({
 }) {
   // The computer its agents run on, by the window's name for it: This Mac, or the home's.
   const { title: home } = useHomeName()
+  const copyLink = useCopyTaskLink()
   const artifact = aside?.artifact
   // A chat on no project is only ever a chat: its place has no board, no change and nothing to run.
   const own = aside?.own === true
@@ -1452,6 +1454,7 @@ export function TaskView({
         // What its work goes into, where it isn't the default branch (ADR-093): first in its menu, out of its bar.
         {...(snapshot.task.toward === undefined ? {} : { toward: snapshot.task.toward })}
         onRename={() => setRenaming(true)}
+        onCopyLink={() => copyLink(snapshot.task.id, snapshot.project.id)}
         {...(can('start') && planId !== null ? { onStartNow: () => void model.startPlan(planId) } : {})}
         {...(teamed !== null && teamed.plan !== null && canHold(teamed) ? { onHold: () => void model.holdPlan(teamed.plan!.id) } : {})}
         {...(teamed === null ? {} : { onChangeTeam: () => setChangingTeam(true) })}

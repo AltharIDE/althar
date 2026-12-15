@@ -44,6 +44,8 @@ export interface TaskMenuText {
   /** Opening the folder, in the editor named. */
   open: (editor: string) => string
   rename: string
+  /** Copies a link that opens Althar on the task (althar://task). */
+  copyLink: string
   startNow: string
   /** Takes its plan out of the line, or stops its countdown, until it is started. */
   hold: string
@@ -88,6 +90,7 @@ export const taskMenuText: TaskMenuText = {
   label: 'This task',
   open: (editor) => `Open in ${editor}`,
   rename: 'Rename',
+  copyLink: 'Copy link',
   startNow: 'Start now',
   hold: 'Hold',
   changeTeam: 'Change the team…',
@@ -130,6 +133,8 @@ export interface TaskMenuProps {
   toward?: string
   /** Renames it, in any state: the consumer turns its title into a field. */
   onRename?: () => void
+  /** Copies a link that opens Althar on the task: the consumer copies it and says so at once. */
+  onCopyLink?: () => void
   /** Opens the task's folder in `editor`, the one its files open in. */
   onOpen?: () => void
   /** The editor it opens in, by name. */
@@ -186,6 +191,7 @@ const present = (item: ReactElement | false | undefined | null): item is ReactEl
 export function TaskMenu({
   toward,
   onRename,
+  onCopyLink,
   onOpen,
   editor,
   onStartNow,
@@ -269,6 +275,11 @@ export function TaskMenu({
         }}
       >
         {t.rename}
+      </MenuItem>
+    ),
+    onCopyLink && (
+      <MenuItem key="copy-link" icon="copy" onSelect={onCopyLink}>
+        {t.copyLink}
       </MenuItem>
     ),
     onOpen && editor !== undefined && (

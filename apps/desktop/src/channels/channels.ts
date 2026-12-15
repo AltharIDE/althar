@@ -1,4 +1,4 @@
-import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { AppLink, CanvasDownload, CanvasDownloaded, LinkHunt, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
@@ -216,6 +216,8 @@ export interface Says {
   /** A terminal's paste key: the clipboard pasted where the window's focus is. */
   'althar:paste': () => void
   'althar:homes-report': (projects: ReadonlyArray<HomeProject>) => void
+  /** A task a link names isn't on the home the window is on: main asks the window of the next home, with the homes already asked. */
+  'althar:link-missed': (task: string, project: string | null, tried: ReadonlyArray<string>) => void
   // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
   'althar:edge-drawn': (rect: Rect) => void
   'althar:edge-size': (height: number) => void
@@ -245,8 +247,11 @@ export interface Tells {
   'althar:store-failed': (failure: StoreFailure) => void
   /** A thread to open: a notification clicked, or a prompt it raised itself (`asked`). */
   'althar:open': (threadId: string, asked: boolean) => void
-  /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
-  'althar:draft-link': (link: DraftLink) => void
+  /**
+   * A link that opens Althar, as main read it, or why it can't be opened: a project with a task drafted (althar://new), or a
+   * task (althar://task). A task's, on a home, comes with where it has been looked for.
+   */
+  'althar:link': (link: AppLink, hunt?: LinkHunt) => void
   'althar:maximized': (maximized: boolean) => void
   'althar:full-screen': (full: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */

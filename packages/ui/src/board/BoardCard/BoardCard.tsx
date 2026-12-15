@@ -144,6 +144,11 @@ export type BoardCardProps = RootProps<
      * finished task's Done and Keep for later.
      */
     corner?: ReactNode
+    /**
+     * What else it can do, as a menu's trigger, beside its corner: shown as the corner is, as the card is hovered or has the
+     * focus; always where nothing hovers.
+     */
+    menu?: ReactNode
     /** The automation whose run it is, by its name: said in a small line, with the automation's mark. */
     from?: string
     /** The task whose lead started it, by its title: said in a small line, as `from` is. */
@@ -285,6 +290,7 @@ export function BoardCard({
   foot,
   next,
   corner,
+  menu,
   from,
   startedBy,
   onOpenStartedBy,
@@ -380,7 +386,12 @@ export function BoardCard({
       )}
       {startedBy !== undefined && startedBy !== '' && <StartedBy task={startedBy} onOpen={onOpenStartedBy} text={text} />}
       {next !== undefined && next !== null && next !== false && <NextSteps className={b.strip}>{next}</NextSteps>}
-      {corner !== undefined && corner !== null && <div className={s.corner}>{corner}</div>}
+      {((corner !== undefined && corner !== null) || (menu !== undefined && menu !== null)) && (
+        <div className={s.corner}>
+          {corner}
+          {menu}
+        </div>
+      )}
       {merge !== undefined && <MergeFeel stage={merge} ringCard />}
     </article>
   )

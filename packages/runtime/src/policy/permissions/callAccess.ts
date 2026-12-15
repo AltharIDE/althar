@@ -299,6 +299,7 @@ export const callAccess = {
   GetBoard: project('project.view'),
   GetOlderSettled: project('project.view'),
   ListTasks: project('project.view'),
+  GetTask: task('project.view'),
   SearchTasks: project('project.view'),
   ListProjectWorkers: project('project.view'),
   ListCanvases: project('project.view'),

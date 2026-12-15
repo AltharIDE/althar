@@ -83,3 +83,66 @@ export const draftLinkIn = (given: string): DraftLink | null => {
 /** A draft link for a project and its task, as `draftLinkIn` reads it. */
 export const draftLinkOf = (project: string, text: string): string =>
   `${DRAFT_LINK}?${new URLSearchParams({ project, text }).toString().replace(/\+/g, '%20')}`
+
+/*
+ * A link that opens Althar on a task that exists: `althar://task?id=task_…&project=proj_…`. It holds ids and nothing
+ * else (no title, no path, none of the task's words), so it is useless to anyone without the person's Althar, and
+ * main reads it as it reads a draft link: the one address, its two ids by their shape, anything else in it refused. It
+ * only opens: the window finds the task on this computer or a home it is paired with, and nothing is sent, started,
+ * moved or changed. `project` is for the way on where the task isn't found: its board.
+ */
+
+/** The address a task link starts with. */
+export const TASK_LINK = 'althar://task'
+
+/** The most a task link may be, in characters: two ids and the words round them, with room to spare. */
+export const TASK_LINK_LENGTH = 256
+
+/** What a task link asks, read: the task to open, and the project it was in, or why it can't be opened. */
+export type TaskLink =
+  | { readonly kind: 'task'; readonly task: string; readonly project: string | null }
+  | { readonly kind: 'task-refused'; readonly why: 'unreadable' | 'too-long' }
+
+/** Any link Althar's window follows: a task drafted in a project, or a task opened. */
+export type AppLink = DraftLink | TaskLink
+
+const TASK_ID = /^task_[0-9a-f]{32}$/
+const PROJECT_ID = /^proj_[0-9a-f]{32}$/
+
+/**
+ * What a task link asks, or null for any other address. A link to a task that holds anything but its two ids, repeats
+ * one, names one that isn't an id, or is longer than two ids need is refused, never read in part.
+ */
+export const taskLinkIn = (given: string): TaskLink | null => {
+  const text = given.trim()
+  if (!/^althar:\/\/task([/?#]|$)/i.test(text)) return null
+  if (text.length > TASK_LINK_LENGTH) return { kind: 'task-refused', why: 'too-long' }
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
+  if (url.hostname.toLowerCase() !== 'task' || (url.pathname !== '' && url.pathname !== '/')) return null
+  const unreadable: TaskLink = { kind: 'task-refused', why: 'unreadable' }
+  if (url.hash !== '') return unreadable
+  const names = [...url.searchParams.keys()]
+  if (names.some((name) => name !== 'id' && name !== 'project') || new Set(names).size !== names.length) return unreadable
+  const task = url.searchParams.get('id') ?? ''
+  const project = url.searchParams.get('project')
+  if (!TASK_ID.test(task) || (project !== null && !PROJECT_ID.test(project))) return unreadable
+  return { kind: 'task', task, project }
+}
+
+/** A task link for a task and its project, as `taskLinkIn` reads it; the project left out where the task has none to say. */
+export const taskLinkOf = (task: string, project: string | null): string =>
+  `${TASK_LINK}?${new URLSearchParams(project === null ? { id: task } : { id: task, project }).toString()}`
+
+/** Where a task link has been looked for: the homes whose windows were asked, and whether none is left, so the task is nowhere. */
+export interface LinkHunt {
+  readonly tried: ReadonlyArray<string>
+  readonly nowhere: boolean
+}
+
+/** What any link to Althar asks, or null for an address of Althar's that isn't one the window follows (the phone's pairing link). */
+export const appLinkIn = (given: string): AppLink | null => draftLinkIn(given) ?? taskLinkIn(given)

@@ -157,7 +157,7 @@ const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 const links = holdLinks(
   app,
   { argv: primary ? process.argv : [], platform: process.platform },
-  (link) => windows.openDraft(link),
+  (link) => windows.openLink(link),
   () => void windows.bringForward(),
 )
 

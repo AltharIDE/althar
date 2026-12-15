@@ -1,14 +1,15 @@
-import { type DraftLink, draftLinkIn } from '@althar/contracts'
+import { type AppLink, appLinkIn } from '@althar/contracts'
 
 /*
  * Links that open Althar (`althar://`, the scheme the phone app answers too):
  * `althar://new?project=…&text=…` opens the project with the task drafted
- * in its composer, waiting for the person to send it. A link comes from
- * anywhere on the web, so main reads it here as it reads anything from
- * outside (contracts' `draftLinkIn`), and hands the window only a plain
- * draft, or why it can't be followed; the window finds the project and puts
- * the words under what its composer holds. Nothing is sent, started or
- * changed. macOS hands a link to the app (`open-url`), as it starts too;
+ * in its composer, waiting for the person to send it; `althar://task?id=…&project=…`
+ * opens a task's thread. A link comes from anywhere on the web, so main reads
+ * it here as it reads anything from outside (contracts' `appLinkIn`), and
+ * hands the window only a plain draft or task, or why it can't be followed;
+ * the window finds the project and puts the words under what its composer
+ * holds, or finds the task on this computer or a home. Nothing is sent,
+ * started or changed. macOS hands a link to the app (`open-url`), as it starts too;
  * Windows and Linux start Althar with it among its arguments, or hand a
  * second launch's to the first (`second-instance`). The system knows the
  * scheme from the Mac app's Info.plist and the Linux packages' desktop
@@ -46,19 +47,19 @@ export interface LinkLaunch {
  * Links as main is handed them, heard from the start, since macOS hands one
  * over before the app is ready. Each waits for the first window to be open,
  * so it opens in the scheme the person chose, then brings the window
- * forward: on its task drafted in its project, or on why it can't be, where
- * it drafts one (`open`); as the window was (`bringForward`) for another of
+ * forward: on its task drafted in its project, or a task opened, or on why it
+ * can't be (`open`); as the window was (`bringForward`) for another of
  * Althar's links, as the phone's pairing link, and for a second launch on
  * none. Althar started on another link opens its window as any launch does.
  */
-export const holdLinks = (app: LinkApp, launch: LinkLaunch, open: (link: DraftLink) => void, bringForward: () => void) => {
+export const holdLinks = (app: LinkApp, launch: LinkLaunch, open: (link: AppLink) => void, bringForward: () => void) => {
   let held: Array<() => void> | null = []
   const when = (does: () => void) => {
     if (held === null) does()
     else held.push(does)
   }
   const handed = (url: string | undefined) => {
-    const link = url === undefined ? null : draftLinkIn(url)
+    const link = url === undefined ? null : appLinkIn(url)
     when(link === null ? bringForward : () => open(link))
   }
   app.on('open-url', (event, url) => {
@@ -67,7 +68,7 @@ export const holdLinks = (app: LinkApp, launch: LinkLaunch, open: (link: DraftLi
   })
   app.on('second-instance', (_event, argv) => handed(linkAmong(argv)))
   const startedOn = linkAmong(launch.argv)
-  const link = startedOn === undefined ? null : draftLinkIn(startedOn)
+  const link = startedOn === undefined ? null : appLinkIn(startedOn)
   if (link !== null) when(() => open(link))
   if (claimsScheme(app.isPackaged, launch.platform) && !app.isDefaultProtocolClient(APP_SCHEME)) app.setAsDefaultProtocolClient(APP_SCHEME)
   return {

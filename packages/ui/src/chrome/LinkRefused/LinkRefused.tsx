@@ -8,10 +8,12 @@ import { Dialog } from '../../primitives/Dialog/Dialog'
 import s from './LinkRefused.module.css'
 
 /*
- * A link that opens Althar on a project with a task drafted (althar://new)
- * that the window can't follow as it is: it names a project Althar doesn't
- * have, it names several, it says no project or too much, its task starts
- * with a command, or Althar couldn't look. Said over the window, with the way
+ * A link that opens Althar (althar://new, a project with a task drafted, or
+ * althar://task, a task) that the window can't follow as it is: it names a
+ * project Althar doesn't have, it names several, it says no project or too
+ * much, its task starts with a command, it names a task Althar hasn't (with
+ * its project's board instead, where the project is there), it isn't a link to
+ * a task Althar can read, or Althar couldn't look. Said over the window, with the way
  * on where there is one: New project, the project the person means, or Try
  * again, the dialog staying up while Althar looks. Nothing in the link is
  * drafted until it has its project.
@@ -32,6 +34,10 @@ export type LinkRefusal =
   | { readonly kind: 'no-project' }
   | { readonly kind: 'too-long'; readonly most: number }
   | { readonly kind: 'command' }
+  /** A task Althar has on no home it's connected to; its project's board is the way on where the project is here. */
+  | { readonly kind: 'task-gone'; readonly board: LinkProject | null }
+  /** A link to a task that holds more than its task and project, or less, or is too long. */
+  | { readonly kind: 'task-unread' }
   /** `looking` while Althar looks again, as Try again asked. */
   | { readonly kind: 'failed'; readonly why: string; readonly looking?: boolean }
 
@@ -46,6 +52,11 @@ export interface LinkRefusedText {
   /** A link longer than it may be: its task, mostly, and, rarely, its project or the whole link. */
   tooLong: (most: number) => string
   command: string
+  /** A task the link names that Althar doesn't have: deleted, or on a home this computer isn't connected to. */
+  taskGone: string
+  taskGoneWhat: string
+  taskUnreadWhat: string
+  board: string
   close: string
   newProject: string
   tryAgain: string
@@ -61,6 +72,10 @@ export const linkRefusedText: LinkRefusedText = {
   tooLong: (most) =>
     `It’s longer than a link can be: a task may be at most ${most.toLocaleString('en-US')} characters. Copy the text into the project’s composer instead.`,
   command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
+  taskGone: 'This task isn’t in Althar',
+  taskGoneWhat: 'It may have been deleted, or it may be on a computer this one isn’t connected to.',
+  taskUnreadWhat: 'A link to a task holds its task and its project, and nothing else.',
+  board: 'Open the board',
   close: 'Close',
   newProject: 'New project',
   tryAgain: 'Try again',
@@ -75,10 +90,12 @@ export interface LinkRefusedProps {
   onProject: (projectId: string) => void
   /** Looking for its project again, where Althar couldn't. */
   onTryAgain: () => void
+  /** The board of the project a link to a task names, where the task isn't found and the project is here. */
+  onBoard?: (projectId: string) => void
   text?: Partial<LinkRefusedText>
 }
 
-export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAgain, text }: LinkRefusedProps) {
+export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAgain, onBoard, text }: LinkRefusedProps) {
   const t = { ...linkRefusedText, ...text }
   const close = (
     <Button variant="quiet" onClick={onClose}>
@@ -116,6 +133,23 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
           </ul>
         </Dialog>
       )
+    case 'task-gone':
+      return (
+        <Dialog
+          title={t.taskGone}
+          description={t.taskGoneWhat}
+          onClose={onClose}
+          width={440}
+          actions={
+            <>
+              {close}
+              {refusal.board !== null && onBoard !== undefined && <Button onClick={() => onBoard(refusal.board!.id)}>{t.board}</Button>}
+            </>
+          }
+        />
+      )
+    case 'task-unread':
+      return <Dialog title={t.unread} description={t.taskUnreadWhat} onClose={onClose} width={440} actions={close} />
     case 'failed':
       return (
         <Dialog

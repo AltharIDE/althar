@@ -73,6 +73,7 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
       GetOlderSettled: ({ projectId, before, taskId }) =>
         api(Effect.map(queries.olderSettled(projectId, before, taskId), (tasks) => ({ tasks }))),
       // The person opened a task: when, kept. It moves nothing: a finished task waits for them to settle it.
+      GetTask: ({ taskId }) => api(queries.task(taskId)),
       SeeTask: ({ taskId }) => api(tasks.see({ taskId })),
       SettledWithOnePress: ({ taskId, attentionId, action }) =>
         api(tasks.pressed({ ...(taskId === undefined ? {} : { taskId }), ...(attentionId === undefined ? {} : { attentionId }), action })),

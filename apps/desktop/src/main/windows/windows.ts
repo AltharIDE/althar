@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { type DraftLink, THREAD_LINK_FEATURE } from '@althar/contracts'
+import { type AppLink, taskLinkIn, taskLinkOf, THREAD_LINK_FEATURE } from '@althar/contracts'
 import { app, BrowserWindow, nativeImage, nativeTheme, protocol, shell, systemPreferences, type WebContents } from 'electron'
 
 import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../../homes/homes'
@@ -14,6 +14,7 @@ import { canSetUp } from '../homes/setup'
 import { answer, hear, tell } from '../ipc/ipc'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
+import { nextHome } from './linkHunt'
 import { PAGE, windowOptions } from './windowOptions'
 import { takePlace, windowPlaces } from './windowPlaces'
 
@@ -346,6 +347,31 @@ export const startWindows = (options: WindowsOptions) => {
     if (mine(event.sender)) event.sender.paste()
   })
 
+  // A task a link names isn't on the home a window is on: the next home's window is asked, and this computer's, once none is left, says so.
+  hear('althar:link-missed', (event, task: unknown, project: unknown, tried: unknown) => {
+    if (!mine(event.sender) || typeof task !== 'string' || (project !== null && typeof project !== 'string')) return
+    const link = taskLinkIn(taskLinkOf(task, project))
+    if (link === null || link.kind !== 'task') return
+    const keyOf = (contents: WebContents) => {
+      const home = options.homeOf(contents.id)
+      return home.kind === 'local' ? 'local' : home.home.homeId
+    }
+    const asked = [...(Array.isArray(tried) ? tried.filter((one): one is string => typeof one === 'string') : []), keyOf(event.sender)]
+    const next = nextHome(
+      [...availableWindows(windows, closingWindows)].map((window) => ({
+        window,
+        home: keyOf(window.webContents),
+        shown: places.isShown(window),
+      })),
+      asked,
+    )
+    if (next === undefined) return forwardTelling((contents) => tell(contents, 'althar:link', link, { tried: asked, nowhere: true }))
+    const { window } = reveal(next.window)
+    const send = () => tell(window.webContents, 'althar:link', link, { tried: asked, nowhere: false })
+    if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
+    else send()
+  })
+
   // The window's own buttons, from its strip: close, minimize, or maximize and back (windowOptions.ts names the chrome).
   hear('althar:window', (event, action: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -450,8 +476,8 @@ export const startWindows = (options: WindowsOptions) => {
      * window comes forward, but stays where it was where the thread is an aside, whose prompt shows in place.
      */
     openThread: (threadId: string, asked = false) => forwardTelling((contents) => tell(contents, 'althar:open', threadId, asked)),
-    /** Brings the window forward on a link that drafts a task in a project, or on why it can't be followed (appLinks.ts). */
-    openDraft: (link: DraftLink) => forwardTelling((contents) => tell(contents, 'althar:draft-link', link)),
+    /** Brings the window forward on a link that drafts a task in a project or opens a task, or on why it can't be followed (appLinks.ts). */
+    openLink: (link: AppLink) => forwardTelling((contents) => tell(contents, 'althar:link', link)),
     /** A home's name, as the person keeps it, by its identity: from a window open on it, where one is. */
     homeName: (homeId: string) => {
       for (const window of windows) {
