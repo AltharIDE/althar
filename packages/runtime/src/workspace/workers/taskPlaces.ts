@@ -207,7 +207,14 @@ const connectedNow = (config: RuntimeConfig['Service'], projectId: string, worke
   (config.workers?.list(projectId) ?? []).some((one) => one.workerId === workerId) ||
   (config.workers?.enrolled?.() ?? []).some((one) => one.workerId === workerId && one.connected)
 
-export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Service'] }) => {
+export const makeTaskPlaces = ({
+  sessions,
+  leaving = () => false,
+}: {
+  readonly sessions: Sessions['Service']
+  /** Whether a worker is being removed (Busy's `isLeaving`): none moves to it. */
+  readonly leaving?: (workerId: string) => boolean
+}) => {
   /**
    * One move of a task at a time, whoever asks: the person's, a lead's, and the one tried again as a turn ends never cross,
    * so where it runs is never written from two reads of it. Moves of different tasks go side by side.
@@ -262,7 +269,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           waiting.lead?.effort !== input.lead?.effort)
       )
         return { kind: 'same' } as TaskPlaced
-      const workers = config.workers?.list(task.projectId) ?? []
+      // One being removed takes nothing more: to a move, it is as one not connected.
+      const workers = (config.workers?.list(task.projectId) ?? []).filter((one) => !leaving(one.workerId))
       const nameOf = (place: PlaceTo) =>
         place === 'home'
           ? 'this home'

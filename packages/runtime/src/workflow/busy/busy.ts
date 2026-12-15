@@ -146,6 +146,8 @@ export interface WorkerLoad {
   readonly updating?: boolean
   /** Of an older release, the task whose folder it holds, which it runs until that run ends; null where busy with none. */
   readonly holds?: string | null
+  /** It is being removed (`whileLeaving`): nothing is placed on it, and no task starts there. */
+  readonly leaving?: boolean
 }
 
 /** How many may be at once, and why. */
@@ -341,6 +343,14 @@ export class Busy extends Context.Service<
     readonly workers: Effect.Effect<ReadonlyMap<string, WorkerLoad>, SqlError.SqlError>
     /** Sets a worker's own number, or, null, goes back to its default. It takes effect at once: what waits for it starts if there is room. */
     setWorker(workerId: string, count: number | null): Effect.Effect<void, SqlError.SqlError>
+    /**
+     * Runs `effect` with the worker closed to new work, as removing it does: nothing is placed on it (its load says
+     * `leaving`, which `withLoads` passes over), and no task's work starts there that isn't at work there already. Open
+     * again once `effect` ends, however it ends, and what waits is looked at again.
+     */
+    whileLeaving<A, E, R>(workerId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
+    /** Whether a worker is being removed now (`whileLeaving`): a move to it is refused. */
+    isLeaving(workerId: string): boolean
     /**
      * Starts a task's work that waits for a place now, as the person's own start, which never waits (ADR-037): their Start
      * anyway on a task held back. False, and nothing changes, where nothing of the task waits.
@@ -555,6 +565,8 @@ export class Busy extends Context.Service<
        * start at once must not all find room there.
        */
       const claims = new Map<string, Set<string>>()
+      /** The workers being removed, each as many times as a removal holds it closed (`whileLeaving`). */
+      const leaving = new Map<string, number>()
       const claimsOn = (workerId: string): ReadonlySet<string> => claims.get(workerId) ?? new Set()
       /** The tasks with an agent at work on a worker, or a lead starting there. */
       const tasksOn = (workerId: string, at: ReadonlySet<string>, placed: ReadonlyMap<string, string>) =>
@@ -582,6 +594,8 @@ export class Busy extends Context.Service<
       ) => {
         const seat = held.get(workerId)
         const there = tasksOn(workerId, at, placed)
+        // Being removed: what is at work there goes on until it is stopped or moved; nothing more starts.
+        if (leaving.has(workerId)) return !there.has(taskId)
         if (seat?.sideBySide === true) {
           if (there.has(taskId)) return false
           return seat.updating || (seat.updateAsked && !live) || there.size >= seatAtOnce(seat).count
@@ -1912,10 +1926,17 @@ export class Busy extends Context.Service<
             [...seats].map(([workerId, seat]) => {
               const running = [...tasksOn(workerId, at, placed)]
               const atOnce = seatAtOnce(seat)
-              const full = seat.sideBySide
-                ? seat.updating || seat.updateAsked || running.length >= atOnce.count
-                : running.length > 0 || seat.holds !== undefined
-              const why = { ...(seat.updating ? { updating: true } : {}), ...(seat.holds === undefined ? {} : { holds: seat.holds }) }
+              const gone = leaving.has(workerId)
+              const full =
+                gone ||
+                (seat.sideBySide
+                  ? seat.updating || seat.updateAsked || running.length >= atOnce.count
+                  : running.length > 0 || seat.holds !== undefined)
+              const why = {
+                ...(seat.updating ? { updating: true } : {}),
+                ...(seat.holds === undefined ? {} : { holds: seat.holds }),
+                ...(gone ? { leaving: true } : {}),
+              }
               return [workerId, { running, atOnce, sideBySide: seat.sideBySide, full, ...why } satisfies WorkerLoad] as const
             }),
           ) as ReadonlyMap<string, WorkerLoad>
@@ -1934,6 +1955,21 @@ export class Busy extends Context.Service<
             said = ''
             yield* wake
           }),
+        isLeaving: (workerId) => leaving.has(workerId),
+        whileLeaving: (workerId, effect) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => leaving.set(workerId, (leaving.get(workerId) ?? 0) + 1)),
+            () => effect,
+            () =>
+              Effect.andThen(
+                Effect.sync(() => {
+                  const left = (leaving.get(workerId) ?? 1) - 1
+                  if (left > 0) leaving.set(workerId, left)
+                  else leaving.delete(workerId)
+                }),
+                wake,
+              ),
+          ),
         startNow: (taskId) =>
           Effect.gen(function* () {
             if (!(yield* everything).some((waiter) => waiter.taskId === taskId)) return false

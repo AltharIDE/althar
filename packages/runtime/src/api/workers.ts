@@ -41,7 +41,7 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
     const config = yield* RuntimeConfig
     const busy = yield* Busy
     const queries = yield* Queries
-    const removal = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans }
+    const removal = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans, busy }
     // What moving its tasks home writes with: the store, as the person's own moves have it.
     const store = yield* Effect.context<Ledger | Instance | SecureRandom.SecureRandom>()
     return {

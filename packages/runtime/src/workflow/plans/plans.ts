@@ -11,7 +11,7 @@ import { backoff, keptGoing } from '../../store/instance/failures'
 import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
 import { type Agents, RuntimeConfig } from '../../store/instance/config'
-import { withLoads } from '../../workspace/workers/homeWorkers'
+import { enrolledName, withLoads } from '../../workspace/workers/homeWorkers'
 import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
 import type { Limits } from '../../agents/accounts/limits'
@@ -569,6 +569,9 @@ export class Plans extends Context.Service<
 
       const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
         Effect.gen(function* () {
+          // A worker being removed takes nothing more: its tasks are on their way home (workflow/runs/workerRemoval.ts).
+          if (runsOn !== null && busy.isLeaving(runsOn))
+            return yield* placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) })
           const later = (plan: PlanRow) => {
             const before = parametersOf(plan).runsOnChosenAt
             return chosenAt === undefined || before === undefined || chosenAt > before

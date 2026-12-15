@@ -19,6 +19,8 @@ import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/sto
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Runs } from '../../../src/workflow/runs/runs'
+import { Busy } from '../../../src/workflow/busy/busy'
+import { withLoads } from '../../../src/workspace/workers/homeWorkers'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
@@ -585,7 +587,7 @@ describe('a task moving between the home and its workers', () => {
 describe('removing a worker', () => {
   /** runner-1 enrolled and connected, as the home's own list has it, and what was taken out. */
   const enrolling = () => {
-    const { workers, asked, connected, closes, failPush } = fleet()
+    const { workers, asked, connected, closes, failPush, holdPush } = fleet()
     const revoked: Array<string> = []
     const enrolled: WorkerExecutionPlatform = {
       ...workers,
@@ -600,7 +602,7 @@ describe('removing a worker', () => {
         })),
       revoke: (workerId) => Effect.sync(() => void revoked.push(workerId)),
     }
-    return { workers: enrolled, asked, connected, closes, failPush, revoked }
+    return { workers: enrolled, asked, connected, closes, failPush, holdPush, revoked }
   }
 
   /** A task whose plan, held and not begun, is chosen to run on runner-1. */
@@ -643,7 +645,7 @@ describe('removing a worker', () => {
   const remove = (workerId: string, stopWork = false) =>
     Effect.gen(function* () {
       const instance = yield* Instance
-      const services = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans }
+      const services = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans, busy: yield* Busy }
       return yield* removeWorker(services, { workerId, stopWork, actorId: instance.personId })
     })
 
@@ -715,6 +717,72 @@ describe('removing a worker', () => {
       yield* remove(RUNNER_1, true)
       assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
       assert.deepStrictEqual(revoked, [RUNNER_1])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('closes the worker while it is removed: nothing is placed on it meanwhile, and what is found on it later comes home too', () => {
+    const { workers, holdPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const plans = yield* Plans
+      const busy = yield* Busy
+      const sql = yield* SqlClient.SqlClient
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      const push = yield* holdPush
+      const removing = yield* Effect.forkChild(remove(RUNNER_1))
+      yield* push.reached
+      // Its first task on its way home: a held plan put on it by name now is refused, and Runs on doesn't offer it.
+      const elsewhere = yield* plannedOn(RUNNER_2)
+      const refused = yield* Effect.flip(plans.place(elsewhere.planId, RUNNER_1, instance.personId))
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 isn’t connected to this project now.')
+      assert.deepStrictEqual(
+        withLoads(workers.list(''), yield* busy.workers).map((one) => one.workerId),
+        [RUNNER_2],
+      )
+      // One that reached it anyway, after the removal first looked, is found as it looks again before taking it out.
+      const slipped = yield* plannedOn(RUNNER_2)
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.runsOn', ${RUNNER_1}) WHERE id = ${slipped.planId}`
+      yield* push.go
+      yield* Fiber.join(removing)
+      assert.deepStrictEqual(yield* planOf(slipped.planId), { state: 'proposed', workerId: undefined, runsOn: undefined })
+      assert.deepStrictEqual(yield* planOf(elsewhere.planId), { state: 'proposed', workerId: undefined, runsOn: RUNNER_2 })
+      assert.deepStrictEqual(yield* tasksOnWorker(RUNNER_1), [])
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+      // Open again once the removal is over, however it went.
+      assert.isFalse(busy.isLeaving(RUNNER_1))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('never stops a lead the person didn’t say to, though it starts after Remove looked', () => {
+    const { workers, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const sessions = yield* Sessions
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      // Its lead idle as Remove first looks, at work by the time its task is moved.
+      let looks = 0
+      const interrupted: Array<string> = []
+      const later: Sessions['Service'] = {
+        ...sessions,
+        running: (threadId) =>
+          Effect.map(sessions.running(threadId), (lead) => Option.map(lead, (one) => ({ ...one, turnRunning: ++looks > 1 }))),
+        interrupt: (threadId, why) =>
+          Effect.andThen(
+            Effect.sync(() => void interrupted.push(threadId)),
+            sessions.interrupt(threadId, why),
+          ),
+      }
+      const services = { sessions: later, runs: yield* Runs, plans: yield* Plans, busy: yield* Busy }
+      const refused = yield* Effect.flip(removeWorker(services, { workerId: RUNNER_1, stopWork: false, actorId: instance.personId }))
+      assert.isAbove(looks, 1)
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 is at work on a task. Stop its work to remove it.')
+      assert.deepStrictEqual(interrupted, [])
+      assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
+      assert.deepStrictEqual(revoked, [])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 })
