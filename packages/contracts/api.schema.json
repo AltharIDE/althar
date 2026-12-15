@@ -10538,14 +10538,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["working", "stranded", "kept"],
+                  "enum": ["working", "stranded", "kept", "arriving"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["working", "stranded", "kept"]
+                        "enum": ["working", "stranded", "kept", "arriving"]
                       }
                     }
                   ],

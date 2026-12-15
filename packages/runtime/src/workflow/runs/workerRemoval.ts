@@ -21,7 +21,8 @@ import type { Runs } from './runs'
  * workspace/workers/taskPlaces.ts), which closes its folder there and stops what still runs in it.
  *
  * All the while the worker is closed to new work (Busy's `whileLeaving`): nothing is placed on it, moved to it or starts
- * there, so what was found on it is all there is to move. A lead at work there is stopped only where the person said to
+ * there. What was already on its way to it as it closed, a move there waiting on its push say, is waited for until it is
+ * written (Busy's `arriving`), so what is found on it then is all there is to move. A lead at work there is stopped only where the person said to
  * (`stopWork`), each time one is; else the removal is refused before anything moves, and says how many are at work.
  * Once its tasks are home it is looked at again, and only once nothing is left on it is the worker taken out (`revoke`);
  * one that can't come home keeps the worker, and the refusal says which and why.
@@ -33,6 +34,8 @@ const TURN_ENDS_WITHIN = Duration.seconds(30)
 const ROUNDS = 3
 /** How long the worker has to say it runs nothing more, its tasks home, before it is taken out. */
 const SETTLES_WITHIN = Duration.seconds(15)
+/** How long tasks already on their way to it have to be written there, once it is closed, before the removal gives up. */
+const ARRIVALS_WITHIN = Duration.minutes(2)
 
 export interface WorkerRemoval {
   readonly workerId: string
@@ -107,7 +110,12 @@ export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServi
     return yield* busy.whileLeaving(
       workerId,
       Effect.gen(function* () {
-        // Closed first, so no lead starts there once its tasks are looked at.
+        // Closed first, so no lead starts there once its tasks are looked at; and what was on its way there written, so it is
+        // found among them.
+        for (let waited = 0; busy.arrivingAt(workerId) > 0; waited += 100) {
+          if (waited >= Duration.toMillis(ARRIVALS_WITHIN)) return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'arriving', name })
+          yield* Effect.sleep(Duration.millis(100))
+        }
         let tasks = yield* tasksOnWorker(workerId)
         const busyNow = (yield* working(tasks)).length
         if (busyNow > 0 && !stopWork) return yield* refusedAtWork(busyNow)

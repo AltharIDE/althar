@@ -497,7 +497,7 @@ export const ErrorCode = OpenUnion(
      */
     Schema.Struct({
       _tag: Schema.Literal('WorkerRemoveRefused'),
-      why: OpenLiterals(['working', 'stranded', 'kept'], 'unknown'),
+      why: OpenLiterals(['working', 'stranded', 'kept', 'arriving'], 'unknown'),
       name: Schema.String,
       count: Schema.optional(Schema.Int),
       task: Schema.optional(Schema.String),

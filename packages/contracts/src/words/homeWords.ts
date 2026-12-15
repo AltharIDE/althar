@@ -99,6 +99,9 @@ export const workerRemoveRefused = (code: CodeOf<'WorkerRemoveRefused'>): string
       return `${code.task === undefined ? 'A task' : `“${code.task}”`} couldn’t come home from ${name}, so ${name} stays${
         code.problem === undefined ? '. Try again in a moment.' : `: ${code.problem}`
       }`
+    // A task on its way to it, moved there before Remove was pressed: it goes once that move is done.
+    case 'arriving':
+      return `A task is still moving to ${name}. Remove it once that move is done.`
     case 'unknown':
       return undefined
   }

@@ -755,6 +755,36 @@ describe('removing a worker', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 
+  it.live('waits for a task on its way to it before it looks, and brings that one home too', () => {
+    const { workers, holdPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const busy = yield* Busy
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      yield* placedOn(task.taskId, RUNNER_2)
+      // Moving to runner-1, its push from runner-2 held: nothing of it says runner-1 yet.
+      const push = yield* holdPush
+      const moving = yield* Effect.forkChild(move(task.taskId, RUNNER_1))
+      yield* push.reached
+      assert.strictEqual(busy.arrivingAt(RUNNER_1), 1)
+      const removing = yield* Effect.forkChild(remove(RUNNER_1))
+      // Closed, and waiting for the move: not taken out while it is on its way.
+      yield* until(
+        Effect.sync(() => busy.isLeaving(RUNNER_1)),
+        (closed) => closed,
+      )
+      yield* Effect.sleep('300 millis')
+      assert.deepStrictEqual(revoked, [])
+      yield* push.go
+      assert.strictEqual((yield* Fiber.join(moving)).kind, 'placed')
+      yield* Fiber.join(removing)
+      // Written there, then found and brought home before runner-1 went.
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+      assert.strictEqual(busy.arrivingAt(RUNNER_1), 0)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
   it.live('never stops a lead the person didn’t say to, though it starts after Remove looked', () => {
     const { workers, revoked } = enrolling()
     return Effect.gen(function* () {

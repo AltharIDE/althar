@@ -210,10 +210,20 @@ const connectedNow = (config: RuntimeConfig['Service'], projectId: string, worke
 export const makeTaskPlaces = ({
   sessions,
   leaving = () => false,
+  arriving = (_workerId, effect) => effect,
 }: {
   readonly sessions: Sessions['Service']
   /** Whether a worker is being removed (Busy's `isLeaving`): none moves to it. */
   readonly leaving?: (workerId: string) => boolean
+  /**
+   * A move to a worker, from its last check of the worker through its write, counted as on its way there (Busy's
+   * `arriving`), so a removal of that worker waits for it; refused as `leavingNow` where the worker is being removed.
+   */
+  readonly arriving?: <A, E, R>(
+    workerId: string,
+    effect: Effect.Effect<A, E, R>,
+    leavingNow: Effect.Effect<never, unknown, R>,
+  ) => Effect.Effect<A, unknown, R>
 }) => {
   /**
    * One move of a task at a time, whoever asks: the person's, a lead's, and the one tried again as a turn ends never cross,
@@ -355,7 +365,9 @@ export const makeTaskPlaces = ({
       // way ends first, and the move is tried again as it does.
       const held = yield* sessions.holdForMove(task.threadId)
       if (held === 'turn') return yield* waits
-      return yield* moveNow(input, { task, from, nameOf, refuse, connected: connectedNow(config, task.projectId, from) }).pipe(
+      const move = moveNow(input, { task, from, nameOf, refuse, connected: connectedNow(config, task.projectId, from) })
+      // To a worker: on its way there until it is written, so removing that worker meanwhile waits for it, or refuses it first.
+      return yield* (input.to === 'home' ? move : arriving(input.to, move, refuse({ why: 'gone', name: nameOf(input.to) }))).pipe(
         Effect.ensuring(held === 'held' ? sessions.moveDone(task.threadId) : Effect.void),
       )
     })

@@ -472,16 +472,22 @@ export class Plans extends Context.Service<
           }
           // The plan as it was when its place turned it down, so only that version of it is held.
           let tried: number | undefined
-          const accepting = transition(
-            planId,
-            (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
-            () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
-            'task_plan.accepted',
-            actorId,
-            (plan) => {
-              tried = plan.revision
-              return placeOn(workerId)(plan)
-            },
+          // Its worker picked and written in one step, counted as on its way there all the while, so a removal of the worker it
+          // picks waits for it to be written and finds it (Busy's `arriving`); one already being removed isn't picked.
+          const accepting = busy.arriving(
+            null,
+            transition(
+              planId,
+              (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
+              () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
+              'task_plan.accepted',
+              actorId,
+              (plan) => {
+                tried = plan.revision
+                return placeOn(workerId)(plan)
+              },
+            ),
+            Effect.succeed(false),
           )
           // Due on a worker that can't take it now, it is held for the person, its card saying why, rather than tried again.
           const accepted = yield* due
@@ -567,11 +573,21 @@ export class Plans extends Context.Service<
           return true
         })
 
+      /**
+       * A worker being removed takes nothing more: its tasks are on their way home (workflow/runs/workerRemoval.ts). Put on
+       * it by name, refused; else counted as on its way to its worker until it is written, so a removal waits for it.
+       */
       const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
+        runsOn === null
+          ? placing(planId, runsOn, actorId, chosenAt, lead)
+          : busy.arriving(
+              runsOn === 'auto' ? null : runsOn,
+              placing(planId, runsOn, actorId, chosenAt, lead),
+              placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) }),
+            )
+
+      const placing = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
         Effect.gen(function* () {
-          // A worker being removed takes nothing more: its tasks are on their way home (workflow/runs/workerRemoval.ts).
-          if (runsOn !== null && busy.isLeaving(runsOn))
-            return yield* placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) })
           const later = (plan: PlanRow) => {
             const before = parametersOf(plan).runsOnChosenAt
             return chosenAt === undefined || before === undefined || chosenAt > before

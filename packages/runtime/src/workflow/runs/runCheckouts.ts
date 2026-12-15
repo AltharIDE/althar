@@ -88,7 +88,11 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
   Effect.gen(function* () {
     const { busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace } = dependencies
     // Moving a task between the home and its workers (workspace/workers/taskPlaces.ts): one that waits is tried again with the moves below.
-    const places = makeTaskPlaces({ sessions, leaving: (workerId) => busy.isLeaving(workerId) })
+    const places = makeTaskPlaces({
+      sessions,
+      leaving: (workerId) => busy.isLeaving(workerId),
+      arriving: (workerId, effect, leavingNow) => busy.arriving(workerId, effect, leavingNow),
+    })
 
     /* ---- Local tasks (ADR-091): a plan's first step takes its checkouts, or waits for them ---- */
 
