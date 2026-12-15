@@ -160,6 +160,10 @@ export const setDraftText = (key: string, change: SetStateAction<string>) => {
   put(key, { ...was, text: typeof change === 'function' ? change(was.text) : change })
 }
 
+/** Puts words under what a thread's draft holds, a blank line between, on screen or not: what the person wrote stays, and they see both. */
+export const addToDraft = (key: string, text: string) =>
+  setDraftText(key, (now) => (now.trim() === '' ? text : `${now.trimEnd()}\n\n${text}`))
+
 /** Notes that some of a thread's words were dictated (or, with false, that none are), on screen or not. */
 export const setDraftDictated = (key: string, dictated: boolean) => {
   const was = draftOf(key)
@@ -265,20 +269,31 @@ export const forgetDrafts = () => {
   focusing.clear()
 }
 
-/** The threads whose composer is to take the focus as it next shows: words were put in it for the person to go on with. */
-const focusing = new Set<string>()
+/**
+ * The threads whose composer is to take the focus as it next shows, with where its caret goes in the words (null: after
+ * them): words were put in it for the person to go on with.
+ */
+const focusing = new Map<string, number | null>()
 
-/** Asks a thread's composer to take the focus, its caret after the words, as it next shows (`DraftComposer`). */
-export const focusDraft = (key: string) => {
-  focusing.add(key)
+/** Asks a thread's composer to take the focus as it next shows (`DraftComposer`), its caret at `at` in its words, or after them. */
+export const focusDraft = (key: string, at: number | null = null) => {
+  focusing.set(key, at)
   listeners.get(key)?.forEach((listener) => listener())
 }
 
 /** Whether a thread's composer is asked to take the focus, not yet taken. */
 export const wantsDraftFocus = (key: string) => focusing.has(key)
 
-/** Whether a thread's composer was asked to take the focus: asked once, taken once. */
-export const takeDraftFocus = (key: string) => focusing.delete(key)
+/**
+ * A thread's composer's ask to take the focus, taken: asked once, taken once. Where its caret goes, null for after the
+ * words; undefined where none was asked.
+ */
+export const takeDraftFocus = (key: string): number | null | undefined => {
+  if (!focusing.has(key)) return undefined
+  const at = focusing.get(key) ?? null
+  focusing.delete(key)
+  return at
+}
 
 /** The key of the coordinator's draft in a project, and of a task's. */
 export const draftKey = {
@@ -288,4 +303,8 @@ export const draftKey = {
   artifact: (id: string) => `artifact:${id}`,
   /** What was dictated with no composer to say it to, until it is placed (`renderer/shared/dictation/Loose.tsx`). */
   loose: 'dictation:loose',
+  /** What the person asks on the home, before it goes to a project's coordinator or starts a chat. */
+  home: 'home:ask',
+  /** A chat started from the home, by its task, while its thread is made: what is written there goes to its thread's once it is. */
+  chat: (taskId: string) => `chat:${taskId}`,
 }

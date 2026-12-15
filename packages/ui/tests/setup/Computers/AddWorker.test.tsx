@@ -153,7 +153,7 @@ describe('adding a worker', () => {
     dialog({ setup: running({ phase: 'done', at: 6, version: '0.11.0', checked: 'Its sandbox starts, and Codex started.' }) })
     expect(screen.getByText('0.11.0, signature checked')).toBeTruthy()
     expect(screen.getByText('Signed by This Mac')).toBeTruthy()
-    expect(screen.getByText('Starts with the machine, updates itself')).toBeTruthy()
+    expect(screen.getByText('Starts with the machine, updates as it connects')).toBeTruthy()
     expect(screen.getByText('Its sandbox starts, and Codex started.')).toBeTruthy()
     const step = screen.getByText('Connect to This Mac').closest('li')
     expect(step?.dataset.state).toBe('now')

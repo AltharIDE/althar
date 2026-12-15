@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import {
   type AgentStatus,
   type AutomationDefinition,
@@ -112,7 +113,7 @@ export function AutomationCardOf({
     was === null || work.kind !== 'task' || was.work.kind !== 'task' || sameStep(was.work.review, work.review)
       ? undefined
       : was.work.review === null
-        ? 'None'
+        ? words.app.projects.automationCard.noReviewer
         : nameOf(was.work.review)
   const next = nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null)
   return (

@@ -88,6 +88,7 @@
   text-align: left;
   cursor: pointer;
   mask-image: linear-gradient(to right, transparent, #000 28px);
+  transition: color var(--fast) var(--ease);
 }
 .tail:hover {
   color: var(--t-1);

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
@@ -16,7 +16,8 @@ import { Queries } from '../../../src/read/queries/queries'
 import { reviewBriefOf, Reviews, runOutside, setRunOutside } from '../../../src/workflow/reviews/reviews'
 import * as Runtime from '../../../src/runtime'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, listTools, runtime, sessionMetas, until } from '../../support/support'
+import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
+import { callTool, fakeConnectors, HOST, hosted, items, launches, listTools, runtime, sessionMetas, until } from '../../support/support'
 
 /*
  * "Run it" on a pull request a task reviews (a task is a conversation plus
@@ -162,6 +163,13 @@ describe('Run it', () => {
         Effect.sync(() => sessionMetas.at(-1)),
         (meta) => meta?.role === 'lead' && meta.options?.untrusted !== true,
       )
+      // Its lead is told the Compose stack its folder names, as its setup, runs and teardown are: this test's lead, in its folder.
+      const { workspace } = yield* reviewTask(projectId)
+      const [lead] = yield* until(
+        Effect.sync(() => launches.filter((one) => one.env.ALTHAR_WORKER !== undefined && one.cwd.startsWith(workspace.path)).slice(-1)),
+        (found) => found.length === 1,
+      )
+      assert.strictEqual(lead?.env[COMPOSE], composeOf(dirname(workspace.path)))
       // The setting answers the question for outside code, and only that.
       assert.strictEqual(yield* runOutside, 'ask')
       yield* setRunOutside('safe')

@@ -36,6 +36,7 @@ const TASK = {
   folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
   no_lead: 'The task has no lead to change.',
   pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
+  no_board: 'A chat with no project has no board to go on.',
 } as const
 
 const SHIP = {
@@ -231,6 +232,11 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'DocumentRefused', why: 'not_markdown' }, said: 'Only markdown documents open here. Open the file in your editor.' },
   { code: { _tag: 'DocumentRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
   { code: { _tag: 'DocumentRefused', why: 'too_large' }, said: 'This document is too large to show here. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'not_table' }, said: 'Only CSV and TSV files show as a table. Open the file in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'outside' }, said: 'This file isn’t in the task’s worktree.' },
+  { code: { _tag: 'TableRefused', why: 'too_large' }, said: 'This file is too large to show as a table. Open it in your editor.' },
+  { code: { _tag: 'TableRefused', why: 'broken' }, said: 'This file doesn’t read as a table.' },
+  { code: { _tag: 'TableRefused', why: 'broken', line: 1204 }, said: 'This file stops reading as a table at line 1,204.' },
   { code: { _tag: 'ImageRefused', why: 'unsupported' }, said: "An image isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'unsupported', name: 'shot.png' }, said: "shot.png isn't a PNG, JPEG, GIF or WebP image." },
   { code: { _tag: 'ImageRefused', why: 'too_large' }, said: 'An image is over 5 MB.' },
@@ -477,6 +483,10 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
   {
     code: { _tag: 'PushRefused', why: 'maintainer_edits_disabled', remote: 'origin/main' },
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
+  },
+  {
+    code: { _tag: 'PushRefused', why: 'queued', remote: 'PR #1533' },
+    said: 'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.',
   },
   {
     code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
@@ -858,8 +868,26 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'PlacementRefused', why: 'repositories', name: 'Builder', count: 4, most: 3 },
     said: 'Builder takes up to 3 repositories at a time.',
   },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder' },
+    said: 'This task runs on Builder. Move it to the home first, then to Local.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder', home: 'this Mac' },
+    said: 'This task runs on Builder. Move it to this Mac first, then to Local.',
+  },
+  {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'kept_there',
+      name: 'Builder',
+      problem: 'This task’s checkout changed on the home (README.md).',
+    },
+    said: 'Builder has work that hasn’t come home yet, so the task stays there with it: This task’s checkout changed on the home (README.md).',
+  },
   ...byWhy(
     {
+      kept_there: 'Builder has work that hasn’t come home yet, so the task stays there with it. Try the move again in a moment.',
       not_brought_home:
         'Builder couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.',
       close_failed: undefined,
@@ -875,6 +903,22 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'PlacementRefused', why, name: 'Builder' }),
   ),
+  {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'fetch',
+      name: 'Builder',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      signIn: ['gh auth login', 'gh auth setup-git'],
+    },
+    said: 'Builder can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'fetch', name: 'Builder', repository: 'https://git.example.com/app.git', problem: '' },
+    said: 'Builder can’t fetch https://git.example.com/app.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  },
   {
     code: { _tag: 'PlacementRefused', why: 'agent_starts', name: 'Builder', problem: 'spawn codex ENOENT' },
     said: 'The lead’s agent couldn’t start on Builder: spawn codex ENOENT',
@@ -931,6 +975,7 @@ const WORK: ReadonlyArray<PinnedSentence> = [
     said: 'This computer is signed in to another Althar account now, so nothing was changed.',
   },
   { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
+  { code: { _tag: 'InstructionsRefused', why: 'long', most: 4000 }, said: 'Instructions are at most 4,000 characters.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },
   ...byWhy(
@@ -1138,6 +1183,32 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   {
     code: { _tag: 'CantMerge', why: 'untracked', into: 'web’s main', files: ['src/new.ts'], detail: '/code/web' },
     said: 'Your web’s main checkout has an untracked file in the way: new.ts.',
+  },
+  // New with it: a client released before it reads the same sentence as the home's message.
+  ...byWhy(
+    {
+      unsent: 'hermes-box hasn’t sent the task’s last work home yet. Try again in a moment.',
+      kept: 'hermes-box isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.',
+      old: 'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
+      sign_in:
+        'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. Sign in there (gh auth login, then gh auth setup-git), then try again.',
+      push: 'Couldn’t get the lead’s work from hermes-box.',
+    },
+    (why) => ({ _tag: 'NotHome', why, name: 'hermes-box' }),
+  ),
+  // What git said there, in the host's own words, said after it.
+  {
+    code: { _tag: 'NotHome', why: 'push', name: 'hermes-box', said: '! [rejected] HEAD -> task (fetch first)' },
+    said: 'Couldn’t get the lead’s work from hermes-box. ! [rejected] HEAD -> task (fetch first).',
+  },
+  {
+    code: {
+      _tag: 'NotHome',
+      why: 'sign_in',
+      name: 'hermes-box',
+      said: "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    },
+    said: "hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. fatal: could not read Username for 'https://github.com': terminal prompts disabled. Sign in there (gh auth login, then gh auth setup-git), then try again.",
   },
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts' })),
   ...byWhy(OPEN_BARE, (why) => ({ _tag: 'NoChangeToOpen', why })),

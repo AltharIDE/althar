@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { scrollerOf } from '../../lib/dom/scroller'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Markdown } from '../Markdown/Markdown'
 import s from './FindingNote.module.css'
@@ -25,21 +28,9 @@ export interface NotedFinding {
   readonly commit: string | null
 }
 
-export interface FindingNoteText {
-  weight: Record<FindingWeight, string>
-  fixed: string
-  kept: string
-  more: string
-  less: string
-}
+export type FindingNoteText = Words['kit']['thread']['findingNote']
 
-export const findingNoteText: FindingNoteText = {
-  weight: { blocking: 'Blocking', major: 'Major', minor: 'Minor', nit: 'Nit' },
-  fixed: 'Fixed',
-  kept: 'Kept',
-  more: 'More',
-  less: 'Less',
-}
+export const findingNoteText: FindingNoteText = words.kit.thread.findingNote
 
 /** Past this, a claim shows its first lines until opened. */
 const LONG = 280
@@ -56,15 +47,6 @@ export const findingHead = (finding: Pick<NotedFinding, 'title' | 'claim'>): { r
 }
 
 export const heavyWeight = (weight: FindingWeight) => weight === 'blocking' || weight === 'major'
-
-/** The nearest box around `from` that scrolls up and down. */
-const scrollerOf = (from: HTMLElement): HTMLElement | null => {
-  for (let box = from.parentElement; box !== null; box = box.parentElement) {
-    const { overflowY } = getComputedStyle(box)
-    if ((overflowY === 'auto' || overflowY === 'scroll') && box.scrollHeight > box.clientHeight) return box
-  }
-  return null
-}
 
 export interface FindingNoteProps {
   finding: NotedFinding

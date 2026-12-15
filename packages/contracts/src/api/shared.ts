@@ -576,6 +576,15 @@ export const ChangeSummary = Schema.Struct({
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
   /**
+   * How it went, where its checks pass on its head now (DEV-200), as Althar saw it from the push that opened it: `pushes`,
+   * its heads Althar saw; `fixes`, the pushes after a head that was sent back, as its checks failed there and never passed,
+   * a reviewer on its host asked for changes there, or its lead was asked for changes while it stood, by the person or a
+   * review step's findings. One push that answered several is one fix; a failure that passed when run again is none.
+   * Absent where its checks don't pass on its head, none finished, or it was attached to the task, so Althar didn't see
+   * its first push.
+   */
+  checksWent: Schema.optional(Schema.Struct({ pushes: Schema.Number, fixes: Schema.Number })),
+  /**
    * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
    * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
    * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
@@ -789,6 +798,18 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
+ * name it was paired by. A client says where only of an answer given elsewhere than itself.
+ */
+export const AnsweredFrom = Schema.Struct({
+  kind: OpenLiterals(['window', 'paired_device', 'socket', 'command_line'], 'unknown'),
+  deviceId: Schema.String,
+  device: Schema.String,
+})
+export type AnsweredFrom = typeof AnsweredFrom.Type
+
+/**
  * A tool call: what it is, how it stands, the command it runs and the files
  * it touches, without its raw input and output; and what it handed back:
  * pictures, files it wrote whole or pointed at, and, for a command that
@@ -812,6 +833,11 @@ export const ToolCallItem = Schema.Struct({
     /** For a refused call: who refused it, and the reason they gave where they gave one. */
     declinedBy: Schema.optional(Schema.Literals(['rules', 'coordinator', 'person'])),
     declinedWhy: Schema.optional(Schema.String),
+    /**
+     * For a call that asked the person: where they answered it. Absent where Althar's rules or the lead did, and from
+     * homes before 7 Dec 2026, or for a call answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     /** The agent asking the person something: its question stands in the thread in its place. */
     asks: Schema.optional(Schema.Boolean),
     /**
@@ -927,6 +953,11 @@ export const QuestionItem = Schema.Struct({
     fields: Schema.Array(QuestionField),
     state: Schema.Literals(['open', 'answered', 'withdrawn']),
     answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
+    /**
+     * Answered: where the person answered it. Absent where Althar did, and from homes before 7 Dec 2026, or for a question
+     * answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     withdrawn: Schema.NullOr(Schema.Literals(['turn', 'task'])),
   }),
 })
@@ -954,6 +985,12 @@ export const NoticeItem = Schema.Struct({
     severity: Schema.Literals(['info', 'warning', 'error']),
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
+    /**
+     * Which sentence this is, so the window says it in its language. `key` names it; `with` is what the sentence places,
+     * such as a host's name. Absent from a notice an agent wrote, and from one a home wrote before there was a key:
+     * `title` and `description` stay the English either way.
+     */
+    copy: Schema.optional(Schema.Struct({ key: Schema.String, with: Schema.optional(Schema.Record(Schema.String, Schema.String)) })),
     /** What the line is built on, kept apart from it: a host's raw answer, pretty-printed, drawn folded under "Details". */
     details: Schema.optional(Schema.String),
     /**
@@ -1820,6 +1857,18 @@ export const TaskCard = Schema.Struct({
    * resolves conflicts: why, in a sentence, beside Look again (ADR-030).
    */
   conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Its lead's last work on its worker hasn't come home, and the worker still has it: why, in a sentence. Nothing of it
+   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the home's copy is all of its work, or
+   * all of it there will be (a home of the release before never says).
+   */
+  notHome: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Its worker isn't connected, which is why: its work comes home by itself once it is, with nothing for the person to try,
+   * so its task says so with no Try again, since when it has been away: what the person put aside of one outage stays
+   * aside for it alone. Absent from a home of the release before, which offered Try again for each.
+   */
+  notHomeAwaySince: Schema.optional(Schema.String),
   /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
@@ -2712,6 +2761,10 @@ export const StuckStep = Schema.Struct({
   provider: Schema.optional(Schema.String),
   /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
   cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
+  /** For Ship's push refused where it went to a pull request open already: which, by name (PR #1533), as nothing was opening. */
+  into: Schema.optional(Schema.String),
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out of the queue, then pushes. */
+  queued: Schema.optional(Schema.Boolean),
 })
 export type StuckStep = typeof StuckStep.Type
 

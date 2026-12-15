@@ -43,6 +43,20 @@ const BY_PROVIDER: ReadonlyArray<UsageLine> = [
     why: 'OpenCode Go doesn’t report its usage to Althar.',
   },
 ]
+/** A task's lines: Claude Code on its plan's week, and Copilot CLI on a plan that counts by the month, with no figure, and why. */
+const BY_THE_MONTH: ReadonlyArray<UsageLine> = [
+  { id: 'cc', name: 'Claude Code', mark: Brand.ClaudeCode, took: 1.2, estimated: true, models: ['Claude Opus 5.5'], tokens: 3_200_000 },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot CLI',
+    mark: Brand.GitHubCopilot,
+    took: null,
+    estimated: true,
+    models: ['Claude Sonnet 5'],
+    tokens: 640_000,
+    why: 'This plan counts by the month, and Althar shows a task’s share of a week.',
+  },
+]
 
 const meta = {
   title: 'Outputs/Usage',
@@ -118,6 +132,25 @@ export const ByProvider: Story = {
     await userEvent.tab()
     await expect(within(lines[2]!).getByText('—')).toHaveFocus()
     await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent('OpenCode Go doesn’t report its usage to Althar.')
+  },
+}
+/** Copilot CLI's premium requests count by the month: its "—" says on focus that a task's share is of a week. */
+export const ByTheMonth: Story = {
+  args: { lines: BY_THE_MONTH, heading: 'This task so far' },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 340, paddingTop: 64 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const lines = within(canvasElement).getAllByRole('listitem')
+    await userEvent.tab()
+    await expect(within(lines[1]!).getByText('—')).toHaveFocus()
+    await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent(
+      'This plan counts by the month, and Althar shows a task’s share of a week.',
+    )
   },
 }
 

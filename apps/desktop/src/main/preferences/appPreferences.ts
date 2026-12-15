@@ -5,12 +5,15 @@
  * key holds reads as where it starts. Settings reads and changes them
  * through the main process, which is where they take effect: keeping the
  * Mac awake while work runs, which notifications show, the Dock's count and
- * a sound, whether anonymous usage data is sent, and whether Althar opens at
- * login, and how long pages beside a conversation keep their cookies. Which
+ * a sound, whether anonymous usage data is sent, whether Althar opens at
+ * login, whether the command line reaches it, and how long pages beside a
+ * conversation keep their cookies. Which
  * editor files open in, where a thread's links open, and whether the bar
  * shows how hard the computer works, are the window's to use. Nothing here touches Node, so the window may read the
  * defaults and keys too.
  */
+
+import { locales } from '@althar/words'
 
 import { type CookieKeep, isCookieKeep } from '../browser/cookies'
 
@@ -39,6 +42,16 @@ export type Appearance = 'light' | 'dark' | 'system'
 const appearance: Kind<Appearance> = {
   starts: 'light',
   holds: (value): value is Appearance => value === 'light' || value === 'dark' || value === 'system',
+}
+
+/**
+ * The language Althar's words are in: `system` follows the system's, else a locale's tag (@althar/words). `pseudo` is
+ * kept too: a build with the tests' hooks offers it, and one that doesn't follows the system as for `system`
+ * (preferences/language.ts).
+ */
+const language: Kind<string> = {
+  starts: 'system',
+  holds: (value): value is string => value === 'system' || value === 'pseudo' || (locales as ReadonlyArray<unknown>).includes(value),
 }
 
 /** Which accent the window's focus rings, chosen fills and selection take: Althar's violet, or the system's where it keeps them legible. */
@@ -75,6 +88,8 @@ const folders: Kind<ReadonlyArray<string>> = {
 }
 
 export const PREFERENCES = {
+  /** Settings › Appearance's Language, shown once there is more than one. */
+  language,
   /** Keeps the Mac from sleeping while any work runs or waits; the display may still sleep. */
   keepAwake: onOff(true),
   /** And on battery too; otherwise only while it is plugged in. */
@@ -105,6 +120,12 @@ export const PREFERENCES = {
   accent,
   /** Althar opens at login, in the background, with no window, so automations run after a restart (loginItem.ts). */
   openAtLogin: onOff(false),
+  /**
+   * The command line, and anything else running as the person, reaches this computer's home while Althar is open, over
+   * its private local socket (runtime/localSocket.ts), with a socket's authority, which never speaks for them (ADR-048). On
+   * unless they turned it off: a profile kept before the switch was there has no value for it, and so starts on too.
+   */
+  commandLine: onOff(true),
   /** The last choice to keep work running after the last window closes; an explicit Quit clears it. */
   keepWorkingOnClose: onOff(false),
   /** Off a Mac, closing the last window leaves Althar in the system tray: said once, the first time it does (quit/quit.ts). */

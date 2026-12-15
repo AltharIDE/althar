@@ -158,9 +158,13 @@
 }
 .opens {
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
 }
 .opens:hover {
   background: var(--hover-faint);
+}
+.opens:active {
+  background: var(--hover-paper);
 }
 .opens > :last-child {
   flex: none;
@@ -179,6 +183,17 @@
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* how its checks went, after what they say, quieter: it gives way first where the line is narrow */
+.went {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+/* the dot as far from what it follows as from what it leads */
+.went::before {
+  content: '·';
+  margin-right: 4px;
 }
 .good .mark {
   color: var(--ok-ink);
@@ -294,9 +309,13 @@ span.you {
   color: var(--t-1);
   text-align: left;
   cursor: pointer;
+  transition: background var(--fast) var(--ease);
 }
 .folder:hover {
   background: var(--hover-faint);
+}
+.folder:active {
+  background: var(--hover-paper);
 }
 .folder > :first-child {
   color: var(--t-3);

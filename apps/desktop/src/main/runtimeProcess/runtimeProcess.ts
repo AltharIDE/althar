@@ -4,6 +4,8 @@ import { join } from 'node:path'
 
 import { type AttentionEvent, emitterPort } from '@althar/contracts'
 import type { Shot } from '@althar/runtime'
+import { words } from '@althar/words'
+import { locale } from '@althar/words'
 import { app, BrowserWindow, dialog, MessageChannelMain, net, shell, type UtilityProcess, utilityProcess, type WebContents } from 'electron'
 
 import { isStartupStage, type StartupStage } from '../../startup/startup'
@@ -67,8 +69,10 @@ export interface RuntimeOptions {
   readonly mark: (stage: string, duration?: number, windowId?: number) => void
   /** Whether the first screen is up, or none will be: a runtime that starts after it is told so. */
   readonly firstScreenDrawn: () => boolean
-  /** Whether it reads the computer for the meter's trace while no window asks, once the preferences are read. */
+  /** Whether it reads the computer for the meter's trace while no window asks, and lets the command line in, once they are read. */
   readonly preferences: Pick<HeldPreferences, 'read' | 'now'>
+  /** Whether the person's Althar account is on, as its feature flag says: always off in a packaged app (preferences/featureFlags.ts). */
+  readonly accounts: () => boolean
   /** What the runtime says needs the person, as it says it. */
   readonly nudged: (event: AttentionEvent) => void
   /** What it says happened, for usage data, and when. */
@@ -128,6 +132,9 @@ export const runtimeProcess = (options: RuntimeOptions) => {
   }
   /** Tells the runtime whether the meter is on (`showLoad`), so it reads the computer in the background for its trace only then. */
   const meter = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: options.preferences.now().showLoad })
+  /** Tells the runtime whether the command line reaches it (`commandLine`), so it opens its private socket or shuts it. */
+  const commandLine = (child: UtilityProcess | undefined) =>
+    child?.postMessage({ type: 'command-line', on: options.preferences.now().commandLine })
   /** Every window of Althar's on this computer's home: a preview's isn't one. */
   const localWindows = () => BrowserWindow.getAllWindows().filter((window) => options.mineLocal(window.webContents))
 
@@ -145,12 +152,16 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         ALTHAR_WORKTREES: options.taskRoot.fallback,
         ALTHAR_CHOSEN_WORKTREES: options.taskRoot.chosen ?? '',
         ALTHAR_APP_VERSION: app.getVersion(),
+        // The language this process chose, for what the runtime's process says to the person (runtime/said.ts).
+        ALTHAR_LOCALE_IN_USE: locale,
         ALTHAR_LOGS: logs.dir,
         // Where it keeps V8's compiled code between launches, as this process does (startup/compileCache.ts).
         ALTHAR_COMPILE_CACHE: compiledIn(app.getPath('userData')),
         // The runtime says in its log when its thread ran late, and which calls took long (`kit/background/lag.ts` in the runtime): packaged or not, so a
         // slowness a person reports has its evidence in the logs on their computer.
         ALTHAR_LAG_LOG: '1',
+        // The person's Althar account, on only where its feature flag is: said either way, so nothing inherited turns it on.
+        ALTHAR_ACCOUNTS: options.accounts() ? '1' : '0',
         // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
         ...(app.isPackaged
           ? { ALTHAR_NODE: join(process.resourcesPath, 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node') }
@@ -254,13 +265,17 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       }
       logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
       options.crashed((sender) => sender.keepsStopping(restarts.length, code))
-      dialog.showErrorBox('Althar stopped', `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`)
+      dialog.showErrorBox(words.main.app.runtime.stoppedTitle, words.main.app.runtime.stopped(code))
       // Its report gets a moment to go.
       void options.sendersStopped().finally(() => app.quit())
     })
     runtime = child
-    // Whether to read the computer for the meter's trace while no window asks, once the preferences are known.
-    void options.preferences.read.then(() => (runtime === child ? meter(child) : undefined))
+    // Once the preferences are known: whether to read the computer for the meter's trace while no window asks, and to let the command line in.
+    void options.preferences.read.then(() => {
+      if (runtime !== child) return
+      meter(child)
+      commandLine(child)
+    })
     if (options.firstScreenDrawn()) child.postMessage({ type: 'first-screen' })
   }
 
@@ -308,7 +323,7 @@ export const runtimeProcess = (options: RuntimeOptions) => {
     connect,
     /** A port to the runtime, for a worker's preview of this computer's home; it fails where none runs. */
     port: () => {
-      if (runtime === undefined) throw new Error('Start the local home before connecting to the worker.')
+      if (runtime === undefined) throw new Error(words.main.app.runtime.startLocalFirst)
       const { port1, port2 } = new MessageChannelMain()
       runtime.postMessage({ type: 'connect' }, [port1])
       return port2
@@ -331,6 +346,10 @@ export const runtimeProcess = (options: RuntimeOptions) => {
       }),
     /** Tells the runtime whether the meter is on, as the person just switched it. */
     meter: () => meter(runtime),
+    /** Tells the runtime whether the person's Althar account is on, as its feature flag was just switched. */
+    accounts: () => runtime?.postMessage({ type: 'accounts', on: options.accounts() }),
+    /** Tells the runtime whether the command line reaches it, as the person just switched it. */
+    commandLine: () => commandLine(runtime),
     listening,
   }
 }

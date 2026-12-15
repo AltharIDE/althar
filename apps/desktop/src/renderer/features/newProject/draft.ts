@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { QueryClient } from '@tanstack/react-query'
 
 import {
@@ -58,6 +59,8 @@ export interface DraftFolder {
   readonly remote: string | null
   /** The project whose folder it is already, as reading it said. */
   readonly project: { readonly id: string; readonly name: string } | null
+  /** A project removed from Althar whose folder it was, as reading it said: what Create brings back, chosen alone. */
+  readonly removed?: { readonly id: string; readonly name: string }
   /** Main's id for it, when it was added from what main found. */
   readonly found: string | null
   /** What git it has; made ready as the project is made. */
@@ -249,6 +252,20 @@ export const inkOf = (draft: Draft, projects: ReadonlyArray<ProjectSummary>): Pr
     projects.map((project) => project.ink),
   )
 
+/**
+ * The project removed from Althar that Create brings back rather than make a
+ * new one: where the folders chosen are that project's and nothing else, as
+ * reading them said. Null where Create makes a new project.
+ */
+export const backOf = (draft: Draft): { readonly id: string; readonly name: string } | null => {
+  if ((draft.way ?? 'folder') !== 'folder' || draft.reading.length > 0) return null
+  const chosen = draft.folders.filter((folder) => folder.came === undefined)
+  const [first] = chosen
+  const removed = first?.removed
+  if (first === undefined || removed === undefined) return null
+  return chosen.every((folder) => folder.grant === first.grant && folder.removed?.id === removed.id) ? removed : null
+}
+
 /** A new draft, made now. */
 export const freshDraft = (): Draft => ({
   id: newProjectId(),
@@ -324,8 +341,10 @@ export const foldersOf = (
 ): { readonly folders: ReadonlyArray<DraftFolder> } | { readonly error: string } => {
   // A folder inside a repository isn't one of a project's folders: the repository itself is what's added.
   const [inside] = reading.kind === 'inside' ? reading.repositories : []
-  if (inside !== undefined) return { error: `That’s a folder inside ${inside.name}. Add ${inside.name} itself.` }
+  if (inside !== undefined) return { error: words.app.projects.draft.insideRepository(inside.name) }
   const project = reading.project === null ? null : { id: reading.project.id, name: reading.project.name }
+  // A project removed from Althar there comes back whole, however many repositories it is read as.
+  const removed = reading.removed === undefined ? {} : { removed: { id: reading.removed.id, name: reading.removed.name } }
   // A folder with no repository in it gets git as the project is made.
   if (reading.kind === 'folder' && reading.repositories.length === 0)
     return {
@@ -337,6 +356,7 @@ export const foldersOf = (
           where: reading.path === undefined ? (shown.where ?? reading.name) : shortFolder(reading.path),
           remote: null,
           project,
+          ...removed,
           found: shown.found ?? null,
           git: 'none',
           empty: reading.empty === true,
@@ -353,6 +373,7 @@ export const foldersOf = (
       where: alone && shown.where !== undefined ? shown.where : shortFolder(found.path),
       remote: found.remote,
       project: alone ? project : null,
+      ...removed,
       found: alone ? (shown.found ?? null) : null,
       git: found.commits === false ? 'unborn' : 'ready',
       empty: false,
@@ -466,11 +487,10 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
     },
     drop: async (files) => {
       await Promise.all(
-        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, `${file.name} isn’t a folder on this computer.`)),
+        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, words.app.projects.draft.notAFolder(file.name))),
       )
     },
-    addFound: (id, shown) =>
-      add(() => host.grantFound(id), { ...shown, found: id }, `Althar couldn’t open ${shown.name}. Choose it with Choose a folder.`),
+    addFound: (id, shown) => add(() => host.grantFound(id), { ...shown, found: id }, words.app.projects.draft.couldntOpen(shown.name)),
     replace: async (path) => {
       const at = store.get()
       if (at === null) return
@@ -500,14 +520,20 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         const project = taken.project
         store.change(at.id, (now) => ({
           ...now,
-          error: { said: `${taken.name} is ${project.name} already.`, fix: { kind: 'open', projectId: project.id, name: project.name } },
+          error: {
+            said: words.app.projects.draft.alreadyProject(taken.name, project.name),
+            fix: { kind: 'open', projectId: project.id, name: project.name },
+          },
         }))
         return null
       }
+      // A project removed from Althar comes back as it was: nothing is put on a host, and its tracker is its own.
+      const back = way === 'folder' ? backOf(at) : null
+      const tracker = back === null ? plan.tracker : null
       // A repository to put on a host needs its name there, and where it goes: read now where it wasn't yet, before anything is done.
-      let publish = plan.publish
+      let publish = back === null ? plan.publish : null
       if (publish !== null && publish.name === '') {
-        store.change(at.id, (now) => ({ ...now, homeError: 'Give it a name.' }))
+        store.change(at.id, (now) => ({ ...now, homeError: words.app.projects.draft.nameIt }))
         return null
       }
       if (publish !== null && publish.owner === null) {
@@ -519,8 +545,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           store.change(at.id, (now) => ({
             ...now,
             creating: false,
-            homeError:
-              owners === null ? 'Where it can go couldn’t be read. Try again.' : 'There’s nowhere it can be made with this account.',
+            homeError: owners === null ? words.app.projects.draft.ownersUnread : words.app.projects.draft.nowhere,
           }))
           return null
         }
@@ -538,7 +563,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         steps: {
           source: 'doing',
           home: publish === null ? 'idle' : 'waiting',
-          issues: plan.tracker === null ? 'idle' : 'waiting',
+          issues: tracker === null ? 'idle' : 'waiting',
         },
       }))
       const stop = (next: Partial<Draft>) => store.change(at.id, (now) => ({ ...now, creating: false, steps: IDLE, ...next }))
@@ -653,14 +678,18 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           grant: first.grant,
           name,
           projectId: at.id,
+          // The project removed from Althar the page said comes back does, under its own id: the draft is made into it. Only
+          // then, so a folder chosen beside its own makes the new project the page said.
+          ...(back === null ? {} : { bringBack: true }),
           ink,
           repositories: kept.map(({ grant, path }) => ({ grant, path })),
         })
+        if (made.id !== at.id) store.change(at.id, (now) => ({ ...now, made: true }))
 
         // Where its issues go: the project is made, so a tracker that can't be set is said in its settings, not here.
-        if (plan.tracker !== null) {
+        if (tracker !== null && made.id === at.id) {
           step('issues', 'doing')
-          await client.setProjectTracker({ projectId: made.id, tracker: plan.tracker }).catch(() => undefined)
+          await client.setProjectTracker({ projectId: made.id, tracker }).catch(() => undefined)
           step('issues', 'done')
         }
         // The projects read again, so the project is in them as its tab opens.

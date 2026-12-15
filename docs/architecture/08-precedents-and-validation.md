@@ -35,6 +35,16 @@ durable decision, workflow revision, external-system mapping, or knowledge
 claim. Althar's defensible layer is the persistent record and authority
 model above those sessions.
 
+### T3 Code and Orca
+
+The closest rivals, read from their source on 8 Dec 2026. Both keep a remote
+task's worktree where it runs and push from there, judge a remote alive by
+its connection rather than by each run, bring a remote's own server to their
+version as they connect, and merge through GitHub's auto-merge and merge
+queue. Where Althar's own machinery was worse it now follows them, and what
+stays custom says why: [Aligning with T3 Code and
+Orca](../research/aligning-with-t3-code-and-orca.md).
+
 ### Agent Orchestrator
 
 Agent Orchestrator is strong prior art for:
@@ -159,7 +169,7 @@ adopting its builder or workflow files as a correctness substrate.
 | Workflow semantics | Task/session oriented | Durable lifecycle | Controller loop | YAML DAG/loops | Versioned graph, attempts, repair, patch validation |
 | Integrations | Broad host/product surface | Git/PR oriented | Tool/runtime integrations | MCP and workflow steps | Typed connectors plus MCP with separate authority |
 | Skills | Provider/tool dependent | Limited/not central | Agent prompts/tools | First-class skill concept | Open skill packages with frozen resolution |
-| Collaboration | Remote/org product | Daemon and clients | Hosted/server options | Server/product workflows | Cloud-authoritative shared aggregates later |
+| Collaboration | Remote/org product | Daemon and clients | Hosted/server options | Server/product workflows | Each project has one home, local, on a server or in the cloud, and many clients |
 | Differentiator | Parallel agent workspaces | Supervision through publication | Agent/runtime isolation | Workflow authoring | Durable evidence, decisions, knowledge, and authority |
 
 No reference system eliminates the need for Althar's domain. Several can
@@ -223,8 +233,9 @@ state; the links below lead there.
 14. **Knowledge claims and scope**
     Provenance, authority, visibility, validity, contradiction, revocation.
 
-15. **Cloud authority and local-runner leases**
-    Link/unlink, aggregate authority, fencing, artifact/secret movement.
+15. **Project homes and worker leases**
+    Where a project's one home runs ([the shape](../plans/shape.md)), moving it,
+    worker leases and fencing, artifact/secret movement.
 
 The decision documents record what was decided and why; they don't
 duplicate these documents. Beyond this list, the

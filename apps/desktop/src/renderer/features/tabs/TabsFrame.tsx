@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
@@ -17,9 +18,11 @@ import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/L
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
 import { SignedOutLine } from '../../shared/account/SignedOutLine'
+import { useFeature } from '../../shared/window/features'
 import { useWindowChrome } from '../../shared/window/useWindowChrome'
 import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
+import { LinkDrafts } from './LinkDrafts'
 import { tabsStoreOf } from './store'
 import { beside, byNumber } from './tabs'
 import s from './Tabs.module.css'
@@ -28,10 +31,7 @@ import { BarUpdates } from '../updates/BarUpdates'
 import { SLOTS, useLoad } from './useLoad'
 import { useTabs } from './useTabs'
 
-const text = {
-  /** A page's tab, before it has a title or an address. */
-  page: 'Page',
-} as const
+const text = words.app.projects.tabsFrame
 
 /*
  * Every screen under the window's tabs: the home's, Althar's settings' while
@@ -51,7 +51,9 @@ const text = {
  * workers'); that the computer is offline, and where it is, each in one quiet line; after it, at the very end, Althar's settings'
  * gear, whose quick settings ⌘, opens and closes, and whose All settings,
  * or ⌘⇧,, opens the settings' tab. Before there is any project there are no
- * tabs: the first screen has the whole window.
+ * tabs: the first screen has the whole window. Where the window has another
+ * home to go to, the home it's on leads the bar, before the tabs, and its menu
+ * takes the window to another home in place (features/homes/HomeConnections.tsx).
  */
 
 /** The settings' tab among the projects' ids, stepping from tab to tab: no project's id is empty. */
@@ -118,6 +120,8 @@ function TabsBar({
   const { host, client } = useServices()
   const chrome = useWindowChrome()
   const online = useOnline()
+  // A sign-in to the person's Althar account that ended is said only while accounts are on (their feature flag).
+  const accountsOn = useFeature('accounts')
   const load = useLoad(tabs.tabs.length > 0 || tabs.others.length > 0)
   // Its popover opens from the meter, or from what else says how this computer's agents stand (Up next, held back). The bar
   // gone, it is closed: a bar that comes back opens without it.
@@ -175,6 +179,8 @@ function TabsBar({
       onReorder={tabs.reorder}
       onOpen={tabs.open}
       onNewProject={tabs.newProject}
+      // The home the window is on, before its tabs, where it has another to go to (features/homes/HomeConnections.tsx).
+      start={<HomeButton place="start" />}
       end={
         <>
           <HomeButton />
@@ -197,7 +203,7 @@ function TabsBar({
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
           <SignInEnding />
-          <SignedOutLine />
+          {accountsOn && <SignedOutLine />}
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }
@@ -229,7 +235,7 @@ function BareTitleBar({ className }: { className?: string }) {
   const chrome = useWindowChrome()
   return (
     <TitleBar {...chrome} className={className} end={<HomeButton />}>
-      {null}
+      <HomeButton place="start" />
     </TitleBar>
   )
 }
@@ -356,6 +362,8 @@ export function TabsFrame({ children }: { children: ReactNode }) {
               <CarriedAtFoot />
               {/* Dictation from anywhere: it listens here where no composer shows. */}
               <LooseDictation projectId={current} />
+              {/* A link that drafts a task in a project, said here where it can't be followed as it is. */}
+              <LinkDrafts onNewProject={newProject} />
             </TabBarContext.Provider>
           </NewTabContext.Provider>
         </VisitContext.Provider>

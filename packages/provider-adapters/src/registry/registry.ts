@@ -14,6 +14,7 @@ import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
 import { claudeShellFolder } from './shellFolder'
 import { openCodeProviderName, openCodeProviders } from '../usage/usageSources'
+import type { UsageChannel } from '../usage/usage'
 
 /*
  * Each agent is an entry here, not a code path (docs/architecture/03). The
@@ -101,6 +102,12 @@ export interface LaunchSpec {
 export interface PermissionMeanings {
   readonly rejectAndContinue: ReadonlyArray<string>
   readonly rejectAndStop: ReadonlyArray<string>
+  /**
+   * The id it takes for a refusal that skips the action and carries the turn on, whether or not the request offers it:
+   * Codex offers only `cancel`, which ends its turn, for most commands and every file change, and Althar's patch of
+   * codex-acp takes `decline` for each. A refusal never ends a turn where the agent can carry on past it.
+   */
+  readonly carryOn?: string
   /** How far each allow option reaches, when it is not just this action. */
   readonly allowScopes: Readonly<Record<string, 'once' | 'turn' | 'session'>>
   /**
@@ -172,8 +179,10 @@ export interface AgentDefinition<Id extends string = string> {
   readonly signIn: {
     /** Without one (the agent has no status command), Althar can't tell, and the first session says. */
     readonly status?: (node: string) => LaunchSpec
-    /** Run when `status` failed and read nothing (an older version that rejects its flags); read the same way. */
+    /** Run when `statusRejected` says an older version rejected `status`'s flags, and for nothing else; read the same way. */
     readonly statusFallback?: (node: string) => LaunchSpec
+    /** Whether what `status` printed is an older version rejecting its flags. */
+    readonly statusRejected?: (output: string, exitCode: number | null) => boolean
     /** True when signed in, false when not, undefined when the output can't tell. */
     readonly read: (output: string, exitCode: number | null) => boolean | undefined
     /**
@@ -235,9 +244,10 @@ export interface AgentDefinition<Id extends string = string> {
   }
   /**
    * The agent's own control channel for plan usage, run in an account's home
-   * (`usage/usage.ts`). Without one, its usage comes from ACP or not at all.
+   * (`usage/usage.ts`), and what it speaks: Codex's app-server, or the server
+   * Copilot's SDK drives. Without one, its usage comes from ACP or not at all.
    */
-  readonly usage?: { readonly run: (node: string) => LaunchSpec }
+  readonly usage?: { readonly kind: UsageChannel; readonly run: (node: string) => LaunchSpec }
   /**
    * A command that prints a plan's limits as JSON, run in an account's home
    * (OpenCode's own server asked for OpenCode Go's: `usage/usageSources.ts`'s
@@ -407,6 +417,11 @@ export interface AgentDefinition<Id extends string = string> {
    * (`servers/skills.ts`): the folders it reads, as it reads them from here.
    */
   readonly skillFolders?: (at: StartingAt) => ReadonlyArray<string>
+  /**
+   * Where the person keeps the skills it loads, for an agent that says what it could see: read for the composer's `/`
+   * list before a session has said it (DEV-276). An agent that never says has its `skillFolders` read instead.
+   */
+  readonly skillsKeptIn?: (at: StartingAt) => ReadonlyArray<string>
   /** Per-session process config, applied after own-tool removal and review hardening. */
   readonly sessionEnv?: (own: Readonly<Record<string, string>>, options: SessionOptions) => Readonly<Record<string, string>>
   /**
@@ -443,13 +458,20 @@ export interface AgentStrategy {
   readonly compacts: boolean
   /**
    * How its plan's usage is read (the runtime's `PlanUsage`), with the sources its plan lists (`usage/usageSources.ts`):
-   * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server), then its plan's endpoint where
-   * that can't answer; `sessions`, what its sessions say as they work, then its plan's endpoint for an account none has
-   * spoken for lately (Claude Code); `listing`, its listing of the account's sign-ins, one a provider, each paid its own
-   * way, which starts a server of its own, so it is read only when asked or while the account works (OpenCode); `plan`,
-   * its plan's endpoint, or why it has none.
+   * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server, Copilot's SDK server), then its
+   * plan's endpoint where that can't answer, or, where its plan has none, why it has no reading; `sessions`, what its
+   * sessions say as they work, then its plan's endpoint for an account none has spoken for lately (Claude Code);
+   * `listing`, its listing of the account's sign-ins, one a provider, each paid its own way, which starts a server of its
+   * own, so it is read only when asked or while the account works (OpenCode); `plan`, its plan's endpoint, or why it has
+   * none.
    */
   readonly usage: 'channel' | 'sessions' | 'listing' | 'plan'
+  /**
+   * Its own channel starts a server of its own each time it is asked (Copilot's, a large binary that signs in to GitHub
+   * each time), so on a timer it is read only while the account works or is out, as a listing is; the window still
+   * reads it as it opens, and when asked again.
+   */
+  readonly usageWhileWorking?: true
   /**
    * The provider whose plan it runs on, where another agent's sign-in to that provider draws on the same week (Codex's
    * ChatGPT, which OpenCode's ChatGPT sign-in shares): what a task took of the week is shared among both (`Spending`).
@@ -481,6 +503,11 @@ export interface AgentStrategy {
    * sessions run with (`Accounts.env`, empty for the usual account): Codex's `logs_2.sqlite`, in its home.
    */
   readonly sessionLog?: (env: Readonly<Record<string, string>>, turn: { readonly id: string; readonly since: number }) => Promise<string>
+  /**
+   * How a message names one of its skills, where not as its commands are (`/name`): Codex's `$name`. What it says it has
+   * is named as it says; this names a skill found in its folders before it has said (`skillsFoundIn`).
+   */
+  readonly skillsSaidBy?: '$'
 }
 
 /** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
@@ -882,13 +909,11 @@ const openCodeSkills = (folder: string, own: Readonly<Record<string, string>>): 
  * search initially off (`web_search = "disabled"`), then enabled by sessionEnv
  * only for a project's own reviews with web access on; and hooks
  * off (`features.hooks`), since codex-acp trusts every session's folder, so a
- * repository's `.codex` config would otherwise apply. It isn't held to
- * reading: codex-acp 2.1.1 starts every turn with its mode's approval policy
- * (`on-request` for `read-only`), and no session option changes it, so
- * Codex runs a command its read-only sandbox contains without asking, and
- * Althar's reader rules never see it. It may run the pull request's
- * scripts there, with no network and no writes: any agent leads a review
- * (the person's note of 11 Nov), and its OS sandbox holds what it runs.
+ * repository's `.codex` config would otherwise apply. Its read-only sandbox,
+ * not Althar's reader rules, holds what it runs (`ALTHAR_READ_ONLY_SANDBOXED`):
+ * a command the sandbox contains runs without asking. It may run the pull
+ * request's scripts there, with no network and no writes: any agent leads a
+ * review (the person's note of 11 Nov), and its OS sandbox holds what it runs.
  */
 const codexReviewing = (own: Readonly<Record<string, string>>): Readonly<Record<string, string>> => ({
   CODEX_CONFIG: JSON.stringify({
@@ -1327,6 +1352,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     /* A local plugin its session loads (claudeAsks); it dispatches subagents. */
     skills: { layout: 'claude-plugin', capabilities: ['subagents'], via: { kind: 'meta' } },
     holds: claudeHolds,
+    // The person's, and the repository's up to its root, as it reads them.
+    skillsKeptIn: ({ env, homeDir, cwd }) => [
+      join(env.CLAUDE_CONFIG_DIR || join(homeDir, '.claude'), 'skills'),
+      ...upToRepository(cwd).map((folder) => join(folder, '.claude', 'skills')),
+    ],
     // Each entry of its transcript names the folder its shell is in.
     shellFolder: claudeShellFolder,
     // As a review's lead it is held by its session's settings alone (claudeReads, untrusted): no settings file or hook of the
@@ -1388,13 +1418,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      * In `workspace-write` the person, through Althar, is the reviewer.
      */
     /*
-     * Its read-only sandbox has no network (`networkAccess: false` in
-     * codex-acp 2.1.1): what would reach it asks, and an offline reader's
-     * ask meets Althar's rules, which refuse it. But in that mode it asks
-     * only to go beyond the sandbox: a command the sandbox contains runs
-     * without asking (codexReviewing says why no session option changes
-     * that): as a review's lead it may run the pull request's code there,
-     * offline and writing nothing, which the person's note of 11 Nov allows.
+     * In its read-only mode, which a reviewer, a review's lead and the
+     * permission judge take, its sandbox writes nothing and reaches no network
+     * (`ALTHAR_READ_ONLY_SANDBOXED`, set by `sessionEnv`, which Althar's
+     * patch of codex-acp reads): a command the sandbox contains runs without
+     * asking, and only one that has to go beyond it asks, which Althar's
+     * reader rules answer. As a review's lead it may run the pull request's
+     * code there, offline and writing nothing, which the person's note of
+     * 11 Nov allows.
      */
     modes: { ask: 'workspace-write', readOnly: 'read-only', reader: 'read-only' },
     options: { mode: 'mode', model: 'model', effort: 'reasoning_effort' },
@@ -1413,7 +1444,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       logout: { run: () => ({ command: 'codex', args: ['logout'] }), line: 'codex logout' },
     },
     // Its app-server answers `account/rateLimits/read` about the account it is run for; nothing is read from the sign-in.
-    usage: { run: () => ({ command: 'codex', args: ['app-server'] }) },
+    usage: { kind: 'codex-app-server', run: () => ({ command: 'codex', args: ['app-server'] }) },
     home: {
       variable: 'CODEX_HOME',
       usual: (env, homeDir) => env.CODEX_HOME || join(homeDir, '.codex'),
@@ -1426,6 +1457,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       // Every command Codex doesn't read as safe reaches Althar, so the irreversible list holds inside its sandbox too
       // (ADR-097); everything else is answered at once. The adapter's patch puts it on the turn's approval policy.
       ALTHAR_APPROVAL_POLICY: 'untrusted',
+      // A role that only reads, in its read-only mode, is held by its sandbox instead: it writes nothing and reaches no
+      // network, so nothing on the irreversible list can run there, and it asks only to go beyond it, which Althar's reader
+      // rules answer. Asked about every read, a reviewer waited on dozens a minute. Not on Windows, where Codex's sandbox
+      // isn't one Althar holds a reader to.
+      ...(process.platform === 'win32' ? {} : { ALTHAR_READ_ONLY_SANDBOXED: '1' }),
       CODEX_CONFIG: JSON.stringify(
         codexHolding(
           {
@@ -1449,12 +1485,16 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     skills: { layout: 'agents', capabilities: [], via: { kind: 'directory' } },
     /*
      * From codex-acp's ApprovalOptionId. `decline` skips a command and carries
-     * on; `cancel` stops the turn and is the only rejection offered for a file
-     * edit. Allowing a permission profile reaches the rest of the turn.
+     * on; `cancel` stops the turn. Codex itself offers only `cancel` for a
+     * command its policy proposes a rule for, as most are, and for a file
+     * edit, so Althar's patch of codex-acp offers and takes `decline` for
+     * every command and file change (`carryOn`): a refusal never ends its
+     * turn. Allowing a permission profile reaches the rest of the turn.
      */
     permissions: {
       rejectAndContinue: ['decline'],
       rejectAndStop: ['cancel'],
+      carryOn: 'decline',
       allowScopes: { allow_once: 'once', allow_permissions_turn: 'turn', allow_permissions_turn_strict_auto_review: 'turn' },
     },
     /*
@@ -1501,7 +1541,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       ],
       // The account's own home where its sessions are pointed at one, else the usual one.
       sessionLog: (env, turn) => codexLogSaid(env.CODEX_HOME ?? codexHome(), turn),
+      skillsSaidBy: '$',
     },
+    // The person's, its home's from before, and the repository's up to its root, as it reads them.
+    skillsKeptIn: ({ env, homeDir, cwd }) => [
+      join(homeDir, '.agents', 'skills'),
+      join(env.CODEX_HOME || join(homeDir, '.codex'), 'skills'),
+      ...upToRepository(cwd).map((folder) => join(folder, '.agents', 'skills')),
+    ],
   },
   opencode: {
     id: 'opencode',
@@ -1536,6 +1583,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       status: () => ({ command: 'opencode', args: ['auth', 'list', '--standalone', '--format', 'json'] }),
       // 1.x rejects --standalone and --format json (exit 1), and prints a count line instead. Run only where the first failed: on 2.x, without `--standalone`, the background service would answer for another home.
       statusFallback: () => ({ command: 'opencode', args: ['auth', 'list'] }),
+      // Its help on stderr and exit 1, no line that names the flag (seen 3 November 2026, 1.18.31 and 1.19.5); 2.x's own failures (its server not started) are not this.
+      statusRejected: (output, exitCode) =>
+        exitCode === 1 && !/did not finish activating/i.test(output) && (output.includes('show help') || !/\[[\s\S]*\]/.test(output)),
       /* OpenCode runs its free models without signing in, so no credentials means "can't tell", not "signed out". */
       read: (output) => {
         const first = output.indexOf('[')
@@ -1717,6 +1767,21 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      */
     signIn: { read: () => undefined, login: 'copilot login' },
     /*
+     * The server its SDK drives (`@github/copilot-sdk` 1.0.34 starts it so) answers `account.getQuota` about the account
+     * it is signed in as: the premium requests its plan has left this month. Nothing is read from its sign-in. Built from
+     * the SDK's types and not yet seen against a real account, so where it can't answer the plan says why it has no
+     * reading, as before (`usage/usageSources.ts`).
+     */
+    usage: {
+      kind: 'copilot-sdk-server',
+      run: () => ({
+        command: 'copilot',
+        args: ['--headless', '--stdio', '--no-auto-update'],
+        env: { COPILOT_AUTO_UPDATE: 'false', COPILOT_DISABLE_LOGIN_SHELL_ENV: '1' },
+        inheritEnv: ['COPILOT_HOME', 'GH_HOST', 'COPILOT_GH_HOST'],
+      }),
+    },
+    /*
      * Its sign-in is a keychain item (service `copilot-cli`), not known to be
      * the folder's own, so it has one account until two are seen apart. Its
      * settings, hooks, MCP servers and saved approvals stay its usual folder's.
@@ -1762,10 +1827,16 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "Loads the person's own MCP servers from its folder's `mcp-config.json`.",
       "A signed-in `gh` alone doesn't sign its sessions in: Althar gives agents none of the person's code-host sign-ins, so it needs `copilot login`.",
       'No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.',
-      'Usage limits come only as errors.',
+      'Its premium requests are read from the server its SDK drives, which is not yet seen against a real account; where that can’t answer, its limits come only as errors.',
     ],
-    // A GHE.com tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
-    strategy: { compacts: false, usage: 'plan', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
+    // Its usage from its SDK's server, as Codex's from its app-server, though on a timer only while it works; a GHE.com
+    // tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
+    strategy: {
+      compacts: false,
+      usage: 'channel',
+      usageWhileWorking: true,
+      signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },
+    },
   },
   /*
    * JetBrains' own ACP server. With its brave mode off, commands, edits to

@@ -33,7 +33,7 @@ export const structure = {
     {
       path: 'servers',
       purpose:
-        "The person's own MCP servers and skills: each agent's file and its keeper, what a session is kept from or passes through, a call's server and its status",
+        "The person's own MCP servers and skills: each agent's file and its keeper, what a session is kept from or passes through, a call's server and its status, and what of the rest of their setup can be read without the agent",
     },
     {
       path: 'connection',

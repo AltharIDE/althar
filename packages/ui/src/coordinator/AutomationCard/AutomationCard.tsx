@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -63,132 +66,9 @@ export interface AutomationPick {
   owner: string
 }
 
-export interface AutomationCardText {
-  /** What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel. */
-  kicker: (project: string, changed: boolean) => string
-  promptLabel: string
-  /** In the prompt's place while it says nothing yet. */
-  promptPlaceholder: string
-  /** Under the prompt, where it says nothing and must. */
-  promptMissing: string
-  edit: string
-  done: string
-  when: string
-  lead: string
-  review: string
-  ends: string
-  /** The menus' names. */
-  whenMenu: string
-  endsMenu: string
-  /** The When menu's last item: days and a time of the person's own. */
-  another: string
-  /** The When menu's other last item: a day of the month, or the nth weekday of it, and a time. */
-  monthly: string
-  /** Monthly's two ways to say the day, its pickers' names, and "at" between them and the time. */
-  byDay: string
-  byWeekday: string
-  monthBy: string
-  monthDay: string
-  monthNth: string
-  monthWeekday: string
-  /** Day 1 to 31 as a month's day picker says it ("1st", "22nd"), and -1 as "Last day". */
-  dayOfMonth: (day: number) => string
-  /** The nth weekday's choices, in order: first to fourth, then last. */
-  nths: readonly string[]
-  /** A day some months don't have, said where it is chosen and on the card that sets it. */
-  shortMonth: (day: number) => string
-  days: string
-  /** Each day's toggle, from Monday, and its whole name. */
-  dayShort: readonly string[]
-  dayNames: readonly string[]
-  at: string
-  time: string
-  set: string
-  cancel: string
-  noDays: string
-  /** Under the time, where Done is pressed with none. */
-  noTime: string
-  /** When's note: when it runs next. */
-  next: (next: string) => string
-  /** Said before an old value, struck through, to a screen reader. */
-  was: string
-  none: string
-  addReviewer: string
-  skip: string
-  leadOwner: string
-  reviewOwner: string
-  /** The foot, proposed: nothing runs yet. */
-  proposed: string
-  /** The foot, changed while on: from when the change holds, where that is known. */
-  holds: (next: string | null) => string
-  /** The foot, changed in a way that needs turning on again. */
-  again: string
-  limits: string
-  hideLimits: string
-  tryOnce: string
-  turnOn: string
-  /** The button on a changed card: the automation exists, so it is updated. */
-  update: string
-  undo: string
-  open: string
-}
+export type AutomationCardText = Words['kit']['coordinator']['automationCard']
 
-export const automationCardText: AutomationCardText = {
-  kicker: (project, changed) => `Automation${changed ? ', changed' : ''} · ${project}`,
-  promptLabel: 'What each run is asked',
-  promptPlaceholder: 'What should each run do?',
-  promptMissing: 'Say what each run should do first.',
-  edit: 'Edit',
-  done: 'Done',
-  when: 'When',
-  lead: 'Lead',
-  review: 'Review',
-  ends: 'Ends in',
-  whenMenu: 'When it runs',
-  endsMenu: 'What each run ends in',
-  another: 'Another time…',
-  monthly: 'Monthly…',
-  byDay: 'Day of the month',
-  byWeekday: 'Weekday',
-  monthBy: 'Which day of the month',
-  monthDay: 'Day of the month',
-  monthNth: 'Which weekday of the month',
-  monthWeekday: 'Weekday',
-  dayOfMonth: (day) => {
-    if (day === -1) return 'Last day'
-    const tail = day % 100
-    const suffix = tail >= 11 && tail <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] ?? 'th')
-    return `${day}${suffix}`
-  },
-  nths: ['First', 'Second', 'Third', 'Fourth', 'Last'],
-  shortMonth: (day) => `A month without a ${day}${day === 31 ? 'st' : 'th'} runs on its last day.`,
-  days: 'Days',
-  dayShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-  dayNames: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
-  at: 'at',
-  time: 'Time',
-  set: 'Done',
-  cancel: 'Cancel',
-  noDays: 'Pick a day first',
-  noTime: 'Set a time first',
-  next: (next) => `next ${next}`,
-  was: 'was',
-  none: 'None',
-  addReviewer: 'Add a reviewer',
-  skip: 'Skip',
-  leadOwner: 'Lead for each run',
-  reviewOwner: 'Reviewer for each run',
-  proposed: 'Off',
-  holds: (next) => (next === null ? 'Holds from its next run.' : `Holds from its next run, ${next}.`),
-  again: 'Off until you update it',
-  limits: 'Its limits',
-  hideLimits: 'Hide its limits',
-  tryOnce: 'Try it once now',
-  turnOn: 'Turn on',
-  update: 'Update',
-  undo: 'Undo',
-  open: 'Open in Automations',
-}
+export const automationCardText: AutomationCardText = words.kit.coordinator.automationCard
 
 /** A row's review: none, or a reviewer in the picker; added and skipped where the consumer can. */
 export interface AutomationReview {
@@ -259,12 +139,6 @@ export type AutomationCardProps = RootProps<
 >
 
 const DAYS = [1, 2, 3, 4, 5, 6, 7] as const
-
-/** When it runs next, without the time When already says: "tonight at 2:00" under "Every night at 2:00" is "tonight". */
-function nextWithout(next: string, when: string): string {
-  const at = / at \d{1,2}:\d{2}$/.exec(next)?.[0]
-  return at !== undefined && when.endsWith(at) ? next.slice(0, -at.length) : next
-}
 
 /** An old value, struck through, said as what it was. */
 function Was({ value, t }: { value: string; t: AutomationCardText }) {
@@ -779,12 +653,12 @@ export function AutomationCard({
                 {next !== undefined && (
                   <>
                     {' · '}
-                    {t.next(nextWithout(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))}
+                    {t.next(t.untimed(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))}
                   </>
                 )}
               </>
             ) : next !== undefined ? (
-              t.next(nextWithout(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
+              t.next(t.untimed(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
             ) : undefined
           }
         />
@@ -892,24 +766,9 @@ export function AutomationCard({
 
 /* ---- once it is on: a line ----------------------------------------------------------------- */
 
-export interface AutomationNoteText {
-  /** After its name: it is on, and when it runs next where that is known. */
-  on: (next: string | null) => string
-  paused: string
-  deleted: string
-  open: string
-  turnOff: string
-  turnOn: string
-}
+export type AutomationNoteText = Words['kit']['coordinator']['automationNote']
 
-export const automationNoteText: AutomationNoteText = {
-  on: (next) => (next === null ? 'is on.' : `is on. It runs next ${next}.`),
-  paused: 'is paused.',
-  deleted: 'was deleted.',
-  open: 'Open in Automations',
-  turnOff: 'Turn off',
-  turnOn: 'Turn on',
-}
+export const automationNoteText: AutomationNoteText = words.kit.coordinator.automationNote
 
 export type AutomationNoteProps = RootProps<
   'p',
@@ -930,13 +789,12 @@ export type AutomationNoteProps = RootProps<
 /** An automation the conversation made, once it is on, paused or deleted: one line, with what can still be done to it. */
 export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn, text, className, ...rest }: AutomationNoteProps) {
   const t = { ...automationNoteText, ...text }
-  const words = state === 'on' ? t.on(next ?? null) : state === 'paused' ? t.paused : t.deleted
+  const named = <b className={cx(s.name, state === 'deleted' && s.gone)}>{name}</b>
+  const line = state === 'on' ? t.on(named, next ?? null) : state === 'paused' ? t.paused(named) : t.deleted(named)
   return (
     <p className={cx(s.folded, className)} data-rhythm={Rhythm.Fold} {...rest}>
       <Icon name="automation" size={14} className={s.glyph} />
-      <span>
-        <b className={cx(s.name, state === 'deleted' && s.gone)}>{name}</b> {words}
-      </span>
+      <span>{inOrder(line)}</span>
       {state !== 'deleted' && onOpen !== undefined && <LinkButton onClick={onOpen}>{t.open}</LinkButton>}
       {state === 'on' && onTurnOff !== undefined && <LinkButton onClick={onTurnOff}>{t.turnOff}</LinkButton>}
       {state === 'paused' && onTurnOn !== undefined && <LinkButton onClick={onTurnOn}>{t.turnOn}</LinkButton>}
@@ -946,25 +804,9 @@ export function AutomationNote({ name, state, next, onOpen, onTurnOff, onTurnOn,
 
 /* ---- the coordinator asks: resume it, or run it now ----------------------------------------- */
 
-export interface AutomationAskText {
-  kicker: (project: string) => string
-  resume: (name: ReactNode) => ReactNode
-  run: (name: ReactNode) => ReactNode
-  resumeButton: string
-  runButton: string
-  resumed: string
-  started: string
-}
+export type AutomationAskText = Words['kit']['coordinator']['automationAsk']
 
-export const automationAskText: AutomationAskText = {
-  kicker: (project) => `Automation · ${project}`,
-  resume: (name) => <>Resume {name}?</>,
-  run: (name) => <>Run {name} now?</>,
-  resumeButton: 'Resume',
-  runButton: 'Run now',
-  resumed: 'Resumed.',
-  started: 'Started a run.',
-}
+export const automationAskText: AutomationAskText = words.kit.coordinator.automationAsk
 
 export type AutomationAskProps = RootProps<
   'div',
@@ -1019,7 +861,7 @@ export function AutomationAsk({
     <AskCard
       icon="automation"
       kicker={t.kicker(project)}
-      what={ask === 'resume' ? t.resume(named) : t.run(named)}
+      what={inOrder(ask === 'resume' ? t.resume(named) : t.run(named))}
       className={className}
       data-rhythm={Rhythm.Card}
       {...rest}

@@ -12,7 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import { NotConnected } from '../../connections/connections'
 import type { Connectivity } from '../../connections/connectivity'
-import { envelope } from '../../store/records/envelope'
+import { type DecisionSender, decidedFrom, envelope } from '../../store/records/envelope'
 import { causeGone, causeKnown } from '../../agents/installs/startCause'
 import {
   AttentionClosed,
@@ -316,6 +316,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       readonly attentionId: string
       readonly answer: StuckAnswer
       readonly sender?: MessageSender | undefined
+      readonly afterRestart?: boolean
+      readonly from?: DecisionSender
     }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -326,7 +328,19 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 SELECT project_id, task_id, node_attempt_id AS attempt_id, payload, state FROM attention_requests
                 WHERE id = ${input.attentionId} AND kind = 'stuck'`
             if (row === undefined) return yield* new NotFound({ kind: 'attention_request', id: input.attentionId })
-            if (row.state !== 'open') return yield* new AttentionClosed({ attentionId: input.attentionId })
+            if (row.state !== 'open') {
+              // Answered by this very command as Althar stopped, before its step went on: it goes on now.
+              const [cut] =
+                input.afterRestart === true
+                  ? yield* sql<{ id: string }>`
+                    SELECT a.id FROM node_attempts a JOIN record_events e ON e.aggregate_type = 'attention_request'
+                      AND e.aggregate_id = ${input.attentionId} AND e.type = 'attention_request.answered'
+                      AND e.command_id = ${input.envelope.commandId}
+                    WHERE a.id = ${row.attemptId} AND a.state = 'waiting_attention' LIMIT 1`
+                  : []
+              if (cut !== undefined) return row
+              return yield* new AttentionClosed({ attentionId: input.attentionId })
+            }
             // Going on without opening the pull request doesn't finish a task whose lead is still at work.
             if (answer.kind === 'abandon' && (JSON.parse(row.payload) as StuckInfo).step === 'publish' && (yield* atWork(row.taskId)))
               return yield* new ToolRefused({
@@ -373,6 +387,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                       ? 'Wait for the reset'
                       : 'Abandon',
               decidedByActorId: input.envelope.actorId,
+              ...decidedFrom(input.from ?? input.sender, input.envelope),
               decidedAt: at,
             })}`
             yield* fact({

@@ -12,11 +12,15 @@
 //! run has ended, so then it all goes. A worker that stopped mid-run keeps the run's checkout until its home reconciles
 //! it. Anything else named for a run is left over from a crash, and the sweep at start takes it. A workspace an operator
 //! set up by hand, `<workspace>` alone, is never the worker's to remove.
+//!
+//! A task whose home has this worker keep its folder has one of its own, `<workspace>.task`, which every run of the
+//! task opens: the task's, not a run's, it outlasts its runs, its home's restarts and the worker's, and goes only as its
+//! home no longer names it to keep (`keep_task_folders`): once the task settles, or its work is where it moved to.
 
 use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
 
 use crate::{
-    agent_reservation::{others_live, release},
+    agent_reservation::{hold_folder, others_live, release},
     diagnostic::DiagnosticJournal,
     valid_id,
 };
@@ -42,6 +46,56 @@ fn run_of(name: &str) -> Option<&str> {
         run
     };
     valid_id(run, "war_").then_some(run)
+}
+
+/// What a task's own folder is called.
+const TASK: &str = ".task";
+
+/// The name of a task's own folder in its project's folder: its workspace's.
+pub(crate) fn task_folder(workspace: &str) -> String {
+    format!("{workspace}{TASK}")
+}
+
+/// The workspace a task's own folder is of, where its name says one.
+fn task_of(name: &str) -> Option<&str> {
+    name.strip_suffix(TASK)
+        .filter(|workspace| valid_id(workspace, "ws_"))
+}
+
+/// Keeps, of the task folders of `projects`, those `keep` names, each by its project and workspace, and lets each other
+/// go that no run has open: those that went. One a run has open stays, as does one it couldn't remove, which it says.
+pub(crate) fn keep_task_folders(
+    root: &Path,
+    projects: &[String],
+    keep: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut gone = Vec::new();
+    for project in projects.iter().filter(|project| valid_id(project, "proj_")) {
+        for entry in entries(&root.join(project)) {
+            let name = entry.file_name();
+            let Some(workspace) = name.to_str().and_then(task_of) else {
+                continue;
+            };
+            if keep
+                .iter()
+                .any(|(of, kept)| of == project && kept == workspace)
+            {
+                continue;
+            }
+            let path = entry.path();
+            let removed = match hold_folder(&path) {
+                // Held while it goes: no run opens it meanwhile.
+                Ok(Some(_held)) => remove_tree(&path),
+                Ok(None) => continue,
+                Err(error) => Err(error),
+            };
+            match removed {
+                Ok(()) => gone.push((project.clone(), workspace.to_owned())),
+                Err(error) => eprintln!("Couldn't remove {}: {error}", path.display()),
+            }
+        }
+    }
+    gone
 }
 
 /// Removes a folder and all in it, links not followed. What a build left unwritable (Go's module cache, a read-only
@@ -287,6 +341,55 @@ mod tests {
         assert!(!project.join(format!(".{crashed}.import")).exists());
         // No workspaces yet: nothing to sweep.
         sweep_except(&temp.path().join("none"), &journal, |_| false);
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_task_folders_its_home_names_and_lets_go_each_other_no_run_holds() -> io::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("workspaces");
+        let (project, other) = (id("proj_", 'a'), id("proj_", 'b'));
+        let folder =
+            |project: &str, workspace: &str| root.join(project).join(task_folder(workspace));
+        let (kept, held, gone) = (id("ws_", '1'), id("ws_", '2'), id("ws_", '3'));
+        for workspace in [&kept, &held, &gone] {
+            fs::create_dir_all(folder(&project, workspace))?;
+        }
+        // A project the home doesn't name, another home's: its folders aren't this one's to let go.
+        fs::create_dir_all(folder(&other, &gone))?;
+        // A run's checkout, and a workspace an operator set up by hand: no task's folder.
+        let run = format!("{gone}-{}", id("war_", '4'));
+        fs::create_dir(root.join(&project).join(&run))?;
+        fs::create_dir(root.join(&project).join(&gone))?;
+        // A folder its run has open.
+        let open = hold_folder(&folder(&project, &held))?.expect("No run holds it yet");
+        assert!(
+            hold_folder(&folder(&project, &held))?.is_none(),
+            "One run holds it at a time"
+        );
+        let dropped = keep_task_folders(
+            &root,
+            std::slice::from_ref(&project),
+            &[(project.clone(), kept.clone())],
+        );
+        assert_eq!(dropped, vec![(project.clone(), gone.clone())]);
+        assert!(folder(&project, &kept).is_dir());
+        assert!(folder(&project, &held).is_dir(), "a run has it open");
+        assert!(!folder(&project, &gone).exists());
+        assert!(folder(&other, &gone).is_dir());
+        assert!(root.join(&project).join(&run).is_dir());
+        assert!(root.join(&project).join(&gone).is_dir());
+        // Its run ended, a later keep that leaves it out lets it go.
+        drop(open);
+        let dropped = keep_task_folders(&root, std::slice::from_ref(&project), &[]);
+        assert_eq!(dropped.len(), 2);
+        assert!(!folder(&project, &held).exists() && !folder(&project, &kept).exists());
+        // Neither the sweep nor a run's end takes a task's folder: it is the task's.
+        fs::create_dir(folder(&project, &kept))?;
+        forget_run(&root, &id("war_", '4')).ok();
+        assert!(folder(&project, &kept).is_dir());
+        assert!(!root.join(&project).join(&run).exists());
         Ok(())
     }
 }

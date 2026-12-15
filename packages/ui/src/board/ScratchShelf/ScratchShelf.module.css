@@ -23,6 +23,9 @@
 .chat:hover {
   background: var(--hover-paper);
 }
+.chat:has(.open:active) {
+  background: var(--pressed-paper);
+}
 
 .open {
   display: flex;
@@ -78,6 +81,7 @@
 .clear {
   margin: 6px 4px 0 0;
   opacity: 0;
+  transition: opacity var(--fast) var(--ease);
 }
 .chat:hover .clear,
 .clear:focus-visible {

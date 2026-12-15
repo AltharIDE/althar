@@ -6,6 +6,22 @@ use crate::wire::worker_control_service_client::WorkerControlServiceClient;
 use crate::{HandshakeError, MAX_HELLO_BYTES, accept_home_frame, valid_id, wire, worker_hello};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a connection to the home goes quiet before it asks the home to answer, and how long it waits for the answer:
+/// one to a home that went away without a word (a Mac asleep, its network gone) ends within half a minute, where TCP
+/// alone would go on trying for a quarter of an hour.
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(15);
+const KEEPALIVE_WITHIN: Duration = Duration::from_secs(10);
+
+/// `endpoint`, its connection asking its home to answer whenever it goes quiet, and its TCP doing the same underneath.
+pub(crate) fn kept_alive(endpoint: Endpoint) -> Endpoint {
+    endpoint
+        .http2_keep_alive_interval(KEEPALIVE_EVERY)
+        .keep_alive_timeout(KEEPALIVE_WITHIN)
+        .keep_alive_while_idle(true)
+        .tcp_keepalive(Some(KEEPALIVE_EVERY))
+        .tcp_keepalive_interval(Some(Duration::from_secs(5)))
+        .tcp_keepalive_retries(Some(3))
+}
 
 pub struct WorkerEnrollment<'a> {
     pub home_id: &'a str,
@@ -42,7 +58,7 @@ pub(crate) fn endpoint(
     if let Some(name) = enrollment.server_name {
         tls = tls.domain_name(name);
     }
-    Ok(endpoint.tls_config(tls)?)
+    Ok(kept_alive(endpoint.tls_config(tls)?))
 }
 
 pub(crate) fn control_client(channel: Channel) -> WorkerControlServiceClient<Channel> {

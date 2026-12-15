@@ -6,6 +6,8 @@
  * than keeping a token unprotected.
  */
 
+import { words } from '@althar/words'
+
 /** The Linux backends that hold a secret service: gnome-keyring, KeePassXC and KWallet (5.97+) all serve libsecret's Secret Service API. */
 const isKeyring = (backend: string) => backend === 'gnome_libsecret' || backend.startsWith('kwallet')
 
@@ -61,11 +63,10 @@ export const sealedByPortal = (sealed: Uint8Array): boolean => new TextDecoder()
 const sealedBySyncKeyring = (sealed: Uint8Array): boolean => new TextDecoder().decode(sealed.subarray(0, 3)) === 'v11'
 
 /** Shown when Chromium cannot obtain its per-app Secret portal key and no safe session fallback can seal. */
-export const portalKeyUnavailable =
-  'Althar has nowhere app-specific to keep sign-ins safely in this Flatpak: start a desktop Secret portal backed by a keyring, then try again.'
+export const portalKeyUnavailable = (): string => words.main.app.keyring.noPortalKey
 
 /** Shown when a saved value cannot be opened by the available keyring. */
-export const portalSealUnavailable = "Althar couldn't open this saved sign-in safely. Sign in again to replace it."
+export const portalSealUnavailable = (): string => words.main.app.keyring.portalUnopened
 
 export interface SafeStorageLike {
   getSelectedStorageBackend: () => string
@@ -82,7 +83,7 @@ export type SealReply = { value: string } | { error: string; keyring: true; unre
  * A seal no key here opens: the keyring answered, it just can't open this. Marked `unreadable` as well, so the runtime has the
  * sign-in made again (`reauth_required`) rather than report the keychain away, as `sealFailure` does off the portal.
  */
-const unopenable: SealReply = { error: portalSealUnavailable, keyring: true, unreadable: true }
+const unopenable = (): SealReply => ({ error: portalSealUnavailable(), keyring: true, unreadable: true })
 
 const safeSyncKeyring = (storage: SafeStorageLike, platform: NodeJS.Platform): boolean => {
   try {
@@ -119,7 +120,7 @@ export const sealWithPortal = async (
     } catch {
       // The portal provider is optional; try the session-scoped keyring path below.
     }
-    if (!safeSyncKeyring(storage, platform)) return { error: portalKeyUnavailable, keyring: true }
+    if (!safeSyncKeyring(storage, platform)) return { error: portalKeyUnavailable(), keyring: true }
     try {
       const sealed = storage.encryptString(value)
       if (sealedBySyncKeyring(sealed)) return { value: sealed.toString('base64') }
@@ -139,22 +140,20 @@ export const sealWithPortal = async (
     } catch {
       // A portal-sealed value cannot be opened by the session fallback.
     }
-    return unopenable
+    return unopenable()
   }
-  if (!sealedBySyncKeyring(sealed)) return unopenable
+  if (!sealedBySyncKeyring(sealed)) return unopenable()
   if (!safeSyncKeyring(storage, platform)) return { error: keyringUnavailable(platform), keyring: true }
   try {
     return { value: storage.decryptString(sealed) }
   } catch {
-    return unopenable
+    return unopenable()
   }
 }
 
 /** What the window says when secrets can't be sealed here: on Linux, what to install; elsewhere, that the keychain is missing. */
 export const keyringUnavailable = (platform: NodeJS.Platform): string =>
-  platform === 'linux'
-    ? 'Althar has nowhere safe to keep sign-ins: install and start a keyring (gnome-keyring or KWallet), then try again.'
-    : 'The keychain Althar seals sign-ins with isn’t available.'
+  platform === 'linux' ? words.main.app.keyring.noKeyring : words.main.app.keyring.noKeychain
 
 /**
  * What main answers the runtime when safeStorage throws. A failed open is not the keychain being away (that is answered before,
@@ -181,8 +180,7 @@ export const protectConnectionCredential = async (
     throw new Error(reply.error)
   }
   const backend = platform === 'linux' ? storage.getSelectedStorageBackend() : 'keychain'
-  if (!storage.isEncryptionAvailable() || !keyringIsSafe(platform, backend))
-    throw new Error('Unlock the system keyring before pairing this home. Connection keys cannot be saved here safely yet.')
+  if (!storage.isEncryptionAvailable() || !keyringIsSafe(platform, backend)) throw new Error(words.main.app.keyring.unlockToPair)
   try {
     if (sealing) {
       const encrypted = storage.encryptString(value)
@@ -193,6 +191,6 @@ export const protectConnectionCredential = async (
     if (platform === 'linux' && !sealedBySyncKeyring(encrypted)) throw new Error('No keyring seal')
     return storage.decryptString(encrypted)
   } catch {
-    throw new Error('This connection key could not be opened by the system keyring. Unlock it or pair the home again.')
+    throw new Error(words.main.app.keyring.keyUnopened)
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import type { AgentModels } from '@althar/contracts'
 
@@ -224,6 +224,12 @@ export const useModels = (): ReadonlyArray<AgentModels> | null => {
   const known = useSyncExternalStore(subscribe, () => store.known)
   useEffect(() => read(client, store), [client, store])
   return known
+}
+
+/** The agents the person turned off as a whole, by id: none of them is ever asked to be signed in to. */
+export const useAgentsOff = (): ReadonlySet<string> => {
+  const known = useModels()
+  return useMemo(() => new Set((known ?? []).filter((agent) => agent.off === true).map((agent) => agent.agentId)), [known])
 }
 
 /** Sets the person's default effort for one of an agent's models: every picker shows it at once, and takes it back, telling `failed`, if it isn't set. */

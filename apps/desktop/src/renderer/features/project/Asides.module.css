@@ -1,6 +1,13 @@
-/* The pills, over the coordinator's conversation or an aside's */
+/*
+ * The pill floats over the conversation's top edge, which scrolls under it (the talk column is its place). It is only as
+ * wide as what it draws, × and + beside it, so it never reaches over a page or document opened beside the thread.
+ */
 .bar {
-  flex-shrink: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  z-index: 2;
 }
 
 /* A new aside's quote of the coordinator, over the composer */
@@ -22,15 +29,6 @@
   overflow: hidden;
 }
 
-/* Words selected: the button that starts an aside about them */
-.ask {
-  position: fixed;
-  z-index: 50;
-  transform: translate(-50%, calc(-100% - 8px));
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
-}
-
 /* An aside on its way to the board */
 .ghost {
   position: fixed;
@@ -41,7 +39,7 @@
   box-shadow: 0 12px 30px rgb(0 0 0 / 0.2);
 }
 :global([data-arrived]) {
-  animation: arrived 1.4s ease-out;
+  animation: arrived 1.4s var(--ease-out);
 }
 @keyframes arrived {
   from {

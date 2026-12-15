@@ -1,7 +1,8 @@
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { Icon, ProjectMark } from '@althar/ui/foundations'
-import { ListMotion } from '@althar/ui/lib'
+import { inOrder, ListMotion } from '@althar/ui/lib'
 import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes/homes'
 import { kitInk } from '../../shared/words/inks'
@@ -16,11 +17,14 @@ import s from './ManageHomes.module.css'
  * shows its projects as the app shows projects everywhere, by their marks:
  * a cobalt arc where work runs and a violet dot where something waits on
  * the person, while a window on it is connected; quiet otherwise, as a window
- * on it last read them. Pressing a project opens it on its home. This
- * computer is the first home. What changes a home (its name, its
+ * on it last read them. Pressing a project opens it on its home, in this
+ * window's place (main/windows/windowPlaces.ts); a home's ⋯ menu opens it in a
+ * window of its own instead. This computer is the first home. What changes a home (its name, its
  * connection, Forget) is in its ⋯ menu, and acts in place; Forget at once,
  * with Undo, which main holds for a little while.
  */
+
+const text = words.app.connections.manageHomes
 
 /** How long Undo stays after Forget. Main holds the home a while longer. */
 const UNDO_FOR = 8_000
@@ -178,9 +182,17 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
       .then(() => homes.openNew(id))
       .catch(() => undefined)
   }
+  /** In a window of its own, beside this one, where the window can; in this one's place where it can't. */
+  const openApart = (id: string) => {
+    onClose()
+    void saved
+      .settled()
+      .then(() => (homes.openApart === undefined ? homes.open(id) : homes.openApart(id)))
+      .catch(() => undefined)
+  }
   return (
     <Dialog
-      title="Homes"
+      title={text.title}
       width={600}
       tall
       onClose={onClose}
@@ -189,7 +201,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
         event.preventDefault()
         setEditing(null)
       }}
-      actions={<Button onClick={onClose}>Done</Button>}
+      actions={<Button onClick={onClose}>{text.done}</Button>}
     >
       {experimental}
       <ListMotion within={list} enter="grow">
@@ -200,12 +212,12 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
                 <Icon name="computer" size={15} />
               </span>
               <span className={s.words}>
-                <span className={s.name}>This computer</span>
+                <span className={s.name}>{text.thisComputer}</span>
               </span>
               {ownKey === 'local' && (
                 <span className={s.status}>
                   <LiveDot />
-                  This window
+                  {text.thisWindow}
                 </span>
               )}
             </div>
@@ -228,6 +240,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
               onEdit={(what) => setEditing(what === null ? null : { id: home.id, what })}
               onRename={(name) => saved.rename(home, name)}
               onOpen={(projectId) => open(home.id, projectId)}
+              onOpenApart={() => openApart(home.id)}
               onNew={() => openNew(home.id)}
               onForget={() => {
                 setEditing(null)
@@ -240,7 +253,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
               <span className={s.glyph}>
                 <Icon name="plus" size={15} />
               </span>
-              Connect a home
+              {text.connect}
             </button>
           </li>
         </ul>
@@ -248,9 +261,9 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
       {saved.problem !== null && <Problem size="small">{saved.problem}</Problem>}
       {saved.last !== null && (
         <output className={s.undo}>
-          <span className={s.undoWords}>Forgot {saved.last.home.name}.</span>
+          <span className={s.undoWords}>{text.forgot(saved.last.home.name)}</span>
           <Button size="small" variant="quiet" onClick={saved.undo}>
-            Undo
+            {text.undo}
           </Button>
         </output>
       )}
@@ -259,19 +272,14 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect, said }:
 }
 
 /** Setting up a security key for a home: in its menu, and the line under it while the browser has it. */
-export const keyText = {
-  setUp: 'Set up a security key…',
-  opening: 'Opening your browser…',
-  opened: 'Finish setting up the key in your browser.',
-  again: 'Try again',
-}
+export const keyText = text.key
 
 /** Where a home stands, in a word or two: this window, its window and how it is connected, or when it was last opened. */
 const statusOf = (home: RemoteHome, live: Liveness, here: HomeState | null, overview: HomesOverview | null) => {
-  if (live === 'down') return 'Disconnected'
-  if (live === 'connecting') return 'Connecting…'
+  if (live === 'down') return text.disconnected
+  if (live === 'connecting') return text.connecting
   if (live === 'live')
-    return here !== null && here.current.kind !== 'local' && here.current.home.homeId === home.homeId ? 'This window' : 'Open'
+    return here !== null && here.current.kind !== 'local' && here.current.home.homeId === home.homeId ? text.thisWindow : text.isOpen
   return openedAgo(overview?.opened[home.id])
 }
 
@@ -284,6 +292,7 @@ function Home({
   onEdit,
   onRename,
   onOpen,
+  onOpenApart,
   onNew,
   onForget,
 }: {
@@ -294,7 +303,10 @@ function Home({
   editing: 'name' | 'connection' | null
   onEdit: (what: 'name' | 'connection' | null) => void
   onRename: (name: string) => void
+  /** In this window's place: on one of its projects, where one is given. */
   onOpen: (projectId?: string) => void
+  /** In a window of its own, beside this one. */
+  onOpenApart: () => void
   /** Its window, on New project. */
   onNew: () => void
   onForget: () => void
@@ -335,7 +347,7 @@ function Home({
             </span>
           )}
           <span className={s.host} title={home.ssh?.target ?? home.https?.origin ?? ''} role={copied ? 'status' : undefined}>
-            {copied ? 'Identity copied' : (home.ssh?.target ?? home.https?.origin ?? '')}
+            {copied ? text.identityCopied : (home.ssh?.target ?? home.https?.origin ?? '')}
           </span>
         </span>
         <span className={s.status} data-down={live === 'down' || undefined}>
@@ -347,18 +359,23 @@ function Home({
         <Menu
           label={home.name}
           align="end"
-          trigger={<IconButton icon="more" label={`${home.name}, more`} size="small" className={s.more} />}
+          trigger={<IconButton icon="more" label={text.more(home.name)} size="small" className={s.more} />}
         >
           {!own && (
-            <MenuItem icon="external" onSelect={() => onOpen()}>
-              Open
+            <MenuItem icon="external" onSelect={(pick) => (pick.apart ? onOpenApart() : onOpen())}>
+              {text.open}
+            </MenuItem>
+          )}
+          {!own && (
+            <MenuItem icon="tab" onSelect={onOpenApart}>
+              {text.openNewWindow}
             </MenuItem>
           )}
           <MenuItem icon="pencil" onSelect={() => onEdit('name')}>
-            Rename
+            {text.rename}
           </MenuItem>
           <MenuItem icon="plug" onSelect={() => onEdit('connection')}>
-            Edit connection
+            {text.editConnection}
           </MenuItem>
           {setUpKey !== undefined && (
             <MenuItem icon="lock" disabled={keySetup?.state === 'opening'} onSelect={setUpKey}>
@@ -372,11 +389,11 @@ function Home({
               void navigator.clipboard?.writeText(home.homeId).catch(() => setCopied(false))
             }}
           >
-            Copy identity
+            {text.copyIdentity}
           </MenuItem>
           <MenuSeparator />
           <MenuItem icon="remove" tone="danger" onSelect={onForget}>
-            Forget
+            {text.forget}
           </MenuItem>
         </Menu>
       </div>
@@ -427,7 +444,7 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
       className={s.nameField}
       value={value}
       maxLength={120}
-      aria-label="Name"
+      aria-label={text.name}
       data-own-escape
       spellCheck={false}
       // oxlint-disable-next-line jsx-a11y/no-autofocus -- Rename was pressed to type the name; the field takes the keys.
@@ -450,12 +467,6 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
   )
 }
 
-/** What a project is doing, in a few words; known only while a window on its home is connected. */
-const doing = (working: number, yours: number) => {
-  if (yours > 0) return working > 0 ? `${working} running, needs you` : 'Needs you'
-  return working > 0 ? `${working} running` : 'Nothing running'
-}
-
 /**
  * The projects on a home, each a press from being opened there, and New
  * project after them, opening its window on it; with none, a press opens its
@@ -476,12 +487,17 @@ function Shelf({
   onWelcome: () => void
   onNew: () => void
 }) {
-  if (projects === undefined)
-    return <p className={s.empty}>{local ? 'Its projects show here once a window on it opens.' : 'Open it to see its projects here.'}</p>
+  if (projects === undefined) return <p className={s.empty}>{local ? text.unreadLocal : text.unread}</p>
   if (projects.list.length === 0)
     return (
       <p className={s.empty}>
-        No projects yet. <LinkButton onClick={onWelcome}>New project</LinkButton>
+        {inOrder(
+          text.noProjects<ReactNode>(
+            <LinkButton key="new" onClick={onWelcome}>
+              {text.newProject}
+            </LinkButton>,
+          ),
+        )}
       </p>
     )
   const alive = live && projects.live
@@ -500,7 +516,7 @@ function Shelf({
               className={s.mark}
             />
             <span className={s.projectName}>{project.name}</span>
-            {alive && <span className={s.doing}>{doing(project.working, project.yours)}</span>}
+            {alive && <span className={s.doing}>{text.doing(project.working, project.yours)}</span>}
           </button>
         </li>
       ))}
@@ -509,7 +525,7 @@ function Shelf({
           <span className={s.addMark} aria-hidden="true">
             <Icon name="plus" size={14} />
           </span>
-          <span className={s.projectName}>New project</span>
+          <span className={s.projectName}>{text.newProject}</span>
         </button>
       </li>
     </ul>
@@ -521,14 +537,14 @@ function Connection({ home, homes, onDone }: { home: RemoteHome; homes: HomesHos
   if (home.ssh === undefined)
     return (
       <div className={s.edit}>
-        <p>To change this secure connection, pair a new connection with a code from the host.</p>
+        <p>{text.repair}</p>
         <Identity homeId={home.homeId} />
         <div className={s.done}>
           <Button size="small" variant="quiet" onClick={onDone}>
-            Close
+            {text.close}
           </Button>
           <Button size="small" onClick={() => homesUi.set({ dialog: 'connect' })}>
-            Pair a new connection…
+            {text.pairNew}
           </Button>
         </div>
       </div>
@@ -552,7 +568,7 @@ function SshConnection({
       {!edit.dirty && !edit.checking && (
         <span className={s.done}>
           <Button size="small" variant="quiet" onClick={onDone}>
-            Close
+            {text.close}
           </Button>
         </span>
       )}

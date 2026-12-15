@@ -64,6 +64,9 @@
 .item:hover {
   background: var(--line);
 }
+.item:active {
+  background: var(--line-2);
+}
 
 .itemGlyph {
   display: grid;
@@ -109,11 +112,20 @@
   font-size: 12.5px;
   color: var(--t-2);
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .add:hover {
   background: var(--line);
   color: var(--t-1);
+}
+
+/* the small buttons here give a little under the pointer, as the kit's do */
+:is(.add, .chip, .stack, .back):active:not(:disabled) {
+  transform: scale(var(--scale-press));
 }
 
 .waitsOn {
@@ -180,6 +192,9 @@
   font-size: 12px;
   color: var(--t-1);
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .chip > svg {
@@ -203,6 +218,9 @@
   font-size: 12px;
   color: var(--t-3);
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .stack:hover,
@@ -240,6 +258,10 @@
   background: none;
   color: var(--t-3);
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .back:hover {
@@ -475,6 +497,10 @@
 
 .pickRow:hover {
   background: var(--line);
+}
+
+.pickRow:active {
+  background: var(--line-2);
 }
 
 .pickRow[aria-pressed='true'] {

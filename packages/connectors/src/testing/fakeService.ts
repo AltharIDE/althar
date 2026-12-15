@@ -129,6 +129,13 @@ export interface FakeServiceOptions {
   readonly waitsFor?: (method: string) => Effect.Effect<void>
   /** Whether the host merges a change by itself once asked to and its checks pass: as GitLab and Data Center do, unless said. */
   readonly autoMerge?: boolean
+  /**
+   * GitHub's: whether its rules still wait on something for a change (a required check that hasn't reported, a review), so
+   * auto-merge turns on for it. Where nothing waits, GitHub merges it at once, as `gh pr merge --auto` does: unless said.
+   */
+  readonly rulesWait?: (number: number) => boolean
+  /** Its hosting facts over its product's, as a host whose auto-merge holds the head it was turned on at (GitLab's). */
+  readonly hosting?: Partial<Hosting>
 }
 
 /** What each product's adapter changes of an issue, as the fake takes them. */
@@ -307,6 +314,11 @@ export interface FakeControls {
   branchHeadOf(branch: string, path?: ReadonlyArray<string>): string
   /** Someone pushes to a change's branch: its new head. */
   pushTo(number: number): string
+  /**
+   * Who made a commit, as the host reads its author (`madeBy`): an account by its login, a bot where `bot` says. A commit
+   * none was said for is the account's, as Althar pushes as the account.
+   */
+  madeAs(sha: string, author: string, options?: { readonly bot?: boolean }): void
   /** Every merge Althar asked for, in order: plain, auto-merge turned on, or into the queue or train, in the way asked and at the head it named. */
   readonly merged: ReadonlyArray<{
     readonly number: number
@@ -461,6 +473,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const logs = new Map<string, string | ConnectorFailed | null>()
   const reran: Array<string> = []
   const starting = new Set<string>()
+  /** Who made each commit a test said, by the commit. */
+  const makers = new Map<string, Person>()
   /** Checks that don't run again when asked, by id: false, or the host's refusal. */
   const fixed = new Map<string, false | ConnectorFailed>()
   const issues = new Map<string, Issue>()
@@ -720,7 +734,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       ...capabilitiesHere,
     },
     // What its product does its own way, as its adapter says; a tracker's alone has none, so a test of one never acts as a host.
-    hosting: products[product].hosting ?? noHosting(product),
+    // A tracker's reads fail on any fact, so its facts are spread only where a test gives some of its own.
+    hosting:
+      options.hosting === undefined
+        ? (products[product].hosting ?? noHosting(product))
+        : { ...(products[product].hosting ?? noHosting(product)), ...options.hosting },
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {
@@ -880,6 +898,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         if (change.headSha !== (options.headOf?.(change.number) ?? now.headSha))
           return Effect.fail(new ConnectorFailed({ product, reason: 'rejected', status: 409, message: 'Head branch was modified' }))
         const method = how?.method ?? repository.merges[0] ?? null
+        // GitHub turns auto-merge on only where its rules still wait on something: a change it would merge now, it merges.
+        if (how?.auto === true && product === 'github' && options.rulesWait?.(change.number) !== true) {
+          mergesAsked.push({ number: change.number, how: 'merge', method, head: change.headSha })
+          if (!landsLater) land(change.number)
+          return Effect.succeed(changeNumbered(change.number))
+        }
         if (how?.auto === true) {
           mergesAsked.push({ number: change.number, how: 'auto', method, head: change.headSha })
           autoMerging.add(change.number)
@@ -952,6 +976,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       }),
     branchHead: (repository, branch) =>
       Effect.andThen(called('branchHead'), () => Effect.succeed(historyOf(repository.id, branch).at(-1) ?? `${branch}-0`)),
+    madeBy: (_repository, sha) => Effect.andThen(called('madeBy'), () => Effect.succeed(makers.get(sha) ?? me)),
     contains: (repository, change, sha) =>
       Effect.andThen(called('contains'), () => {
         const history = historyOf(repository.id, change.target)
@@ -1505,6 +1530,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       update(number, { headSha: head })
       return head
     },
+    madeAs: (sha, author, made = {}) => void makers.set(sha, person(author, made.bot === true)),
     get merged() {
       return [...mergesAsked]
     },

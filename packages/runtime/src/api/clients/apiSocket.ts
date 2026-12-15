@@ -11,6 +11,7 @@ import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 import { connection } from '../api'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
+import { senderOf } from '../../store/instance/clientContext'
 
 import {
   AUTH_FRAME_LIMIT,
@@ -38,7 +39,7 @@ const Proof = Schema.Struct({ type: Schema.Literal('Proof'), challenge: ClientCh
 
 type ConnectionServices = Layer.Services<ReturnType<typeof connection>>
 
-const accept = (port: SocketPort, secret: string) =>
+const accept = (port: SocketPort, secret: string, admin: boolean) =>
   Effect.gen(function* () {
     const identities = yield* ClientIdentities
     const instance = yield* Instance
@@ -58,15 +59,25 @@ const accept = (port: SocketPort, secret: string) =>
     yield* identities.check(identity)
     port.setFrameLimit(MAX_SOCKET_FRAME)
     port.post({ type: 'Authenticated', identity, apiVersion: API_VERSION })
-    const sender =
-      identity.role === 'paired_device' ? { kind: 'paired_device' as const, deviceId: identity.deviceId } : { kind: 'socket' as const }
-    yield* untilPortCloses(port, Layer.launch(connection(port, sender, identity)))
+    yield* untilPortCloses(port, Layer.launch(connection(port, senderOf(identity), identity, { admin })))
   })
+
+/** How a home listens on its private socket (`listenLocalApi`). */
+export interface LocalApiOptions {
+  /** Direct pairing settings active on this host process, for its clients to read in the descriptor. */
+  readonly networkFingerprint?: string
+  /**
+   * Whether the person's own clients on it may make the calls whose rules say `admin`: pairing a device, the phone, the
+   * relay and workers. A home's service lets them, as its own operator and a window over SSH reach it only so; the
+   * desktop's socket doesn't, as anything running as the person reaches it while Althar is open (ADR-048). Yes unless said.
+   */
+  readonly admin?: boolean
+}
 
 /** A fresh private socket per launch; the descriptor is published only after the server is listening. No network interface is opened. */
 export const listenLocalApi = (
   profile: string,
-  networkFingerprint?: string,
+  { networkFingerprint, admin = true }: LocalApiOptions = {},
 ): Effect.Effect<LocalApiEndpoint, ApiError, ConnectionServices | Scope.Scope> =>
   Effect.gen(function* () {
     const instance = yield* Instance
@@ -96,7 +107,7 @@ export const listenLocalApi = (
       sockets.add(socket)
       socket.once('close', () => sockets.delete(socket))
       const port = socketPort(socket, AUTH_FRAME_LIMIT)
-      const serving = Effect.scoped(accept(port, secret)).pipe(
+      const serving = Effect.scoped(accept(port, secret, admin)).pipe(
         Effect.provideContext(context),
         Effect.catchCause((cause) => {
           const error = Cause.findErrorOption(cause)

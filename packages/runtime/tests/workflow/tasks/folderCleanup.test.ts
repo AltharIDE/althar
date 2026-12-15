@@ -735,6 +735,33 @@ describe('a task whose folder was removed', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('still reads a table its agent committed, a page at a time, from the commit kept as its folder went', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 4)
+      commit(task.worktree, 'refunds.csv', 'day,count\n2026-11-02,14\n2026-11-03,"9"\n')
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(task.worktree))
+      const queries = yield* Queries
+      const page = yield* queries.table(task.threadId, 'refunds.csv')
+      assert.deepStrictEqual(
+        [page.head, page.rows, page.next],
+        [
+          ['day', 'count'],
+          [
+            ['2026-11-02', '14'],
+            ['2026-11-03', '9'],
+          ],
+          null,
+        ],
+      )
+      assert.deepStrictEqual(yield* queries.tableRows(task.threadId, join(task.worktree, 'refunds.csv')), { rows: 2 })
+      const after = yield* queries.table(task.threadId, 'refunds.csv', { byte: 24, line: 3 })
+      assert.deepStrictEqual([after.head, after.rows], [['day', 'count'], [['2026-11-03', '9']]])
+      assert.strictEqual((yield* Effect.flip(queries.table(task.threadId, 'gone.csv')))._tag, 'NotFound')
+      assert.strictEqual((yield* Effect.flip(queries.table(task.threadId, '../outside.csv')))._tag, 'TableRefused')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('drops what its lead kept to run as its folder goes, saying so, but not what runs on the default branch or another’s', () =>
     Effect.gen(function* () {
       // A lab whose config merged is on main; the task's own lab is only on its branch.

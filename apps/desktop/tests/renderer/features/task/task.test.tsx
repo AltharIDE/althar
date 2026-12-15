@@ -2528,6 +2528,80 @@ describe('a task', () => {
     await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
+  it('takes Look again at once: why it waits goes as the press is made, and comes back only with the runtime saying it again', async () => {
+    const why = 'Althar couldn’t fetch main to merge it with the branch here.'
+    let answer: () => void = () => {}
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, conflictUnchecked: why } })),
+      resolveConflictsNow: vi.fn(() => new Promise<void>((done) => (answer = done))),
+    })
+    withServices(<Task />, client)
+    const line = `Couldn’t check for a conflict with its default branch. ${why}`
+    expect(await screen.findByText(line, { exact: false })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
+    // Gone in the frame it was pressed, before the runtime answers.
+    expect(screen.queryByText(line, { exact: false })).toBeNull()
+    expect(client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' })
+    answer()
+  })
+
+  /**
+   * Since when a worker was away, a new outage each time: what the person put aside of one stays aside for the window's
+   * life, as the task view keeps it, so a test run again doesn't find its line put aside already.
+   */
+  let outages = 0
+  const outage = () => new Date(Date.UTC(2026, 11, 8, 9) + ++outages * 60_000 + Math.floor(Math.random() * 1e9)).toISOString()
+
+  // #1380's card stacked "Couldn't check for a conflict… isn't connected… Try again once it's back." over the same line again,
+  // with Look again, which did nothing while its worker was away, and Try again.
+  it('says once that its worker is away, as the one thing in its way, with Dismiss rather than a press that can’t help', async () => {
+    const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
+    const unchecked = 'The lead’s work on its worker hasn’t come in yet. hermes-box isn’t connected.'
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        thread({ task: { ...thread().task, conflictUnchecked: unchecked, notHome: away, notHomeAwaySince: outage() } }),
+      ),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
+    expect(screen.queryAllByText(/isn’t connected/u)).toHaveLength(1)
+    expect(screen.queryByText(/Couldn’t check for a conflict/u)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Look again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+  })
+
+  it('puts its worker away aside for that outage alone: once it was back, the next says itself again', async () => {
+    const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
+    const awayFrom = (since: string) => thread({ task: { ...thread().task, notHome: away, notHomeAwaySince: since } })
+    let now = awayFrom(outage())
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => now) })
+    withServices(<Task />, client)
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+    // Read again, still away: still put aside.
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(away, { exact: false })).toBeNull()
+    // Back, then away again, in the same words: said again.
+    now = thread()
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(3))
+    now = awayFrom(outage())
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(4))
+    expect(await screen.findByText(away, { exact: false })).toBeTruthy()
+  })
+
+  it('says over the composer why its Ship and Merge wait, while its lead’s last work is still on its worker', async () => {
+    const why = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home. Ship and Merge wait for it.'
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, notHome: why } })) })
+    withServices(<Task />, client)
+    expect(await screen.findByText(why)).toBeTruthy()
+  })
+
   it('offers how its conflicts go, as its project says or otherwise, and nothing on the menu’s button while it goes by the project', async () => {
     const { client } = await taskMenu({ resolveConflicts: { task: null, project: true } })
     const choices = within(screen.getByRole('group', { name: 'Resolve conflicts automatically' }))

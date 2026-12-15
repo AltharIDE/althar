@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { clientProtocol, emitterPort, type NewServer, type SyncedAgent, ToolsApi, untraced } from '@althar/contracts'
+import { words } from '@althar/words'
 import { Cause, Duration, Effect, Exit, Layer, Option, Schema } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
@@ -43,10 +44,10 @@ export const shownOf = (servers: ReadonlyArray<NewServer>): ReadonlyArray<Server
 
 /** The dialog's words: what goes where, and that what their settings write out goes with them. */
 export const askText = (names: ReadonlyArray<string>, home: string) => ({
-  message: names.length === 1 ? `Add ${names[0] ?? ''} to ${home}?` : `Add ${names.length} MCP servers to ${home}?`,
-  detail: `${names.length === 1 ? 'It goes' : `${names.join(', ')} go`} into ${home}’s agents’ settings as your agents keep ${names.length === 1 ? 'it' : 'them'} here, with any tokens written out in ${names.length === 1 ? 'its' : 'their'} settings.`,
-  add: 'Add',
-  cancel: 'Cancel',
+  message: names.length === 1 ? words.main.app.servers.addOne(names[0] ?? '', home) : words.main.app.servers.addSeveral(names.length, home),
+  detail: names.length === 1 ? words.main.app.servers.oneGoes(home) : words.main.app.servers.severalGo(names, home),
+  add: words.main.app.servers.add,
+  cancel: words.main.app.servers.cancel,
 })
 
 /** The button that adds them, in the dialog's answer. */
@@ -57,12 +58,12 @@ export const ADD = 0
  * default, so a window on the home that raises it, a page main doesn't trust, can't have Enter or Space say yes.
  */
 export const askDialog = (names: ReadonlyArray<string>, home: string) => {
-  const words = askText(names, home)
+  const asked = askText(names, home)
   return {
     type: 'question' as const,
-    message: words.message,
-    detail: words.detail,
-    buttons: [words.add, words.cancel],
+    message: asked.message,
+    detail: asked.detail,
+    buttons: [asked.add, asked.cancel],
     defaultId: 1,
     cancelId: 1,
   }
@@ -82,14 +83,13 @@ export const ownSkillsIn = (said: unknown): ReadonlyArray<OwnSkill> | null =>
   Schema.decodeUnknownOption(Schema.Array(OwnSkillSaid))(said).pipe(Option.getOrNull)
 
 /** What the window is told where the home didn't open a connection in time, or its window or connection went meanwhile: nothing was sent. */
-export const HOME_SILENT = 'The home didn’t answer, so nothing was added. Try again once it’s connected.'
+export const homeSilent = () => words.main.app.servers.silent
 
 /**
  * What the window is told where the home took a server but didn't answer in time: it may have been added there all the
  * same, as the home may still be at it; nothing after it was sent.
  */
-export const homeSilentOn = (name: string) =>
-  `The home didn’t answer about ${name}: it may have been added or not, and nothing after it was sent. Look at the home’s list before you add it again.`
+export const homeSilentOn = (name: string) => words.main.app.servers.silentOn(name)
 
 /** Why an add was given up where the person pressed Add again: the new press says what came of it, the first nothing more. */
 export const PRESSED_AGAIN = Symbol('pressed again')
@@ -105,7 +105,7 @@ const said = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
   return typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
     ? error.message
-    : 'The home didn’t take it.'
+    : words.main.app.servers.refused
 }
 
 /** Waits until `signal` is aborted. */
@@ -168,7 +168,7 @@ export const addTo = async (
   within: typeof ADD_WITHIN = ADD_WITHIN,
 ): Promise<ReadonlyArray<string>> => {
   const opening = new AbortController()
-  const giveUp = () => opening.abort(new Error(HOME_SILENT))
+  const giveUp = () => opening.abort(new Error(homeSilent()))
   const timer = setTimeout(giveUp, within.open)
   signal.addEventListener('abort', giveUp, { once: true })
   if (signal.aborted) giveUp()
@@ -181,12 +181,12 @@ export const addTo = async (
   try {
     port = await Promise.race([opened, givenUp])
   } catch (error) {
-    if (!opening.signal.aborted) return [error instanceof Error ? error.message : 'The home didn’t take it.']
+    if (!opening.signal.aborted) return [error instanceof Error ? error.message : words.main.app.servers.refused]
     void opened.then(
       (late) => late.close(),
       () => undefined,
     )
-    return signal.reason === PRESSED_AGAIN ? [] : [HOME_SILENT]
+    return signal.reason === PRESSED_AGAIN ? [] : [homeSilent()]
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', giveUp)

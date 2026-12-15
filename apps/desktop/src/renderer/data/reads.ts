@@ -1,6 +1,6 @@
 import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstack/react-query'
 
-import type { CoordinatorSnapshot, ThreadSnapshot } from '@althar/contracts'
+import type { CoordinatorSnapshot, TablePlace, ThreadSnapshot } from '@althar/contracts'
 
 import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
@@ -24,13 +24,26 @@ export const keys = {
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
   board: (projectId: string) => ['board', projectId] as const,
+  /** This computer as its home says it: what it runs on, and where the person's chats with no project go. */
+  machine: ['machine'] as const,
+  /** The chats of a place the person pinned, by task, the latest pinned first. */
+  pins: (projectId: string) => ['pins', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
+  /**
+   * The skills and commands an agent has in a thread, for its composer's `/`, as its session `sessionId` (null: none yet)
+   * said them or the runtime found them: read again as a session starts, and as its agent says them again (`usePicks`).
+   */
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) => ['agentCommands', threadId, agentId, sessionId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
   head: (threadId: string, version: string) => ['head', threadId, version] as const,
   rules: (projectId: string) => ['rules', projectId] as const,
   /** A project's notes, as its coordinator keeps them. */
   notes: (projectId: string) => ['notes', projectId] as const,
+  /** A project's merged work by day, for the head of its settings: read again as a card changes, while it shows. */
+  pulse: (projectId: string) => ['pulse', projectId] as const,
+  /** The person's instructions: every project's, then the project's where one is named. */
+  instructions: (projectId: string | null) => ['instructions', projectId] as const,
   vocabulary: (projectId: string) => ['vocabulary', projectId] as const,
   /** A project's repositories, as this Mac has them: read again whenever the project changes. */
   repositories: (projectId: string) => ['repositories', projectId] as const,
@@ -74,6 +87,11 @@ export const keys = {
   output: (threadId: string, itemId: string) => ['output', threadId, itemId] as const,
   /** A document an agent wrote, as it was after the thread's last call that touched it (`version`). */
   document: (threadId: string, path: string, version: string) => ['document', threadId, path, version] as const,
+  /** A page of a CSV or TSV an agent handed back, from where its rows go on (null for its first), as it was at `version`. */
+  table: (threadId: string, path: string, version: string, after: TablePlace | null) =>
+    ['table', threadId, path, version, after?.byte ?? 0] as const,
+  /** How many rows that table has, read to its end for them, as it was at `version`. */
+  tableRows: (threadId: string, path: string, version: string) => ['tableRows', threadId, path, version] as const,
   /** A project's canvases (ADR-104), each with its latest version. */
   canvases: (projectId: string) => ['canvases', projectId] as const,
   /** A project's artifacts still drawing their first version, in their own chats. */
@@ -152,6 +170,11 @@ export const reads = (client: Client) => ({
     }),
   board: (projectId: string) =>
     queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
+  // Its disk and git change slowly, and where its chats go never: read once a minute at most, and kept for the window's life.
+  machine: () =>
+    queryOptions({ queryKey: keys.machine, queryFn: () => client.getMachine(), staleTime: 60_000, gcTime: Number.POSITIVE_INFINITY }),
+  // Nothing on the feed says another window pinned one: read as the home opens, and again after a pin of this window's.
+  pins: (projectId: string) => queryOptions({ queryKey: keys.pins(projectId), queryFn: () => client.getPins({ projectId }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
@@ -170,6 +193,12 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
   rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
+  pulse: (projectId: string) => queryOptions({ queryKey: keys.pulse(projectId), queryFn: () => client.getProjectPulse({ projectId }) }),
+  instructions: (projectId: string | null) =>
+    queryOptions({
+      queryKey: keys.instructions(projectId),
+      queryFn: () => client.getInstructions(projectId === null ? {} : { projectId }),
+    }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
   vocabulary: (projectId: string) =>
     queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary({ projectId }) }),
@@ -216,6 +245,11 @@ export const reads = (client: Client) => ({
   automation: (automationId: string) =>
     queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) =>
+    queryOptions({
+      queryKey: keys.agentCommands(threadId, agentId, sessionId),
+      queryFn: () => client.listAgentCommands({ threadId, agentId }),
+    }),
   agentTools: (projectId: string | null) =>
     queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>
@@ -247,6 +281,18 @@ export const reads = (client: Client) => ({
     queryOptions({
       queryKey: keys.document(threadId, path, version),
       queryFn: () => client.readDocument({ threadId, path }),
+      gcTime: 5 * 60_000,
+    }),
+  table: (threadId: string, path: string, version: string, after: TablePlace | null = null) =>
+    queryOptions({
+      queryKey: keys.table(threadId, path, version, after),
+      queryFn: () => client.readTable({ threadId, path, ...(after === null ? {} : { after }) }),
+      gcTime: 5 * 60_000,
+    }),
+  tableRows: (threadId: string, path: string, version: string) =>
+    queryOptions({
+      queryKey: keys.tableRows(threadId, path, version),
+      queryFn: () => client.countTableRows({ threadId, path }),
       gcTime: 5 * 60_000,
     }),
   canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),

@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -21,29 +23,9 @@ export interface RepositoryNaming {
   found: { pattern: string; from: string } | null
 }
 
-export interface NamingRuleText {
-  /** The field's name, for a screen reader: the row around it shows its own. */
-  field: string
-  /** What a pattern makes: `Makes feature/DEV-42-fix-login`. */
-  example: (name: string) => string
-  /** Where the repository's pattern comes from. */
-  found: (from: string, pattern: string) => string
-  /** A repository whose docs say nothing: Althar's own pattern. */
-  none: (pattern: string) => string
-  /** After either, as a sentence of its own, with the person's own pattern set. */
-  overridden: string
-  /** Takes the person's pattern back. */
-  clear: string
-}
+export type NamingRuleText = Words['kit']['setup']['namingRule']
 
-export const namingRuleText: NamingRuleText = {
-  field: 'Pattern',
-  example: (name) => `Makes ${name}`,
-  found: (from, pattern) => `${from} says ${pattern}`,
-  none: (pattern) => `Althar’s own, ${pattern}`,
-  overridden: 'Yours is used instead.',
-  clear: 'Follow the repository',
-}
+export const namingRuleText: NamingRuleText = words.kit.setup.namingRule
 
 export type NamingRuleProps = RootProps<
   'div',
@@ -83,6 +65,11 @@ export function NamingRule({ value, onChange, error, exampleOf, fallback, reposi
     const pattern = draft.trim()
     if (pattern !== (value ?? '')) onChange?.(pattern === '' ? null : pattern)
   }
+  /** Where one repository's pattern comes from, and, with the person's own set, that theirs is used. */
+  const sourced = ({ found }: RepositoryNaming) => {
+    const line = found === null ? t.none(fallback) : t.found(found.from, found.pattern)
+    return value === null ? line : t.withOverridden(line, t.overridden)
+  }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') commit()
     if (event.key === 'Escape') setDraft(value ?? '')
@@ -115,8 +102,7 @@ export function NamingRule({ value, onChange, error, exampleOf, fallback, reposi
         {repositories.map((repository) => (
           <span key={repository.id} className={s.note}>
             {several && <span className={s.name}>{repository.name}</span>}
-            {repository.found === null ? t.none(fallback) : t.found(repository.found.from, repository.found.pattern)}
-            {value !== null && `. ${t.overridden}`}
+            {sourced(repository)}
           </span>
         ))}
       </span>
@@ -131,15 +117,9 @@ export interface RepositoryTemplate {
   path: string | null
 }
 
-export interface TemplateSourcesText {
-  found: (path: string) => string
-  none: string
-}
+export type TemplateSourcesText = Words['kit']['setup']['templateSources']
 
-export const templateSourcesText: TemplateSourcesText = {
-  found: (path) => `${path}, filled in by the lead`,
-  none: 'Althar’s own description',
-}
+export const templateSourcesText: TemplateSourcesText = words.kit.setup.templateSources
 
 export type TemplateSourcesProps = RootProps<
   'ul',

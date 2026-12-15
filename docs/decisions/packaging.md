@@ -50,6 +50,15 @@ and the update feed without a server of Althar's own.
   `latest.yml` for the updater.
 - ARM Linux and ARM Windows have no build of their own. ARM Windows runs the
   x64 build emulated.
+- **Each says it opens `althar://` links**
+  ([A link drafts a task](desktop-app.md#a-link-drafts-a-task)): the Mac
+  app's Info.plist and the deb's and rpm's desktop file name the scheme
+  (`protocols`), and so does the Flatpak's (`MimeType`). The NSIS installer
+  names none of itself, so `resources/installer.nsh` writes it for the
+  person as Althar installs and deletes it as Althar uninstalls, not as it
+  updates, and the packaged app says it too as it starts on Windows. An
+  AppImage reaches the system's menu, and the scheme, only where something
+  integrates it.
 
 ### Signing on a Mac
 
@@ -144,13 +153,18 @@ first:
 - **The window's home,** where it's another computer and a newer host
   release is out: updated from here as its Settings updates it, asking first
   where its restart would stop its tasks.
-- **The home's workers,** each against the newest worker release: the home
-  asks a worker that can be asked to update now (`UpdateWorker`), between its
-  runs, after its task, or once it connects. The worker runs its own updater
-  in a unit of its own and says how it ended; on success it comes back on its
-  new release. One that can't be asked (an older worker, or one set up by
-  hand) updates on its own within the hour, and the row gives the command to
-  run there now. Settings › Computers says the same, worker by worker.
+- **The home's workers,** each against the home's own release
+  (`HomeWorkers.release`), which the home names to a worker as it connects on
+  another, as T3 Code pins an SSH host to the desktop's own version: the
+  worker updates to it between its runs, after its task, and takes no new one
+  meanwhile. The row says what it waits for, with Update anyway
+  (`UpdateWorker`'s `anyway`), which stops that work and updates it now, as
+  Orca defers while terminals run. The worker runs its own updater in a unit
+  of its own, gets that release exactly into a folder of its own, and says how
+  it ended; on success it comes back on it. There is no timer and no feed. One
+  that can't be asked (one set up by hand) has the command to run there. From
+  an older home, which names no release, the newest published stands in.
+  Settings › Computers says the same, worker by worker.
 
 Each row is put aside until its next release, kept by the window; with none
 left, the bar says for a moment where they still are.
@@ -370,3 +384,4 @@ its minified stacks read by name.
 - 8 Nov 2026: written from the ADRs under Replaces.
 - 8 Nov 2026: the limits sweep (#696) made the device bridge an ordinary command.
 - 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a home asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
+- 7 Dec 2026: every package says it opens `althar://` links: `protocols` in the Mac app's and the Linux packages' build, `MimeType` in the Flatpak's desktop file, and on Windows the installer, which takes it away again on uninstall, and the app itself (DEV-287).

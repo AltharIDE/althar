@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Select } from '../../primitives/Select/Select'
@@ -38,33 +40,9 @@ export interface PlansAndReviewsValue {
 /** Today's values, which a row goes back to. */
 export const plansAndReviewsDefault: PlansAndReviewsValue = { countdown: 25, rounds: 3, roundsOut: 'settled' }
 
-export interface PlansAndReviewsText {
-  countdown: { title: string; note: (seconds: Countdown) => string; label: (seconds: Countdown) => string }
-  rounds: { title: string; note: string; label: (rounds: ReviewRounds) => string }
-  roundsOut: { title: string; note: (choice: RoundsOut) => string; label: (choice: RoundsOut) => string }
-  /** Offers the default, named. */
-  reset: (label: string) => string
-}
+export type PlansAndReviewsText = Words['kit']['setup']['plansAndReviews']
 
-export const plansAndReviewsText: PlansAndReviewsText = {
-  countdown: {
-    title: 'Start a plan after',
-    note: (seconds) => (seconds === 0 ? 'The plan starts as soon as it’s proposed.' : 'You can start or hold it before then.'),
-    label: (seconds) => (seconds === 0 ? 'Right away' : seconds === 60 ? '1 minute' : `${seconds} seconds`),
-  },
-  rounds: {
-    title: 'Rounds of review',
-    note: 'The last round’s fixes are not read again.',
-    label: (rounds) => (rounds === 1 ? '1 round' : `${rounds} rounds`),
-  },
-  roundsOut: {
-    title: 'When a check finds more',
-    note: (choice) =>
-      choice === 'settled' ? 'The lead’s second fix is not read again. A finding left open stops the task.' : 'The task waits for you.',
-    label: (choice) => (choice === 'settled' ? 'Carry on when every finding is settled' : 'Ask me'),
-  },
-  reset: (label) => `Default: ${label}`,
-}
+export const plansAndReviewsText: PlansAndReviewsText = words.kit.setup.plansAndReviews
 
 const COUNTDOWNS: readonly Countdown[] = [0, 10, 25, 60]
 const ROUNDS_OUT: readonly RoundsOut[] = ['settled', 'ask']

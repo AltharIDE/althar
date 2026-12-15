@@ -9,13 +9,16 @@ import { networkFiles, readNetworkConfiguration } from './network'
 import type { HostOptions } from '../config/options'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
-const safeError = (error: unknown) =>
+/** What went wrong, in the host's words: where nothing listens on its profile, it is the home's service that isn't running. */
+const safeError = (options: HostOptions) => (error: unknown) =>
   new HostError({
     code: 'InvalidConfig',
     message:
-      error instanceof ApiError || error instanceof TransportError || error instanceof HostError
-        ? error.message
-        : 'The host could not manage this connection device. Check its status and try again.',
+      error instanceof TransportError && error.why === 'not_listening'
+        ? `The home isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`
+        : error instanceof ApiError || error instanceof TransportError || error instanceof HostError
+          ? error.message
+          : 'The host could not manage this connection device. Check its status and try again.',
   })
 
 export const issuePairing = (options: HostOptions) =>
@@ -55,7 +58,7 @@ export const issuePairing = (options: HostOptions) =>
       // The link a phone's camera opens, to show as a QR: Althar where the phone has it, its store where it hasn't.
       return { homeId: invitation.homeId, expiresAt: invitation.expiresAt, code, link: pairingLinkOf(code) }
     }),
-  ).pipe(Effect.mapError(safeError))
+  ).pipe(Effect.mapError(safeError(options)))
 
 export const listConnectionDevices = (options: HostOptions) =>
   Effect.scoped(
@@ -63,7 +66,7 @@ export const listConnectionDevices = (options: HostOptions) =>
       const { api } = yield* apiClient(yield* openLocalConnection(options.profile))
       return yield* api.ListClientDevices({ limit: 100, ...(options.deviceAfter === undefined ? {} : { after: options.deviceAfter }) })
     }),
-  ).pipe(Effect.mapError(safeError))
+  ).pipe(Effect.mapError(safeError(options)))
 
 export const revokeConnectionDevice = (options: HostOptions) =>
   Effect.scoped(
@@ -71,4 +74,4 @@ export const revokeConnectionDevice = (options: HostOptions) =>
       const { api } = yield* apiClient(yield* openLocalConnection(options.profile))
       yield* api.RevokeConnectionDevice({ commandId: commandId(), deviceId: options.revokeDeviceId ?? '' })
     }),
-  ).pipe(Effect.mapError(safeError))
+  ).pipe(Effect.mapError(safeError(options)))

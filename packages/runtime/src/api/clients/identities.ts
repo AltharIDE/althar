@@ -18,6 +18,7 @@ import { Ids, newId, now } from '@althar/domain'
 import { Clock, Context, Deferred, Effect, Layer, PubSub, Schema, Stream, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
+import { Database } from '@althar/persistence-sqlite'
 
 import { Instance } from '../../store/instance/instance'
 
@@ -57,9 +58,17 @@ export class ClientIdentities extends Context.Service<
       const revoked = yield* PubSub.sliding<string>(MAX_CLIENTS)
       const watchers = new Map<string, Set<Deferred.Deferred<void>>>()
       const challenges = new Map<string, { readonly challenge: ClientChallenge; readonly revision: number }>()
-      const find = (deviceId: string) => sql<RegisteredClient & { actorId: string }>`
+      const findOn = (client: SqlClient.SqlClient) => (deviceId: string) =>
+        client<RegisteredClient & { actorId: string }>`
       SELECT c.device_id, d.name, c.public_key, c.role, c.revision, c.created_at, c.revoked_at, c.actor_id
       FROM client_devices c JOIN devices d ON d.id = c.device_id WHERE c.device_id = ${deviceId}`
+      const find = findOn(sql)
+      /*
+       * A device's record as each of its calls is checked by: what was committed, on the store's readers, so no call of a
+       * paired device or another computer's socket waits for a write under way, nor holds the thread that answers the person.
+       * Taken out, it is so once `revoke` answers, which commits first: every call checked after reads it.
+       */
+      const committed = findOn((yield* Database.ReadLane).client)
       const list = (input: ClientListOptions = {}) =>
         Effect.gen(function* () {
           const options = yield* Schema.decodeUnknownEffect(ClientListOptions)(input).pipe(
@@ -177,7 +186,7 @@ export class ClientIdentities extends Context.Service<
             if (identity.actorId !== instance.personId || identity.deviceId !== instance.deviceId) return yield* authenticationFailed()
             return
           }
-          const [client] = yield* find(identity.deviceId)
+          const [client] = yield* committed(identity.deviceId)
           if (client === undefined || client.revokedAt !== null || client.actorId !== identity.actorId || client.role !== identity.role)
             return yield* codedError({ _tag: 'DeviceRefused', why: 'revoked' }, { reason: 'ClientRevoked' })
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))

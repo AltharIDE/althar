@@ -3,7 +3,22 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ANY_PROJECT, makeAgentWorkerPool, unreadyOf } from '../../src/agentRuns/agentRuns.ts'
 import { WORKER_VERSION_REFUSED } from '../../src/handshake/handshake.ts'
-import { Call, connect, ended, home, homeId, kinds, last, memoryLedger, projectId, send, workerId, type Hello } from './worker.ts'
+import {
+  Call,
+  connect,
+  connectionId,
+  current,
+  ended,
+  home,
+  homeId,
+  kinds,
+  last,
+  memoryLedger,
+  projectId,
+  send,
+  workerId,
+  type Hello,
+} from './worker.ts'
 
 /*
  * A worker as its home's pool knows it: its stream opens with a hello that says what it runs and what it is, the home
@@ -18,6 +33,7 @@ describe('a worker’s hello', () => {
   it('is answered, and lists the worker for its projects with what it said of itself', () => {
     const { pool, connections } = home()
     const call = connect(pool, {
+      ...current,
       capabilities: [
         { projectId, providerId: 'codex' },
         { projectId: otherProject, providerId: 'claude-code' },
@@ -28,7 +44,8 @@ describe('a worker’s hello', () => {
       release: '0.10.1',
       updatesOnRequest: true,
     })
-    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 1, leaseMs: 8_000, keepsHelpers: true })
+    // Its runs have no lease: they're its own.
+    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 2, leaseMs: 0, keepsHelpers: true })
     expect(connections).toEqual([['connected', workerId]])
     expect(pool.list(projectId)).toEqual([
       {
@@ -36,6 +53,7 @@ describe('a worker’s hello', () => {
         signedIn: ['codex'],
         capabilities: [expect.objectContaining({ projectId, providerId: 'codex' })],
         busy: false,
+        sideBySide: true,
         running: 0,
         capacity,
       },
@@ -51,6 +69,7 @@ describe('a worker’s hello', () => {
           { projectId: otherProject, providerId: 'claude-code' },
         ],
         busy: false,
+        sideBySide: true,
         running: 0,
         capacity,
       },
@@ -91,7 +110,10 @@ describe('a worker’s hello', () => {
     expect(refused({}, () => undefined)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
     expect(refused({ workerId: `wrk_${'8'.repeat(32)}` })).toEqual(identity)
     // A worker ahead of its home is told the home is the one to update (versions.test.ts says the rest).
-    expect(refused({ version: 2 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    expect(refused({ version: 3 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    // From version 2 it names its connection, as no older one does.
+    expect(refused({ ...current, connectionId: 'wcn_1' })).toEqual(invalid)
+    expect(refused({ connectionId })).toEqual(invalid)
     expect(refused({ capabilities: [] })).toEqual(invalid)
     expect(
       refused({
@@ -199,17 +221,83 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.relayNames).toEqual(Array.from({ length: 8 }, (_, n) => name(n + 1)))
   })
 
-  it('ends when its lease runs out between heartbeats', () => {
+  it('tells every worker where the home may be reached now, each address once and only an address, read again in a while', () => {
+    const { pool } = home()
+    let addresses = ['192.168.1.2:6770', '192.168.1.2:6770', 'not/an address:1', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770']
+    let reads = 0
+    pool.homeAddresses(() => {
+      reads += 1
+      return addresses
+    })
+    const call = connect(pool)
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(last(call, 'heartbeat').value.homeAddresses).toEqual(['192.168.1.2:6770', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770'])
+    // Its networks aren't read each second: the next heartbeat hears what was read.
+    addresses = ['10.0.0.9:6770']
+    send(call, { case: 'heartbeat', value: { sequence: 2 } })
+    expect([last(call, 'heartbeat').value.homeAddresses, reads]).toEqual([
+      ['192.168.1.2:6770', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770'],
+      1,
+    ])
+    // Given anew, they're read anew; where they can't be read, none are said, and a worker keeps those it has.
+    pool.homeAddresses(() => {
+      throw new Error('no networks')
+    })
+    send(call, { case: 'heartbeat', value: { sequence: 3 } })
+    expect(last(call, 'heartbeat').value.homeAddresses).toEqual([])
+  })
+
+  it('ends once its connection goes quiet between heartbeats: a worker of version 1’s, a stream each, sooner', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const { pool, connections } = home()
-      const call = connect(pool)
-      vi.advanceTimersByTime(7_000)
+      const call = connect(pool, current)
+      vi.advanceTimersByTime(14_000)
       send(call, { case: 'heartbeat', value: { sequence: 1 } })
-      vi.advanceTimersByTime(7_000)
+      vi.advanceTimersByTime(14_000)
       expect(ended(call)).toEqual([])
       vi.advanceTimersByTime(1_000)
-      expect(ended(call)).toEqual([{ code: status.DEADLINE_EXCEEDED, message: 'The agent worker lease expired.' }])
+      expect(ended(call)).toEqual([{ code: status.UNAVAILABLE, message: 'The worker’s connection went quiet.' }])
+      // Gone once no stream of it has come back in the time it has to connect again.
+      expect(connections).toEqual([['connected', workerId]])
+      vi.advanceTimersByTime(10_000)
+      expect(connections).toEqual([
+        ['connected', workerId],
+        ['disconnected', workerId],
+      ])
+      // An older worker renews its stream's lease with each heartbeat, for as long as it says it lasts: so does its home.
+      const older = connect(home().pool)
+      vi.advanceTimersByTime(7_000)
+      send(older, { case: 'heartbeat', value: { sequence: 1 } })
+      vi.advanceTimersByTime(7_999)
+      expect(ended(older)).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(ended(older)).toEqual([{ code: status.UNAVAILABLE, message: 'The worker’s connection went quiet.' }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('isn’t said gone where one run’s stream ends and the worker’s next says hello at once', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { pool, connections } = home()
+      const run = connect(pool, { sideBySide: true })
+      // A run's stream ended by the home's refusal, as a request of it that timed out did: the worker opens another at once.
+      run.emit('close')
+      expect(pool.connected()).toEqual([])
+      vi.advanceTimersByTime(1_000)
+      const again = connect(pool, { sideBySide: true })
+      vi.advanceTimersByTime(7_000)
+      send(again, { case: 'heartbeat', value: { sequence: 1 } })
+      vi.advanceTimersByTime(7_000)
+      expect(ended(again)).toEqual([])
+      expect(connections).toEqual([['connected', workerId]])
+      // Gone for good, it is said gone, the time it has to connect again after its last stream.
+      again.emit('close')
+      vi.advanceTimersByTime(9_999)
+      expect(connections).toEqual([['connected', workerId]])
+      vi.advanceTimersByTime(1)
       expect(connections).toEqual([
         ['connected', workerId],
         ['disconnected', workerId],
@@ -267,15 +355,23 @@ describe('a worker’s copy of each project’s history', () => {
 
 describe('removing a worker', () => {
   it('tells it the person removed it, and ends each of its streams', async () => {
-    const { pool, connections } = home()
-    const first = connect(pool, { sideBySide: true })
-    const second = connect(pool, { sideBySide: true })
-    expect(pool.remove(workerId)).toBe(true)
-    expect(kinds(first)).toContain('removed')
-    // The one told ends once the worker has its words.
-    await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
-    expect(pool.connected()).toEqual([])
-    expect(connections.at(-1)).toEqual(['disconnected', workerId])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { pool, connections } = home()
+      const first = connect(pool, { sideBySide: true })
+      const second = connect(pool, { sideBySide: true })
+      expect(pool.remove(workerId)).toBe(true)
+      expect(kinds(first)).toContain('removed')
+      // The one told ends once the worker has its words.
+      await vi.waitFor(() => expect([first.ended, second.ended]).toEqual([true, true]))
+      expect(pool.connected()).toEqual([])
+      // Said gone once no stream of it has come back in the time it has to connect again.
+      expect(connections.at(-1)).toEqual(['connected', workerId])
+      vi.advanceTimersByTime(10_000)
+      expect(connections.at(-1)).toEqual(['disconnected', workerId])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does nothing for a worker that isn’t connected', () => {
@@ -292,7 +388,11 @@ describe('whether a worker is ready for an agent', () => {
     expect(unreadyOf({ ...readiness, sandbox: { starts: false, problem: 'NoBubblewrap' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(readiness, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
+    // In the agent's own words where its check said them, never sending the person back to where they came from.
+    expect(unreadyOf(readiness, 'claude-code')).toBe('The worker hasn’t started this agent once yet.')
+    expect(
+      unreadyOf({ ...readiness, agents: [{ providerId: 'claude-code', starts: false, problem: 'Not logged in.' }] }, 'claude-code'),
+    ).toBe('This agent couldn’t start on the worker: Not logged in.')
     expect(unreadyOf(readiness, 'codex')).toBeUndefined()
   })
 })

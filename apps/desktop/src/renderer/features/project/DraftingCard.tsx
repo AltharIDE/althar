@@ -5,6 +5,7 @@ import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui/coordi
 
 import { useModelNames, useStepEfforts } from '../../shared/models/modelNames'
 import { stepText } from '../../shared/tasks/steps'
+import { presetNameOf } from '../../shared/words/presets'
 import type { TaskCardContent } from '../../shared/thread/thread'
 
 /*
@@ -68,7 +69,7 @@ export function DraftingCard({
     <TaskLaunch
       task={draft.slug ?? ''}
       title={draft.title ?? ''}
-      {...(draft.preset === null ? {} : { preset: draft.preset })}
+      {...(draft.preset === null ? {} : { preset: draft.preset, presetLabel: presetNameOf(draft.preset) })}
       project={project}
       steps={steps}
       picker={() => null}

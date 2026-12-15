@@ -24,7 +24,7 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-3);
   color: var(--t-2);
-  animation: sent 160ms var(--ease) 1s both;
+  animation: sent var(--enter) var(--ease-out) 1s both;
 }
 @keyframes sent {
   from {
@@ -48,10 +48,11 @@
   color: var(--danger);
 }
 .queued .at {
-  animation: appear 160ms var(--ease) 1s both;
+  animation: appear var(--enter) var(--ease-out) 1s both;
 }
 .undo {
   opacity: 0;
+  transition: opacity var(--fast) var(--ease);
 }
 .you:hover .undo,
 .you:focus-within .undo {
@@ -109,7 +110,7 @@
   color: var(--t-3);
   transition:
     box-shadow var(--fast) var(--ease),
-    transform var(--fast) var(--ease);
+    transform var(--press) var(--ease-out);
 }
 .chip:hover {
   box-shadow:
@@ -117,7 +118,7 @@
     var(--lift-2);
 }
 .chip:active {
-  transform: translateY(1px);
+  transform: scale(var(--scale-press));
 }
 .icon {
   display: grid;
@@ -157,6 +158,11 @@
   opacity: 1;
 }
 
+/* an image's chip and its Download over it */
+.held {
+  position: relative;
+  display: inline-flex;
+}
 .image {
   height: auto;
   width: 120px;

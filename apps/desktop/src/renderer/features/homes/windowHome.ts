@@ -1,4 +1,5 @@
 import { socketCanCall } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -45,4 +46,4 @@ export const useWindowHome = (): WindowHomeName => {
   return { name: text.thisHome, standalone: true, ...may }
 }
 
-const text = { thisHome: 'This home' }
+const text = words.app.connections.windowHome

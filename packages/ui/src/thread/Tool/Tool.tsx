@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { ToolKind, ToolState, unreachable } from '../../foundations/vocabulary'
@@ -69,24 +71,9 @@ export function glyphOf(kind: ToolKind): IconName {
   }
 }
 
-export interface ToolText {
-  copy: Partial<CopyButtonText>
-  /** After a declined call. */
-  declined: string
-  /** After a cancelled call. */
-  cancelled: string
-  /** The name of the link on the target. */
-  openTarget: (target: string) => string
-  exit: (code: number) => string
-}
+export type ToolText = Omit<Words['kit']['thread']['tool'], 'copy'> & { copy: Partial<CopyButtonText> }
 
-export const toolText: ToolText = {
-  copy: { copy: 'Copy command' },
-  declined: 'Denied',
-  cancelled: 'Stopped',
-  openTarget: (target) => `Open ${target}`,
-  exit: (code) => `exit ${code}`,
-}
+export const toolText: ToolText = words.kit.thread.tool
 
 export interface ToolProps extends Disclosable {
   kind: ToolKind
@@ -101,6 +88,11 @@ export interface ToolProps extends Disclosable {
   state?: ToolState
   /** For a declined call: who refused it and why, in a few words, after "Denied". Absent where the person refused it. */
   why?: string
+  /**
+   * Where the person allowed or denied it, where that wasn't here: the device, by its name, or the command line. Said
+   * quietly, as it ran or after "Denied", and cut short with the whole of it on hover where the row is narrow.
+   */
+  answeredFrom?: string
   took?: string
   /** For a command: what Copy puts on the clipboard. */
   copy?: string
@@ -127,6 +119,7 @@ export function Tool({
   exit,
   state = ToolState.Done,
   why,
+  answeredFrom,
   took,
   copy,
   sheet,
@@ -167,17 +160,24 @@ export function Tool({
       )}
     </>
   )
+  const declined = state === ToolState.Declined
+  const from = answeredFrom === undefined ? undefined : declined ? t.deniedFrom(answeredFrom) : t.allowedFrom(answeredFrom)
   const note = (
-    <span className={s.meta}>
+    <span className={cx(s.meta, from !== undefined && s.yields)}>
       {state === ToolState.Failed && exit !== undefined && <span className={s.exit}>{t.exit(exit)}</span>}
-      {state === ToolState.Declined && <span className={s.said}>{t.declined}</span>}
-      {state === ToolState.Declined && why && (
+      {declined && <span className={s.said}>{t.declined}</span>}
+      {declined && why && (
         <span className={s.why} title={why}>
           {why}
         </span>
       )}
       {state === ToolState.Cancelled && <span className={s.said}>{t.cancelled}</span>}
       {meta}
+      {from !== undefined && (
+        <span className={cx(s.from, declined && s.why)} title={from}>
+          {from}
+        </span>
+      )}
       {took && <span className={s.took}>{took}</span>}
     </span>
   )

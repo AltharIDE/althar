@@ -182,7 +182,7 @@ describe('the home', () => {
     const onTask = vi.fn()
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home onTask={onTask} />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     expect(within(needs).getByText('npm publish')).toBeTruthy()
     expect(within(needs).getByText('Claude Code closed before finishing the step.')).toBeTruthy()
     // A change on its branch says its size; tasks are named by their titles alone, never their slugs.
@@ -297,7 +297,7 @@ describe('the home', () => {
     })
     const onTask = vi.fn()
     withServices(<Home onTask={onTask} />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     const line = (title: string) => within(within(needs).getByRole('article', { name: title }))
     expect(line('Good to merge').getByText('api #21 · All 5 checks passed · +12 −3')).toBeTruthy()
     expect(line('Commits to push').getByText('api #22 · All 5 checks passed · +12 −3')).toBeTruthy()
@@ -327,7 +327,7 @@ describe('the home', () => {
   it('denies where it is', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(needs).getAllByRole('button', { name: 'Deny' })[0]!)
     expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'reject' })
     expect(await within(needs).findByRole('article', { name: 'Run npm publish', description: 'Denied Once · in halyard' })).toBeTruthy()
@@ -341,7 +341,7 @@ describe('the home', () => {
     }
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [publish] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     expect(within(needs).getByText('Althar stopped unexpectedly twice while this step ran.')).toBeTruthy()
   })
 
@@ -354,7 +354,7 @@ describe('the home', () => {
     }
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [offered] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(needs).getByRole('button', { name: 'More answers' }))
     expect(screen.getByText('Kept in halyard’s rules')).toBeTruthy()
     await userEvent.click(screen.getByRole('menuitem', { name: 'Always allow commands starting “npm test”' }))
@@ -367,7 +367,7 @@ describe('the home', () => {
   it('denies from a permission’s card with what to do instead', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [permission] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(needs).getByRole('button', { name: 'More answers' }))
     // Kept for the person by the always-ask list, and offered no always by the runtime: the note alone.
     expect(screen.getAllByRole('menuitem')).toHaveLength(1)
@@ -383,7 +383,7 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [permission] })) })
     vi.mocked(client.answer).mockRejectedValueOnce(new ApiError({ reason: 'AttentionClosed', message: 'That call was already answered.' }))
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(needs).getByRole('button', { name: 'Allow once' }))
     expect(await screen.findByText('That call was already answered.')).toBeTruthy()
     expect(await within(needs).findByRole('button', { name: 'Allow once' })).toBeTruthy()
@@ -397,7 +397,7 @@ describe('the home', () => {
     // The work in progress is in its project's row, which says only what is off: the one waiting. The stopped one waits on the
     // person, in Needs you, as on its board.
     expect(within(projects).getByText('1 waiting')).toBeTruthy()
-    const needs = screen.getByRole('region', { name: /needs? you/ })
+    const needs = screen.getByRole('region', { name: 'Needs you' })
     expect(within(needs).queryByRole('article', { name: 'Stopped work' })).toBeNull()
     // Which agents are signed in is for settings, not the home.
     expect(within(projects).queryByText(/Claude Code|Codex|OpenCode/)).toBeNull()
@@ -414,22 +414,25 @@ describe('the home', () => {
       projectId: 'p1',
     }
     let calls: ReadonlyArray<HomeCall> = [permission, later]
-    const { client, emit } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), tasks: [], calls })) })
+    const getHome = vi.fn(async () => ({ ...busy(), tasks: [], calls }))
+    const { client, emit } = fakeClient({ getHome })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
-    expect(screen.getByText('in halyard and kestrel')).toBeTruthy()
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     await userEvent.click(
       within(within(needs).getByRole('article', { name: 'Run npm publish' })).getByRole('button', { name: 'Allow once' }),
     )
-    // The runtime has closed it: read again, the line stays first, where it was, and only kestrel still waits.
+    // The runtime has closed it: read again, the line stays first, where it was, and only kestrel's still waits.
     calls = [later]
+    const read = getHome.mock.calls.length
     act(() => emit(changed('card', 't3', 'th3', 'p2')))
-    await waitFor(() => expect(screen.getByText('in kestrel')).toBeTruthy())
-    expect(
-      within(needs)
-        .getAllByRole('article')
-        .map((line) => line.getAttribute('aria-describedby') === null),
-    ).toEqual([false, true])
+    await waitFor(() => expect(getHome.mock.calls.length).toBeGreaterThan(read))
+    await waitFor(() =>
+      expect(
+        within(needs)
+          .getAllByRole('article')
+          .map((line) => line.getAttribute('aria-describedby') === null),
+      ).toEqual([false, true]),
+    )
     expect(within(needs).getByRole('article', { name: 'Run npm publish', description: 'Allowed Once · in halyard' })).toBeTruthy()
   })
 
@@ -447,7 +450,7 @@ describe('the home', () => {
     const kept = task({ taskId: 't22', threadId: 'th22', title: 'Prototype the tabs', slug: 'tabs', phase: 'kept', kind: 'plain' })
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...one, tasks: [...one.tasks, finished, kept] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     expect(within(needs).getByRole('article', { name: 'Name it better' })).toBeTruthy()
     const line = within(within(needs).getByRole('article', { name: 'Which partners call v1?' }))
     expect(line.getByText('Finished')).toBeTruthy()
@@ -483,7 +486,7 @@ describe('the home', () => {
     })
     const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...one, tasks: [...one.tasks, drafted] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     const line = within(needs).getByRole('article', { name: 'Review #1199' })
     expect(within(line).getByText('Review drafted')).toBeTruthy()
     expect(within(line).getByText('api #1199 · by ninemate · 3 findings')).toBeTruthy()
@@ -496,14 +499,14 @@ describe('the home', () => {
       getHome: vi.fn(async () => ({ ...one, calls: [{ ...permission, id: 'a7', threadId: 'th7', taskTitle: 'Waits on a call' }] })),
     })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     const projects = screen.getByRole('complementary', { name: 'Projects' })
     expect(within(projects).queryByText(/waiting/)).toBeNull()
     await userEvent.click(within(needs).getByRole('button', { name: 'Allow once' }))
     expect(await within(projects).findByText('1 waiting')).toBeTruthy()
   })
 
-  it('says under its project what tasks waiting for a free agent wait for, and doesn’t count them as moving', async () => {
+  it('says under its project what tasks waiting for a free agent wait for', async () => {
     const queued = { busy: 4, atOnce: 4 }
     const { client } = fakeClient({
       getHome: vi.fn(async () =>
@@ -520,8 +523,6 @@ describe('the home', () => {
     withServices(<Home />, client)
     const projects = await screen.findByRole('complementary', { name: 'Projects' })
     expect(within(projects).getByText('2 waiting · 4 agents busy')).toBeTruthy()
-    // Only the one at work moves.
-    expect(screen.getByText('1 task moving in 1 project.')).toBeTruthy()
   })
 
   it('says under each project what its own waiting tasks wait for: a worker, this computer, or only how many', async () => {
@@ -632,21 +633,24 @@ describe('the home', () => {
     act(() => void window.dispatchEvent(new Event('pagehide')))
   })
 
-  it('rests when nothing waits and nothing is in progress, and offers a new project’s coordinator', async () => {
-    const onTalk = vi.fn()
+  it('rests with the place to ask when nothing waits on you, and nothing under it', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [halyard] })) })
-    withServices(<Home onTalk={onTalk} />, client)
-    expect(await screen.findByRole('heading', { name: 'Nothing in halyard yet' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Talk to halyard’s coordinator' }))
-    expect(onTalk).toHaveBeenCalledWith('p2')
+    withServices(<Home />, client)
+    // On a home with no chats of its own, what is asked goes to the first project.
+    expect(await screen.findByRole('textbox', { name: 'Ask anything in halyard' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Ask Althar to / })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull()
     expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByText('No tasks yet')).toBeTruthy()
   })
 
-  it('says nothing needs you once its projects have had work', async () => {
-    const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
-    withServices(<Home />, client)
-    expect(await screen.findByRole('heading', { name: 'Nothing needs you' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /^Talk to/ })).toBeNull()
+  it('opens a project’s conversation from its row’s menu', async () => {
+    const onTalk = vi.fn()
+    const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [project, halyard] })) })
+    withServices(<Home onTalk={onTalk} />, client)
+    const list = await screen.findByRole('complementary', { name: 'Projects' })
+    await userEvent.click(within(list).getByRole('button', { name: 'Manage halyard' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Conversation' }))
+    expect(onTalk).toHaveBeenCalledWith('p2')
   })
 
   it('starts a new project in a tab of its own, with any folders dropped on it', async () => {

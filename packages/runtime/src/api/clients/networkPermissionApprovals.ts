@@ -4,7 +4,7 @@ import { Clock, Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { ApiCommands } from './apiCommands'
-import { CurrentClient } from '../../store/instance/clientContext'
+import { CurrentClient, senderOf } from '../../store/instance/clientContext'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
 import { Permissions } from '../../policy/permissions/permissions'
@@ -91,7 +91,8 @@ export const networkPermissionApprovals = (origin: URL, credentials: ApprovalCre
             if ((yield* Clock.currentTimeMillis) >= expiresAt) return yield* unavailable()
             yield* identities.check(identity)
             const said = yield* envelope('attention.answer', decision, commandId).pipe(Effect.provideService(CurrentClient, identity))
-            yield* permissions.answer({ ...decision, envelope: said }).pipe(Effect.mapError(unavailable))
+            // Kept as from the device that asked for the confirmation, over the connection it asked on.
+            yield* permissions.answer({ ...decision, envelope: said, sender: senderOf(identity) }).pipe(Effect.mapError(unavailable))
           }),
         })
       }).pipe(Effect.mapError(unavailable))

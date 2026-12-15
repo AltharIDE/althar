@@ -775,6 +775,27 @@ describe('GitLab as a code host', () => {
     }),
   )
 
+  it.effect('says who made a commit as git names them: a bot by the address GitLab gives its access tokens and service accounts', () =>
+    Effect.gen(function* () {
+      const commit = (name: string, email: string) => ({ json: { id: 'abc', author_name: name, author_email: email } })
+      const { host } = gitlab([
+        ['GET', `${PROJECT}/repository/commits/token`, commit('Claude', 'project_34675721_bot_3f9a0c@noreply.gitlab.com')],
+        ['GET', `${PROJECT}/repository/commits/older`, commit('Fixer', 'project34675721_bot2@noreply.gitlab.example.com')],
+        ['GET', `${PROJECT}/repository/commits/service`, commit('CI', 'service_account_group_7_8c1d@noreply.gitlab.com')],
+        ['GET', `${PROJECT}/repository/commits/mine`, commit('You Person', 'you@x')],
+      ])
+      assert.deepStrictEqual(yield* host.madeBy(repository, 'token'), {
+        id: 'project_34675721_bot_3f9a0c@noreply.gitlab.com',
+        login: 'Claude',
+        name: 'Claude',
+        bot: true,
+      })
+      assert.isTrue((yield* host.madeBy(repository, 'older'))?.bot)
+      assert.isTrue((yield* host.madeBy(repository, 'service'))?.bot)
+      assert.isFalse((yield* host.madeBy(repository, 'mine'))?.bot)
+    }),
+  )
+
   it.effect('says why it can’t merge, in GitLab’s words', () =>
     Effect.gen(function* () {
       const statuses = ['ci_must_pass', 'need_rebase', 'something_new']

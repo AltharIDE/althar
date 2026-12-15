@@ -1,5 +1,7 @@
 import { Children, type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -12,7 +14,8 @@ import { Delta, type ChangedFile } from '../../primitives/FileChanges/FileChange
 import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Spinner } from '../../primitives/Spinner/Spinner'
-import { type ChangeReview, ChangeFiles, ChangeReviewLine, type ChangeSetText, ChecksLine, changeSetText } from './ChangeSet'
+import { type ChangeReview, ChangeFiles, ChangeReviewLine, ChecksLine } from './ChangeSet'
+import type { ChecksWent } from './MergeNeeds'
 import s from './ChangeSet.module.css'
 import t from './ChangeTrack.module.css'
 
@@ -50,80 +53,23 @@ export interface TrackStop {
   target?: string
   /** Its host's checks; without them, no line for them. */
   checks?: readonly ChangeCheck[]
+  /** How its checks went, said on their line once it says they passed, and once it merged. */
+  went?: ChecksWent
   /** Its host says it conflicts with its target, so it can't merge until its branch is brought up to date. */
   conflicts?: boolean
   /** Why its host refused to merge it, where it did. */
   refused?: string
+  /** Its branch parted from it, so no plain push goes up: what puts it right, pressed on its line. */
+  parted?: ReactNode
   /** Its files, by their paths in its repository. */
   files: readonly ChangedFile[]
   /** Its folder in the task's worktree, which a file's path there starts with; without it, a file's path is its path in it. */
   folder?: string
 }
 
-export interface ChangeTrackText extends Pick<
-  ChangeSetText,
-  | 'label'
-  | 'noChecks'
-  | 'checksPassed'
-  | 'checksFailed'
-  | 'checksRunning'
-  | 'checksHeld'
-  | 'reviewed'
-  | 'files'
-  | 'diff'
-  | 'openFile'
-  | 'more'
-  | 'fewer'
-> {
-  /** The track, read out. */
-  order: string
-  /** Said beside its pull request where it is a draft or in its branch's merge queue; the rest its line says. */
-  draft: string
-  queued: string
-  /** A pull request by its repository and number: engine !52. */
-  named: (name: string, number: string) => string
-  onHostLabel: (name: string, number: string, host: string) => string
-  /** Its checks, read out: whose they are. */
-  checksOf: (name: string) => string
-  merged: (target: string) => string
-  merging: (target: string) => string
-  /** Waiting on the one before it, by name. */
-  after: (name: string) => string
-  conflicts: (target: string) => string
-  /** Its host refused it, and why, where it said. */
-  refused: (why: string | undefined) => string
-  /** Its files, all of them or one repository's: the choice, read out, and its first option. */
-  filesOf: string
-  all: string
-}
+export type ChangeTrackText = Words['kit']['outputs']['changeTrack']
 
-export const changeTrackText: ChangeTrackText = {
-  label: changeSetText.label,
-  noChecks: changeSetText.noChecks,
-  checksPassed: changeSetText.checksPassed,
-  checksFailed: changeSetText.checksFailed,
-  checksRunning: (passed, total) => `${passed} of ${total} checks passed`,
-  checksHeld: changeSetText.checksHeld,
-  reviewed: changeSetText.reviewed,
-  files: changeSetText.files,
-  diff: changeSetText.diff,
-  openFile: changeSetText.openFile,
-  more: changeSetText.more,
-  fewer: changeSetText.fewer,
-  order: 'In the order they merge',
-  draft: 'Draft',
-  queued: 'In the merge queue',
-  named: (name, number) => `${name} ${number}`,
-  onHostLabel: (name, number, host) => `Open ${name} ${number} on ${host}`,
-  checksOf: (name) => `${name}’s checks`,
-  merged: (target) => `Merged into ${target}`,
-  merging: (target) => `Merging into ${target}`,
-  after: (name) => `Merges after ${name}`,
-  conflicts: (target) => `Conflicts with ${target}`,
-  refused: (why) => (why === undefined || why === '' ? 'Not merged' : `Not merged: ${why}`),
-  filesOf: 'Files of',
-  all: 'All',
-}
+export const changeTrackText: ChangeTrackText = words.kit.outputs.changeTrack
 
 export interface ChangeTrackProps {
   /** Its repositories, in the order they merge. */
@@ -253,7 +199,8 @@ export function ChangeTrack({
 /** What stops it, where something does: its host refused it, it conflicts, or a check failed. */
 const stoppedOf = (stop: TrackStop) =>
   stop.standing === 'refused' ||
-  (stop.standing !== 'merged' && (stop.conflicts === true || (stop.checks ?? []).some((check) => check.state === CheckState.Failed)))
+  (stop.standing !== 'merged' &&
+    (stop.parted !== undefined || stop.conflicts === true || (stop.checks ?? []).some((check) => check.state === CheckState.Failed)))
 
 /** How its stop is drawn: filled once merged, red where it is stopped, dashed while a draft. */
 const nodeOf = (stop: TrackStop) =>
@@ -310,27 +257,32 @@ function Name({ stop, w }: { stop: TrackStop; w: ChangeTrackText }) {
   )
 }
 
-/** Its one line: what stops it first, else how its checks stand, opening to them. */
+/** Its one line: what stops it first, else how its checks stand, opening to them; merged, how its checks went, where known. */
 function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop | undefined; target: string; w: ChangeTrackText }) {
-  const said = (tone: string, mark: ReactNode, words: string) => (
+  const said = (tone: string, mark: ReactNode, words: string, how?: ReactNode) => (
     <p className={cx(s.line, t.sentence, tone)}>
       <span className={s.mark}>{mark}</span>
-      <span className={t.said}>{words}</span>
+      <span className={t.said}>
+        {words}
+        {how !== undefined && <span className={s.went}>{how}</span>}
+      </span>
     </p>
   )
   switch (stop.standing) {
     case 'merged':
-      return said(s.good, <Icon name="check" size={12} />, w.merged(target))
+      return said(s.good, <Icon name="check" size={12} />, w.merged(target), stop.went === undefined ? undefined : w.went(stop.went))
     case 'merging':
       return said(s.quiet, <Dash />, w.merging(target))
     case 'waiting':
       return said(s.quiet, <Dash />, before === undefined ? w.merging(target) : w.after(before.name))
     case 'refused':
-      return said(s.bad, <Icon name="close" size={12} />, w.refused(stop.refused))
+      // Parted too, what puts that right stays on its line.
+      return said(s.bad, <Icon name="close" size={12} />, w.refused(stop.refused), stop.parted)
     default:
+      if (stop.parted !== undefined) return said(s.bad, <Icon name="close" size={12} />, w.parted, stop.parted)
       if (stop.conflicts === true) return said(s.bad, <Icon name="close" size={12} />, w.conflicts(target))
       if (stop.checks === undefined) return null
-      return <ChecksLine checks={stop.checks} t={{ ...w, checks: w.checksOf(stop.name) }} />
+      return <ChecksLine checks={stop.checks} went={stop.went} t={{ ...w, checks: w.checksOf(stop.name) }} />
   }
 }
 

@@ -1,4 +1,5 @@
-import type { LineComment } from '@althar/contracts'
+import type { LineComment, SessionSummary } from '@althar/contracts'
+import { type PickSource, quoteInto } from '@althar/ui/composer'
 
 import {
   canvasCommentsOf,
@@ -10,11 +11,12 @@ import {
   toLineComment,
   withComments,
 } from '../composer/comments'
-import { draftOf, setDraftDictated, useSetDraft } from '../composer/drafts'
+import { draftHistory, draftOf, focusDraft, setDraftDictated, useSetDraft } from '../composer/drafts'
 import { withQueued } from '../items/items'
 import type { Choice } from '../models/models'
 import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../composer/useAttachments'
 import type { Lead } from './useLead'
+import { usePicks } from './usePicks'
 
 /*
  * What the person says in a conversation's composer, the same in every one:
@@ -23,7 +25,8 @@ import type { Lead } from './useLead'
  * over where one is (useLead), else as its screen sends it; and a message
  * waiting its turn, taken back to change, or sent now. What Althar doesn't
  * take goes back in the composer as it was: words, images, comments, and the
- * agent picked.
+ * agent picked. Words an agent said, quoted from its thread, go in at the
+ * caret, unsent.
  */
 
 /** What a composer holds, taken from it as one message. */
@@ -111,9 +114,24 @@ export interface Composer {
    * taken back to change does.
    */
   readonly sendQueuedNow: (id: string, queued: ReadonlyArray<Queued>) => void
+  /**
+   * Puts words an agent said in the composer at once, quoted, ahead of where its caret was, and gives it the focus with the
+   * caret under them: a step Undo takes back whole. Nothing is sent.
+   */
+  readonly quote: (words: string) => void
+  /**
+   * What a `/` at the start of a word picks, for the composer (`picks`): the skills and commands of the agent it sends to.
+   * Each pick sent goes as that agent names it (`/name`, Codex's `$name`); given back, it is as it was written.
+   */
+  readonly picks: ReadonlyArray<PickSource>
+  /** The words with each pick in them as the agent names it, for what the screen sends itself (a new aside's first words). */
+  readonly saidAs: (words: string) => string
 }
 
-/** The composer of a conversation: its draft's key (drafts.ts), its images and files, who leads it, and its conversation. */
+/**
+ * The composer of a conversation: its draft's key (drafts.ts), its images and files, who leads it, and its conversation,
+ * with its thread and the session holding it, once there are.
+ */
 export const useComposer = (
   draft: string,
   images: Attachments,
@@ -123,11 +141,19 @@ export const useComposer = (
     readonly sendQueuedNow: (itemId: string, body: string, images?: Outgoing, unsent?: () => void) => void
     readonly handOver: (choice: Choice, body: string, images?: Outgoing) => Promise<boolean>
   },
+  about: {
+    readonly threadId: string | null
+    readonly session: SessionSummary | null
+    /** The agent what is said next goes to, as the screen's picker says it: whether its session is on the thread or not. */
+    readonly agentId: string | null
+  },
 ): Composer => {
   const setDraft = useSetDraft(draft)
+  const picks = usePicks(about.threadId, about.agentId, about.session)
 
   const submit = (body: string, now: boolean, { receiver, deliver, taken, linesKept }: Sending) => {
-    const message = takeMessage(draft, images, receiver, body)
+    // Its picks as the agent names them; what goes back to the composer is as the person wrote it.
+    const message = takeMessage(draft, images, receiver, picks.said(body))
     if (message === null) return
     setDraft('')
     taken?.()
@@ -189,5 +215,11 @@ export const useComposer = (
     })
   }
 
-  return { submit, edit, sendQueuedNow }
+  const quote = (words: string) => {
+    const put = quoteInto(draftHistory(draft), draftOf(draft).text, words)
+    setDraft(put.text)
+    focusDraft(draft, put.start)
+  }
+
+  return { submit, edit, sendQueuedNow, quote, picks: picks.sources, saidAs: picks.said }
 }

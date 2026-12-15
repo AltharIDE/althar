@@ -70,7 +70,7 @@ test('a home’s window opens a terminal on the home, which runs what is typed',
     daemon.once('error', () => done())
   })
   const repo = repository(root)
-  const { electronApp, page } = await launch(root, { ALTHAR_API_SOCKET: '1' }).catch(async (error: unknown) => {
+  const { electronApp, page } = await launch(root).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     throw error

@@ -6,7 +6,7 @@ import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { fakeCloud } from './fakeCloud'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { launch, openFirstProject, sizeWindow, still, withFeatures } from './support'
 
 /*
  * The person's Althar account in the built app, against Althar Cloud faked on this computer (fakeCloud.ts): signed in
@@ -27,6 +27,8 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
   const cloud = await fakeCloud()
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
+  // Accounts are behind their feature flag, off until they ship: on here, as a build from source's Feature flags menu turns them on.
+  withFeatures(home, { accounts: true })
   const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
   const main = page.getByRole('main')
   const banner = page.getByRole('status').filter({ hasText: 'Your account will be deleted on' })
@@ -43,6 +45,11 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
   }
   try {
     await sizeWindow(electronApp, page, 1180, 800)
+    // A first run meets the door before the welcome, and goes on with no account.
+    await expect(page.getByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'What an Althar account brings' }).getByRole('listitem')).toHaveCount(4)
+    await shoot(page, 'account-00-door')
+    await page.getByRole('button', { name: /^Use Althar on this / }).click()
     await openFirstProject(electronApp, page, repo)
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('button', { name: /^Sign in to Althar/ }).click()

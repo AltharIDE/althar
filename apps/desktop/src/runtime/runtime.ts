@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -19,6 +20,7 @@ import { runtimeFacts, runtimeNames } from './facts'
 import { agentsLog, stdoutLogger } from './logging'
 import { type Device, deviceHere } from './onDevice'
 import { phonesIn, tlsHere } from './phones'
+import { localSocket } from './localSocket'
 import { relayCloudOf, relayIn } from './relay'
 import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
@@ -30,6 +32,9 @@ import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
+// The worker release built from the same commit as this app (apps/host's package): the one its workers run.
+import hostPackage from '../../../host/package.json'
+import { said, sayIn } from '../startup/language'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -134,6 +139,18 @@ const appFetch: Fetch = async (input, init) => {
   )
 }
 
+/*
+ * What the person calls this computer, for the place their chats with no project go: on a Mac, the name System Settings
+ * gives it, else its host name, as elsewhere. Read off the thread from the moment the runtime starts.
+ */
+const computerName = new Promise<string>((resolve) => {
+  if (process.platform !== 'darwin') return resolve(hostname())
+  execFile('scutil', ['--get', 'ComputerName'], { timeout: 2_000 }, (error, stdout) => {
+    const name = error === null ? stdout.trim() : ''
+    resolve(name === '' ? hostname() : name)
+  })
+})
+
 /** OpenRouter's public list of models, with each one's scores and prices (ADR-015). */
 const MODEL_LIST = 'https://openrouter.ai/api/v1/models'
 
@@ -175,6 +192,8 @@ const options = {
     ? {}
     : { storage: { profile, logs: process.env.ALTHAR_LOGS } }),
   accountsRoot: join(profile, 'accounts'),
+  // The person's Althar account, only where its feature flag is on, as the main process says (main/preferences/featureFlags.ts).
+  accounts: process.env.ALTHAR_ACCOUNTS === '1',
   // Pictures agents hand back and what commands print, by digest; the main process serves the pictures from here.
   artifactsRoot: join(profile, 'artifacts'),
   // Agents the person asked Althar to download, kept in the profile, never on their PATH.
@@ -248,6 +267,11 @@ interface ClientPort {
 }
 const early: Array<ClientPort> = []
 let accept = (port: Port, role: ClientPort['role']) => void early.push({ port, role })
+/* Whether the command line's socket is open, as the main process says, once the runtime can open it (localSocket.ts). */
+let socketReady: (change: (on: boolean) => Effect.Effect<void>) => void = () => {}
+const socket = new Promise<(on: boolean) => Effect.Effect<void>>((resolve) => {
+  socketReady = resolve
+})
 /* The runtime as its host has it, for the main process's requests to reach. */
 let isReady: (host: Host) => void = () => {}
 let readyNow = false
@@ -320,7 +344,8 @@ const program = Effect.gen(function* () {
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
   const workerHome = yield* workersForProfile(
-    { profile, worktrees: options.worktreeRoot },
+    // Its workers, brought to the worker release built beside this app as they connect: one release for both.
+    { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
       parent.postMessage({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
     },
@@ -328,6 +353,11 @@ const program = Effect.gen(function* () {
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
   const workerOptions = { workers: workerHome.execution }
+  // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
+  // tests' is named as a test says, else Test Mac, never the computer running them.
+  const ownComputer = {
+    name: fake === undefined ? yield* Effect.promise(() => computerName) : (process.env.ALTHAR_COMPUTER_NAME ?? 'Test Mac'),
+  }
   const host = yield* startup(
     'services',
     startHost(
@@ -336,6 +366,7 @@ const program = Effect.gen(function* () {
           ? {
               ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
               ...workerOptions,
+              ownComputer,
               ...signIns,
               secrets,
               fetch: appFetch,
@@ -345,13 +376,12 @@ const program = Effect.gen(function* () {
               ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
               ...fakeHost,
             }
-          : { ...options, ...fake, ...workerOptions },
+          : { ...options, ...fake, ...workerOptions, ownComputer },
       ),
     ).pipe(
       Effect.catchTags({
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
-        ForeignKeyViolations: (failure) =>
-          storeStopped('moving', failure.backup, `Rows in ${failure.tables.join(', ')} point at rows that aren’t there.`),
+        ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, said().store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
         DatabaseInUse: () => profileInUse((message) => parent.postMessage(message)),
       }),
@@ -376,9 +406,8 @@ const program = Effect.gen(function* () {
   yield* Effect.logInfo('Runtime ready').pipe(Effect.annotateLogs({ version: options.appVersion, pid: process.pid }))
   // The log says when the runtime's thread ran late, and which window's calls took long (lag.ts), packaged or not.
   if (lagLogged()) yield* watchLag()
-  // Socket access is opt-in; its private descriptor grants only the restricted socket role.
-  if (process.env.ALTHAR_API_SOCKET === '1')
-    yield* host.listenLocal(profile).pipe(Effect.catch((error) => Effect.logWarning('The private local API could not start', error)))
+  // The command line's private socket, open unless the person turned it off, as the main process says (localSocket.ts).
+  socketReady(yield* localSocket(profile, host))
   yield* Effect.forkScoped(
     Stream.runForEach(host.usage, ({ event, at }) => Effect.sync(() => parent.postMessage({ type: 'usage', usage: event, usageAt: at }))),
   )
@@ -487,6 +516,11 @@ const tellOnline = (online: boolean) => void ready.then((host) => Effect.runProm
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
 const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
+/** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
+const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
+/** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
+const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
+
 parent.on('message', (message) => {
   const data = message.data as {
     readonly type?: string
@@ -503,8 +537,10 @@ parent.on('message', (message) => {
     readonly on?: boolean
     readonly owners?: unknown
     readonly chosen?: unknown
+    readonly locale?: unknown
   } | null
   const port = message.ports[0]
+  if (data?.type === 'language' && typeof data.locale === 'string') sayIn(data.locale)
   if (data?.type === 'sealed' && data.requestId !== undefined) {
     answerSealed(data.requestId, data)
   }
@@ -525,6 +561,8 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  if (data?.type === 'accounts' && typeof data.on === 'boolean') tellAccounts(data.on)
+  if (data?.type === 'command-line' && typeof data.on === 'boolean') tellCommandLine(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
   // The person chose another place for new tasks' folders, or the default again (null).
   if (data?.type === 'task-root' && (data.chosen === null || (typeof data.chosen === 'string' && isAbsolute(data.chosen))))

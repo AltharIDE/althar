@@ -309,6 +309,104 @@ describe('what an agent does beyond the repository, in the thread', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('says how far an agent’s own compaction took the context, from what it said before and after, and never a wrong figure', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const record = recorder(where)
+      const compacted = () => Effect.map(notices(where.threadId), (said) => said.filter((one) => one['role'] === 'compacted'))
+      // Its own, mid-turn: no compaction Althar asked for.
+      yield* record.record({ _tag: 'ContextUsage', used: 412_000, size: 1_000_000 })
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a1', status: 'in_progress' })
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a1', status: 'completed' })
+      assert.notExists(read('notice', (yield* compacted())[0])?.['description'])
+      yield* record.record({ _tag: 'ContextUsage', used: 38_000, size: 1_000_000 })
+      assert.strictEqual(read('notice', (yield* compacted())[0])?.['description'], '412k → 38k tokens')
+      // Where the context after isn't lower, the line says nothing rather than a wrong number.
+      yield* record.record({ _tag: 'Compaction', compactionId: 'a2', status: 'completed' })
+      yield* record.record({ _tag: 'ContextUsage', used: 40_000, size: 1_000_000 })
+      assert.notExists(read('notice', (yield* compacted())[1])?.['description'])
+      // Nor where it never said how full the context was before.
+      const fresh = recorder(where)
+      yield* fresh.record({ _tag: 'Compaction', compactionId: 'b1', status: 'completed' })
+      yield* fresh.record({ _tag: 'ContextUsage', used: 5_000, size: 1_000_000 })
+      assert.notExists(read('notice', (yield* compacted())[2])?.['description'])
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('keeps the context readings across recorders and orders, so a compaction’s counts land wherever the readings come', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const trail = {}
+      const turn = recorder({ ...where, trail })
+      const between = recorder({ ...where, trail })
+      const lines = () => Effect.map(notices(where.threadId), (said) => said.filter((one) => one['role'] === 'compacted'))
+      const description = (n: number) => Effect.map(lines(), (said) => read('notice', said[n])?.['description'])
+      // Its reading in an earlier turn is the one the next turn’s compaction starts from.
+      yield* between.record({ _tag: 'ContextUsage', used: 412_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x1', status: 'in_progress' })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x1', status: 'completed' })
+      assert.notExists(yield* description(0))
+      // The reading after the turn ended, heard between turns, reaches the row the turn made.
+      yield* between.record({ _tag: 'ContextUsage', used: 38_000, size: 1_000_000 })
+      assert.strictEqual(yield* description(0), '412k → 38k tokens')
+      // The reading came before completion: it is there as the line completes.
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x2', status: 'in_progress' })
+      yield* turn.record({ _tag: 'ContextUsage', used: 9_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x2', status: 'completed' })
+      assert.strictEqual(yield* description(1), '38k → 9k tokens')
+      // A later, unrelated reading never relabels a line that said.
+      yield* turn.record({ _tag: 'ContextUsage', used: 1_000, size: 1_000_000 })
+      assert.strictEqual(yield* description(1), '38k → 9k tokens')
+      // Left under way and settled as the turn ends: the reading that came is used.
+      yield* turn.record({ _tag: 'ContextUsage', used: 50_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x3', status: 'in_progress' })
+      yield* turn.record({ _tag: 'ContextUsage', used: 7_000, size: 1_000_000 })
+      yield* turn.settleCompaction('completed')
+      assert.strictEqual(yield* description(2), '50k → 7k tokens')
+      // What Althar works out from the turn only fills a line the agent’s readings left blank.
+      yield* turn.describeCompaction('300k → 7k tokens')
+      assert.strictEqual(yield* description(2), '50k → 7k tokens')
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'x4', status: 'completed' })
+      yield* turn.describeCompaction('300k → 7k tokens')
+      assert.strictEqual(yield* description(3), '300k → 7k tokens')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('keeps the first lower reading of a compaction, and meets one heard while its line is still being written', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const trail = {}
+      const turn = recorder({ ...where, trail })
+      const between = recorder({ ...where, trail })
+      const description = (n: number) =>
+        Effect.map(notices(where.threadId), (said) => read('notice', said.filter((one) => one['role'] === 'compacted')[n])?.['description'])
+      // 412k, start, 38k, 420k, completion: the first lower reading stands, the later ones move on without it.
+      yield* turn.record({ _tag: 'ContextUsage', used: 412_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'm1', status: 'in_progress' })
+      yield* turn.record({ _tag: 'ContextUsage', used: 38_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'ContextUsage', used: 420_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'm1', status: 'completed' })
+      assert.strictEqual(yield* description(0), '412k → 38k tokens')
+      // The same when the turn ends with it under way.
+      yield* turn.record({ _tag: 'Compaction', compactionId: 'm2', status: 'in_progress' })
+      yield* turn.record({ _tag: 'ContextUsage', used: 30_000, size: 1_000_000 })
+      yield* turn.record({ _tag: 'ContextUsage', used: 45_000, size: 1_000_000 })
+      yield* turn.settleCompaction('completed')
+      assert.strictEqual(yield* description(1), '420k → 30k tokens')
+      // Its reading heard between turns while the turn is still writing its completion: neither is lost.
+      yield* between.record({ _tag: 'ContextUsage', used: 60_000, size: 1_000_000 })
+      yield* Effect.all(
+        [
+          turn.record({ _tag: 'Compaction', compactionId: 'm3', status: 'completed' }),
+          between.record({ _tag: 'ContextUsage', used: 8_000, size: 1_000_000 }),
+        ],
+        { concurrency: 'unbounded' },
+      )
+      yield* between.record({ _tag: 'ContextUsage', used: 90_000, size: 1_000_000 })
+      assert.strictEqual(yield* description(2), '60k → 8k tokens')
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it('reads a kept compaction with a status it doesn’t know as none, and a page that isn’t on the web as no page', () => {
     assert.isUndefined(
       read('notice', { source: 'runtime', title: 'x', role: 'compacted', compaction: { status: 'paused' } })?.['compaction'],

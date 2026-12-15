@@ -17,6 +17,7 @@ import { Coordinator } from '../coordinator/coordinator'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { Sessions } from '../sessions/sessions'
+import { Queries } from '../read/queries/queries'
 import { askToFix } from '../agents/installs/startCause'
 import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
@@ -25,7 +26,7 @@ import type { ApiKit } from './kit'
  * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn.
  * The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
  */
-export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: ApiKit) =>
+export const sessionsHandlers = ({ sender, answersFrom, actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const sessions = yield* Sessions
@@ -42,6 +43,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations
+    const queries = yield* Queries
     return {
       StartSession: ({ threadId, agentId, model, effort }) =>
         api(
@@ -53,6 +55,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
             waitsAside: true,
           }),
         ),
+      ListAgentCommands: ({ threadId, agentId }) => api(queries.agentCommands(threadId, agentId)),
       // Interrupted by the person, a conflict its lead was resolving is theirs (ADR-030): handed over first, so the turn's end doesn't ask the lead again.
       // A lead between turns, a turn Althar asked of it waiting for a place up next: that turn is let go (stop_task with turn).
       Interrupt: ({ threadId }) =>
@@ -99,6 +102,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
               attentionId,
               answer,
               sender,
+              from: answersFrom,
             })
           }),
         ),
@@ -156,10 +160,10 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       // starts is the record of that answer, and takes the call back; "Leave it" answers it.
                       if (on.state !== 'open') return
                       if (answers.next?.values.includes('run') === true) return yield* automations.runNow(on.automationId, actorId)
-                      yield* questions.answer({ envelope: said, attentionId, answers })
+                      yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                       return
                     }
-                    const answered = yield* questions.answer({ envelope: said, attentionId, answers })
+                    const answered = yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                     if (answered.told) return
                     // The coordinator that asked has gone: the answer is told to the one on its thread next.
                     yield* coordinator.say({
@@ -173,7 +177,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       quiet: true,
                     })
                   })
-                : runs.answer({ envelope: said, attentionId, answers })
+                : runs.answer({ envelope: said, sender: answersFrom, attentionId, answers })
             // A task's question is answered in the task's turn: stopping it comes first, and the question is withdrawn, or
             // after, and the agent the answer started stops.
             const [asked] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM attention_requests WHERE id = ${attentionId}`
@@ -185,6 +189,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
           Effect.gen(function* () {
             yield* permissions.answer({
               envelope: yield* envelope('attention.answer', { attentionId, decision, reason, always }, commandId),
+              sender: answersFrom,
               attentionId,
               decision,
               ...(reason === undefined ? {} : { reason }),

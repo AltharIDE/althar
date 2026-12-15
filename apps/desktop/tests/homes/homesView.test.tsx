@@ -21,7 +21,7 @@ import {
   useHomesOverview,
 } from '../../src/renderer/features/homes/useHomes'
 import { foldersOnHome, hostForHome, receiveHomeConnection } from '../../src/renderer/data/homeConnection'
-import { fakeClient, fakeHost, home as snapshot, project, remoteConnection } from '../fixtures'
+import { fakeClient, fakeHost, featuresHost, home as snapshot, project, remoteConnection } from '../fixtures'
 import type { Host } from '../../src/renderer/data/Services'
 import { refusedText } from '../../src/renderer/shared/items/files'
 import { servicesFor, withServices } from '../render'
@@ -56,6 +56,22 @@ const overview: HomesOverview = {
   },
   opened: {},
 }
+/** The window's home in its bar, at both places the tabs give it: it shows at the one that's right (HomeConnections.tsx). */
+const Bar = ({ homes }: { homes: HomesHost }) => (
+  <>
+    <Chip homes={homes} place="start" />
+    <Chip homes={homes} place="end" />
+  </>
+)
+
+/** The bar's two places with their menus' workers and phones, as the tabs give them. */
+const BothButtons = () => (
+  <>
+    <HomeButton place="start" />
+    <HomeButton />
+  </>
+)
+
 const fixture = () => {
   const listeners = new Set<(state: HomeState) => void>()
   const overviews = new Set<(overview: HomesOverview) => void>()
@@ -67,6 +83,7 @@ const fixture = () => {
     connect: vi.fn(async () => {}),
     save: vi.fn(async () => {}),
     open: vi.fn(async () => {}),
+    openApart: vi.fn(async () => {}),
     openNew: vi.fn(async () => {}),
     rename: vi.fn(async () => {}),
     change: vi.fn(async () => {}),
@@ -129,12 +146,18 @@ it('says a home whose code came with relay names is reached away from its networ
   const at = fixture()
   const info = { origin: 'https://my-vps.test:6769', homeId: home.homeId, expiresAt: Number.MAX_SAFE_INTEGER }
   const relayed = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => ({ ...info, relayed: true })) }
-  const { unmount } = render(<ConnectHome homes={relayed} onClose={() => {}} />)
+  const { unmount } = render(<ConnectHome homes={relayed} onClose={() => {}} accounts />)
   await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
   expect(await screen.findByText(/Away from its network, it’s reached through Althar’s relay\./)).not.toBeNull()
   unmount()
   const direct = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => info) }
-  render(<ConnectHome homes={direct} onClose={() => {}} />)
+  const again = render(<ConnectHome homes={direct} onClose={() => {}} accounts />)
+  await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  again.unmount()
+  // Accounts off, as a release has them (their feature flag): the relay isn't said, even of a home that came with its names.
+  render(<ConnectHome homes={relayed} onClose={() => {}} />)
   await userEvent.type(screen.getByLabelText('Pairing code'), 'opaque-code')
   expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
   expect(screen.queryByText(/Althar’s relay/)).toBeNull()
@@ -262,7 +285,7 @@ it('connects the first home from a visible chip, and names a remote home in its 
   at.homes.overview.mockResolvedValue({ ...overview, homes: [] })
   const view = render(
     <>
-      <Chip homes={at.homes} />
+      <Bar homes={at.homes} />
       <HomeConnections host={{ ...fakeHost(), homes: at.homes }} />
     </>,
   )
@@ -275,14 +298,14 @@ it('connects the first home from a visible chip, and names a remote home in its 
   expect(await screen.findByRole('button', { name: /Computers/ })).not.toBeNull()
   view.unmount()
   at.homes.state.mockResolvedValue(remote)
-  render(<Chip homes={at.homes} />)
+  render(<Bar homes={at.homes} />)
   expect(await screen.findByRole('button', { name: 'My server, over SSH. Computers' })).not.toBeNull()
 })
 
 it('shows a dropped connection in the chip, readable, with an explicit Reconnect', async () => {
   const at = fixture()
   at.homes.state.mockResolvedValue(remote)
-  render(<Chip homes={at.homes} />)
+  render(<Bar homes={at.homes} />)
   await screen.findByRole('button', { name: 'My server, over SSH. Computers' })
   act(() => at.emit({ ...remote, connection: 'disconnected', problem: 'Network closed' }))
   expect(await screen.findByText('Disconnected')).not.toBeNull()
@@ -310,7 +333,7 @@ it('names a paired home in the chip and keeps an HTTPS disconnect explicit', asy
   const state: HomeState = { ...remote, current: { kind: 'https', home: paired } }
   at.homes.state.mockResolvedValue(state)
   at.homes.overview.mockResolvedValue({ ...overview, homes: [paired] })
-  render(<Chip homes={at.homes} />)
+  render(<Bar homes={at.homes} />)
   expect(await screen.findByRole('button', { name: 'Secure server, connected. Computers' })).not.toBeNull()
   act(() => at.emit({ ...state, connection: 'disconnected', problem: 'Host stopped' }))
   expect(await screen.findByRole('button', { name: 'Secure server, disconnected. Computers' })).not.toBeNull()
@@ -330,7 +353,7 @@ it('offers Pair a phone… where the window may pair one with its home, and not 
     [SOCKET_CALLS, true],
   ] as const) {
     const { client } = fakeClient({ connection: remoteConnection(calls) })
-    const router = createRouter({ routeTree: createRootRoute({ component: HomeButton }), history: createMemoryHistory() })
+    const router = createRouter({ routeTree: createRootRoute({ component: BothButtons }), history: createMemoryHistory() })
     const view = render(
       <ServicesProvider value={servicesFor(client, fakeHost({ homes: at.homes }))}>
         <RouterProvider router={router} />
@@ -568,8 +591,9 @@ it('shows the connecting route before a remote API is ready, then offers retry a
   expect(screen.getByRole('alert').textContent).toContain('The host is offline.')
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(at.homes.reconnect).toHaveBeenCalledOnce()
-  await userEvent.click(screen.getByRole('button', { name: 'Close window' }))
-  expect(host.window).toHaveBeenCalledExactlyOnceWith('close')
+  // Back to the window it took the place of: main closes it where it opened apart.
+  await userEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  expect(host.window).toHaveBeenCalledExactlyOnceWith('back')
   expect(host.pickFolder).not.toHaveBeenCalled()
 })
 
@@ -960,14 +984,19 @@ it('keeps a stale home-menu selection from becoming an unhandled native rejectio
   at.homes.open.mockRejectedValueOnce(new Error('This saved home was forgotten.'))
   render(
     <>
-      <Chip homes={at.homes} />
+      <Bar homes={at.homes} />
       <HomeConnections host={{ ...fakeHost(), homes: at.homes }} />
     </>,
   )
-  await userEvent.click(await screen.findByRole('button', { name: 'Computers' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'This Mac. Computers' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'My server' }))
   await waitFor(() => expect(at.homes.open).toHaveBeenCalledExactlyOnceWith(home.id))
-  expect(screen.queryByRole('menu')).toBeNull()
+  // Why it couldn't go there, at the top of the menu opened again; the window as it was.
+  expect((await screen.findByRole('alert')).textContent).toBe('This saved home was forgotten.')
+  expect(screen.getByRole('button', { name: 'This Mac. Computers' })).not.toBeNull()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'This Mac. Computers' }))
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('opens management through the native Homes action before a chip is mounted and lets the person connect another home', async () => {
@@ -1294,8 +1323,8 @@ it('shows connection progress, then the failure with explicit retry and close ac
   at.homes.reconnect.mockRejectedValueOnce(new Error('Still down'))
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(at.homes.reconnect).toHaveBeenCalledOnce()
-  await userEvent.click(screen.getByRole('button', { name: 'Close window' }))
-  expect(host.window).toHaveBeenCalledWith('close')
+  await userEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  expect(host.window).toHaveBeenCalledWith('back')
 })
 
 it('reports known project activity to the other home windows, after its project read answers', async () => {
@@ -1324,7 +1353,7 @@ it('opens local and saved homes from the menu, and reaches Manage and Connect fr
   const at = fixture()
   render(
     <>
-      <Chip homes={at.homes} />
+      <Bar homes={at.homes} />
       <HomeConnections host={{ ...fakeHost(), homes: at.homes }} />
     </>,
   )
@@ -1332,12 +1361,14 @@ it('opens local and saved homes from the menu, and reaches Manage and Connect fr
     act(() => {
       window.dispatchEvent(new Event('althar:show-homes'))
     })
-    await screen.findByRole('menuitem', { name: /This computer/ })
+    await screen.findByRole('menuitem', { name: /This Mac/ })
   }
-  await screen.findByRole('button', { name: 'Computers' })
+  await screen.findByRole('button', { name: 'This Mac. Computers' })
   await show()
-  await userEvent.click(screen.getByRole('menuitem', { name: /This computer/ }))
-  expect(at.homes.open).toHaveBeenCalledWith('local')
+  // This window's own home: picked, the menu closes, and nothing opens.
+  await userEvent.click(screen.getByRole('menuitem', { name: /This Mac/ }))
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(at.homes.open).not.toHaveBeenCalled()
   await show()
   await userEvent.click(screen.getByRole('menuitem', { name: /My server/ }))
   expect(at.homes.open).toHaveBeenCalledWith(home.id)
@@ -1354,7 +1385,7 @@ it('keeps a forgotten home in its own window’s menu while reconnecting and dis
   const at = fixture()
   at.homes.state.mockResolvedValue({ ...remote, connection: 'connecting' })
   at.homes.overview.mockResolvedValue({ ...overview, homes: [], windows: {} })
-  render(<Chip homes={at.homes} />)
+  render(<Bar homes={at.homes} />)
   await userEvent.click(await screen.findByRole('button', { name: 'My server, reconnecting. Computers' }))
   expect(await screen.findByRole('menuitem', { name: /My server/ })).not.toBeNull()
   expect(screen.getByText('This window')).not.toBeNull()
@@ -1447,4 +1478,22 @@ it('keeps focus on the method switch as an arrow key chooses another', async () 
   await arrow('ArrowLeft')
   await waitFor(() => expect(screen.getByRole('radio', { name: 'Pairing code' }).getAttribute('aria-checked')).toBe('true'))
   expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Pairing code' }))
+})
+
+it('says the relay in Connect a home only while accounts are on, following the flag as it changes in any window', async () => {
+  const at = fixture()
+  const info = { origin: 'https://my-vps.test:6769', homeId: home.homeId, expiresAt: Number.MAX_SAFE_INTEGER, relayed: true }
+  const homes = { ...at.homes, pair: vi.fn(async () => {}), pairingInfo: vi.fn(async () => info) }
+  const features = featuresHost({}, true)
+  render(<HomeConnections host={{ ...fakeHost({ features }), homes }} />)
+  await act(async () => {})
+  act(() => homesUi.set({ dialog: 'connect' }))
+  await userEvent.type(await screen.findByLabelText('Pairing code'), 'opaque-code')
+  expect(await screen.findByText('https://my-vps.test:6769')).not.toBeNull()
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  await act(() => features.set?.('accounts', true))
+  expect(await screen.findByText(/Away from its network, it’s reached through Althar’s relay\./)).not.toBeNull()
+  await act(() => features.set?.('accounts', false))
+  expect(screen.queryByText(/Althar’s relay/)).toBeNull()
+  act(() => homesUi.set({ dialog: null }))
 })

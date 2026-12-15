@@ -353,6 +353,20 @@ export const SessionEnded: Story = {
   play: offers('Start Claude Code again', 'Continue with another model', 'Abandon this step'),
 }
 
+/** A review whose turn was stopped, by whoever stopped it, never the person but where they did: reviewed again, first. */
+export const ReviewStopped: Story = {
+  args: {
+    ...asked,
+    step: 'Review',
+    what: 'Its turn was stopped with stop_task, by the coordinator or a lead. It waits for you to start it again.',
+    onTell: undefined,
+    onAgain: fn(),
+    primary: 'again',
+    text: { again: 'Review again', retry: 'Review with another model', retryLabel: 'Review with', abandon: 'Skip the review' },
+  },
+  play: offers('Review again', 'Review with another model', 'Skip the review'),
+}
+
 /** Its agent couldn't start: tried again, first, or handed on. */
 export const FailedToStart: Story = {
   args: { ...asked, step: 'Implement', what: "Codex couldn't start. It exited with code 1.", onAgain: fn(), primary: 'again' },

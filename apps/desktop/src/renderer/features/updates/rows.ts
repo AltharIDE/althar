@@ -1,6 +1,7 @@
 import { type UpdateRow, updateReadyText } from '@althar/ui/chrome'
-import { type FleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
+import { type FleetUpdate, WORKER_UPDATE_COMMAND, workerUpdateText } from '@althar/ui/setup'
 import { type HomeUpdateOffer, homeWelcomeText } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import type { UpdateModel } from '../../shared/window/useUpdate'
 
@@ -13,17 +14,11 @@ import type { UpdateModel } from '../../shared/window/useUpdate'
  * Computers says them.
  */
 
+const w = words.app.settings.updates
+
 export const rowsText = {
-  installsOnQuit: 'Installs when you quit, as tasks are running here.',
-  restarting: (version: string) => `Restarting into Althar ${version}`,
-  couldNotRestart: (version: string) => `Couldn’t restart into Althar ${version}`,
-  tryAgain: 'Try again',
+  ...w,
   restart: updateReadyText.restart,
-  home: (name: string, newest: string) => `${name} can update to ${newest}`,
-  byHand: (name: string) => `Run this on ${name} to update it.`,
-  update: 'Update',
-  workers: (count: number) => (count === 1 ? '1 worker' : `${count} workers`),
-  althar: (version: string) => `Althar ${version}`,
 }
 
 /** Althar's own update on this computer: none where none is ready. */
@@ -142,10 +137,13 @@ export const workersRow = (
   count: number,
   onUpdate: (ids: readonly string[]) => void,
   onCancel: (id: string) => void,
+  /** Updates these workers now, stopping the work at them: where they wait for their tasks. */
+  onAnyway?: (ids: readonly string[]) => void,
 ): UpdateRow | null => {
   if (fleet === null) return null
   const base = { kind: 'workers', title: fleet.title, line: fleet.line, who: fleet.one?.name ?? rowsText.workers(count) } as const
   const cancel = fleet.cancel
+  const anyway = fleet.anyway ?? []
   switch (fleet.state) {
     case 'offer':
     case 'failed':
@@ -163,7 +161,12 @@ export const workersRow = (
       return {
         ...base,
         tone: 'quiet',
-        ...(cancel === undefined ? {} : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
+        // Waiting for its tasks: Update anyway, which stops them; else, waiting to connect, Cancel.
+        ...(anyway.length > 0 && onAnyway !== undefined
+          ? { end: { kind: 'press', label: workerUpdateText.press.anyway, onPress: () => onAnyway(anyway) } }
+          : cancel === undefined
+            ? {}
+            : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
         hides: true,
       }
     case 'running':
@@ -183,7 +186,7 @@ export const workersRow = (
 
 /** Where an update put aside still is: Althar's own in About, a home's and its workers' in Computers. */
 export const whereStill = {
-  app: { where: 'Settings › About Althar', section: 'about' },
-  home: { where: 'Settings › Computers', section: 'computers' },
-  workers: { where: 'Settings › Computers', section: 'computers' },
+  app: { where: w.inAbout, section: 'about' },
+  home: { where: w.inComputers, section: 'computers' },
+  workers: { where: w.inComputers, section: 'computers' },
 } as const

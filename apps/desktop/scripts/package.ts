@@ -311,6 +311,10 @@ for (const arch of arches) {
       extraResources: [{ from: node, to: NODE_IN_APP, filter: [`bin/${nodeProgram(process.platform)}`, 'LICENSE'] }],
       // The provider written into app-update.yml and the platform's latest*.yml feed; publication itself stays in the release workflow.
       publish: [RELEASES],
+      // Links that open Althar (althar://, the phone app's scheme too), named in the Mac app's Info.plist and the Linux packages'
+      // desktop file, so the system hands Althar its links. Windows' installer names none of itself: resources/installer.nsh
+      // does, below, and the app as it starts (src/main/windows/appLinks.ts).
+      protocols: [{ name: own.productName, schemes: ['althar'] }],
       ...(mac
         ? {
             mac: {
@@ -355,6 +359,8 @@ for (const arch of arches) {
                 shortcutName: own.productName,
                 // A name with no spaces, which GitHub would turn into dots on upload, away from the name latest.yml gives it.
                 artifactName: '${productName}-${version}-x64-setup.${ext}',
+                // The althar:// scheme named as Althar installs, and taken away as it uninstalls (not as it updates).
+                include: join(resources, 'installer.nsh'),
               },
             }
           : {

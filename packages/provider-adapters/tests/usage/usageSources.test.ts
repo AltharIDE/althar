@@ -22,6 +22,7 @@ import {
   openCodeCredentials,
   openCodeGoUsage,
   openCodeProviders,
+  planPairOf,
   readOpenCodeCredentials,
   readOpenCodeGoUsage,
   resolveOpenCodeCredential,
@@ -105,7 +106,6 @@ describe('every agent’s plan', () => {
     expect(unread.map((pair) => `${pair.agent}/${pair.provider}`).sort()).toEqual([
       'antigravity/google',
       'copilot-direct/github',
-      'copilot/github',
       'junie/jetbrains',
       'mistral-vibe/mistral',
       'opencode/github-copilot',
@@ -116,11 +116,14 @@ describe('every agent’s plan', () => {
     for (const pair of unread) expect(noReadingOf(pair), `${pair.agent}/${pair.provider}`).toMatch(/^[A-Z].+\.$/)
   })
 
-  it('reads Claude Code live from its sessions and from its endpoint, and Codex from its app-server before its endpoint', () => {
+  it('reads Claude Code live from its sessions and from its endpoint, Codex from its app-server before its endpoint, and Copilot from its SDK’s server', () => {
     const kinds = (agent: string) =>
       usagePairs.find((pair) => pair.agent === agent && pair.pays === 'plan')?.sources.map((source) => source.kind)
     expect(kinds('claude-code')).toEqual(['acp_extension', 'endpoint'])
     expect(kinds('codex')).toEqual(['agent', 'endpoint'])
+    // Copilot's SDK server, not yet seen against a real account: where it can't answer, why it has no reading, as before.
+    expect(kinds('copilot')).toEqual(['agent', 'none'])
+    expect(noReadingOf(planPairOf('copilot')!)).toMatch(/premium requests/)
     expect(kinds('kimi')).toEqual(['endpoint'])
     expect(kinds('grok')).toEqual(['endpoint'])
   })

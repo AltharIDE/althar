@@ -106,8 +106,12 @@ export const ShipRouteOf = Schema.Struct({
 })
 export type ShipRouteOf = typeof ShipRouteOf.Type
 
-/** A Ship under way: its route, as chosen or changed since, and the stop it is at. */
-export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop })
+/**
+ * A Ship under way: its route, as chosen or changed since, and the stop it is at. At its merge stop, `waiting` names the
+ * pull requests, by address, whose merge waits on their checks there, none while it hasn't found any yet; absent from an
+ * older home.
+ */
+export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop, waiting: Schema.optional(Schema.Array(Schema.String)) })
 export type ShipUnderWay = typeof ShipUnderWay.Type
 
 /**
@@ -303,6 +307,13 @@ export const ThreadSnapshot = Schema.Struct({
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */
     conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Why its lead's last work on its worker hasn't come home, the worker still having it, as its card says. */
+    notHome: Schema.optional(Schema.NullOr(Schema.String)),
+    /**
+     * Since when its worker hasn't been connected, where that's why: its work comes home by itself once it is, with nothing
+     * for the person to try. What they put aside of one outage stays aside for it alone.
+     */
+    notHomeAwaySince: Schema.optional(Schema.String),
     /** When its lead made it a change, where it began as a quick task: what it showed before was a prototype's, not the change's. */
     madeChangeAt: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its step held until an agent's usage limit resets: which agent, and when it is back. */
@@ -421,10 +432,34 @@ export type ThreadSnapshot = typeof ThreadSnapshot.Type
 export const DocumentText = Schema.Struct({ path: Schema.String, body: Schema.String, bytes: Schema.Number, lines: Schema.Number })
 export type DocumentText = typeof DocumentText.Type
 
+/** The most rows a page of a table holds (`ReadTable`); fewer where they are long, and the rest are a page away. */
+export const TABLE_PAGE = 200
+
+/** Where a row of a table starts: its byte in the file, and the line it is on, from 1. */
+export const TablePlace = Schema.Struct({
+  byte: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+})
+export type TablePlace = typeof TablePlace.Type
+
+/**
+ * A page of a CSV or TSV file an agent handed back, read from where it is now: its path as asked and its size; its head,
+ * the file's first row, which names its columns; up to TABLE_PAGE rows, each its cells as written; and where the next
+ * page starts, or null where this one reached the file's end.
+ */
+export const TablePage = Schema.Struct({
+  path: Schema.String,
+  bytes: Schema.Number,
+  head: Schema.Array(Schema.String),
+  rows: Schema.Array(Schema.Array(Schema.String)),
+  next: Schema.NullOr(TablePlace),
+})
+export type TablePage = typeof TablePage.Type
+
 export const Disposition = Schema.Literals(['after_current', 'interrupt_and_continue'])
 
 /**
- * A thread's items and what they hold: pages of items, one or several items, a command's output, a document.
+ * A thread's items and what they hold: pages of items, one or several items, a command's output, a document, a table.
  * Saying something to a thread, taking it back, its goal; clearing its view and showing what came earlier.
  */
 export const ThreadsApi = RpcGroup.make(
@@ -469,6 +504,17 @@ export const ThreadsApi = RpcGroup.make(
    * file inside one of the task's worktrees, and not too large to read.
    */
   call('ReadDocument', { threadId: Schema.String, path: Schema.String }, DocumentText, { socket: true }),
+  /**
+   * A page of a CSV or TSV file an agent in a thread handed back, as it is
+   * now in the task's worktree, by the path the thread names it by: from the
+   * start, or from where the last page said the next starts (`after`). It
+   * reads only as far as its page, so a long file is never read whole for
+   * one. Only a CSV or TSV inside one of the task's worktrees, not too
+   * large, and one that reads as a table.
+   */
+  call('ReadTable', { threadId: Schema.String, path: Schema.String, after: Schema.optional(TablePlace) }, TablePage, { socket: true }),
+  /** How many rows a table `ReadTable` reads has past its head: it is read to its end, a piece at a time, for it. */
+  call('CountTableRows', { threadId: Schema.String, path: Schema.String }, Schema.Struct({ rows: Schema.Number }), { socket: true }),
   /**
    * Clears the view of a project's coordinator thread: it starts here, with
    * what is still open carried in. Nothing is forgotten: the coordinator keeps

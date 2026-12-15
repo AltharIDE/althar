@@ -22,6 +22,7 @@ import {
   signInEndedWords,
   stuckWhyOf,
   summarize,
+  toolRefusalWords,
   unreachableWords,
   words,
 } from '../../../src/store/words/words'
@@ -143,6 +144,28 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
     )
     assert.strictEqual(said({ _tag: 'BranchRefused', message: 'A branch can’t be called “a b”.' }), 'A branch can’t be called “a b”.')
     assert.strictEqual(said({ _tag: 'AutomationRefused', message: 'That automation is paused.' }), 'That automation is paused.')
+  })
+
+  it('tells an agent’s tool that nothing changed only where that is certain, never where a call’s outcome isn’t confirmed', () => {
+    assert.strictEqual(
+      toolRefusalWords({ _tag: 'ApiError', reason: 'Invalid', message: 'runner-2 isn’t connected now.' }, 'wander'),
+      'Nothing changed for wander: runner-2 isn’t connected now.',
+    )
+    const unknown = { _tag: 'ApiError', reason: 'CommandOutcomeUnknown', message: 'Althar stopped before it could confirm this action.' }
+    assert.strictEqual(toolRefusalWords(unknown, 'wander'), 'Althar stopped before it could confirm this action.')
+    // A move off a worker refused once what ran there may have stopped: as it is, never that nothing changed.
+    const closed = {
+      _tag: 'ApiError',
+      reason: 'Invalid',
+      message: 'runner-2 couldn’t bring the task’s last work home, so its folder stays there with it. Try the move again.',
+      code: { _tag: 'PlacementRefused', why: 'close_failed', name: 'runner-2' },
+    }
+    assert.strictEqual(toolRefusalWords(closed, 'wander'), closed.message)
+    const unrecorded = { _tag: 'ApiError', reason: 'CommandUnavailable', message: 'Althar could not record this action.' }
+    assert.strictEqual(toolRefusalWords(unrecorded, 'wander'), 'Althar could not record this action.')
+    // A refusal the person can put right changed nothing too; a failure of Althar’s own goes on as it came.
+    assert.match(toolRefusalWords({ _tag: 'CantMerge', reason: 'conflicts' }, 'wander') ?? '', /^Nothing changed for wander: /)
+    assert.isUndefined(toolRefusalWords(new Error('The disk is full.'), 'wander'))
   })
 
   it('names a file refused without a name as a file, and says one refused for a reason it doesn’t know', () => {

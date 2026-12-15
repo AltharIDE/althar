@@ -1,5 +1,6 @@
 import { SETTINGS_SECTIONS, settingsSectionOf } from '@althar/contracts'
 import type { IconName } from '@althar/ui/foundations'
+import { words } from '@althar/words'
 
 import { device } from '../../../shared/words/device'
 
@@ -8,7 +9,8 @@ import { device } from '../../../shared/words/device'
  * down its side and its address names them: the person's Althar account, as
  * the card on top of the side opens it (in this computer's own window only,
  * since another home's would be that home's); the agents and the code hosts
- * Althar works with, and the MCP servers and skills the agents are given;
+ * Althar works with, the MCP servers and skills the agents are given, and
+ * the person's own instructions they follow;
  * then how its work goes (tasks, pull requests), where it runs (the home's
  * computers), its own ways (work on this computer, notifications, how it
  * looks, the editor and the pages beside conversations); then which Althar
@@ -35,7 +37,7 @@ export const FIRST_SECTION: Section = 'agents'
 
 /** The sections in their groups, a little apart down the side. */
 export const GROUPS: ReadonlyArray<ReadonlyArray<Section>> = [
-  ['agents', 'mcp-servers', 'skills', 'code-hosts'],
+  ['agents', 'mcp-servers', 'skills', 'instructions', 'code-hosts'],
   ['tasks', 'pull-requests', 'computers', 'this-mac', 'notifications', 'appearance', 'editor-and-browser'],
   ['about'],
 ]
@@ -45,6 +47,7 @@ export const HOME_SECTIONS: ReadonlyArray<Section> = [
   'agents',
   'mcp-servers',
   'skills',
+  'instructions',
   'code-hosts',
   'tasks',
   'pull-requests',
@@ -71,18 +74,21 @@ export const groupsFor = (home: { readonly remote: boolean; readonly name: strin
       ]
     : GROUPS
 
+const titles = words.app.settings.sections
+
 export const sectionText: Readonly<Record<Section, { readonly title: string; readonly icon: IconName }>> = {
-  account: { title: 'Your account', icon: 'session' },
-  agents: { title: 'Agents', icon: 'agents' },
-  'mcp-servers': { title: 'MCP servers', icon: 'plug' },
-  skills: { title: 'Skills', icon: 'knowledge' },
-  'code-hosts': { title: 'Code hosts and trackers', icon: 'branch' },
-  tasks: { title: 'Tasks', icon: 'work' },
-  'pull-requests': { title: 'Pull requests', icon: 'pr' },
-  computers: { title: 'Computers', icon: 'worker' },
-  'this-mac': { title: `Work on ${device.this}`, icon: 'load' },
-  notifications: { title: 'Notifications', icon: 'bell' },
-  appearance: { title: 'Appearance', icon: 'image' },
-  'editor-and-browser': { title: 'Editor and browser', icon: 'file' },
-  about: { title: 'About Althar', icon: 'down' },
+  account: { title: titles.account, icon: 'session' },
+  agents: { title: titles.agents, icon: 'agents' },
+  'mcp-servers': { title: titles['mcp-servers'], icon: 'plug' },
+  skills: { title: titles.skills, icon: 'knowledge' },
+  instructions: { title: titles.instructions, icon: 'pencil' },
+  'code-hosts': { title: titles['code-hosts'], icon: 'branch' },
+  tasks: { title: titles.tasks, icon: 'work' },
+  'pull-requests': { title: titles['pull-requests'], icon: 'pr' },
+  computers: { title: titles.computers, icon: 'worker' },
+  'this-mac': { title: titles['this-mac'](device.this), icon: 'load' },
+  notifications: { title: titles.notifications, icon: 'bell' },
+  appearance: { title: titles.appearance, icon: 'image' },
+  'editor-and-browser': { title: titles['editor-and-browser'], icon: 'file' },
+  about: { title: titles.about, icon: 'down' },
 }

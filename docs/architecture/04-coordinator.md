@@ -521,7 +521,8 @@ person's message, with one step, `merge`, so "merge it once it's green" and
   first and waits only for a merge already in flight. The step that holds
   the slot is brought up to date with the branch's head, by a merge, and
   waits for green there; then it merges, with auto-merge as its merge where
-  the host has it (GitLab, Data Center from 8.15). It holds the slot until a
+  the host has it (GitHub where the repository allows it, GitLab, Data
+  Center from 8.15), so the host's own rules have the last word. It holds the slot until a
   read shows the merge landed; the next starts from the branch's new head.
   A step whose checks fail, whose merge conflicts, or that Althar can't
   bring up to date (a protected branch, an account that may not push), steps

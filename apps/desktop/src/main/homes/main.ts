@@ -5,8 +5,19 @@ import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
 import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
+import { locale, words } from '@althar/words'
 import { Effect, Option, Schema } from 'effect'
-import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  MessageChannelMain,
+  shell,
+  utilityProcess,
+  webContents,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
 import type { HomeState, WindowHome } from '../../homes/homes'
@@ -17,7 +28,7 @@ import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
-import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
+import { connectHomeProcess, dialed, inspectHomeProcess, pairHomeProcess, relayedDials } from './process'
 import { homePartition, homeWindowAllows } from '../ipc/policy'
 import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, workerRelease } from './release'
 import { canSetUp, homeSetups, nativeSetupSystem, runProgram } from './setup'
@@ -58,7 +69,10 @@ export const startHomeConnections = ({
   usage,
   attention: told,
   thisComputer,
+  relayed,
 }: {
+  /** Whether a home is reached through Althar's relay too, where its own address doesn't answer: the Accounts flag (dialed). */
+  readonly relayed: () => boolean
   /** What each home with a window open says needs the person, for main's notifications and count (attention.ts). */
   readonly attention: Pick<HomeAttentionEvents, 'heard' | 'gone'>
   /**
@@ -72,7 +86,8 @@ export const startHomeConnections = ({
   readonly profile: string
   readonly entry: string
   readonly mine: (contents: WebContents) => boolean
-  readonly open: (home: WindowHome, projectId?: string, fresh?: boolean) => void
+  /** A home's window, in the place of the window that asked or apart (windows/windows.ts, `openHome`). */
+  readonly open: (home: WindowHome, projectId: string | undefined, fresh: boolean, from: number, apart: boolean) => void
   readonly log: (message: string) => void
   readonly usage: (event: HomeUsageEvent) => void
 }) => {
@@ -83,12 +98,13 @@ export const startHomeConnections = ({
   const children = new Map<Electron.UtilityProcess, Promise<void>>()
   let processes = 0
   const fork = () => {
-    if (processes >= 24) throw new Error('Several home connections are closing. Try again shortly.')
+    if (processes >= 24) throw new Error(words.main.app.homeConnections.severalClosing)
     const child = utilityProcess.fork(entry, [], {
       serviceName: 'Althar home connection',
       stdio: 'pipe',
       env: {
         ...sshEnvironment(process.env),
+        ALTHAR_LOCALE_IN_USE: locale,
         ...(process.env.FLATPAK_ID === undefined ? {} : { FLATPAK_ID: process.env.FLATPAK_ID }),
         ...(sshTools() === undefined ? {} : { ALTHAR_SSH_TOOLS: sshTools() }),
       },
@@ -120,7 +136,7 @@ export const startHomeConnections = ({
   let keyChanges: Promise<unknown> = Promise.resolve()
   let queuedKeyChanges = 0
   const changingKey = <A>(change: () => Promise<A>): Promise<A> => {
-    if (queuedKeyChanges >= 16) return Promise.reject(new Error('Home connections are busy. Try again shortly.'))
+    if (queuedKeyChanges >= 16) return Promise.reject(new Error(words.main.app.homeConnections.busy))
     queuedKeyChanges++
     const next = keyChanges.then(change).finally(() => {
       queuedKeyChanges--
@@ -148,9 +164,9 @@ export const startHomeConnections = ({
     store,
     pair: async (value, name, signal) => {
       const code = decodePairingCode(value.trim())
-      if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
+      if (code.expiresAt <= Date.now()) throw new Error(words.main.app.homeConnections.codeExpired)
       const used = (await controller.wanted()).ids
-      if (signal.aborted) throw new Error('Pairing was cancelled.')
+      if (signal.aborted) throw new Error(words.main.app.homeConnections.pairingCancelled)
       const pending = await credentials.pending(
         createHash('sha256')
           .update(JSON.stringify(['althar.client.pairing', code.homeId, code.tlsKeyPin, code.token]))
@@ -158,7 +174,13 @@ export const startHomeConnections = ({
         code.expiresAt,
         used,
       )
-      const target = await pairHomeProcess(fork, value.trim(), pending.key, hostname().slice(0, 120) || 'Althar desktop', signal)
+      const target = await pairHomeProcess(
+        fork,
+        value.trim(),
+        pending.key,
+        hostname().slice(0, 120) || words.main.app.homeConnections.computerName,
+        signal,
+      )
       return savedHome({ id: pending.id, name, homeId: code.homeId, https: target })
     },
     inspect: (target, signal) => inspectHomeProcess(fork, target, signal),
@@ -197,16 +219,16 @@ export const startHomeConnections = ({
   })
   answer('althar:homes-pairing-info', (event, value: unknown) => {
     owner(event)
-    if (typeof value !== 'string') throw new Error('Paste a pairing code from the host.')
+    if (typeof value !== 'string') throw new Error(words.main.app.homeConnections.pasteCode)
     const code = decodePairingCode(value.trim())
-    if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
+    if (code.expiresAt <= Date.now()) throw new Error(words.main.app.homeConnections.codeExpired)
     return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt, relayed: (code.relays?.length ?? 0) > 0 }
   })
   answer('althar:homes-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
   const currentHttpsHome = (caller: number) => {
     const state = controller.state(caller)
     if (state.current.kind !== 'https' || state.connection !== 'connected' || state.current.home.https === undefined)
-      throw new Error('Open the home through its paired HTTPS connection first.')
+      throw new Error(words.main.app.homeConnections.openPaired)
     return { home: state.current.home, target: state.current.home.https }
   }
   const withApprovalPage = async (
@@ -218,13 +240,14 @@ export const startHomeConnections = ({
     ) => Promise<{ url: string; wait?: Effect.Effect<void, unknown> }>,
   ) => {
     const { home, target } = currentHttpsHome(caller)
-    if (approvals.has(caller)) throw new Error('Finish the security-key confirmation already open in your browser.')
+    if (approvals.has(caller)) throw new Error(words.main.app.homeConnections.confirmationOpen)
     const abort = new AbortController()
     approvals.set(caller, abort)
     try {
       const key = await credentials.load(home.id)
       const { url, wait } = await prepare(key, target, abort.signal)
-      if (abort.signal.aborted || currentHttpsHome(caller).target !== target) throw new Error('This home connection changed.')
+      if (abort.signal.aborted || currentHttpsHome(caller).target !== target)
+        throw new Error(words.main.app.homeConnections.connectionChanged)
       await shell.openExternal(url)
       if (wait !== undefined) await Effect.runPromise(wait, { signal: abort.signal })
     } finally {
@@ -256,8 +279,8 @@ export const startHomeConnections = ({
     return controller.overview()
   })
   answer('althar:homes-save', (event, check: unknown, name: unknown) => controller.save(owner(event), check, name))
-  answer('althar:homes-open', (event, id: unknown, projectId: unknown, fresh: unknown) =>
-    controller.open(owner(event), id, projectId, fresh),
+  answer('althar:homes-open', (event, id: unknown, projectId: unknown, fresh: unknown, apart: unknown) =>
+    controller.open(owner(event), id, projectId, fresh, apart),
   )
   answer('althar:homes-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
   // The window's home's relay names, as it said them: only its own, and only names a relay would read.
@@ -270,7 +293,7 @@ export const startHomeConnections = ({
   answer('althar:homes-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
   answer('althar:homes-forget', (event, id: unknown) => {
     const caller = owner(event)
-    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved home to forget.')
+    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error(words.main.app.homeConnections.chooseForget)
     return changingKey(async () => {
       const home = (await store.list()).find((one) => one.id === id)
       await controller.forget(caller, id)
@@ -293,7 +316,7 @@ export const startHomeConnections = ({
   })
   answer('althar:homes-restore', (event, id: unknown) => {
     const caller = owner(event)
-    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved home to restore.')
+    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error(words.main.app.homeConnections.chooseRestore)
     return changingKey(async () => {
       const held = forgottenKeys.get(id)
       if (held !== undefined) await held.restore()
@@ -322,13 +345,13 @@ export const startHomeConnections = ({
   })
   answer('althar:homes-set-up', (event, target: unknown) => {
     owner(event)
-    if (!canSetUp()) throw new Error('Set the home up by hand, then connect to it over SSH or with a pairing code.')
+    if (!canSetUp()) throw new Error(words.main.app.homeConnections.setUpByHand)
     setups.start(homeTarget(target))
   })
   answer('althar:homes-setup-act', (event, action: unknown) => {
     owner(event)
     if (action !== 'trust' && action !== 'stop' && action !== 'resume' && action !== 'upload' && action !== 'dismiss')
-      throw new Error('Choose what to do with the setup.')
+      throw new Error(words.main.app.homeConnections.chooseSetupAction)
     void setups.act(action).catch(() => undefined)
   })
   // A window's home, over SSH, updated by its own updater; the window reconnects once it answers.
@@ -344,7 +367,7 @@ export const startHomeConnections = ({
   })
   const sshHome = (event: IpcMainInvokeEvent) => {
     const { current } = controller.state(owner(event))
-    if (current.kind !== 'ssh' || current.home.ssh === undefined) throw new Error('Only a home reached over SSH updates from its window.')
+    if (current.kind !== 'ssh' || current.home.ssh === undefined) throw new Error(words.main.app.homeConnections.onlySsh)
     return current.home
   }
   answer('althar:homes-update', (event, accept: unknown) => updates.update(sshHome(event), typeof accept === 'string' ? accept : undefined))
@@ -366,7 +389,7 @@ export const startHomeConnections = ({
       return { newest: await news.newest }
     } catch (error) {
       log(`The newest host release couldn’t be found: ${error instanceof Error ? error.message : String(error)}`)
-      throw new Error('Couldn’t find out the newest host release.')
+      throw new Error(words.main.app.homeConnections.releaseUnknown)
     }
   })
   answer('althar:homes-cancel', (event) => controller.cancel(owner(event)))
@@ -382,6 +405,8 @@ export const startHomeConnections = ({
           log('A home connection did not stop cleanly.')
         })
   }
+  // The windows whose home was dialed through Althar's relay too, dialed again without it as Accounts go off.
+  const dials = relayedDials()
   const connect = (window: BrowserWindow): boolean => {
     const id = window.webContents.id
     if (controller.state(id).current.kind === 'local') return false
@@ -397,9 +422,11 @@ export const startHomeConnections = ({
           port2.close()
           return
         }
+        const target = dialed(home, relayed())
+        dials.dialed(id, target)
         const connection = connectHomeProcess(
           fork,
-          home,
+          target,
           port1,
           {
             connected: (identity) => {
@@ -424,11 +451,7 @@ export const startHomeConnections = ({
       } catch {
         port1.close()
         port2.close()
-        controller.disconnected(
-          id,
-          generation,
-          home.https === undefined ? undefined : 'The connection could not start. Unlock the system keyring or pair this home again.',
-        )
+        controller.disconnected(id, generation, home.https === undefined ? undefined : words.main.app.homeConnections.couldNotStart)
       }
     })
     return true
@@ -436,23 +459,23 @@ export const startHomeConnections = ({
   const previewPort = async (owner: number, signal: AbortSignal): Promise<Electron.MessagePortMain> => {
     const { current, connection, identity } = controller.state(owner)
     if (current.kind === 'local' || connection !== 'connected' || identity === undefined)
-      throw new Error('Reconnect to the home to open its preview.')
+      throw new Error(words.main.app.homeConnections.reconnectForPreview)
     const { home } = current
     const key = home.https === undefined ? undefined : await credentials.load(home.id)
     signal.throwIfAborted()
-    if (controller.state(owner).identity !== identity) throw new Error('The home connection changed.')
+    if (controller.state(owner).identity !== identity) throw new Error(words.main.app.homeConnections.homeChanged)
     const { port1, port2 } = new MessageChannelMain()
     return new Promise((resolve, reject) => {
       try {
         const client = connectHomeProcess(
           fork,
-          home,
+          dialed(home, relayed()),
           port1,
           {
             connected: (value) => {
               const reported = Schema.decodeUnknownSync(ClientIdentity)(value)
               if (reported.homeId !== identity.homeId || reported.deviceId !== identity.deviceId || reported.role !== identity.role)
-                throw new Error('The preview opened on a different home connection.')
+                throw new Error(words.main.app.homeConnections.previewElsewhere)
               resolve(port2)
             },
             disconnected: (problem) => {
@@ -581,6 +604,18 @@ export const startHomeConnections = ({
     BrowserWindow.fromWebContents(event.sender)?.webContents.reload()
   })
   return {
+    /**
+     * Accounts went off: every window whose home was dialed through Althar's relay too, its connection under way or made,
+     * is dialed again at the home's own address alone, as Reconnect does. The relay names stay kept with the home.
+     */
+    relaysOff: () => {
+      for (const id of dials.take()) {
+        const contents = webContents.fromId(id)
+        if (contents === undefined || contents.isDestroyed() || controller.state(id).current.kind === 'local') continue
+        controller.begin(id)
+        contents.reload()
+      }
+    },
     state: controller.state,
     register: (window: BrowserWindow, home: WindowHome) => {
       const id = window.webContents.id

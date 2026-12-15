@@ -101,6 +101,9 @@
 .need:hover:not(.here) {
   background: var(--hover-paper);
 }
+.need:active:not(.here) {
+  background: var(--pressed-paper);
+}
 /* already on screen: said, not offered */
 .here .title {
   color: var(--t-2);

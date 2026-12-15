@@ -9,8 +9,12 @@ import { normalize } from '../../src/connection/events'
 import {
   claudeRateLimitWindows,
   codexUsage,
+  type CopilotQuota,
+  type CopilotQuotaSnapshot,
+  copilotUsage,
   leftOf,
   readAgentUsage,
+  stopsWork,
   tightestWindow,
   usageFailureOf,
   usageSaid,
@@ -150,7 +154,7 @@ process.stdin.on('data', (data) => {
 
 const codex = (mode: 'answer' | 'refuse' | 'silent' | 'exit'): AgentDefinition => ({
   ...agents.codex,
-  usage: { run: () => ({ command: 'bun', args: ['-e', SERVER(mode)] }) },
+  usage: { kind: 'codex-app-server', run: () => ({ command: 'bun', args: ['-e', SERVER(mode)] }) },
 })
 
 describe('asking Codex’s app-server', () => {
@@ -181,6 +185,7 @@ describe('asking Codex’s app-server', () => {
     const agent: AgentDefinition = {
       ...agents.codex,
       usage: {
+        kind: 'codex-app-server',
         run: () => ({
           command: 'bun',
           args: [
@@ -200,6 +205,7 @@ describe('asking Codex’s app-server', () => {
     const odd: AgentDefinition = {
       ...agents.codex,
       usage: {
+        kind: 'codex-app-server',
         run: () => ({
           command: 'bun',
           args: [
@@ -219,6 +225,7 @@ describe('asking Codex’s app-server', () => {
       const agent: AgentDefinition = {
         ...agents.codex,
         usage: {
+          kind: 'codex-app-server',
           run: () => ({
             command: 'bun',
             args: [
@@ -246,6 +253,7 @@ describe('asking Codex’s app-server', () => {
       const agent: AgentDefinition = {
         ...agents.codex,
         usage: {
+          kind: 'codex-app-server',
           run: () => ({
             command: 'codex',
             args: ['app-server'],
@@ -266,6 +274,184 @@ describe('asking Codex’s app-server', () => {
   it('is not asked of an agent with no usage channel', async () => {
     const read = await readAgentUsage(agents.opencode, { now: () => NOW })
     expect(read).toEqual({ kind: 'failed', message: 'OpenCode has no usage channel.' })
+  })
+})
+
+/** A quota Copilot's plan gives no limit on, as its SDK's types say one. */
+const UNLIMITED: CopilotQuotaSnapshot = {
+  isUnlimitedEntitlement: true,
+  entitlementRequests: -1,
+  usedRequests: 0,
+  usageAllowedWithExhaustedQuota: true,
+  remainingPercentage: 100,
+  overage: 0,
+  overageAllowedWithExhaustedQuota: false,
+  resetDate: '2026-11-01T00:00:00.000Z',
+}
+
+/** Premium requests on a Pro plan, 120 of its 300 made this month. */
+const PREMIUM: CopilotQuotaSnapshot = {
+  isUnlimitedEntitlement: false,
+  entitlementRequests: 300,
+  usedRequests: 120,
+  usageAllowedWithExhaustedQuota: false,
+  remainingPercentage: 60,
+  overage: 0,
+  overageAllowedWithExhaustedQuota: false,
+  resetDate: '2026-11-01T00:00:00.000Z',
+}
+
+/**
+ * What `account.getQuota` answers, shaped by Copilot's SDK's types (`AccountGetQuotaResult`, `@github/copilot-sdk` 1.0.34):
+ * no real account's answer has been seen yet.
+ */
+const QUOTA = { quotaSnapshots: { chat: UNLIMITED, completions: UNLIMITED, premium_interactions: PREMIUM } } satisfies CopilotQuota
+
+// Shown, never steering work: Copilot works on past it, and its numbers are not yet seen against a real account.
+const MONTH = { kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z', soft: true }
+
+describe('Copilot’s quota as an account’s usage', () => {
+  const with_ = (premium: unknown) => copilotUsage({ quotaSnapshots: { chat: UNLIMITED, premium_interactions: premium } }, NOW)
+
+  it('reads its premium requests as the month they reset after', () => {
+    expect(copilotUsage(QUOTA, NOW)).toEqual({ kind: 'usage', usage: { windows: [MONTH], source: 'agent', observedAt: NOW.toISOString() } })
+  })
+
+  it('takes the share used from the requests made, else from the share left, and use past the plan as all of it', () => {
+    const windowOf = (premium: unknown) => {
+      const read = with_(premium)
+      return read.kind === 'usage' ? read.usage.windows[0] : read
+    }
+    expect(windowOf({ ...PREMIUM, usedRequests: undefined })).toEqual(MONTH)
+    expect(windowOf({ ...PREMIUM, entitlementRequests: 0, remainingPercentage: 25 })).toMatchObject({ usedPercent: 75 })
+    expect(windowOf({ ...PREMIUM, usedRequests: 330, remainingPercentage: 0, overage: 30 })).toMatchObject({ usedPercent: 100 })
+    // A reset given as a day is its start, in UTC; none given, none said.
+    expect(windowOf({ ...PREMIUM, resetDate: '2026-11-01' })).toEqual(MONTH)
+    expect(windowOf({ ...PREMIUM, resetDate: undefined })).toEqual({ kind: 'monthly', usedPercent: 40, soft: true })
+  })
+
+  it('takes no reset from a date that isn’t ahead: its server gives when it fetched the quota, or 1970', () => {
+    for (const resetDate of [NOW.toISOString(), new Date(NOW.getTime() + 60_000).toISOString(), '1970-01-01T00:00:00.000Z'])
+      expect(with_({ ...PREMIUM, resetDate }), resetDate).toMatchObject({
+        usage: { windows: [{ kind: 'monthly', usedPercent: 40, soft: true }] },
+      })
+    const read = with_({ ...PREMIUM, resetDate: NOW.toISOString() })
+    expect(read.kind === 'usage' && read.usage.windows[0]).not.toHaveProperty('resetsAt')
+  })
+
+  it('has no window for a plan with no limit on premium requests, or none given', () => {
+    expect(with_(UNLIMITED)).toEqual({ kind: 'none' })
+    expect(with_({ ...PREMIUM, entitlementRequests: -1 })).toEqual({ kind: 'none' })
+    expect(with_(undefined)).toEqual({ kind: 'none' })
+    expect(with_(null)).toEqual({ kind: 'none' })
+  })
+
+  it('says a fault, not "no limits", for an answer that isn’t the shape its SDK’s types give', () => {
+    for (const answer of [null, [], 'quota', {}, { quotaSnapshots: [] }, { quotaSnapshots: { premium_interactions: 'some' } }]) {
+      const read = copilotUsage(answer, NOW)
+      expect(read.kind, JSON.stringify(answer)).toBe('failed')
+    }
+    expect(with_({ isUnlimitedEntitlement: false })).toEqual({
+      kind: 'failed',
+      message: 'Copilot answered with something Althar does not know (a quota without a use).',
+    })
+    expect(with_({ ...PREMIUM, resetDate: 'soon' }).kind).toBe('failed')
+    expect(with_({ ...PREMIUM, resetDate: 1_793_491_200 }).kind).toBe('failed')
+  })
+})
+
+/**
+ * A stand-in for the server Copilot's SDK drives: JSON-RPC, each message after a header with its length in bytes. It
+ * answers the SDK's handshake, then the quota (or refuses, or stops, or says nothing, or what it was asked, or the home,
+ * or more on stderr than a pipe holds first).
+ */
+const COPILOT_SERVER = (mode: 'answer' | 'legacy' | 'refuse' | 'exit' | 'silent' | 'asked' | 'home' | 'chatty') => `
+const mode = ${JSON.stringify(mode)}
+const asked = []
+let said = Buffer.alloc(0)
+const say = (message, split) => {
+  const text = JSON.stringify({ jsonrpc: '2.0', ...message })
+  const frame = Buffer.from('Content-Length: ' + Buffer.byteLength(text) + '\\r\\n\\r\\n' + text)
+  // Split, where asked, inside a character of more than one byte: it is told only once the rest comes.
+  const at = split === undefined ? frame.length : frame.indexOf(split) + 1
+  process.stdout.write(frame.subarray(0, at))
+  if (at < frame.length) setTimeout(() => process.stdout.write(frame.subarray(at)), 50)
+}
+process.stdin.on('data', (chunk) => {
+  said = Buffer.concat([said, chunk])
+  for (let at = said.indexOf('\\r\\n\\r\\n'); at >= 0; at = said.indexOf('\\r\\n\\r\\n')) {
+    const length = Number(/Content-Length: (\\d+)/.exec(said.subarray(0, at).toString())[1])
+    if (said.length < at + 4 + length) return
+    const message = JSON.parse(said.subarray(at + 4, at + 4 + length).toString())
+    said = said.subarray(at + 4 + length)
+    asked.push(message.method + ' ' + JSON.stringify(message.params))
+    if (message.method === 'connect')
+      say(mode === 'legacy' ? { id: message.id, error: { code: -32601, message: 'Unhandled method connect' } } : { id: message.id, result: { ok: true, protocolVersion: 3 } })
+    if (message.method !== 'account.getQuota' || mode === 'silent') continue
+    if (mode === 'exit') process.exit(1)
+    if (mode === 'chatty') require('fs').writeSync(2, 'Loading…\\n'.repeat(100_000))
+    if (mode === 'refuse') say({ id: message.id, error: { code: -32603, message: 'Not signed in – run “copilot login”.' } }, '–')
+    else if (mode === 'asked') say({ id: message.id, error: { message: asked.join(' | ') } })
+    else if (mode === 'home') say({ id: message.id, error: { message: process.env.COPILOT_HOME } })
+    else {
+      // A request of its own first, with the same id as the question: never taken for its answer.
+      say({ id: message.id, method: 'host.ready', params: {} })
+      say({ id: message.id, result: ${JSON.stringify(QUOTA)} })
+    }
+  }
+})`
+
+const copilot = (mode: Parameters<typeof COPILOT_SERVER>[0]): AgentDefinition => ({
+  ...agents.copilot,
+  usage: { kind: 'copilot-sdk-server', run: () => ({ command: 'bun', args: ['-e', COPILOT_SERVER(mode)] }) },
+})
+
+describe('asking the server Copilot’s SDK drives', () => {
+  it('reads the account’s month after the SDK’s handshake', async () => {
+    expect(await readAgentUsage(copilot('answer'), { now: () => NOW })).toEqual({
+      kind: 'usage',
+      usage: { windows: [MONTH], source: 'agent', observedAt: NOW.toISOString() },
+    })
+  })
+
+  it('asks as the SDK does: its handshake, then the quota of the account it is signed in as', async () => {
+    expect(await readAgentUsage(copilot('asked'), { now: () => NOW })).toEqual({
+      kind: 'failed',
+      message: 'connect {} | account.getQuota {}',
+    })
+  })
+
+  it('is answered by a server that says more on stderr than a pipe holds, which nothing reads', async () => {
+    expect((await readAgentUsage(copilot('chatty'), { timeout: 5_000, now: () => NOW })).kind).toBe('usage')
+  })
+
+  it('asks a server from before the handshake all the same', async () => {
+    expect((await readAgentUsage(copilot('legacy'), { now: () => NOW })).kind).toBe('usage')
+  })
+
+  it('says why when it refuses, in its own words, however its answer arrives', async () => {
+    expect(await readAgentUsage(copilot('refuse'), { now: () => NOW })).toEqual({
+      kind: 'failed',
+      message: 'Not signed in – run “copilot login”.',
+    })
+  })
+
+  it('says so when it stops before it answers, or never answers', async () => {
+    expect(await readAgentUsage(copilot('exit'), { now: () => NOW })).toEqual({
+      kind: 'failed',
+      message: 'GitHub Copilot CLI stopped before it answered.',
+    })
+    expect(await readAgentUsage(copilot('silent'), { timeout: 300, now: () => NOW })).toEqual({
+      kind: 'failed',
+      message: 'GitHub Copilot CLI didn’t answer in time.',
+    })
+  })
+
+  it('points it at the account’s home', async () => {
+    expect(await readAgentUsage(copilot('home'), { home: { COPILOT_HOME: '/accounts/work' }, now: () => NOW })).toEqual({
+      kind: 'failed',
+      message: '/accounts/work',
+    })
   })
 })
 
@@ -422,6 +608,15 @@ describe('the tightest window', () => {
       kind: 'weekly',
     })
     expect(tightestWindow([], now)).toBeUndefined()
+  })
+
+  it('never is one work goes on past, as Copilot’s premium requests, used up or not', () => {
+    const month = { kind: 'monthly', usedPercent: 100, resetsAt: '2026-11-01T00:00:00Z', soft: true } as const
+    expect(stopsWork(month)).toBe(false)
+    expect(stopsWork(windows[3])).toBe(false)
+    expect(stopsWork(windows[1])).toBe(true)
+    expect(tightestWindow([month], now)).toBeUndefined()
+    expect(tightestWindow([month, windows[1]], now)).toMatchObject({ kind: 'weekly', usedPercent: 70 })
   })
 })
 

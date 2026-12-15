@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom'
 
 import { DictationTray } from '@althar/ui/composer'
 import { DictationSetup } from '@althar/ui/foundations'
+import { words } from '@althar/words'
 
-import { draftKey, draftOf, setDraftDictated, setDraftText } from '../composer/drafts'
+import { addToDraft, draftKey, draftOf, setDraftDictated, setDraftText } from '../composer/drafts'
 import s from './Carried.module.css'
 import { changeSession, type Destination } from './sessions'
 import { useDictation } from './useDictation'
@@ -22,9 +23,7 @@ import { useDictation } from './useDictation'
  * composer would carry says so here, at the foot, over where the pill will be.
  */
 
-export const looseText = {
-  to: 'Not placed yet',
-}
+export const looseText = words.app.conversation.loose
 
 /** Where what was said from anywhere can go: a project's coordinator, or a task's thread (an aside is one). */
 export type Place = { readonly kind: 'coordinator'; readonly projectId: string } | { readonly kind: 'task'; readonly threadId: string }
@@ -37,7 +36,7 @@ export const placeLoose = (place: Place) => {
   const text = said.trim()
   if (text === '') return
   const key = place.kind === 'coordinator' ? draftKey.coordinator(place.projectId) : draftKey.task(place.threadId)
-  setDraftText(key, (now) => (now.trim() === '' ? text : `${now.trimEnd()}\n\n${text}`))
+  addToDraft(key, text)
   // The agent that reads it is told it was dictated.
   if (dictated) setDraftDictated(key, true)
   setDraftText(draftKey.loose, '')

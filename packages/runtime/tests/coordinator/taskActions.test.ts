@@ -292,6 +292,34 @@ describe('stop_task', () => {
   )
 })
 
+describe('message_lead, to a lead that waits on the person', () => {
+  it.live('closes its question with the person’s answer passed on, and leaves it open otherwise, saying so', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const c = yield* coordinator
+      const task = yield* started(c.projectId, 'Compact the ADRs', 'Ask first. [lead:wait-for-person] [lead:finish]')
+      const calls = sql<{ state: string }>`SELECT state FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck'`
+      yield* until(calls, (rows) => rows[0]?.state === 'open')
+      const answer = { task: task.slug, message: 'Keep the current-state ones.', answers_question: true }
+      // A turn of news has no answer of the person's in it.
+      yield* c.turn('A task finished.', { kind: 'internal' })
+      assert.include(yield* callTool(c.access, 'message_lead', answer), 'which only a turn the person started can pass on')
+      assert.strictEqual((yield* calls)[0]?.state, 'open')
+      // In theirs, something else passed on leaves it open, and says how their answer closes it.
+      yield* c.turn('Tell it to keep the current-state ones.')
+      assert.include(yield* callTool(c.access, 'message_lead', { ...answer, answers_question: false }), 'pass it on with answers_question')
+      assert.strictEqual((yield* calls)[0]?.state, 'open')
+      assert.include(yield* callTool(c.access, 'message_lead', answer), 'its question is closed')
+      // Its lead carries on, and finishes: no card is left asking.
+      yield* until(standing(task.taskId), (row) => row?.run === 'succeeded')
+      assert.deepStrictEqual(
+        (yield* calls).map((call) => call.state),
+        ['answered'],
+      )
+    }).pipe(Effect.provide(runtime())),
+  )
+})
+
 describe('hold_task and restart_task', () => {
   it.live('hold a plan counting down and start it, in a news turn as in the person’s', () =>
     Effect.gen(function* () {

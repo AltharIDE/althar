@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { cp, lstat, realpath } from 'node:fs/promises'
-import { basename, isAbsolute, join, normalize, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 
 import { workerName, workerNameOf } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
@@ -18,8 +18,10 @@ import { Instance } from '../../store/instance/instance'
 import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from '../../store/records/records'
+import { composeEnvOf } from '../../kit/machine/machine'
 import { installIn } from '../../kit/machine/runCommand'
-import { ASIDE_BUILDS, onScratch } from '../tasks/scratch'
+import { tearsDown } from '../../policy/rules/rules'
+import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Questions } from '../../policy/permissions/questions'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
@@ -177,25 +179,46 @@ export const failedSetUp = (setUp: SetUp) => setUp.command !== null && (setUp.co
 const MOST_COMMANDS = 20
 const LONGEST_COMMAND = 2_000
 
+/** A setup as Althar keeps it: the files it copies, the commands that get a folder ready, and those that undo them. */
+export interface Tidy {
+  readonly copy: ReadonlyArray<string>
+  readonly commands: ReadonlyArray<string>
+  readonly teardown: ReadonlyArray<string>
+}
+
+/** Lines as given, each trimmed, blank ones dropped. */
+const linesIn = (given: ReadonlyArray<string>) => given.map((one) => one.trim()).filter((one) => one !== '')
+
 /**
- * A setup as a lead or the person gave it, tidied: its commands without blank
- * lines, its files from the repository's root, once each; or, where it can't
- * be kept, why, in words for whoever gave it.
+ * A setup as a lead or the person gave it, tidied: its commands and its
+ * teardown without blank lines, its files from the repository's root, once
+ * each; or, where it can't be kept, why, in words for whoever gave it. A
+ * teardown runs with nobody asked as a folder goes, so it undoes only what is
+ * on this computer: one that tears down, deletes or publishes what reaches
+ * past it, which always asks (policy/rules/rules.ts), is refused.
  */
 export const setupOf = (given: {
   readonly copy: ReadonlyArray<string>
   readonly commands: ReadonlyArray<string>
-}): { readonly copy: ReadonlyArray<string>; readonly commands: ReadonlyArray<string> } | { readonly refused: string } => {
-  const commands = given.commands.map((one) => one.trim()).filter((one) => one !== '')
-  const named = given.copy.map((one) => one.trim()).filter((one) => one !== '')
+  readonly teardown?: ReadonlyArray<string>
+}): Tidy | { readonly refused: string } => {
+  const commands = linesIn(given.commands)
+  const teardown = linesIn(given.teardown ?? [])
+  const named = linesIn(given.copy)
   const outside = named.filter((one) => copyablePath(one) === null)
   if (outside.length > 0)
     return { refused: `Name each file to copy from the repository's root, inside it and not in .git: ${outside.join(', ')}.` }
-  if (commands.length > MOST_COMMANDS || commands.some((one) => one.length > LONGEST_COMMAND))
+  for (const lines of [commands, teardown])
+    if (lines.length > MOST_COMMANDS || lines.some((one) => one.length > LONGEST_COMMAND))
+      return {
+        refused: `Give at most ${MOST_COMMANDS} commands, each under ${LONGEST_COMMAND} characters: put a longer one in a script of the repository's.`,
+      }
+  const reaching = teardown.filter(tearsDown)
+  if (reaching.length > 0)
     return {
-      refused: `Give at most ${MOST_COMMANDS} commands, each under ${LONGEST_COMMAND} characters: put a longer one in a script of the repository's.`,
+      refused: `A teardown undoes only what the setup made on this computer, as it runs with nobody asked; tearing down, deleting or publishing what reaches past it always asks: ${reaching.join('; ')}.`,
     }
-  return { copy: [...new Set(named.map(copyablePath).filter((one) => one !== null))], commands }
+  return { copy: [...new Set(named.map(copyablePath).filter((one) => one !== null))], commands, teardown }
 }
 
 /** A tool's input as an object, whatever it was given: its fields are read as leniently as a lead sends them. */
@@ -246,6 +269,93 @@ export const lastLinesOf = (printed: string) => {
   const last = lines.slice(-LAST_LINES).join('\n')
   return last.length > LAST_CHARACTERS ? `…${last.slice(-LAST_CHARACTERS)}` : last
 }
+
+/**
+ * Runs a line in a folder, in the person's login shell (`shellFor`), told `env` beside what it inherits, recorded as
+ * Althar's own process (purpose `setup`, as a teardown's is too) in a process group of its own, until it ends or
+ * `within` is up: then it is stopped. How it ended, and the end of what it printed, both streams; that only where it
+ * failed as `last`.
+ */
+export const runLine = (input: {
+  readonly projectId: ProjectId
+  readonly folder: string
+  readonly line: string
+  readonly within: Duration.Duration
+  readonly shell: string | undefined
+  readonly env?: Readonly<Record<string, string>>
+}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const { projectId, folder, within } = input
+      const spec = { ...shellFor(input.line, process.platform, input.shell), ...(input.env === undefined ? {} : { env: input.env }) }
+      const id = yield* newId(Ids.process)
+      // Recorded before it is spawned, so a crash in between leaves a trace to reconcile.
+      yield* sql`INSERT INTO processes ${sql.insert({
+        id,
+        projectId,
+        deviceId: instance.deviceId,
+        runtimeInstanceId: instance.id,
+        purpose: 'setup',
+        executable: spec.command,
+        argsRedacted: JSON.stringify(spec.args),
+        controllerGeneration: 1,
+        state: 'launching',
+        launchedAt: yield* timestamp,
+      })}`
+      // A worktree's setup is agents' work, an install or a build: in the background, as its lead runs (process.ts).
+      const spawned = yield* Effect.exit(spawnOwned(spec, folder, { background: true }))
+      if (Exit.isFailure(spawned)) {
+        yield* change('processes', id, { state: 'unknown', endedAt: yield* timestamp })
+        const reason = Option.match(Cause.findErrorOption(spawned.cause), {
+          onNone: () => Cause.pretty(spawned.cause),
+          onSome: (error) => error.reason,
+        })
+        const last = `Althar couldn't start it: ${reason}`
+        return { code: null, timedOut: false, started: false, last, printed: last }
+      }
+      const owned = spawned.value
+      yield* change('processes', id, {
+        pid: owned.pid,
+        processGroupId: owned.pid,
+        osStartedAt: owned.osStartedAt ?? null,
+        environmentDigest: owned.environmentDigest,
+        state: 'running',
+      })
+      // Nothing in it waits on the person: what it would read ends at once.
+      yield* Effect.promise(() => owned.stdin.close().catch(() => undefined))
+      // What it prints is read as it comes, so it never waits on a full pipe.
+      let printed = ''
+      const reading = yield* Effect.forkScoped(
+        Effect.promise(async () => {
+          const reader = owned.stdout.getReader()
+          const decoder = new TextDecoder()
+          for (;;) {
+            const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
+            if (done || value === undefined) return
+            printed = printedMore(printed, decoder.decode(value, { stream: true }))
+          }
+        }),
+      )
+      const exit = yield* Deferred.await(owned.exited).pipe(Effect.timeoutOption(within))
+      // Ended, what it printed last is read before it is kept; something it left holding the pipe isn't waited on.
+      if (Option.isSome(exit)) yield* Fiber.await(reading).pipe(Effect.timeoutOption(Duration.seconds(2)))
+      const at = yield* timestamp
+      yield* change(
+        'processes',
+        id,
+        Option.isSome(exit)
+          ? { state: 'exited', exitCode: exit.value.code, signal: exit.value.signal, endedAt: at }
+          : { state: 'killed', endedAt: at },
+      )
+      const code = Option.isSome(exit) ? exit.value.code : null
+      // What the line printed, both streams; what the shell said on its own before it, such as an interactive sh's
+      // "no job control", isn't the setup's. Kept only where it failed; the lead that asked for it reads it either way.
+      const last = lastLinesOf(printed)
+      return { code, timedOut: Option.isNone(exit), started: true, last: code === 0 || last === '' ? null : last, printed: last }
+    }),
+  )
 
 /** What a setup's item in the thread says: the repository, what runs, and how it ended. */
 interface Shown {
@@ -364,77 +474,8 @@ export class Setups extends Context.Service<
         })
 
       /** Runs a setup in a folder, recorded as Althar's own process, until it ends or its time is up. */
-      const run = (projectId: ProjectId, folder: string, command: string) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient
-            const spec = shellFor(command, process.platform, options.shell ?? process.env.SHELL)
-            const id = yield* newId(Ids.process)
-            // Recorded before it is spawned, so a crash in between leaves a trace to reconcile.
-            yield* sql`INSERT INTO processes ${sql.insert({
-              id,
-              projectId,
-              deviceId: instance.deviceId,
-              runtimeInstanceId: instance.id,
-              purpose: 'setup',
-              executable: spec.command,
-              argsRedacted: JSON.stringify(spec.args),
-              controllerGeneration: 1,
-              state: 'launching',
-              launchedAt: yield* timestamp,
-            })}`
-            // A worktree's setup is agents' work, an install or a build: in the background, as its lead runs (process.ts).
-            const spawned = yield* Effect.exit(spawnOwned(spec, folder, { background: true }))
-            if (Exit.isFailure(spawned)) {
-              yield* change('processes', id, { state: 'unknown', endedAt: yield* timestamp })
-              const reason = Option.match(Cause.findErrorOption(spawned.cause), {
-                onNone: () => Cause.pretty(spawned.cause),
-                onSome: (error) => error.reason,
-              })
-              const last = `Althar couldn't start it: ${reason}`
-              return { code: null, timedOut: false, last, printed: last }
-            }
-            const owned = spawned.value
-            yield* change('processes', id, {
-              pid: owned.pid,
-              processGroupId: owned.pid,
-              osStartedAt: owned.osStartedAt ?? null,
-              environmentDigest: owned.environmentDigest,
-              state: 'running',
-            })
-            // Nothing in it waits on the person: what it would read ends at once.
-            yield* Effect.promise(() => owned.stdin.close().catch(() => undefined))
-            // What it prints is read as it comes, so it never waits on a full pipe.
-            let printed = ''
-            const reading = yield* Effect.forkScoped(
-              Effect.promise(async () => {
-                const reader = owned.stdout.getReader()
-                const decoder = new TextDecoder()
-                for (;;) {
-                  const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
-                  if (done || value === undefined) return
-                  printed = printedMore(printed, decoder.decode(value, { stream: true }))
-                }
-              }),
-            )
-            const exit = yield* Deferred.await(owned.exited).pipe(Effect.timeoutOption(within))
-            // Ended, what it printed last is read before it is kept; something it left holding the pipe isn't waited on.
-            if (Option.isSome(exit)) yield* Fiber.await(reading).pipe(Effect.timeoutOption(Duration.seconds(2)))
-            const at = yield* timestamp
-            yield* change(
-              'processes',
-              id,
-              Option.isSome(exit)
-                ? { state: 'exited', exitCode: exit.value.code, signal: exit.value.signal, endedAt: at }
-                : { state: 'killed', endedAt: at },
-            )
-            const code = Option.isSome(exit) ? exit.value.code : null
-            // What the line printed, both streams; what the shell said on its own before it, such as an interactive sh's
-            // "no job control", isn't the setup's. Kept only where it failed; the lead that asked for it reads it either way.
-            const last = lastLinesOf(printed)
-            return { code, timedOut: Option.isNone(exit), last: code === 0 || last === '' ? null : last, printed: last }
-          }),
-        )
+      const run = (projectId: ProjectId, folder: string, command: string, env: Readonly<Record<string, string>> = {}) =>
+        runLine({ projectId, folder, line: command, within, shell: options.shell ?? process.env.SHELL, env })
 
       /**
        * Sets up a worktree that isn't yet: its item in the thread first, then the setup, kept, then the item saying how it
@@ -471,7 +512,14 @@ export class Setups extends Context.Service<
           const { printed: output, ...ran } =
             recorded !== null && recorded.commands.length === 0
               ? { code: 0, timedOut: false, last: null, printed: '' }
-              : yield* run(unset.projectId, folder, recorded === null ? command : lineOf(recorded.commands, process.platform))
+              : yield* run(
+                  unset.projectId,
+                  folder,
+                  recorded === null ? command : lineOf(recorded.commands, process.platform),
+                  // A task's own folder names its stack, as its runs and agents have it; the coordinator's copies and the
+                  // person's checkout keep Compose's own name.
+                  record ? composeEnvOf(dirname(unset.worktree)) : {},
+                )
           const printed = [...copies, ...(output === '' ? [] : [output])].join('\n')
           // What it copied, then the end of what it printed, kept either way: the thread shows it folded.
           const last = printed === '' ? null : printed
@@ -664,7 +712,7 @@ export class Setups extends Context.Service<
                 aggregateId: projectId,
                 revision,
                 type: 'project.setup_recorded',
-                payload: { repository: name, copy: recorded.copy, commands: recorded.commands },
+                payload: { repository: name, copy: recorded.copy, commands: recorded.commands, teardown: recorded.teardown ?? [] },
                 actorId,
               })
               return true
@@ -690,7 +738,7 @@ export class Setups extends Context.Service<
                 aggregateId: projectId,
                 revision,
                 type: 'project.worker_setup_recorded',
-                payload: { repository: name, commands: recorded.commands },
+                payload: { repository: name, commands: recorded.commands, teardown: recorded.teardown ?? [] },
                 actorId,
               })
               return true
@@ -745,7 +793,7 @@ export class Setups extends Context.Service<
               return copies.map((one, at) => saidOf(one.name, copies.length > 1, ran[at], 'copy')).join('\n\n')
             }
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead or the coordinator.' })
-            if (yield* provide(onScratch(taskId))) return yield* new ToolRefused({ message: ASIDE_BUILDS })
+            if ((yield* provide(buildsAs(taskId))) === 'never') return yield* new ToolRefused({ message: ASIDE_BUILDS })
             if ((yield* provide(taskWorker(taskId))) !== null)
               return yield* new ToolRefused({ message: 'This task’s setup runs on its worker before the agent starts.' })
             const again = yield* provide(againOf(taskId, named))
@@ -753,6 +801,7 @@ export class Setups extends Context.Service<
               return yield* new ToolRefused({
                 message: "The task's worktree isn't on this computer, so Althar can't set it up. Tell the person.",
               })
+            yield* provide(becomeTask(taskId))
             // One at a time in a worktree: one being set up as it was made is waited for, then this runs after it. A Local
             // task's folder is the person's checkout, which Althar sets up only now, as asked, and keeps no record of.
             const ran = yield* Effect.forEach(again, (one) => locked(one.id, provide(setUp(one, one.local !== 1))))
@@ -766,12 +815,13 @@ export class Setups extends Context.Service<
         // A repository's setup is recorded by a lead, from its worktree.
         roles: 'lead',
         description:
-          "Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; and commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`). Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.",
+          "Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`); and teardown, where they start something outside the folder that outlives it (a container, a database), what undoes it, such as `docker compose down --volumes`, which Althar runs in each task's folder just before the folder goes. Each task's folder names its own Compose stack (COMPOSE_PROJECT_NAME), so a teardown acts on that task's alone, though tasks' stacks still share this computer's ports: publish no fixed host port, or take it from the environment. Leave teardown out where nothing needs undoing, and never put in it what reaches past this computer, such as `terraform destroy`, which always asks. Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.",
         input: {
           type: 'object',
           properties: {
             copy: { type: 'array', items: { type: 'string' } },
             commands: { type: 'array', items: { type: 'string' } },
+            teardown: { type: 'array', items: { type: 'string' } },
             repository: { type: 'string' },
           },
           required: ['commands'],
@@ -779,16 +829,21 @@ export class Setups extends Context.Service<
         // Whatever else it is given: the words in each list, and a repository named by a word.
         decode: (input) => {
           const asked = recordOf(input)
-          return Effect.succeed({ copy: stringsIn(asked.copy), commands: stringsIn(asked.commands), repository: namedIn(input) })
+          return Effect.succeed({
+            copy: stringsIn(asked.copy),
+            commands: stringsIn(asked.commands),
+            teardown: stringsIn(asked.teardown),
+            repository: namedIn(input),
+          })
         },
         failed: 'Althar could not record the setup',
         call: (asked, access) =>
           Effect.gen(function* () {
             const taskId = access.taskId
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead.' })
-            const tidy = setupOf({ copy: asked.copy, commands: asked.commands })
+            const tidy = setupOf({ copy: asked.copy, commands: asked.commands, teardown: asked.teardown })
             if ('refused' in tidy) return yield* new ToolRefused({ message: tidy.refused })
-            const { copy, commands } = tidy
+            const { copy, commands, teardown } = tidy
             const { repository } = asked
             const found = yield* provide(againOf(taskId, repository))
             // Local, the person's checkout was ready before the task: what it needed isn't what a new worktree needs.
@@ -805,14 +860,22 @@ export class Setups extends Context.Service<
               return yield* new ToolRefused({
                 message: `Say which repository it is for, as repository: ${all.map((each) => each.name).join(', ')}.`,
               })
-            const recorded: Recorded = { copy: [...copy], commands: [...commands], at: yield* provide(timestamp), taskId }
+            const recorded: Recorded = {
+              copy: [...copy],
+              commands: [...commands],
+              ...(teardown.length === 0 ? {} : { teardown: [...teardown] }),
+              at: yield* provide(timestamp),
+              taskId,
+            }
+            // What it says of the teardown, where there is one: it runs as this task's folder goes too.
+            const undone = teardown.length === 0 ? '' : TEARDOWN_KEPT
             // On a worker: kept as the project's setup for its workers, replayed on every one, the home's left as it is.
             const onWorker = yield* provide(taskWorker(taskId))
             if (onWorker !== null) {
               yield* provide(recordForWorkers(one.projectId, one.bindingId, one.name, { ...recorded, copy: [] }, instance.systemId))
               return commands.length === 0
-                ? `Recorded that ${one.name} needs nothing more set up on a worker.`
-                : `Recorded ${one.name}'s setup for workers: every worker runs it before a later task's lead starts there. The setup on the home stays as it was.${copy.length === 0 ? '' : ' Files to copy aren’t taken to a worker: record them on the home.'}`
+                ? `Recorded that ${one.name} needs nothing more set up on a worker.${teardown.length === 0 ? '' : ` ${WORKER_TEARDOWN_KEPT}`}`
+                : `Recorded ${one.name}'s setup for workers: every worker runs it before a later task's lead starts there. The setup on the home stays as it was.${teardown.length === 0 ? '' : ` ${WORKER_TEARDOWN_KEPT}`}${copy.length === 0 ? '' : ' Files to copy aren’t taken to a worker: record them on the home.'}`
             }
             // What the person edited is theirs: Althar asks them, and it is replaced only once they answer that it may be.
             const before = recordedOf(one.recorded)
@@ -835,14 +898,15 @@ export class Setups extends Context.Service<
                 addItem({ projectId: one.projectId, threadId: access.threadId }, 'notice', {
                   source: 'runtime',
                   severity: 'info',
-                  title: `Replaced your setup for ${one.name}, as you agreed. It now ${[recorded.commands.length === 0 ? null : `runs: ${recorded.commands.join('; ')}`, recorded.copy.length === 0 ? null : `copies: ${recorded.copy.join(', ')}`].filter((part) => part !== null).join(' and ') || 'does nothing'}.`,
+                  title: `Replaced your setup for ${one.name}, as you agreed. It now ${[recorded.commands.length === 0 ? null : `runs: ${recorded.commands.join('; ')}`, recorded.copy.length === 0 ? null : `copies: ${recorded.copy.join(', ')}`, teardown.length === 0 ? null : `tears down with: ${teardown.join('; ')}`].filter((part) => part !== null).join(' and ') || 'does nothing'}.`,
                 }),
               )
             const copied = copy.length === 0 ? [] : (yield* copyInto(one.checkout, one.worktree, copy)).said
             if (commands.length === 0 && copy.length === 0)
-              return `Recorded that ${one.name} needs nothing set up: later tasks' leads won't be asked again.`
+              return `Recorded that ${one.name} needs nothing set up: later tasks' leads won't be asked again.${undone === '' ? '' : ` ${undone}`}`
             return [
               `Recorded ${one.name}'s setup: Althar gets every later task's folder ready with it before its lead starts.`,
+              ...(undone === '' ? [] : [undone]),
               ...(copied.length === 0 ? [] : [`In your folder now: ${copied.join('; ')}.`]),
             ].join(' ')
           }),
@@ -898,6 +962,11 @@ export class Setups extends Context.Service<
   )
 }
 
+/** What a lead hears of the teardown it recorded. */
+const TEARDOWN_KEPT = "Its teardown runs in each task's folder, this one's too, just before the folder goes."
+/** A worker keeps its teardown with its setup, though it doesn't run one yet: its folder there is the run's own. */
+const WORKER_TEARDOWN_KEPT = "Its teardown is kept for workers, which don't run one yet."
+
 const keptIt = (name: string) =>
   `The person edited ${name}'s setup themselves and Althar asked them: they kept theirs, so nothing was recorded. Carry on without recording it.`
 
@@ -909,7 +978,9 @@ const REPLACE = 'replace'
 /** Althar's question to the person before a lead replaces the setup they edited: theirs beside what the lead would record. */
 const replaceQuestion = (name: string, theirs: Recorded, mine: Recorded): Question => {
   const lines = (r: Recorded) =>
-    r.commands.length === 0 && r.copy.length === 0 ? '(nothing)' : [...r.copy.map((c) => `copy ${c}`), ...r.commands].join('\n')
+    r.commands.length === 0 && r.copy.length === 0 && (r.teardown ?? []).length === 0
+      ? '(nothing)'
+      : [...r.copy.map((c) => `copy ${c}`), ...r.commands, ...(r.teardown ?? []).map((t) => `teardown: ${t}`)].join('\n')
   return {
     message: `A lead wants to replace the setup you edited for ${name}.\n\nYours:\n${lines(theirs)}\n\nThe lead would record:\n${lines(mine)}`,
     fields: [
@@ -1015,7 +1086,7 @@ export const toldOf = (
             ? `See why first, then get ${where} ready yourself. The person edited this setup themselves, so Althar asks them before record_setup replaces it: record the setup that works with record_setup, and wait for their answer.`
             : `See why first, then get ${where} ready yourself, and record the setup that works with record_setup: it replaces the one that failed, for every later task.`
           : null
-        : `No setup is recorded for ${several ? name : 'the repository'} yet, so get ${where} ready to work in before anything else: install what it needs, its dependencies and what its tools download (Electron's build, Playwright's browsers), and copy the ignored files it needs from ${from}, such as \`.env\`, by naming them to record_setup. Then record what worked with record_setup, or that it needs nothing, so Althar gets every later task's folder ready the same way before its lead starts.`
+        : `No setup is recorded for ${several ? name : 'the repository'} yet, so get ${where} ready to work in before anything else: install what it needs, its dependencies and what its tools download (Electron's build, Playwright's browsers), and copy the ignored files it needs from ${from}, such as \`.env\`, by naming them to record_setup. Then record what worked with record_setup, or that it needs nothing, so Althar gets every later task's folder ready the same way before its lead starts; where it starts something outside the folder, such as a Compose stack, record what undoes it as its teardown.`
       return [ran, asked].filter((said) => said !== null)
     })
     .join('\n\n')

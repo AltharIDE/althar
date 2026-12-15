@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, homeVersionWords, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes/homes'
@@ -41,8 +42,11 @@ export interface HomeControllerOptions {
   readonly store: ReturnType<typeof homeStore>
   readonly pair?: (code: string, name: string, signal: AbortSignal) => Promise<RemoteHome>
   readonly inspect: (target: SshHomeTarget, signal: AbortSignal) => Promise<HostStatus>
-  /** Its window, opened or brought forward: on a project where one is given, or on New project where `fresh`. */
-  readonly open: (home: WindowHome, projectId?: string, fresh?: boolean) => void
+  /**
+   * Its window, in the place of the window that asked (`from`, its web contents' id) or `apart` in one of its own: on a
+   * project where one is given, or on New project where `fresh` (windows/windows.ts, `openHome`).
+   */
+  readonly open: (home: WindowHome, projectId: string | undefined, fresh: boolean, from: number, apart: boolean) => void
   readonly changed: (owner: number, state: HomeState) => void
   /** What the chip's menu and Manage homes show changed: the saved homes, a window and how it stands, or a home's projects. */
   readonly overviewChanged?: () => void
@@ -50,12 +54,13 @@ export interface HomeControllerOptions {
   readonly glances?: HomeGlances
   readonly now?: () => number
 }
-const notAvailable = () => new Error('This home check expired or belongs to another window. Check the host again.')
-const notRestorable = () => new Error('This home can’t be put back now. Check its host to connect again.')
+const notAvailable = () => new Error(words.main.app.homes.checkExpired)
+const notRestorable = () => new Error(words.main.app.homes.notRestorable)
 const savedId = /^remote_[0-9a-f]{32}$/
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string' || value.length > 128 || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('Choose a project on the home.')
+  if (typeof value !== 'string' || value.length > 128 || !/^[A-Za-z0-9_-]+$/.test(value))
+    throw new Error(words.main.app.homes.chooseProject)
   return value
 }
 /** How a window's connection ranks where several are open on one home: the best of them is how the home stands. */
@@ -76,7 +81,7 @@ export const homeController = ({
 }: HomeControllerOptions) => {
   let accepting = true
   const available = () => {
-    if (!accepting) throw new Error('Althar is closing its home connections.')
+    if (!accepting) throw new Error(words.main.app.homes.closing)
   }
   const windows = new Map<number, WindowState>()
   const checks = new Map<string, Pending>()
@@ -115,7 +120,7 @@ export const homeController = ({
     return pending
   }
   const savedOf = (id: unknown) => {
-    if (typeof id !== 'string' || !savedId.test(id)) throw new Error('Choose a saved home.')
+    if (typeof id !== 'string' || !savedId.test(id)) throw new Error(words.main.app.homes.chooseSaved)
     return id
   }
   const opening = (home: RemoteHome) => {
@@ -165,8 +170,8 @@ export const homeController = ({
       available()
       const label = homeName(name)
       if (pair === undefined || typeof code !== 'string' || code.length > PAIRING_CODE_MAX_LENGTH || !windows.has(owner))
-        throw new Error('Use a pairing code from the host in an open Althar window.')
-      if (activeInspections.size >= 8) throw new Error('Several homes are being connected. Try again shortly.')
+        throw new Error(words.main.app.homes.usePairingCode)
+      if (activeInspections.size >= 8) throw new Error(words.main.app.homes.severalPairing)
       cancelCheck(owner)
       const page = windows.get(owner)?.page
       const stop = new AbortController()
@@ -178,7 +183,8 @@ export const homeController = ({
         await store.save(home)
         paired = true
         overviewChanged()
-        if (accepting && !stop.signal.aborted && windows.get(owner)?.page === page) open({ kind: 'https', home })
+        if (accepting && !stop.signal.aborted && windows.get(owner)?.page === page)
+          open({ kind: 'https', home }, undefined, false, owner, false)
       } finally {
         activeInspections.delete(stop)
         if (inspecting.get(owner) === stop) inspecting.delete(owner)
@@ -187,9 +193,9 @@ export const homeController = ({
     },
     inspect: async (owner: number, value: unknown): Promise<CheckedHome> => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.homes.windowGone)
       for (const [id, check] of checks) if (check.expires <= now()) checks.delete(id)
-      if (activeInspections.size >= 8) throw new Error('Several hosts are being checked. Try again shortly.')
+      if (activeInspections.size >= 8) throw new Error(words.main.app.homes.severalChecking)
       cancelCheck(owner)
       const target = homeTarget(value)
       const stop = new AbortController()
@@ -226,7 +232,7 @@ export const homeController = ({
       // Saving settings may outlive its window, but cannot open a replacement window after the caller closed.
       if (accepting && windows.get(owner)?.page === page) {
         opening(home)
-        open({ kind: home.https === undefined ? 'ssh' : 'https', home })
+        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, undefined, false, owner, false)
       }
     },
     /** A checked home saved beside the others, as Manage homes offers for a host with another home on it: no window opens. */
@@ -242,25 +248,26 @@ export const homeController = ({
       })
       overviewChanged()
     },
-    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown) => {
+    /** A home, from a window: in its place, or `apart` in a window of its own. */
+    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown, apart?: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.homes.windowGone)
       const projectId = projectIdOf(project)
       const page = windows.get(owner)?.page
       if (id === 'local') {
-        open({ kind: 'local' }, projectId, fresh === true)
+        open({ kind: 'local' }, projectId, fresh === true, owner, apart === true)
         return
       }
       const home = (await store.list()).find((one) => one.id === id)
-      if (home === undefined) throw new Error('This saved home was forgotten. Check its host to connect again.')
+      if (home === undefined) throw new Error(words.main.app.homes.forgotten)
       if (accepting && windows.get(owner)?.page === page) {
         opening(home)
-        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, projectId, fresh === true)
+        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, projectId, fresh === true, owner, apart === true)
       }
     },
     rename: async (owner: number, id: unknown, name: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.homes.windowGone)
       const renamed = await store.rename(savedOf(id), homeName(name))
       resaved(renamed)
       overviewChanged()
@@ -271,14 +278,14 @@ export const homeController = ({
       const saved = savedOf(id)
       const pending = checkOf(owner, checkId)
       const home = (await store.list()).find((one) => one.id === saved)
-      if (home === undefined) throw new Error('This saved home was forgotten. Check its host to connect again.')
-      if (pending.status.homeId !== home.homeId) throw new Error(`${pending.target.target} has a different home.`)
+      if (home === undefined) throw new Error(words.main.app.homes.forgotten)
+      if (pending.status.homeId !== home.homeId) throw new Error(words.main.app.homes.otherHome(pending.target.target))
       resaved(await store.change(saved, pending.target))
       overviewChanged()
     },
     forget: async (owner: number, id: unknown) => {
       available()
-      if (!windows.has(owner) || typeof id !== 'string' || !savedId.test(id)) throw new Error('Choose a saved home to forget.')
+      if (!windows.has(owner) || typeof id !== 'string' || !savedId.test(id)) throw new Error(words.main.app.homes.chooseForget)
       const homes = await store.list()
       const index = homes.findIndex((one) => one.id === id)
       await store.forget(id)
@@ -288,7 +295,7 @@ export const homeController = ({
     /** Undo: a home this app forgot a moment ago, back where it was, as main held it. */
     restore: async (owner: number, id: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.homes.windowGone)
       restorable()
       const held = typeof id === 'string' ? forgotten.get(id) : undefined
       if (held === undefined) throw notRestorable()
@@ -320,13 +327,13 @@ export const homeController = ({
         identity.role !== 'socket' ||
         (previous.state.current.home.https !== undefined && identity.deviceId !== previous.state.current.home.https.deviceId)
       )
-        throw new Error('The home returned an unexpected identity or authority.')
+        throw new Error(words.main.app.homes.unexpectedIdentity)
       update(owner, { current: previous.state.current, connection: 'connected', identity }, generation)
       if (previous.state.connection === 'connecting')
         usage({ name: 'home_connection', properties: { transport: previous.state.current.kind, outcome: 'connected' } })
       return true
     },
-    disconnected: (owner: number, generation: number, problem = 'The home disconnected. Reconnect to see its latest state.') => {
+    disconnected: (owner: number, generation: number, problem = words.main.app.homes.disconnected) => {
       const previous = windows.get(owner)
       if (previous === undefined || previous.generation !== generation || previous.state.current.kind === 'local') return
       update(owner, { current: previous.state.current, connection: 'disconnected', problem }, generation)

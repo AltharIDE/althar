@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { locale, words } from '@althar/words'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { followAppearance } from './windows/appearance'
@@ -14,9 +15,11 @@ import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
 import { startDictation } from './system/dictation'
 import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
+import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
+import { languagesOffered, putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
 import { startHomeConnections } from './homes/main'
-import { tell } from './ipc/ipc'
+import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
 import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
 import { locations as locationsOf } from './places/locations'
@@ -29,6 +32,7 @@ import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
+import { holdLinks } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
 import { startUsage } from './diagnostics/usage'
@@ -147,6 +151,19 @@ if (!primary) app.quit()
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 
 /*
+ * Links that open Althar (windows/appLinks.ts), heard before the app is
+ * ready, as macOS hands one over as Althar starts, and held until the first
+ * window is open; a second launch, on a link or not, brings the window
+ * forward through them.
+ */
+const links = holdLinks(
+  app,
+  { argv: primary ? process.argv : [], platform: process.platform },
+  (link) => windows.openDraft(link),
+  () => void windows.bringForward(),
+)
+
+/*
  * The app's logs (diagnostics/logs.ts, DEV-61): where the system keeps an app's logs, or
  * in a profile of its own where one was given, so a test's stay with it.
  */
@@ -174,6 +191,23 @@ const appearance = followAppearance(
   () => locations().profile,
 )
 
+/** The app's menu, made again as the language changes; nothing until the app is ready and has made it once. */
+let sayMenu = () => {}
+
+/** The person's new language: the menu says it at once, the runtime's process is told, and the windows load again in it. */
+const changeLanguage = (setting: string) => {
+  const next = putLanguageInUse(setting)
+  sayMenu()
+  runtime.post({ type: 'language', locale: next })
+  // A shot, a canvas export and a worker's preview are left as they are (preferences/language.ts).
+  reloadWindowsForLanguage()
+}
+
+/* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */
+answerNow('althar:language-now', () => locale)
+/* And the languages Settings lists, once there are two. */
+answerNow('althar:languages-now', () => languagesOffered())
+
 /* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({
   profile: () => locations().profile,
@@ -189,8 +223,27 @@ const preferences = holdPreferences({
     if (key === 'keepWorkingOnClose') quit.keepOn(now.keepWorkingOnClose)
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
+    if (key === 'language') changeLanguage(now.language)
     if (key === 'showLoad') runtime.meter()
+    if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
+  },
+})
+
+/*
+ * Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them
+ * (preferences/heldFeatureFlags.ts). The end-to-end tests run it as a packaged app's where they ask
+ * (ALTHAR_AS_PACKAGED), to show a release ignores flags a profile kept on. Packaged builds leave this out.
+ */
+const asPackaged = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_AS_PACKAGED === '1'
+const features = holdFeatureFlags({
+  dev: !app.isPackaged && !asPackaged,
+  profile: () => locations().profile,
+  changed: (flags) => {
+    runtime.accounts()
+    // Off, homes reached through Althar's relay are dialed again at their own address alone.
+    if (!flags.accounts) homes.relaysOff()
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:feature-flags', flags)
   },
 })
 
@@ -243,7 +296,7 @@ const windows = startWindows({
   // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
   // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
   lastClosed: () => {
-    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    if (process.platform !== 'darwin') computers.stop(words.main.processes.computer.windowClosed)
     quit.lastClosed()
   },
   opened: usage.windowOpened,
@@ -251,6 +304,8 @@ const windows = startWindows({
 })
 
 const homes = startHomeConnections({
+  // Through Althar's relay too only while the person's Althar account is on (its feature flag), as everything of it.
+  relayed: () => features.on('accounts'),
   // Each home a window is open on says what needs the person here, as this computer's runtime does.
   attention: { heard: attention.homeHeard, gone: attention.homeGone },
   // This computer's own servers and skills, for a window on another home to offer there (homes/servers.ts).
@@ -281,6 +336,7 @@ const runtime = runtimeProcess({
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
   preferences,
+  accounts: () => features.on('accounts'),
   nudged: attention.heard,
   usage: usage.record,
   crashed: crashes.report,
@@ -368,13 +424,16 @@ void ready.then(() => {
     launch.background,
     launch.mark,
   )
-  showMenu({
-    name: app.name,
-    dev: !app.isPackaged,
-    checkForUpdates: updates.check(),
-    report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
-    homes: windows.showHomes,
-  })
+  sayMenu = () =>
+    showMenu({
+      name: app.name,
+      dev: !app.isPackaged,
+      checkForUpdates: updates.check(),
+      // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+      report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
+      homes: windows.showHomes,
+    })
+  sayMenu()
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
   if (background) launch.firstScreen()
@@ -388,6 +447,8 @@ void ready.then(() => {
     .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
       if (!background && windows.count() === 0) windows.open()
+      // A link Althar was started on, and any that came as it started, go to the window now it is open.
+      links.windowsOpen()
     })
   startReports({
     profile: () => locations().profile,
@@ -416,12 +477,9 @@ void ready.then(() => {
   })
 })
 
-// A second launch of Althar on this profile: the first one comes forward.
-app.on('second-instance', () => void ready.then(windows.bringForward))
-
 // Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
-  computers.stop('The Althar window closed.')
+  computers.stop(words.main.processes.computer.windowClosed)
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
   quit.lastClosed()
@@ -456,7 +514,7 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
-  computers.stop('Althar is quitting.')
+  computers.stop(words.main.processes.computer.quitting)
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)

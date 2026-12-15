@@ -13,7 +13,7 @@ import { RpcClient } from 'effect/rpc'
 
 import { AUTH_FRAME_LIMIT, authenticateApiClient } from '../stream/authentication'
 import { MAX_SOCKET_FRAME } from '../stream/streamPort'
-import { readLocalEndpoint } from './endpoint'
+import { notListening, readLocalEndpoint } from './endpoint'
 import { transportError } from '../stream/errors'
 import { openApiSocket } from '../stream/socket'
 import type { StreamPort } from '../stream/streamPort'
@@ -27,7 +27,10 @@ export interface ApiConnection {
 export const openLocalConnection = (profile: string, expectedHome?: string) =>
   Effect.gen(function* () {
     const endpoint = yield* readLocalEndpoint(profile, expectedHome)
-    const port = yield* openApiSocket(endpoint.address)
+    // A descriptor a crashed launch left names a socket that is gone: nothing listens, as where there is none.
+    const port = yield* openApiSocket(endpoint.address).pipe(
+      Effect.mapError((error) => (error.why === 'not_listening' ? notListening('HostUnavailable') : error)),
+    )
     port.setFrameLimit(AUTH_FRAME_LIMIT)
     const identity = yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
     port.setFrameLimit(MAX_SOCKET_FRAME)

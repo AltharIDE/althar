@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import { OpenUnion } from '../versions/open'
@@ -55,16 +56,6 @@ export type HeardSchedule = typeof HeardSchedule.Type
 /** Whether a client knows the schedule it read. */
 export const isKnownSchedule = (schedule: HeardSchedule): schedule is Schedule => schedule.every !== 'unknown'
 
-const DAYS: Readonly<Record<Weekday, string>> = {
-  1: 'Monday',
-  2: 'Tuesday',
-  3: 'Wednesday',
-  4: 'Thursday',
-  5: 'Friday',
-  6: 'Saturday',
-  7: 'Sunday',
-}
-
 /** Its days in order, each once. */
 export const daysOf = (days: ReadonlyArray<Weekday>): ReadonlyArray<Weekday> => [...new Set(days)].toSorted((a, b) => a - b)
 
@@ -75,42 +66,39 @@ export const timeWords = (at: string) => at.replace(/^0(\d)/, '$1')
 
 /** Its days in a few words: every day, every weekday, every Friday, Monday and Thursday. */
 export const daysWords = (days: ReadonlyArray<Weekday>) => {
+  const said = words.errors.work.schedule
   const sorted = daysOf(days)
-  if (sorted.length === 7) return 'Every day'
-  if (same(sorted, [1, 2, 3, 4, 5])) return 'Every weekday'
-  if (same(sorted, [6, 7])) return 'Every weekend'
-  const names = sorted.map((day) => DAYS[day])
-  if (names.length === 1) return `Every ${names[0] ?? ''}`
-  return `Every ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+  if (sorted.length === 7) return said.everyDay
+  if (same(sorted, [1, 2, 3, 4, 5])) return said.everyWeekday
+  if (same(sorted, [6, 7])) return said.everyWeekend
+  return said.every(sorted.map((day) => said.days[day]))
 }
-
-const NTHS: Readonly<Record<Nth, string>> = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' }
 
 /** A number as a day of the month says it: 1st, 2nd, 3rd, 11th, 22nd. */
-export const ordinal = (n: number) => {
-  const tail = n % 100
-  const suffix = tail >= 11 && tail <= 13 ? 'th' : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th')
-  return `${n}${suffix}`
-}
+export const ordinal = (n: number) => words.errors.work.schedule.ordinal(n)
 
 /** Which day of the month, in words: "the 1st", "the last day", "the first Monday". */
-export const monthDayWords = (on: MonthDay) =>
-  'weekday' in on ? `the ${NTHS[on.nth]} ${DAYS[on.weekday]}` : on.day === -1 ? 'the last day' : `the ${ordinal(on.day)}`
+export const monthDayWords = (on: MonthDay) => {
+  const said = words.errors.work.schedule
+  return 'weekday' in on
+    ? said.theNth(said.nths[on.nth], said.days[on.weekday])
+    : on.day === -1
+      ? said.theLastDay
+      : said.theDay(ordinal(on.day))
+}
 
 /** A monthly day the month may not have: the 29th to the 31st, which a shorter month runs on its last day. */
 export const shortMonthsApply = (schedule: Schedule) => schedule.every === 'month' && 'day' in schedule.on && schedule.on.day >= 29
 
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
-export const scheduleInLine = (schedule: Schedule) => {
-  const words = scheduleWords(schedule)
-  return `${words.charAt(0).toLowerCase()}${words.slice(1)}`
-}
+export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
 /** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15". */
 export const scheduleWords = (schedule: Schedule) => {
-  if (schedule.every === 'hour') return schedule.minute === 0 ? 'Every hour' : `Every hour at :${String(schedule.minute).padStart(2, '0')}`
-  if (schedule.every === 'month') return `Monthly, on ${monthDayWords(schedule.on)} at ${timeWords(schedule.at)}`
+  const said = words.errors.work.schedule
+  if (schedule.every === 'month') return said.monthly(monthDayWords(schedule.on), timeWords(schedule.at))
+  if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'
-  return `${night ? 'Every night' : daysWords(schedule.days)} at ${timeWords(schedule.at)}`
+  return said.at(night ? said.everyNight : daysWords(schedule.days), timeWords(schedule.at))
 }

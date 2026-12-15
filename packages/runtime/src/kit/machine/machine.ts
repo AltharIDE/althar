@@ -72,6 +72,31 @@ export const workOf = (work: {
   readonly taskId: string | null
 }) => (work.taskId === null ? `${work.kind}:${work.projectId}` : `task:${work.taskId}`)
 
+/** The variable Docker Compose names a stack by, its containers, networks and volumes after it. */
+export const COMPOSE = 'COMPOSE_PROJECT_NAME'
+
+/**
+ * The stack name a task's folder gives what starts in it (`<project>-<task>`, as the folder is
+ * `<root>/<project>/<task>`): its own, so tasks' stacks of the same repository never take each other's containers, nor
+ * the person's from their own checkout, which Compose names after the repository's folder. As Compose takes it: lower
+ * case, letters, digits, dashes and underscores, from a letter or a digit.
+ */
+export const composeOf = (taskFolder: string): string => {
+  const parts = taskFolder.split(/[\\/]+/).filter((part) => part !== '')
+  return parts
+    .slice(-2)
+    .join('-')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+}
+
+/** What a process started for a task's folder is told of its stack, in its environment; nothing where the folder names none. */
+export const composeEnvOf = (taskFolder: string): Readonly<Record<string, string>> => {
+  const name = composeOf(taskFolder)
+  return name === '' ? {} : { [COMPOSE]: name }
+}
+
 /** What `workOf` said, read back; null for anything else. */
 export const workIn = (
   key: string,

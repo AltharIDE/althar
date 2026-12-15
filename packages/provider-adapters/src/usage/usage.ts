@@ -14,6 +14,9 @@ import type { AgentDefinition } from '../registry/registry'
 /** Where an account's numbers came from, best first. */
 export type UsageSource = 'acp' | 'acp_extension' | 'agent' | 'endpoint'
 
+/** What an agent's own usage channel speaks (its registry entry's `usage`): Codex's app-server, or the server Copilot's SDK drives. */
+export type UsageChannel = 'codex-app-server' | 'copilot-sdk-server'
+
 /** The windows plans have, told apart by their length; anything else is `other`. */
 export type WindowKind = 'five_hour' | 'weekly' | 'monthly' | 'other'
 
@@ -31,6 +34,12 @@ export interface UsageWindow {
   readonly model?: string
   /** Money spent past the plan (Claude's extra usage), not room in it: never a plan's tightest limit. */
   readonly spend?: boolean
+  /**
+   * Shown, but work goes on past it (Copilot's premium requests, whose agent runs its included models and bills
+   * overage once they are used, and whose numbers are not yet seen against a real account): never a plan's tightest
+   * limit either.
+   */
+  readonly soft?: boolean
 }
 
 export interface AccountUsage {
@@ -56,16 +65,19 @@ export const windowKind = (minutes: number | null | undefined): WindowKind => {
 /** How much of the window is left, 0 to 100. */
 export const leftOf = (window: UsageWindow) => Math.max(0, Math.min(100, 100 - window.usedPercent))
 
+/** Whether work stops once the window runs out, so it steers work: not money spent past the plan, nor a window work goes on past. */
+export const stopsWork = (window: UsageWindow) => window.spend !== true && window.soft !== true
+
 /**
  * The window with the least left, of those that limit a model (only those
  * that limit every model, where none is named): one whose reset has passed
- * has started again, and money spent past the plan is no room in it, so
- * neither counts. Undefined where none is left to go by.
+ * has started again, and one work doesn't stop at (`stopsWork`) is no room in
+ * the plan, so neither counts. Undefined where none is left to go by.
  */
 export const tightestWindow = (windows: ReadonlyArray<UsageWindow>, now: number, model?: string): UsageWindow | undefined => {
   const named = model?.toLowerCase()
   return windows
-    .filter((window) => window.spend !== true)
+    .filter(stopsWork)
     .filter((window) => window.resetsAt === undefined || Date.parse(window.resetsAt) > now)
     .filter((window) => window.model === undefined || (named !== undefined && named.includes(window.model)))
     .reduce<UsageWindow | undefined>(
@@ -214,6 +226,84 @@ export const codexUsage = (result: unknown, now: Date): UsageRead => {
   }
 }
 
+/* Copilot: `account.getQuota` of the server its SDK drives (`@github/copilot-sdk` 1.0.34, `generated/rpc.d.ts`). */
+
+/** One of Copilot's quotas, as its SDK's types give it (`AccountQuotaSnapshot`). */
+export interface CopilotQuotaSnapshot {
+  readonly isUnlimitedEntitlement: boolean
+  /** The requests the plan gives each period, or -1 where it gives no limit. */
+  readonly entitlementRequests: number
+  /** The requests made so far this period. */
+  readonly usedRequests: number
+  readonly usageAllowedWithExhaustedQuota: boolean
+  /** How much of it is left, 0 to 100. */
+  readonly remainingPercentage: number
+  /** The requests made past it this period. */
+  readonly overage: number
+  readonly overageAllowedWithExhaustedQuota: boolean
+  /** When it resets, ISO 8601. */
+  readonly resetDate?: string
+}
+
+/** What `account.getQuota` answers (`AccountGetQuotaResult`): each quota by its kind, `chat`, `completions` and `premium_interactions`. */
+export interface CopilotQuota {
+  readonly quotaSnapshots: Readonly<Record<string, CopilotQuotaSnapshot | undefined>>
+}
+
+/** How far ahead of its reading Copilot's reset date must be to be one. */
+const COPILOT_RESET_AHEAD = 60 * 60_000
+
+/**
+ * What `account.getQuota` answered, as the account's usage: its premium requests, which a Copilot CLI turn draws on, as
+ * the month they reset after. The share used is from the requests made of those the plan gives, or else from the share
+ * left. A plan with no limit on them, or none given, has no window: `none`. An answer that isn't the shape its SDK's
+ * types give is a fault that says so. Built from those types and not yet seen against a real account, and Copilot works
+ * on past them, so the month is shown and never steers work (`soft`).
+ */
+export const copilotUsage = (result: unknown, now: Date): UsageRead => {
+  try {
+    const snapshots = record(record(result)?.quotaSnapshots)
+    if (snapshots === null) throw new Unrecognized('no quota snapshots')
+    const raw = snapshots.premium_interactions
+    if (raw === null || raw === undefined) return { kind: 'none' }
+    const quota = record(raw)
+    if (quota === null) throw new Unrecognized('a quota that is no object')
+    const given = typeof quota.entitlementRequests === 'number' ? quota.entitlementRequests : undefined
+    if (quota.isUnlimitedEntitlement === true || (given !== undefined && given < 0)) return { kind: 'none' }
+    const made = typeof quota.usedRequests === 'number' ? quota.usedRequests : undefined
+    const left = typeof quota.remainingPercentage === 'number' ? quota.remainingPercentage : undefined
+    const share =
+      given !== undefined && given > 0 && made !== undefined && Number.isFinite(made)
+        ? (made / given) * 100
+        : left !== undefined && Number.isFinite(left)
+          ? 100 - left
+          : undefined
+    if (share === undefined) throw new Unrecognized('a quota without a use')
+    let resetsAt: string | undefined
+    if (quota.resetDate !== null && quota.resetDate !== undefined) {
+      const at = typeof quota.resetDate === 'string' ? Date.parse(quota.resetDate) : Number.NaN
+      if (Number.isNaN(at)) throw new Unrecognized('a reset date that is no date')
+      // Copilot's server gives when it fetched the quota here, not when it resets (github/copilot-sdk#2619), or 1970: kept,
+      // the month would count as reset the moment it was read. Only a date still well ahead is a reset.
+      if (at > now.getTime() + COPILOT_RESET_AHEAD) resetsAt = new Date(at).toISOString()
+    }
+    return {
+      kind: 'usage',
+      usage: {
+        windows: [
+          { kind: 'monthly', usedPercent: Math.min(100, Math.max(0, share)), ...(resetsAt === undefined ? {} : { resetsAt }), soft: true },
+        ],
+        source: 'agent',
+        observedAt: now.toISOString(),
+      },
+    }
+  } catch (error) {
+    if (error instanceof Unrecognized)
+      return { kind: 'failed', message: `Copilot answered with something Althar does not know (${error.message}).` }
+    throw error
+  }
+}
+
 export interface ReadUsageOptions {
   readonly node?: string
   /** The account's home, as the agent's environment points at it; none for its usual folder. */
@@ -227,10 +317,31 @@ export interface ReadUsageOptions {
 const FIFTEEN_SECONDS = 15_000
 
 /**
+ * The next message on a channel, taken off the front of what it has said so far: Codex's app-server says one a line;
+ * the server Copilot's SDK drives says each after a header with its length in bytes, as LSP does (the SDK's
+ * vscode-jsonrpc). Null until the whole of the next one has come.
+ */
+const nextMessage = (said: Buffer, framed: boolean): { readonly text: string; readonly rest: Buffer } | null => {
+  if (!framed) {
+    const at = said.indexOf(10)
+    return at < 0 ? null : { text: said.subarray(0, at).toString(), rest: said.subarray(at + 1) }
+  }
+  const at = said.indexOf('\r\n\r\n')
+  if (at < 0) return null
+  const length = Number(/content-length: *(\d+)/i.exec(said.subarray(0, at).toString())?.[1] ?? Number.NaN)
+  // A header without its length can't say where its message ends: it is passed over.
+  if (Number.isNaN(length)) return { text: '', rest: said.subarray(at + 4) }
+  if (said.length < at + 4 + length) return null
+  return { text: said.subarray(at + 4, at + 4 + length).toString(), rest: said.subarray(at + 4 + length) }
+}
+
+/**
  * Asks an agent's own control channel for an account's windows, in the
  * account's home, and stops it: a short-lived child, started only for this.
- * It reads no credential: the agent answers about its own sign-in. Codex's
- * app-server speaks JSON-RPC lines on stdio.
+ * It reads no credential: the agent answers about its own sign-in. Both speak
+ * JSON-RPC on stdio: Codex's app-server a message a line, after `initialize`;
+ * the server Copilot's SDK drives each after its length, after the SDK's own
+ * `connect`, which a server from before it refuses and answers all the same.
  */
 export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions): Promise<UsageRead> =>
   new Promise((resolve) => {
@@ -244,7 +355,8 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
     // may inherit more of Althar's environment, as reaching the device needs (`spawnOwned` does the same).
     const launched = spec.onDevice === undefined ? spec : spec.onDevice({ env: inherited })
     const env = launched === spec ? inherited : { ...childEnvironment(launched), ...options.home }
-    const child = spawn(launched.command, [...launched.args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+    // What it says on stderr is never read: left in a pipe, enough of it would stop it before it answers.
+    const child = spawn(launched.command, [...launched.args], { env, stdio: ['pipe', 'pipe', 'ignore'] })
     let over = false
     const end = (read: UsageRead) => {
       if (over) return
@@ -263,29 +375,32 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
     child.on('exit', () => end({ kind: 'failed', message: `${agent.name} stopped before it answered.` }))
     child.stdin.on('error', () => end({ kind: 'failed', message: `${agent.name} stopped listening.` }))
 
+    const framed = usage.kind === 'copilot-sdk-server'
     let next = 0
     const waiting = new Map<number, (result: unknown, error: string | null) => void>()
     const write = (message: unknown) => {
-      if (child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`)
+      if (!child.stdin.writable) return
+      const text = JSON.stringify(message)
+      child.stdin.write(framed ? `Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}` : `${text}\n`)
     }
     const send = (method: string, params: unknown, then: (result: unknown, error: string | null) => void) => {
       const id = ++next
       waiting.set(id, then)
       write({ jsonrpc: '2.0', id, method, params })
     }
-    let buffer = ''
+    let said: Buffer = Buffer.alloc(0)
     child.stdout.on('data', (chunk: Buffer) => {
-      buffer += String(chunk)
-      for (let at = buffer.indexOf('\n'); at >= 0; at = buffer.indexOf('\n')) {
-        const line = buffer.slice(0, at)
-        buffer = buffer.slice(at + 1)
+      said = Buffer.concat([said, chunk])
+      for (let taken = nextMessage(said, framed); taken !== null; taken = nextMessage(said, framed)) {
+        said = taken.rest
         let message: Record<string, unknown> | null = null
         try {
-          message = record(JSON.parse(line))
+          message = record(JSON.parse(taken.text))
         } catch {
           continue
         }
-        if (message === null || typeof message.id !== 'number') continue
+        // Only an answer to what was asked: a request or a notice of the agent's own carries a method, and may reuse an id.
+        if (message === null || typeof message.id !== 'number' || 'method' in message) continue
         const then = waiting.get(message.id)
         if (then === undefined) continue
         waiting.delete(message.id)
@@ -293,6 +408,13 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
         then(message.result, error === null ? null : typeof error.message === 'string' ? error.message : 'The agent refused.')
       }
     })
+    if (framed)
+      return send('connect', {}, () =>
+        send('account.getQuota', {}, (result, failed) => {
+          if (failed !== null) return end({ kind: 'failed', message: failed })
+          end(copilotUsage(result, options.now()))
+        }),
+      )
     send('initialize', { clientInfo: { name: 'althar', title: 'Althar', version: '0' } }, (_result, error) => {
       if (error !== null) return end({ kind: 'failed', message: error })
       write({ jsonrpc: '2.0', method: 'initialized', params: {} })

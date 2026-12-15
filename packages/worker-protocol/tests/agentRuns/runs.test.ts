@@ -125,6 +125,15 @@ describe('a run', () => {
     expect(await run.exit).toMatchObject({ outcome: AgentRunOutcome.STOPPED })
   })
 
+  it('keeps the worker’s words of a launch that failed once the run was ready', async () => {
+    const made = await starting()
+    send(made.call, { case: 'ready', value: { runId: made.runId, workspacePath } })
+    const run = await made.process
+    const problem = 'Could not start the configured agent: permission denied.'
+    exit(made.call, made.runId, AgentRunOutcome.START_FAILED, { problem })
+    expect(await run.exit).toMatchObject({ outcome: AgentRunOutcome.START_FAILED, problem })
+  })
+
   it('fails to start in the worker’s own words, or as busy where another run holds its account', async () => {
     const plain = await starting()
     exit(plain.call, plain.runId, AgentRunOutcome.START_FAILED, { problem: 'The disk has 2 GB free; the checkout needs 3 GB.' })
@@ -334,11 +343,14 @@ describe('a start', () => {
     }
   })
 
-  it('is refused where the ledger has the workspace in another run', async () => {
+  // Its own earlier run there not ended yet: the start waits for it as for a busy worker, never failing on its predecessor.
+  it('waits where the ledger has the workspace in another run, as for a busy worker', async () => {
     const { pool, outstanding } = home()
     connect(pool)
     outstanding.push({ ...placement, runId: `war_${'2'.repeat(32)}` })
-    await expect(pool.start(workerId, placement)).rejects.toThrow('A previous run still owns this worker or workspace.')
+    const error = await pool.start(workerId, placement).catch((refused: unknown) => refused)
+    expect(isWorkerBusy(error)).toBe(true)
+    expect((error as Error).message).toBe('An earlier run of this task there hasn’t ended yet. It starts once that has.')
   })
 
   it('sends a set of repositories each with its own folder, and the setup each runs', async () => {

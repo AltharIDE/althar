@@ -18,6 +18,11 @@ import { ledgerBusy, openWorkerStore, type EnrolledWorker } from './store'
 export interface WorkerHomePaths {
   readonly profile: string
   readonly worktrees: string
+  /**
+   * The worker release the home brings its workers to as they connect: its own, the version of the worker release built
+   * beside it (apps/host's package). None names none.
+   */
+  readonly release?: string
 }
 
 const insidePath = (root: string, path: string) => {
@@ -202,7 +207,7 @@ const startListener = async (
           }
           connectionChanged?.(outcome, workerId)
         },
-        { takesKeptRuns: true },
+        { takesKeptRuns: true, ...(options.release === undefined ? {} : { release: options.release }) },
       )
       const bound = await bindWorkerHandshake(`${ip}:${config.port}`, {
         homeId,
@@ -214,6 +219,8 @@ const startListener = async (
         agentWorkers,
       })
       listener = bound
+      // Its workers hear where it may be reached now with each heartbeat, and keep it for when it moves.
+      agentWorkers.homeAddresses(() => homeAddresses(bound.port))
       const target = address === '0.0.0.0' ? '127.0.0.1' : address === '::' ? '::1' : address
       const stopRelay =
         config.version === 1 && relay !== undefined ? connectHomeRelay(relay, { host: target, port: bound.port }) : undefined

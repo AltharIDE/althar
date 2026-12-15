@@ -14,6 +14,8 @@ import {
   useState,
 } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandChip } from '../../foundations/Marks/Marks'
@@ -41,11 +43,9 @@ import s from './ControlCenter.module.css'
  * the module or link it came from, so a keyboard carries on where it was.
  */
 
-export interface ControlCenterText {
-  label: string
-}
+export type ControlCenterText = Words['kit']['setup']['controlCenter']
 
-export const controlCenterText: ControlCenterText = { label: 'Settings' }
+export const controlCenterText: ControlCenterText = words.kit.setup.controlCenter
 
 export interface ControlCenterProps {
   /** The button in the bar that opens it. It must accept a ref and spread its props onto a button. */
@@ -333,11 +333,9 @@ export function ControlToggle({ title, line, on, onChange, glyph, onOpen, place,
 
 /* ---- what a module shows at a glance ----------------------------------------------- */
 
-export interface ControlLineText {
-  yours: string
-}
+export type ControlLineText = Words['kit']['setup']['controlLine']
 
-export const controlLineText: ControlLineText = { yours: 'needs you' }
+export const controlLineText: ControlLineText = words.kit.setup.controlLine
 
 export interface ControlLineProps {
   /** quiet: it can't run for now, and comes back by itself. yours: only the person can fix it, in violet with a dot. */
@@ -533,11 +531,9 @@ export function DockPreview({ name, picture, size = 52, className }: DockPreview
 
 /* ---- a module, opened out -------------------------------------------------------- */
 
-export interface ControlDetailText {
-  back: string
-}
+export type ControlDetailText = Words['kit']['setup']['controlDetail']
 
-export const controlDetailText: ControlDetailText = { back: 'Back to all settings' }
+export const controlDetailText: ControlDetailText = words.kit.setup.controlDetail
 
 export interface ControlDetailProps {
   title: string
@@ -605,11 +601,9 @@ export function ControlFootStart({ children, className, ...rest }: RootProps<'di
   )
 }
 
-export interface ControlLinkText {
-  off: string
-}
+export type ControlLinkText = Words['kit']['setup']['controlLink']
 
-export const controlLinkText: ControlLinkText = { off: 'Off' }
+export const controlLinkText: ControlLinkText = words.kit.setup.controlLink
 
 export type ControlLinkProps = RootProps<
   'button',

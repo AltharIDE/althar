@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -52,52 +54,9 @@ export interface QuestionPick {
 /** Every question's answer, by the question's id. */
 export type QuestionAnswer = Readonly<Record<string, QuestionPick>>
 
-export interface QuestionText {
-  /** What kind of ask it is. */
-  kicker: string
-  /** After the kicker, where there are several questions. */
-  count: (n: number) => string
-  /** Beside a question that takes several picks. */
-  many: string
-  /** The option that is the person's own words, and its field. */
-  other: string
-  otherField: string
-  /** The field of a question answered in words only. */
-  wordsField: string
-  answer: string
-  /** Said under a question left unanswered when Answer is pressed: one pick, or words. */
-  missing: string
-  /** The same, for a question that takes several picks. */
-  missingMany: string
-  /** For one with no words offered. */
-  missingPick: string
-  missingManyPick: string
-  /** For one answered in words only. */
-  missingWords: string
-  /** Several things said to one question, as one phrase: A, B and C. */
-  join: (said: readonly string[]) => string
-  /** A question withdrawn before it was answered. */
-  notAnswered: string
-  undo: string
-}
+export type QuestionText = Words['kit']['thread']['question']
 
-export const questionText: QuestionText = {
-  kicker: 'Needs your answer',
-  count: (n) => `${n} questions`,
-  many: 'Pick any that apply',
-  other: 'Something else',
-  otherField: 'Something else, in your words',
-  wordsField: 'Your answer',
-  answer: 'Answer',
-  missing: 'Pick one, or write your own',
-  missingMany: 'Pick at least one, or write your own',
-  missingPick: 'Pick one',
-  missingManyPick: 'Pick at least one',
-  missingWords: 'Write your answer',
-  join: (said) => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1] ?? ''}`),
-  notAnswered: 'Not answered',
-  undo: 'Undo',
-}
+export const questionText: QuestionText = words.kit.thread.question
 
 export type QuestionProps = RootProps<
   'div',
@@ -109,6 +68,11 @@ export type QuestionProps = RootProps<
     answer?: QuestionAnswer | null
     /** Start already answered, when the component holds the answer: from history. */
     defaultAnswer?: QuestionAnswer | null
+    /**
+     * Answered elsewhere than here: the device it was answered on, by its name, or the command line. Said once, quietly,
+     * under the answer, or after them all where there are several, and cut short with the whole of it on hover.
+     */
+    answeredFrom?: string
     /** Answered: every question has a pick or words. Called at once. */
     onAnswer?: (answer: QuestionAnswer) => void
     /** The answer is on its way: Answer shows it and ignores presses, and the questions can't be changed. */
@@ -187,13 +151,15 @@ const keyOf = (i: number) => (i < 9 ? String(i + 1) : undefined)
  * One to four questions from an agent, answerable in place, with one Answer
  * for all of them. Violet, because it waits on you. Keys 1 to 9 pick within
  * the question that has focus. Once answered it folds to a line for each
- * question; withdrawn, to a quiet line for each, saying why.
+ * question, and says where it was answered where that was elsewhere;
+ * withdrawn, to a quiet line for each, saying why.
  */
 export function Question({
   title,
   parts,
   answer: answerProp,
   defaultAnswer = null,
+  answeredFrom,
   onAnswer,
   answering = false,
   error,
@@ -246,6 +212,15 @@ export function Question({
   }, [])
 
   if (answer) {
+    // Where it was answered, where that wasn't here: once, under the one answer, or after them all.
+    const from = answeredFrom === undefined ? undefined : t.answeredFrom(answeredFrom)
+    const saidFrom =
+      from === undefined ? null : (
+        <span className={s.from} title={from}>
+          {from}
+        </span>
+      )
+    const one = parts.length === 1
     return (
       <div className={cx(s.lines, className)} {...rest}>
         {parts.map((part, i) => {
@@ -261,6 +236,7 @@ export function Question({
                     {part.question}
                   </span>
                   <span className={said ? s.saidLine : s.quiet}>{said || t.notAnswered}</span>
+                  {one && saidFrom}
                 </span>
               }
               focusOnMount={focusLine && i === 0}
@@ -278,6 +254,7 @@ export function Question({
             />
           )
         })}
+        {!one && saidFrom}
       </div>
     )
   }

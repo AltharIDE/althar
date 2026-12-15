@@ -91,14 +91,12 @@ test('a home’s window shows its lead’s pictures, and says why its host refus
   const host = await refusingHost()
   const repo = repository(root)
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
-  const { electronApp, page } = await launch(root, { ALTHAR_API_SOCKET: '1', ALTHAR_FAKE_REMOTE: host.url }).catch(
-    async (error: unknown) => {
-      daemon.kill('SIGTERM')
-      await ended
-      await host.close()
-      throw error
-    },
-  )
+  const { electronApp, page } = await launch(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
+    daemon.kill('SIGTERM')
+    await ended
+    await host.close()
+    throw error
+  })
   try {
     await expect
       .poll(() => {

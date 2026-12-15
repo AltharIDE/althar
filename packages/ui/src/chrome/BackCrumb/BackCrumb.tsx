@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Field } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -16,21 +18,9 @@ import s from './BackCrumb.module.css'
  * emptied is not kept.
  */
 
-export interface BackCrumbText {
-  label: string
-  back: (to: string) => string
-  /** The title's button and field, which rename it. */
-  rename: string
-  /** Why an emptied title isn't kept. */
-  empty: string
-}
+export type BackCrumbText = Words['kit']['chrome']['backCrumb']
 
-export const backCrumbText: BackCrumbText = {
-  label: 'Where you are',
-  back: (to) => `Back to ${to}`,
-  rename: 'Rename',
-  empty: 'Give the task a title.',
-}
+export const backCrumbText: BackCrumbText = words.kit.chrome.backCrumb
 
 export interface BackCrumbProps {
   /** Where back goes: the project's name. */
@@ -183,7 +173,7 @@ export function BackCrumb({
                   <button
                     type="button"
                     className={s.rename}
-                    aria-label={`${t.rename}: ${title}`}
+                    aria-label={t.renameNamed(t.rename, title)}
                     title={title}
                     onClick={() => setEditing(true)}
                   >

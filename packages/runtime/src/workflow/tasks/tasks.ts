@@ -15,7 +15,7 @@ import { NotFound, TaskRefused } from '../../kit/errors/errors'
 import { bringBack as bringFoldersBack } from '../../workspace/worktrees/bringBack'
 import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
-import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, undraftedIn } from '../../workspace/tasks/kinds'
+import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, quietChat, undraftedIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import { Plans } from '../plans/plans'
@@ -241,6 +241,17 @@ export class Tasks extends Context.Service<
       readonly clear?: boolean
     }): Effect.Effect<boolean, unknown>
     /**
+     * Puts away a chat with no project that has been quiet since `quietSince` (workflow/tasks/computerChats.ts): settled as
+     * Done, as the person's Done settles a finished task, only where, read where it is written, it still is quiet, unpinned,
+     * its lead at no turn nor one waiting to go to it, and nothing of it waiting on the person. It lets nothing go and stops no
+     * agent: a chat said to, pinned or asking since it was found quiet stays as it is. Whether it was put away.
+     */
+    putAway(input: {
+      readonly envelope: CommandEnvelope
+      readonly taskId: string
+      readonly quietSince: string
+    }): Effect.Effect<boolean, unknown>
+    /**
      * Keeps a finished task for later, as the person said: out of Needs you
      * as it is, with nothing stopped, not settled. Any kind, open, commits
      * held for Ship included: they stay held. Refused (`TaskRefused`,
@@ -251,9 +262,15 @@ export class Tasks extends Context.Service<
     /**
      * The person wrote to a task kept for later: it is no longer, so what its
      * lead does next ends in Needs you. Or to a review whose review was posted,
-     * which has no round to open again: it opens again here.
+     * which has no round to open again: it opens again here; and so does a chat
+     * with no project that was put away, as it is one of the person's chats again.
      */
     bringBack(taskId: string): Effect.Effect<void, unknown>
+    /**
+     * The person writes to a task: it is brought back (`bringBack`), then `send` records what they said. A chat with no
+     * project does both in its turn, so it is never put away (`putAway`) between, nor its agent stopped after, for being quiet.
+     */
+    writtenTo<A, E, R>(taskId: string, send: Effect.Effect<A, E, R>): Effect.Effect<A, unknown, R>
     /** Does something in the task's turn: never beside its stopping, resuming, abandoning or reopening. */
     inTurn<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
   }
@@ -752,7 +769,9 @@ export class Tasks extends Context.Service<
             Effect.gen(function* () {
               const [task] = yield* sql<{ projectId: ProjectId; state: string; shelf: string | null }>`
                 SELECT project_id, state, shelf FROM tasks WHERE id = ${input.taskId}`
-              if (task === undefined || task.state !== 'open' || task.shelf !== 'scratch') return undefined
+              if (task === undefined || !['draft', 'open'].includes(task.state) || task.shelf !== 'scratch') return undefined
+              // Cleared as it is made, before its run opens it: it opens to settle, and its run, finding it settled, never starts.
+              if (task.state === 'draft') yield* moveTask(input.taskId, { to: 'open', by: 'Tasks.clear' })
               yield* letGo(input.taskId, task.projectId, input.envelope, 'stopped')
               const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.clear' })
               yield* fact({
@@ -773,6 +792,43 @@ export class Tasks extends Context.Service<
           yield* changes.releaseHolds(input.taskId, 'left')
           yield* stopAgents(input.taskId)
           yield* launches.stopAll(cleared, input.taskId)
+          yield* leftBehind.settled(input.taskId)
+          yield* touchCard(input.taskId)
+          return true
+        })
+
+      const putAway = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly quietSince: string }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const at = yield* timestamp
+          const away = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              // Read where it is written: a message sent, a pin, a turn or a call since the sweep found it quiet, and it stays.
+              const [chat] = yield* sql<{ projectId: ProjectId; state: string }>`
+                SELECT k.project_id, k.state FROM tasks k JOIN projects p ON p.id = k.project_id AND p.kind = 'computer'
+                WHERE k.id = ${input.taskId} AND k.shelf = 'scratch' AND k.state IN ('open', 'draft')
+                  AND ${sql.unsafe(quietChat('k'))}
+                  AND coalesce((SELECT max(i.created_at) FROM thread_items i JOIN threads t ON t.id = i.thread_id WHERE t.task_id = k.id),
+                    k.created_at) < ${input.quietSince}`
+              if (chat === undefined) return undefined
+              if (chat.state === 'draft') yield* moveTask(input.taskId, { to: 'open', by: 'Tasks.putAway' })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.putAway' })
+              yield* fact({
+                projectId: chat.projectId,
+                aggregateType: 'task',
+                aggregateId: input.taskId,
+                revision,
+                type: 'task.done',
+                payload: { marked: true },
+                actorId: input.envelope.actorId,
+                commandId: input.envelope.commandId,
+              })
+              return chat.projectId
+            }),
+          )
+          if (away === undefined) return false
+          yield* see({ taskId: input.taskId })
+          yield* launches.stopAll(away, input.taskId)
           yield* leftBehind.settled(input.taskId)
           yield* touchCard(input.taskId)
           return true
@@ -816,14 +872,16 @@ export class Tasks extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const back = yield* sql.withTransaction(
             Effect.gen(function* () {
-              const [task] = yield* sql<{ projectId: ProjectId; state: string; keptAt: string | null; review: number }>`
+              const [task] = yield* sql<{ projectId: ProjectId; state: string; keptAt: string | null; review: number; chat: number }>`
                 SELECT k.project_id, k.state, k.kept_at,
-                  EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS review
-                FROM tasks k WHERE k.id = ${taskId}`
+                  EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS review,
+                  k.shelf = 'scratch' AND p.kind = 'computer' AS chat
+                FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${taskId}`
               if (task === undefined) return false
               // A review posted has no round to open again (Runs.openRound does for any other): it opens here, and what its lead
-              // drafts or says next waits on the person, in Needs you.
-              if (task.state === 'done' && task.review === 1) {
+              // drafts or says next waits on the person, in Needs you. A chat with no project, put away once it was quiet
+              // (workflow/tasks/computerChats.ts), is back among the person's chats as they write to it.
+              if (task.state === 'done' && (task.review === 1 || task.chat === 1)) {
                 const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null, keptAt: null }, by: 'Tasks.bringBack' })
                 yield* fact({
                   projectId: task.projectId,
@@ -843,12 +901,28 @@ export class Tasks extends Context.Service<
           if (back) yield* touchCard(taskId)
         })
 
+      const writtenTo = <A, E, R>(taskId: string, send: Effect.Effect<A, E, R>) =>
+        Effect.gen(function* () {
+          const [task] = yield* provide(
+            Effect.flatMap(
+              SqlClient.SqlClient,
+              (sql) => sql<{ chat: number }>`
+                SELECT k.shelf = 'scratch' AND p.kind = 'computer' AS chat FROM tasks k JOIN projects p ON p.id = k.project_id
+                WHERE k.id = ${taskId}`,
+            ),
+          )
+          const both = Effect.andThen(provide(bringBack(taskId)), send)
+          return yield* task?.chat === 1 ? inTurn(taskId, both) : both
+        })
+
       return Tasks.of({
         see: (input) => provide(see(input)),
         pressed: (input) => provide(pressed(input)),
         markDone: (input) => oneAtATime(input.taskId, markDone(input)),
+        putAway: (input) => oneAtATime(input.taskId, putAway(input)),
         keep: (input) => oneAtATime(input.taskId, keep(input)),
         bringBack: (taskId) => provide(bringBack(taskId)),
+        writtenTo,
         rename: (input) => provide(rename(input)),
         stop: (input) => oneAtATime(input.taskId, stop(input)),
         resume: (input) => oneAtATime(input.taskId, resume(input)),

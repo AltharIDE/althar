@@ -14,7 +14,7 @@ import { ThesisFigure } from './ThesisFigure'
  */
 
 /** A heading's anchor, as GitHub makes it, so the document's own links still land. */
-const slug = (text: string) =>
+export const slug = (text: string) =>
   text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -23,13 +23,13 @@ const slug = (text: string) =>
 
 export const plain = (t: Token): string => ('tokens' in t && t.tokens ? t.tokens.map(plain).join('') : 'text' in t ? String(t.text) : '')
 
-/** The file's contents links already use GitHub's anchors, which the sections here share. */
+/** The file's contents links already use GitHub's anchors, which the sections here share. A path on the site stays one. */
 function href(to: string): string {
-  if (to.startsWith('#') || /^https?:/.test(to)) return to
+  if (to.startsWith('#') || to.startsWith('/') || /^https?:/.test(to)) return to
   return `${LINKS.repo}/blob/main/${to.replace(/^\.\//, '')}`
 }
 
-function inline(tokens: readonly Token[] | undefined, key = ''): ReactNode {
+export function inline(tokens: readonly Token[] | undefined, key = ''): ReactNode {
   return (tokens ?? []).map((t, i) => {
     const k = `${key}${i}`
     switch (t.type) {
@@ -108,13 +108,13 @@ export function block(t: Token, key: string, depth = 0): ReactNode {
               l.items.map((it) => ({ text: itemPlain(it), nested: it.tokens.some((c) => c.type === 'list') })),
               l.ordered,
             )
-      const items = l.items.map((it, i) => (
-        <li key={`${key}-${i}`}>
-          {it.tokens.map((c, j) =>
-            c.type === 'text' ? inline((c as Tokens.Text).tokens ?? [c], `${key}-${i}-${j}`) : block(c, `${key}-${i}-${j}`, depth + 1),
-          )}
-        </li>
-      ))
+      const items = l.items.map((it, i) => {
+        const body = it.tokens.map((c, j) =>
+          c.type === 'text' ? inline((c as Tokens.Text).tokens ?? [c], `${key}-${i}-${j}`) : block(c, `${key}-${i}-${j}`, depth + 1),
+        )
+        /* A row is its mark and its words, two cells: words with bold or links in them stay one. */
+        return <li key={`${key}-${i}`}>{layout === 'rows' ? <div>{body}</div> : body}</li>
+      })
       const klass = [l.ordered ? s.ol : s.ul, layout === 'columns' ? s.cols : '', layout === 'rows' ? s.rows : ''].filter(Boolean).join(' ')
       return l.ordered ? (
         <ol key={key} className={klass} start={typeof l.start === 'number' ? l.start : undefined}>

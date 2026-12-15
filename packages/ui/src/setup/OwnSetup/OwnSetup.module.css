@@ -1,0 +1,15 @@
+/* Each part a row of the settings' own; the file it is in, in mono, its folders quiet, under the row's ⓘ. */
+.group {
+  min-width: 0;
+}
+.path {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.dir {
+  color: var(--t-3);
+}
+.name {
+  color: var(--t-1);
+}

@@ -1,5 +1,9 @@
+import { homedir } from 'node:os'
+
 import {
   type AfterMergeRule,
+  type AgentCommands,
+  type ChangeSummary,
   checkFailuresOf,
   type CoordinatorSnapshot,
   PAGE,
@@ -9,6 +13,8 @@ import {
   type TurnTime,
   shipsToOpen,
 } from '@althar/contracts'
+import { type AgentCommand, skillsFoundIn } from '@althar/provider-adapters'
+import { heldSkillsFor } from '../../agents/tools/agentTools'
 import { Clock, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -27,9 +33,10 @@ import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } f
 import { afterMergeNow } from '../../workflow/reviews/afterMergeReview'
 import { reportsAndGallery } from '../../workflow/runs/evidenceGallery'
 import { graphOf, type RunRows, type StepRow } from './graph'
+import { checksWentOf, heardOf, reviewAsked } from './checksWent'
 import { picturesOf } from '../../store/artifacts/handed'
 import { shipUnderWayOf, taskShipRoute } from '../../workflow/runs/shipRoute'
-import { changeOf, field, parse } from '../../connections/codeHosts/changeSnapshot'
+import { changeOf, field, parse, text } from '../../connections/codeHosts/changeSnapshot'
 import { NotFound } from '../../kit/errors/errors'
 import { folderOf } from '../../workspace/worktrees/bringBack'
 import { reviewBriefOf } from '../../workflow/reviews/reviews'
@@ -640,6 +647,54 @@ export const threadReads = (
       })
     })
 
+  /**
+   * A task's pull requests, each with how it went (`read/queries/checksWent.ts`, DEV-200), for each one Althar opened: what
+   * was heard of it at each head, in order, and when its lead was asked for changes once it was open, by the person from
+   * their window or a paired device, or by a review step's findings. One attached to the task it says nothing of.
+   */
+  const withChecksWent = <Change extends ChangeSummary>(taskId: string, threadId: string, changes: ReadonlyArray<Change>) =>
+    Effect.gen(function* () {
+      if (changes.length === 0) return changes
+      const sql = yield* SqlClient.SqlClient
+      const opened = (yield* sql<{ id: string; snapshot: string; createdAt: string }>`
+        SELECT id, snapshot, created_at FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`).flatMap((link) => {
+        const kept = parse(link.snapshot)
+        return field(kept, 'attached') === true ? [] : [{ id: link.id, url: text(kept, 'url'), since: link.createdAt }]
+      })
+      if (opened.length === 0) return changes
+      const heard = yield* sql<{ subjectId: string; kind: string; payload: string; observedAt: string }>`
+        SELECT subject_id, kind, payload, observed_at FROM observations
+        WHERE subject_type = 'external_link' AND kind IN ('checks', 'checks_running', 'pushed', 'review') AND ${sql.in(
+          'subject_id',
+          opened.map((link) => link.id),
+        )}
+        ORDER BY observed_at, rowid`
+      const since = opened.map((link) => link.since).reduce((a, b) => (a < b ? a : b))
+      const said = yield* sql<{ acceptedAt: string }>`
+        SELECT i.accepted_at FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+        WHERE i.thread_id = ${threadId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+          AND i.state IN ('queued', 'delivered') AND i.accepted_at >= ${since}`
+      const reviewed = yield* sql<{ content: string; createdAt: string }>`
+        SELECT content, created_at FROM thread_items
+        WHERE thread_id = ${threadId} AND kind = 'step_result' AND step = 'review' AND undone_at IS NULL AND created_at >= ${since}`
+      // Asked for changes: by the person, or by a review step of Althar's that found something for the lead to settle.
+      const asked = [...said.map((row) => row.acceptedAt), ...reviewed.flatMap((row) => (reviewAsked(row.content) ? [row.createdAt] : []))]
+      return changes.map((change) => {
+        const link = opened.find((one) => one.url === change.url)
+        if (link === undefined) return change
+        const its = heard.flatMap((row) => {
+          const one = row.subjectId === link.id ? heardOf(row.kind, row.payload, row.observedAt) : undefined
+          return one === undefined ? [] : [one]
+        })
+        const went = checksWentOf(
+          its,
+          asked.filter((at) => at >= link.since),
+          change.head,
+        )
+        return went === undefined ? change : { ...change, checksWent: went }
+      })
+    })
+
   /** A task's thread: its head, and a page of its items; `fresh` reads the files it changed from git, whatever is kept. */
   const thread = (threadId: string, page: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean } = {}) =>
     Effect.gen(function* () {
@@ -883,6 +938,8 @@ export const threadReads = (
           checksBack: card?.checksBack ?? null,
           conflictUnsent: card?.conflictUnsent ?? null,
           conflictUnchecked: card?.conflictUnchecked ?? null,
+          notHome: card?.notHome ?? null,
+          ...(card?.notHomeAwaySince === undefined ? {} : { notHomeAwaySince: card.notHomeAwaySince }),
           madeChangeAt: head.madeChangeAt,
           waits: card?.waits ?? null,
           ...(card?.reconnects == null ? {} : { reconnects: card.reconnects }),
@@ -917,6 +974,8 @@ export const threadReads = (
           stepAt: onStep?.admittedAt ?? null,
           settledAt: head.settledAt,
           ...links,
+          // Its pull requests, each saying how it went: its Change card says it, nothing else does.
+          changes: yield* withChecksWent(head.taskId, head.threadId, links.changes),
           unshipped: card?.unshipped ?? null,
           ...(card?.held === undefined ? {} : { held: card.held }),
           ...(card?.replied === undefined ? {} : { replied: card.replied }),
@@ -1069,8 +1128,93 @@ export const threadReads = (
       } satisfies CoordinatorSnapshot
     })
 
+  /**
+   * What the agent named has in a thread for its composer's `/` (DEV-276), from what Althar holds, never asking the agent:
+   * what the thread's session of it last said, else the skills in the folders it reads, where it works or, before it has
+   * started, in the task's worktree or the project's folder here. An agent that never says which are skills (OpenCode,
+   * `skillFolders`) has its folders read beside what it says. Never a skill turned off for the thread's role (ADR-097),
+   * and none of the agent's own commands where Althar passes a message's `/` on as words (`commands: 'althar'`).
+   */
+  const agentCommands = (threadId: string, agentId: string) =>
+    Effect.gen(function* () {
+      const held = Option.getOrUndefined(yield* (yield* Sessions).running(threadId))
+      const running = held?.agentId === agentId ? held : undefined
+      const definition = Option.getOrUndefined(yield* Effect.option((yield* Agents).get(agentId)))?.definition
+      const sql = yield* SqlClient.SqlClient
+      const [thread] = yield* sql<{ projectId: string; kind: string; worktree: string | null; folder: string | null }>`
+        SELECT t.project_id AS projectId, t.kind,
+          (SELECT w.path FROM workspaces w WHERE w.task_id = t.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+            ORDER BY w.rowid LIMIT 1) AS worktree,
+          (SELECT f.path FROM project_folders f WHERE f.project_id = t.project_id AND f.device_id = ${instance.deviceId}
+            ORDER BY f.rowid LIMIT 1) AS folder
+        FROM threads t WHERE t.id = ${threadId}`
+      const said = running?.commands
+      const folders = definition?.skillFolders ?? (said === undefined ? definition?.skillsKeptIn : undefined)
+      const homeDir = homedir()
+      // Where it reads the repository's: where it works; before it starts, a task's worktree, else the project's folder; a
+      // coordinator's own folder holds none of them, nor does a review's lead load them.
+      const cwd =
+        running !== undefined
+          ? (running.cwd ?? homeDir)
+          : thread === undefined || thread.kind === 'coordinator'
+            ? homeDir
+            : (thread.worktree ?? thread.folder ?? homeDir)
+      const found =
+        folders === undefined ? [] : skillsFoundIn(folders({ env: process.env, homeDir, cwd }), definition?.strategy.skillsSaidBy)
+      const role = running?.role ?? (thread?.kind === 'coordinator' ? 'coordinator' : 'lead')
+      const off = thread === undefined ? undefined : yield* heldSkillsFor(role, thread.projectId)
+      // By its folder's name and by what its SKILL.md calls it, which the list and Codex name it by, as the session holds both.
+      const turnedOff = new Set([
+        ...(off?.names ?? []),
+        ...(off?.agent ?? []).flatMap((one) => (one.called === undefined ? [] : [one.called])),
+      ])
+      return {
+        started: running !== undefined,
+        said: said !== undefined,
+        commands: listedCommands(said, found, {
+          readsFolders: definition?.skillFolders !== undefined,
+          passesOn: definition?.commands === 'althar',
+          turnedOff,
+        }),
+      } satisfies AgentCommands
+    })
+
   return {
+    agentCommands: (threadId, agentId) => run(onReaders(agentCommands(threadId, agentId))),
     thread: (threadId, page) => run(onReaders(thread(threadId, page))),
     coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
+}
+
+/**
+ * What the composer's `/` lists of an agent: what it said, else the skills found in its folders; for one that never says
+ * which of its commands are skills (`readsFolders`), what it said beside its folders' skills, one it said that a folder
+ * holds a skill, and one only a folder holds listed too. Never a skill turned off for its role, nor its own commands where
+ * Althar passes a message's `/` on to it as words (`passesOn`).
+ */
+export const listedCommands = (
+  said: ReadonlyArray<AgentCommand> | undefined,
+  found: ReadonlyArray<AgentCommand>,
+  agent: { readonly readsFolders: boolean; readonly passesOn: boolean; readonly turnedOff: ReadonlySet<string> },
+): ReadonlyArray<AgentCommand> => {
+  const skills = new Map(found.map((one) => [one.name, one]))
+  const named = new Set(said?.map((one) => one.name))
+  const all =
+    said === undefined
+      ? found
+      : !agent.readsFolders
+        ? said
+        : [
+            ...said.map((one) => {
+              const skill = skills.get(one.name)
+              if (skill === undefined) return one
+              return {
+                ...one,
+                skill: true,
+                ...(one.description === undefined && skill.description !== undefined ? { description: skill.description } : {}),
+              }
+            }),
+            ...found.filter((one) => !named.has(one.name)),
+          ]
+  return all.filter((one) => (one.skill ? !agent.turnedOff.has(one.name) : !agent.passesOn))
 }

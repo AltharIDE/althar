@@ -10,6 +10,7 @@ on:
     paths:
       [
         'packages/ui/**',
+        'packages/words/**',
         'package.json',
         'bun.lock',
         'vite.config.ts',

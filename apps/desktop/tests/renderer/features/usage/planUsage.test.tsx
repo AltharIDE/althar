@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useSearch } from '@tanstack/react-router'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,7 +8,8 @@ import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
 import { PlanGauge } from '@althar/ui/chrome'
 
-import type { Host } from '../../../../src/renderer/data/Services'
+import { useSetAgentOff } from '../../../../src/renderer/data/models'
+import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
 import { SettingsPage } from '../../../../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
@@ -17,7 +18,7 @@ import { waitsWords } from '../../../../src/renderer/shared/models/agents'
 import { ModelChoice } from '../../../../src/renderer/shared/models/ModelChoice'
 import { clock } from '../../../../src/renderer/shared/words/time'
 import { agents, fakeClient, fakeHost, planUsage, project, usageAccount, usual } from '../../../fixtures'
-import { withServices } from '../../../render'
+import { servicesFor, withServices } from '../../../render'
 
 /*
  * Plan usage in the window: the gauge after CPU and memory, and its peek, opened by a
@@ -72,7 +73,7 @@ describe('usage from a provider with no built-in mark', () => {
     const other = { ...unread, accountId: 'another' }
     expect(planOf(planUsage([signedOut, other]), NOW).agents[0]).toMatchObject({ connected: 'Connected' })
     const reset = planOf(planUsage([{ ...unread, resetSince: true }]), NOW).agents[0]
-    expect(reset).toMatchObject({ unread: 'Not read since reset' })
+    expect(reset).toMatchObject({ unread: 'Reset since last check' })
     expect(reset).not.toHaveProperty('brand')
   })
 })
@@ -235,6 +236,22 @@ describe('what the window says of a plan', () => {
     expect(planOf(planUsage([copilot]), NOW).agents).toEqual([])
   })
 
+  it('shows Copilot CLI’s premium requests as its month, under its mark, and no row where they couldn’t be read, as before', () => {
+    const month = usageAccount({
+      ...copilot,
+      agentName: 'GitHub Copilot CLI',
+      source: 'agent',
+      observedAt: '2026-10-15T10:00:00.000Z',
+      noReading: null,
+      windows: [{ kind: 'monthly', label: null, usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }],
+    })
+    const [row] = planOf(planUsage([month, claudeBoth]), NOW).agents.toReversed()
+    expect(row).toMatchObject({ id: 'copilot', name: 'GitHub Copilot CLI', brand: 'github-copilot', left: 60, limit: 'monthly limit' })
+    expect(row?.accounts[0]?.windows).toMatchObject([{ id: 'monthly', label: 'Month', left: 60 }])
+    // Its server couldn't say: it says nothing in the bar, as before Althar asked it.
+    expect(planOf(planUsage([copilot, claudeBoth]), NOW).agents.map((agent) => agent.id)).toEqual(['claude-code'])
+  })
+
   it('shows OpenCode Go connected where an old account’s key was refused and a new account’s works, and where its first read failed', () => {
     const goWindows = [{ kind: 'weekly' as const, label: null, usedPercent: 42, resetsAt: WEEK }]
     const again = { kind: 'sign_in_again' as const, message: 'OpenCode Go needs signing in again.' }
@@ -363,11 +380,11 @@ describe('what the window says of a plan', () => {
       ['Main', true, [['Month', true]]],
     ])
     // Its only reading from an account signed out, the other signed in but reset since: work can start there, so it isn't
-    // signed out, only not read since reset.
+    // signed out, only not checked since reset.
     const reset = { ...plus, windows: [], resetWindows: plus.windows, resetSince: true }
     const out = { ...main, windows: [{ kind: 'weekly' as const, label: null, usedPercent: 30, resetsAt: WEEK }], resetWindows: [] }
     const [agent] = planOf(planUsage([reset, out]), NOW).agents
-    expect([agent?.unread, agent?.stopped, agent?.signIn]).toEqual(['Not read since reset', undefined, undefined])
+    expect([agent?.unread, agent?.stopped, agent?.signIn]).toEqual(['Reset since last check', undefined, undefined])
     expect(agent?.accounts.map((one) => [one.name, one.signedOut])).toEqual([
       ['Plus', undefined],
       ['Main', true],
@@ -396,11 +413,11 @@ describe('what the window says of a plan', () => {
     render(<PlanGauge agents={planOf(planUsage([claudeReset, plus, main]), after).agents} defaultOpen onSignIn={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /^Claude Code/ }))
     expect(screen.getByText(expired.message)).toBeTruthy()
-    expect(screen.getAllByText(/, not read since$/).length).toBe(2)
+    expect(screen.getAllByText(/, not checked since$/).length).toBe(2)
     fireEvent.click(screen.getByRole('button', { name: /^Codex/ }))
     const card = within(screen.getByRole('group', { name: 'Main' }))
     expect(card.getByRole('alert').textContent).toContain('Main Signed out')
-    expect(card.getByText(/, not read since$/)).toBeTruthy()
+    expect(card.getByText(/, not checked since$/)).toBeTruthy()
     expect(card.getByRole('button', { name: 'Sign in' })).toBeTruthy()
   })
 
@@ -527,7 +544,7 @@ describe('what the window says of a plan', () => {
     expect(elapsedOf(window('five_hour', '2026-10-15T09:00:00.000Z'), NOW)).toBeUndefined()
   })
 
-  it('ends every window’s row with the time left, the exact time on hover, that one reset is not read since, and that no time was given', () => {
+  it('ends every window’s row with the time left, the exact time on hover, that one reset is not checked since, and that no time was given', () => {
     const account = usageAccount({
       windows: [
         { kind: 'five_hour', label: null, usedPercent: 21, resetsAt: RESET },
@@ -548,14 +565,14 @@ describe('what the window says of a plan', () => {
     const after = new Date('2026-10-15T15:01:00.000Z')
     expect(windows(after)?.[0]).toMatchObject({
       resets: `reset ${clock(RESET, after)}`,
-      resetsTitle: `Reset at ${clock(RESET, after)} · not read since`,
-      note: 'not read since',
+      resetsTitle: `Reset at ${clock(RESET, after)} · not checked since`,
+      note: 'not checked since',
       unread: true,
     })
     expect(windows(after)?.[1]).not.toHaveProperty('unread')
   })
 
-  it('shows the windows the runtime sends apart as reset, beside those still read, as not read since', () => {
+  it('shows the windows the runtime sends apart as reset, beside those still read, as not checked since', () => {
     // The runtime's clock has passed the five hours: it sends them in `resetWindows`, the week in `windows`.
     const [fiveHours, week] = claudeBoth.windows
     const sent = planUsage([
@@ -570,11 +587,11 @@ describe('what the window says of a plan', () => {
     expect(planOf(sent, NOW).agents[0]).toMatchObject({ left: 60, limit: 'weekly limit' })
   })
 
-  it('shows every window as not read since where the runtime sends all of them apart', () => {
+  it('shows every window as not checked since where the runtime sends all of them apart', () => {
     const after = new Date('2026-10-20T00:00:00.000Z')
     const sent = planUsage([{ ...claudeBoth, windows: [], resetWindows: claudeBoth.windows, resetSince: true }])
     const [agent] = planOf(sent, after).agents
-    expect(agent).toMatchObject({ unread: 'Not read since reset' })
+    expect(agent).toMatchObject({ unread: 'Reset since last check' })
     expect(agent?.accounts[0]?.windows.map((window) => [window.label, window.unread, window.resets])).toEqual(
       claudeBoth.windows.map((window) => [windowName(window), true, `reset ${clock(window.resetsAt ?? '', after)}`]),
     )
@@ -610,7 +627,7 @@ describe('what the window says of a plan', () => {
     // With none of its windows still known, it has no figure, and a model's room is no reading, never all of its plan.
     const fiveHours = planUsage([{ ...claudeBoth, windows: claudeBoth.windows.slice(0, 1) }])
     expect(planOf(fiveHours, after).agents).toMatchObject([
-      { id: 'claude-code', unread: 'Not read since reset', accounts: [{ windows: [{ unread: true }] }] },
+      { id: 'claude-code', unread: 'Reset since last check', accounts: [{ windows: [{ unread: true }] }] },
     ])
     expect(roomOf({ id: 'claude-code:sonnet' }, rooms, fiveHours, after)).toBeNull()
     expect(roomOf({ id: 'claude-code:' }, rooms, fiveHours, after)).toBeNull()
@@ -630,7 +647,7 @@ describe('what the window says of a plan', () => {
       const { agents } = planOf(planUsage([{ ...claudeBoth, fault }, codex]), after)
       expect(agents.map((agent) => [agent.name, agent.unread, agent.accounts.map((account) => account.fault)])).toEqual([
         [codex.agentName, undefined, [null]],
-        ['Claude Code', 'Not read since reset', [message]],
+        ['Claude Code', 'Reset since last check', [message]],
       ])
     }
     // As the runtime sends it once every window has reset by its own clock: none of them, and that they reset.
@@ -645,7 +662,7 @@ describe('what the window says of a plan', () => {
     expect(
       planOf(sent, after).agents.map((agent) => [agent.unread, agent.accounts.map((account) => [account.age, account.fault])]),
     ).toEqual([
-      ['Not read since reset', [[expect.stringMatching(/^Last read /), 'Sign-in expired. Claude Code renews it on its next run.']]],
+      ['Reset since last check', [[expect.stringMatching(/^Last read /), 'Sign-in expired. Claude Code renews it on its next run.']]],
     ])
     // Signed out as well, it can't run: said as it is, not as unread.
     const [out] = planOf(planUsage([{ ...claudeBoth, fault: { kind: 'sign_in_again', message: 'Sign in.' } }]), after).agents
@@ -863,5 +880,36 @@ describe('a sign-in that ends soon, in the bar (DEV-196)', () => {
     // Its date is days off: the check already said signed out, and the bar says what the row does.
     windowAt('/', { ...planUsage([claude]), endings: [{ ...ending, stage: 'ended' as const }] })
     expect(await screen.findByText('Claude Code’s sign-in has ended')).toBeTruthy()
+  })
+})
+
+describe('an agent turned off, as the window has plan usage', () => {
+  it('goes from the bar at once, before the runtime answers, and stays gone over an older view', async () => {
+    const older = {
+      ...planUsage([codexWork, claude]),
+      endings: [
+        {
+          agentId: 'claude-code',
+          agentName: 'Claude Code',
+          accountId: 'acc_claude',
+          accountName: 'personal',
+          several: false,
+          endsAt: '2026-10-18T09:00:00.000Z',
+          stage: 'soon' as const,
+        },
+      ],
+    }
+    // The runtime never answers the switch.
+    const fake = windowAt('/', older, fakeHost(), { setAgentOff: vi.fn(() => new Promise<never>(() => {})) })
+    await screen.findByText(/Claude Code’s sign-in ends/)
+    const { result } = renderHook(() => useSetAgentOff(), {
+      wrapper: ({ children }) => <ServicesProvider value={servicesFor(fake.client)}>{children}</ServicesProvider>,
+    })
+    act(() => result.current({ agentId: 'claude-code', off: true }))
+    expect(screen.queryByText(/sign-in ends/)).toBeNull()
+    expect((await gauge()).getAttribute('aria-label')).toContain('Codex')
+    act(() => fake.emit({ _tag: 'PlanUsage', usage: older }))
+    expect(screen.queryByText(/sign-in ends/)).toBeNull()
+    expect((await gauge()).getAttribute('aria-label')).toContain('Codex')
   })
 })

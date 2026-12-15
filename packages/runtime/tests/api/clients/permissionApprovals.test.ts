@@ -362,6 +362,11 @@ describe('protected permission approvals', () => {
       const proof = authenticator.response(publicKey.challenge, { from: target.origin, rp: publicKey.rpId })
       expect((yield* browser(route + '/answer', { code, proof })).status).toBe(200)
       yield* approval.wait
+      // Kept as the answer of the device that asked to confirm it, over the connection it asked on.
+      expect(
+        yield* sql`SELECT d.sender_kind, d.sender_device_id FROM decisions d
+          JOIN attention_requests a ON a.permission_request_id = d.permission_request_id WHERE a.id = ${decision.attentionId}`,
+      ).toEqual([{ senderKind: 'socket', senderDeviceId: target.deviceId }])
       // A second real signature cannot replay the same command ID with a different answer.
       const oppositeView = yield* browser(route + '/view', { code: oppositeCode })
       expect(oppositeView.status).toBe(200)

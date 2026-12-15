@@ -250,6 +250,8 @@ export const providerPays = (
 export const why = {
   /** A plan whose week was never read. */
   unread: 'Althar hasn’t read this plan’s week yet.',
+  /** A plan read with no week, only a month (Copilot's premium requests). */
+  noWeek: 'This plan counts by the month, and Althar shows a task’s share of a week.',
   /** OpenCode Go, where its pair says no more. */
   go: 'OpenCode Go doesn’t report its usage to Althar.',
   /** ChatGPT through OpenCode, with no Codex on a ChatGPT plan here. */
@@ -507,7 +509,7 @@ export const spendingOf = (
         // Where nothing was read of how it is paid, a week kept for it says a plan.
         const paidBy = held?.paidBy ?? (took !== null ? 'plan' : 'key')
         if (paidBy === 'plan') {
-          onPlan(took, held?.noReading ?? why.unread, held?.plan ?? null)
+          onPlan(took, held?.noReading ?? (held?.noWeek === true ? why.noWeek : why.unread), held?.plan ?? null)
           continue
         }
         used.push({

@@ -150,7 +150,7 @@ const SETUPS: readonly Setup[] = [
     title: 'This computer, with workers',
     says: 'Tasks run on Linux machines of yours, so your computer stays free.',
     awake: false,
-    sleeps: 'Workers stop too while it sleeps',
+    sleeps: 'Workers keep at it while it sleeps; nothing new starts',
     places: [
       {
         x: 27,
@@ -166,7 +166,7 @@ const SETUPS: readonly Setup[] = [
   },
   {
     title: 'A home on a server',
-    says: 'A server that stays on runs the work; you look in from anywhere.',
+    says: 'A server that stays on runs the work; you look in over SSH or a network you reach.',
     awake: true,
     sleeps: 'Work carries on while your computer sleeps',
     places: [
@@ -245,19 +245,23 @@ const LANES: readonly { name: string; tone: Tone }[] = [
 type Beat = { from: number; to: number; says: string; often?: true } | { at: number; does: string }
 
 const BEATS: readonly Beat[] = [
-  { from: 1, to: 0, says: 'Send the code' },
+  { from: 1, to: 0, says: 'Start the task' },
+  { from: 2, to: 0, says: 'Fetch the code' },
   { at: 0, does: 'Lead works' },
-  { from: 0, to: 1, says: 'Checkpoint', often: true },
-  { at: 1, does: 'Review' },
+  { at: 0, does: 'Review' },
+  { from: 0, to: 1, says: 'Commits at Ship' },
+  { from: 0, to: 2, says: 'Push the branch' },
   { from: 1, to: 2, says: 'Open the PR' },
 ]
 
 const STEPS = [
-  'The home sends the task’s code to a worker, as a git bundle.',
-  'The lead works there: its setup, runs, tests and dev servers.',
-  'Its work comes back as checkpoints, every 15 seconds and before each turn ends.',
-  'Another maker’s model reviews it, on the home.',
-  'The home pushes it and opens the pull request, with its own git sign-in.',
+  'The home starts the task on a worker, sending only what your code host doesn’t have.',
+  'The worker fetches the code from your code host, with a sign-in the home lends it.',
+  'The lead works in the task’s folder there: its setup, runs, tests and dev servers.',
+  'Another maker’s model reviews it there, in a copy of its own.',
+  'At Ship, the worker sends its new commits home.',
+  'It pushes the branch to your code host, with the home’s sign-in.',
+  'The home opens the pull request.',
 ] as const
 
 const at = (lane: number) => ({ '--k': lane }) as CSSProperties
