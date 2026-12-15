@@ -297,14 +297,30 @@ export const SHIP_ON_CARD = /^Ship (review|push)(, then (push|ready|merge))*$/
  * Once the window is still, for a screenshot: the launch has played over it,
  * and every animation and transition that ends (a fold opening, a dialog
  * fading in, lanes easing to their widths) has ended. One that loops, as a
- * spinner does, never ends, and isn't waited for.
+ * spinner does, never ends, and isn't waited for; nor is one in what
+ * `besides` matches, as a clock that eases down each second does, which
+ * stops only when its time is up.
  */
-export const still = (page: Page) =>
+export const still = (page: Page, besides?: string) =>
   page.waitForFunction(
-    () =>
+    (besides) =>
       document.querySelector('[class*="veil"]') === null &&
-      document.getAnimations().every((one) => one.playState !== 'running' || one.effect?.getComputedTiming().endTime === Infinity),
+      document
+        .getAnimations()
+        .every(
+          (one) =>
+            one.playState !== 'running' ||
+            one.effect?.getComputedTiming().endTime === Infinity ||
+            (besides !== undefined && one.effect instanceof KeyframeEffect && one.effect.target?.closest(besides) != null),
+        ),
+    besides,
   )
+
+/**
+ * A card's countdown to its plan's start, its ring and the bar along its foot, which ease down each second until the plan
+ * starts by itself: drawn for the eye alone, as every card's own decoration is.
+ */
+const COUNTDOWN = '[data-rhythm="card"] [aria-hidden="true"]'
 
 /** Reveal the current node without waiting on one that a streamed update can replace while it settles. */
 export const reveal = async (page: Page, what: Locator) => {
@@ -480,9 +496,10 @@ export const startTask = async (page: Page, title: string, lead = '[lead:finish]
   const start = plan.getByRole('button', { name: 'Start now', exact: true })
   // Pressed once the card has come in and folded what it folds, as the person presses it. Pressed while the thread still
   // moves under it, Playwright finds the button unstable and retries, scrolling it to the middle of the view: the thread,
-  // scrolled up from its bottom, rightly stops following it, and a reply said after is drawn nowhere (#453).
+  // scrolled up from its bottom, rightly stops following it, and a reply said after is drawn nowhere (#453). Its countdown
+  // isn't waited for: once it ticks, it moves until the plan starts by itself, which takes Start now away (#1493).
   await start.waitFor()
-  await still(page)
+  await still(page, COUNTDOWN)
   await start.click()
 }
 
