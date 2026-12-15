@@ -1,5 +1,6 @@
 import { type ComponentProps, Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { inOrder } from '@althar/ui/lib'
 import { Verdict } from '@althar/ui/foundations'
 import { LinkButton, type ModelInfo } from '@althar/ui/primitives'
 import {
@@ -25,6 +26,7 @@ import {
   WorkShots,
   VirtualBlocks,
 } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { piecesOf, shotsOf } from '../../../shared/thread/evidence'
 import { handedBy } from '../../../shared/items/handed'
@@ -66,12 +68,12 @@ function HelperRow({
       <StepRow
         data-item={id}
         stamp={workStepText.helper}
-        title={`${workStepText.helper} · ${step.name}, ${step.branch}`}
+        title={workStepText.titled(workStepText.helper, step.name, step.branch)}
         {...(thread === undefined
           ? {}
           : { action: { label: open ? workStepText.hideWork : workStepText.seeWork, onPress: () => setOpen(!open) } })}
       >
-        <strong>{step.name}</strong>, {step.branch}
+        {inOrder(workStepText.helperRow<ReactNode>(<strong key="name">{step.name}</strong>, step.branch))}
       </StepRow>
       {open && thread !== undefined && <HelperWork threadId={thread} />}
     </>
@@ -79,21 +81,7 @@ function HelperRow({
 }
 
 /** A step of the work's row (a task is a conversation plus parts): its stamp, and the whole of it on hover. */
-export const workStepText = {
-  newChange: 'New change',
-  shipped: 'Shipped',
-  merged: 'Merged',
-  joined: 'Kept together',
-  dropped: 'Dropped',
-  helper: 'Helper',
-  seeWork: 'See its work',
-  hideWork: 'Hide its work',
-  keepTogether: 'Keep them together',
-  dropIt: 'Drop it',
-  whole: (name: string, branch: string, toward: string | null) =>
-    `New change · ${name}, on ${branch}${toward === null ? '' : `, into ${toward}`}`,
-  waits: (name: string) => `, waits for ${name} to merge`,
-}
+export const workStepText = words.app.task.workStep
 /*
  * A task's thread in rounds (shared/thread/rounds.ts, ADR-042), as the kit draws
  * them: each ask, then its lead's acknowledgement, the line of its work and
@@ -428,9 +416,6 @@ const YouView = memo(
     same(before.block, after.block),
 )
 
-/** What the thread says of a task this task's lead started, before its title, which opens it. */
-const STARTED = 'Started'
-
 export function TaskThread({
   rounds,
   versionOf,
@@ -558,13 +543,15 @@ export function TaskThread({
                   })),
                 })}
           >
-            {block.task !== undefined && onOpenTask !== undefined ? (
-              <>
-                {STARTED} <LinkButton onClick={() => onOpenTask(block.task?.threadId ?? '')}>{block.task.title}</LinkButton>
-              </>
-            ) : (
-              linkedWords(block.text, block.links)
-            )}
+            {block.task !== undefined && onOpenTask !== undefined
+              ? inOrder(
+                  words.app.task.taskThread.started<ReactNode>(
+                    <LinkButton key="title" onClick={() => onOpenTask(block.task?.threadId ?? '')}>
+                      {block.task.title}
+                    </LinkButton>,
+                  ),
+                )
+              : linkedWords(block.text, block.links)}
           </AltharLine>
         )
       case 'folder':
@@ -587,11 +574,15 @@ export function TaskThread({
               data-item={block.id}
               stamp={workStepText[step.kind]}
               tone={step.kind === 'shipped' || step.kind === 'merged' ? 'done' : 'new'}
-              title={`${workStepText[step.kind]} · ${step.name}, ${step.branch}`}
+              title={workStepText.titled(workStepText[step.kind], step.name, step.branch)}
             >
-              <strong>{step.name}</strong>
-              {step.kind === 'joined' ? ', onto ' : step.kind === 'dropped' ? ', its branch stays: ' : ', '}
-              <code>{step.branch}</code>
+              {inOrder(
+                (step.kind === 'joined'
+                  ? workStepText.joinedRow
+                  : step.kind === 'dropped'
+                    ? workStepText.droppedRow
+                    : workStepText.changeRow)<ReactNode>(<strong key="name">{step.name}</strong>, <code key="branch">{step.branch}</code>),
+              )}
             </StepRow>
           )
         return (
@@ -602,13 +593,14 @@ export function TaskThread({
             title={`${workStepText.whole(step.name, step.branch, step.toward)}${step.waits === undefined ? '' : workStepText.waits(step.waits)}`}
             {...(action === undefined ? {} : { action })}
           >
-            <strong>{step.name}</strong>, on <code>{step.branch}</code>
-            {step.toward === null ? null : (
-              <>
-                , into <code>{step.toward}</code>
-              </>
+            {inOrder(
+              workStepText.newRow<ReactNode>(
+                <strong key="name">{step.name}</strong>,
+                <code key="branch">{step.branch}</code>,
+                step.toward === null ? null : <code key="toward">{step.toward}</code>,
+                step.waits === undefined ? null : workStepText.waits(step.waits),
+              ),
             )}
-            {step.waits === undefined ? null : workStepText.waits(step.waits)}
           </StepRow>
         )
       }

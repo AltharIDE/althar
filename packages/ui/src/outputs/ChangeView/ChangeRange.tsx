@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../../primitives/Menu/Menu'
 import s from './ChangeView.module.css'
@@ -26,26 +28,10 @@ export interface ChangeRangeRound {
   readonly when: string
 }
 
-export interface ChangeRangeText {
-  label: string
-  base: string
-  baseHint: string
-  seen: string
-  rounds: string
-  /** What each is since, in the line. */
-  sinceBase: string
-  sinceSeen: string
-}
+/** The choice's words. */
+export type ChangeRangeText = Words['kit']['outputs']['changeRange']
 
-export const changeRangeText: ChangeRangeText = {
-  label: 'What changed since',
-  base: 'Since the base',
-  baseHint: 'The whole change',
-  seen: 'Since you looked',
-  rounds: 'Since a round',
-  sinceBase: 'since the base',
-  sinceSeen: 'since you looked',
-}
+export const changeRangeText: ChangeRangeText = words.kit.outputs.changeRange
 
 export interface ChangeRangeProps {
   /** `base`, `seen`, or a round's key. */

@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { Evidence, GalleryUpdate, Picture } from '../api/shared'
 
 /*
@@ -132,4 +134,4 @@ export const pictureViewKey = (piece: Evidence): string | null => {
 
 /** Provenance is separate from a view's identity and its caption. */
 export const screenshotNote = (shot: ScreenshotNow): string | undefined =>
-  shot.needsRefresh ? 'Needs a new capture' : shot.earlier ? 'From an earlier update' : undefined
+  shot.needsRefresh ? words.errors.work.screenshotNote.needsRefresh : shot.earlier ? words.errors.work.screenshotNote.earlier : undefined

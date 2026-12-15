@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { issuesWordOf, readyWordOf } from '@althar/contracts'
 import type { WorkNeed } from '@althar/ui/chrome'
 
@@ -56,7 +57,7 @@ export const needsOf = (
     // A review drafted: their pull request; else its own, or its branch.
     const meta =
       work.reviewing != null
-        ? `PR #${work.reviewing.number} by ${work.reviewing.author}`
+        ? words.app.projects.boardNeeds.reviewing(work.reviewing.number, work.reviewing.author)
         : change === null
           ? (work.branch ?? undefined)
           : `${change.short} ${change.prefix}${change.number}`

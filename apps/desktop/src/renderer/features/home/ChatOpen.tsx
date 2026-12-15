@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type ReactNode, useEffect, useMemo } from 'react'
 
 import type { ThreadItem } from '@althar/contracts'
@@ -20,9 +21,7 @@ import type { OpenChat } from './useChats'
  * focus, so what is typed goes to it and Escape goes back home.
  */
 
-export const chatOpenText = {
-  placeholder: 'Reply',
-}
+export const chatOpenText = words.app.projects.chatOpen
 
 export function ChatOpen({
   chat,

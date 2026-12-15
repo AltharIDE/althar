@@ -1,5 +1,6 @@
 import type { DiffRanges, DiffRound } from '@althar/contracts'
 import type { ChangeRangeRound, ChangeViewRange } from '@althar/ui/outputs'
+import { words } from '@althar/words'
 
 import { past } from '../../../shared/words/time'
 import { type ChangesRange, roundKey, SINCE_SEEN } from './useChanges'
@@ -10,45 +11,41 @@ import { type ChangesRange, roundKey, SINCE_SEEN } from './useChanges'
  * isn't offered, in a line.
  */
 
-const findings = (count: number) => (count === 1 ? '1 finding' : `${count} findings`)
-const comments = (count: number) => (count === 1 ? '1 comment' : `${count} comments`)
-
 /** A round as the choice names it, in the menu and in the line. */
 export const roundWords = (round: DiffRound, now: Date = new Date()): ChangeRangeRound => {
   const when = past(round.at, now)
   const key = roundKey(round.turn)
+  const t = words.app.task.diffRange
   switch (round.ask.kind) {
     case 'person': {
       const { text, comments: count } = round.ask
-      if (text === '' && count > 0) return { key, label: `You: ${comments(count)} on lines`, since: `since your ${comments(count)}`, when }
-      return { key, label: `You: ${text}`, since: `since “${text}”`, when }
+      if (text === '' && count > 0) return { key, label: t.yourComments(count), since: t.sinceYourComments(count), when }
+      return { key, label: t.yourWords(text), since: t.sinceWords(text), when }
     }
     case 'review':
       return round.ask.findings === 0
-        ? { key, label: 'Review', since: 'since the review', when }
-        : { key, label: `Review: ${findings(round.ask.findings)}`, since: `since the review’s ${findings(round.ask.findings)}`, when }
+        ? { key, label: t.review, since: t.sinceReview, when }
+        : { key, label: t.reviewFindings(round.ask.findings), since: t.sinceReviewFindings(round.ask.findings), when }
     case 'news':
-      return { key, label: round.ask.text, since: `since “${round.ask.text}”`, when }
+      return { key, label: round.ask.text, since: t.sinceWords(round.ask.text), when }
     default:
-      return { key, label: 'A round', since: 'since a round', when }
+      return { key, label: t.round, since: t.sinceRound, when }
   }
 }
 
 /** Why a point isn't offered, in a line. */
 export const missingWords = (missing: DiffRanges['missing']): string | null => {
+  const t = words.app.task.diffRange.missing
   switch (missing) {
     case null:
       return null
     case 'local':
-      return 'Only the whole change: Althar keeps no turns’ files in a folder of your own.'
     case 'unkept':
-      return 'Some points aren’t offered: Althar didn’t keep the files of their turns.'
     case 'moved':
-      return 'Some points aren’t offered: the task’s folders moved since.'
     case 'gone':
-      return 'Only the whole change: one of the task’s folders is gone, so what changed in it since can’t be read.'
+      return t[missing]
     default:
-      return 'Some points aren’t offered here.'
+      return t.other
   }
 }
 

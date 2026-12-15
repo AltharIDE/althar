@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Problem } from '@althar/ui/primitives'
 import { useEffect, useState } from 'react'
 
@@ -30,7 +31,7 @@ import {
   type Starter,
   STARTERS,
   standingOf,
-  text as words,
+  text as automationText,
   whenWords,
 } from './words'
 import s from './Automations.module.css'
@@ -45,13 +46,7 @@ import s from './Automations.module.css'
  * to have it so, where the system can.
  */
 
-export const text = {
-  reading: 'Reading the automations',
-  readingOne: 'Reading the automation',
-  where: 'Only while Althar is open.',
-  /** Paused itself, where the runtime didn't say why. */
-  why: 'Its last runs failed.',
-}
+export const text = words.app.projects.automationsView
 
 /** The system lets Althar open at login: a Mac, and Windows. */
 const opensAtLogin = platform === 'darwin' || platform === 'win32'
@@ -82,8 +77,8 @@ interface Posts {
 const postsLimit = (posts: Posts): AutomationLimit => ({
   id: 'posts',
   kind: 'switch',
-  title: words.postsReviews,
-  note: words.postsReviewsNote,
+  title: automationText.postsReviews,
+  note: automationText.postsReviewsNote,
   on: posts.on,
   onChange: posts.set,
 })
@@ -99,7 +94,7 @@ const limitsOf = (
         {
           id: 'reviewScope',
           kind: 'select' as const,
-          title: words.reviewScope,
+          title: automationText.reviewScope,
           value: definition.work.reviewRequested ? 'requested' : 'all',
           options: REVIEW_SCOPE,
           onChange: (value: string) =>
@@ -110,8 +105,8 @@ const limitsOf = (
   {
     id: 'allow',
     kind: 'switch',
-    title: words.allowEverything,
-    note: words.allowEverythingNote,
+    title: automationText.allowEverything,
+    note: automationText.allowEverythingNote,
     on: definition.allowEverything,
     onChange: (on) => change({ ...definition, allowEverything: on }),
   },
@@ -119,7 +114,7 @@ const limitsOf = (
   {
     id: 'minutes',
     kind: 'select',
-    title: words.stopsAfter,
+    title: automationText.stopsAfter,
     value: String(definition.minutes),
     options: minuteChoices(definition.minutes),
     onChange: (value) => change({ ...definition, minutes: Number(value) }),
@@ -127,16 +122,16 @@ const limitsOf = (
   {
     id: 'late',
     kind: 'select',
-    title: words.asleep,
-    note: words.asleepNote,
+    title: automationText.asleep,
+    note: automationText.asleepNote,
     value: definition.late,
     options: LATE,
     onChange: (value) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
   },
-  { id: 'places', kind: 'words', title: words.places, words: words.placesWords },
-  { id: 'fails', kind: 'words', title: words.fails, words: words.failsWords },
+  { id: 'places', kind: 'words', title: automationText.places, words: automationText.placesWords },
+  { id: 'fails', kind: 'words', title: automationText.fails, words: automationText.failsWords },
   ...(endsInPullRequest(definition.work)
-    ? [{ id: 'pullRequests', kind: 'words' as const, title: words.pullRequests, words: words.pullRequestsWords }]
+    ? [{ id: 'pullRequests', kind: 'words' as const, title: automationText.pullRequests, words: automationText.pullRequestsWords }]
     : []),
 ]
 
@@ -147,7 +142,7 @@ const limitsOf = (
 const limitsSaid = (definition: HeardAutomationDefinition, posts: Posts): ReadonlyArray<AutomationLimit> =>
   limitWords(definition).flatMap(([title, said]): ReadonlyArray<AutomationLimit> => [
     { id: title, kind: 'words', title, words: said },
-    ...(title === words.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
+    ...(title === automationText.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
   ])
 
 /** The tab: its automations as cards, the one that paused itself first; pausing them all; where they run. */
@@ -233,7 +228,7 @@ function Page({
       onTryOnce={model.runNow}
       onTurnOn={model.turnOn}
       {...(known === null
-        ? { text: { doesNote: words.unknownScheduleNote } }
+        ? { text: { doesNote: automationText.unknownScheduleNote } }
         : { onRename: (name: string) => model.change({ ...known, name }) })}
       onDelete={onDelete}
       onBack={onBack}
@@ -312,7 +307,7 @@ function New({
       making
       name={definition.name}
       onNameChange={(name) => change({ ...definition, name })}
-      status={words.proposed}
+      status={automationText.proposed}
       statusTone="off"
       tone="quiet"
       paused={false}
@@ -359,8 +354,8 @@ export function AutomationsView(props: Parameters<typeof AutomationsRoom>[0]) {
 
 const unshown = {
   icon: 'automation',
-  title: (home: string) => `This project’s automations stay on ${home} for now`,
-  line: `${farText('them')} They still run there on their schedules.`,
+  title: text.unshownTitle,
+  line: text.unshownLine(farText('them')),
 } satisfies Unshown
 
 function AutomationsRoom({

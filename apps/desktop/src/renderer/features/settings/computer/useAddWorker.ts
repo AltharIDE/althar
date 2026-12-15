@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { HomeWorkers } from '@althar/contracts'
 import type { WorkerCodeView, WorkerSetupView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import type { SshHomeTarget } from '../../../../homes/homes'
 import { WORKER_STEPS, type WorkerCheck, type WorkerReleaseState, type WorkerSetup } from '../../../../homes/workers'
@@ -46,17 +47,7 @@ export const CODE_GRACE = 60_000
 /** Where the code's line fetches the bootstrap from, where it's said: beside the newest host release that has it. */
 export const workerScript = (base: string) => `${base}/althar-worker.sh`
 
-const text = {
-  emptyAddress: 'Give its SSH address, as you would after ssh.',
-  badAddress: 'That isn’t an SSH address. Use a name from your SSH config, or user@host.',
-  codeFailed: 'The home couldn’t make a code.',
-  noRelease: 'There’s no Althar release with workers yet.',
-  newest: (newest: string | null) =>
-    newest === null
-      ? 'No host release is published. Check again once one is out.'
-      : `The newest host release, ${newest}, came before workers. Check again once a newer one is out.`,
-  releaseUnknown: 'Couldn’t find out which release to install from. Check your connection, then check again.',
-}
+const text = words.app.settings.addWorker
 
 /** Where no release can add a worker, in words: for both ways, before anything is pressed. */
 export const unavailableOf = (release: WorkerReleaseState | null) =>
@@ -83,28 +74,28 @@ export const problemOf = (
   switch (code) {
     case 'AuthFailed':
       return {
-        title: `Couldn’t sign in to ${name} over SSH.`,
-        body: 'Check that this works from here with your SSH key:',
+        title: text.authFailed.title(name),
+        body: text.authFailed.body,
         command: `ssh ${setup.target.target}`,
         retry: true,
       }
     case 'Unreachable':
-      return { title: `${name} couldn’t be reached.`, body: 'Check its address, and that it’s on and reachable from here.', retry: true }
+      return { title: text.unreachable.title(name), body: text.unreachable.body, retry: true }
     case 'HostKeyChanged':
       return {
-        title: `${name}’s SSH key isn’t the one you trusted before.`,
-        body: 'Where you expect that, as for a machine set up again, forget its old key, then try again:',
+        title: text.hostKeyChanged.title(name),
+        body: text.hostKeyChanged.body,
         command: `ssh-keygen -R ${name}`,
         retry: true,
       }
     case 'UnsupportedOS':
     case 'UnsupportedArchitecture':
-      return { title: 'A worker needs 64-bit Linux, on x64 or arm64.', retry: false }
+      return { title: text.unsupported, retry: false }
     case 'NoSystemd':
     case 'NoUserManager':
-      return { title: 'A worker needs systemd, with a service manager for its user.', retry: false }
+      return { title: text.noSystemd, retry: false }
     case 'NotEnoughDisk':
-      return { title: `${name} hasn’t the room for the worker.`, body: 'Free a gigabyte or so, then try again.', retry: true }
+      return { title: text.notEnoughDisk.title(name), body: text.notEnoughDisk.body, retry: true }
     // Found out as it starts, with the newest release's version; or the release it was given has no worker in it.
     case 'NoWorkerRelease':
       return { title: text.noRelease, body: text.newest(said ?? null), retry: true }
@@ -116,54 +107,48 @@ export const problemOf = (
       }
     case 'NoRelease':
       return {
-        title: 'There’s no Althar release to install yet.',
-        body: 'Set the worker up by hand for now, from the host’s README.',
+        title: text.noReleaseToInstall.title,
+        body: text.noReleaseToInstall.body,
         retry: false,
       }
     case 'ReleaseRejected':
-      return { title: 'The release didn’t pass its signature check.', body: 'Nothing was installed.', retry: true }
+      return { title: text.rejected.title, body: text.rejected.body, retry: true }
     case 'CannotDownload':
     case 'UploadFailed':
-      return { title: `The release couldn’t get to ${name}.`, retry: true }
+      return { title: text.notDownloaded(name), retry: true }
     case 'AccountConflict':
       return {
-        title: `${name} has a user named althar that Althar didn’t make.`,
-        body: 'Reach it as a user of your own instead.',
+        title: text.accountConflict.title(name),
+        body: text.accountConflict.body,
         retry: false,
       }
     case 'LingerOff':
       return {
-        title: `${name} would stop the worker whenever you log out.`,
-        body: 'Its login can’t keep services running on its own. Have its administrator run this, then try again:',
+        title: text.lingerOff.title(name),
+        body: text.lingerOff.body,
         ...(said === undefined ? {} : { command: said }),
         retry: true,
       }
     case 'NoPublicKey':
       return {
-        title: 'Althar couldn’t tell which of your SSH keys logged in, to make the worker’s user with it.',
-        body: 'Reach it as a user of your own rather than root, or load your key into ssh-agent.',
+        title: text.noPublicKey.title,
+        body: text.noPublicKey.body,
         retry: true,
       }
     case 'WorkerNotAdded':
-      return { title: said ?? 'The home couldn’t sign the worker’s key.', retry: true }
+      return { title: said ?? text.notSigned, retry: true }
     case 'Stopped':
-      return { title: 'Stopped.', retry: true }
+      return { title: text.stopped, retry: true }
     default:
       // What it said goes to Althar's log (main.log), not here: a short line only.
-      return { title: 'Adding the worker stopped.', retry: true }
+      return { title: text.stoppedAdding, retry: true }
   }
 }
-
-/** An agent's name list in words: Claude Code, or Claude Code and Codex. */
-const andList = (names: ReadonlyArray<string>) =>
-  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 /** What a worker's check found, in a line, where nothing stops a task there. */
 export const checkedLine = (check: WorkerCheck) => {
   const started = check.agents.filter((agent) => agent.started === true).map((agent) => agent.name)
-  return started.length === 0
-    ? 'Its sandbox starts. Sign its agents in on its sheet.'
-    : `Its sandbox starts, and ${andList(started)} started.`
+  return started.length === 0 ? text.sandboxStarts : text.sandboxStartsAnd(started)
 }
 
 /**
@@ -176,33 +161,33 @@ export const checkProblem = (check: WorkerCheck, name: string): NonNullable<Work
     switch (check.sandbox.problem) {
       case 'NoUserNamespaces':
         return {
-          title: `Its agents’ sandbox can’t start on ${name}.`,
+          title: text.sandboxCantStart(name),
           body:
             check.allowed === 'NeedsAdministrator'
-              ? 'Its login can’t use sudo without a password. Have its administrator run this once, then check again:'
+              ? text.needsAdministrator
               : check.allowed === 'SandboxStillFails'
-                ? 'It still can’t after that. Have its administrator look at this, then check again:'
+                ? text.stillFails
                 : fix === undefined
-                  ? 'This Linux keeps user namespaces off, which the sandbox needs. Have its administrator turn them on.'
-                  : 'This Linux lets only programs it names make the namespaces the sandbox needs. Allow the worker’s once, as an administrator:',
+                  ? text.namespacesOff
+                  : text.allowNamespaces,
           ...(fix === undefined ? {} : { command: fix }),
           retry: true,
         }
       case 'NoBubblewrap':
       case 'NoSocat':
         return {
-          title: `The worker on ${name} is missing what its sandbox needs.`,
-          body: 'Try again to install it afresh.',
+          title: text.sandboxMissing.title(name),
+          body: text.sandboxMissing.body,
           retry: true,
         }
       default:
-        return { title: `Its agents’ sandbox can’t start on ${name}.`, body: 'Althar’s log says what it found.', retry: true }
+        return { title: text.sandboxCantStart(name), body: text.logSays, retry: true }
     }
   }
   const failed = check.agents.find((agent) => agent.started === false)
   if (failed !== undefined)
     return {
-      title: `${failed.name} couldn’t start on ${name}.`,
+      title: text.agentCouldntStart(failed.name, name),
       ...(failed.message === undefined ? {} : { body: failed.message }),
       retry: true,
     }
@@ -216,34 +201,29 @@ export const checkPassed = (setup: Pick<WorkerSetup, 'phase' | 'at'>) => setup.p
  * Its last step, once checked: waiting for it to connect, finding out why not, or what it found. One that can't reach
  * its home fails the step; one that reaches it, connects in a moment.
  */
-export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>, overdue = false): WorkerSetupView['connect'] => {
+export const connectOf = (setup: WorkerSetup, ways: Omit<ReachWords, 'name'>, overdue = false): WorkerSetupView['connect'] => {
   if (!checkPassed(setup)) return undefined
   const reaching = setup.reaching === true
   const found = setup.reach
-  const named = { ...words, name: setup.name }
+  const named = { ...ways, name: setup.name }
   if (found === undefined) return { reaching }
   if (found.kind === 'reach')
     return reaches(found.reach)
       ? overdue
-        ? { reaching, reach: unconnectedViewOf(named), failed: `It reaches ${words.home}, but hasn’t connected.` }
+        ? { reaching, reach: unconnectedViewOf(named), failed: text.reachesNotConnected(ways.home) }
         : { reaching, reach: reachViewOf(found.reach, named) }
-      : { reaching, reach: reachViewOf(found.reach, named), failed: `It can’t reach ${words.home}.` }
+      : { reaching, reach: reachViewOf(found.reach, named), failed: text.cantReach(ways.home) }
   return {
     reaching,
     reach: awayViewOf(named, { never: true, found }),
-    failed:
-      found.kind === 'off'
-        ? 'It doesn’t answer over SSH any more.'
-        : found.kind === 'elsewhere'
-          ? 'Its computer belongs to another home now.'
-          : `It hasn’t connected to ${words.home}.`,
+    failed: found.kind === 'off' ? text.noSsh : found.kind === 'elsewhere' ? text.elsewhere : text.notConnected(ways.home),
   }
 }
 
-/** A setup as the kit's dialog draws it; `words`, the home it joins, for its last step's. */
+/** A setup as the kit's dialog draws it; `ways`, the home it joins, for its last step's. */
 export const setupView = (
   setup: WorkerSetup,
-  words: Omit<ReachWords, 'name'> = { home: 'its home' },
+  ways: Omit<ReachWords, 'name'> = { home: text.itsHome },
   /** Found reaching its home, it hasn't connected by its deadline (`CONNECT_DEADLINE`). */
   overdue = false,
 ): WorkerSetupView => ({
@@ -273,7 +253,7 @@ export const setupView = (
   // One press over SSH: sudo, where the login may; once it couldn't, the command stays to copy.
   canAllow:
     setup.check !== undefined && !setup.check.sandbox.starts && setup.check.sandbox.fix !== undefined && setup.check.allowed === undefined,
-  connect: connectOf(setup, words, overdue),
+  connect: connectOf(setup, ways, overdue),
 })
 
 /** The code's way as the dialog draws it: its line, being made, or why the home made none. */
@@ -330,7 +310,7 @@ export interface AddWorkerModel {
 export const useAddWorker = ({
   open,
   here,
-  home = 'its home',
+  home = text.itsHome,
   workers,
   onClose,
   added,
@@ -598,7 +578,7 @@ export const useAddWorker = ({
             ),
             // Joined and not connected: its worker port is what's blocked. Else, a while unused: the ways back.
             joiner !== undefined && !joiner.connected
-              ? joinedViewOf({ name: joiner.name ?? 'The machine', home, addresses: workers?.addresses })
+              ? joinedViewOf({ name: joiner.name ?? text.theMachine, home, addresses: workers?.addresses })
               : codeMadeAt !== null && now - codeMadeAt >= CODE_GRACE
                 ? codeWaitedOf(home, workers?.addresses ?? [])
                 : undefined,

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { TaskEnd } from '../../foundations/vocabulary'
 import { taskEndText } from '../../foundations/vocabularyText'
 import { Button } from '../../primitives/Button/Button'
@@ -32,30 +34,9 @@ export interface TeamDialogStep {
   locked?: string
 }
 
-export interface TeamDialogText {
-  title: string
-  /** A skipped step, in its picker's place: No review. */
-  skipped: (label: string) => string
-  /** Putting a skipped step back: Add a review. */
-  add: (label: string) => string
-  end: string
-  cancel: string
-  /** Cancel's words where nothing can be saved: there is nothing to cancel. */
-  close: string
-  save: string
-  start: string
-}
+export type TeamDialogText = Words['kit']['coordinator']['teamDialog']
 
-export const teamDialogText: TeamDialogText = {
-  title: 'Team',
-  skipped: (label) => `No ${label.toLowerCase()}`,
-  add: (label) => `Add a ${label.toLowerCase()}`,
-  end: 'When the work is done',
-  cancel: 'Cancel',
-  close: 'Close',
-  save: 'Save',
-  start: 'Start',
-}
+export const teamDialogText: TeamDialogText = words.kit.coordinator.teamDialog
 
 export interface TeamDialogProps {
   /** The task's title, under the dialog's. */

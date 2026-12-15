@@ -555,6 +555,7 @@ export const beside = (whose: Whose): string => (whose === 'task' ? 'beside this
 export const targetWords = (target: PageTarget | null): string =>
   target === null ? 'the page' : target.ref !== undefined ? target.ref : `\`${target.selector ?? ''}\``
 
+/* oxlint-disable althar/worded -- what the page tools answer, written for agents, in English whatever the window’s locale */
 export const words = {
   noPage: 'That isn’t a page Althar can open.',
   quitting: 'Althar is quitting, so the page is going.',
@@ -587,6 +588,7 @@ export const words = {
   unanswered: 'the page didn’t answer when Althar looked',
   stillLoading: 'The page was still loading when this was read, so it may change.',
 }
+/* oxlint-enable althar/worded */
 
 /** A dialog the page opened: an alert, a confirm or a prompt, which holds everything in the page until it is answered. */
 export interface PageDialog {

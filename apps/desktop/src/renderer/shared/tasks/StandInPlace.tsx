@@ -1,16 +1,11 @@
+import { words } from '@althar/words'
 import { Tooltip } from '@althar/ui/primitives'
 
 import { clock } from '../words/time'
 import s from './StandInPlace.module.css'
 
 /** How a lead standing in for the one a usage limit stopped is said, beside its model in the composer. */
-export const standInText = {
-  place: (given: string) => `For ${given}`,
-  why: (given: string, when: string, why: 'limit' | 'low' | 'stall' = 'limit') =>
-    why === 'stall'
-      ? `${given} ended its step without a report and leads again once the step is done. Press to put it back now.`
-      : `${given} ${why === 'low' ? 'was nearly out of usage' : 'ran out of usage'} and leads again${when === '' ? ' once it’s back' : ` at ${when}`}. Press to put it back now.`,
-}
+export const standInText = words.app.shared.standIn
 
 /**
  * Beside the lead's model in the composer's foot, where a usage limit handed the task to it: whose place it holds, and,

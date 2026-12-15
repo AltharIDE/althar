@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { MenuCheckboxItem, MenuGroup } from '../../primitives/Menu/Menu'
 
 /*
@@ -16,24 +18,9 @@ import { MenuCheckboxItem, MenuGroup } from '../../primitives/Menu/Menu'
 /** A pane of the home. */
 export type Pane = 'talk' | 'board'
 
-export interface PaneLayoutText {
-  /** The menu's group. */
-  layout: string
-  talk: string
-  board: string
-  /** Swap, as a choice. */
-  talkRight: string
-  /** The status line along the window's foot. */
-  foot: string
-}
+export type PaneLayoutText = Words['kit']['chrome']['paneLayout']
 
-export const paneLayoutText: PaneLayoutText = {
-  layout: 'Layout',
-  talk: 'Conversation',
-  board: 'Board',
-  talkRight: 'Conversation on the right',
-  foot: 'Terminal bar',
-}
+export const paneLayoutText: PaneLayoutText = words.kit.chrome.paneLayout
 
 export interface PaneLayoutProps {
   /** Which panes show now. */

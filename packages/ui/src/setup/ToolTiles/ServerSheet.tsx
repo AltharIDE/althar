@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -31,66 +33,9 @@ import s from './ToolTiles.module.css'
  * the danger colour, under everything, asks first.
  */
 
-export interface ServerSheetText extends ToolWordsText {
-  tools: (n: number) => string
-  lastStart: string
-  /** Why it failed, said by an agent. */
-  failedIn: (agent: string, why: string) => string
-  runs: string
-  files: string
-  reading: string
-  tag: Record<ToolFileView['state'], string>
-  missing: string
-  takeOut: string
-  putBack: string
-  useThisWay: string
-  /** The file's actions, for a screen reader, with the agent named. */
-  takeOutOf: (name: string, agent: string) => string
-  putBackIn: (name: string, agent: string) => string
-  useThisWayOf: (agent: string) => string
-  signedIn: string
-  signIn: string
-  /** A Sign in button's whole name: Sign in to linear in Codex. */
-  signInTo: (name: string, agent: string) => string
-  /** Said before lines, since their colour and stroke aren't seen by everyone. */
-  copiedLines: string
-  keptOutLines: string
-  repository: string
-  remove: string
-  removeTitle: (name: string) => string
-  removeFrom: (agents: string) => string
-  removeConfirm: string
-  cancel: string
-}
+export type ServerSheetText = ToolWordsText & Words['kit']['setup']['serverSheet']
 
-export const serverSheetText: ServerSheetText = {
-  ...toolWordsText,
-  tools: (n) => `${n} ${n === 1 ? 'tool' : 'tools'}`,
-  lastStart: 'Last start',
-  failedIn: (agent, why) => `${agent}: ${why}`,
-  runs: 'Runs',
-  files: 'In each agent’s own file',
-  reading: 'Reading each agent’s file…',
-  tag: { yours: 'Yours', copied: 'Copied by Althar', differs: 'Its own way', out: 'Kept out', missing: '', cant: '' },
-  missing: 'Not in its settings',
-  takeOut: 'Take it out',
-  putBack: 'Put it back',
-  useThisWay: 'Use this way everywhere',
-  takeOutOf: (name, agent) => `Take ${name} out of ${agent}`,
-  putBackIn: (name, agent) => `Put ${name} back in ${agent}`,
-  useThisWayOf: (agent) => `Use ${agent}’s way everywhere`,
-  signedIn: 'Signed in',
-  signIn: 'Sign in',
-  signInTo: (name, agent) => `Sign in to ${name} in ${agent}`,
-  copiedLines: 'Lines Althar copied:',
-  keptOutLines: 'Lines kept out, as they would be:',
-  repository: 'The repository',
-  remove: 'Remove…',
-  removeTitle: (name) => `Remove ${name}?`,
-  removeFrom: (agents) => `It comes out of ${agents}.`,
-  removeConfirm: 'Remove',
-  cancel: 'Cancel',
-}
+export const serverSheetText: ServerSheetText = { ...toolWordsText, ...words.kit.setup.serverSheet }
 
 export interface ServerSheetProps {
   server: ServerTileModel
