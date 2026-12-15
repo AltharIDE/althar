@@ -16,8 +16,12 @@ import { launch, openFirstProject, still } from './support'
 
 const MARKED = /⟦/
 
-/** The app's own items in its menu: the rest are Electron's roles (Edit, View, Window), which it and the system name. */
-const OWN = ['Computers…', 'Report a Problem…']
+/**
+ * The app's own items in its menu, as each system's is built: on a Mac, Computers and Report a Problem among Electron's
+ * roles (Edit, View, Window), which it and the system name (main/windows/menu.ts); off one, its File, Edit and View and
+ * Computers, the rest roles (main/windows/windowOptions.ts).
+ */
+const OWN = process.platform === 'darwin' ? ['Computers…', 'Report a Problem…'] : ['File', 'Computers…', 'Edit', 'View']
 
 /** The labels of the app's menu and of each of its menus' items. */
 const menu = (electronApp: Awaited<ReturnType<typeof launch>>['electronApp']) =>
