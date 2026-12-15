@@ -1,5 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -42,39 +44,12 @@ import s from './ToolTiles.module.css'
  * stay.
  */
 
-export interface SkillTilesText extends ToolWordsText {
-  updateReady: string
-  didntLoad: string
-  frontIgnored: string
-  add: string
-  noneTitle: string
-  noneLine: string
-  same: string
-  offTitle: string
-  offWhat: (n: number) => string
-  takeBack: string
-  keepThem: string
-  cancel: string
-}
+/** Where a repository keeps its own skills. */
+const SKILLS_FOLDER = '.claude/skills'
 
-export const skillTilesText: SkillTilesText = {
-  ...toolWordsText,
-  updateReady: 'Update ready',
-  didntLoad: 'Didn’t load',
-  frontIgnored: 'Frontmatter ignored',
-  add: 'Add from GitHub',
-  noneTitle: 'No skills yet',
-  noneLine: 'Add one from GitHub, or put a folder with a SKILL.md in any of your agents’ skill folders.',
-  same: 'Same skills everywhere',
-  offTitle: 'Stop linking them everywhere?',
-  offWhat: (n) =>
-    n === 0
-      ? 'It linked nothing.'
-      : `It linked ${n} ${n === 1 ? 'skill' : 'skills'} into your agents’ folders. The links can stay, or come out.`,
-  takeBack: 'Take them out',
-  keepThem: 'Leave them',
-  cancel: 'Cancel',
-}
+export type SkillTilesText = ToolWordsText & Words['kit']['setup']['skillTiles']
+
+export const skillTilesText: SkillTilesText = { ...toolWordsText, ...words.kit.setup.skillTiles }
 
 export interface SkillTilesProps {
   skills: readonly SkillTileModel[]
@@ -208,7 +183,7 @@ export function SkillTiles({
           <ToolGroup
             key={project}
             title={t.inRepository(projectName(projects, project))}
-            note={<code className={s.code}>.claude/skills</code>}
+            note={<code className={s.code}>{SKILLS_FOLDER}</code>}
             headingLevel={headingLevel}
           >
             <TileGrid>{sorted(skills.filter((one) => one.repository === project)).map(tile)}</TileGrid>

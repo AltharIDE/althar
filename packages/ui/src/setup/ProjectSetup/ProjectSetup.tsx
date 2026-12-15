@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { device } from '../../foundations/device'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
@@ -83,96 +85,12 @@ export interface SetupLimited {
   readonly owner: string | null
 }
 
-export interface ProjectSetupText {
-  ways: string
-  clone: string
-  cloneFrom: (hosts: string) => string
-  /** Where no host is offered: a clone by its address alone. */
-  cloneAnywhere: string
-  folder: string
-  folderNote: string
-  fresh: string
-  freshNote: string
-  find: string
-  findUnconnected: string
-  which: string
-  all: string
-  connect: string
-  connectHost: string
-  like: string
-  cloneRow: string
-  add: string
-  chosen: string
-  hereNote: (where: string) => string
-  none: (typed: string) => string
-  empty: string
-  reading: string
-  readFailed: (host: string) => string
-  tryAgain: string
-  archived: string
-  /** A host's list is short of what its account has, by what limits it. */
-  limited: (host: string, by: SetupLimited['by'], owner: string | null) => string
-  widen: (by: SetupLimited['by']) => string
-  privately: string
-  drop: string
-  choose: string
-  change: string
-  owner: string
-  name: string
-  visibility: string
-  private: string
-  public: string
-  readingOwners: string
-}
+export type ProjectSetupText = ReturnType<Words['kit']['setup']['projectSetup']>
 
 /** "GitHub, GitLab or Bitbucket". */
-export const listOr = (names: readonly string[]) =>
-  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
+export const listOr = (names: readonly string[]) => words.kit.setup.projectSetupHosts(names)
 
-export const projectSetupText: ProjectSetupText = {
-  ways: 'Where its code comes from',
-  clone: 'Clone',
-  cloneFrom: (hosts) => `From ${hosts}`,
-  cloneAnywhere: 'From its address',
-  folder: 'A folder',
-  folderNote: `On ${device.this}`,
-  fresh: 'Start empty',
-  freshNote: 'A new repository',
-  find: 'Find a repository, or paste its URL',
-  findUnconnected: 'Paste a repository’s URL',
-  which: 'Which host',
-  all: 'All',
-  connect: 'Connect',
-  connectHost: 'Connect a host',
-  like: 'Named like the project',
-  cloneRow: 'Clone',
-  add: 'Add',
-  chosen: 'Chosen',
-  hereNote: (where) => `At ${where}`,
-  none: (typed) => `None match “${typed}”.`,
-  empty: 'Nothing on these hosts yet.',
-  reading: 'Reading your repositories…',
-  readFailed: (host) => `${host}’s repositories couldn’t be read.`,
-  tryAgain: 'Try again',
-  archived: 'Archived',
-  limited: (host, by, owner) =>
-    by === 'app'
-      ? `Only the repositories Althar’s ${host} app is installed on are listed.`
-      : owner === null
-        ? `Only the repositories your ${host} token was given are listed.`
-        : `Your ${host} token reaches only what it was given of ${owner}’s repositories.`,
-  widen: (by) => (by === 'app' ? 'Install it on more' : 'Give it more'),
-  privately: 'Private',
-  drop: 'Drop a folder here',
-  choose: 'Choose a folder…',
-  change: 'Change',
-  owner: 'Owner',
-  name: 'Name',
-  visibility: 'Who can see it',
-  private: 'Private',
-  public: 'Public',
-  readingOwners: 'Reading…',
-}
+export const projectSetupText: ProjectSetupText = words.kit.setup.projectSetup(device.this)
 
 /* ---- Sections ---- */
 
@@ -196,7 +114,7 @@ function SetupStatusMark({ status }: { status: SetupStatus }) {
   if (status === 'doing') return <Spinner size="small" />
   if (status === 'done')
     return (
-      <span className={s.tick} role="img" aria-label="Done">
+      <span className={s.tick} role="img" aria-label={projectSetupText.done}>
         <Icon name="check" size={10} />
       </span>
     )
@@ -273,7 +191,7 @@ export function SetupConnectRow({
       <span className={s.pickTitle}>{title}</span>
       <span className={s.pickNote}>{note}</span>
       {action ?? (
-        <Button size="small" onClick={onConnect} aria-label={`${connect} ${title}`}>
+        <Button size="small" onClick={onConnect} aria-label={projectSetupText.connectNamed(connect, title)}>
           {connect}
         </Button>
       )}
@@ -513,14 +431,14 @@ export function SetupRepositories({
   const only = onlyPick === 'all' || connected.some((host) => host.id === onlyPick) ? onlyPick : 'all'
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const sought = query.toLowerCase().split(/\s+/).filter(Boolean)
   const listed =
     pasted !== undefined && pasted !== null
       ? [pasted]
       : (repositories ?? []).filter(
           (one) =>
             (only === 'all' || one.host === only) &&
-            words.every((word) => `${one.owner}/${one.name} ${one.description ?? ''}`.toLowerCase().includes(word)),
+            sought.every((word) => `${one.owner}/${one.name} ${one.description ?? ''}`.toLowerCase().includes(word)),
         )
   const shown = [
     ...listed.filter((one) => one.like && one.archived !== true),
@@ -564,7 +482,7 @@ export function SetupRepositories({
                 size="small"
                 variant={at === 0 ? 'signal' : 'default'}
                 onClick={() => onConnect(host.id)}
-                aria-label={`${t.connect} ${host.name}`}
+                aria-label={t.connectNamed(t.connect, host.name)}
               >
                 {t.connect}
               </Button>
@@ -597,7 +515,7 @@ export function SetupRepositories({
               <button
                 type="button"
                 aria-pressed={on}
-                aria-label={`${act} ${one.owner}/${one.name}`}
+                aria-label={t.actOn(act, `${one.owner}/${one.name}`)}
                 data-row
                 className={cx(s.repo, one.like && s.repoLike, on && s.repoOn)}
                 onClick={() => onChoose(one.id)}

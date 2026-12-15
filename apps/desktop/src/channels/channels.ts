@@ -205,6 +205,10 @@ export interface Asks {
 export interface Reads {
   /** The feature flags as they stand now, and whether this is a build from source, which may change them (featureFlags.ts). */
   'althar:features-now': () => FeaturesHanded
+  /** The locale the main process's words are in, for the page's own (preferences/language.ts). */
+  'althar:language-now': () => string
+  /** The languages the person can choose, by tag: Settings lists them once there are two (preferences/language.ts). */
+  'althar:languages-now': () => ReadonlyArray<string>
 }
 
 /** What the window tells the main process, which answers nothing (`send`, `on`). */

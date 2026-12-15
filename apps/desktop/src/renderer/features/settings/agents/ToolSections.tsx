@@ -149,7 +149,7 @@ function ServerOpened({
 const rankOf = (waits: ReturnType<typeof serverWaits>) => (waits === null ? 2 : waits.tone === 'failed' ? 0 : 1)
 
 /** The person's MCP servers: which roles and projects get each, what each agent's own file says of it, adding and removing one. */
-export function ServersSection({ start, whose = 'Your agents’' }: { start: StartModel; whose?: string }) {
+export function ServersSection({ start, home }: { start: StartModel; home?: string }) {
   const model = useAgentTools({ check: true })
   const { tools } = model
   const people = useToolPeople(start, tools)
@@ -238,7 +238,7 @@ export function ServersSection({ start, whose = 'Your agents’' }: { start: Sta
         removeError={removeError}
       />
     )
-  else if (model.loadError !== null) body = <Unread error={text.serversUnread(whose, model.loadError)} onRetry={model.reload} />
+  else if (model.loadError !== null) body = <Unread error={text.serversUnread(home, model.loadError)} onRetry={model.reload} />
   else if (tools === undefined) body = <PartPending label={pendingText.page} />
   else
     body = (
@@ -392,7 +392,7 @@ const skillLine = (skill: SkillTileModel, projects: readonly ToolProjectView[]) 
   )
 
 /** The person's skills: a module each, a repository's own in a section of their own, and adding one from GitHub. */
-export function SkillsSection({ start, whose = 'Your' }: { start: StartModel; whose?: string }) {
+export function SkillsSection({ start, home }: { start: StartModel; home?: string }) {
   const model = useAgentTools({ setup: true })
   const skills = useSkills({ check: true })
   const { tools } = model
@@ -471,7 +471,7 @@ export function SkillsSection({ start, whose = 'Your' }: { start: StartModel; wh
         text={{ back: toolText.skills.back }}
       />
     )
-  else if (unread !== null) body = <Unread error={text.skillsUnread(whose, unread)} onRetry={reload} />
+  else if (unread !== null) body = <Unread error={text.skillsUnread(home, unread)} onRetry={reload} />
   else if ((tools === undefined && !model.loadFailed) || (!skills.loaded && !skills.loadFailed))
     body = <PartPending label={pendingText.page} />
   else

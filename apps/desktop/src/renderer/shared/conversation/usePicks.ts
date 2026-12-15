@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 
 import type { AgentCommand, SessionSummary } from '@althar/contracts'
 import type { ComposerPick, PickSource } from '@althar/ui/composer'
+import { words } from '@althar/words'
 
 import { canCall } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -16,11 +17,7 @@ import { useServices, useWatch } from '../../data/Services'
  * written `/name` in the composer, as the person reads it, and said to the agent as it names it: `$name` to Codex.
  */
 
-export const text = {
-  skills: 'Skills',
-  commands: (agent: string) => `${agent}’s commands`,
-  notStarted: (agent: string) => `${agent} hasn’t started yet. These are the skills in your folders.`,
-}
+export const text = words.app.conversation.usePicks
 
 /** What the composer of a conversation picks from, and its words as its agent is to read them. */
 export interface Picks {
@@ -55,7 +52,7 @@ export const usePicks = (threadId: string | null, agentId: string | null, sessio
   const known = asks ? read.data : undefined
   return useMemo(() => {
     const commands = known?.commands ?? []
-    if (commands.length === 0) return { sources: [], said: (words: string) => words }
+    if (commands.length === 0) return { sources: [], said: (body: string) => body }
     const pickOf = (command: AgentCommand): ComposerPick => ({
       name: command.name,
       group: command.skill ? text.skills : text.commands(name),
@@ -65,7 +62,7 @@ export const usePicks = (threadId: string | null, agentId: string | null, sessio
     const picks = [...commands.filter((one) => one.skill), ...commands.filter((one) => !one.skill)].map(pickOf)
     const source: PickSource = { sign: SIGN, picks, ...(known?.started === false ? { note: text.notStarted(name) } : {}) }
     const saidAs = new Map(commands.map((command) => [command.name, command.said]))
-    return { sources: [source], said: (words: string) => saidIn(words, saidAs) }
+    return { sources: [source], said: (body: string) => saidIn(body, saidAs) }
   }, [known, name])
 }
 

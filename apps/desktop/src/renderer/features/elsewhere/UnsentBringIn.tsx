@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { NotBroughtIn } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -33,7 +34,7 @@ export function UnsentBringIn({ projectId, className }: { projectId: string; cla
   return (
     <div className={className}>
       <NotBroughtIn
-        title="Nothing picked from other tools came in"
+        title={words.app.connections.unsentBringIn.title}
         missed={kept.names.map((name) => ({ name, why: '' }))}
         onTryAgain={tryAgain}
         {...(trying ? { tried: 'trying' as const } : {})}

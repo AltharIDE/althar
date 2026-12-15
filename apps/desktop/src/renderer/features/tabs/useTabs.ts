@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -32,10 +33,7 @@ import { useWarmHome, useWarmTabs } from './warm'
  * it was on.
  */
 
-export const text = {
-  /** A new project's tab, before it is named. */
-  newProject: 'New project',
-}
+export const text = words.app.projects.projectTabs
 
 const EMPTY_PLACES: Readonly<Record<string, Place>> = {}
 

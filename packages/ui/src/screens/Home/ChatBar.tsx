@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { BackCrumb } from '../../chrome/BackCrumb/BackCrumb'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
@@ -16,25 +18,9 @@ import s from './ChatBar.module.css'
  * A chat not made yet shows them all, waiting, so nothing moves once it is.
  */
 
-export interface ChatBarText {
-  pin: string
-  unpin: string
-  /** The menu of the rest, and its button. */
-  more: string
-  rename: string
-  /** Over the projects it can be made a task in. */
-  makeTask: string
-  archive: string
-}
+export type ChatBarText = Words['kit']['screens']['chatBar']
 
-export const chatBarText: ChatBarText = {
-  pin: 'Pin',
-  unpin: 'Unpin',
-  more: 'Chat options',
-  rename: 'Rename',
-  makeTask: 'Make it a task in',
-  archive: 'Archive',
-}
+export const chatBarText: ChatBarText = words.kit.screens.chatBar
 
 /** A project a chat can be made a task in. */
 export interface ChatBarProject {

@@ -1,5 +1,7 @@
 import { Component, createRef, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -38,26 +40,16 @@ export interface MergingRow {
   once?: string | undefined
 }
 
-export interface MergingPillText {
+export type MergingPillText = Words['kit']['composer']['mergingPill'] & {
+  /** Where one stands, as a thread's merge line says it. */
   state: Record<MergeLineState, string>
-  /** Before what it is called, where there is no branch to name. */
-  merging: string
-  /** Before the branch, where it isn't the default. */
-  into: string
-  /** For one not in the line yet. */
-  later: string
-  /** After the label of one sent back, before why. */
-  sentBack: string
   /** Read after a link that opens a new tab. */
   newTab: string
 }
 
 export const mergingPillText: MergingPillText = {
+  ...words.kit.composer.mergingPill,
   state: mergeLineText.state,
-  merging: 'Merging',
-  into: 'Merging into',
-  later: 'Not in line yet',
-  sentBack: 'sent back.',
   newTab: mergeLineText.newTab,
 }
 
@@ -87,7 +79,7 @@ const later = (row: MergingRow) => row.url === null || row.once !== undefined
 const tone = (row: MergingRow) =>
   row.state === 'merged' ? s.merged : trouble(row) ? s.back : row.state === 'checks' || row.state === 'merging' ? s.live : undefined
 /** A reason or a wait as a sentence: its first letter up. */
-const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+const sentence = (said: string) => `${said.charAt(0).toUpperCase()}${said.slice(1)}`
 const textOf = (text: Partial<MergingPillText> | undefined): MergingPillText => ({
   ...mergingPillText,
   ...text,
@@ -220,7 +212,7 @@ export function MergingPill({
 
   if (rows.length === 0) return null
   const name = branch == null ? t.merging : t.into
-  const named = branch == null ? name : `${name} ${branch}`
+  const named = branch == null ? name : t.intoBranch(name, branch)
   const said = (row: MergingRow) => (later(row) && row.state === 'waiting' ? t.later : t.state[row.state])
   const nameWords = (
     <>
@@ -246,7 +238,7 @@ export function MergingPill({
             {rows.map((row) => {
               const note = trouble(row) ? row.reason : row.once
               const href = row.url === null ? undefined : safeHref(row.url)
-              const words = (
+              const drawn = (
                 <>
                   <span className={s.rowMark} data-m={`${own}mark-${row.key}`} data-m-at="center">
                     <Mark row={row} />
@@ -274,10 +266,10 @@ export function MergingPill({
               return (
                 <li key={row.key} className={tone(row)}>
                   {href === undefined ? (
-                    <div className={s.row}>{words}</div>
+                    <div className={s.row}>{drawn}</div>
                   ) : (
                     <a className={cx(s.row, s.link)} href={href} target="_blank" rel="noreferrer" title={`${row.label} ${row.title}`}>
-                      {words}
+                      {drawn}
                       <VisuallyHidden> {t.newTab}</VisuallyHidden>
                     </a>
                   )}
@@ -292,7 +284,10 @@ export function MergingPill({
           type="button"
           className={cx(s.pill, leaving && s.going, className)}
           // Read as one: what it is, then each with where it stands.
-          aria-label={`${named}: ${rows.map((row) => `${row.label} ${said(row).toLowerCase()}`).join(', ')}`}
+          aria-label={t.folded(
+            named,
+            rows.map((row) => t.row(row.label, said(row))),
+          )}
           aria-expanded={false}
           onClick={() => toggle(true)}
           data-m-ghost=""
@@ -334,9 +329,7 @@ export function MergingBack({ rows, text }: { rows: ReadonlyArray<MergingRow>; t
   if (back === undefined || reason === undefined) return null
   return (
     <div className={s.backLine} data-m-in="" data-m-ghost="parent">
-      <span className={s.backWho}>
-        {back.label} {back.state === 'sent_back' ? t.sentBack : `${t.state[back.state].toLowerCase()}.`}
-      </span>{' '}
+      <span className={s.backWho}>{t.backLine(back.label, back.state === 'sent_back' ? t.sentBack : t.stoodAt(t.state[back.state]))}</span>{' '}
       {sentence(reason)}
     </div>
   )

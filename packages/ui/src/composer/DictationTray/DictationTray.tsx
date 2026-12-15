@@ -1,5 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { DictationSetup, unreachable } from '../../foundations/vocabulary'
@@ -24,72 +26,9 @@ export type DictationState =
   /** `said`: how long the kept recording is, when there is one. */
   | { kind: DictationSetup.Failed; said?: string }
 
-export interface DictationTrayText {
-  /** What the tray is, for assistive technology. */
-  label: string
-  offer: string
-  offerFacts: (size: string) => string
-  offerNote: string
-  download: string
-  notNow: string
-  asking: string
-  /** Under the wait for the system's question; none where the question says it. */
-  askingNote?: string
-  downloading: string
-  downloadingFacts: (got: string, size: string, left?: string) => string
-  /** The bar's name. */
-  progress: string
-  preparing: string
-  cancel: string
-  /** Closes the tray while the download carries on; the microphone shows how far it has come. */
-  hide: string
-  stopped: string
-  stoppedNote: (got: string, size: string) => string
-  retry: string
-  noRoom: string
-  noRoomNote: (need: string, free: string) => string
-  denied: string
-  deniedNote: string
-  openPrivacy: string
-  noMicrophone: string
-  noMicrophoneNote: string
-  openSound: string
-  failed: string
-  failedNote: (said?: string) => string
-  discard: string
-  close: string
-}
+export type DictationTrayText = ReturnType<Words['kit']['composer']['dictationTray']>
 
-export const dictationTrayText: DictationTrayText = {
-  label: 'Dictation',
-  offer: `Dictation needs a speech model on ${device.this}`,
-  offerFacts: (size) => `${size}, downloaded once`,
-  offerNote: `Runs on ${device.this}`,
-  download: 'Download',
-  notNow: 'Not now',
-  asking: 'Waiting for macOS to allow the microphone',
-  downloading: 'Downloading the speech model',
-  downloadingFacts: (got, size, left) => `${got} of ${size}${left ? `, ${left}` : ''}`,
-  progress: 'Speech model download',
-  preparing: 'Getting the speech model ready',
-  cancel: 'Cancel',
-  hide: 'Hide',
-  stopped: 'The download stopped',
-  stoppedNote: (got, size) => `At ${got} of ${size}`,
-  retry: 'Try again',
-  noRoom: 'Not enough space for the speech model',
-  noRoomNote: (need, free) => `It needs ${need}; ${free} is free.`,
-  denied: 'Althar can’t use the microphone',
-  deniedNote: 'Turn on Althar in System Settings › Privacy & Security › Microphone, then press the microphone again.',
-  openPrivacy: 'Open System Settings',
-  noMicrophone: 'No microphone found',
-  noMicrophoneNote: 'Connect one, or choose an input in System Settings › Sound.',
-  openSound: 'Open Sound settings',
-  failed: 'Couldn’t write that down',
-  failedNote: (said) => (said ? `What you said (${said}) is kept.` : 'Nothing was written.'),
-  discard: 'Throw it away',
-  close: 'Close',
-}
+export const dictationTrayText: DictationTrayText = words.kit.composer.dictationTray(device.this)
 
 export type DictationTrayProps = RootProps<
   'div',

@@ -13,6 +13,7 @@ import {
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
 import type { ComputerWorker, WorkerRemovedView, WorkerSignInView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent, WorkerUninstall, WorkersHost } from '../../../homes/workers'
 
@@ -38,16 +39,7 @@ import { ago } from '../words/time'
 /** How often they are read again while they show. */
 const EVERY = 3_000
 
-export const text = {
-  /** Why it takes no task yet: its sandbox, or each agent signed in there, none of which could start. */
-  sandboxStops: 'Its agents’ sandbox can’t start',
-  couldNotStart: (names: ReadonlyArray<string>) => `${new Intl.ListFormat(undefined).format(names)} couldn’t start`,
-  /** Why it takes no task of a project yet: its git can't fetch the project's repository from its code host. */
-  cantFetch: (repositories: ReadonlyArray<string>) =>
-    repositories.length === 1 ? `Can’t fetch ${repositories[0]}` : `Can’t fetch ${repositories.length} repositories`,
-  cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
-  platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
-}
+export const text = words.app.connections.workers
 
 /** Null while nothing shows them, before the first reading, or where the home can't say, as an older Althar can't. */
 export const useWorkers = (shown: boolean): HomeWorkers | null => {
@@ -309,11 +301,11 @@ export const failedStartsOf = (
 const GIB = 1024
 
 /** What a worker has free, from the MiB it reports, as the load meter says memory: 12.4 GB, 640 MB. */
-export const mibOf = (mib: number): string => (mib >= GIB ? `${Number((mib / GIB).toFixed(1))} GB` : `${mib} MB`)
+export const mibOf = (mib: number): string => (mib >= GIB ? text.gigabytes(Number((mib / GIB).toFixed(1))) : text.megabytes(mib))
 
 /** What a worker is, in a line: Linux · arm64 · 16 cores. */
 export const workerKindOf = (capacity: WorkerCapacity): string =>
-  `${text.platform[capacity.platform]} · ${capacity.architecture} · ${text.cores(capacity.cpuCores)}`
+  text.kind(text.platform[capacity.platform], capacity.architecture, text.cores(capacity.cpuCores))
 
 /** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this home has it. */
 export const computerWorkerOf = (
@@ -382,23 +374,24 @@ export const computerWorkerOf = (
 export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker['unready'] => {
   const sandbox = worker.readiness?.sandbox
   if (sandbox === undefined || sandbox.starts) return undefined
+  const { unready } = text
   if (sandbox.problem === 'NoUserNamespaces')
     return sandbox.fix === undefined
       ? {
-          title: 'Its agents’ sandbox can’t start.',
-          body: 'This Linux keeps user namespaces off, which it needs. Have its administrator turn them on.',
+          title: unready.title,
+          body: unready.namespacesOff,
         }
       : {
-          title: 'Its agents’ sandbox can’t start.',
-          body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+          title: unready.title,
+          body: unready.namespacesNamed,
           command: sandbox.fix,
         }
   if (sandbox.problem === 'NoBubblewrap' || sandbox.problem === 'NoSocat')
     return {
-      title: 'Its agents’ sandbox can’t start.',
-      body: 'Its release lacks what the sandbox needs: add it again to install it afresh.',
+      title: unready.title,
+      body: unready.lacking,
     }
-  return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
+  return { title: unready.title, body: unready.bubblewrap }
 }
 
 /**
@@ -468,7 +461,7 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
       )
       client.setWorkerProjects({ workerId, projectIds: projects.map(({ id }) => id) }).catch((error: unknown) => {
         void cache.refetchQueries({ queryKey: keys.workers })
-        setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
+        setFailed(error instanceof Error ? error.message : text.projectsFailed)
       })
     },
     [cache, client],
@@ -553,9 +546,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
             next.delete(workerId)
             return next
           })
-          setFailed((was) =>
-            new Map(was).set(workerId, error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.'),
-          )
+          setFailed((was) => new Map(was).set(workerId, error instanceof Error ? error.message : text.atOnceFailed))
           void cache.refetchQueries({ queryKey: keys.workers })
         },
       )
@@ -600,11 +591,7 @@ export type WorkerCheckView =
   /** Its release ran its check without saying what it found: an older one. */
   | { readonly kind: 'unsaid' }
 
-export const checkText = {
-  stillFails: 'Checked again: it still can’t start.',
-  failed: (name: string) => `Couldn’t check ${name} over SSH. Althar’s log says why.`,
-  unsaid: (name: string) => `${name}’s release doesn’t say what its check found. Update it, then check again.`,
-}
+export const checkText = words.app.connections.workerCheck
 
 export interface WorkerCheckModel {
   /** Each worker checked from here, by its id: held over the home's reads until one says what it found. */
@@ -909,7 +896,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
         setSigningIn({
           workerId: worker.workerId,
           agent,
-          step: { kind: 'failed', message: error instanceof Error ? error.message : 'The sign-in couldn’t start.' },
+          step: { kind: 'failed', message: error instanceof Error ? error.message : text.signInFailed },
         }),
       )
     },

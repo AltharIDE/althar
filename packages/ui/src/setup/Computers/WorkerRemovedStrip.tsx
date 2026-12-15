@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Code } from '../../primitives/Code/Code'
@@ -30,44 +32,9 @@ export interface WorkerRemovedView {
   rule?: boolean | undefined
 }
 
-export interface WorkerRemovedText {
-  asking: (name: string) => string
-  gone: (name: string) => string
-  goneLine: string
-  /** Gone but for the sandbox's rule. */
-  ruleStays: (name: string) => string
-  ruleLine: string
-  stays: (name: string) => string
-  staysLine: string
-  thenRule: string
-  later: (name: string, home: string) => string
-  elsewhere: (name: string) => string
-  elsewhereLine: string
-  off: (name: string) => string
-  offLine: (home: string) => string
-  unknown: (name: string) => string
-  unknownLine: string
-  dismiss: string
-}
+export type WorkerRemovedText = Words['kit']['setup']['workerRemoved']
 
-export const workerRemovedText: WorkerRemovedText = {
-  asking: (name) => `Taking ${name} off its computer…`,
-  gone: (name) => `${name} is off its computer`,
-  goneLine: 'Its agents stay signed in there.',
-  ruleStays: (name) => `${name} is off its computer, but for its sandbox rule`,
-  ruleLine: 'Only an administrator can take away the AppArmor rule its setup added. Run this there:',
-  stays: (name) => `Some of ${name} stays on its computer`,
-  staysLine: 'Run this there, as the worker’s own login:',
-  thenRule: 'Then, as an administrator:',
-  later: (name, home) => `${name} takes itself off its computer once it next reaches ${home}`,
-  elsewhere: (name) => `${name}’s computer is set up as another worker now`,
-  elsewhereLine: 'So nothing there was touched.',
-  off: (name) => `Couldn’t reach ${name} over SSH to see it go`,
-  offLine: (home) => `It takes itself off once it next reaches ${home}. To do it now, run this there:`,
-  unknown: (name) => `Couldn’t tell whether ${name} is off its computer`,
-  unknownLine: 'To make sure, run this there:',
-  dismiss: 'Dismiss',
-}
+export const workerRemovedText: WorkerRemovedText = words.kit.setup.workerRemoved
 
 /** A line to run there, to copy. */
 function Line({ value }: { value: string }) {

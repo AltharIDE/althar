@@ -1,6 +1,7 @@
 import type { CommandRule, ProjectRulesView, SandboxEdits } from '@althar/contracts'
 import { CommandMatch, RuleKind, RulePlace, unreachable } from '@althar/ui/foundations'
 import type { AskKind, AskPlace, CommandPlace } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 /*
  * A project's rules as lists (ADR-013, ADR-018): each kind of request on the one list of where it sits, Never before
@@ -9,11 +10,7 @@ import type { AskKind, AskPlace, CommandPlace } from '@althar/ui/screens'
  * again from the rules as they are when it is saved.
  */
 
-export const ruleListsText = {
-  /** Why a command can't go ahead: a rule that comes first has it. */
-  onOtherList: (pattern: string, list: 'ask' | 'never') =>
-    `“${pattern}” is already under ${list === 'never' ? 'Never' : 'Ask me'}. Take it out there first.`,
-}
+export const ruleListsText = words.app.settings.ruleLists
 
 /** The kinds of request, in the order the page lists them. */
 export const KINDS = [
