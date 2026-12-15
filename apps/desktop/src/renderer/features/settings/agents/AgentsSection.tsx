@@ -3,6 +3,7 @@ import { type ComponentProps, type ReactNode, useState } from 'react'
 import { type AgentStatus, isAgentDefault } from '@althar/contracts'
 import { Button, Problem, Switch } from '@althar/ui/primitives'
 import { AgentInstall, SettingDrill, SettingGroup, SettingItem, SettingItems, SettingNote } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { canCall } from '../../../data/client'
 import { useModels, useSetAgentOff } from '../../../data/models'
@@ -33,30 +34,7 @@ import { OwnSetupSection } from './ToolSections'
  * under them, gives way to it.
  */
 
-export const text = {
-  back: 'All agents',
-  use: (agent: string) => `Use ${agent}`,
-  off: 'Off',
-  /** In an agent's page while it is off: what that means for its work. */
-  offLine: (agent: string) => `No work goes to ${agent}: its models leave every picker, and its steps go to the next agent with room.`,
-  turnOn: 'Turn on',
-  unchecked: 'Couldn’t be checked',
-  /** None of the agents Althar runs is on the home yet: they are all under More agents. */
-  none: (where: string) => `No agent on ${where} yet`,
-  more: 'More agents',
-  signingIn: 'Signing in…',
-  noAccounts: 'No accounts yet',
-  accounts: (count: number) => `${count} accounts`,
-  /** Its one account, by its name and what pays for it, where that is known. */
-  account: (name: string, paid: 'plan' | 'key' | 'unknown') =>
-    paid === 'unknown' ? name : `${name} · ${paid === 'plan' ? 'on a plan' : 'per use'}`,
-  signedOut: (name: string, alone: boolean) => (alone ? 'Signed out' : `${name} is signed out`),
-  signedOutMany: (count: number) => `${count} accounts are signed out`,
-  /** None of its accounts takes work. */
-  paused: (alone: boolean) => (alone ? 'Paused' : 'All accounts paused'),
-  models: (on: number, all: number) =>
-    all === 0 ? undefined : on === all ? `${all} ${all === 1 ? 'model' : 'models'}` : `${on} of ${all} models`,
-}
+export const text = words.app.settings.agentsSection
 
 /**
  * Which agent is open, kept by the page so a sign-in lasts from one section to another: the one the person was sent here

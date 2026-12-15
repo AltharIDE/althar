@@ -1195,6 +1195,51 @@
       "enum": ["major", "all", "none"],
       "type": "string"
     },
+    "AgentCommand": {
+      "additionalProperties": true,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "said": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "boolean"
+        }
+      },
+      "required": ["name", "said", "skill"],
+      "type": "object"
+    },
+    "AgentCommands": {
+      "additionalProperties": true,
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/AgentCommand"
+          },
+          "type": "array"
+        },
+        "said": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": ["started", "said", "commands"],
+      "type": "object"
+    },
     "AgentModels": {
       "additionalProperties": true,
       "properties": {
@@ -9760,7 +9805,8 @@
                     "unplaced",
                     "no_push_address",
                     "sign_in_denied",
-                    "sign_in_forbidden"
+                    "sign_in_forbidden",
+                    "queued"
                   ],
                   "type": "string"
                 },
@@ -9785,7 +9831,8 @@
                           "unplaced",
                           "no_push_address",
                           "sign_in_denied",
-                          "sign_in_forbidden"
+                          "sign_in_forbidden",
+                          "queued"
                         ]
                       }
                     }
@@ -13116,6 +13163,36 @@
             "body": {
               "type": "string"
             },
+            "copy": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "with": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["key"],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "key": {
               "type": "string"
             },
@@ -13680,6 +13757,20 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["Commands"],
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "threadId"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["Background"],
               "type": "string"
             },
@@ -13823,6 +13914,7 @@
                       "Changed",
                       "Streaming",
                       "Context",
+                      "Commands",
                       "Background",
                       "Launches",
                       "Terminals",
@@ -18672,6 +18764,36 @@
                 }
               ]
             },
+            "copy": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "with": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["key"],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "description": {
               "anyOf": [
                 {
@@ -19864,6 +19986,16 @@
             }
           ]
         },
+        "leadName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -19871,6 +20003,16 @@
           "$ref": "#/$defs/PresetParts"
         },
         "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewerName": {
           "anyOf": [
             {
               "type": "string"
@@ -23615,6 +23757,19 @@
         },
         "route": {
           "$ref": "#/$defs/ShipRoute"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["route", "at"],
@@ -24946,6 +25101,16 @@
             }
           ]
         },
+        "into": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "limit": {
           "anyOf": [
             {
@@ -24981,6 +25146,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
@@ -35177,6 +35352,31 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "ListAgentCommands": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "agentId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/AgentCommands"
       }
     },
     "ListArtifactsDrawing": {

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from 'react'
 
 import { ApiError, type AlwaysScope, type BoardTask, refusedAs } from '@althar/contracts'
@@ -343,7 +344,7 @@ export const useWorkActions = (
           if (restarting && lead === null)
             throw new ApiError({
               reason: 'NoLead',
-              message: 'No lead to start. Pick an agent for it first.',
+              message: words.app.projects.workActions.noLead,
             })
           await client.send({ threadId: task.threadId, body: note, disposition: 'after_current' })
           // Stopped in the middle of its step, the task carries that step on, as its own screen does: its run goes on too, so
@@ -354,7 +355,7 @@ export const useWorkActions = (
               // Another start took over after the read: the queued note will go to that session.
               if (refusedAs(failure, 'SessionRunning')) return
               // The note stays queued: say so, and why the lead didn't start.
-              setError(`Queued, but the lead didn't start. ${messageOf(failure)}`)
+              setError(words.app.projects.workActions.queuedNotStarted(messageOf(failure)))
             })
         })
         return onePress ? pressed(from, through, { taskId: task.taskId, action: 'carry_on' }) : through

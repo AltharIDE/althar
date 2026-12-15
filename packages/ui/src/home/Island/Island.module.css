@@ -93,7 +93,7 @@ button.mark:hover {
   display: flex;
   align-items: center;
   gap: 7px;
-  animation: said 520ms var(--ease-fold);
+  animation: said var(--fold) var(--ease-fold);
 }
 @keyframes said {
   from {

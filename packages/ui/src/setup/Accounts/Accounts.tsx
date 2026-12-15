@@ -1,5 +1,7 @@
 import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -98,96 +100,9 @@ export interface AccountsSignIn {
   node: ReactNode
 }
 
-export interface AccountsText {
-  label: (agent: string) => string
-  title: string
-  order: string
-  plan: string
-  key: string
-  signedOut: string
-  checking: string
-  out: (back: string) => string
-  /** When its sign-in ends, at the latest: the date its agent gives. */
-  ends: (at: string) => string
-  signIn: string
-  signInAgain: string
-  /** What signing the usual folder's account in again does: the agent's own command, which reads the same folder, follows. */
-  signInAgainUsual: (agent: string) => string
-  signOut: string
-  /** What signing the usual folder's account out does: the agent's own command is signed out with it. */
-  signOutUsual: (agent: string) => string
-  /** A provider within the agent that refused its sign-in, as the button that signs it in. */
-  providerSignIn: (provider: string) => string
-  /** The same, where no sign-in can start from here. */
-  providerOut: (provider: string) => string
-  more: (name: string) => string
-  /** The end of a paused account's line. */
-  paused: string
-  pause: string
-  /** What pausing does: where work goes instead. */
-  pauseNote: string
-  resume: string
-  resumeNote: string
-  rename: string
-  up: string
-  down: string
-  remove: string
-  /** What removing does to one in a folder Althar made, to one another tool made, and to the usual folder's. */
-  removeOwn: string
-  removeAdopted: string
-  removeUsual: (agent: string) => string
-  /** In the removed one's place, for a moment: which, and the way to take it back. */
-  removed: (name: string) => string
-  undo: string
-  nameField: string
-  emptyName: string
-  add: string
-  /** With none yet: what will be here, and how one gets here. */
-  none: string
-  noneLine: (agent: string) => string
-  /** What signs the first one in, where it can start from here. */
-  firstSignIn: string
-}
+export type AccountsText = Words['kit']['setup']['accounts']
 
-export const accountsText: AccountsText = {
-  label: (agent) => `${agent} accounts`,
-  title: 'Accounts',
-  order: 'Work starts at the top',
-  plan: 'on a plan',
-  key: 'per use',
-  signedOut: 'Signed out',
-  checking: 'Checking…',
-  out: (back) => `until ${back}`,
-  ends: (at) => `sign-in ends by ${at}`,
-  signIn: 'Sign in',
-  signInAgain: 'Sign in again',
-  signInAgainUsual: (agent) => `${agent}'s own command switches too`,
-  signOut: 'Sign out',
-  signOutUsual: (agent) => `Signs out ${agent}'s own command too`,
-  providerSignIn: (provider) => `${provider}: sign in again`,
-  providerOut: (provider) => `${provider}: signed out`,
-  more: (name) => `More for ${name}`,
-  paused: 'Paused',
-  pause: 'Pause',
-  pauseNote: 'No new work goes to it until you resume it',
-  resume: 'Resume',
-  resumeNote: 'Work can go to it again',
-  rename: 'Rename',
-  up: 'Move up',
-  down: 'Move down',
-  remove: 'Remove',
-  removeOwn: 'Signs out and deletes its folder',
-  removeAdopted: 'Its folder stays',
-  removeUsual: (agent) => `${agent}'s own sign-in stays`,
-  removed: (name) => `Removed ${name}`,
-  undo: 'Undo',
-  nameField: 'Name',
-  emptyName: 'Give it a name',
-  add: 'Add an account',
-  none: 'No accounts yet',
-  noneLine: (agent) => `Sign in to ${agent}, and its work runs on that account.`,
-  firstSignIn: 'Sign in',
-}
+export const accountsText: AccountsText = words.kit.setup.accounts
 
 export type AccountsProps = RootProps<
   'section',

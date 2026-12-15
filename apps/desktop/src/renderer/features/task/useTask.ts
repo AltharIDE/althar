@@ -21,6 +21,7 @@ import {
   refusedAs,
   refusalOf,
 } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { goalsSetBy, messageOf, type StuckAnswer } from '../../data/client'
 import {
@@ -101,14 +102,7 @@ const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
 const seenAt = (revision: number | undefined) => (revision === undefined ? {} : { revision })
 
 /** What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed. */
-export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => {
-  const named = titles.map((title) => `“${title}”`)
-  const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
-  const rest = others ? '; the rest were' : ''
-  return named.length === 1
-    ? `${listed} changed since you looked, so it wasn’t filed${rest}. Look at it again, then file it.`
-    : `${listed} changed since you looked, so they weren’t filed${rest}. Look at them again, then file them.`
-}
+export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => words.app.task.useTask.changed(titles, others)
 
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
@@ -122,8 +116,8 @@ export interface ToClose {
 
 /** What closing them said, where it didn't all go through. */
 export const closeText = {
-  stillOpen: (name: string, why: string) => `${name} is still open. ${why}`,
-  branchKept: (name: string, why: string) => `${name} is closed, but its branch stays on its host. ${why}`,
+  stillOpen: words.app.task.useTask.stillOpen,
+  branchKept: words.app.task.useTask.branchKept,
 }
 
 /** More of what went wrong than its sentence: a failed push's reason, for its way out, and all git said. */

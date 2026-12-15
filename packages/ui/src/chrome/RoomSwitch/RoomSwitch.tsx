@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { modKey } from '../../foundations/keys'
 import { Room } from '../../foundations/vocabulary'
 import { Segmented, type SegmentedOption } from '../../primitives/Segmented/Segmented'
@@ -19,35 +21,13 @@ import { Segmented, type SegmentedOption } from '../../primitives/Segmented/Segm
  * The shortcuts are the consumer's to bind; the switch names them.
  */
 
-export interface RoomSwitchText {
-  label: string
+export type RoomSwitchText = Words['kit']['chrome']['roomSwitch'] & {
   room: Record<Room, string>
   /** The shortcut, as the tooltip shows it: ⌘1; empty where there is none. */
   key: (n: number) => string
-  news: string
-  yours: string
-  /** An artifact finished something you haven't opened. */
-  ready: string
-  /** An artifact is being drawn. */
-  drawing: string
 }
 
-export const roomSwitchText: RoomSwitchText = {
-  label: 'View',
-  room: {
-    [Room.Both]: 'Tasks',
-    [Room.Talk]: 'Conversation',
-    [Room.Board]: 'Board',
-    [Room.Automations]: 'Automations',
-    [Room.Artifacts]: 'Artifacts',
-    [Room.Settings]: 'Settings',
-  },
-  key: (n) => modKey(String(n)),
-  news: 'new messages',
-  yours: 'needs you',
-  ready: 'new to you',
-  drawing: 'being drawn',
-}
+export const roomSwitchText: RoomSwitchText = { ...words.kit.chrome.roomSwitch, key: (n) => modKey(String(n)) }
 
 /** The views it offers: Tasks, with either pane or both, is one; Artifacts beside it, the two switched between most. */
 const ROOMS = [Room.Both, Room.Artifacts, Room.Automations, Room.Settings] as const

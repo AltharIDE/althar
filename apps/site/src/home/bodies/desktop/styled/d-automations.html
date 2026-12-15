@@ -793,7 +793,9 @@
     const ab = auto.getBoundingClientRect(), pb = pipsBox.getBoundingClientRect()
     pipW = pips[0].offsetWidth
     pipPitch = (pipsBox.offsetWidth - pipW) / 6
-    pipX0 = A.x - 0.5 + (pb.left - ab.left)
+    // In layout pixels, as A.x is, where the frame is zoomed or scaled.
+    const toLayout = Math.abs(ab.width - auto.offsetWidth) < 1 ? 1 : auto.offsetWidth / ab.width
+    pipX0 = A.x - 0.5 + (pb.left - ab.left) * toLayout
     pipY = A.y - 0.5 + (pb.top - ab.top) + pipW / 2
     meterW = meter.offsetWidth
     nowW = nowEl.offsetWidth

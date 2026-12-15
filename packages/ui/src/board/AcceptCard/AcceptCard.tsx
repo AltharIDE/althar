@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { CodeHost } from '../../foundations/codeHost'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -23,22 +25,9 @@ export interface PullRequestBrief {
   del?: number
 }
 
-export interface AcceptCardText {
-  kind: string
-  task: (task: string) => string
-  number: (n: number) => string
-  /** Ready means every check passed; with none, none ran. */
-  checks: (n: number) => string
-  review: string
-}
+export type AcceptCardText = Words['kit']['board']['acceptCard']
 
-export const acceptCardText: AcceptCardText = {
-  kind: 'Ready to accept',
-  task: (task) => `Task ${task}`,
-  number: (n) => `#${n}`,
-  checks: (n) => (n === 0 ? 'No checks ran' : n === 1 ? '1 check passed' : `All ${n} checks passed`),
-  review: 'Review',
-}
+export const acceptCardText: AcceptCardText = words.kit.board.acceptCard
 
 /** Work with no pull request: its branch, and how big its change is. */
 export interface BranchBrief {

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import type { AttentionEvent } from '@althar/contracts'
+import { setLocale } from '@althar/words'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_PREFERENCES } from '../../../src/main/preferences/appPreferences'
@@ -49,13 +50,16 @@ const attention = () =>
     waiting: vi.fn(),
   })
 
-const nudge = (title: string): AttentionEvent => ({
+type Nudge = Extract<AttentionEvent, { _tag: 'Nudge' }>
+
+const nudge = (title: string, more: Partial<Pick<Nudge, 'body' | 'copy'>> = {}): AttentionEvent => ({
   _tag: 'Nudge',
   kind: 'call',
   key: 'call_1',
   title,
   body: 'Answer it.',
   threadId: 'thr_1',
+  ...more,
 })
 
 describe('what needs the person, outside the window', () => {
@@ -69,6 +73,19 @@ describe('what needs the person, outside the window', () => {
       'studio: Althar needs you',
       'Another computer: Althar needs you',
     ])
+  })
+
+  it('says a notification’s body in the app’s language by the sentence it names, else as the home wrote it', () => {
+    const heard = attention()
+    heard.heard(nudge('Fix the bar', { body: 'Ready: Did it.', copy: { key: 'ready', with: { said: 'Did it.' } } }))
+    heard.homeHeard('home_1', nudge('Fix the bar', { body: 'Something newer', copy: { key: 'somethingNewer' } }))
+    setLocale('pseudo')
+    heard.heard(nudge('Fix the bar', { body: 'Ready: Did it.', copy: { key: 'ready', with: { said: 'Did it.' } } }))
+    setLocale('en')
+    const [english, newer, pseudo] = electron.shown.map((one) => one.body)
+    expect([english, newer]).toEqual(['Ready: Did it.', 'Something newer'])
+    // The pseudo-locale marks each sentence it says: this one was said here, from the locale.
+    expect(pseudo).toMatch(/^⟦.*⟧$/)
   })
 
   it('counts each home’s waiting on the Dock with this computer’s, until the home isn’t heard', () => {

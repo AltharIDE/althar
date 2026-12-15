@@ -71,8 +71,12 @@ function stubAnimations() {
 const placed = (el: Element) => {
   if (el.hasAttribute('data-room')) return new DOMRect(room.left, 0, room.width, room.height)
   if (el.parentElement !== null && el.parentElement === layer()) {
-    const { left, top, width, height } = (el as HTMLElement).style
-    return new DOMRect(Number.parseFloat(left), Number.parseFloat(top), Number.parseFloat(width), Number.parseFloat(height))
+    const { left, top, width, height, scale } = (el as HTMLElement).style
+    // Scaled about its middle, as a browser shows it.
+    const [kx = 1, ky = kx] = scale === undefined || scale === '' ? [] : scale.split(' ').map(Number)
+    const w = Number.parseFloat(width)
+    const h = Number.parseFloat(height)
+    return new DOMRect(Number.parseFloat(left) + (w - w * kx) / 2, Number.parseFloat(top) + (h - h * ky) / 2, w * kx, h * ky)
   }
   const list = el.closest('ol')
   if (list === null || !el.hasAttribute('data-move')) return new DOMRect(0, 0, 0, 0)
@@ -385,6 +389,25 @@ describe('ListMotion', () => {
     expect(fade.timing).toEqual(MOTION.exit)
     fade.finish()
     expect(b.isConnected).toBe(false)
+  })
+
+  it('lays its copies out as the items are, drawn smaller on a page that shows the app smaller: no wrapping, no cut parts', () => {
+    // A picture of the app at half its size, as the site shows the board: each item 560 × 80 laid out, 280 × 40 on the page.
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(560)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(80)
+    const { rerender } = render(<Lists lists={[['a', 'b'], ['c']]} />)
+    // b changes lists: its copy is laid out at b's own size, scaled about its middle onto where b shows, and travels there.
+    rerender(<Lists lists={[['a'], ['b', 'c']]} />)
+    const twin = layer()!.firstElementChild as HTMLElement
+    expect([twin.style.width, twin.style.height, twin.style.scale]).toEqual(['560px', '80px', '0.5 0.5'])
+    expect(twin.getBoundingClientRect()).toEqual(new DOMRect(300, 0, 280, 40))
+    expect(of(twin)[0]!.keyframes[0]).toEqual({ translate: '-300px 50px' })
+    // a goes: it fades where it showed, laid out the same, shrinking a little from the scale it's drawn at.
+    const a = item('a')
+    rerender(<Lists lists={[[], ['b', 'c']]} />)
+    expect(a.parentElement).toBe(layer())
+    expect(a.getBoundingClientRect()).toEqual(new DOMRect(0, 0, 280, 40))
+    expect(of(a).at(-1)!.keyframes.at(-1)).toEqual({ opacity: 0, scale: '0.48 0.48' })
   })
 
   it('fades an item gone mid-slide where it showed, its slide put away first', async () => {

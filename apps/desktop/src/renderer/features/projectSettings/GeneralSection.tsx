@@ -5,6 +5,7 @@ import type { ProjectInk as Inks } from '@althar/contracts'
 import { Icon, type ProjectInk } from '@althar/ui/foundations'
 import { Button } from '@althar/ui/primitives'
 import { ProjectPulse, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { canCall } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -22,6 +23,8 @@ import type { ProjectSettingsModel } from './useProjectSettings'
  * counted. Under it, the computer that keeps it, and where its tasks' folders go. How its tasks start, go and end is
  * its Tasks.
  */
+
+const text = words.app.settings.general
 
 export function GeneralSection({
   model,
@@ -88,15 +91,4 @@ export function GeneralSection({
       </SettingGroup>
     </>
   )
-}
-
-const text = {
-  lives: 'Where it lives',
-  keptOn: 'Kept on',
-  keptOnMore:
-    'The computer that keeps this project: its repositories, the folders its tasks work in, and the accounts its agents use. Its tasks can run on that computer’s workers too.',
-  computers: 'Computers',
-  folders: 'Task folders',
-  noFolders: 'Made with its first task',
-  foldersMore: 'Each task works in a folder of its own here, side by side, and it goes once the task is settled.',
 }

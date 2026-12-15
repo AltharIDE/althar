@@ -56,16 +56,18 @@ export function LightUnder({ tone = 'light', className }: { tone?: Under; classN
 /**
  * What LightUnder is under `ref`, if any: its tone. The bar asks about a line
  * through its middle. The phone's menu passes `span`, and asks about the
- * whole of its card, so it takes the ground it actually covers. None in the
- * prerender and while the page hydrates.
+ * whole of its card, so it takes the ground it actually covers. In the
+ * prerender and while the page hydrates, `start`: none, or the tone of the
+ * head a page opens on, so its first paint, and a page whose script never
+ * runs, already reads on it.
  */
-export function useLightUnder(ref: RefObject<HTMLElement | null>, span = false) {
+export function useLightUnder(ref: RefObject<HTMLElement | null>, span = false, start: Under | null = null) {
   const known = useSyncExternalStore(
     subscribe,
     () => version,
     () => 0,
   )
-  const [lit, setLit] = useState<Under | null>(null)
+  const [lit, setLit] = useState<Under | null>(start)
   useEffect(() => {
     const bar = ref.current
     if (!bar || !marks.size) return setLit(null)

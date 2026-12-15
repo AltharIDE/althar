@@ -138,12 +138,12 @@
 
 .stack {
   position: relative;
-  transition: padding-bottom 220ms var(--ease-fold);
+  transition: padding-bottom var(--fold) var(--ease-fold);
 }
 .stack > .card {
   position: relative;
   z-index: 3;
-  animation: in 300ms var(--ease-fold);
+  animation: in var(--enter) var(--ease-out);
 }
 @keyframes in {
   from {
@@ -157,9 +157,10 @@
   border-radius: 0 0 var(--r-lg) var(--r-lg);
   background: var(--signal-peek);
   box-shadow: inset 0 0 0 1px var(--signal-line);
+  /* as long as the stack's foot, so the peek left over keeps its place as the one behind it goes */
   transition:
-    bottom 300ms var(--ease-fold),
-    opacity 220ms var(--ease);
+    bottom var(--fold) var(--ease-fold),
+    opacity var(--exit) var(--ease-out);
 }
 .peek + .peek {
   opacity: 0.7;
@@ -171,7 +172,7 @@
 /* a yes: one beat, ringed in violet; then it lifts away. A no steps aside.
    Written on .card so they win over the stack's entrance, which is as specific and comes first. */
 .card.beat {
-  animation: beat 420ms cubic-bezier(0.2, 0.9, 0.2, 1);
+  animation: beat 420ms var(--ease-out);
 }
 @keyframes beat {
   0%,
@@ -187,7 +188,7 @@
   }
 }
 .card.out {
-  animation: out 220ms var(--ease) forwards;
+  animation: out var(--exit) var(--ease-out) forwards;
 }
 @keyframes out {
   to {
@@ -196,7 +197,7 @@
   }
 }
 .card.outNo {
-  animation: outNo 220ms var(--ease) forwards;
+  animation: outNo var(--exit) var(--ease-out) forwards;
 }
 @keyframes outNo {
   to {

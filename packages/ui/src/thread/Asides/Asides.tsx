@@ -1,4 +1,5 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import { useTypedTitle } from '../../lib/motion/typedTitle'
@@ -46,33 +47,9 @@ export interface Aside {
   running?: boolean
 }
 
-export interface AsidePillText {
-  label: string
-  coordinator: string
-  newAside: string
-  add: string
-  search: string
-  noneFound: (words: string) => string
-  older: (count: number) => string
-  clearOlder: (count: number) => string
-  /** The ×'s name, for the aside it clears. */
-  clearOne: (title: string) => string
-  /** How many asides the count on the pill stands for. */
-  count: (count: number) => string
-}
+export type AsidePillText = Words['kit']['thread']['asidePill']
 
-export const asidePillText: AsidePillText = {
-  label: 'Conversations',
-  coordinator: 'Coordinator',
-  newAside: 'New aside',
-  add: 'New aside',
-  search: 'Search conversations',
-  noneFound: (words) => `No conversation says “${words}”`,
-  older: (count) => `${count} older`,
-  clearOlder: (count) => (count === 1 ? 'Clear it' : `Clear these ${count}`),
-  clearOne: (title) => `Clear ${title}`,
-  count: (count) => (count === 1 ? '1 aside' : `${count} asides`),
-}
+export const asidePillText: AsidePillText = words.kit.thread.asidePill
 
 export type AsidePillProps = RootProps<
   'div',
@@ -471,13 +448,9 @@ function Search({
 
 /* oxlint-enable jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus */
 
-export interface AsideMovesText {
-  makeTask: string
-}
+export type AsideMovesText = Words['kit']['thread']['asideMoves']
 
-export const asideMovesText: AsideMovesText = {
-  makeTask: 'Make it a task',
-}
+export const asideMovesText: AsideMovesText = words.kit.thread.asideMoves
 
 export type AsideMovesProps = RootProps<
   'div',

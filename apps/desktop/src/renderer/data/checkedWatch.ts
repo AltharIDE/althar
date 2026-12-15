@@ -1,11 +1,11 @@
+import { words } from '@althar/words'
 import { ApiError, FeedPosition, type ProjectList, type WatchEvent, refusedAs } from '@althar/contracts'
 import { Effect, Schema, Stream } from 'effect'
 
-const snapshotRequired = () =>
-  new ApiError({ reason: 'SnapshotRequired', message: 'This home’s history changed. Read a fresh snapshot before continuing.' })
+const snapshotRequired = () => new ApiError({ reason: 'SnapshotRequired', message: words.app.shared.checkedWatch.historyChanged })
 export const checkedPosition = (value: unknown, homeId: string): FeedPosition => {
   const position = Schema.decodeUnknownSync(FeedPosition)(value)
-  if (position.homeId !== homeId) throw new ApiError({ reason: 'HomeMismatch', message: 'This snapshot belongs to another home.' })
+  if (position.homeId !== homeId) throw new ApiError({ reason: 'HomeMismatch', message: words.app.shared.checkedWatch.anotherHome })
   if ((position.cursor === 0) !== (position.checkpoint === null)) throw snapshotRequired()
   return position
 }
@@ -55,9 +55,6 @@ export const checkedWatch = <E>(
         })
         yield* Effect.sync(() => reset?.())
       } else if (result._tag === 'Failure') return yield* Effect.fail(result.failure)
-      else
-        return yield* Effect.fail(
-          new ApiError({ reason: 'ConnectionClosed', message: 'The home disconnected. Its work continues; reconnect to carry on.' }),
-        )
+      else return yield* Effect.fail(new ApiError({ reason: 'ConnectionClosed', message: words.app.shared.checkedWatch.disconnected }))
     }
   })

@@ -140,10 +140,15 @@
 }
 .press {
   cursor: pointer;
-  transition: box-shadow var(--fast);
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .press:hover {
   box-shadow: 0 0 0 3px var(--signal-dim);
+}
+.press:active {
+  transform: scale(var(--scale-press));
 }
 .step[data-skipped] .press {
   border: 1.5px dashed var(--line-3);

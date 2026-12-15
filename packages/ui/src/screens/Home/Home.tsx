@@ -1,5 +1,7 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Light } from '../../foundations/Light/Light'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { TaskStatus } from '../../foundations/vocabulary'
@@ -50,29 +52,14 @@ import s from './Home.module.css'
  * answered and gone (ListMotion). The window's bar is the consumer's.
  */
 
-export interface HomeText {
-  /** The page's name, for its outline. */
-  title: string
-  /** Over the calls that wait on you. */
-  needs: string
-  /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
-  since: (n: number, when: string) => string
+type HomeWords = Words['kit']['screens']['home']
+
+export interface HomeText extends HomeWords {
   /** The projects' list. */
   projects: Partial<ProjectListText>
-  /** Where the way back from an open chat goes. */
-  back: string
-  /** The key that goes back, said in the way back's tooltip. */
-  backKey: string
 }
 
-export const homeText: HomeText = {
-  title: 'Home',
-  needs: 'Needs you',
-  since: (n, when) => `${n === 1 ? '1 thing' : `${n} things`} since you looked, ${when}`,
-  projects: {},
-  back: 'Home',
-  backKey: 'Esc',
-}
+export const homeText: HomeText = { ...words.kit.screens.home, projects: {} }
 
 /** A task in progress, as the home is given it: a tick in its project's row; still, when held or waiting. */
 export interface HomeRun {

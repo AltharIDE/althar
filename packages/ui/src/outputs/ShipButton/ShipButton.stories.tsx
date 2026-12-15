@@ -78,7 +78,7 @@ export const WaitingToMerge: Story = {
     route: { review: true, far: ShipFar.Merge },
   },
 }
-/** Merge when checks pass pressed, its checks still running: Ship sunk into the card, and under it what it waits on. */
+/** A merge waiting on its checks, Ship's own or Merge when checks pass's: Ship sunk into the card, and under it what it waits on. */
 export const WaitingOnChecks: Story = {
   args: {
     onShip: undefined,

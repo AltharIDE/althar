@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Select } from '../../primitives/Select/Select'
@@ -25,27 +27,9 @@ export interface ContainerChoice {
   label: string
 }
 
-export interface TrackerBindingText {
-  title: string
-  note: string
-  learned: string
-  container: string
-  containerNote: string
-  anyContainer: string
-  reading: string
-  gone: string
-}
+export type TrackerBindingText = Words['kit']['setup']['trackerBinding']
 
-export const trackerBindingText: TrackerBindingText = {
-  title: 'Issues go to',
-  note: 'Where drafts are filed and issues found',
-  learned: 'Where its issues are',
-  container: 'Team',
-  containerNote: 'Where its drafts are filed',
-  anyContainer: 'As its issues say',
-  reading: 'Reading its teams',
-  gone: 'Disconnected. Connect it again, or choose another.',
-}
+export const trackerBindingText: TrackerBindingText = words.kit.setup.trackerBinding
 
 export interface TrackerBindingProps {
   /** The trackers connected, each one of its workspaces or sites. */

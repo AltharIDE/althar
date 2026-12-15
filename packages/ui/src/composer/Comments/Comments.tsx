@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { HoverCard } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { KeyValues } from '../../primitives/KeyValues/KeyValues'
@@ -36,16 +38,9 @@ export interface ComposerComment {
   facts: readonly CommentFact[]
 }
 
-export interface CommentChipText {
-  /** The chip's own name, which opens the comment again. */
-  open: (n: number, note: string) => string
-  remove: (n: number) => string
-}
+export type CommentChipText = Words['kit']['composer']['commentChip']
 
-export const commentChipText: CommentChipText = {
-  open: (n, note) => `Comment ${n}: ${note}`,
-  remove: (n) => `Remove comment ${n}`,
-}
+export const commentChipText: CommentChipText = words.kit.composer.commentChip
 
 export interface CommentChipProps {
   comment: ComposerComment
@@ -119,7 +114,7 @@ function Fact({ fact }: { fact: CommentFact }) {
         </span>
       )
     case 'quote':
-      return <span className={s.quote}>“{fact.value}”</span>
+      return <span className={s.quote}>{words.kit.composer.commentChip.quoted(fact.value)}</span>
     case 'words':
       return <span>{fact.value}</span>
   }

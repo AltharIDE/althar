@@ -4,6 +4,7 @@ import type { AgentStatus, Status } from '@althar/contracts'
 import { BrandMark, Icon } from '@althar/ui/foundations'
 import { Button } from '@althar/ui/primitives'
 import { SettingItem, SettingItems } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { canCall } from '../../../data/client'
 import { useServices } from '../../../data/Services'
@@ -19,18 +20,7 @@ import s from './AgentsSection.module.css'
  * where one installed by hand is looked for again. Installed, it goes up among them.
  */
 
-export const text = {
-  label: 'Agents to install',
-  download: 'Download',
-  downloadOf: (agent: string) => `Download ${agent}`,
-  downloading: 'Downloading…',
-  failed: 'Didn’t download',
-  tryAgain: 'Try again',
-  guide: 'How to install',
-  guideOf: (agent: string) => `How to install ${agent}`,
-  size: (size: string) => `about ${size}`,
-  noBuild: (where: string) => `no build for ${where}`,
-}
+export const text = words.app.settings.agentsToInstall
 
 /** It is on the home, or needs nothing there: Copilot reached directly is signed in from here alone. */
 export const present = (agent: AgentStatus) => agent.installed || agent.id === 'copilot-direct'

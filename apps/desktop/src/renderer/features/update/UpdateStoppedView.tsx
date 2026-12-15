@@ -1,4 +1,5 @@
 import { DataNotMoved } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import type { Host, StoreFailure } from '../../data/Services'
 import { deviceWords } from '../../shared/words/device'
@@ -27,7 +28,7 @@ export function UpdateStoppedView({
       onShowBackup={() => void host.showBackup()}
       {...(reportProblem === undefined ? {} : { onReport: () => reportProblem({ kind: 'update', reason: failure.reason }) })}
       {...chrome}
-      text={{ show: `Show in ${deviceWords(host.platform).files}` }}
+      text={{ show: words.app.settings.updateStopped.show(deviceWords(host.platform).files) }}
     />
   )
 }

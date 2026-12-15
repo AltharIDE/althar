@@ -946,17 +946,27 @@ export const defaultBranch = (cwd: string, remote = 'origin') =>
 /**
  * Brings a remote branch up to date locally, as `refs/remotes/<remote>/<branch>`; false when that can't be done, as
  * offline. Named whole, so a branch the clone has never fetched lands there too, cut on the host a minute ago or outside
- * what the clone's own fetch takes (a clone of one branch, or a remote added with one).
+ * what the clone's own fetch takes (a clone of one branch, or a remote added with one). FETCH_HEAD is left as it was,
+ * as these run in the person's own repository too, where theirs is.
  */
 export const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`).pipe(
+  gitWithin(
+    60_000,
+    cwd,
+    'fetch',
+    '--quiet',
+    '--no-tags',
+    '--no-write-fetch-head',
+    remote,
+    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
+  ).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
 
-/** Fetches every branch of a remote, quietly: false where it couldn't be reached. */
+/** Fetches every branch of a remote, quietly: false where it couldn't be reached. FETCH_HEAD is left as it was (`fetchBranch`). */
 export const fetchRemote = (cwd: string, remote: string) =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote).pipe(
+  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )

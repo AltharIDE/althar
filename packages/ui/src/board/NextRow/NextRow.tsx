@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { Wait, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -36,22 +38,9 @@ const glyph = (wait: Wait): IconName => {
   }
 }
 
-export interface NextRowText {
-  place: (n: number) => string
-  task: (task: string) => string
-  /** Under way, it goes on: with the step it goes on with, where it has one. */
-  continues: (step?: string) => string
-  start: string
-  hold: string
-}
+export type NextRowText = Words['kit']['board']['nextRow']
 
-export const nextRowText: NextRowText = {
-  place: (n) => `${n}.`,
-  task: (task) => `Task ${task}`,
-  continues: (step) => (step === undefined || step === '' ? 'Continues' : `Continues · ${step}`),
-  start: 'Start',
-  hold: 'Hold',
-}
+export const nextRowText: NextRowText = words.kit.board.nextRow
 
 export type NextRowProps = RootProps<
   'article',

@@ -17,6 +17,7 @@ import { structure as adapters } from '../packages/provider-adapters/structure.j
 import { structure as skills } from '../packages/skills/structure.js'
 import { structure as testing } from '../packages/testing/structure.js'
 import { structure as transport } from '../packages/transport-node/structure.js'
+import { structure as words } from '../packages/words/structure.js'
 import { structure as workerProtocol } from '../packages/worker-protocol/structure.js'
 
 /*
@@ -93,6 +94,7 @@ export const TABLES = [
   skills,
   testing,
   transport,
+  words,
   workerProtocol,
 ].map(tableOf)
 
