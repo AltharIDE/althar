@@ -81,6 +81,8 @@
 }
 .more {
   flex: none;
+  display: grid;
+  place-items: center;
   width: 132px;
   margin: 14px 14px 14px 0;
   border: 1px dashed var(--line-3);
@@ -119,6 +121,9 @@
   border-radius: 14px 14px 4px;
   background: var(--you-bubble);
   color: var(--t-1);
+}
+/* a long one, the brief, in its first lines */
+.you > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

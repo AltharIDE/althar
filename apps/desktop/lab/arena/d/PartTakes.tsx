@@ -198,7 +198,7 @@ function Pin({ at }: { at: Box }) {
   const [open, setOpen] = useState(s.m === 3 || s.peek)
   const won = chosenOf(s)
   return (
-    <div className={p.pinned} style={{ left: at.x - 12, top: at.y - 34 }}>
+    <div className={p.pinned} style={{ left: Math.max(4, at.x - 36), top: at.y }}>
       <button type="button" className={p.pin} aria-expanded={open} aria-label="Comment 1" onClick={() => setOpen((was) => !was)}>
         1
       </button>

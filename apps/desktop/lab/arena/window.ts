@@ -1,5 +1,6 @@
 import { fakeHost } from '../../tests/fixtures'
 import { canvasShown } from './shown'
+import { lab } from './state'
 
 /**
  * The page is the window: the app reads its host from here, as its modules
@@ -21,3 +22,14 @@ export const host = fakeHost({
   } as never,
 })
 Object.defineProperty(window, 'althar', { value: host, configurable: true })
+
+/* Narrowed (N), the app's window is narrower than the browser's: what lays itself out by the window's width reads that. */
+const NARROW = 880
+const across = () => document.documentElement.clientWidth
+Object.defineProperty(window, 'innerWidth', { get: () => (lab.get().narrow ? Math.min(NARROW, across()) : across()), configurable: true })
+let narrow = lab.get().narrow
+lab.subscribe(() => {
+  if (lab.get().narrow === narrow) return
+  narrow = lab.get().narrow
+  window.dispatchEvent(new Event('resize'))
+})

@@ -542,6 +542,7 @@ export const makeClient = (): Client =>
     getRepositories: async () => repositories.slice(0, 1).map((one) => ({ ...one, id: REPO, name: 'kiln', path: '/Users/you/Code/kiln' })),
     listConnections: async () => ({ ...connectionList, connections: [githubConnection] }),
     listCanvases: async () => canvases(lab.get()),
+    startPlan: async () => lab.set({ m: 1 }) as never,
     // The standing offer taken (A): the one chosen leads designs from now on.
     answerSettingChange: async ({ yes }: { yes: boolean }) => lab.set({ kept: yes }) as never,
     getCanvas: async ({ canvasId }: { canvasId: string }) => detail(lab.get(), canvasId),

@@ -177,7 +177,7 @@ function Half({ side, sent }: { side: Side; sent: ReadonlyArray<string> }) {
         <div className={b.chat}>
           {(sent.length > 0 ? sent.slice(-1) : [s.m === 1 ? BRIEF : NOTE]).map((words) => (
             <p key={words} className={b.you}>
-              {words}
+              <span>{words}</span>
             </p>
           ))}
           {s.m === 2 && sent.length === 0 && <p className={b.says}>{NOTES[maker].v2Said}</p>}
