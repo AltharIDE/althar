@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { PushBlocked, PushState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -18,57 +20,9 @@ import s from './PushRequest.module.css'
  * pull request closed, it stays as a record, quiet, with no Push.
  */
 
-export interface PushRequestText {
-  /** Who asks, while it waits. */
-  asks: (by: string) => string
-  /** The same, when who asks isn't said. */
-  asked: string
-  pushed: string
-  replaced: string
-  closed: string
-  /** Said where the branch changed since the lead asked. */
-  moved: string
-  /** Moved so far that nothing on the branch is new to the pull request any more. */
-  nothingNew: (where: string) => string
-  /** Moved so that what is on the branch can't go up: why, and what would let it. */
-  blocked: Readonly<Record<PushBlocked, (where: string) => string>>
-  /** Commits not listed. */
-  more: (n: number) => string
-  push: (n: number) => string
-  pushLabel: (n: number, where: string) => string
-  /** What a settled one says beneath its commits. */
-  replacedNote: string
-  closedNote: (where: string) => string
-  openLabel: (where: string) => string
-  label: (where: string) => string
-}
+export type PushRequestText = Words['kit']['thread']['pushRequest']
 
-const commits = (n: number) => (n === 1 ? '1 commit' : `${n} commits`)
-
-export const pushRequestText: PushRequestText = {
-  asks: (by) => `${by} asks you to push`,
-  asked: 'Asks you to push',
-  pushed: 'Pushed',
-  replaced: 'Asked again',
-  closed: 'Not pushed',
-  moved: 'The branch changed since this was asked. This is what is on it now.',
-  nothingNew: (where) => `Nothing on the branch is new to ${where} now.`,
-  blocked: {
-    [PushBlocked.Rewritten]: (where) =>
-      `The branch changed since this was asked, and no longer has what ${where} already has, so it can’t go up without a force push. Ask the lead to put its commits back on top of ${where}’s, then to ask again.`,
-    [PushBlocked.Behind]: (where) =>
-      `${where} has commits the branch doesn’t, pushed from elsewhere, so nothing can go up until they’re in the task’s branch. Bring them in, then ask the lead again.`,
-    [PushBlocked.Unknown]: (where) =>
-      `Althar can’t tell what ${where} already has, so it can’t show what would go up. Ask the lead again, or push from a terminal.`,
-  },
-  more: (n) => `and ${n} more`,
-  push: (n) => `Push ${commits(n)}`,
-  pushLabel: (n, where) => `Push ${commits(n)} to ${where}`,
-  replacedNote: 'Asked again below, with more.',
-  closedNote: (where) => `${where} isn’t open any more.`,
-  openLabel: (where) => `Open ${where}`,
-  label: (where) => `Push to ${where}`,
-}
+export const pushRequestText: PushRequestText = words.kit.thread.pushRequest
 
 export interface PushRequestCommit {
   /** Its short id: 4e1c0a2. */

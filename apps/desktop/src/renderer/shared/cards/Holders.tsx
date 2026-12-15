@@ -1,6 +1,7 @@
 import type { Holder } from '@althar/contracts'
 import { Running } from '@althar/ui/composer'
 import { LinkButton } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import s from './Holders.module.css'
 import { runningOf } from '../tasks/running'
@@ -15,11 +16,7 @@ import { useNow } from '../words/time'
  * count beside "Waiting" says enough.
  */
 
-export const text = {
-  /** The pill, naming the servers that keep a place. */
-  holding: 'Keeping a place',
-  front: 'Move to the front of the line',
-}
+export const text = words.app.conversation.holders
 
 export function Holders({
   holders,

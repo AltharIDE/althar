@@ -1,5 +1,7 @@
 import { type ReactNode, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { useControlled } from '../../lib/dom/controlled'
@@ -59,84 +61,12 @@ import s from './ToolTiles.module.css'
  * something, which opens to each change with its Undo.
  */
 
-export interface ServerTilesText extends ToolWordsText {
-  failed: string
-  twoWays: (agent: string) => string
-  /** Who isn't signed in: all of those that run it, or some. */
-  notSignedIn: (agents: readonly string[], all: boolean) => string
-  add: string
-  noneTitle: string
-  noneLine: string
-  oftenAdded: string
-  another: string
-  /** A starter tile, for a screen reader: Add github. */
-  addStarter: (name: string) => string
-  outside: string
-  same: string
-  changed: string
-  copied: (name: string, from: string, to: string) => string
-  tookOut: (name: string, from: string) => string
-  undo: string
-  putBack: string
-  undone: string
-  keepTitle: string
-  keepWhat: string
-  keepLater: string
-  adds: (names: string) => string
-  nothingToAdd: string
-  leaves: string
-  leave: readonly string[]
-  copy: string
-  turnOn: string
-  cancel: string
-  offTitle: string
-  offWhat: (n: number) => string
-  takeBack: string
-  keepThem: string
-}
+/** The file a repository keeps its own servers in. */
+const MCP_FILE = '.mcp.json'
 
-export const serverTilesText: ServerTilesText = {
-  ...toolWordsText,
-  failed: 'Failed to start',
-  twoWays: (agent) => `${agent} runs it another way`,
-  notSignedIn: (agents, all) => (all ? 'Not signed in yet' : `${and(agents)} ${agents.length === 1 ? 'isn’t' : 'aren’t'} signed in`),
-  add: 'Add a server',
-  noneTitle: 'No MCP servers yet',
-  noneLine: 'Add one here, or to any of your agents: Althar reads each one’s own file.',
-  oftenAdded: 'Often added',
-  another: 'Another server',
-  addStarter: (name) => `Add ${name}`,
-  outside: 'Your agents outside Althar',
-  same: 'Same servers everywhere',
-  changed: 'What it changed',
-  copied: (name, from, to) => `You added ${name} to ${from}. Copied to ${to}.`,
-  tookOut: (name, from) => `You took ${name} out of ${from}. It stays out there.`,
-  undo: 'Undo',
-  putBack: 'Put it back',
-  undone: 'Undone',
-  keepTitle: 'Give your agents the same servers?',
-  keepWhat:
-    'Althar writes each server into Claude Code’s, Codex’s and OpenCode’s own settings, so each has them when you use it on its own.',
-  keepLater: 'A server you add to one later goes to the others. Each agent picks up a change when it next starts.',
-  adds: (names) => `Adds ${names}`,
-  nothingToAdd: 'Nothing to add',
-  leaves: 'It leaves alone',
-  leave: [
-    'A server already in an agent, set up as you set it, on or off.',
-    'One you take out of an agent: it stays out there.',
-    'Sign-ins and tokens. Each agent signs in on its own; a token is copied as the name of its variable, never its value.',
-  ],
-  copy: 'It keeps a copy of each file before changing it, and turning it off can take back what it added.',
-  turnOn: 'Turn on',
-  cancel: 'Cancel',
-  offTitle: 'Stop giving them the same servers?',
-  offWhat: (n) =>
-    n === 0
-      ? 'It added nothing to your agents’ settings.'
-      : `It added ${n} ${n === 1 ? 'server' : 'servers'} to your agents’ settings. They can stay, or come out of each.`,
-  takeBack: 'Take them out',
-  keepThem: 'Leave them in',
-}
+export type ServerTilesText = ToolWordsText & Words['kit']['setup']['serverTiles']
+
+export const serverTilesText: ServerTilesText = { ...toolWordsText, ...words.kit.setup.serverTiles }
 
 const and = toolWordsText.and
 
@@ -306,7 +236,7 @@ export function ServerTiles({
           <ToolGroup
             key={project}
             title={t.inRepository(projectName(projects, project))}
-            note={<code className={s.code}>.mcp.json</code>}
+            note={<code className={s.code}>{MCP_FILE}</code>}
             headingLevel={headingLevel}
           >
             <TileGrid>{sorted(servers.filter((one) => one.repository === project)).map(tile)}</TileGrid>

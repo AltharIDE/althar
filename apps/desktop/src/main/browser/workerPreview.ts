@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { words } from '@althar/words'
 import { BrowserWindow, type MessagePortMain, session } from 'electron'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { clientProtocol, emitterPort, untraced, WorkerPreviewApi, workerPreviewTarget } from '@althar/contracts'
+import { reloadingForLanguage, spareFromLanguageReload } from '../preferences/language'
 import { PREVIEW_HEADER, reasonOf, reasonPage, workerPreviewLoopback } from './workerPreviewLoopback'
 import { workerPreviewTransport } from './workerPreviewTransport'
 
@@ -85,7 +87,7 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       reply({ requestHeaders: { ...request.requestHeaders, [PREVIEW_HEADER]: local.secret } })
     })
     const preview = new BrowserWindow({
-      title: 'Preview',
+      title: words.main.app.preview.title,
       backgroundColor: '#ffffff',
       width: 1_080,
       height: 740,
@@ -93,6 +95,8 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       webPreferences: { session: browser, sandbox: true, contextIsolation: true, nodeIntegration: false },
     })
     windows.set(id, preview)
+    // Reloading the preview would drop the tunnel. The owner's reload is marked, so this window stays with it.
+    spareFromLanguageReload(preview.webContents)
     preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     const navigate = (event: { preventDefault(): void }, url: string) => {
       if (!allowed(url)) event.preventDefault()
@@ -103,6 +107,8 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       if (!preview.isDestroyed()) preview.close()
     }
     const documentGone = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean) => {
+      // The owner loading again for a language change is not the person leaving the page.
+      if (reloadingForLanguage(owner.webContents)) return
       if (mainFrame && !inPlace) close()
     }
     owner.once('closed', close)

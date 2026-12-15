@@ -1,5 +1,6 @@
 import type { CloudAccount, CloudPerson, CloudSignInState } from '@althar/contracts'
 import type { AccountDoorStep } from '@althar/ui/screens'
+import { words } from '@althar/words'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
@@ -18,6 +19,8 @@ import { useServices } from '../../data/Services'
 
 /** What Settings' address asks of Your account to start signing in, as the window's bar does: /settings/account?signIn=althar. */
 export const CLOUD_SIGN_IN = 'althar'
+
+const text = words.app.connections.cloudSignIn
 
 /** How often the window asks how a sign-in stands. */
 const POLL = 1_000
@@ -63,7 +66,7 @@ export const stepOf = (state: CloudSignInState, shown: string | null, now: numbe
     case 'code':
       return { kind: 'code', code: state.code, left: leftOf(state.expiresAt, now) }
     case 'expired':
-      return shown === null ? { kind: 'failed', said: 'That code ran out. Try again.' } : { kind: 'ranOut', code: shown }
+      return shown === null ? { kind: 'failed', said: text.ranOut } : { kind: 'ranOut', code: shown }
     case 'stopped':
       return { kind: 'stopped' }
     case 'done':
@@ -71,7 +74,7 @@ export const stepOf = (state: CloudSignInState, shown: string | null, now: numbe
     case 'failed':
       return { kind: 'failed', said: state.message }
     default:
-      return { kind: 'failed', said: 'This Althar can’t show how the sign-in stands. Update it, and try again.' }
+      return { kind: 'failed', said: text.unknown }
   }
 }
 

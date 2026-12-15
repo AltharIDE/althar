@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -32,6 +34,8 @@ export interface PhoneListProps {
   readonly dense?: boolean
 }
 
+const said = words.kit.setup.phoneList
+
 /**
  * Where a home has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
  * a phone is for.
@@ -41,8 +45,8 @@ export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: {
     <div className={s.empty}>
       <AddTile onClick={onClick} className={s.pair}>
         <span className={s.pairWords}>
-          <span>{text?.title ?? 'Pair a phone'}</span>
-          <span className={s.pairLine}>{text?.line ?? 'Answer your tasks on the go'}</span>
+          <span>{text?.title ?? said.pair}</span>
+          <span className={s.pairLine}>{text?.line ?? said.pairLine}</span>
         </span>
       </AddTile>
     </div>
@@ -63,12 +67,12 @@ export function RemovePhone({
 }) {
   return (
     <Dialog
-      title={`Remove ${phone.name}?`}
-      description={`It can’t open ${home} again until you pair it again.`}
+      title={said.removeTitle(phone.name)}
+      description={said.removeNote(home)}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{said.cancel}</Button>
           <Button
             variant="danger"
             onClick={() => {
@@ -76,7 +80,7 @@ export function RemovePhone({
               onRemove()
             }}
           >
-            Remove
+            {said.remove}
           </Button>
         </>
       }
@@ -97,13 +101,13 @@ export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListPr
                 <span className={s.name} title={phone.name}>
                   {phone.name}
                 </span>
-                <span className={s.meta}>{phone.fresh === true ? 'Paired just now' : `Paired ${phone.paired}`}</span>
+                <span className={s.meta}>{phone.fresh === true ? said.justNow : said.paired(phone.paired)}</span>
               </span>
             </span>
             {onRemove !== undefined && (
               <span className={s.remove}>
                 <LinkButton className={s.danger} onClick={() => setAsking(phone)}>
-                  Remove
+                  {said.remove}
                 </LinkButton>
               </span>
             )}

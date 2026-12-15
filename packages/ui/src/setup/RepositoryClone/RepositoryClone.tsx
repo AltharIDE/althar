@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { RootProps } from '../../lib/dom/props'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -21,29 +23,9 @@ import s from './RepositoryClone.module.css'
  * new project's does.
  */
 
-export interface RepositoryCloneText {
-  title: string
-  /** Beside Clone: the menu of where it lands. */
-  where: string
-  /** In it, over the place it lands now. */
-  goesIn: string
-  /** In it: another folder, through the system's picker. */
-  elsewhere: string
-  cancel: string
-  clone: string
-  add: string
-  list?: Partial<ProjectSetupText>
-}
+export type RepositoryCloneText = Words['kit']['setup']['repositoryClone']
 
-export const repositoryCloneText: RepositoryCloneText = {
-  title: 'Clone a repository',
-  where: 'Choose where it goes',
-  goesIn: 'Clones go in',
-  elsewhere: 'Another folder…',
-  cancel: 'Cancel',
-  clone: 'Clone',
-  add: 'Add',
-}
+export const repositoryCloneText: RepositoryCloneText = words.kit.setup.repositoryClone
 
 export type RepositoryCloneProps = RootProps<
   'section',

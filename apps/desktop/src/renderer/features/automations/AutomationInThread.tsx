@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
@@ -27,9 +28,7 @@ import s from './Automations.module.css'
  * under it, and the card goes back to what it was.
  */
 
-export const text = {
-  failed: (why: string) => `That didn’t go through. ${why}`,
-}
+export const text = words.app.projects.automationInThread
 
 export function AutomationInThread({
   card,

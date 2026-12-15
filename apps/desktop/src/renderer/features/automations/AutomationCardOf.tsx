@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import {
   type AgentStatus,
   type AutomationDefinition,
@@ -119,7 +120,7 @@ export function AutomationCardOf({
     was === null || work.kind !== 'task' || was.work.kind !== 'task' || sameStep(was.work.review, work.review)
       ? undefined
       : was.work.review === null
-        ? 'None'
+        ? words.app.projects.automationCard.noReviewer
         : nameOf(was.work.review)
   // One that runs once says its date in When: nothing comes after it to say as next.
   const once = definition.schedule.every === 'once'

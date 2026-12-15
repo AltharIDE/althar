@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -44,31 +46,9 @@ export interface ServiceConnection {
   needsSignIn?: boolean
 }
 
-export interface ConnectionsText {
-  notConnected: string
-  signedInAs: (account: string) => string
-  connect: string
-  signInAgain: string
-  addServer: string
-  addWorkspace: string
-  disconnect: string
-  /** Disconnect's name for a screen reader, saying which it disconnects: Disconnect Blushh. */
-  disconnectOne: (which: string) => string
-  /** Sign in again's, the same way: Sign in again to Blushh. */
-  signInAgainTo: (which: string) => string
-}
+export type ConnectionsText = Words['kit']['setup']['connections']
 
-export const connectionsText: ConnectionsText = {
-  notConnected: 'Not connected',
-  signedInAs: (account) => `Signed in as ${account}`,
-  connect: 'Connect',
-  signInAgain: 'Sign in again',
-  addServer: 'Add a server',
-  addWorkspace: 'Add a workspace',
-  disconnect: 'Disconnect',
-  disconnectOne: (which) => `Disconnect ${which}`,
-  signInAgainTo: (which) => `Sign in again to ${which}`,
-}
+export const connectionsText: ConnectionsText = words.kit.setup.connections
 
 export interface ConnectionsProps {
   /** What the list is, for a screen reader: Code hosts and trackers. */

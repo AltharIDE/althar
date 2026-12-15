@@ -1,5 +1,8 @@
 import { memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/code/chunks'
 import { cssVars } from '../../lib/dom/cssVars'
@@ -8,24 +11,9 @@ import { inked, isProse, type TokenLines, useTokens } from '../../lib/code/synta
 import type { CodeRead } from './code'
 import s from './Code.module.css'
 
-export interface CodeLinesText {
-  /** Lines a peek leaves out, above or below those named. */
-  hidden: (n: number, where: 'above' | 'below') => string
-  /** What pressing the gap shows. */
-  more: (n: number) => string
-  all: (n: number) => string
-  one: string
-  /** Lines left out that weren't read here: the editor has them. */
-  inEditor: string
-}
+export type CodeLinesText = Words['kit']['thread']['codeLines']
 
-export const codeLinesText: CodeLinesText = {
-  hidden: (n, where) => `${n.toLocaleString()} ${n === 1 ? 'line' : 'lines'} ${where}`,
-  more: (n) => `Show ${n} more`,
-  all: (n) => `Show all ${n}`,
-  one: 'Show it',
-  inEditor: 'in your editor',
-}
+export const codeLinesText: CodeLinesText = words.kit.thread.codeLines
 
 export interface CodeLinesProps {
   /** The file's path, for its colours and for its name. */
@@ -202,23 +190,21 @@ function Gap({
   onMore: () => void
 }) {
   const n = Math.min(MORE, loaded)
-  const words = t.hidden(hidden, where)
+  const left = t.hidden(hidden, where)
   if (n === 0)
     return (
       <span className={s.gap}>
         <span className={s.gapIcon} />
-        <span>
-          {words}, {t.inEditor}
-        </span>
+        <span>{inOrder(t.notRead(left, t.inEditor))}</span>
       </span>
     )
   const more = n === hidden ? (n === 1 ? t.one : t.all(n)) : t.more(n)
   return (
-    <button type="button" className={s.gap} onClick={onMore} aria-label={`${more}: ${words}`}>
+    <button type="button" className={s.gap} onClick={onMore} aria-label={t.gap(more, left)}>
       <span className={s.gapIcon}>
         <Icon name={where === 'above' ? 'chevronU' : 'chevronD'} size={12} />
       </span>
-      <span>{words}</span>
+      <span>{left}</span>
       <span className={s.gapMore}>{more}</span>
     </button>
   )

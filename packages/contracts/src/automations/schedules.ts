@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import { OpenUnion } from '../versions/open'
@@ -56,41 +57,18 @@ export type HeardSchedule = typeof HeardSchedule.Type
 /** Whether a client knows the schedule it read. */
 export const isKnownSchedule = (schedule: HeardSchedule): schedule is Schedule => schedule.every !== 'unknown'
 
-const DAYS: Readonly<Record<Weekday, string>> = {
-  1: 'Monday',
-  2: 'Tuesday',
-  3: 'Wednesday',
-  4: 'Thursday',
-  5: 'Friday',
-  6: 'Saturday',
-  7: 'Sunday',
-}
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-] as const
-
 /**
  * A one-time schedule in words: "Once, on Friday 4 December at 9:00", with the year where it isn't `thisYear`; `short`
  * where a line has little room: "Once, on Fri 4 Dec at 9:00".
  */
 export const onceWords = (at: string, thisYear?: number, short = false) => {
+  const said = words.errors.work.schedule
   const date = new Date(`${at.slice(0, 10)}T00:00:00Z`)
-  const weekday = DAYS[(((date.getUTCDay() + 6) % 7) + 1) as Weekday]
+  const weekday = said.days[(((date.getUTCDay() + 6) % 7) + 1) as Weekday]
+  const month = said.months[date.getUTCMonth()] ?? ''
   const year = thisYear === undefined || thisYear === date.getUTCFullYear() ? '' : ` ${date.getUTCFullYear()}`
-  const cut = (name: string) => (short ? name.slice(0, 3) : name)
-  return `Once, on ${cut(weekday)} ${date.getUTCDate()} ${cut(MONTHS[date.getUTCMonth()] ?? '')}${year} at ${timeWords(at.slice(11))}`
+  const cut = (name: string) => (short ? said.short(name) : name)
+  return said.once(cut(weekday), date.getUTCDate(), cut(month), year, timeWords(at.slice(11)))
 }
 
 /** Its days in order, each once. */
@@ -103,26 +81,23 @@ export const timeWords = (at: string) => at.replace(/^0(\d)/, '$1')
 
 /** Its days in a few words: every day, every weekday, every Friday, Monday and Thursday. */
 export const daysWords = (days: ReadonlyArray<Weekday>) => {
+  const said = words.errors.work.schedule
   const sorted = daysOf(days)
-  if (sorted.length === 7) return 'Every day'
-  if (same(sorted, [1, 2, 3, 4, 5])) return 'Every weekday'
-  if (same(sorted, [6, 7])) return 'Every weekend'
-  const names = sorted.map((day) => DAYS[day])
-  if (names.length === 1) return `Every ${names[0] ?? ''}`
-  return `Every ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+  if (sorted.length === 7) return said.everyDay
+  if (same(sorted, [1, 2, 3, 4, 5])) return said.everyWeekday
+  if (same(sorted, [6, 7])) return said.everyWeekend
+  return said.every(sorted.map((day) => said.days[day]))
 }
 
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
-export const scheduleInLine = (schedule: Schedule) => {
-  const words = scheduleWords(schedule)
-  return `${words.charAt(0).toLowerCase()}${words.slice(1)}`
-}
+export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
 /** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15". */
 export const scheduleWords = (schedule: Schedule) => {
+  const said = words.errors.work.schedule
   if (schedule.every === 'once') return onceWords(schedule.at)
-  if (schedule.every === 'hour') return schedule.minute === 0 ? 'Every hour' : `Every hour at :${String(schedule.minute).padStart(2, '0')}`
+  if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'
-  return `${night ? 'Every night' : daysWords(schedule.days)} at ${timeWords(schedule.at)}`
+  return said.at(night ? said.everyNight : daysWords(schedule.days), timeWords(schedule.at))
 }
