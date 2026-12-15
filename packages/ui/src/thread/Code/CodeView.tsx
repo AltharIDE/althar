@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 
+import { isShownFormat } from '../../lib/files/formats'
 import { Icon } from '../../foundations/Icon/Icon'
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -187,7 +188,8 @@ export function CodeTitle({ found, folder = false }: { found: FoundCode; folder?
 
 /** The ways to see a file: when said and now, where it changed since; the file and what the task changed in it. */
 export const modesOf = (found: FoundCode, t: CodeViewText = codeViewText): ReadonlyArray<SegmentedOption<CodeMode>> => {
-  if (found.kind !== 'file' || found.content !== 'text') return []
+  // A PDF is one thing to look at, though git may take it for text.
+  if (found.kind !== 'file' || found.content !== 'text' || isShownFormat(found.path)) return []
   const modes: SegmentedOption<CodeMode>[] = []
   if (found.since !== null) {
     modes.push({ value: 'then', label: t.whenSaid, tooltip: { label: t.whenSaidTip } })
@@ -445,8 +447,7 @@ function Body({
         <Choices paths={found.paths} suffix={linesOf(found.line, found.end)} onGo={onGo} />
       </div>
     )
-  if (viewer !== undefined && (found.content !== 'text' || (isWritten(found) && mode === 'rendered')))
-    return <div className={s.viewer}>{viewer}</div>
+  if (viewer !== undefined && (!isWritten(found) || mode === 'rendered')) return <div className={s.viewer}>{viewer}</div>
   if (found.content !== 'text')
     return (
       <div className={s.say}>

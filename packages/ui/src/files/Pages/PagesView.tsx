@@ -46,6 +46,24 @@ const startsOf = (sizes: ReadonlyArray<PageSize>, scale: number) => {
   return { starts, end: at - GAP + EDGE }
 }
 
+/**
+ * The page the person is on: the first with half of itself, or half the screen, showing; scrolled to the end, the last, which
+ * may never reach the top.
+ */
+const currentOf = (
+  top: number,
+  scrolled: number,
+  height: number,
+  sizes: ReadonlyArray<PageSize>,
+  { starts, end }: ReturnType<typeof startsOf>,
+  scale: number,
+) => {
+  const last = Math.max(0, sizes.length - 1)
+  if (scrolled > 0 && scrolled + height >= end - 1) return last
+  const tall = (sizes[top]?.height ?? 0) * scale
+  return (starts[top] ?? 0) + tall - scrolled >= Math.min(tall, height) / 2 ? top : Math.min(top + 1, last)
+}
+
 /** A document as a column of pages: scrolled, zoomed, searched and copied from. Only those near the screen are drawn. */
 export function PagesView({
   pages,
@@ -131,8 +149,7 @@ export function PagesView({
     setZoom(next)
   }
 
-  // The page the person is on: the one at the middle of the screen.
-  const current = pageAt(scrolled + room.height / 2)
+  const current = currentOf(pageAt(scrolled), scrolled, room.height, now.sizes, tops, scale)
   const first = pageAt(scrolled - room.height)
   const last = pageAt(scrolled + 2 * room.height)
 

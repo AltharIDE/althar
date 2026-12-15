@@ -26,5 +26,6 @@ export const structure = {
     { path: 'sheet', purpose: 'Excel, by BetterOffice: its cells as frames, and what the window paints around them' },
     { path: 'notebook', purpose: "A Jupyter notebook's cells and the outputs saved in it" },
     { path: 'table', purpose: 'A CSV or TSV as rows' },
+    { path: 'testing', purpose: 'Small files of each kind, for the tests that open one, here and in the app' },
   ],
 }

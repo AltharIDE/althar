@@ -29,6 +29,7 @@ import {
   useThreadShell,
   Workbench,
 } from '@althar/ui/thread'
+import { isShownFormat } from '@althar/ui/files'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -190,8 +191,11 @@ export const useThreadHost = (
   // The canvas open is the thread's: another conversation opens its own.
   const file = filed !== null && filed.threadId === threadId ? filed.file : null
   const shownCanvas = canvas !== null && canvas.threadId === threadId ? canvas : null
-  // A canvas is as wide as a page: it is often one.
-  const bench = beside || shownCanvas !== null ? pageBench : docBench
+  // A canvas is as wide as a page: it is often one, as a file's pages and sheets are.
+  const bench =
+    beside || shownCanvas !== null || (opened === null ? file !== null : opened.found.kind === 'file' && isShownFormat(opened.found.path))
+      ? pageBench
+      : docBench
   const openCanvas = useCallback(
     (canvasId: string, version: number | null, follow: boolean) => {
       setDoc(null)

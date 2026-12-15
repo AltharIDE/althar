@@ -28,7 +28,7 @@ import { openOnHome, text as openInText, useEditorList } from './OpenIn'
 import { ago } from '../words/time'
 import { usePreferences } from '../window/usePreferences'
 import { CODE_FRESH, codeKeys, foundRead, placeRead, useImagesFollow } from './finds'
-import { FileViewer } from '@althar/ui/files'
+import { filePanelText, FileViewer, isShownFormat } from '@althar/ui/files'
 import { useOwnApp } from '../files/ownApp'
 import { showsFile, viewedFile } from '../files/shown'
 import { pictureOf } from './FilePicture'
@@ -345,7 +345,18 @@ function CodePanelOf({
               />
             ),
           })}
-      actions={<OpenCodeIn found={found} threadId={threadId} compact={width < 400} />}
+      actions={
+        // A PDF opens in the app its kind has; a drawing or a table is text too, and opens in an editor.
+        found.kind === 'file' && isShownFormat(found.path) ? (
+          inApp === undefined ? null : (
+            <Button size="small" onClick={() => inApp(found.path)}>
+              {filePanelText.openApp}
+            </Button>
+          )
+        ) : (
+          <OpenCodeIn found={found} threadId={threadId} compact={width < 400} />
+        )
+      }
       {...(nav === null ? {} : { nav: { ...nav, onStep: (by: -1 | 1) => stepFrom(open, by) } })}
       onGo={onGo}
       {...(onBack === undefined ? {} : { onBack })}

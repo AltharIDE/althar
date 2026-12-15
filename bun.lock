@@ -246,6 +246,7 @@
       },
       "devDependencies": {
         "@althar/testing": "workspace:*",
+        "@napi-rs/canvas": "1.2.1",
         "@types/node": "^24.0.0",
         "@vitest/coverage-v8": "5.1.0",
         "typescript": "^7.0.2",

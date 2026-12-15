@@ -80,6 +80,7 @@
   user-select: text;
 }
 .layer ::selection {
+  color: transparent;
   background: rgba(106, 78, 224, 0.28);
 }
 /* the marks of a search, on paper in either theme */

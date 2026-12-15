@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
+import { filePanelText } from '@althar/ui/files'
 import { FileArtifact, Shots } from '@althar/ui/thread'
 
 import { refusedAs } from '@althar/contracts'
@@ -49,6 +50,7 @@ export function HandedBack({ handed, threadId, versionOf, openFile }: HandedBack
             source={file.whole}
             kind={file.kind}
             shows
+            text={{ open: filePanelText.openApp }}
             {...(file.size === null ? {} : { size: file.size })}
             {...(inApp === undefined ? {} : { onOpen: () => inApp(file.whole) })}
           />

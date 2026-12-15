@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
-import { formatOf, isWrittenFormat } from '../../lib/files/formats'
+import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
@@ -575,7 +575,13 @@ export function ChangeView({
                     comment={comment}
                     next={nextCommentNumber ?? waiting.length + 1}
                     page={page}
-                    shown={looks && way !== 'source' ? shownFile : current.binary === true ? (viewer?.(current) ?? null) : null}
+                    shown={
+                      looks && way !== 'source'
+                        ? shownFile
+                        : current.binary === true || isShownFormat(current.path)
+                          ? (viewer?.(current) ?? null)
+                          : null
+                    }
                     {...(markdown === undefined ? {} : { markdown })}
                     onOpen={pick}
                     has={(path) => files.some((file) => file.path === path && file.untouched !== true)}

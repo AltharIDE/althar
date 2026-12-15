@@ -247,7 +247,11 @@ function Waiting({
           <Skeleton width="88%" />
           <Skeleton width="64%" />
         </span>
-        {progress !== null && <span className={s.progress}>{t.read(megabytes(progress.read), megabytes(progress.total))}</span>}
+        {progress === null ? (
+          <span className={s.slow}>{t.opening}</span>
+        ) : (
+          <span className={s.progress}>{t.read(megabytes(progress.read), megabytes(progress.total))}</span>
+        )}
       </div>
     </>
   )

@@ -45,5 +45,10 @@ const WRITTEN = /\.(svg|csv|tsv|ipynb)$/i
 /** Whether a file that is text shows as something else first: a drawing, a table, a notebook. */
 export const isWrittenFormat = (path: string) => WRITTEN.test(path)
 
+/**
+ * Whether a file shows only as what it is, never as its text: a PDF or a photo, which git may take for text all the same.
+ */
+export const isShownFormat = (path: string) => formatOf(path) !== null && !isWrittenFormat(path)
+
 /** A file's own name, without the folders it is in. */
 export const nameOf = (path: string) => path.split('/').pop() ?? path
