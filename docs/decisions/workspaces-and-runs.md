@@ -366,10 +366,13 @@ them.
   deleted by hand.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
-- **A removed project's finished tasks' folders** are held back from the
-  sweep while it is gone, as it comes back as it was, but Settings lists
-  them, and Clean up and Remove take them: a removed project may never come
-  back, as where another project has its folder now.
+- **A removed project's tasks' folders** are held back from the sweep
+  while it is gone, as it comes back as it was, but Settings lists them,
+  and Clean up and Remove take them: a removed project may never come
+  back, as where another project has its folder now. Those of its tasks it
+  left at work are listed with them, as abandoned, held for their
+  uncommitted changes as any are; each comes back from its branch if its
+  project and task do.
 - **What holds a folder back:** uncommitted changes that never left it (a
   picture its lead handed as evidence, or showed, did: Althar keeps its own
   copy), files its agents wrote in the task's folder beside its worktrees
@@ -817,4 +820,4 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a home's window opens terminals on the home and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
-- 15 Dec 2026: what an agent wrote in a task's folder beside its worktrees holds the task's folders as uncommitted files, listed and removed by hand, rather than staying unseen after a line said the folder was removed; a sandbox's empty placeholders don't; and a removed project's finished folders are listed, and go on Clean up, rather than staying for good where the project can't come back.
+- 15 Dec 2026: what an agent wrote in a task's folder beside its worktrees holds the task's folders as uncommitted files, listed and removed by hand, rather than staying unseen after a line said the folder was removed; a sandbox's empty placeholders don't; and a removed project's tasks' folders, finished or left at work, are listed, and go on Clean up, rather than staying for good, unseen, where the project can't come back.

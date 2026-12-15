@@ -524,6 +524,42 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live(
+    'lists the folders of a removed project’s tasks it left at work as abandoned, held for their changes, and Clean up takes the rest',
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projects = yield* Projects
+        const idle = yield* finished('done', 30, 'Left at work')
+        const changed = yield* finished('done', 30, 'Left with a draft')
+        for (const task of [idle, changed]) {
+          yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
+          yield* projects.remove(task.projectId)
+        }
+        writeFileSync(join(changed.worktree, 'draft.ts'), 'draft\n')
+        const cleanup = yield* FolderCleanup
+        yield* cleanup.sweep
+        assert.isTrue(existsSync(idle.worktree))
+        assert.deepStrictEqual(
+          (yield* measured).folders.map((folder) => [folder.taskId, folder.kind, folder.held]),
+          // The latest removed first.
+          [
+            [changed.taskId, 'abandoned', { why: 'uncommitted', count: 1 }],
+            [idle.taskId, 'abandoned', null],
+          ],
+        )
+        yield* cleanup.cleanUp(yield* person)
+        // Its branch and last commit stay: it comes back from there, as any task's folder that went.
+        assert.isFalse(existsSync(idle.worktree))
+        assert.strictEqual(git(idle.root, 'rev-parse', `${KEPT}${idle.workspaceId}`), idle.head)
+        assert.isTrue(existsSync(join(changed.worktree, 'draft.ts')))
+        yield* cleanup.remove(changed.taskId, { why: 'uncommitted', count: 1 }, yield* person)
+        assert.isFalse(existsSync(changed.worktree))
+        // Its repository no longer lists the worktrees.
+        assert.notInclude(git(changed.root, 'worktree', 'list'), changed.worktree)
+      }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('makes room when the disk runs low, the oldest finished folder first, whatever its wait, until there is enough', () => {
     // 5% free until the older folder goes, then half.
     let watched: string | null = null

@@ -150,7 +150,10 @@ interface Candidate {
   readonly clock: number
   /** When its folder was last opened from Althar, in milliseconds; null where never. */
   readonly opened: number | null
-  /** Its project was removed from Althar: its folder is held back from the sweep, but listed, and goes on Clean up. */
+  /**
+   * Its project was removed from Althar: its folder is held back from the sweep, but listed, and goes on Clean up; one
+   * still at work as it was removed is listed too, as abandoned, settled as the project was removed.
+   */
   readonly removed: boolean
   /** Its folders here still there. */
   readonly workspaces: ReadonlyArray<Workspace>
@@ -432,6 +435,8 @@ export class FolderCleanup extends Context.Service<
        */
       const candidates = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
+        // Settled; or, its project removed, at an end whatever it was at, as of when the project was removed.
+        const over = sql.unsafe("((k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL) OR p.archived_at IS NOT NULL)")
         const tasks = yield* sql<{
           taskId: string
           threadId: string | null
@@ -448,12 +453,12 @@ export class FolderCleanup extends Context.Service<
           quick: number
         }>`
           SELECT k.id AS task_id, k.project_id, k.title, k.slug, p.name AS project, p.archived_at IS NOT NULL AS removed, k.state,
-            k.settled_at, k.seen_at, k.opened_at,
+            COALESCE(k.settled_at, p.archived_at) AS settled_at, k.seen_at, k.opened_at,
             EXISTS (SELECT 1 FROM external_links rl WHERE rl.task_id = k.id AND rl.kind = 'review') AS review,
             CASE WHEN ${sql.unsafe(quickIn('k'))} THEN 1 ELSE 0 END AS quick,
             (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
           FROM tasks k JOIN projects p ON p.id = k.project_id
-          WHERE k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL
+          WHERE ${over}
             -- An artifact's own chat keeps its folder while the artifact is there: its canvas's files are drawn there.
             AND NOT (k.artifact_chat = 1 AND EXISTS (SELECT 1 FROM canvases c WHERE c.id = k.artifact_canvas_id AND c.archived_at IS NULL))
             AND (EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
@@ -463,21 +468,21 @@ export class FolderCleanup extends Context.Service<
                   AND w.made_by IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM workspaces o WHERE o.task_id = k.id AND o.device_id = ${instance.deviceId}
                   AND o.state != 'cleaned')))
-          ORDER BY k.settled_at DESC, k.id`
+          ORDER BY COALESCE(k.settled_at, p.archived_at) DESC, k.id`
         // Where each one's folders here are, or were, whoever made them: a worktree's folder is the task's own where it is
         // named for it, as Althar makes them, and nothing in it is another tool's or the person's.
         const places = yield* sql<{ taskId: string; path: string; state: string; ours: number }>`
           SELECT w.task_id, w.path, w.state, (w.kind IS NULL AND w.made_by IS NULL) AS ours FROM workspaces w
-          JOIN tasks k ON k.id = w.task_id
-          WHERE w.device_id = ${instance.deviceId} AND k.state IN ('done', 'abandoned')`
+          JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
+          WHERE w.device_id = ${instance.deviceId} AND ${over}`
         const workspaces = yield* sql<Workspace>`
           SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
           FROM workspaces w
-          JOIN tasks k ON k.id = w.task_id
+          JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
           JOIN repository_bindings b ON b.id = w.binding_id
           JOIN repository_locations l ON l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}
-          WHERE w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL AND k.state IN ('done', 'abandoned')
+          WHERE w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL AND ${over}
             -- A folder another tool made is that tool's to remove, never Althar's (Elsewhere.ts).
             AND w.made_by IS NULL
           ORDER BY b.created_at, b.rowid`
@@ -490,7 +495,14 @@ export class FolderCleanup extends Context.Service<
         return tasks.flatMap((task): ReadonlyArray<Candidate> => {
           const opened = task.openedAt === null ? null : Date.parse(task.openedAt)
           const kind: FolderKind =
-            task.review === 1 ? 'review' : task.state === 'abandoned' ? 'abandoned' : task.quick === 1 ? 'done' : 'merged'
+            task.review === 1
+              ? 'review'
+              : // One its removed project left unsettled was dropped with it.
+                task.state !== 'done'
+                ? 'abandoned'
+                : task.quick === 1
+                  ? 'done'
+                  : 'merged'
           const mine = workspaces.filter((workspace) => workspace.taskId === task.taskId)
           const its = placesOf.get(task.taskId) ?? []
           const folders = [
