@@ -610,3 +610,32 @@ it('asks a worker it added that hasn’t connected whether it reaches its home, 
   )
   expect(told.some((one) => one?.reaching === true)).toBe(true)
 })
+
+it('finds out over SSH what came of a removed worker taking itself off its computer, and the line its administrator runs', async () => {
+  const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
+  const administrator =
+    "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'"
+  const gone = machine({ 'worker-uninstall': { stdout: event('uninstall', 'done', { stays: [], command: administrator }) } })
+  expect(
+    await workerSetups(gone.system, vi.fn(), vi.fn(), vi.fn(), { log: gone.log, release: vi.fn() }).uninstall('althar@box:2222'),
+  ).toEqual({ kind: 'done', stays: [], command: administrator })
+  expect(gone.asked).toEqual(['worker-uninstall'])
+  // What stays, as paths; a line it didn't make itself is never given to run.
+  const stays = machine({
+    'worker-uninstall': {
+      stdout: event('uninstall', 'done', { stays: ['/home/althar/.local/share/althar-worker', 'relative'], command: 'sudo rm -rf /' }),
+    },
+  })
+  expect(
+    await workerSetups(stays.system, vi.fn(), vi.fn(), vi.fn(), { log: stays.log, release: vi.fn() }).uninstall('althar@box:2222'),
+  ).toEqual({ kind: 'done', stays: ['/home/althar/.local/share/althar-worker'] })
+  // SSH can't reach it: it may be off; nothing said of it: it can't be told.
+  const off = machine({ 'worker-uninstall': { code: 255, stderr: 'ssh: connect to host box port 22: Operation timed out' } })
+  expect(
+    await workerSetups(off.system, vi.fn(), vi.fn(), vi.fn(), { log: off.log, release: vi.fn() }).uninstall('althar@box:2222'),
+  ).toEqual({ kind: 'off' })
+  const still = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'StillRunning' }) } })
+  expect(
+    await workerSetups(still.system, vi.fn(), vi.fn(), vi.fn(), { log: still.log, release: vi.fn() }).uninstall('althar@box:2222'),
+  ).toEqual({ kind: 'unknown' })
+})

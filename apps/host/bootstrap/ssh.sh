@@ -269,6 +269,40 @@ if [ "$role" = worker ]; then
       event look done ',"linger":true'
       exit
       ;;
+    uninstall)
+      # What came of taking the worker off this computer once its home removed it (apps/worker/src/uninstall.rs): it
+      # starts its own uninstall as it hears so, in a unit of its own; where none has begun within a while (it is offline,
+      # or stopped), it is started here, as that unit. Then what stays is looked for, rather than read from its words: its
+      # folders and its service, and the sandbox's AppArmor rule where it names this worker's releases, which only root
+      # takes away, with the line that does.
+      [ "$#" -eq 0 ] || fail uninstall InvalidRequest
+      folder=${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker
+      service=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service
+      rule=/etc/apparmor.d/althar-worker-bwrap
+      unit=althar-worker-uninstall
+      event uninstall started
+      running() { systemctl --user is-active --quiet "$unit.service" 2>/dev/null; }
+      there() { [ -e "$folder" ] || [ -e "$root" ] || [ -e "$service" ]; }
+      waited=0
+      while there && ! running && [ "$waited" -lt 20 ]; do sleep 1; waited=$((waited + 1)); done
+      if there && ! running && [ -x "$root/current/althar-worker" ]; then
+        systemd-run --user --collect --quiet --unit "$unit" "$root/current/althar-worker" uninstall "$folder" >/dev/null 2>&1 || :
+        sleep 1
+      fi
+      waited=0
+      while running && [ "$waited" -lt 120 ]; do sleep 1; waited=$((waited + 1)); done
+      if running; then fail uninstall StillRunning; fi
+      stays=''
+      for path in "$folder" "$root" "$service"; do
+        if [ -e "$path" ]; then stays="$stays${stays:+,}$(json_string "$path")"; fi
+      done
+      command=''
+      if [ -r "$rule" ] && grep -qF -- " $root/bundle-*/" "$rule"; then
+        command=$(json_string "sudo sh -c 'apparmor_parser -R $rule 2>/dev/null; rm -f -- $rule'")
+      fi
+      event uninstall done ",\"stays\":[$stays]${command:+,\"command\":$command}"
+      exit
+      ;;
     status|resume) fail setup InvalidRequest ;;
   esac
 fi

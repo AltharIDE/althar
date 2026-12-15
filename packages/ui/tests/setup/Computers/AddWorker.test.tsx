@@ -411,7 +411,7 @@ describe('a worker’s sheet', () => {
     expect(online.getByText(/takes itself off its computer: its service, its checkouts and its releases/)).toBeTruthy()
     expect(online.queryByText(UNINSTALL)).toBeNull()
     await userEvent.click(online.getByRole('button', { name: 'Remove' }))
-    expect(onRemove).toHaveBeenCalledWith(ADDED.id)
+    expect(onRemove).toHaveBeenCalledWith(ADDED.id, false)
     unmount()
 
     sheet({ workers: { enabled: true, list: [{ ...ADDED, state: 'offline' }] } })

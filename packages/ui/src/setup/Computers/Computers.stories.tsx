@@ -227,7 +227,7 @@ export const OpensAndRemoves: Story = {
     const page = within(canvasElement.ownerDocument.body)
     await expect(page.getByRole('dialog', { name: 'Remove Linux worker 98b21d?' })).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: 'Remove' }))
-    await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id)
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id, false)
     await userEvent.click(c.getByRole('button', { name: 'Computers' }))
     await expect(c.getByRole('heading', { name: 'Workers' })).toBeInTheDocument()
   },
@@ -247,21 +247,19 @@ export const RemovesAnOfflineWorker: Story = {
     await expect(dialog.getByText(/takes itself off its computer/)).toBeInTheDocument()
     await expect(dialog.getByText(/althar-worker" uninstall/)).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    await expect(onRemove).toHaveBeenCalledWith(WORKER_OFFLINE.id)
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_OFFLINE.id, false)
   },
 }
 
 /**
- * A worker at work on two tasks at once, of the six it takes: Remove waits for them, each opens from its sheet, and its
- * own Agents at once, worked out from its cores and memory, sits under them.
+ * A worker at work on two tasks at once, of the six it takes: each opens from its sheet, and its own Agents at once,
+ * worked out from its cores and memory, sits under them.
  */
 export const AtWorkOnSeveral: Story = {
   args: { opened: WORKER_AT_WORK.id },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
-    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Kestrel' }))
     await expect(onTask).toHaveBeenCalledWith('task_418')
     await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
@@ -269,14 +267,99 @@ export const AtWorkOnSeveral: Story = {
   },
 }
 
-/** Free, nothing at work there, but it keeps a task's folder open: Remove waits for that, as `revoke` would refuse it. */
-export const FreeKeepingAFolder: Story = {
-  args: { opened: WORKER_FREE.id, workers: { enabled: true, list: [{ ...WORKER_FREE, inUse: true }] } },
+/** The tasks on a worker at work, as its Remove names them: each moves home, and the leads at work there stop first. */
+const ON_WORKER = [
+  { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Kestrel', on: 'placed' as const },
+  { id: 'task_421', title: 'Sidebar row shows a worker’s load', project: 'Halyard', on: 'placed' as const },
+  { id: 'task_430', title: 'Retry the release upload on a dropped connection', project: 'Kestrel', on: 'placed' as const },
+  { id: 'task_433', title: 'Move the changelog to the site', project: 'Halyard', on: 'planned' as const },
+]
+
+/**
+ * Removing a worker at work: Remove names the tasks on it, which move home first, and offers to stop what their leads
+ * are doing there rather than refusing.
+ */
+export const RemovesAWorkerAtWork: Story = {
+  args: { opened: WORKER_AT_WORK.id, removeTasks: ON_WORKER },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
-    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' }))
+    const page = within(canvasElement.ownerDocument.body)
+    const dialog = within(page.getByRole('dialog', { name: 'Remove Linux worker 3c3f9a?' }))
+    await expect(dialog.getByText('Its tasks move to This Mac first:')).toBeInTheDocument()
+    await expect(dialog.getAllByText('At work')).toHaveLength(2)
+    await expect(dialog.getByText('Placed')).toBeInTheDocument()
+    await expect(dialog.getByText('Planned')).toBeInTheDocument()
+    await expect(dialog.getByText('What their leads are doing there stops, and they carry on on This Mac.')).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Stop its work and remove' }))
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_AT_WORK.id, true)
+  },
+}
+
+export const RemovesAWorkerAtWorkDark: Story = { ...RemovesAWorkerAtWork, globals: { theme: 'dark' } }
+
+/** A free worker with a task placed and one planned on it: both move home, and nothing stops. */
+export const RemovesAWorkerWithTasks: Story = {
+  args: { opened: WORKER_FREE.id, removeTasks: ON_WORKER.slice(2) },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 98b21d' }))
+    const dialog = within(within(canvasElement.ownerDocument.body).getByRole('dialog', { name: 'Remove Linux worker 98b21d?' }))
+    await expect(dialog.getByText('Retry the release upload on a dropped connection')).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+    await expect(onRemove).toHaveBeenCalledWith(WORKER_FREE.id, false)
+  },
+}
+
+/** Once removed: what came of each worker taking itself off its computer, as found out over SSH. */
+export const AfterRemoving: Story = {
+  args: {
+    workers: { enabled: true, list: [WORKER_FREE] },
+    removed: [
+      { id: 'wrk_1', name: 'build-box', state: 'asking' },
+      { id: 'wrk_2', name: 'hermes-box', state: 'gone' },
+      {
+        id: 'wrk_3',
+        name: 'ubuntu-runner',
+        state: 'gone',
+        administrator:
+          "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'",
+      },
+      { id: 'wrk_4', name: 'old-laptop', state: 'off' },
+    ],
+    onDismissRemoved: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Taking build-box off its computer…')).toBeInTheDocument()
+    await expect(c.getByText('hermes-box is off its computer')).toBeInTheDocument()
+    await expect(c.getByText(/apparmor_parser -R/)).toBeInTheDocument()
+    await expect(c.getByText('Couldn’t reach old-laptop over SSH to see it go')).toBeInTheDocument()
+  },
+}
+
+export const AfterRemovingDark: Story = { ...AfterRemoving, globals: { theme: 'dark' } }
+
+/**
+ * Some of a removed worker stays on its computer: what, and the lines that take it off there; one this window can't ask,
+ * and one it couldn't tell.
+ */
+export const AfterRemovingSomeStays: Story = {
+  args: {
+    workers: { enabled: true, list: [WORKER_FREE] },
+    removed: [
+      {
+        id: 'wrk_5',
+        name: 'build-box',
+        state: 'stays',
+        stays: ['/home/althar/.local/share/althar-worker'],
+        administrator:
+          "sudo sh -c 'apparmor_parser -R /etc/apparmor.d/althar-worker-bwrap 2>/dev/null; rm -f -- /etc/apparmor.d/althar-worker-bwrap'",
+      },
+      { id: 'wrk_6', name: 'studio-pc', state: 'later' },
+      { id: 'wrk_7', name: 'nas', state: 'unknown' },
+    ],
+    onDismissRemoved: fn(),
   },
 }
 

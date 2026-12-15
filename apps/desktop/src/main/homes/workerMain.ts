@@ -162,6 +162,11 @@ export const startWorkerSetups = ({
     if (typeof workerId !== 'string' || !/^wrk_[a-f0-9]{32}$/u.test(workerId)) throw new Error('Choose one of the home’s workers.')
     return setups.reach(address(at), workerId, homeAddressesOf(given))
   })
+  // Once the window's home removed the worker: what came of it taking itself off its computer, found out over SSH.
+  answer('althar:workers-uninstall', (event, at: unknown) => {
+    operator(event)
+    return setups.uninstall(address(at))
+  })
   answer('althar:workers-sign-in', (event, at: unknown, agent: unknown, way: unknown) => {
     operator(event)
     if (typeof agent !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(agent)) throw new Error('Choose one of the worker’s agents.')

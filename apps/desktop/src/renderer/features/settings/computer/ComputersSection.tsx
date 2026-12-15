@@ -9,6 +9,7 @@ import {
   AddWorkerDialog,
   AgentsAtOnce,
   Computers,
+  HOME,
   PairPhoneTile,
   PhoneList,
   SettingGroup,
@@ -25,6 +26,8 @@ import {
   checkedWorker,
   computerWorkerOf,
   useRemoveWorker,
+  useWorkerTasks,
+  removedViewOf,
   useWorkerCheck,
   useWorkerProjects,
   useWorkerAtOnce,
@@ -100,7 +103,6 @@ export function ComputersSection({
   const workerAtOnce = useWorkerAtOnce(withIntents(workersRead.data ?? null, pressed.intents))
   // Each worker's Agents at once as chosen, over reads until one says it.
   const workers = workerAtOnce.shown
-  const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
   const checking = useWorkerCheck()
@@ -119,6 +121,10 @@ export function ComputersSection({
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
   const here = useWindowHome()
+  // Once a worker is out, what came of it taking itself off its computer, asked over SSH where this window may reach it.
+  const removing = useRemoveWorker(here.canManageWorkers ? host.workers : undefined)
+  // The tasks on the worker opened out, which its Remove names and moves home.
+  const onWorker = useWorkerTasks(opened !== null && opened !== HOME && here.canManageWorkers ? opened : null)
   const phones = usePairedPhones(here.canPair)
   const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
@@ -209,10 +215,22 @@ export function ComputersSection({
         onOpen={onOpen}
         {...(askable ? { onReach: () => openedWorker !== undefined && reaching.ask(openedWorker, homeAddresses) } : {})}
         onAdd={() => setAdding(true)}
-        onRemove={(id) => {
+        onRemove={(id, stopWork) => {
+          const worker = workersRead.data?.workers.find((one) => one.workerId === id)
+          if (worker === undefined) return
           onOpen(null)
-          removing.remove(id)
+          // Refused just now as its leads are at work there, though it didn't show: asked again, their work stops.
+          removing.remove(worker, stopWork || removing.working === id)
         }}
+        removeTasks={onWorker?.map((task) => ({
+          // By its thread, as the worker's own tasks are, so one at work there is told apart.
+          id: task.threadId,
+          title: task.title,
+          project: task.project,
+          on: task.on === 'planned' ? ('planned' as const) : ('placed' as const),
+        }))}
+        removed={removing.removed.map(removedViewOf)}
+        onDismissRemoved={removing.dismiss}
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}

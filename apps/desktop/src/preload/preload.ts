@@ -257,6 +257,7 @@ contextBridge.exposeInMainWorld('althar', {
     agents: (ssh: string) => ask('althar:workers-agents', ssh),
     check: (ssh: string) => ask('althar:workers-check', ssh),
     reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => ask('althar:workers-reach', ssh, workerId, addresses),
+    uninstall: (ssh: string) => ask('althar:workers-uninstall', ssh),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => ask('althar:workers-sign-in', ssh, agent, way),
     signInAct: (action: { readonly paste: string } | { readonly cancel: true }) => ask('althar:workers-sign-in-act', action),
     onSignIn: (listener: (event: WorkerSignInEvent) => void) => {

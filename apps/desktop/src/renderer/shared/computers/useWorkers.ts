@@ -1,13 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type AgentStatus, type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
+import {
+  type AgentStatus,
+  type HomeWorker,
+  type HomeWorkers,
+  refusedAs,
+  type WorkerCapacity,
+  workerName,
+  type WorkerTask,
+} from '@althar/contracts'
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
-import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
+import type { ComputerWorker, WorkerRemovedView, WorkerSignInView } from '@althar/ui/setup'
 
-import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../homes/workers'
+import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent, WorkerUninstall, WorkersHost } from '../../../homes/workers'
 
+import { messageOf } from '../../data/client'
+import { usePress } from '../../data/press'
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../models/agents'
@@ -58,34 +68,116 @@ export const useWorkersRead = (shown: boolean) => {
   })
 }
 
-export interface RemoveWorkerModel {
-  readonly remove: (workerId: string) => void
-  /** The last worker couldn't be removed: what the runtime said. */
-  readonly failed: string | null
+/** The tasks planned or placed on a worker, read while its Remove asks: null until they are read, or from an older home. */
+export const useWorkerTasks = (workerId: string | null): ReadonlyArray<WorkerTask> | null => {
+  const { client } = useServices()
+  const read = useQuery({
+    queryKey: keys.workerTasks(workerId ?? ''),
+    queryFn: () => client.getWorkerTasks({ workerId: workerId ?? '' }),
+    enabled: workerId !== null,
+    staleTime: 0,
+    retry: false,
+  })
+  return workerId === null ? null : (read.data?.tasks ?? null)
 }
 
-/** Takes a worker out of the home: off the list at once, back on it with why where the runtime refuses. */
-export const useRemoveWorker = (): RemoveWorkerModel => {
+/**
+ * A worker taken out of the home, and what came of it taking itself off its computer: `asking` while that is found out
+ * over SSH; `later` where this window can't ask, as one with no SSH address or a window on a paired device can't, and it
+ * does so once it next reaches its home; else as found (`WorkerUninstall`).
+ */
+export interface RemovedWorker {
+  readonly workerId: string
+  readonly name: string
+  readonly uninstall: { readonly kind: 'asking' } | { readonly kind: 'later' } | WorkerUninstall
+}
+
+export interface RemoveWorkerModel {
+  /** Takes it out, its tasks moving home first; `stopWork`, its tasks' leads at work there stopped first. */
+  readonly remove: (worker: HomeWorker, stopWork: boolean) => void
+  /** The last worker couldn't be removed: what the runtime said. */
+  readonly failed: string | null
+  /** The worker whose removal was refused as its tasks' leads are at work there: its Remove offers to stop that work. */
+  readonly working: string | null
+  /** The workers taken out since this opened, and what came of their uninstalls, until each is put away. */
+  readonly removed: ReadonlyArray<RemovedWorker>
+  readonly dismiss: (workerId: string) => void
+}
+
+/**
+ * Takes a worker out of the home: off the list at once, back on it with why where the runtime refuses. Once it is out,
+ * what came of it taking itself off its computer is found out over SSH (`uninstall`), where this window may reach it.
+ */
+export const useRemoveWorker = (host?: Pick<WorkersHost, 'uninstall'>): RemoveWorkerModel => {
   const { client, cache } = useServices()
+  const press = usePress()
   const [failed, setFailed] = useState<string | null>(null)
-  const remove = useCallback(
-    (workerId: string) => {
-      setFailed(null)
-      void cache.cancelQueries({ queryKey: keys.workers })
-      cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
-        was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
-      )
-      client.removeWorker({ workerId }).then(
-        () => undefined,
-        (error: unknown) => {
-          void cache.refetchQueries({ queryKey: keys.workers })
-          setFailed(error instanceof Error ? error.message : 'Couldn’t remove the worker.')
-        },
-      )
-    },
-    [cache, client],
+  const [refusedAtWork, setRefusedAtWork] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<ReadonlyArray<RemovedWorker>>([])
+  const found = useCallback(
+    (workerId: string, result: RemovedWorker['uninstall']) =>
+      setRemoved((was) => was.map((one) => (one.workerId === workerId ? { ...one, uninstall: result } : one))),
+    [],
   )
-  return { remove, failed }
+  const remove = useCallback(
+    (worker: HomeWorker, stopWork: boolean) => {
+      const { workerId } = worker
+      // Only one its home set up takes itself off its computer; asked over SSH where this window may reach it.
+      const managed = worker.anyProject === true
+      const ssh = host === undefined || !managed ? undefined : worker.ssh
+      void press({
+        show: () => {
+          cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+            was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
+          )
+          void cache.cancelQueries({ queryKey: keys.workers })
+          setFailed(null)
+          setRefusedAtWork(null)
+          if (managed)
+            setRemoved((was) => [
+              ...was.filter((one) => one.workerId !== workerId),
+              { workerId, name: workerName(worker), uninstall: { kind: ssh === undefined ? 'later' : 'asking' } },
+            ])
+        },
+        send: () => client.removeWorker({ workerId, ...(stopWork ? { stopWork: true } : {}) }),
+        kept: () => {
+          if (ssh === undefined || host === undefined) return
+          host.uninstall(ssh).then(
+            (result) => found(workerId, result),
+            () => found(workerId, { kind: 'unknown' }),
+          )
+        },
+        back: (error) => {
+          void cache.refetchQueries({ queryKey: keys.workers })
+          setRemoved((was) => was.filter((one) => one.workerId !== workerId))
+          if (refusedAs(error, 'WorkerRemoveRefused', 'working')) setRefusedAtWork(workerId)
+          setFailed(messageOf(error))
+        },
+      })
+    },
+    [cache, client, found, host, press],
+  )
+  const dismiss = useCallback((workerId: string) => setRemoved((was) => was.filter((one) => one.workerId !== workerId)), [])
+  return { remove, failed, working: refusedAtWork, removed, dismiss }
+}
+
+/** A removed worker's strip, as Computers shows it, from what came of its uninstall. */
+export const removedViewOf = ({ workerId, name, uninstall }: RemovedWorker): WorkerRemovedView => {
+  const at = { id: workerId, name }
+  switch (uninstall.kind) {
+    case 'asking':
+    case 'later':
+    case 'off':
+    case 'unknown':
+      return { ...at, state: uninstall.kind }
+    case 'done':
+      return {
+        ...at,
+        state: uninstall.stays.length === 0 ? 'gone' : 'stays',
+        ...(uninstall.stays.length === 0 ? {} : { stays: uninstall.stays }),
+        ...(uninstall.command === undefined ? {} : { administrator: uninstall.command }),
+      }
+  }
 }
 
 /**

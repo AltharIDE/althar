@@ -23,6 +23,8 @@ export const keys = {
   places: ['places'] as const,
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
+  /** The tasks planned or placed on a worker, as Remove names them (`useWorkerTasks`). */
+  workerTasks: (workerId: string) => ['workerTasks', workerId] as const,
   board: (projectId: string) => ['board', projectId] as const,
   /** This computer as its home says it: what it runs on, and where the person's chats with no project go. */
   machine: ['machine'] as const,

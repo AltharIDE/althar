@@ -877,6 +877,16 @@ describe('the Settings tab', () => {
       removeWorker: vi.fn(async ({ workerId: id }: { workerId: string }) => {
         workers = workers.filter((one) => one.workerId !== id)
       }),
+      // The tasks on the worker at work: one its lead is at work on there, and one planned to start there.
+      getWorkerTasks: vi.fn(async ({ workerId: id }: { workerId: string }) => ({
+        tasks:
+          id === `wrk_${'2'.repeat(32)}`
+            ? [
+                { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel', on: 'placed' as const },
+                { taskId: 't3', threadId: 'thr_3', title: 'Move the changelog', project: 'Kestrel', on: 'planned' as const },
+              ]
+            : [],
+      })),
       // The home keeps a worker's number, and reads say it from then on.
       setWorkerAgentsAtOnce: vi.fn(async ({ workerId: id, count }: { readonly workerId: string; readonly count: number | null }) => {
         workers = workers.map((one) =>
@@ -907,9 +917,16 @@ describe('the Settings tab', () => {
     expect(within(page).queryByRole('button', { name: /Linux worker 111111/ })).toBeNull()
     expect(within(page).getByRole('button', { name: /Linux worker 222222/ })).toBeTruthy()
 
-    // One at work keeps its tasks: its Remove waits for them. Each opens from it, and its own Agents at once changes at once.
+    // One at work: each of its tasks opens from it, and its own Agents at once changes at once. Its Remove names the tasks
+    // that move home, and offers to stop what their leads are doing there rather than waiting for them.
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 222222/ }))
-    expect((within(page).getByRole('button', { name: 'Remove Linux worker 222222' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 222222' }))
+    const asking = within(screen.getByRole('dialog', { name: 'Remove Linux worker 222222?' }))
+    expect(await asking.findByText('Its tasks move to This Mac first:')).toBeTruthy()
+    expect(asking.getAllByText('At work')).toHaveLength(1)
+    expect(asking.getByText('Planned')).toBeTruthy()
+    expect(asking.getByRole('button', { name: 'Stop its work and remove' })).toBeTruthy()
+    await userEvent.click(asking.getByRole('button', { name: 'Cancel' }))
     expect(within(page).getByText('Fix the login redirect · Kestrel')).toBeTruthy()
     expect(within(page).getByText('Sidebar row shows its load · Kestrel')).toBeTruthy()
     const count = within(page).getByRole('slider', { name: 'Agents at once' })
@@ -1328,6 +1345,7 @@ describe('the Settings tab', () => {
           onSetup: vi.fn(() => () => undefined),
           agents: vi.fn(async () => []),
           check: vi.fn(async () => null),
+          uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
           reach: vi.fn(async () => ({ kind: 'unknown' as const })),
           signIn,
           signInAct: vi.fn(async () => undefined),
@@ -1387,6 +1405,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1463,6 +1482,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve))),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1533,6 +1553,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1593,6 +1614,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1667,6 +1689,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({
         kind: 'reach' as const,
         reach: {
@@ -1726,6 +1749,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1753,6 +1777,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1798,6 +1823,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1842,6 +1868,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -2588,6 +2615,7 @@ describe('Add a worker… from the Computers menu', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [] })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),

@@ -760,6 +760,51 @@
   background: var(--paper);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* gone as it should, its uninstall done: quiet, the mark in green */
+.reachHead[data-tone='ok'] .reachTile {
+  color: var(--ok-ink);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* what of a removed worker stays on its computer, a path a line */
+.removedStays {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+/* the tasks a worker's removal moves home, in its dialog */
+.removeTasks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.removeTask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+}
+.removeTaskName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+}
+.removeTaskOn {
+  font-size: 12px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.removeTaskOn[data-working='true'] {
+  color: var(--t-2);
+}
 .reachLine {
   font-size: 12.5px;
   line-height: 1.45;

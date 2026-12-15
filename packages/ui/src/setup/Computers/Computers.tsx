@@ -23,6 +23,7 @@ import tt from '../ToolTiles/ToolTiles.module.css'
 import { SetupBoard } from '../SetupWalk/SetupBoard'
 import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
+import { WorkerRemovedStrip, type WorkerRemovedView } from './WorkerRemovedStrip'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
 import { WorkerUpdateStrip } from './WorkerUpdateStrip'
@@ -239,7 +240,6 @@ export interface ComputersText {
   connected: (connected: number, all: number) => string
   noWorkers: string
   remove: (name: string) => string
-  removeLater: string
   /** Under Remove, for one gone offline during a task. */
   removeStranded: string
   /** Where this connection can't take workers out, as a window on a device paired over the network can't: who can. */
@@ -251,6 +251,16 @@ export interface ComputersText {
   /** For one of those offline now: when it does, and the line that does it there now. */
   removeOffline: (home: string) => string
   removeConfirm: string
+  /** Where its tasks' leads are at work there: the removal stops them first. */
+  removeStop: string
+  /** The tasks planned or placed on it, which move home first. */
+  removeTasks: (home: string) => string
+  /** Their leads at work there, stopped first. */
+  removeWorking: (home: string) => string
+  /** Off a worker that is offline, as its last turn there left them. */
+  removeTasksOffline: string
+  /** Where each of those tasks stands on it. */
+  removeTaskOn: { planned: string; placed: string; working: string }
   cancel: string
   addTitle: (home: string) => string
   addNote: string
@@ -368,7 +378,6 @@ export const computersText: ComputersText = {
   connected: (connected, all) => `${connected} of ${all} connected`,
   noWorkers: 'None',
   remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once no task has anything open there.',
   removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
   removeElsewhere: (home) => `From a paired device, this window can’t remove workers. A window on ${home} itself, or over SSH, can.`,
   removeTitle: (name) => `Remove ${name}?`,
@@ -377,6 +386,11 @@ export const computersText: ComputersText = {
     `It gets no more tasks from ${home}, and takes itself off its computer: its service, its checkouts and its releases. Its agents stay signed in there. To bring it back, add it again.`,
   removeOffline: (home) => `It’s offline, so it does that once it next reaches ${home}. To do it now, run this on it:`,
   removeConfirm: 'Remove',
+  removeStop: 'Stop its work and remove',
+  removeTasks: (home) => `Its tasks move to ${home} first:`,
+  removeWorking: (home) => `What their leads are doing there stops, and they carry on on ${home}.`,
+  removeTasksOffline: 'It’s offline, so they move as its last turn there left them.',
+  removeTaskOn: { planned: 'Planned', placed: 'Placed', working: 'At work' },
   cancel: 'Cancel',
   addTitle: (home) => `Add a worker to ${home}`,
   addNote:
@@ -410,6 +424,15 @@ export const computersText: ComputersText = {
   addNew: 'New worker',
   addByHand: 'Set up by hand',
   done: 'Done',
+}
+
+/** A task on a worker that its removal moves home: planned to start there, or placed there. */
+export interface WorkerRemoveTask {
+  /** As the worker's own `tasks` have it, so one at work there is told apart. */
+  id: string
+  title: string
+  project: string
+  on: 'planned' | 'placed'
 }
 
 /** Out of reach, out of room, or not ready for a task: said in the danger colour. */
@@ -530,8 +553,16 @@ export interface ComputersProps {
   opened: string | null
   onOpen: (id: string | null) => void
   onAdd: () => void
-  /** Takes a worker out of the home, once the person says so. */
-  onRemove: (id: string) => void
+  /**
+   * Takes a worker out of the home, its tasks moving home first, once the person says so; `stopWork`, where its tasks' leads
+   * are at work there, stops them first.
+   */
+  onRemove: (id: string, stopWork: boolean) => void
+  /** The tasks planned or placed on the worker opened out, which its removal moves home; null while they are read. */
+  removeTasks?: readonly WorkerRemoveTask[] | null | undefined
+  /** Workers removed since, and what came of each taking itself off its computer. */
+  removed?: readonly WorkerRemovedView[] | undefined
+  onDismissRemoved?: ((id: string) => void) | undefined
   /** Whether this connection may take workers out: a window on a device paired over the network may not. */
   canRemove?: boolean | undefined
   /** Opens a task at work on a worker. */
@@ -585,6 +616,9 @@ export function Computers({
   onAdd,
   onRemove,
   canRemove = true,
+  removeTasks,
+  removed = [],
+  onDismissRemoved,
   onTask,
   onAtOnce,
   onUpdate,
@@ -624,7 +658,8 @@ export function Computers({
           worker={worker}
           home={home.name}
           onBack={() => onOpen(null)}
-          onRemove={canRemove ? () => onRemove(worker.id) : null}
+          onRemove={canRemove ? (stopWork) => onRemove(worker.id, stopWork) : null}
+          removeTasks={removeTasks ?? null}
           onTask={onTask}
           onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
           onUpdate={onUpdate}
@@ -665,6 +700,15 @@ export function Computers({
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
         <div className={s.workers}>
+          {removed.map((one) => (
+            <WorkerRemovedStrip
+              key={one.id}
+              removed={one}
+              home={home.name}
+              uninstall={UNINSTALL}
+              onDismiss={onDismissRemoved === undefined ? undefined : () => onDismissRemoved(one.id)}
+            />
+          ))}
           {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           <div className={s.grid}>
             {workers === null ? (
@@ -756,6 +800,7 @@ function WorkerSheet({
   home,
   onBack,
   onRemove,
+  removeTasks,
   onTask,
   onAtOnce,
   onUpdate,
@@ -778,7 +823,8 @@ function WorkerSheet({
   home: string
   onBack: () => void
   /** Null where this connection can't take workers out. */
-  onRemove: (() => void) | null
+  onRemove: ((stopWork: boolean) => void) | null
+  removeTasks: readonly WorkerRemoveTask[] | null
   onTask: ((id: string) => void) | undefined
   onAtOnce: ((count: number | null) => void) | undefined
   onUpdate: ((ids: readonly string[]) => void) | undefined
@@ -802,11 +848,14 @@ function WorkerSheet({
   const [asking, setAsking] = useState(false)
   // Online, the tasks at work there; offline, the one it went offline during, said in its line already.
   const tasks = worker.state === 'offline' ? [] : worker.tasks
-  // A worker at work keeps its tasks: taking it out under them would leave them without their checkouts. So does one gone
-  // offline during a task, until it says that work stopped.
-  const working = worker.state === 'working' || worker.inUse === true
-  const stranded = !working && worker.stranded === true
-  const why = onRemove === null ? t.removeElsewhere(home) : working ? t.removeLater : stranded ? t.removeStranded : null
+  // Its tasks move home as it goes, its leads at work there stopped first where the person says to. One gone offline during
+  // a task keeps it until it says that work stopped.
+  const stranded = worker.state === 'offline' && worker.stranded === true
+  const why = onRemove === null ? t.removeElsewhere(home) : stranded ? t.removeStranded : null
+  const moving = removeTasks ?? []
+  // At work there: its tasks' leads in a turn, as the worker says; its Remove stops them first.
+  const atWork = new Set(worker.state === 'offline' ? [] : worker.tasks.map((task) => task.id))
+  const stops = moving.some((task) => atWork.has(task.id)) || (worker.state === 'working' && worker.tasks.length > 0)
   const update = fleetUpdate([worker])
   // Its check runs from here over the SSH address it was set up at; else, where its home set it up, it says what runs it.
   const checks = onCheck !== undefined && worker.reachable === true && worker.state !== 'offline'
@@ -992,14 +1041,35 @@ function WorkerSheet({
                 variant="danger"
                 onClick={() => {
                   setAsking(false)
-                  onRemove?.()
+                  onRemove?.(stops)
                 }}
               >
-                {t.removeConfirm}
+                {stops ? t.removeStop : t.removeConfirm}
               </Button>
             </>
           }
         >
+          {moving.length > 0 && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeTasks(home)}</span>
+              <ul className={s.removeTasks}>
+                {moving.map((task) => (
+                  <li key={task.id} className={s.removeTask}>
+                    <span className={s.removeTaskName} title={`${task.title} · ${task.project}`}>
+                      {task.title}
+                    </span>
+                    <span className={s.removeTaskOn} data-working={atWork.has(task.id)}>
+                      {atWork.has(task.id) ? t.removeTaskOn.working : t.removeTaskOn[task.on]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {stops && <span className={s.addressHint}>{t.removeWorking(home)}</span>}
+              {worker.state === 'offline' && moving.some((task) => task.on === 'placed') && (
+                <span className={s.addressHint}>{t.removeTasksOffline}</span>
+              )}
+            </div>
+          )}
           {worker.managed === true && worker.state === 'offline' && (
             <div className={s.leftToDo}>
               <span className={s.addressHint}>{t.removeOffline(home)}</span>
