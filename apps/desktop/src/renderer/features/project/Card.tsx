@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { opens } from '../../data/intent'
 import { useServices } from '../../data/Services'
 import { openBlockers, standsOf } from '../../shared/tasks/blockers'
+import { presetNameOf } from '../../shared/words/presets'
 import { factsOf, readyText, readyWordOf } from '../../shared/tasks/standing'
 import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/models/agents'
 import { type NameModel, type NameStepEfforts, useEffortNames, useModelNames, useStepEfforts } from '../../shared/models/modelNames'
@@ -101,7 +102,8 @@ export interface CardActions {
   /** The one waiting task that shows who holds the places, the newest: the others only wait. */
   readonly holdersOn?: string | null
   /** The presets a plan can start from instead, each with what it holds; a review's only with the others that review. */
-  readonly presets?: ReadonlyArray<{ readonly name: string; readonly about: string; readonly reviews: boolean }>
+  /** `name` is what the plan records and is applied by; `label`, what the list says for it. */
+  readonly presets?: ReadonlyArray<{ readonly name: string; readonly label: string; readonly about: string; readonly reviews: boolean }>
   /** Picks another preset for a plan: its parts change to match. */
   readonly onPreset?: (planId: string, preset: string) => void
   /** Asks the coordinator for the plan of a draft whose plan didn't come. */
@@ -325,7 +327,7 @@ function PlanCard({
   return (
     <TaskLaunch
       task={card.slug}
-      {...(plan.preset === undefined ? {} : { preset: plan.preset })}
+      {...(plan.preset === undefined ? {} : { preset: plan.preset, presetLabel: presetNameOf(plan.preset) })}
       // A press on the preset lists the others it can start from: a review only reviews, and work never becomes one.
       {...(actions.presets === undefined || actions.onPreset === undefined
         ? {}
@@ -450,7 +452,7 @@ function NotBegun({ card, actions }: { card: TaskCardContent; actions: CardActio
     <TaskLaunch
       task={card.slug}
       title={title}
-      {...(plan?.preset === undefined ? {} : { preset: plan.preset })}
+      {...(plan?.preset === undefined ? {} : { preset: plan.preset, presetLabel: presetNameOf(plan.preset) })}
       project={actions.project}
       steps={plan === null ? OPEN_SEATS : launchSteps(plan, named, effortsOf, card.reviewing != null)}
       picker={() => null}

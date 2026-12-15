@@ -1,5 +1,6 @@
 import { words } from '@althar/words'
 import { MessageMotion } from '../../shared/thread/MessageMotion'
+import { presetAbout, presetName } from '../../shared/words/presets'
 import { useSearchReveal } from '../finder/revealSearch'
 import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
 import { reveal } from '../task/thread/reveal'
@@ -689,7 +690,12 @@ export function ProjectView({
     ...(presets === undefined
       ? {}
       : {
-          presets: presets.map((one) => ({ name: one.name, about: one.about, reviews: one.parts.reviews === true })),
+          presets: presets.map((one) => ({
+            name: one.name,
+            label: presetName(one),
+            about: presetAbout(one),
+            reviews: one.parts.reviews === true,
+          })),
           onPreset: (planId: string, preset: string) => void model.applyPreset(planId, preset),
         }),
   }

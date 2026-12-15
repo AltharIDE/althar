@@ -11,6 +11,7 @@ import { useGoneAtOnce } from '../../../data/goneAtOnce'
 import { canCall } from '../../../data/client'
 import { useServices } from '../../../data/Services'
 import { ModelChoice, type ModelChoiceProps } from '../../../shared/models/ModelChoice'
+import { presetAbout, presetName } from '../../../shared/words/presets'
 
 /*
  * The person's presets (a task is a conversation plus parts, "Presets"):
@@ -251,8 +252,8 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
       {presets.map((preset) => (
         <SettingRow
           key={preset.id}
-          title={preset.name}
-          note={preset.keptTo === undefined ? preset.about : presetsText.keptToAbout(preset.keptTo, preset.about)}
+          title={presetName(preset)}
+          note={preset.keptTo === undefined ? presetAbout(preset) : presetsText.keptToAbout(preset.keptTo, presetAbout(preset))}
           glyph={<Icon name="list" size={15} />}
           {...(editing === preset.id
             ? {

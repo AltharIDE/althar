@@ -19966,6 +19966,16 @@
             }
           ]
         },
+        "leadName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -19973,6 +19983,16 @@
           "$ref": "#/$defs/PresetParts"
         },
         "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewerName": {
           "anyOf": [
             {
               "type": "string"

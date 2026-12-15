@@ -457,8 +457,13 @@ export interface TaskLaunchProps {
   task: string
   /** The preset its parts are (a task is a conversation plus parts), the kicker's first word: Change, Chat. */
   preset?: string
-  /** The presets it can start from instead, each with what it holds: a press on the kicker's first word lists them. */
-  presets?: readonly { name: string; about: string }[]
+  /** What the kicker says for it, where that isn't `preset` itself: a built-in one's name in the language in use. */
+  presetLabel?: string
+  /**
+   * The presets it can start from instead, each with what it holds: a press on the kicker's first word lists them. `name`
+   * is what is picked; `label`, where given, what the list says for it.
+   */
+  presets?: readonly { name: string; about: string; label?: string }[]
   /** Picks another preset: its parts become the plan's. */
   onPresetChange?: (name: string) => void
   title: string
@@ -551,6 +556,7 @@ export interface TaskLaunchProps {
 export function TaskLaunch({
   task,
   preset,
+  presetLabel,
   presets,
   onPresetChange,
   footNote,
@@ -712,14 +718,14 @@ export function TaskLaunch({
               {preset === undefined && drafting !== undefined && (ended === undefined ? t.drafting : t.draft)}
               {preset !== undefined &&
                 (drafting !== undefined || presets === undefined || presets.length < 2 || onPresetChange === undefined ? (
-                  <Roll key={preset}>{preset}</Roll>
+                  <Roll key={preset}>{presetLabel ?? preset}</Roll>
                 ) : (
                   <Menu
                     label={t.presets}
                     width={320}
                     trigger={
                       <button type="button" className={s.preset}>
-                        {preset}
+                        {presetLabel ?? preset}
                         <Icon name="chevronD" size={9} />
                       </button>
                     }
@@ -727,7 +733,7 @@ export function TaskLaunch({
                     <MenuRadioGroup label={t.presets} value={preset} onChange={onPresetChange}>
                       {presets.map((one) => (
                         <MenuRadioItem key={one.name} value={one.name} description={one.about}>
-                          {one.name}
+                          {one.label ?? one.name}
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>

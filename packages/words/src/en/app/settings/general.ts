@@ -246,6 +246,45 @@ export const general = {
     checks: { before: 'Before it ships', after: 'After it merges', none: 'Nobody' },
     ends: { project: 'As the project says', draft: 'Draft pull request', ready: 'Ready for review', none: 'Here' },
     shelves: { board: 'The board', scratch: 'Scratch' },
+    /** Althar's built-in presets, by their id: what each is called wherever the app offers it. */
+    builtIns: {
+      chat: 'Chat',
+      change: 'Change',
+      smallChange: 'Small change',
+      review: 'Review a PR',
+      prototype: 'Prototype',
+    },
+    /**
+     * What a preset holds, in a line: where it works, how it's checked, how it ends, and who leads and reviews it, each
+     * model as people know it (Claude Opus 5.5). `device` is this computer as the app names it (this Mac).
+     */
+    about: (input: {
+      readonly workspace: 'copy' | 'worktree' | 'local'
+      readonly checked: 'before' | 'after' | 'none'
+      readonly end: 'project' | 'none' | 'here' | 'ready' | 'draft'
+      readonly device: string
+      readonly lead: string | null
+      readonly effort: string | null
+      readonly reviewer: string | null
+      readonly reviewerEffort: string | null
+    }) =>
+      [
+        input.workspace === 'copy' ? 'a copy' : input.workspace === 'local' ? 'Local' : 'a worktree',
+        input.checked === 'none' ? 'no review' : input.checked === 'after' ? 'reviewed after it merges' : 'reviewed before it ships',
+        {
+          project: 'ends as the project says',
+          none: 'ends here',
+          here: `kept on ${input.device}, nothing pushed`,
+          ready: 'a pull request ready for review',
+          draft: 'a draft pull request',
+        }[input.end],
+        input.lead === null
+          ? `the coordinator picks its lead${input.effort === null ? '' : `, at ${input.effort} effort`}`
+          : `led by ${input.lead}${input.effort === null ? '' : ` at ${input.effort} effort`}`,
+        ...(input.reviewer === null || input.checked === 'none'
+          ? []
+          : [`reviewed by ${input.reviewer}${input.reviewerEffort === null ? '' : ` at ${input.reviewerEffort} effort`}`]),
+      ].join(', '),
   },
   /** Settings › Appearance. */
   appearance: {
