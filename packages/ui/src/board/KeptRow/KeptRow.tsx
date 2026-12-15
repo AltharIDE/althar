@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
@@ -15,13 +17,9 @@ import s from './KeptRow.module.css'
  * said to its lead, from its task. What went wrong settling it is said under.
  */
 
-export interface KeptRowText {
-  done: string
-}
+export type KeptRowText = Words['kit']['board']['keptRow']
 
-export const keptRowText: KeptRowText = {
-  done: 'Done',
-}
+export const keptRowText: KeptRowText = words.kit.board.keptRow
 
 export type KeptRowProps = RootProps<
   'article',
@@ -54,7 +52,7 @@ export function KeptRow({ title, at, current, onOpen, onDone, doneHint, busy = f
       <span className={s.at}>{at}</span>
       {onDone && (
         <span className={s.done}>
-          <Tooltip label={doneHint === undefined ? t.done : `${t.done}: ${doneHint}`}>
+          <Tooltip label={doneHint === undefined ? t.done : t.named(t.done, doneHint)}>
             <IconButton icon="check" label={t.done} size="small" tooltip={false} busy={busy} onClick={onDone} />
           </Tooltip>
         </span>

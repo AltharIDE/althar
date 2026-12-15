@@ -82,6 +82,11 @@ const maximized = new Set<(maximized: boolean) => void>()
 hear('althar:maximized', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of maximized) listener(on)
 })
+/* Whether the window is in full screen, where macOS draws no traffic lights. */
+const fullScreen = new Set<(full: boolean) => void>()
+hear('althar:full-screen', (_event, on: unknown) => {
+  if (typeof on === 'boolean') for (const listener of fullScreen) listener(on)
+})
 
 /* The desktop the window sits on and what it says of the window's own buttons and accent: as main handed it, then as it changes. */
 let chrome = chromeFromArgs(process.argv)
@@ -346,6 +351,11 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever home it's on.
   appVersion: appVersionFromArgs(process.argv),
+  language: () => String(askNow('althar:language-now')),
+  languages: (): ReadonlyArray<string> => {
+    const offered = askNow('althar:languages-now')
+    return Array.isArray(offered) ? offered.filter((one): one is string => typeof one === 'string') : []
+  },
   startup: (stage: string, duration?: number): void => say('althar:startup', stage, duration),
   welcomeUsage: (...milestone: WelcomeMilestone): void => say('althar:welcome-usage', ...milestone),
   onStartupStage: (listener: (stage: StartupStage) => void): (() => void) => {
@@ -375,6 +385,11 @@ contextBridge.exposeInMainWorld('althar', {
   onMaximized: (listener: (maximized: boolean) => void): (() => void) => {
     maximized.add(listener)
     return () => void maximized.delete(listener)
+  },
+  fullScreen: (): Promise<boolean> => ask('althar:full-screen'),
+  onFullScreen: (listener: (full: boolean) => void): (() => void) => {
+    fullScreen.add(listener)
+    return () => void fullScreen.delete(listener)
   },
   pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ask('althar:pick-folder', purpose),
   pickFolders: (): Promise<ReadonlyArray<string>> => ask('althar:pick-folders'),

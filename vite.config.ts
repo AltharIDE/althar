@@ -154,6 +154,12 @@ export default defineConfig({
         files: ['packages/ui/src/foundations/vocabularyText.ts'],
         rules: { 'althar/status-words': 'off' },
       },
+      /* Every word the app and the kit show is read from the locale files, never written where it is shown (lint/worded.js). */
+      {
+        files: ['apps/desktop/src/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/contracts/src/words/**/*.ts'],
+        excludeFiles: ['packages/ui/src/**/*.stories.tsx', 'packages/ui/src/fixtures/**', 'packages/ui/src/storybook/**'],
+        rules: { 'althar/worded': 'error' },
+      },
     ],
   },
   fmt: {

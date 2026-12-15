@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { EvidenceKind } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -10,38 +12,12 @@ import { ExitShown } from '../Terminal/exitShown'
 import { Terminal, type TerminalText } from '../Terminal/Terminal'
 import s from './Evidence.module.css'
 
-export interface EvidenceText {
-  /** What the task built, above its proof. */
-  built: string
-  title: string
-  /** What couldn't be shown, as its own list. */
-  unverified: string
-  kinds: Record<EvidenceKind, string>
-  exit: (code: number) => string
-  /** The button that opens what a command printed; aria-expanded says whether it is open. */
-  open: (caption: string) => string
+export type EvidenceText = Omit<Words['kit']['thread']['evidence'], 'shots'> & {
   shots: Partial<ShotsText>
   terminal: Partial<TerminalText>
 }
 
-export const evidenceText: EvidenceText = {
-  built: 'What it built',
-  title: 'Evidence',
-  unverified: 'Unverified',
-  kinds: {
-    [EvidenceKind.Screenshot]: 'Screenshot',
-    [EvidenceKind.Recording]: 'Recording',
-    [EvidenceKind.Command]: 'Command',
-    [EvidenceKind.TestRun]: 'Test run',
-    [EvidenceKind.Response]: 'Response',
-    [EvidenceKind.Log]: 'Log',
-    [EvidenceKind.Note]: 'Note',
-  },
-  exit: (code) => `exit ${code}`,
-  open: (caption) => `What it printed: ${caption}`,
-  shots: { label: 'Screenshots' },
-  terminal: {},
-}
+export const evidenceText: EvidenceText = { ...words.kit.thread.evidence, terminal: {} }
 
 /** A piece of evidence: a picture, something printed, or a note; each with its kind and what it shows. */
 export type EvidencePiece = { id: string; kind: EvidenceKind; caption: string } & (

@@ -1,4 +1,3 @@
-import { spawn, spawnSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign, X509Certificate } from 'node:crypto'
 import {
   chmodSync,
@@ -9,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -27,7 +27,6 @@ import { releaseIdentity } from '../../src/updates/release'
 import {
   bringAgent,
   enroll,
-  holdingRuns,
   homeSaid,
   prepareRelease,
   shipped,
@@ -36,6 +35,7 @@ import {
   join_,
   listAgents,
   programFolder,
+  runsBeyondGuardian,
   signIn,
   update,
   withWorkerSystem,
@@ -58,7 +58,10 @@ const out = (text: string) => {
   for (const line of text.split('\n')) if (line !== '') said.push(JSON.parse(line) as Record<string, unknown>)
 }
 let calls: Array<ReadonlyArray<string>>
+/** What `systemctl list-units` lists of the units a task's work runs in. */
 let busy = ''
+/** A task at work: its run's unit, and its lead's agent beside it. */
+const working = ['althar-agent-war_1.service loaded active running', 'althar-managed-war_1-cmd_1.service loaded active running'].join('\n')
 /** Its check, stood in for: bubblewrap starts, git is there, and an agent started says its models. */
 const checking: CheckSystem = {
   run: async (command) => ({ ok: true, stdout: command.endsWith('git') ? 'git version 2.43.0' : '', stderr: '' }),
@@ -82,6 +85,8 @@ beforeEach(() => {
   restore = withWorkerSystem({
     systemctl: async (args) => {
       calls.push(args)
+      // Stopped as systemd would: none of them runs after.
+      if (args[0] === 'stop' && args[1] === 'althar-agent-*') busy = ''
       return args[0] === 'list-units' ? busy : ''
     },
     signedIn: async (agent) => agent.id === 'codex',
@@ -95,7 +100,8 @@ beforeEach(() => {
     // Nothing downloaded or run of a release's own in these tests, unless one says.
     bring: async () => Promise.reject(new Error('No network in tests')),
     prepare: async () => undefined,
-    alone: (work) => work(),
+    starts: async () => true,
+    stays: async () => true,
   })
 })
 afterEach(() => {
@@ -103,6 +109,14 @@ afterEach(() => {
   delete process.env.XDG_DATA_HOME
   delete process.env.XDG_CONFIG_HOME
 })
+
+/** The release its home names, as the worker keeps it for its updater (apps/worker's update.rs `ask`). */
+const ask = (version: string, anyway = false) =>
+  writeFileSync(join(data, 'althar-worker', 'update-to'), `${version}\n${anyway ? 'anyway\n' : ''}`, { mode: 0o600 })
+const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
+/** Where a release's worker manifest is published: beside the home's, under its own tag. */
+const manifestAt = (version: string) =>
+  `https://github.com/AltharIDE/althar/releases/download/host-v${version}/althar-worker-linux-${ARCH}.json`
 
 /** A release as ssh.sh unpacks it, in the worker's program folder. */
 const release = (name = 'bundle-abc') => {
@@ -182,17 +196,13 @@ describe('enrolling a worker with what its home gave', () => {
     expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-check.service'), 'utf8')).toContain(
       `Type=oneshot\nExecStart=${join(data, 'althar-worker-program', 'current', 'node', 'bin', 'node')} ${join(data, 'althar-worker-program', 'current', 'dist', 'althar-host.js')} worker check\n`,
     )
-    expect(existsSync(join(config, 'systemd', 'user', 'althar-worker-update.timer'))).toBe(true)
+    // No timer: its home starts its update as it connects on another release.
+    expect(existsSync(join(config, 'systemd', 'user', 'althar-worker-update.timer'))).toBe(false)
     // A release with no worker entry of its own is a home's: its update runs as `althar-host worker update`.
     expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain(
       `${join(data, 'althar-worker-program', 'current', 'dist', 'althar-host.js')} worker update\n`,
     )
-    expect(calls).toEqual([
-      ['daemon-reload'],
-      ['enable', 'althar-worker.service', 'althar-worker-update.timer'],
-      ['restart', 'althar-worker.service'],
-      ['start', 'althar-worker-update.timer'],
-    ])
+    expect(calls).toEqual([['daemon-reload'], ['enable', 'althar-worker.service'], ['restart', 'althar-worker.service']])
     expect(said.find((one) => one.step === 'start' && one.state === 'done')).toMatchObject({
       workerId,
       agents: [
@@ -372,35 +382,87 @@ describe('updating itself', () => {
     return { publicKey, envelope, pair }
   }
 
-  it('stays as it is with no newer release, and waits while it runs a task', async () => {
+  it('stays as it is where its home names none, or the one it runs, and waits while it runs a task', async () => {
     const folder = release()
     await install(folder, out)
     const installed = seal(HOST_VERSION, 1)
     writeFileSync(join(folder, '.manifest'), installed.envelope, { mode: 0o600 })
     writeFileSync(join(folder, '.release-key'), installed.publicKey, { mode: 0o600 })
-    const answer = (body: string) => (async () => new Response(body)) as unknown as typeof fetch
-    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
+    const asked: string[] = []
+    const answer = (body: string) =>
+      (async (input: string) => {
+        asked.push(input)
+        return new Response(body)
+      }) as unknown as typeof fetch
+    // An older home names none: nothing to get, nowhere to look for one.
     await update(out, answer(installed.envelope))
     expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current', version: HOST_VERSION })
     // While a task runs, not even its check: that starts its agents.
     const checked = said.filter((one) => one.step === 'check').length
-    busy = 'althar-agent-war_1.service loaded active running'
+    busy = working
     await update(out, answer(installed.envelope))
     expect(said.filter((one) => one.step === 'check')).toHaveLength(checked)
     busy = ''
-    // A newer one, signed by the same key, while a task runs: it waits for the next check.
+    expect(asked).toEqual([])
+    // A newer one, signed by the same key, named by its home while a task runs: it waits, and its home asks again.
     const [major, minor, patch] = HOST_VERSION.split('.').map(Number)
+    const version = `${major}.${minor}.${(patch ?? 0) + 1}`
     const newer = JSON.parse(Buffer.from(JSON.parse(installed.envelope).payload, 'base64url').toString('utf8')) as Record<string, unknown>
-    const body = Buffer.from(JSON.stringify({ ...newer, version: `${major}.${minor}.${(patch ?? 0) + 1}`, sequence: 2, product: 'worker' }))
+    const body = Buffer.from(JSON.stringify({ ...newer, version, sequence: 2, product: 'worker' }))
     const envelope = JSON.stringify({
       format: 1,
       keyId: releaseIdentity(installed.publicKey),
       payload: body.toString('base64url'),
       signature: sign(null, body, installed.pair.privateKey).toString('base64url'),
     })
-    busy = 'althar-agent-war_1.service loaded active running'
+    ask(version)
+    busy = working
     await update(out, answer(envelope))
-    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'waiting' })
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'waiting', version })
+    // That release, exactly, from its own tag: no listing of releases, no feed.
+    expect(asked).toEqual([manifestAt(version)])
+  })
+
+  it('knows the release it has by its manifest, not by the updater that reads it', async () => {
+    const folder = release()
+    await install(folder, out)
+    const sealed = seal('1.2.3', 1)
+    const body = Buffer.from(
+      JSON.stringify({
+        ...(JSON.parse(Buffer.from(JSON.parse(sealed.envelope).payload, 'base64url').toString('utf8')) as object),
+        product: 'worker',
+      }),
+    )
+    writeFileSync(
+      join(folder, '.manifest'),
+      JSON.stringify({
+        format: 1,
+        keyId: releaseIdentity(sealed.publicKey),
+        payload: body.toString('base64url'),
+        signature: sign(null, body, sealed.pair.privateKey).toString('base64url'),
+      }),
+      { mode: 0o600 },
+    )
+    writeFileSync(join(folder, '.release-key'), sealed.publicKey, { mode: 0o600 })
+    const asked: string[] = []
+    const answer = (async (input: string) => {
+      asked.push(input)
+      return new Response('', { status: 404 })
+    }) as unknown as typeof fetch
+    // The one it has: nothing to get.
+    ask('1.2.3')
+    await update(out, answer)
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
+    expect(asked).toEqual([])
+    // This updater's own release isn't the one it has: it looks for it, and says what it runs on where it isn't there.
+    ask(HOST_VERSION)
+    await update(out, answer)
+    expect(asked).toEqual([manifestAt(HOST_VERSION)])
+    expect(said.at(-1)).toMatchObject({
+      state: 'failed',
+      code: 'NoRelease',
+      message: `Release ${HOST_VERSION} isn’t published for this worker, so it runs on 1.2.3.`,
+    })
   })
 })
 
@@ -455,68 +517,81 @@ describe('a code’s way, where it doesn’t get through', () => {
   })
 })
 
-describe('finding the newest release, with no feed of its own', () => {
-  const asset = `althar-worker-linux-${process.arch === 'arm64' ? 'arm64' : 'x64'}.json`
-  const listing = (releases: ReadonlyArray<Record<string, unknown>>, manifest = '') =>
-    (async (input: string) =>
-      new URL(input).hostname === 'api.github.com'
-        ? new Response(JSON.stringify(releases))
-        : new Response(manifest)) as unknown as typeof fetch
-  const sealed = () => {
+describe('the release its home names, at its edges', () => {
+  const sealed = (fields: Record<string, unknown> = {}) => {
     const pair = generateKeyPairSync('ed25519')
     const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    const payload = Buffer.from(
-      JSON.stringify({
+    const envelopeOf = (more: Record<string, unknown>) => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          format: 1,
+          version: HOST_VERSION,
+          sequence: 1,
+          publishedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+          platform: 'linux',
+          arch: ARCH,
+          updaterProtocol: 1,
+          apiVersion: 1,
+          storage: 'a'.repeat(64),
+          archive: { url: 'https://updates.example/release.tar.gz', sha256: 'b'.repeat(64), bytes: 100 },
+          files: 6,
+          unpackedBytes: 100,
+          product: 'worker',
+          ...fields,
+          ...more,
+        }),
+      )
+      return JSON.stringify({
         format: 1,
-        version: HOST_VERSION,
-        sequence: 1,
-        publishedAt: new Date(Date.now() - 1000).toISOString(),
-        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
-        platform: 'linux',
-        arch: process.arch === 'arm64' ? 'arm64' : 'x64',
-        updaterProtocol: 1,
-        apiVersion: 1,
-        storage: 'a'.repeat(64),
-        archive: { url: 'https://updates.example/release.tar.gz', sha256: 'b'.repeat(64), bytes: 100 },
-        files: 6,
-        unpackedBytes: 100,
-      }),
-    )
-    const envelope = JSON.stringify({
-      format: 1,
-      keyId: releaseIdentity(publicKey),
-      payload: payload.toString('base64url'),
-      signature: sign(null, payload, pair.privateKey).toString('base64url'),
-    })
-    return { publicKey, envelope }
+        keyId: releaseIdentity(publicKey),
+        payload: payload.toString('base64url'),
+        signature: sign(null, payload, pair.privateKey).toString('base64url'),
+      })
+    }
+    return { publicKey, envelope: envelopeOf({}), envelopeOf }
   }
 
-  it('passes over drafts, prereleases, other tags and releases without its asset, and says when there is none', async () => {
+  it('says a release that isn’t published, or isn’t the one named, and runs on as it was', async () => {
     const folder = release()
     await install(folder, out)
     const installed = sealed()
     writeFileSync(join(folder, '.manifest'), installed.envelope, { mode: 0o600 })
     writeFileSync(join(folder, '.release-key'), installed.publicKey, { mode: 0o600 })
-    const passed = [
-      { tag_name: 'host-v9.0.0', draft: true, assets: [{ name: asset, browser_download_url: 'https://x/draft' }] },
-      { tag_name: 'host-v9.0.0', prerelease: true, assets: [{ name: asset, browser_download_url: 'https://x/pre' }] },
-      { tag_name: 'desktop-v9.0.0', assets: [{ name: asset, browser_download_url: 'https://x/desktop' }] },
-      { tag_name: 'host-v8.0.0', assets: [{ name: 'other.json', browser_download_url: 'https://x/other' }] },
-      { tag_name: 'host-v8.0.0' },
-      {},
-    ]
-    await expect(update(out, listing(passed))).rejects.toMatchObject({ code: 'NoRelease' })
-    // The newest that is the host's, with the worker's asset: here, the one it runs already.
-    const found = [...passed, { tag_name: 'host-v1.0.0', assets: [{ name: asset, browser_download_url: 'https://x/host' }] }]
-    await update(out, listing(found, installed.envelope))
-    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current', version: HOST_VERSION })
-    // An empty feed is no feed.
-    writeFileSync(join(data, 'althar-worker', 'update-feed'), '\n', { mode: 0o600 })
-    await update(out, listing(found, installed.envelope))
-    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current' })
+    ask('9.0.0')
+    const asked: string[] = []
+    const serving = (status: number, body: string) =>
+      (async (input: string) => {
+        asked.push(input)
+        return new Response(body, { status })
+      }) as unknown as typeof fetch
+    await update(out, serving(404, 'Not Found'))
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'NoRelease', version: '9.0.0' })
+    expect(said.at(-1)?.message).toBe(`Release 9.0.0 isn’t published for this worker, so it runs on ${HOST_VERSION}.`)
+    // Signed, but another release than the one named, a home's, or one signed by another key: none taken.
+    await update(out, serving(200, installed.envelopeOf({ version: '9.0.1' })))
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'ReleaseRejected', version: '9.0.0' })
+    await update(out, serving(200, installed.envelopeOf({ version: '9.0.0', product: 'host' })))
+    expect(said.at(-1)).toMatchObject({ code: 'ReleaseRejected' })
+    await update(out, serving(200, sealed({ version: '9.0.0' }).envelope))
+    expect(said.at(-1)).toMatchObject({ code: 'ReleaseRejected' })
+    expect(readlinkSync(join(data, 'althar-worker-program', 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    // A lab's releases of its own, under the address it names.
+    writeFileSync(join(data, 'althar-worker', 'release-base'), 'https://lab.example/releases/\n', { mode: 0o600 })
+    await update(out, serving(404, ''))
+    expect(asked.at(-1)).toBe(`https://lab.example/releases/host-v9.0.0/althar-worker-linux-${ARCH}.json`)
+    // What isn't a release is never asked for.
+    writeFileSync(join(data, 'althar-worker', 'update-to'), '../../x\n', { mode: 0o600 })
+    const before = asked.length
+    await update(out, serving(404, ''))
+    expect(asked).toHaveLength(before)
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
   })
 
   it('fails from the command line where it isn’t installed, in its own words', async () => {
+    mkdirSync(join(data, 'althar-worker'), { recursive: true })
+    ask('9.0.0')
     expect(await workerMain(['update'], out)).toBe(1)
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed' })
   })
@@ -675,10 +750,10 @@ describe('its command line, at its edges', () => {
 })
 
 /**
- * What a worker runs now, installed from its release, and a newer release its feed names, as its archive: what an update
+ * What a worker runs now, installed from its release, and a newer release its home names, as its archive: what an update
  * gets, and how many times it got it.
  */
-const newerRelease = async () => {
+const newerRelease = async (fields: Record<string, unknown> = {}, installed: Record<string, unknown> = {}) => {
   const pair = generateKeyPairSync('ed25519')
   const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
   const envelopeOf = (fields: Record<string, unknown>) => {
@@ -712,6 +787,7 @@ const newerRelease = async () => {
       archive: { url: 'https://updates.example/old.tar.gz', sha256: 'b'.repeat(64), bytes: 100 },
       files: 1,
       unpackedBytes: 1,
+      ...installed,
     }),
     { mode: 0o600 },
   )
@@ -725,7 +801,7 @@ const newerRelease = async () => {
   await c({ file: archive, cwd: source, gzip: true, portable: true, noMtime: true }, ['dist', 'althar-worker'])
   const bytes = readFileSync(archive)
   const [major, minor, patch] = HOST_VERSION.split('.').map(Number)
-  const version = `${major}.${minor}.${(patch ?? 0) + 1}`
+  const version = typeof fields.version === 'string' ? fields.version : `${major}.${minor}.${(patch ?? 0) + 1}`
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const manifest = envelopeOf({
     version,
@@ -734,11 +810,13 @@ const newerRelease = async () => {
     files: 2,
     unpackedBytes: 'host'.length + 'worker'.length,
     product: 'worker',
+    ...fields,
   })
-  writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
+  ask(version)
   let downloads = 0
   const fetcher = (async (input: string) => {
-    if (!input.endsWith('.tar.gz')) return new Response(manifest)
+    if (input === manifestAt(version)) return new Response(manifest)
+    if (!input.endsWith('.tar.gz')) return new Response('Not Found', { status: 404 })
     downloads += 1
     return new Response(bytes)
   }) as unknown as typeof fetch
@@ -807,11 +885,20 @@ describe('updating itself to a newer release', () => {
       unpackedBytes: 'host'.length + 'worker'.length,
       product: 'worker',
     })
-    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
+    ask(version)
     const fetcher = (async (input: string) =>
-      input.endsWith('.tar.gz') ? new Response(bytes) : new Response(manifest)) as unknown as typeof fetch
+      input.endsWith('.tar.gz')
+        ? new Response(bytes)
+        : input === manifestAt(version)
+          ? new Response(manifest)
+          : new Response('Not Found', { status: 404 })) as unknown as typeof fetch
+    // Its unit files from a release before this one, its hourly timer among them.
+    mkdirSync(join(config, 'systemd', 'user'), { recursive: true })
+    writeFileSync(join(config, 'systemd', 'user', 'althar-worker-update.timer'), '[Timer]\nOnUnitActiveSec=1h\n')
     await update(out, fetcher)
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
+    // Done with what its home named: the next run of its updater has nothing to move to.
+    expect(existsSync(join(data, 'althar-worker', 'update-to'))).toBe(false)
     const program = join(data, 'althar-worker-program')
     expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
     expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${version}\n`)
@@ -822,6 +909,10 @@ describe('updating itself to a newer release', () => {
     expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain(
       `ExecStart=${join(program, 'current', 'node', 'bin', 'node')} ${join(program, 'current', 'dist', 'althar-worker.js')} update\n`,
     )
+    // No timer: nothing updates it but its home. The old one goes at its check, which each start runs on the new release.
+    await workerMain(['check'], out)
+    expect(existsSync(join(config, 'systemd', 'user', 'althar-worker-update.timer'))).toBe(false)
+    expect(calls).toContainEqual(['disable', '--now', 'althar-worker-update.timer'])
   })
 
   it('keeps a release a task started while it got, says it waits, and switches to it once free without getting it again', async () => {
@@ -831,7 +922,7 @@ describe('updating itself to a newer release', () => {
     const back = withWorkerSystem({
       prepare: async (path) => {
         prepared.push(path)
-        busy = 'althar-agent-war_1.service loaded active running'
+        busy = working
       },
     })
     await update(out, fetcher)
@@ -856,20 +947,233 @@ describe('updating itself to a newer release', () => {
     expect(calls).toContainEqual(['restart', 'althar-worker.service'])
   })
 
-  it('waits under a run its home placed that has no unit yet, its checkout still coming, and switches once it ends', async () => {
-    const { folder, program, version, sha256, fetcher } = await newerRelease()
-    // The run holds the worker from its placement on: no unit of its is up, but the lock it holds can't be taken.
-    let placed = true
-    const back = withWorkerSystem({ alone: async (work) => !placed && (await work()) })
+  it('doesn’t wait on a run’s unit that only holds its folder, its agent gone, and waits while one sets its folder up', async () => {
+    const { program, version, sha256, fetcher } = await newerRelease()
+    // A finished task's run, held open with nothing beside it: its guardian alone in its group.
+    busy = 'althar-agent-war_1.service loaded active running'
+    const beyond: string[] = []
+    let settingUp = true
+    const back = withWorkerSystem({
+      runsBeyondGuardian: async (unit) => {
+        beyond.push(unit)
+        return settingUp
+      },
+    })
+    // Its setup still runs under it: that's work, and the update waits.
     await update(out, fetcher)
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'waiting', version })
-    expect(readlinkSync(join(program, 'current'))).toBe(folder)
-    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
-    placed = false
+    expect(beyond).toContain('althar-agent-war_1.service')
+    // Set up, and its agent come and gone: nothing runs, so it moves.
+    settingUp = false
     await update(out, fetcher)
     back()
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
     expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+    expect(calls).toContainEqual([
+      'list-units',
+      '--state=active',
+      '--plain',
+      '--no-legend',
+      'althar-agent-*',
+      'althar-managed-*',
+      'althar-wpr_*',
+    ])
+  })
+
+  it('reads a run’s unit as busy only where its group holds more than its guardian', async () => {
+    const cgroups = temporary()
+    const group = '/user.slice/user-1000.slice/user@1000.service/app.slice/althar-agent-war_1.service'
+    mkdirSync(join(cgroups, group), { recursive: true })
+    const back = withWorkerSystem({
+      systemctl: async (args) => (args[0] === 'show' && args[1] === 'althar-agent-war_1.service' ? `${group}\n` : ''),
+    })
+    writeFileSync(join(cgroups, group, 'cgroup.procs'), '4242\n')
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(false)
+    writeFileSync(join(cgroups, group, 'cgroup.procs'), '4242\n4250\n')
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(true)
+    // Gone between the list and the look: no group, or none left on disk.
+    expect(await runsBeyondGuardian('althar-agent-war_2.service', cgroups)).toBe(false)
+    rmSync(join(cgroups, group), { recursive: true })
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(false)
+    back()
+  })
+
+  it('goes back to the release before at once where the worker doesn’t stay up on the new one, and doesn’t try it again', async () => {
+    const { folder, program, version, sha256, fetcher, downloads } = await newerRelease()
+    const back = withWorkerSystem({ stays: async () => false })
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'DidNotStart', version })
+    // On the release before again, as it says it is, and started again on it.
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${HOST_VERSION}\n`)
+    expect(calls.filter((one) => one[0] === 'restart')).toHaveLength(2)
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    // Not tried again: the next update holds it back, getting nothing and starting nothing.
+    calls = []
+    await update(out, fetcher)
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({
+      state: 'current',
+      version: HOST_VERSION,
+      held: version,
+      why: 'did-not-start',
+    })
+    expect(downloads()).toBe(1)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+  })
+
+  it('doesn’t move to a release whose worker can’t start here, nor get it again', async () => {
+    const { folder, program, version, sha256, fetcher, downloads } = await newerRelease()
+    const back = withWorkerSystem({ starts: async () => false })
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'DidNotStart', version })
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    await update(out, fetcher)
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current', held: version, why: 'did-not-start' })
+    expect(downloads()).toBe(1)
+  })
+
+  it('moves to an older release where its home runs that one, as one release runs on both', async () => {
+    const { program, sha256, fetcher } = await newerRelease({ version: '0.0.1', sequence: 1 })
+    await update(out, fetcher)
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version: '0.0.1' })
+    expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe('0.0.1\n')
+  })
+
+  it('moves on where an agent signed in here couldn’t be brought for the new release, saying which', async () => {
+    const { program, version, sha256, fetcher } = await newerRelease()
+    const back = withWorkerSystem({ prepare: async () => ['claude-code'] })
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version, missing: ['claude-code'] })
+    expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+  })
+
+  it('updates anyway where the person said to: what runs here stops, and it moves now, said once', async () => {
+    const { program, version, sha256, fetcher } = await newerRelease()
+    busy = working
+    ask(version, true)
+    await update(out, fetcher)
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
+    expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+    // Its runs and the commands run in its tasks' folders stopped before it started again.
+    const stopped = calls.findIndex((one) => one[0] === 'stop')
+    expect(calls[stopped]).toEqual(['stop', 'althar-agent-*', 'althar-wpr_*'])
+    expect(stopped).toBeLessThan(calls.findIndex((one) => one[0] === 'restart'))
+  })
+
+  it('moves anyway only once what runs here is seen stopped: else it runs on, on the release it has', async () => {
+    const { folder, program, version, sha256, fetcher } = await newerRelease()
+    const running = working
+    // systemd refuses the stop, or times out.
+    busy = running
+    ask(version, true)
+    const refused = withWorkerSystem({
+      systemctl: async (args) => {
+        calls.push(args)
+        if (args[0] === 'stop') throw new Error('Job for althar-agent-war_1.service timed out.')
+        return args[0] === 'list-units' ? busy : ''
+      },
+    })
+    await update(out, fetcher)
+    refused()
+    expect(said.at(-1)).toMatchObject({
+      step: 'update',
+      state: 'failed',
+      code: 'NotStopped',
+      message: `The work running there couldn’t be stopped, so the worker runs on ${HOST_VERSION}.`,
+    })
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    // It says it stopped them, but one runs still.
+    calls = []
+    ask(version, true)
+    const survives = withWorkerSystem({
+      systemctl: async (args) => {
+        calls.push(args)
+        return args[0] === 'list-units' ? running : ''
+      },
+    })
+    await update(out, fetcher)
+    survives()
+    expect(said.at(-1)).toMatchObject({ state: 'failed', code: 'NotStopped' })
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
+    // Unpacked all the same, for the next time it's asked.
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(true)
+  })
+
+  it('goes back to the release before where the worker can’t be started on the new one, and says so where it can’t', async () => {
+    const { folder, program, version, sha256, fetcher } = await newerRelease()
+    let restarts = 0
+    const failing = (fails: number) =>
+      withWorkerSystem({
+        systemctl: async (args) => {
+          calls.push(args)
+          if (args[0] === 'restart' && restarts++ < fails) throw new Error('Failed to restart althar-worker.service.')
+          return args[0] === 'list-units' ? busy : ''
+        },
+      })
+    // Its restart refused: back on the release before, started on it, and not tried again.
+    let back = failing(1)
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({
+      state: 'failed',
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, so it went back to ${HOST_VERSION}.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${HOST_VERSION}\n`)
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    expect(readFileSync(join(data, 'althar-worker', 'update-did-not-start'), 'utf8')).toBe(`${version}\n`)
+    // Neither restart taken: pointed back all the same, and said so.
+    rmSync(join(data, 'althar-worker', 'update-did-not-start'))
+    ask(version)
+    restarts = 0
+    back = failing(2)
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, and going back to ${HOST_VERSION} failed: run its update there.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+    // Started, but its state can't be read after: back all the same.
+    rmSync(join(data, 'althar-worker', 'update-did-not-start'))
+    ask(version)
+    const unread = withWorkerSystem({
+      stays: async () => {
+        throw new Error('Failed to get properties: Connection timed out')
+      },
+    })
+    await update(out, fetcher)
+    unread()
+    expect(said.at(-1)).toMatchObject({
+      code: 'DidNotStart',
+      message: `Release ${version} didn’t stay up on this worker, so it went back to ${HOST_VERSION}.`,
+    })
+    expect(realpathSync(join(program, 'current'))).toBe(realpathSync(folder))
+    expect(readFileSync(join(data, 'althar-worker', 'release'), 'utf8')).toBe(`${HOST_VERSION}\n`)
+    expect(existsSync(join(program, `bundle-${sha256}`))).toBe(false)
+  })
+
+  it('takes anyway once: where it can’t move then, a later run waits for its tasks again', async () => {
+    const { folder, program, version, fetcher } = await newerRelease()
+    busy = working
+    ask(version, true)
+    const back = withWorkerSystem({ starts: async () => false })
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'DidNotStart' })
+    expect(readFileSync(join(data, 'althar-worker', 'update-to'), 'utf8')).toBe(`${version}\n`)
+    expect(readlinkSync(join(program, 'current'))).toBe(folder)
+    expect(calls).not.toContainEqual(['stop', 'althar-agent-*', 'althar-wpr_*'])
   })
 
   it('moves a worker installed from a home’s release to the worker’s own of the same release, and only then', async () => {
@@ -925,41 +1229,21 @@ describe('updating itself to a newer release', () => {
       unpackedBytes: 'worker commands'.length + 'worker'.length,
       product: 'worker',
     })
-    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
+    ask(HOST_VERSION)
     const serving = (manifest: string) =>
       (async (input: string) => (input.endsWith('.tar.gz') ? new Response(bytes) : new Response(manifest))) as unknown as typeof fetch
-    // A home's release in the worker's feed is never taken.
+    // A home's release where the worker's is published is never taken.
     await update(out, serving(home))
-    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'failed', code: 'ReleaseRejected' })
     await update(out, serving(own))
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version: HOST_VERSION })
     const program = join(data, 'althar-worker-program')
     expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
     expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain('dist/althar-worker.js update')
     // On its own release now, the same one again is no update.
+    ask(HOST_VERSION)
     await update(out, serving(own))
     expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
-  })
-})
-
-describe.runIf(process.platform === 'linux' && existsSync('/usr/bin/flock'))('the lock its runs hold, as its update takes it', () => {
-  it('is taken only where no run holds it, and holds a run placed meanwhile off until its work is done', async () => {
-    const lock = join(temporary(), 'althar-worker-agent.lock')
-    // A run placed meanwhile, as the worker reserves one: shared, without waiting.
-    const placed = () => spawnSync('/usr/bin/flock', ['--shared', '--nonblock', lock, 'true']).status
-    expect(await holdingRuns(lock, async () => placed() === 1)).toBe(true)
-    expect(placed()).toBe(0)
-    // Made private, as the worker opens it only where it is.
-    expect(statSync(lock).mode & 0o777).toBe(0o600)
-    // A run going: held shared from its placement to its end.
-    const going = spawn('/usr/bin/flock', ['--shared', lock, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', 'pipe', 'ignore'] })
-    await new Promise((resolve) => going.stdout.once('data', resolve))
-    let worked = false
-    expect(await holdingRuns(lock, async () => (worked = true))).toBe(false)
-    expect(worked).toBe(false)
-    going.stdin.end()
-    await new Promise((resolve) => going.once('exit', resolve))
-    expect(await holdingRuns(lock, async () => (worked = true))).toBe(true)
   })
 })
 
@@ -1347,6 +1631,13 @@ describe('its agents, every one Althar runs', () => {
     writeFileSync(join(ready, 'node', 'bin', 'node'), `#!/bin/sh\nprintf '%s' "$2" > '${asked}'\n`, { mode: 0o700 })
     await prepareRelease(ready)
     expect(readFileSync(asked, 'utf8')).toBe('prepare')
+    // The agents it couldn't bring, said one a line, whether it ends well, as it does now, or fails, as releases before did.
+    const failedLine = JSON.stringify({ protocol: 1, step: 'prepare', state: 'failed', agent: 'codex', code: 'CannotDownload' })
+    writeFileSync(join(ready, 'node', 'bin', 'node'), `#!/bin/sh\necho '${failedLine}'\n`, { mode: 0o700 })
+    expect(await prepareRelease(ready)).toEqual(['codex'])
+    writeFileSync(join(ready, 'node', 'bin', 'node'), `#!/bin/sh\necho '${failedLine}'\nexit 1\n`, { mode: 0o700 })
+    expect(await prepareRelease(ready)).toEqual(['codex'])
+    // One that couldn't run at all.
     writeFileSync(join(ready, 'node', 'bin', 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
     await expect(prepareRelease(ready)).rejects.toThrow()
   })
@@ -1429,6 +1720,33 @@ describe('its agents, every one Althar runs', () => {
     }
   })
 
+  it('fails the home’s check where an agent signed in here couldn’t start, but not for one that can’t say it is', async () => {
+    let signedIn: boolean | 'unknown' = true
+    const back = withWorkerSystem({
+      agents: () => [{ id: 'codex' as const, definition: agents.codex, program: '/opt/codex', installed: true, downloadable: true }],
+      signedIn: async () => signedIn,
+      check: { ...checking, startAgent: async () => Promise.reject(new Error('Not logged in.')) },
+    })
+    try {
+      await install(release(), out)
+      // Signed in, yet it couldn't start: the worker checks again before long, with its words said meanwhile.
+      expect(await workerMain(['check', '--agents', 'codex'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({
+        step: 'check',
+        agents: [{ id: 'codex', signedIn: true, started: false, message: 'Not logged in.' }],
+      })
+      expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toContain('agent\tcodex\tfails\tNot logged in.')
+      // One that can't say whether it's signed in isn't, where it doesn't start: nothing to check again for.
+      signedIn = 'unknown'
+      expect(await workerMain(['check', '--agents', 'codex'], out)).toBe(0)
+      // Asked by no home, the check says what it found, and succeeds.
+      signedIn = true
+      expect(await workerMain(['check'], out)).toBe(0)
+    } finally {
+      back()
+    }
+  })
+
   it('readies the programs of the agents signed in here, and says one it couldn’t', async () => {
     const codex = { installed: false }
     let fails = false
@@ -1452,7 +1770,8 @@ describe('its agents, every one Althar runs', () => {
       codex.installed = false
       fails = true
       said = []
-      expect(await workerMain(['prepare'], out)).toBe(1)
+      // Said, and no failure of the command's: the updater moves without it, and the check brings it later.
+      expect(await workerMain(['prepare'], out)).toBe(0)
       expect(said.at(-1)).toMatchObject({ step: 'prepare', state: 'failed', agent: 'codex', message: 'npm couldn’t be reached.' })
     } finally {
       back()
@@ -1523,7 +1842,7 @@ describe('its agents, every one Althar runs', () => {
       files: 9,
       unpackedBytes: 1000,
     })
-    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://u.example/manifest.json', { mode: 0o600 })
+    ask(version)
     const asked: string[] = []
     const fetcher = (async (input: string) => {
       asked.push(input)
@@ -1588,7 +1907,7 @@ describe('whether it reaches its home', () => {
     })
   })
 
-  it('gives it the addresses its home has now first, and starts its service again on them where that changed them', async () => {
+  it('gives it the addresses its home has now first, and starts its service where it isn’t running, never again where it is', async () => {
     enrolledAt(['192.168.1.24:6770'])
     const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: ['10.0.4.17'], tailscale: true }) })
     try {
@@ -1599,7 +1918,9 @@ describe('whether it reaches its home', () => {
     const lines = readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8').split('\n')
     expect(lines.slice(3, 5)).toEqual(['100.88.12.7:6770', '192.168.1.24:6770'])
     expect(said.at(-1)).toMatchObject({ step: 'reach', refreshed: true, tried: [{ result: 'answered' }, { result: 'answered' }] })
-    expect(calls).toContainEqual(['restart', 'althar-worker.service'])
+    // It reads them as it tries its home next: one running, perhaps holding runs it kept going, isn't started again.
+    expect(calls).toContainEqual(['start', 'althar-worker.service'])
+    expect(calls).not.toContainEqual(['restart', 'althar-worker.service'])
     // The same again changes nothing, and starts nothing.
     calls = []
     const again = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
@@ -1612,7 +1933,7 @@ describe('whether it reaches its home', () => {
     expect(calls).toEqual([])
   })
 
-  it('tries, writes and restarts nothing where it is enrolled as another worker now, as with another home', async () => {
+  it('tries, writes and starts nothing where it is enrolled as another worker now, as with another home', async () => {
     enrolledAt(['10.9.9.9:6770'])
     const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
     try {

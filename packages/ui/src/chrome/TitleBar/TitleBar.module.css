@@ -36,7 +36,7 @@
 .drawn i {
   visibility: visible;
   background: var(--traffic);
-  transition: background var(--base) var(--ease);
+  transition: background var(--fast) var(--ease);
 }
 .bar:hover .drawn i:nth-child(1) {
   background: #e0685c;

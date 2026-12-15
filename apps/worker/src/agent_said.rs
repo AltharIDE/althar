@@ -85,6 +85,8 @@ pub(crate) struct HelperLink {
     to: watch::Sender<Option<mpsc::Sender<AgentWorkerFrame>>>,
     /// Its serving ended: nothing more of it goes, and it isn't taken up again.
     ended: AtomicBool,
+    /// Its home has its end, and all it said before it: nothing of it need go again.
+    heard: watch::Sender<bool>,
 }
 
 impl HelperLink {
@@ -94,6 +96,7 @@ impl HelperLink {
             input: AtomicU64::new(0),
             to: watch::channel(Some(to)).0,
             ended: AtomicBool::new(false),
+            heard: watch::channel(false).0,
         })
     }
 
@@ -125,6 +128,16 @@ impl HelperLink {
     /// Taken up on a stream: what it holds goes there, from where its home's copy stops (`Said::again_from`).
     pub(crate) fn attach(&self, to: mpsc::Sender<AgentWorkerFrame>) {
         self.to.send_replace(Some(to));
+    }
+
+    /// Its home says it has its end (`managed_ended`).
+    pub(crate) fn heard_end(&self) {
+        self.heard.send_replace(true);
+    }
+
+    /// Settles once its home says it has its end.
+    pub(crate) async fn end_heard(&self) {
+        let _ = self.heard.subscribe().wait_for(|heard| *heard).await;
     }
 
     pub(crate) fn end(&self) {

@@ -33,7 +33,7 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
       SELECT 'conversation:' || t.id AS id, 'conversation' AS kind, t.project_id, t.id AS thread_id, NULL AS task_id, NULL AS item_id,
         p.name || '’s conversation' AS title, '' AS body, '' AS ref, NULL AS url, t.created_at AS changed_at, '' AS state
       FROM threads t JOIN projects p ON p.id = t.project_id
-      WHERE t.kind = 'coordinator' AND p.archived_at IS NULL AND t.id > ${conversation}
+      WHERE t.kind = 'coordinator' AND p.archived_at IS NULL AND p.kind = 'repository' AND t.id > ${conversation}
       ORDER BY t.id LIMIT ${room()}`)),
     )
   const link = cursor('link:')

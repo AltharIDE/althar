@@ -986,6 +986,12 @@ export const NoticeItem = Schema.Struct({
     severity: Schema.Literals(['info', 'warning', 'error']),
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
+    /**
+     * Which sentence this is, so the window says it in its language. `key` names it; `with` is what the sentence places,
+     * such as a host's name. Absent from a notice an agent wrote, and from one a home wrote before there was a key:
+     * `title` and `description` stay the English either way.
+     */
+    copy: Schema.optional(Schema.Struct({ key: Schema.String, with: Schema.optional(Schema.Record(Schema.String, Schema.String)) })),
     /** What the line is built on, kept apart from it: a host's raw answer, pretty-printed, drawn folded under "Details". */
     details: Schema.optional(Schema.String),
     /**
@@ -1852,6 +1858,18 @@ export const TaskCard = Schema.Struct({
    * resolves conflicts: why, in a sentence, beside Look again (ADR-030).
    */
   conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Its lead's last work on its worker hasn't come home, and the worker still has it: why, in a sentence. Nothing of it
+   * ships, merges or is pushed, nor its folder removed, until it has. Without it, the home's copy is all of its work, or
+   * all of it there will be (a home of the release before never says).
+   */
+  notHome: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Its worker isn't connected, which is why: its work comes home by itself once it is, with nothing for the person to try,
+   * so its task says so with no Try again, since when it has been away: what the person put aside of one outage stays
+   * aside for it alone. Absent from a home of the release before, which offered Try again for each.
+   */
+  notHomeAwaySince: Schema.optional(Schema.String),
   /**
    * When the person kept it for later, as the store has it, whatever phase it reads in (one kept whose pull request opened
    * since reads ready): its kept row says when, and a saved card is checked by it. Null or absent where it isn't kept.
@@ -2758,6 +2776,10 @@ export const StuckStep = Schema.Struct({
   provider: Schema.optional(Schema.String),
   /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
   cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
+  /** For Ship's push refused where it went to a pull request open already: which, by name (PR #1533), as nothing was opening. */
+  into: Schema.optional(Schema.String),
+  /** For Ship's push refused as its pull request is in the merge queue: trying again takes it out of the queue, then pushes. */
+  queued: Schema.optional(Schema.Boolean),
 })
 export type StuckStep = typeof StuckStep.Type
 

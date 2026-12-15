@@ -359,6 +359,7 @@ export const BITBUCKET_DC_HOSTING: Hosting = {
   mergesAtHead: true,
   autoMergesAtHead: false,
   rerunsWhole: false,
+  gitSignIn: null,
   // A user is mentioned by their name, quoted where it has more than a handle's letters: `@jane` or `@"jane.doe"`.
   mentions: (body, login) => mentioned(body, login) || mentionedQuoted(body, login),
   // None it knows: a bot that pushed to the pull request is one all the same.

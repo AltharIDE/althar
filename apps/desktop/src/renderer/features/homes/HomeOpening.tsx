@@ -1,6 +1,7 @@
 import { TitleBar } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Problem } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { HomesHost, RemoteHome } from '../../../homes/homes'
 import type { Host } from '../../data/Services'
@@ -8,6 +9,8 @@ import { useHostChrome } from '../../shared/window/useWindowChrome'
 import { Chip } from './HomeConnections'
 import { Working } from './ConnectHome'
 import s from './Homes.module.css'
+
+const text = words.app.connections.homeOpening
 
 /*
  * A home's window before it first connects: the home's name and host, and
@@ -28,14 +31,14 @@ export function HomeOpening({ host, homes, home, problem }: { host: Host; homes:
         <span className={s.target}>{home.ssh?.target ?? home.https?.origin ?? ''}</span>
         <div className={s.openingState}>
           {problem === null ? (
-            <Working>{home.https === undefined ? 'Connecting over SSH…' : 'Connecting securely…'}</Working>
+            <Working>{home.https === undefined ? text.overSsh : text.securely}</Working>
           ) : (
             <>
               <Problem size="small">{problem}</Problem>
               <span className={s.openingActions}>
-                <Button onClick={() => host.window('back')}>Go back</Button>
+                <Button onClick={() => host.window('back')}>{text.goBack}</Button>
                 <Button variant="signal" onClick={() => void homes.reconnect().catch(() => undefined)}>
-                  Try again
+                  {text.tryAgain}
                 </Button>
               </span>
             </>

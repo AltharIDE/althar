@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
@@ -121,16 +122,33 @@ export const USAGE_WARN_AT = [50, 25, 10, 5] as const
 /** Shared by the runtime and the window's optimistic settings. */
 export const rotatesAccounts = (strategy: AccountStrategy): boolean => strategy !== 'first'
 
-/** Each kind of request in words, as an always answer keeps it: "Always allow ___", in the window and on the home's page. */
+/**
+ * Each kind of request in words, as an always answer keeps it: "Always allow ___", in the window and on the home's page.
+ * Each is read as it is asked for, since a process chooses its locale after this module loads.
+ */
 export const ruleKindWords = {
-  'default-branch': 'pushes to the default branch',
-  'force-push': 'force pushes',
-  'many-branches': 'pushes of every branch, tags or a pattern of branches',
-  'delete-branch': 'deleting branches that aren’t the task’s',
-  deploy: 'deploying and publishing',
-  outside: 'writing outside the task’s worktree',
-  speak: 'posting for you',
-} as const satisfies Record<RuleKind, string>
+  get 'default-branch'() {
+    return words.errors.work.ruleKinds['default-branch']
+  },
+  get 'force-push'() {
+    return words.errors.work.ruleKinds['force-push']
+  },
+  get 'many-branches'() {
+    return words.errors.work.ruleKinds['many-branches']
+  },
+  get 'delete-branch'() {
+    return words.errors.work.ruleKinds['delete-branch']
+  },
+  get deploy() {
+    return words.errors.work.ruleKinds.deploy
+  },
+  get outside() {
+    return words.errors.work.ruleKinds.outside
+  },
+  get speak() {
+    return words.errors.work.ruleKinds.speak
+  },
+} satisfies Record<RuleKind, string>
 
 /** The decision presented in a security-key ceremony for a restricted HTTPS client. */
 export const PermissionApproval = Schema.Struct({

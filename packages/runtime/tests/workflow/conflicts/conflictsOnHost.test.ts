@@ -152,6 +152,30 @@ describe('a conflict its pull request’s host reports', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
+  // #1380's thread said in red that Althar "couldn't push the merge", where its commits only waited for Ship, as they do.
+  it.live('says plainly that a merge held for Ship goes up with it, never that its push failed', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, () => PASSED)
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '[lead:resolve]')
+      const pushed = git(bare, 'rev-parse', 'althar/add-a-retry')
+      // Its commits held for Ship from the moment its round begins, as a turn the person's word began holds them.
+      const sql = yield* SqlClient.SqlClient
+      yield* sql.unsafe(`CREATE TRIGGER held_for_ship AFTER INSERT ON conflict_resolutions BEGIN
+        UPDATE workspaces SET held_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_id = NEW.task_id; END`)
+      moveHostMainOn(working, bare)
+      const title = 'The lead resolved the conflict with main, in change.txt. It goes up with Ship.'
+      yield* titled(threadId, title)
+      const said = (yield* notices(threadId)).filter((notice) => notice.title?.startsWith('The lead resolved') === true)
+      assert.deepStrictEqual(
+        said.map((notice) => [notice.title, notice.severity, notice.description]),
+        [[title, 'info', undefined]],
+      )
+      assert.strictEqual((yield* rounds(taskId))[0]?.state, 'resolved')
+      assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), pushed)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   it.live('asks nothing where the branch here merges cleanly, whatever the host says', () => {
     const { working, bare } = hosted()
     let heard = 0

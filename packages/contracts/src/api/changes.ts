@@ -148,6 +148,12 @@ export const ChangesApi = RpcGroup.make(
   /** Pushes the default branches a task merged into here to the remotes they follow, with the person's own git sign-in. */
   command('PushHere', { taskId: Schema.String }, Schema.Void),
   /**
+   * Has a task's worker push its branch again, with the worker's own git
+   * sign-in, and takes it into the home's copy: Try again, where the last
+   * push from there failed and its card says why.
+   */
+  command('PushFromWorker', { taskId: Schema.String }, Schema.Void),
+  /**
    * Pushes a task's branch, in each repository without a pull request, to
    * that repository's remote, up to the commit the person saw in each, with
    * their own git sign-in: no connection needed, and nothing opened there.

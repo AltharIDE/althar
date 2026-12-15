@@ -676,12 +676,21 @@ export class PlanUsage extends Context.Service<
             })
           })
 
+        /* The agents turned off as a whole; none where the store can't say. */
+        const turnedOff = agentsOff.pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        )
+
         const readAll = (force: boolean, only?: ReadonlyArray<string>, afterLimit = false, background = false) =>
           Effect.gen(function* () {
             yield* hydrate
             const now = yield* Clock.currentTimeMillis
             let read = 0
+            const off = yield* turnedOff
             for (const entry of agents.list) {
+              // Turned off, it is neither shown nor asked: no server of its own started, no sign-in of its read.
+              if (off.includes(entry.definition.id)) continue
               // Each account at once: one agent slow to answer (up to its timeout) holds up none of the others.
               const due = (yield* accounts.of(entry.definition.id)).filter((account) => {
                 if (only !== undefined && !only.includes(account.id)) return false
@@ -715,6 +724,8 @@ export class PlanUsage extends Context.Service<
                     // because another read may have started while the idle and limit checks were in flight.
                     const last = asked.get(account.id)
                     if (!afterLimit && last !== undefined && now - last < Duration.toMillis(options.kept ?? (force ? LEAST : KEPT))) return
+                    // Asked again here: an agent may have been turned off while those before it were still being read.
+                    if ((yield* turnedOff).includes(account.agentId)) return
                     asked.set(account.id, now)
                     yield* readAccount(account, only !== undefined, afterLimit, force && !afterLimit)
                   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read plan usage', cause))),
@@ -739,12 +750,10 @@ export class PlanUsage extends Context.Service<
           const list: AccountUsage[] = []
           const endings: SignInEnding[] = []
           const warned = yield* warnedAll
-          // An agent the person turned off is never one to sign in to again: its sign-in ending warns of nothing.
-          const off = yield* agentsOff.pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          )
+          const off = yield* turnedOff
           for (const entry of agents.list) {
+            // An agent the person turned off has no plan to show, and is never one to sign in to again.
+            if (off.includes(entry.definition.id)) continue
             const all = yield* accounts.of(entry.definition.id)
             for (const account of all) {
               // Rendering a timer's result must not itself start OpenCode's expensive sign-in listing. A read or an
@@ -756,7 +765,7 @@ export class PlanUsage extends Context.Service<
               // A sign-in that ends within its last days, read with its account, warns once at each stage (signInEnding.ts); one
               // whose check already says signed out has ended, so the bar never says "ends by" beside a signed-out row.
               const stage = warning(check.endsAt, warned.get(warnedKey(account.id)), now, check.status === 'signed_out')
-              if (check.endsAt !== undefined && stage !== undefined && !off.includes(entry.definition.id))
+              if (check.endsAt !== undefined && stage !== undefined)
                 endings.push({
                   agentId: entry.definition.id,
                   agentName: entry.definition.name,

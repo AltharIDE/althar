@@ -445,7 +445,7 @@ export interface ChangeWords {
 export interface MergeWays {
   /** GitHub's or Bitbucket Cloud's merge queue on the branch, or GitLab's merge trains on the project; null where it has none. */
   readonly queue: 'merge_queue' | 'merge_train' | null
-  /** The host merges a change itself once its checks pass, as Althar asks: GitLab's, and Data Center's from 8.15. */
+  /** The host merges a change itself once its checks pass, as Althar asks: GitHub's where the repository allows it, GitLab's, and Data Center's from 8.15. */
   readonly autoMerge: boolean
   /** What the server said it is, where that decided the above: GitLab's version and tier, Data Center's version. */
   readonly server: string | null
@@ -656,10 +656,20 @@ export interface Hosting {
   readonly themedPictures: boolean
   /** A merge can be held to the head the person saw: not Bitbucket Cloud's, whose API merges what the branch holds. */
   readonly mergesAtHead: boolean
-  /** Its auto-merge, where `mergeWays` says it has one, is held to the head it was turned on at: not Data Center's, which takes no version. */
+  /**
+   * Its auto-merge, where `mergeWays` says it has one, is held to the head it was turned on at, to its landing: not Data
+   * Center's, which takes no version, nor GitHub's, which checks the head only as it is turned on, and stays on through a
+   * later push by anyone who may write. A press of the person's, which approves one head, merges plainly there.
+   */
   readonly autoMergesAtHead: boolean
   /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
   readonly rerunsWhole: boolean
+  /**
+   * The commands that sign another computer's git in to it with the person's own account, in order, as a worker that
+   * fetches a project's repository needs (`gh auth login`, then `gh auth setup-git`); null where it has no command line
+   * that does, and the person signs git in their own way there.
+   */
+  readonly gitSignIn: ReadonlyArray<string> | null
   /**
    * Whether a comment's words mention an account, by its login as the host gives it (`Person.login`), as the host reads a
    * mention: `@` and its handle, in any case, which on GitHub is an app's login without `[bot]` (`@claude` for

@@ -1,5 +1,6 @@
 import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient, refusedAs } from '@althar/contracts'
 import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
+import { datesIn, words } from '@althar/words'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
@@ -15,6 +16,8 @@ import { useNow } from '../../shared/words/time'
  * refusal comes back in the window's words for its code, else in the home's.
  */
 
+const text = words.app.connections.pairing
+
 const STATUS_EVERY = 1_500
 const ACCESS = ['phones', 'access'] as const
 const DEVICES = ['phones', 'devices'] as const
@@ -27,7 +30,7 @@ const problemOf = (error: unknown) => {
       : error instanceof Error
         ? error.message
         : ''
-  return said !== '' ? said : 'The home didn’t answer. Try again.'
+  return said !== '' ? said : text.noAnswer
 }
 /**
  * Refusals that trying again won't change: this window may not make codes, as its home says, or as its own client says
@@ -38,9 +41,9 @@ const refused = (error: unknown) => refusedAs(error, 'Forbidden') || refusedAs(e
 /** When a device paired, in words: Today, Yesterday, or the day. */
 export const pairedWords = (createdAt: string, now: string) => {
   const day = (iso: string) => new Date(iso).toDateString()
-  if (day(createdAt) === day(now)) return 'Today'
-  if (day(createdAt) === day(new Date(Date.parse(now) - 86_400_000).toISOString())) return 'Yesterday'
-  return new Date(createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  if (day(createdAt) === day(now)) return text.today
+  if (day(createdAt) === day(new Date(Date.parse(now) - 86_400_000).toISOString())) return text.yesterday
+  return new Date(createdAt).toLocaleDateString(datesIn, { day: 'numeric', month: 'short' })
 }
 
 export const phoneOf = (device: RegisteredClient, now: string, fresh: ReadonlySet<string>): PairedPhone => ({
@@ -215,15 +218,17 @@ export function usePairing(onPaired: (deviceId: string) => void) {
                   : { kind: 'waiting', code: code.code, link: code.link, left }
   // Where phones reach the home, in a line: This Mac's by its name on the Wi-Fi.
   const host = access.data?.origin == null ? null : new URL(access.data.origin).hostname
-  const reach =
-    host === null ? null : host.endsWith('.local') ? `Phones on the same Wi-Fi reach it, at ${host}.` : `Phones reach it at ${host}.`
+  const reachSaid = (anywhere: boolean) =>
+    host === null ? null : host.endsWith('.local') ? text.sameWifi(host, anywhere) : text.reach(host, anywhere)
   // Offered wherever phones are kept let in, the listener open or not (it may have failed to start).
   const on = access.data?.on === true && access.data.switchable
   return {
     state,
     letIn: () => letting.mutate(),
     again,
-    reach,
+    reach: reachSaid(false),
+    /** The same, where the relay is on too. */
+    reachAnywhere: reachSaid(true),
     ...(on ? { shutOut: () => shutting.mutate() } : {}),
     shutProblem,
   }

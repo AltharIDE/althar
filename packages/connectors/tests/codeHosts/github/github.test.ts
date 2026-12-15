@@ -239,8 +239,6 @@ describe('GitHub as a code host', () => {
       const open = yield* host.change(repository, 12)
       yield* host.merge(repository, open, { method: 'merge' })
       assert.deepStrictEqual(sent.find((request) => request.method === 'PUT')?.body, { merge_method: 'merge', sha: 'abc' })
-      // GitHub's own auto-merge isn't how Althar merges.
-      assert.strictEqual((yield* Effect.flip(host.merge(repository, open, { auto: true }))).reason, 'rejected')
       enabled = true
       assert.deepStrictEqual(yield* host.mergeWays(repository, 'main'), { queue: 'merge_queue', autoMerge: false, server: null })
       assert.deepStrictEqual(variablesOf(sent.at(-1)), { owner: 'meridian', name: 'api', branch: 'main' })
@@ -254,6 +252,73 @@ describe('GitHub as a code host', () => {
       assert.isNull((yield* none.host.mergeWays(repository, 'main')).queue)
       const server = github([['POST', `${API}/graphql`, { json: { errors: [{ message: "Field 'mergeQueue' doesn't exist" }] } }]])
       assert.isNull((yield* server.host.mergeWays(repository, 'main')).queue)
+    }),
+  )
+
+  it.effect('merges with GitHub’s own auto-merge where the repository allows it, as gh pr merge --auto does', () =>
+    Effect.gen(function* () {
+      let state = 'BLOCKED'
+      let allowed = true
+      let autoMerge: unknown = null
+      const { host, sent } = github([
+        ['PUT', `${REPO}/pulls/12/merge`, { json: { merged: true } }],
+        ['GET', `${REPO}/pulls/12`, () => ({ json: pull({ draft: false, auto_merge: autoMerge }) })],
+        [
+          'POST',
+          `${API}/graphql`,
+          (request) => {
+            const query = JSON.stringify(request.body)
+            if (query.includes('mergeQueue(branch')) return { json: { data: { repository: { autoMergeAllowed: true, mergeQueue: null } } } }
+            if (query.includes('enablePullRequestAutoMerge')) {
+              autoMerge = { enabled_by: { login: 'you' }, merge_method: 'squash' }
+              return { json: { data: { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { enabledAt: 'now' } } } } } }
+            }
+            if (query.includes('disablePullRequestAutoMerge')) {
+              autoMerge = null
+              return { json: { data: { disablePullRequestAutoMerge: { pullRequest: { id: 'PR_1' } } } } }
+            }
+            if (query.includes('mergeStateStatus'))
+              return {
+                json: {
+                  data: {
+                    repository: {
+                      autoMergeAllowed: allowed,
+                      pullRequest: { mergeStateStatus: state, autoMergeRequest: autoMerge === null ? null : { enabledAt: 'now' } },
+                    },
+                  },
+                },
+              }
+            return queueAnswer()
+          },
+        ],
+      ])
+      // A branch with no queue, in a repository that allows auto-merge, has it; one that doesn't allow it has none.
+      assert.deepStrictEqual(yield* host.mergeWays(repository, 'main'), { queue: null, autoMerge: true, server: null })
+      const off = github([['POST', `${API}/graphql`, { json: { data: { repository: { autoMergeAllowed: false, mergeQueue: null } } } }]])
+      assert.isFalse((yield* off.host.mergeWays(repository, 'main')).autoMerge)
+      // Waiting on GitHub's rules (a required check that hasn't reported, a review): auto-merge on, at the head read, by the
+      // method asked, and nothing merged by Althar.
+      const open = yield* host.change(repository, 12)
+      assert.isFalse(open.autoMerge)
+      assert.deepInclude(yield* host.merge(repository, open, { method: 'squash', auto: true }), { state: 'open', autoMerge: true })
+      const enabling = sent.find((request) => (JSON.stringify(request.body) ?? '').includes('enablePullRequestAutoMerge'))
+      assert.deepStrictEqual(variablesOf(enabling), { id: 'PR_1', head: 'abc', method: 'SQUASH' })
+      assert.isFalse(sent.some((request) => request.method === 'PUT'))
+      // Read back, it says so; leaving the line turns it off.
+      assert.isTrue((yield* host.change(repository, 12)).autoMerge)
+      assert.deepInclude(yield* host.leaveQueue(repository, open), { autoMerge: false })
+      assert.isTrue(sent.some((request) => (JSON.stringify(request.body) ?? '').includes('disablePullRequestAutoMerge')))
+      assert.isFalse((yield* host.change(repository, 12)).autoMerge)
+      // One GitHub would merge now merges at once, at its head, as GitHub refuses auto-merge for it.
+      state = 'CLEAN'
+      assert.strictEqual((yield* host.merge(repository, open, { method: 'squash', auto: true })).state, 'merged')
+      assert.deepStrictEqual(sent.find((request) => request.method === 'PUT')?.body, { merge_method: 'squash', sha: 'abc' })
+      assert.strictEqual(sent.filter((request) => (JSON.stringify(request.body) ?? '').includes('enablePullRequestAutoMerge')).length, 1)
+      // Turned off in the repository since it was read: refused, and not merged plainly instead.
+      allowed = false
+      const puts = sent.filter((request) => request.method === 'PUT').length
+      assert.strictEqual((yield* Effect.flip(host.merge(repository, open, { auto: true }))).reason, 'rejected')
+      assert.strictEqual(sent.filter((request) => request.method === 'PUT').length, puts)
     }),
   )
 

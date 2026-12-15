@@ -199,13 +199,19 @@
   position: relative;
   z-index: 3;
 }
+/* One column as wide as the lines' own space: a label that is too long truncates there, never under the picker. */
 .lines {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   line-height: 1.3;
 }
 .label {
   justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13.5px;
   font-weight: 550;
   color: var(--t-1);
@@ -254,6 +260,34 @@
   color: var(--t-1);
   white-space: nowrap;
 }
+/*
+ * The ending's label keeps its own width. Beside it, its name and its branch share a line, the branch going under the name
+ * where they don't both fit, and both under the label where there is no room beside it. A name or a branch longer than a
+ * whole line truncates.
+ */
+.row:has(.truncating) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.row:has(.truncating) .lines {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.truncating {
+  flex: 1 1 150px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.truncating > .words {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.towardIn > .into {
+  flex: none;
+}
 .effort {
   font-weight: 400;
   color: var(--t-2);
@@ -275,15 +309,23 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
   font-weight: 400;
 }
 .into {
   color: var(--t-3);
 }
+/* A row of its own, so a long name truncates and the chevron stays. */
 .branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
-  max-width: 220px;
+  max-width: min(220px, 100%);
   margin: 0;
+}
+.branch > span:last-child {
+  flex: none;
 }
 
 /* The dotted line, from each node's centre to the next one's. While the node below is chosen its dots run toward it; once that node is in, it draws in dark from the top. */

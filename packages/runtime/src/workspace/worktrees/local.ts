@@ -168,6 +168,19 @@ const lockingCheckouts = <A, E, R>(paths: ReadonlyArray<string>, effect: Effect.
     .reduceRight<Effect.Effect<A, E, R>>((inner, key) => checkoutLocks.withLock(key, inner), effect)
 
 /**
+ * The checkouts of a task's repositories here, held while something changes its folders in place (pointed at another
+ * branch to work toward, workflow/changes/changePublishing.ts): as taking one and giving one back hold them, so a Local
+ * task's checkout is never given back between a look at the branch it is on and git's work on it.
+ */
+export const holdingCheckoutsOf = <A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(spotsOf(taskId), (spots) =>
+    lockingCheckouts(
+      spots.map((spot) => spot.repository),
+      effect,
+    ),
+  )
+
+/**
  * The checkouts, then the task's folders, held while its workspaces move
  * between a worktree and its checkout: a worktree removed for the move,
  * before its row says the task is in the checkout, is never taken for one

@@ -82,7 +82,7 @@ jobs:
           # Measured for coverage: a lapsed test runs here, failing nothing, so what it covers still counts.
           lapsed: run
       - env:
-          PACKAGES: packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/persistence-sqlite packages/provider-adapters packages/skills packages/testing apps/cli
+          PACKAGES: packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/words packages/persistence-sqlite packages/provider-adapters packages/skills packages/testing apps/cli
         run: |
           failed=''
           for package in $PACKAGES; do
@@ -324,7 +324,7 @@ jobs:
             packages: packages/runtime
             shard: 6/6
           - part: packages
-            packages: packages/provider-adapters packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/persistence-sqlite packages/ui
+            packages: packages/provider-adapters packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/words packages/persistence-sqlite packages/ui
     defaults:
       run:
         shell: bash

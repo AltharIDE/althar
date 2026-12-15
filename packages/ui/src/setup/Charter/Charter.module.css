@@ -176,7 +176,12 @@
   box-shadow: 0 0 0 1px var(--line-3);
   color: var(--t-2);
   opacity: 0;
-  transition: opacity var(--fast) var(--ease);
+  /* the IconButton's own, and the fade */
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .token:hover .remove,
 .token:focus-within .remove {

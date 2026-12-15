@@ -145,3 +145,41 @@ export const SteppingBack: Story = {
     await expect(args.onClose).toHaveBeenCalledOnce()
   },
 }
+
+/** One dialog handing on to the next in one press, as Homes hands on to Connect a home: the next is there at once, with nothing of the first fading behind it. */
+export const HandingOn: Story = {
+  args: { title: 'Homes', description: 'Where your tasks run.', actions: undefined },
+  render: function HandingOn(args) {
+    const [shown, setShown] = useState<'none' | 'homes' | 'connect'>('none')
+    return (
+      <>
+        <Button onClick={() => setShown('homes')}>Homes</Button>
+        {shown === 'homes' && (
+          <Dialog
+            {...args}
+            onClose={() => setShown('none')}
+            actions={<Button onClick={() => setShown('connect')}>Connect a home</Button>}
+          />
+        )}
+        {shown === 'connect' && (
+          <Dialog
+            {...args}
+            key="connect"
+            title="Connect a home"
+            description="A computer of yours, over SSH."
+            onClose={() => setShown('none')}
+            actions={<Button onClick={() => setShown('none')}>Done</Button>}
+          />
+        )}
+      </>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(document.body)
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Homes' }))
+    const homes = await page.findByRole('dialog', { name: 'Homes' })
+    await userEvent.click(within(homes).getByRole('button', { name: 'Connect a home' }))
+    await page.findByRole('dialog', { name: 'Connect a home' })
+    await expect(page.queryByText('Where your tasks run.')).toBeNull()
+  },
+}

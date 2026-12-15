@@ -23,6 +23,9 @@
 .project:hover {
   background: var(--n-3);
 }
+.project:active {
+  background: var(--pressed-paper);
+}
 .name {
   min-width: 0;
   overflow: hidden;

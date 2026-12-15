@@ -16,6 +16,13 @@ import { listeners } from '../../kit/background/listeners'
  * something reads the store and the change feed.
  */
 
+/**
+ * Who stops a turn, as it says when it does (`Sessions.interrupt`): the person; a task's stop, by the coordinator or a
+ * lead (`stop_task`); Althar for a stall, to tell the agent something now; Althar for a command repeated over and over;
+ * Althar while the agent can't reach its service.
+ */
+export type TurnStopper = 'person' | 'task_stop' | 'stall' | 'loop' | 'connection'
+
 export type LiveEvent =
   | { readonly _tag: 'Agent'; readonly threadId: string; readonly event: SessionEvent }
   /** A message or thought as far as it has streamed, whole each time, keyed by the thread item it will be. */
@@ -88,6 +95,13 @@ export type LiveEvent =
       readonly failure?: string
       /** Why the agent stopped, as it said: `max_tokens` when its output ran out, say. */
       readonly stopReason?: string
+      /**
+       * Who stopped a turn that was interrupted, as whoever stopped it named itself (`TurnStopper`), or the agent on its
+       * own; none where nothing said, as in what an older release owed. `refused` is the refusal that ended the agent's
+       * turn, where one did.
+       */
+      readonly stoppedBy?: TurnStopper | 'agent'
+      readonly refused?: string
     }
   | {
       readonly _tag: 'AttentionNeeded'
@@ -111,7 +125,7 @@ export type Watched = Exclude<WatchEvent, { readonly _tag: 'Changed' }>
 /**
  * What a client watching is sent of an event: an agent's message or thought
  * as far as it has streamed, a command's output, how full an agent's context
- * is, and what the runtime sends whole as it changes. Nothing of the rest,
+ * is, that its commands changed, and what the runtime sends whole as it changes. Nothing of the rest,
  * which is the runtime's own.
  */
 export const watchedOf = (event: LiveEvent): Watched | undefined => {
@@ -129,6 +143,7 @@ export const watchedOf = (event: LiveEvent): Watched | undefined => {
     case 'Output':
       return { _tag: 'Output', threadId: event.threadId, itemId: event.itemId, text: event.text, dropped: event.dropped }
     case 'Agent':
+      if (event.event._tag === 'CommandsSeen') return { _tag: 'Commands', threadId: event.threadId }
       return event.event._tag === 'ContextUsage'
         ? { _tag: 'Context', threadId: event.threadId, used: event.event.used, size: event.event.size }
         : undefined

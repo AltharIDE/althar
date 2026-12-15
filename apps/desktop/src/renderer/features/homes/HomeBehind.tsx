@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { homeWelcomeText, UpdateHome } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import { LAST_WITHOUT_SETTING_UP } from '../../../homes/homes'
 import { useHomeName, useHomeUpdating } from './useHomes'
@@ -20,43 +21,7 @@ export interface Behind {
   readonly coming: (home: string) => string
 }
 
-export const behindText = {
-  agents: {
-    update: (home: string) => `Update ${home} to sign its agents in from here`,
-    coming: (home: string) => `Signing ${home}’s agents in from here comes with its next update`,
-  },
-  hosts: {
-    update: (home: string) => `Update ${home} to connect GitHub or GitLab there from here`,
-    coming: (home: string) => `Connecting GitHub or GitLab on ${home} from here comes with its next update`,
-  },
-  servers: {
-    update: (home: string) => `Update ${home} to show its MCP servers here`,
-    coming: (home: string) => `${home}’s MCP servers show here with its next update`,
-  },
-  skills: {
-    update: (home: string) => `Update ${home} to show its skills here`,
-    coming: (home: string) => `${home}’s skills show here with its next update`,
-  },
-  instructions: {
-    update: (home: string) => `Update ${home} to show your instructions here`,
-    coming: (home: string) => `Your instructions on ${home} show here with its next update`,
-  },
-  settings: {
-    update: (home: string) => `Update ${home} to change these from here`,
-    coming: (home: string) => `Changing these from here comes with ${home}’s next update`,
-  },
-  editor: {
-    update: (home: string) => `Update ${home} to open its files in an editor here`,
-    coming: (home: string) => `Opening ${home}’s files in an editor here comes with its next update`,
-  },
-  /** A part of a project's settings the home doesn't show this window yet. */
-  shown: {
-    update: (home: string) => `Update ${home} to show this here`,
-    coming: (home: string) => `This shows here with ${home}’s next update`,
-  },
-  /** Under the title, where no release brings it yet. */
-  unreleased: (home: string) => `No Althar host release has it yet. Once one does, update ${home} here.`,
-} satisfies Record<string, Behind | ((home: string) => string)>
+export const behindText = words.app.connections.homeBehind
 
 export function HomeBehind({ line, since = LAST_WITHOUT_SETTING_UP }: { line: Behind; since?: string }) {
   const { name } = useHomeName()

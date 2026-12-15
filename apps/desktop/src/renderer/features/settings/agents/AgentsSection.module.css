@@ -1,0 +1,46 @@
+/* Settings › Agents: what is the page's own on top of the kit's modules. */
+
+.quiet {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.failed {
+  justify-self: start;
+}
+/* one turned off, or not on the home: its words quieter, its switch as it is */
+.quieter > :first-child {
+  opacity: 0.6;
+}
+/* an account to sign in again: said in the signal's colour, with the dot the section has in the nav */
+.yours {
+  color: var(--signal);
+}
+/* a download that stopped, under More agents: why is in its page */
+.failedLine {
+  color: var(--danger);
+}
+.aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+/* who makes it and its version, then whether Althar uses it */
+.drillAside {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+/* the way to have an agent not on the home, under More agents: one width, so the chevrons before it stand in a line */
+.get {
+  display: flex;
+  justify-content: flex-end;
+  width: 132px;
+}

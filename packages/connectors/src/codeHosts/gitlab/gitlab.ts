@@ -609,6 +609,7 @@ export const GITLAB_HOSTING: Hosting = {
   mergesAtHead: true,
   autoMergesAtHead: true,
   rerunsWhole: false,
+  gitSignIn: ['glab auth login'],
   // A user, a bot's too, is mentioned by its username.
   mentions: (body, login) => mentioned(body, login),
   // Claude in a project's pipeline answers `@claude` on a merge request with a push.

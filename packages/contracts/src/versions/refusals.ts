@@ -1,3 +1,4 @@
+import { inEnglish } from '@althar/words'
 import { SchemaAST } from 'effect'
 
 import { ApiError } from '../api/shared'
@@ -132,6 +133,7 @@ const shapesOf = (name: string): ReadonlyArray<{ readonly why?: string; readonly
  */
 const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [RegExp, string]>>>> = {
   PlacementRefused: [
+    [/^This task runs on .+\. Move it to .+ first, then to Local\.$/, 'on_worker'],
     [/^This task runs on .+\.$/, 'home'],
     [/^Reviews of pull requests run on .+\.$/, 'review'],
     [/ (needs a repository to work in|takes one repository at a time|takes up to \d+ repositories at a time)\.$/, 'repositories'],
@@ -169,7 +171,8 @@ const SAID: Readonly<Partial<Record<ErrorCode['_tag'], ReadonlyArray<readonly [R
 const byWords = (name: ErrorCode['_tag'], message: string): { readonly why?: string } | undefined => {
   for (const [pattern, why] of SAID[name] ?? []) if (pattern.test(message)) return { why }
   for (const { why, code } of shapesOf(name) ?? []) {
-    const said = codeWords(code)
+    // A home says its message in English, whatever language this client is in.
+    const said = inEnglish(() => codeWords(code))
     if (said === undefined || said === '') continue
     // Undo's words are followed by the files it names.
     if (said === message || (name === 'UndoRefused' && message.startsWith(`${said} `))) return why === undefined ? {} : { why }

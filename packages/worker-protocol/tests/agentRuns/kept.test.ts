@@ -92,6 +92,7 @@ describe('a kept run’s process', () => {
       'output',
       'ownsRun',
       'readPatch',
+      'release',
       'runId',
       'startCommand',
       'stop',

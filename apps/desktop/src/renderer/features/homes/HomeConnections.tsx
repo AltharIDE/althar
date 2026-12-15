@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ChromeButton } from '@althar/ui/chrome'
 import { chord, keys, Icon } from '@althar/ui/foundations'
 import { Button, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, VisuallyHidden } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { HomeState, HomesHost, HomesOverview } from '../../../homes/homes'
 import type { Host } from '../../data/Services'
@@ -37,14 +38,7 @@ import s from './Homes.module.css'
 
 const SHORTCUT = chord(keys.mod, keys.shift, 'H')
 
-/** The menu's name, and the chip's in this computer's window. */
-const MENU = 'Computers'
-
-const text = {
-  /** Said of the home's glyph where something waits on the person in another home. */
-  elsewhere: 'Something needs you in another home',
-  thisWindow: 'This window',
-}
+const text = words.app.connections.homeMenu
 
 /** Where the window's home goes in its bar: before the tabs, or the plug at the end. */
 export type HomePlace = 'start' | 'end'
@@ -68,10 +62,10 @@ export const standingOf = (
   ago: (at: number | undefined) => string,
 ): number | string | null => {
   if (home.yours > 0) return home.yours
-  if (home.working > 0) return `${home.working} running`
+  if (home.working > 0) return text.running(home.working)
   if (home.local) return null
   const saved = overview?.homes.find((one) => one.id === home.id)
-  if (saved !== undefined && livenessOf(overview, saved) === 'down') return 'Disconnected'
+  if (saved !== undefined && livenessOf(overview, saved) === 'down') return text.disconnected
   return ago(overview?.opened[home.id])
 }
 
@@ -81,7 +75,7 @@ function Yours({ n }: { n: number }) {
     <span className={s.yours}>
       <span className={s.dot} aria-hidden="true" />
       {n}
-      <VisuallyHidden>{n === 1 ? ' thing needs you' : ' things need you'}</VisuallyHidden>
+      <VisuallyHidden>{text.needYou(n)}</VisuallyHidden>
     </span>
   )
 }
@@ -130,7 +124,7 @@ function HomesMenu({
   }
   return (
     <Menu
-      label={MENU}
+      label={text.label}
       trigger={trigger}
       align={goesElsewhere(here, overview) ? 'start' : 'end'}
       width={300}
@@ -153,12 +147,12 @@ function HomesMenu({
             {...(here.problem === undefined ? {} : { description: here.problem })}
             onSelect={() => void homes.reconnect().catch(() => undefined)}
           >
-            Reconnect
+            {text.reconnect}
           </MenuItem>
           <MenuSeparator />
         </>
       )}
-      <MenuGroup label="Homes">
+      <MenuGroup label={text.homes}>
         <MenuItem
           lead={<Icon name={remote === null ? 'computer' : 'home'} />}
           hint={text.thisWindow}
@@ -173,22 +167,22 @@ function HomesMenu({
       </MenuGroup>
       <MenuSeparator />
       <MenuItem icon="plus" onSelect={() => homesUi.set({ dialog: 'connect' })}>
-        Connect a home…
+        {text.connectHome}
       </MenuItem>
       {saved.length > 0 && (
         <MenuItem icon="gear" onSelect={() => homesUi.set({ dialog: 'manage' })}>
-          Manage homes…
+          {text.manageHomes}
         </MenuItem>
       )}
       {workers !== undefined && (
         <>
           <MenuSeparator />
           <MenuItem icon="plus" onSelect={workers.onAdd}>
-            Add a worker…
+            {text.addWorker}
           </MenuItem>
           {workers.any && (
             <MenuItem icon="worker" onSelect={workers.onManage}>
-              Manage workers…
+              {text.manageWorkers}
             </MenuItem>
           )}
         </>
@@ -197,7 +191,7 @@ function HomesMenu({
         <>
           <MenuSeparator />
           <MenuItem icon="phone" onSelect={() => homesUi.set({ dialog: 'phones' })}>
-            Pair a phone…
+            {text.pairPhone}
           </MenuItem>
         </>
       )}
@@ -240,7 +234,7 @@ function PhonesFromMenu({ homes }: { homes: HomesHost }) {
   if (dialog !== 'phones' || here === null) return null
   return (
     <PhonesDialog
-      home={here.current.kind === 'local' ? 'This Mac' : here.current.home.name}
+      home={here.current.kind === 'local' ? text.thisMac : here.current.home.name}
       onClose={() => homesUi.set({ dialog: null })}
     />
   )
@@ -281,7 +275,7 @@ export function Chip({
     return (
       <span className={s.chipRow}>
         {setting}
-        {menu(<ChromeButton icon="plug" label={MENU} kbd={SHORTCUT} compact />)}
+        {menu(<ChromeButton icon="plug" label={text.label} kbd={SHORTCUT} compact />)}
       </span>
     )
   const remote = here.current.kind === 'local' ? null : here.current.home
@@ -290,15 +284,7 @@ export function Chip({
   const connecting = here.connection === 'connecting'
   const elsewhere = others.some((home) => home.yours > 0)
   const state =
-    remote === null
-      ? ''
-      : down
-        ? ', disconnected'
-        : connecting
-          ? ', reconnecting'
-          : remote.https === undefined
-            ? ', over SSH'
-            : ', connected'
+    remote === null ? null : down ? 'disconnected' : connecting ? 'reconnecting' : remote.https === undefined ? 'ssh' : 'connected'
   return (
     <span className={s.chipRow}>
       {menu(
@@ -307,17 +293,17 @@ export function Chip({
           className={`${s.chip} ${s.leading}`}
           data-down={down || undefined}
           title={remote === null ? undefined : (remote.ssh?.target ?? remote.https?.origin ?? '')}
-          aria-label={`${going ?? name}${going === null ? state : ''}. ${MENU}`}
+          aria-label={text.chip(going ?? name, going === null ? state : null, text.label)}
           {...(elsewhere ? { 'aria-describedby': described } : {})}
         >
           {going !== null || connecting ? (
             <Spinner size="small" />
           ) : (
-            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : 'home'} size={13} />
+            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : 'home'} size={15} />
           )}
           <span className={s.chipName}>{going ?? name}</span>
-          {going === null && down && <span className={s.chipDown}>Disconnected</span>}
-          {going === null && connecting && <span className={s.chipQuiet}>Reconnecting…</span>}
+          {going === null && down && <span className={s.chipDown}>{text.disconnected}</span>}
+          {going === null && connecting && <span className={s.chipQuiet}>{text.reconnecting}</span>}
           <Icon name="chevronD" size={12} className={s.chev} />
           {elsewhere && (
             <span className={s.elsewhere} id={described}>
@@ -328,7 +314,7 @@ export function Chip({
       )}
       {remote !== null && down && going === null && (
         <Button size="small" onClick={() => void homes.reconnect().catch(() => undefined)}>
-          Reconnect
+          {text.reconnect}
         </Button>
       )}
       {setting}

@@ -12,8 +12,9 @@ import { SqlClient } from 'effect/sql'
 import type { Accounts } from '../agents/accounts/accounts'
 import { Background } from '../kit/background/background'
 import { touchTask } from '../store/threads/cards'
-import { type Agents, RuntimeConfig } from '../store/instance/config'
+import type { Agents, RuntimeConfig } from '../store/instance/config'
 import { Connectivity } from '../connections/connectivity'
+import type { Connections } from '../connections/connections'
 import type { Installs } from '../agents/installs/installs'
 import type { Limits } from '../agents/accounts/limits'
 import type { ModelFacts } from '../agents/models/modelFacts'
@@ -34,7 +35,8 @@ import { ToolServer } from '../agents/tools/toolServer'
 import { defineTool } from '../store/tools/toolDefinition'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import { modelNamer } from '../sessions/briefs/coordinatorNews'
-import { taskWorker } from '../store/plans/workerExecution'
+import { refusalWords } from '../store/tools/toolRefusal'
+import { fromWorker } from '../workspace/workers/workerPush'
 
 /*
  * Helpers (ADR-087, as "a task is a conversation plus parts" amends it). A
@@ -73,6 +75,7 @@ type Store =
   | Connectivity
   | Models
   | RuntimeConfig
+  | Connections
 
 /** How many of a task's helpers may be at work or waiting for a place (four at work at once: workflow/busy/busy.ts), and in its life. */
 export const HELPERS_AT_WORK_OR_WAITING = 10
@@ -163,7 +166,6 @@ export class Helpers extends Context.Service<
       const followUps = yield* FollowUps
       const scope = yield* Effect.scope
       const toolServer = yield* ToolServer
-      const workerPlatform = (yield* RuntimeConfig).workers
       // A failing service is tried again after each of a step's pauses (ADR-060): 15 s, 1 min, 4 min.
       const pauses = (yield* Connectivity).pauses
       // Only work present as this service starts can belong to the previous runtime. A new helper may still be starting
@@ -217,16 +219,11 @@ export class Helpers extends Context.Service<
             if (run === undefined) return 'This task has never run, so it has nothing to hand a helper yet.'
             const id = `hlp_${(yield* newId(Ids.thread)).slice(4)}`
             const threadId = yield* newId(Ids.thread)
-            // Its copy: the change's worktree as it stands, untracked files too, checked out apart.
+            // Its copy: the change's worktree as it stands, untracked files too, checked out apart. On a worker, the change is
+            // its branch as the worker pushes it now, which the home's copy then has.
             if (copied) {
-              const workerId = yield* taskWorker(input.taskId)
-              if (workerId !== null) {
-                const checkpoint = workerPlatform?.checkpointWorktree
-                if (checkpoint === undefined) return 'This worker cannot make a separate helper checkout yet.'
-                const saved = yield* Effect.exit(checkpoint({ workerId, projectId: workspace.projectId, worktree: workspace.path }))
-                if (saved._tag === 'Failure')
-                  return `Althar couldn't save ${changeWords} from the worker before copying it. Try again once the worker has reconnected.`
-              }
+              const unpushed = yield* fromWorker(input.taskId)
+              if (unpushed !== null) return `Althar couldn't copy ${changeWords} for the helper: ${refusalWords(unpushed)}`
             }
             const made = copied ? yield* Effect.exit(copyFor(workspace.path, id)) : undefined
             if (made !== undefined && made._tag === 'Failure')

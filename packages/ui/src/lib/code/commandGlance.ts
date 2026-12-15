@@ -4,6 +4,8 @@
  * thread's permission card keeps every line, to read before allowing.
  */
 
+import { type Words, words } from '@althar/words'
+
 export interface CommandGlance {
   /** The commands to show, one per line, each cut short where it is long. */
   lines: readonly string[]
@@ -11,17 +13,9 @@ export interface CommandGlance {
   summary: string | null
 }
 
-export interface GlanceWords {
-  more: (n: number) => string
-  lines: (n: number) => string
-  characters: (n: number) => string
-}
+export type GlanceWords = Words['kit']['lib']['commandGlance']
 
-export const glanceWords: GlanceWords = {
-  more: (n) => `and ${n} more`,
-  lines: (n) => `${n} lines in all`,
-  characters: (n) => `${n} characters in all`,
-}
+export const glanceWords: GlanceWords = words.kit.lib.commandGlance
 
 const SHOWN = 2
 const WIDTH = 96

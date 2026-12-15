@@ -1979,8 +1979,9 @@ export class Reviews extends Context.Service<
                 })
               }),
             )
-            // What its lead started of it stops: its servers and watchers, as the person's Stop does each.
-            yield* launches.stopAll(copy.projectId, input.taskId)
+            // What its lead started of it stops: its servers and watchers, as the person's Stop does each. Only those: the task
+            // goes on, so its folders on a worker stay, its own copy of its work there (a start time settles none of them).
+            yield* launches.stopAll(copy.projectId, input.taskId, yield* timestamp)
             const said = `Stopped running ${name}: its copy is read only again, and its lead reads it only.`
             yield* addItem({ projectId: copy.projectId, threadId: copy.threadId }, 'notice', {
               source: 'runtime',

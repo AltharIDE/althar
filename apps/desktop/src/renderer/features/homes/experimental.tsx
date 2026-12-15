@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Notice } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { Host } from '../../data/Services'
 
@@ -15,10 +16,7 @@ import type { Host } from '../../data/Services'
 /** Where it is claimed: the main process, for every window. */
 export type ExperimentalStore = Pick<Host, 'claimHomesExperimental'>
 
-export const experimentalText = {
-  title: 'Homes are still experimental',
-  body: 'Expect some rough edges. Report a problem tells us what you run into.',
-}
+export const experimentalText = words.app.connections.experimental
 
 /** The notice, for the one dialog that claimed it; null for every other, and while it is asked. */
 export function useExperimental(store: ExperimentalStore | undefined, className?: string) {

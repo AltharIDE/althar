@@ -1,5 +1,6 @@
 import type { CheckLogShown, ThreadItem, TurnTime } from '@althar/contracts'
 import { ToolKind, ToolState } from '@althar/ui/foundations'
+import { words } from '@althar/words'
 
 import { type Handed, handedBy, type OutputSoFar } from '../items/handed'
 import {
@@ -171,8 +172,6 @@ const roleOf = (content: NoticeContent): 'relayed' | 'aside' | 'folder' | 'news'
         ? 'aside'
         : 'news'
 
-const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
-
 const CHANGES = new Set([ToolKind.Edit, ToolKind.Create, ToolKind.Delete])
 
 /** What a stretch of work did, counted, in the words a person uses: "edited 3 files, read 2 files, ran 4 commands". */
@@ -187,23 +186,24 @@ export const countsOf = (steps: ReadonlyArray<WorkStep>): string => {
     new Set(tools.flatMap((tool) => (tool.state === ToolState.Done && tool.skills?.reported === reported ? tool.skills.names : []))).size
   const loaded = skills(true)
   const readSkills = skills(false)
-  return [
-    loaded > 0 ? `loaded ${plural(loaded, 'skill', 'skills')}` : null,
-    readSkills > 0 ? `read ${plural(readSkills, 'skill', 'skills')}` : null,
-    edited > 0 ? `edited ${plural(edited, 'file', 'files')}` : null,
-    read > 0 ? `read ${plural(read, 'file', 'files')}` : null,
-    looked > 0 ? `looked at ${plural(looked, 'screenshot', 'screenshots')}` : null,
-    ran > 0 ? `ran ${plural(ran, 'command', 'commands')}` : null,
-  ]
-    .filter((one) => one !== null)
-    .join(', ')
+  const said = words.app.conversation.rounds
+  return said.counts(
+    [
+      loaded > 0 ? said.loadedSkills(loaded) : null,
+      readSkills > 0 ? said.readSkills(readSkills) : null,
+      edited > 0 ? said.edited(edited) : null,
+      read > 0 ? said.read(read) : null,
+      looked > 0 ? said.lookedAt(looked) : null,
+      ran > 0 ? said.ran(ran) : null,
+    ].filter((one) => one !== null),
+  )
 }
 
 /** What Althar says of files, said shorter: a list of them becomes how many. */
 export const shorter = (text: string): string =>
   text.replace(
     /, in ((?:[\w./@-]+, )+[\w./@-]+)/g,
-    (_all, list: string) => `, in ${list.split(', ').length} files${list.endsWith('.') ? '.' : ''}`,
+    (_all, list: string) => `${words.app.conversation.rounds.inFiles(list.split(', ').length)}${list.endsWith('.') ? '.' : ''}`,
   )
 
 /** "One more round, from the person: they want…" says what it is before what. */

@@ -586,6 +586,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return yield* rulesView(projectId, yield* policies.current(project.id))
           }),
         ),
+      GetProjectPulse: ({ projectId }) => api(queries.pulse(projectId)),
       GetProjectNotes: ({ projectId }) =>
         api(
           Effect.gen(function* () {

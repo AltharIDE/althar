@@ -91,10 +91,10 @@ export const INSTALLING: DocPage = {
       title: 'The first screen',
       blocks: [
         {
-          p: 'The first time Althar opens, it finds the agents on your computer and signs in the ones that aren’t yet, each with its own sign-in. Then you pick the repositories your first project works in.',
+          p: 'The first time Althar opens, it shows in a few pages how it works, then finds the agents on your computer and signs in the ones that aren’t yet, each with its own sign-in. Then you pick the repositories your first project works in, and connect its code host and its issues.',
         },
         {
-          p: 'Crash reports go to Althar’s team, never with your code or any name. Turn them off on the first screen, or in **Settings › About Althar**.',
+          p: 'Crash reports and usage data go to Althar’s team, never with your code or any name. Turn crash reports off on the first screen, or either in **Settings › About Althar**, under **Help improve Althar**.',
         },
       ],
     },
@@ -109,10 +109,12 @@ export const INSTALLING: DocPage = {
 /** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry/registry.ts). */
 export interface AgentDoc {
   agent: Agent
+  /** Its name, where it isn't the site's own for its mark (src/content/agents.ts): Copilot CLI shares Copilot's. */
+  name?: string
   /** What pays for it, as the README says: a plan, a key, or either. */
   plan: string
-  /** Where its program comes from: with Althar, a download Althar makes, inside Althar itself, or the person's own install. */
-  install: { kind: 'with-althar' } | { kind: 'download'; from?: string } | { kind: 'inside' } | { kind: 'yours'; guide: string }
+  /** Where its program comes from: a download Althar makes, inside Althar itself, or the person's own install. */
+  install: { kind: 'download'; from?: string } | { kind: 'inside' } | { kind: 'yours'; guide: string }
   /** Its sign-in: one Althar runs, by the ways it offers, or the agent's own command, in Terminal. */
   signIn: { kind: 'althar'; ways: string } | { kind: 'terminal'; line: string }
 }
@@ -120,14 +122,14 @@ export interface AgentDoc {
 export const AGENT_DOCS: readonly AgentDoc[] = [
   {
     agent: Agent.Claude,
-    plan: 'Claude Pro or Max, or an API key',
-    install: { kind: 'with-althar' },
+    plan: 'Claude Pro, Max, Team or Enterprise, or an API key',
+    install: { kind: 'download' },
     signIn: { kind: 'althar', ways: 'In your browser' },
   },
   {
     agent: Agent.Codex,
-    plan: 'ChatGPT Plus, Pro or Business, or an API key',
-    install: { kind: 'with-althar' },
+    plan: 'ChatGPT Plus, Pro, Business or Enterprise, or an API key',
+    install: { kind: 'download' },
     signIn: { kind: 'althar', ways: 'In your browser, or with a one-time code' },
   },
   {
@@ -135,6 +137,13 @@ export const AGENT_DOCS: readonly AgentDoc[] = [
     plan: 'Copilot Pro, Pro+, Business or Enterprise',
     install: { kind: 'inside' },
     signIn: { kind: 'althar', ways: 'With GitHub, in your browser' },
+  },
+  {
+    agent: Agent.Copilot,
+    name: 'GitHub Copilot CLI',
+    plan: 'Copilot Pro, Pro+, Business or Enterprise',
+    install: { kind: 'download', from: 'GitHub' },
+    signIn: { kind: 'terminal', line: 'copilot login' },
   },
   {
     agent: Agent.OpenCode,
@@ -190,7 +199,7 @@ export const AGENTS_PAGE: DocPage = {
       title: 'The agents Althar runs',
       blocks: [
         {
-          p: 'These ten are built in. Some come with Althar or are downloaded by it; the rest are yours to install, and where you have your own install of any of them, Althar uses yours.',
+          p: 'These eleven are built in. Althar downloads some of their programs the first time they’re used; the rest are yours to install, and where you have your own install of any of them, Althar uses yours. GitHub Copilot runs inside Althar, with nothing to install; GitHub Copilot CLI is GitHub’s own program, for those who have it.',
         },
         { agents: true },
       ],
@@ -204,7 +213,7 @@ export const AGENTS_PAGE: DocPage = {
           steps: [
             'On the first screen, or in **Settings › Agents**, find the agent.',
             'Press [[Sign in]]. Where Althar runs the agent’s sign-in, it opens in your browser, or gives you a one-time code to type on another device. For the others, Terminal opens with the agent’s own command.',
-            'Back in Althar, the agent shows who it’s signed in as, its plan and its version.',
+            'Back in Althar, the agent says **Signed in**, with its account, whether it’s on a plan or paid per use, and its version.',
           ],
         },
         {
@@ -212,7 +221,9 @@ export const AGENTS_PAGE: DocPage = {
           alt: 'Althar’s first screen, Your agents: Claude Code, Codex, GitHub Copilot and OpenCode signed in, each on its own plan, and Kimi Code and Junie not on this computer yet',
           caption: 'The first screen: four agents signed in, each on its own plan, and two not on this computer yet.',
         },
-        { note: 'Althar never holds an agent’s credential. Each agent keeps its own sign-in, and Althar reads who it says you are.' },
+        {
+          note: 'Each agent keeps its own sign-in, and Althar never holds it. GitHub Copilot is the one exception: it runs inside Althar, so Althar keeps its sign-in, encrypted, and deletes it when you remove the account.',
+        },
       ],
     },
     {
@@ -220,7 +231,13 @@ export const AGENTS_PAGE: DocPage = {
       title: 'More than one account',
       blocks: [
         {
-          p: 'An agent can have more than one account, each a sign-in kept in a folder of its own. Its usual sign-in is its first. Add more in **Settings › Agents**, and name each one: it shows after the agent’s name, as in **Codex (work)**.',
+          p: 'An agent can have more than one account, each a sign-in kept in a folder of its own. Its usual sign-in is its first. Press [[Add an account]] in **Settings › Agents**, and name each one: it shows after the agent’s name, as in **Codex (work)**. Copilot CLI, Junie and Mistral Vibe keep one account each.',
+        },
+        {
+          p: 'Order the accounts there, since work starts at the top, and sign one out or remove it. **Account strategy**, among a new project’s defaults, says which account a new conversation takes: **Least depleted first** unless you choose another.',
+        },
+        {
+          p: 'To stop using an agent without signing it out, turn off **Use** and its name. No work goes to it: its models leave every picker, and its steps go to the next agent with room.',
         },
       ],
     },
@@ -229,19 +246,29 @@ export const AGENTS_PAGE: DocPage = {
       title: 'When an account runs out',
       blocks: [
         {
-          p: '**Out of usage** means an account has used its allowance until it resets. What happens next is the project’s rule: the task pauses, moves to another of the agent’s accounts, then to another agent, or waits for you.',
+          p: '**Out of usage** means an account has used its allowance until it resets. The work goes on with the agent’s next account first, where it has one. After that, the project’s **When an account runs out**, in its **Settings › Tasks**, decides:',
         },
         {
-          p: 'A task that moves to another account carries on in the same thread and on the same branch, unless the project keeps to its first.',
+          terms: [
+            {
+              term: 'Move to the strongest model with usage left',
+              says: 'The default. On any of your plans; with none left, it waits for the reset.',
+            },
+            { term: 'Wait for the reset', says: 'It runs again at the reset.' },
+            { term: 'Ask me', says: 'It waits for you to move it to a model with usage left, or to wait for the reset.' },
+          ],
+        },
+        {
+          p: 'A task that moves to another account or model carries on in the same thread and on the same branch. A project can also keep an agent to some of its accounts.',
         },
       ],
     },
     {
       id: 'more',
-      title: 'More on the way',
+      title: 'More agents',
       blocks: [
         {
-          p: `Other agents that speak the [Agent Client Protocol](${LINKS.acp}), such as Cursor, Gemini CLI or Goose, or a command of your own, will join from Settings once each passes a check that it asks before it acts. [Which, and why](${LINKS.repo}/blob/main/docs/decisions/agents.md#which-agents-join).`,
+          p: `Other agents that speak the [Agent Client Protocol](${LINKS.acp}), such as Cursor, Gemini CLI or Goose, join from **Settings › Agents**, under **More agents**: [[Browse agents]] lists the ACP registry’s, and [[Add command]] takes a command of your own. Sign in with the agent’s own tools first, then press [[Check compatibility]]: it sends a few short prompts on the agent’s account, to check it asks before it acts, and says **Available for work** once it passes. [Which, and why](${LINKS.repo}/blob/main/docs/decisions/agents.md#which-agents-join).`,
         },
       ],
     },
@@ -283,7 +310,7 @@ export const PROJECTS: DocPage = {
             'Say where its code comes from: **Clone** a repository from GitHub, GitLab or Bitbucket, choose **A folder** on your computer, or **Start empty** with a new repository.',
             'If its repository has nowhere to push yet, say **Where its code lives**: a new repository on your code host, private unless you say otherwise, or only on your computer.',
             'Under **Issues**, connect a tracker, such as Linear or Jira, or your code host’s own issues, or choose **None for now**.',
-            'Press [[Create]], which names the project. Althar says beside it what it does first: clone the repository, start git in the folder, or put it on your code host.',
+            'Press [[Create]], which says the project’s name. Althar says beside it what it does first: clone the repository, start git in the folder, or put it on your code host.',
           ],
         },
         { note: 'Nothing is made until you press Create. Press Escape or close the tab, and nothing is.' },
@@ -318,14 +345,16 @@ export const PROJECTS: DocPage = {
       title: 'Repositories',
       blocks: [
         {
-          p: 'A project’s repositories are in its **Settings › Code and issues**. Add one with [[Add a folder]] or [[Clone a repository]], or drop a folder there. Each change is kept at once.',
-        },
-        { p: 'Each repository shows where it is on your computer and where its work goes: the branch new tasks in it work toward.' },
-        {
-          p: 'To take one out, choose **Leave out** in its menu. New tasks can’t change it and the coordinator stops reading it; tasks already using it keep it, and nothing in its folder changes. A project keeps at least one.',
+          p: 'A project’s repositories are in its **Settings › Code and issues**. Add one with [[Add a folder]] or [[Clone]], or drop a folder there. Each change is kept at once.',
         },
         {
-          p: 'For a fork, **Pull requests open on** says where tasks open theirs: on your fork, until you say otherwise, or on the repository it forks. Althar never rewrites your remotes.',
+          p: 'Each repository has a page of its own, with where it is on your computer and **Work toward**: the branch new tasks in it start from and open their pull requests into.',
+        },
+        {
+          p: 'To take one out, press **Leave** and its name **out of the project**, at the foot of its page. New tasks can’t change it; tasks already using it keep it, and nothing in its folder changes. A project keeps at least one.',
+        },
+        {
+          p: 'For a fork, **Pull requests open on** says where tasks open theirs: on your fork, until you say otherwise, or on the repository it forks, from your fork’s branches or its own. Althar never rewrites your remotes.',
         },
       ],
     },
@@ -347,11 +376,11 @@ export const PROJECTS: DocPage = {
         },
         {
           shot: 'project-home',
-          alt: 'Kestrel’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
+          alt: 'Meridian’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
           caption: 'A project’s Tasks view: the coordinator’s conversation beside the board.',
         },
         {
-          p: 'Each project you keep open has a tab at the top of the window, after Home’s, with a violet dot while something in it waits on you. Drag tabs to order them. ⌘1 goes to Home, and ⌘2 to ⌘8 to your projects in order; on Windows and Linux, Ctrl. Tabs are kept between launches, each going back to where you were.',
+          p: 'Each project you keep open has a tab at the top of the window, after Home’s, with a violet dot while something in it waits on you. Drag tabs to order them. ⌘1 goes to Home, ⌘2 to ⌘8 to your projects in order, and ⌘9 to the last tab; on Windows and Linux, Ctrl. Tabs are kept between launches, each going back to where you were.',
         },
       ],
     },
@@ -359,10 +388,10 @@ export const PROJECTS: DocPage = {
       id: 'settings',
       title: 'Its settings',
       blocks: [
-        { p: 'A project’s **Settings** has six sections:' },
+        { p: 'A project’s **Settings** has seven sections:' },
         {
           terms: [
-            { term: 'General', says: 'Its name and colour.' },
+            { term: 'General', says: 'Its name and colour, and where it lives: the computer it’s kept on, and its tasks’ folders.' },
             { term: 'Code and issues', says: 'Its repositories and trackers, and where artifacts saved to a repository go.' },
             {
               term: 'Tasks',
@@ -371,7 +400,11 @@ export const PROJECTS: DocPage = {
             { term: 'Rules', says: 'What agents may do without asking you.' },
             {
               term: 'Running',
-              says: 'What the project runs, from **Run** in its header; what runs in each new task’s folder before its lead starts; and where its tasks’ work goes.',
+              says: 'What the project runs, from **Run** in its header; the setup that runs in each new task’s folder before its lead starts, and the teardown as its folder goes; and where its tasks’ work goes.',
+            },
+            {
+              term: 'Instructions',
+              says: 'Your own instructions for this project’s coordinator and leads, on top of those for every project, in Althar’s own **Settings › Instructions**. A change reaches each from its next turn.',
             },
             { term: 'Notes', says: 'What the coordinator keeps of what you decided.' },
           ],
@@ -383,12 +416,17 @@ export const PROJECTS: DocPage = {
       title: 'What agents may do',
       blocks: [
         {
-          p: 'A project starts with **Allow everything** on: nothing in it waits for you but what can’t be undone. Three kinds of request still do, **Lost work and history**, **Publishing and merging** and **Speaking for you**, and each can be set to ask you or never happen. **Secrets** are never let through.',
+          p: 'In a project’s **Settings › Rules**, under **Agents may**, a project starts with **Do anything without asking** on: only what can’t be undone asks. **What still asks** lists three kinds of request, **Rewrite or remove git history**, **Deploy or publish** and **Post for you**, and each can be set to **Ask me** or **Never**.',
         },
         {
-          p: 'For more say, press **Ask about more**. Allow everything goes off, and the rules read as sentences: put each kind of request under **Always ask me**, **Never** or **Always allowed**, and say what happens to the rest. It’s allowed, asked of you, or left to the coordinator, which hands you what it can’t decide.',
+          p: 'For more say, turn **Do anything without asking** off. Then each thing **An agent wants to** do is a row, from **Push to the default branch** and **Force push** to **Write outside the task’s folder**, set to **Ask me**, **Go ahead**, **Never** or **As anything else**. **Anything else** is **Go ahead**, **Ask me**, or **Coordinator decides**, which hands you what it can’t decide.',
         },
-        { note: 'Never holds whatever else is allowed: what it names is refused without asking anyone.' },
+        {
+          p: 'Below them: **Commands** with a rule of their own, matched by how they start; **Outside the sandbox**, the commands that run with **Full access** and the **Sites without asking**; **Reach the web**; and what was asked and refused in the **Last 14 days**.',
+        },
+        {
+          note: 'Never holds whatever else is allowed: what it names is refused without asking anyone. And no agent, in any project, reads your credentials or keys, or reaches the code host except through Althar.',
+        },
       ],
     },
     {
@@ -399,9 +437,12 @@ export const PROJECTS: DocPage = {
         {
           terms: [
             { term: 'Open a draft pull request', says: 'The default. You mark it ready for review when you’ve looked.' },
-            { term: 'Open a pull request for review', says: 'Ready for review the moment it opens.' },
+            { term: 'Open a pull request for review', says: 'Ready for review as soon as its last step passes.' },
             { term: 'Push the branch only', says: 'The branch goes to your code host, with no pull request.' },
-            { term: 'Keep it on this computer', says: 'Nothing is pushed. The branch stays where the task worked.' },
+            {
+              term: 'Keep it on this Mac',
+              says: 'Or this PC, or this computer, as Althar names the one it’s on. Nothing is pushed: the work stays committed on its branch until you ship it.',
+            },
           ],
         },
         {
@@ -426,7 +467,7 @@ export const PROJECTS: DocPage = {
           p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay. Add its folder again and the project comes back as you left it: its conversation, its tasks with their worktrees, and its settings.',
         },
         {
-          p: 'Finished tasks’ folders go by themselves, on the wait you choose in **Settings › Work on this computer**. A folder with work not committed or never pushed, or something running in it, is held back until you remove it yourself. A removed project’s worktrees stay until you delete them.',
+          p: 'Finished tasks’ folders go by themselves, as **Remove finished tasks’ folders** says in **Settings › Work on this computer** (this Mac, or this PC): **Smart**, the default, removes each as its task finishes, unless something still needs it, and a wait of a day, a week or a month gives way sooner when space runs low. A folder with work not committed or never pushed, something running in it, opened today or that git can’t read is held back until you remove it yourself. A removed project’s worktrees stay until you delete them.',
         },
       ],
     },
@@ -443,9 +484,9 @@ export const COORDINATOR: DocPage = {
       title: 'Talking to it',
       blocks: [
         {
-          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. It answers questions itself. A change, or anything to try out, becomes a task.',
+          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. With the conversation hidden, its box stays under the board. It answers questions itself. A change, or anything to try out, becomes a task.',
         },
-        { p: 'It’s always on, and you don’t have to go through it: tasks also start from the board, or from a lead.' },
+        { p: 'It’s always on, though tasks don’t all come from it: a lead can start tasks too, and so can an automation.' },
       ],
     },
     {
@@ -469,9 +510,12 @@ export const COORDINATOR: DocPage = {
           terms: [
             {
               term: 'Code',
-              says: 'A copy of each repository of its own, at the branch new tasks work toward, fetched as each of its turns ends. A repository left out isn’t read.',
+              says: 'A copy of each repository of its own, at the branch new tasks work toward, fetched as each of its turns ends and again after any merge or push Althar sees.',
             },
-            { term: 'Instructions', says: 'Each repository’s `AGENTS.md` and `CLAUDE.md`.' },
+            {
+              term: 'Instructions',
+              says: 'Each repository’s `AGENTS.md` and `CLAUDE.md`, and your own, for every project and for this one, from **Settings › Instructions**.',
+            },
             { term: 'Rules and notes', says: 'What the project’s rules say, and what you decided with it before.' },
             {
               term: 'Tasks',
@@ -495,15 +539,20 @@ export const COORDINATOR: DocPage = {
               says: 'A model from another maker checks the lead’s work, Claude’s by GPT or GPT’s by Claude. Something trivial may go without.',
             },
             { term: 'When the work is done', says: 'How it ends: a draft pull request, unless the project’s rules say otherwise.' },
+            {
+              term: 'Works in',
+              says: 'A **Worktree** of its own, beside other tasks, or **Local**, your own checkout, one task at a time. With a worker added, **Runs on** says which computer.',
+            },
+            { term: 'Works toward', says: 'The branch it starts from and opens its pull request into, for this task only.' },
           ],
         },
         {
-          p: 'Over its title, the card names the kind of plan it started from, such as **Change**, **Small change**, **Review a PR** or **Prototype**; press it to start from another. Its foot says about how long the task takes, and what it costs on your subscriptions.',
+          p: 'Over its title, the card names the kind of plan it started from, **Change**, **Small change**, **Prototype**, **Chat** or **Review a PR**, or one of your own; press it, under **Start from**, to start from another. A **Prototype** has no review, and ends on its branch.',
         },
         {
           shot: 'plan',
           alt: 'A request to fix the wrong VAT rate on EU invoice PDFs, the coordinator’s answer in one line, and its plan: Implement with Opus 5 on high effort as the lead, Review with Codex, then open a draft pull request. About 25 minutes and about $1 on your subscriptions, starting in 29 seconds, with Hold and Start now.',
-          caption: 'A plan, starting on its own in 29 seconds unless you change it or hold it.',
+          caption: 'A plan, about to start on its own unless you change it or hold it.',
         },
       ],
     },
@@ -511,7 +560,9 @@ export const COORDINATOR: DocPage = {
       id: 'before-it-starts',
       title: 'Before a plan starts',
       blocks: [
-        { p: 'A plan starts on its own when its countdown ends, **Starts in 25s** by default. Until then:' },
+        {
+          p: 'A plan starts on its own when its countdown ends, **Starts in 25s** by default; a **Small change** starts at once, with no countdown. Until then:',
+        },
         {
           terms: [
             {
@@ -523,7 +574,7 @@ export const COORDINATOR: DocPage = {
           ],
         },
         {
-          p: 'Choose how long plans wait in **Settings › Tasks**, under **Start a plan after**: right away, 10 seconds, 25 seconds or a minute. Althar keeps the countdown, not the window, so a plan starts with the window closed. One that came due while Althar wasn’t running waits for you, held.',
+          p: 'Choose how long plans wait in **Settings › Tasks**, under **Start a plan after**: **Right away**, **10 seconds**, **25 seconds** or **1 minute**. Althar keeps the countdown, not the window, so a plan starts with the window closed. One that came due while Althar wasn’t running waits for you, held.',
         },
         {
           p: 'A plan can wait on other tasks, and then it starts once they merge (**Starts when it merges**). To drop a plan, abandon it from its row on the board, or tell the coordinator.',
@@ -583,9 +634,12 @@ export const TASKS: DocPage = {
             { term: 'Review', says: 'It reads someone else’s pull request, with no change of its own.' },
             {
               term: 'Quick task',
-              says: 'A question, a prototype, a release from your computer: started at once, with no plan to look over. Its branch, made when its lead first writes, stays on your computer.',
+              says: 'A question, a prototype, a release from your computer: started at once, with no plan to look over, and no word on its card. Its branch, made when its lead first writes, stays on your computer.',
             },
           ],
+        },
+        {
+          p: 'A chat, the lightest of them, is kept on **Scratch**, off the board, until you choose **Move to the board**.',
         },
         {
           p: 'To make a quick task a change, choose **Make it a change** in its menu, type `/change`, or ask its lead. It gains a reviewer and a pull request, and its conversation says so: **This task is a change now**.',
@@ -621,12 +675,15 @@ export const TASKS: DocPage = {
           ],
         },
         {
+          p: 'What you ask of a lead after that is a turn of the conversation, not another round. What it commits waits, **Not shipped**, until you press [[Ship]] or type `/ship`: the plan’s review reads the new commits, then they go up to the pull request.',
+        },
+        {
           shot: 'review',
           alt: 'A review settled: Sonnet 5 and Gemini 3 Pro found three things, by severity and file. The lead fixed the high one and the low one in round 2, and set the medium one aside with its reason, which can be reopened.',
           caption: 'A review settled: what the reviewers found, and what the lead fixed or set aside, and why.',
         },
         {
-          p: 'A task’s **Graph** shows what it went through: a lane for each agent and model, Althar’s last, each step a card in the order it ran, and where each round of work began, **You asked**, **You followed up** or **From the coordinator**.',
+          p: 'A task’s **Graph** shows what it went through: a lane for each agent and model, Althar’s last, each step a card in the order it ran, and where each round of work began, **You asked**, **You followed up**, **You shipped** or **From the coordinator**.',
         },
         {
           shot: 'graph',
@@ -689,7 +746,7 @@ export const TASKS: DocPage = {
             },
             {
               term: 'Stuck',
-              says: 'It can’t finish without you, and Althar has tried already: told it to carry on, to try another way, handed it to another model. The card says what it tried and why; tell the lead what to do, continue with another model, try again, or abandon the step.',
+              says: 'It can’t finish without you, and Althar has tried already: told it to carry on, or to try another way, and started the agent afresh. The card says what it tried and why; tell the lead what to do, continue with another model, try again, or abandon the step.',
             },
           ],
         },
@@ -707,10 +764,10 @@ export const TASKS: DocPage = {
           p: 'Each task works in a worktree of its own, a folder for each repository, on its own branch, so tasks run side by side. A project can start its tasks in your own checkout instead, one at a time, beside your own edits.',
         },
         {
-          p: 'A finished task’s folder is removed on the wait you chose, and its branch stays; open the task again, and its folder comes back from its branch.',
+          p: 'A finished task’s folder is removed as it finishes, or on the wait you chose, and its branch stays; open the task again, and its folder comes back from its last commit.',
         },
         {
-          p: 'With a worker added, a task can run on it instead of your computer: **Runs on** picks a worker, or **Any free worker**. Workers are in early access.',
+          p: 'With a worker added, a task in a worktree can run on it instead of your computer: **Runs on** picks a worker, or **Any free worker**. Workers are in early access: see [Workers](/docs/workers).',
         },
       ],
     },
@@ -719,7 +776,7 @@ export const TASKS: DocPage = {
       title: 'When it’s done',
       blocks: [
         {
-          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Nothing merges without you, unless the project’s rules say so.',
+          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, commits still to ship, a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
         },
         {
           p: 'A quick task whose lead is done is **Finished**. Settle it with **Done**, which stops what it left running, or **Keep for later**, which keeps its page up. Write to its lead again, and it opens once more.',
@@ -806,11 +863,11 @@ export const HOMES: DocPage = {
           terms: [
             {
               term: 'A socket can',
-              says: 'Read everything, start tasks, talk to leads, make projects, sign the home’s agents in, connect its code hosts, change most of its settings, settle, reshape and stop tasks.',
+              says: 'Read everything, start tasks, talk to leads, make and remove projects, sign the home’s agents in, connect its code hosts, change its settings and its projects’ rules, set a task’s goal, remove tasks’ folders, settle, reshape and stop tasks.',
             },
             {
               term: 'Only your word can',
-              says: 'Answer a permission or a question; push, merge, ship or post; turn an automation on or run it; loosen what agents may do; set a task’s goal; and anything that can’t be undone, such as removing a project or a task’s folder.',
+              says: 'Answer a permission or a question; push, merge, ship or post; run outside code; make, change, turn on or run an automation; let a task do anything without asking; undo a turn; and change your own instructions.',
             },
           ],
         },
@@ -825,13 +882,13 @@ export const HOMES: DocPage = {
       title: 'This computer as a home',
       blocks: [
         {
-          p: 'On this computer, the runtime runs beside the window, in a process of its own. Work outlives the window, not the app: on a Mac, Althar keeps working when its last window closes; on Windows and Linux, when you’ve chosen to keep it working in the background. Quit asks first while leads, reviews, helpers or runs are at work. Quitting stops every agent, and each carries on with its turn at the next launch.',
+          p: 'On this computer, the runtime runs beside the window, in a process of its own. Work outlives the window, not the app: on a Mac, Althar keeps working when its last window closes; on Windows and Linux, it keeps working in the system tray, where the desktop has one, and otherwise asks as Quit does. Quit asks first while leads, reviews, runs, terminals or what agents left running are at work. Quitting stops every agent, and each carries on with its turn at the next launch.',
         },
         {
-          p: '**Open Althar at login** starts it with no window on a Mac and on Windows, so automations run. **Keep this computer awake while work runs**, in **Settings › Work on this computer**, stops idle sleep, though not on battery unless you say so. Closing a laptop’s lid still sleeps it, and that stops every agent.',
+          p: '**Open Althar at login, in the background** starts it with no window on a Mac and on Windows, so automations run. **Keep this Mac awake while work runs**, in **Settings › Work on this Mac** (this PC, or this computer, elsewhere), stops idle sleep, though not on battery unless you turn on **Stay awake on battery**. Closing a laptop’s lid still sleeps it, and that stops every agent.',
         },
         {
-          p: 'While Althar is open, the command line reaches its home here through a private socket only your user can open. So can anything else running as you, agents included. None of it can speak for you or let a device in: pairing a phone or a computer, adding a worker and reaching Althar from anywhere stay in its window. Turn off **Let the command line reach Althar**, in the same section, to close it.',
+          p: 'While Althar is open, the command line reaches its home here through a private socket only your user can open. So can anything else running as you, agents included. None of it can speak for you or let a device in: pairing a phone or a computer and adding a worker stay in its window. Turn off **Let the command line reach Althar**, in the same section, to close it.',
         },
       ],
     },
@@ -844,10 +901,13 @@ export const HOMES: DocPage = {
         },
         {
           steps: [
-            'In Althar, open **File › Computers…** (⌘⇧H, or Ctrl+Shift+H) and choose **Connect a home…**, then **Set one up** and **Over SSH**.',
-            'Type the server’s address as you would after `ssh`. Althar checks a signed release of the host against its pinned release key, installs it there and starts its service, a step at a time. Setting up carries on with the dialog closed, and after Althar restarts.',
-            'The home opens in a window of its own, on its welcome: sign its agents in and connect its code hosts there.',
+            'In Althar, open **File › Computers…** (⌘⇧H, or Ctrl+Shift+H) and choose **Connect a home…**. For your first, choose **Set one up**; once you have one, choose **Not set up yet?** under the code. Then choose **Over SSH**.',
+            'Type the server’s address as you would after `ssh`, and press [[Set it up]]. Althar checks a signed release of the host against its pinned release key, installs it there and starts its service, a step at a time. Logged in as root, it makes a login of its own, `althar`, with lingering on, and connects as that. Setting up carries on with the dialog closed, and after Althar restarts.',
+            'The home opens in the window you’re in, on its welcome: sign its agents in and connect its code hosts there. The home you were on stays connected behind it.',
           ],
+        },
+        {
+          p: 'Each home you’ve connected is in the Computers menu, which a chip at the head of the bar opens, with a violet dot when something needs you in another home. Choosing one takes your window there; hold ⌘, Ctrl or Shift, or choose **Open in a new window** in **Manage homes…**, to open it in a window of its own.',
         },
         {
           p: `By hand, download \`althar-host-<version>-linux-<arch>.tar.gz\`, x64 or arm64, from the newest \`host-v\` [release](${LINKS.releases}), or [build it from source](${LINKS.repo}/blob/main/apps/host/README.md#build-and-initialize). Unpack it where it can stay, since its service runs it from there, and give it a launcher:`,
@@ -941,7 +1001,7 @@ althar-host pair --profile /path/to/profile`,
             rows: [
               [
                 'You close the window',
-                'Work carries on, on a Mac; elsewhere, when Althar keeps working in the background',
+                'Work carries on, on a Mac, and elsewhere while Althar is in the system tray',
                 'Work carries on, and the window reconnects where it was',
               ],
               ['You quit Althar', 'Every agent stops, and carries on at the next launch', 'Nothing stops: only your window closes'],
@@ -959,7 +1019,9 @@ althar-host pair --profile /path/to/profile`,
             ],
           },
         },
-        { p: 'A worker doesn’t keep work going without its home: see [Workers](/docs/workers#when-a-worker-drops).' },
+        {
+          p: 'What runs on a worker carries on while its home is away, and waits for it to come back for anything new: see [Workers](/docs/workers#when-a-worker-drops).',
+        },
       ],
     },
     {
@@ -1037,15 +1099,18 @@ sh "$launcher" update --apply --wait`,
 export const WORKERS: DocPage = {
   path: '/docs/workers',
   title: 'Workers',
-  lede: 'A worker is a Linux machine of yours that runs a home’s tasks: their leads, setup, tests and dev servers, there instead of on the home. The home keeps the conversation, the review and every push; the worker sends its work back as it goes. Workers are in early access.',
+  lede: 'A worker is a Linux machine of yours that runs a home’s tasks: their leads, reviews, setup, tests and dev servers, there instead of on the home. The worker fetches the code from your code host and pushes the branch; the home keeps the conversation, decides what goes up and when, and opens the pull request. Workers are in early access.',
   sections: [
     {
       id: 'what-runs-where',
       title: 'What runs where',
       blocks: [
-        { drawing: 'trip', caption: 'A task on a worker. Everything but the lead’s own work stays on the home.' },
         {
-          note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',
+          drawing: 'trip',
+          caption: 'A task on a worker: the code is fetched, worked on, reviewed and pushed there, and the home says when.',
+        },
+        {
+          note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and pushes only when the home tells it to, with a sign-in the home lends it for that push. An agent’s own push there is refused.',
         },
       ],
     },
@@ -1059,11 +1124,14 @@ export const WORKERS: DocPage = {
             rows: [
               ['System', '64-bit Linux, x64 or arm64, with systemd 254 or later and a user service manager'],
               ['Its login', 'Lingering, so the worker keeps running once setup’s SSH session ends'],
-              ['Network', 'It must reach its home on port 6770; a home on your laptop means the same network, or one such as Tailscale'],
-              ['Disk', 'Room for each project’s history, up to 4 GiB, and a checkout per task'],
+              [
+                'Network',
+                'It must reach its home on the home’s worker port, 6770 where that’s free, and its code host; a home on your laptop means the same network, or one such as Tailscale',
+              ],
+              ['Disk', 'Room for each project’s history and a folder for each task'],
               [
                 'Tools',
-                'Git for projects’ setup; its release brings Node, the agents’ adapters, and bubblewrap, ripgrep and socat for the sandbox',
+                'Git, which every task fetches and pushes with. Its release brings Node, the agents’ adapters, and bubblewrap, ripgrep and socat for the sandbox; agents’ programs aren’t in it (see [Adding a worker](#adding))',
               ],
             ],
           },
@@ -1076,19 +1144,40 @@ export const WORKERS: DocPage = {
       blocks: [
         {
           steps: [
-            'In the home’s window, open **Settings › Computers**, choose [[Add a worker]], and type its SSH address as you would after `ssh`.',
-            'Althar looks the machine over with your own OpenSSH. Logged in as root, it makes a login of its own, `althar`, with your key and lingering on. Otherwise it turns lingering on where `sudo` needs no password, or shows the line for the machine’s administrator.',
+            'In the home’s window, open **Settings › Computers**, choose [[Add a worker]], and type its **SSH address** as you would after `ssh`. Press [[Add worker]].',
+            'Althar reaches the machine with your own OpenSSH and looks it over. Logged in as root, it makes a login of its own, `althar`, with your key and lingering on. Otherwise it turns lingering on where `sudo` needs no password, or shows the line for the machine’s administrator.',
             'It installs the worker’s signed release, which the machine downloads or your computer sends, checked against Althar’s release key before anything runs.',
-            'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service` and a timer that updates it.',
-            'In **Settings › Computers**, pick the projects it works on and sign its agents in: Codex with a one-time code, Claude Code in your browser. A worker takes no task until it has a project.',
+            'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service`, which starts with the machine, checks it can run a task, and waits for it to connect.',
+            'Once it connects, the dialog gives way to the worker’s sheet: pick the projects it works on and sign its agents in there. It’s in **Settings › Computers** afterwards too. A worker takes no task until it has a project.',
           ],
         },
         {
-          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Sign its agents in on the machine, as the worker’s login:',
+          p: 'Of the [built-in agents](/docs/agents#agents), a worker runs every one but GitHub Copilot, which runs inside Althar; GitHub Copilot CLI runs there. Claude Code and Google Antigravity sign in from your browser, Codex with a code to enter at its page, and the rest with a line to run in a terminal on the worker, then [[Check]]. Althar downloads the programs of Claude Code, Codex, OpenCode, Copilot CLI and Antigravity to the worker as each signs in. Junie, Grok Build, Kimi Code, Mistral Vibe and Qwen Code you install on the worker yourself first.',
+        },
+        {
+          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Once the worker connects, its sheet opens too. This window can’t sign its agents in without SSH, so do that on the machine, as the worker’s login:',
         },
         {
           code: `program="\${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current"
 "$program/node/bin/node" "$program/dist/althar-worker.js" sign-in --agent codex --way device`,
+        },
+      ],
+    },
+    {
+      id: 'ready',
+      title: 'When it’s ready',
+      blocks: [
+        {
+          p: 'A worker checks itself as setup ends, each time its service starts, and when you press [[Check again]]: its sandbox, its tools, and each agent signed in there, started once. Its row in **Settings › Computers** says how it stands, such as **Free**, **2 of 3 at work**, **Not ready** with why, or **Offline**.',
+        },
+        {
+          p: 'It also checks it can fetch each repository of its projects that has a remote, with `git ls-remote`. One it can’t is **Can’t fetch** and the repository, and the worker takes none of that project’s tasks: its sheet shows the commands that sign its git in to the code host there, such as `gh auth login` and then `gh auth setup-git`. Once you’ve run them, look at the workers again: a failed check is kept for 30 seconds, and the first look after that checks afresh.',
+        },
+        {
+          p: 'Before a task’s setup, the worker installs the Bun, Node, pnpm or uv its project’s files ask for into its own folder, with no root. What else a project needs, the lead installs there and records in the project’s setup.',
+        },
+        {
+          p: 'The load in the window’s bar lists each worker with its **CPU** and **Mem**, how many of its agents are at work, and whether it’s **At work**, **Free**, **Full**, **Not ready**, **Offline** or **Updating**.',
         },
       ],
     },
@@ -1100,7 +1189,7 @@ export const WORKERS: DocPage = {
           terms: [
             {
               term: 'The home',
-              says: 'Is its workers’ certificate authority. The first time it takes a worker, it makes the authority and its worker port’s certificate, kept in `<profile>/workers/authority.json`, and opens port 6770.',
+              says: 'Is its workers’ certificate authority. The first time it takes a worker, it makes the authority and its worker port’s certificate, kept in `<profile>/workers/authority.json`, and opens its worker port.',
             },
             {
               term: 'A worker',
@@ -1118,6 +1207,10 @@ export const WORKERS: DocPage = {
               term: 'Releases',
               says: 'Signed. Set up over SSH, your computer checks the release against its pinned key; from a code, the machine trusts the first release’s key, and every update must be signed by it.',
             },
+            {
+              term: 'Sign-ins',
+              says: 'Lent. For each fetch and push, the home lends the worker its own sign-in to the code host, its connection’s or its git’s, for that command only and never written down there. Only where the home has none to lend, as with an SSH key alone, does the worker’s own git sign in.',
+            },
           ],
         },
         {
@@ -1130,10 +1223,13 @@ export const WORKERS: DocPage = {
       title: 'Running a task on one',
       blocks: [
         {
-          p: 'A plan’s **Runs on** picks a worker, or **Any free worker**, which prefers one that reported in lately, then the most free memory, disk and cores. The home checks the lead and the repositories again at Start, and reserves the worker in its ledger before sending anything. A task with up to eight repositories can run on a worker; its review runs on the home.',
+          p: 'A plan’s **Runs on** picks a worker, or **Any free worker**, which passes over one that isn’t ready or can’t fetch the project, then prefers the most free memory, disk and cores. A task in **Local** can’t run on a worker: choose **Worktree** first. The home checks the lead and the repositories again at Start, and reserves the worker before sending anything. A task with up to eight repositories can run on a worker.',
         },
         {
-          p: 'Each worker has its own **Agents at once**, so workers add to what a home runs. The task menu’s **Runs on** moves a running task, with its work, once its lead’s turn ends.',
+          p: 'Its review runs on the worker too, in a copy of its own beside the task’s folder, where it can build and run what it reads. It runs on the home instead, and the conversation says why, where the reviewer’s agent isn’t signed in on that worker or offered its model, or the task has several repositories.',
+        },
+        {
+          p: 'Each worker has its own **Agents at once**, set in **Settings › Computers**, so workers add to what a home runs. The task menu’s **Runs on** moves a running task, with its work, once its lead’s turn ends; back to the home, at once, where its lead never opened on the worker.',
         },
       ],
     },
@@ -1145,32 +1241,35 @@ export const WORKERS: DocPage = {
           terms: [
             {
               term: 'Out to the worker',
-              says: 'A git bundle of the task’s tracked and unignored files, with the history the worker lacks. Its copy of each project’s history, `.althar-history.git`, means the first task sends up to 4 GiB of it and the rest only what’s new; the conversation says how much went. Both ends check they have room first.',
+              says: 'Nothing the code host has. The worker fetches the repository from it, into its copy of the project’s history, `.althar-history.git`, and the home sends only what the host doesn’t have, as a small git bundle, or nothing at all. A repository with no remote, or an older worker, takes the whole of the task’s code from the home.',
             },
             {
               term: 'Back to the home',
-              says: 'Checkpoints: every 15 seconds while the folder is open, and before each turn ends or an Althar tool acts. A checkpoint is the agent’s new commits as a bundle, a patch of its uncommitted files and, where asked, of what it staged, up to 4 GiB each, streamed through files on both sides.',
+              says: 'Commits, when they’re needed: before Ship, a merge or a push, a conflict to settle or a move, and as a turn ends in a project that pushes by itself. The worker sends the commits the home doesn’t have as a git bundle. What isn’t committed stays on the worker.',
             },
             {
               term: 'Pushes',
-              says: 'Never from the worker. Its checkout’s git hook sends a push back to the home, which publishes with its own git sign-in and its own rules.',
+              says: 'From the worker, when the home says: Ship, a push to the task’s pull request, and the branch’s first push. The home pushes the same commits itself where the worker is offline or can’t reach the code host, and opens the pull request either way.',
             },
           ],
         },
         {
-          p: 'If the home’s copy changed on its own meanwhile, the home says there’s a conflict and the worker keeps its files. A send that’s too large says why: a large file that is neither committed nor ignored, the history, or an older worker, which takes sends of up to 128 MiB.',
+          p: 'Anything the home’s copy had of its own is kept under `refs/althar/left/` before the worker’s commits come in; where it can’t be kept, nothing moves, and the task’s card says why. A send that fails says git’s words on the card, with [[Try again]].',
         },
       ],
     },
     {
       id: 'when-a-worker-drops',
-      title: 'When a worker drops off',
+      title: 'When a worker or its home drops off',
       blocks: [
         {
-          p: 'A worker that goes away keeps the task’s folder, with its changes since the last checkpoint, and they come home once it’s back. Before the home starts another run in that folder, the worker must confirm the old run’s processes stopped; it records each run’s control group before its agent starts.',
+          p: 'Losing touch ends nothing. A worker that loses its home, through a dropped connection or a home asleep or away for any time, keeps each task’s leads, helpers, commands and terminals going, holds what they print, and dials again. The home holds its runs as away, and takes each up where it was once the worker is back. A Stop you give meanwhile is carried out when it returns.',
         },
         {
-          p: 'A worker doesn’t keep work going on its own. If its home is this computer and it sleeps or quits, what ran on the worker stops; for work that carries on while your computer sleeps, give it a [home on a server](/docs/homes#setting-up).',
+          p: 'Nothing new starts while they’re apart: a lead on a worker needs its home for its next turn. For work that carries on while your computer sleeps, give the workers a [home on a server](/docs/homes#setting-up).',
+        },
+        {
+          p: 'A worker keeps one folder for each task, across its runs and restarts, until the task settles or moves. Anything in the folder the home never had, as after a crash, is set aside under `refs/althar/set-aside/`, and the task’s conversation says how to bring it back with `git stash apply`.',
         },
       ],
     },
@@ -1179,13 +1278,13 @@ export const WORKERS: DocPage = {
       title: 'Its agents and servers',
       blocks: [
         {
-          p: 'A worker’s agents sign in there, on accounts of their own, so what they use counts against those accounts, and a task on it offers only the models signed in there. The worker carries the programs of those agents only, under `~/.local/share/althar-worker/programs`.',
+          p: 'A worker’s agents sign in there, on accounts of their own, so what they use counts against those accounts, and a task on it offers only the models signed in there. The worker keeps the programs of its agents under `~/.local/share/althar-worker/programs`.',
         },
         {
-          p: 'MCP servers reached over HTTP connect through the home, where their credentials stay. One that starts as a command must be on the worker too, under the same name, with its own configuration. Skills selected for a lead reach Codex and Claude Code leads there.',
+          p: 'MCP servers reached over HTTP connect through the home, where their credentials stay. One that starts as a command must be on the worker too, under the same name, with its own configuration; the conversation says which aren’t. Skills selected for a lead reach it there.',
         },
         {
-          p: 'Agents on a worker run as its login and can read what that login can. On newer Ubuntu, their sandbox needs an AppArmor rule, which setup adds where it may; **Check again** in **Settings › Computers** reruns the worker’s own check of its sandbox, tools and agents.',
+          p: 'Agents on a worker run as its login and can read what that login can. On newer Ubuntu, their sandbox needs an AppArmor rule, which setup adds where it may, or with [[Allow with sudo]]; **Check again** in **Settings › Computers** reruns the worker’s own check.',
         },
       ],
     },
@@ -1194,10 +1293,10 @@ export const WORKERS: DocPage = {
       title: 'Previews and local copies',
       blocks: [
         {
-          p: 'A dev server bound to `localhost` on the worker, that prints its HTTP address, opens as **Worker preview**: in a private Althar window, through the home, with forms and WebSocket live reload. Its connections close when the run stops.',
+          p: 'A dev server on the worker that prints its HTTP address opens in the page beside the conversation, through the home, with forms and WebSocket live reload. Its address shows as the worker’s name and port, such as `hermes:5173`, and the page says so when the run stops.',
         },
         {
-          p: 'To work on a task’s files on your computer, choose **Save a local copy** in its **Worktree** part. Althar verifies the download and saves a fresh checkout with the worker’s commits, staged files and edits; offline, it offers the home’s copy. Each copy carries `althar-snapshot.json`, saying which one it is.',
+          p: 'To have a task’s files on your computer, choose **Copy to this Mac…** (this PC, or this computer) in its **Worktree** part, and pick a folder. Althar verifies the download and saves a fresh checkout with the worker’s commits, staged files and edits; with the worker offline, it offers to **Copy the home’s files** instead. Each copy carries `althar-snapshot.json`, saying which one it is.',
         },
       ],
     },
@@ -1209,17 +1308,17 @@ export const WORKERS: DocPage = {
           table: {
             head: ['What', 'Where'],
             rows: [
-              ['Its key, certificate, home’s authority and addresses, journal, and task checkouts', '`~/.local/share/althar-worker`'],
+              ['Its key, certificate, home’s authority and addresses, journal, and task folders', '`~/.local/share/althar-worker`'],
               ['The release it runs, and the one before', '`~/.local/share/althar-worker-program`'],
               [
                 'Its services',
-                '`althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer`, in `~/.config/systemd/user`',
+                '`althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.service`, in `~/.config/systemd/user`',
               ],
             ],
           },
         },
         {
-          p: 'A run’s checkout, its helpers’ copies and its scratch go once the home has recorded how the run ended. A worker that stopped mid-run keeps them until its home settles the run, and, as it starts, clears what a crash left of runs its home is done with.',
+          p: 'A task’s folder goes once the home stops naming it, as the task settles or moves. A folder whose work hasn’t all come home stays until it has.',
         },
       ],
     },
@@ -1228,7 +1327,7 @@ export const WORKERS: DocPage = {
       title: 'Updates, and removing one',
       blocks: [
         {
-          p: 'A worker checks for a newer release hourly, signed by the same key, and switches to it while it runs no task. The window offers one under the Updates glyph and in **Settings › Computers**; a worker set up by hand updates on its timer, or now:',
+          p: 'A worker runs its home’s release. Each time it connects on another, as when its home has just updated, the home names its own; the worker gets that release, signed by the same key, into a folder of its own, and switches to it once no task runs there, taking no new task meanwhile. One that doesn’t stay up goes back to the release before. **Update anyway**, under the Updates glyph and in **Settings › Computers**, stops the work running there and updates it now. A worker set up by hand runs the update its home last named with:',
         },
         {
           code: `systemctl --user start althar-worker-update.service
@@ -1236,10 +1335,10 @@ journalctl --user -u althar-worker.service        # what the worker did
 journalctl --user -u althar-worker-update.service # what its updates did`,
         },
         {
-          p: '**Remove** stops the home giving it work and refuses its key, and the worker takes itself off: its services, its folder and its program. Offline at the time, it does so when it next reaches its home, or now, as its login:',
+          p: '**Remove** stops the home giving it work and refuses its key, and the worker takes itself off: its services, its folders and its releases, and the AppArmor rule where it may. Offline at the time, it does so when it next reaches its home, or now, as its login:',
         },
         { code: `"\${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall` },
-        { p: 'Its agents’ sign-ins, `~/.codex` and `~/.claude`, stay, since they’re the agents’ own; so do its login and its lingering.' },
+        { p: 'Its agents’ sign-ins stay, since they’re the agents’ own; so do its login and its lingering.' },
       ],
     },
     {
@@ -1251,21 +1350,22 @@ journalctl --user -u althar-worker-update.service # what its updates did`,
             head: ['What you see', 'What to do'],
             rows: [
               [
-                'It never shows in Settings › Computers',
-                'Read `journalctl --user -u althar-worker.service`, and check the worker can reach its home on port 6770.',
+                'It never connects',
+                'Read `journalctl --user -u althar-worker.service`, and check the worker can reach its home on its worker port. Adding it over SSH says which of the home’s addresses it reached.',
               ],
               [
                 'It stops when setup’s SSH session ends',
                 'Its login doesn’t linger: run the `loginctl enable-linger` line Althar shows, then **Try again**.',
               ],
+              ['Can’t fetch a repository', 'Run the sign-in commands its sheet shows, on the worker, as its login.'],
               [
                 'Its sandbox fails on Ubuntu',
-                'The AppArmor rule is missing: run the line setup showed for the administrator, then **Check again**.',
+                'The AppArmor rule is missing: press **Allow with sudo**, or run the line setup showed for the administrator, then **Check again**.',
               ],
               ['A start says the send is too large', 'Commit or ignore the large file it names, or update an older worker.'],
               [
-                'Its changes are stuck on it while it’s offline',
-                'They come home when it’s back; meanwhile, **Save a local copy** offers the home’s.',
+                'Its work is on it while it’s offline',
+                'It comes home when the worker’s back; meanwhile, **Copy to this Mac…** offers the home’s files.',
               ],
             ],
           },

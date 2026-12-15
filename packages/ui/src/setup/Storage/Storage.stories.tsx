@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { States, statesOn } from '../../storybook/States'
+import { InSettingsPage } from '../SettingParts/inSettingsPage'
 import { type StoragePlaceRow, Storage, storageSize } from './Storage'
 
 const MB = 1024 ** 2
@@ -12,12 +14,14 @@ const places = (figures: Partial<Record<string, StoragePlaceRow['figure']>> = {}
   {
     id: 'profile',
     title: 'Profile',
+    icon: 'person',
     path: '/home/me/.local/share/althar',
     figure: figures.profile ?? { state: 'done', bytes: 184 * MB },
   },
   {
     id: 'logs',
     title: 'Logs',
+    icon: 'list',
     path: '/home/me/.local/share/althar/logs',
     figure: figures.logs ?? { state: 'done', bytes: 12.4 * MB },
   },
@@ -33,33 +37,37 @@ const meta = {
   title: 'Setup/Storage',
   component: Storage,
   args: { places: places(), onShow: fn(), onMeasureAgain: fn(), freeUp },
-  render: (args) => (
-    <div style={{ width: 640 }}>
-      <Storage {...args} />
-    </div>
-  ),
+  // On a settings page, as About Althar draws it.
+  decorators: [
+    (Story) => (
+      <InSettingsPage.Provider value>
+        <div style={{ width: 640 }}>{Story()}</div>
+      </InSettingsPage.Provider>
+    ),
+  ],
 } satisfies Meta<typeof Storage>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** A tile a place, with its size and share, the task folders leading with Free up space; Show's tooltip says the path. */
+/**
+ * A module a place, its path under its name and its share and size at its end, the task folders leading with Free up
+ * space; on hover or focus, Copy path and Show over its end, Show's tooltip saying the path.
+ */
 export const WithSizes: Story = {
   play: async ({ canvasElement, args }) => {
     const view = within(canvasElement)
+    await expect(view.getByRole('list', { name: 'Storage' }).children).toHaveLength(3)
     await expect(view.getByText('24 GB')).toBeInTheDocument()
     await expect(view.getByText('99%')).toBeInTheDocument()
     await expect(view.getAllByText('<1%')).toHaveLength(2)
-    await expect(view.getByRole('button', { name: 'Show in Files, Task folders' })).toHaveAttribute(
-      'title',
-      'Show in Files: /home/me/Althar',
-    )
+    await expect(view.getByText('/home/me/Althar')).toBeInTheDocument()
+    const show = view.getByRole('button', { name: 'Show in Files, Task folders' })
+    await expect(show).toHaveAttribute('title', 'Show in Files: /home/me/Althar')
     await userEvent.click(view.getByRole('button', { name: 'Free up space' }))
     await expect(freeUp.onFreeUp).toHaveBeenCalledOnce()
-    await userEvent.click(
-      view.getByRole('button', {
-        name: 'Show in Files, Task folders',
-      }),
-    )
+    // What a place can do shows over its end once it has focus, as on hover.
+    show.focus()
+    await userEvent.click(show)
     await expect(args.onShow).toHaveBeenCalledWith('worktrees')
   },
 }
@@ -95,7 +103,7 @@ export const Approximate: Story = {
   },
 }
 
-/** Some entries couldn't be read: the size is a lower bound, and the count of what was left out shows under it. */
+/** Some entries couldn't be read: the size is a lower bound, and the count of what was left out shows flat under the module. */
 export const Unreadable: Story = {
   args: {
     places: places({
@@ -146,7 +154,7 @@ export const Sizes: Story = {
   },
 }
 
-/** Show failed, as where no file manager opens: the tile says why, and gives the path to copy. */
+/** Show failed, as where no file manager opens: the module says why, flat under it, its path above to copy. */
 export const ShowFailed: Story = {
   args: {
     places: places().map((place) => (place.id === 'logs' ? { ...place, problem: 'No application is registered to open folders' } : place)),
@@ -184,4 +192,31 @@ export const CopyRefused: Story = {
     await expect(field).toHaveFocus()
     await expect((field as HTMLInputElement).selectionEnd).toBe('/home/me/.local/share/althar'.length)
   },
+}
+
+const shown = (figures: Partial<Record<string, StoragePlaceRow['figure']>> = {}, problem?: string) => (
+  <Storage
+    places={places(figures).map((place) => (problem !== undefined && place.id === 'logs' ? { ...place, problem } : place))}
+    onShow={fn()}
+    onMeasureAgain={fn()}
+    freeUp={freeUp}
+  />
+)
+
+/** Every state a person meets: sizes in, measuring, a lower bound, missing and failed, Show failed, and a module under the pointer. */
+export const AllStates: Story = {
+  parameters: statesOn({ hover: 'li:last-child', focus: 'li:last-child', pressed: 'li:last-child' }),
+  render: () => (
+    <States
+      size="wide"
+      cells={[
+        { state: 'sizes in', node: shown() },
+        { state: 'measuring', node: shown({ profile: { state: 'measuring' }, worktrees: { state: 'measuring' } }) },
+        { state: 'a lower bound', node: shown({ worktrees: { state: 'done', bytes: 12 * GB, unreadable: 3 } }) },
+        { state: 'missing, failed', node: shown({ worktrees: { state: 'missing' }, logs: { state: 'failed' } }) },
+        { state: 'show failed', node: shown({}, 'No application is registered to open folders') },
+        { state: 'hover', node: shown() },
+      ]}
+    />
+  ),
 }

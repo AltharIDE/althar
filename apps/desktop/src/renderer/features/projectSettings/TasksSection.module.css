@@ -1,0 +1,40 @@
+/* Tasks: the pull request a finished task opens, and the Finished sentence as the first of the rows under it. */
+
+/* the preview, and under it, where no pull request opens, why */
+.pullRequest {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/*
+ * The Finished sentence as the rules say it, as the first of the rows: no word in its margin and no rule over it, as
+ * the section's name already says what it is. Its word stays the sentence's name to assistive technology.
+ */
+.finished {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+}
+.finished ol {
+  border-top: 0;
+}
+.finished li {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.finished li > :first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.finished li > p {
+  grid-column: 1;
+  font-size: 14px;
+  line-height: 1.75;
+}

@@ -150,8 +150,11 @@ export interface WorkersHost {
   readonly signIn: (ssh: string, agent: string, way: 'browser' | 'device') => Promise<void>
   readonly signInAct: (action: { readonly paste: string } | { readonly cancel: true }) => Promise<void>
   readonly onSignIn: (listener: (event: WorkerSignInEvent) => void) => () => void
-  /** The worker's agents and their sign-ins, by its whole check now over SSH: each signed in started once, as a task would. */
-  readonly agents: (ssh: string) => Promise<ReadonlyArray<WorkerAgent>>
+  /**
+   * The worker's agents and their sign-ins, by its whole check now over SSH: each signed in started once, as a task would,
+   * and whether it did, with why where not. It fails where the check couldn't run.
+   */
+  readonly agents: (ssh: string) => Promise<WorkerCheck['agents']>
   /**
    * Whether the worker's sandbox starts, by its check run now over SSH, as Check again runs it: said as soon as the check
    * sees it, as an administrator's fix left it. Null from a release that doesn't say it; it fails where the check couldn't run.

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { Button, Menu, MenuItem, SplitButton } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { EditorPlace } from '@althar/contracts'
 
@@ -18,9 +19,13 @@ import { usePreferences } from '../window/usePreferences'
  * (`PlaceInTask`, `PlaceOfCode`), through the SSH the window reaches it by.
  */
 
+/** The system's file managers, by the names they are listed by: they show a file rather than open it. */
+const FILE_MANAGERS: ReadonlyArray<string> = ['Finder', 'File Explorer', 'Files']
+
 export const text = {
-  in: (name: string) => (['Finder', 'File Explorer', 'Files'].includes(name) ? `Show in ${name}` : `Open in ${name}`),
-  more: 'Open in another editor',
+  in: (name: string) =>
+    FILE_MANAGERS.includes(name) ? words.app.conversation.openIn.showIn(name) : words.app.conversation.openIn.openIn(name),
+  more: words.app.conversation.openIn.more,
 }
 
 export interface Editors {

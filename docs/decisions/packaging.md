@@ -153,13 +153,18 @@ first:
 - **The window's home,** where it's another computer and a newer host
   release is out: updated from here as its Settings updates it, asking first
   where its restart would stop its tasks.
-- **The home's workers,** each against the newest worker release: the home
-  asks a worker that can be asked to update now (`UpdateWorker`), between its
-  runs, after its task, or once it connects. The worker runs its own updater
-  in a unit of its own and says how it ended; on success it comes back on its
-  new release. One that can't be asked (an older worker, or one set up by
-  hand) updates on its own within the hour, and the row gives the command to
-  run there now. Settings › Computers says the same, worker by worker.
+- **The home's workers,** each against the home's own release
+  (`HomeWorkers.release`), which the home names to a worker as it connects on
+  another, as T3 Code pins an SSH host to the desktop's own version: the
+  worker updates to it between its runs, after its task, and takes no new one
+  meanwhile. The row says what it waits for, with Update anyway
+  (`UpdateWorker`'s `anyway`), which stops that work and updates it now, as
+  Orca defers while terminals run. The worker runs its own updater in a unit
+  of its own, gets that release exactly into a folder of its own, and says how
+  it ended; on success it comes back on it. There is no timer and no feed. One
+  that can't be asked (one set up by hand) has the command to run there. From
+  an older home, which names no release, the newest published stands in.
+  Settings › Computers says the same, worker by worker.
 
 Each row is put aside until its next release, kept by the window; with none
 left, the bar says for a moment where they still are.

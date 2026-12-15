@@ -1,5 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, type RefObject } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -28,41 +30,9 @@ import s from './RunCard.module.css'
  * scrolls up. It stays in the thread once the run is over.
  */
 
-export interface RunCardText {
-  starting: string
-  failed: string
-  finished: string
-  stopped: string
-  stop: string
-  stopLabel: (called: string) => string
-  again: string
-  againLabel: (called: string) => string
-  help: string
-  helpLabel: (called: string) => string
-  openLabel: (url: string) => string
-  output: string
-  outputOf: (called: string) => string
-  copy: string
-  label: (where: string) => string
-}
+export type RunCardText = Words['kit']['thread']['runCard']
 
-export const runCardText: RunCardText = {
-  starting: 'Starting',
-  failed: 'Failed',
-  finished: 'Finished',
-  stopped: 'Stopped',
-  stop: 'Stop',
-  stopLabel: (called) => `Stop ${called}`,
-  again: 'Run again',
-  againLabel: (called) => `Run ${called} again`,
-  help: 'Help me fix it',
-  helpLabel: (called) => `Help me fix ${called}`,
-  openLabel: (url) => `Open ${url}`,
-  output: 'Output',
-  outputOf: (called) => `Output of ${called}`,
-  copy: 'Copy command',
-  label: (where) => `Run of ${where}`,
-}
+export const runCardText: RunCardText = words.kit.thread.runCard
 
 /** What it printed, for its console: read while the console is open. */
 export interface RunOutput {

@@ -10,7 +10,9 @@ import { SqlClient, type SqlError } from 'effect/sql'
  * error, and a test checks each locator against the call's payload.
  *
  * Today's connections (the window, a paired device, a socket) act for the profile's one person and don't consult it.
- * It is what a member's connection is checked against once members connect (ADR-113's member role).
+ * It is what a member's connection is checked against once members connect (ADR-113's member role): members of an
+ * organization connect to its own home directly, and reach projects in Althar Cloud through its sync service, which
+ * checks their calls by the same rules.
  */
 
 export type ApiTag = RpcGroup.Rpcs<typeof Api>['_tag']
@@ -268,6 +270,7 @@ export const callAccess = {
   DropRunnable: project('project.manage'),
   OrderRunnables: project('project.manage'),
   GetProjectRules: project('project.view'),
+  GetProjectPulse: project('project.view'),
   SetProjectRules: project('rules.loosen'),
   GetSettingChanges: project('project.view'),
   GetVocabulary: project('project.view'),
@@ -387,6 +390,7 @@ export const callAccess = {
   SetEffort: thread('tasks.steer'),
   SetAgent: thread('tasks.steer'),
   SetThreadGoal: thread('tasks.steer'),
+  ListAgentCommands: thread('project.view'),
   Interrupt: thread('tasks.steer'),
   TryAgain: thread('tasks.steer'),
   CompactContext: thread('tasks.steer'),
@@ -427,6 +431,9 @@ export const callAccess = {
   WorkToward: task('tasks.steer'),
   SkipReview: task('tasks.steer'),
   ShapeTask: task('tasks.steer'),
+  // A pin is the person's own, on a task they can see: it changes nothing anyone else reads.
+  PinTask: task('project.view'),
+  GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),
   FixAfterMerge: task('tasks.steer'),
@@ -459,6 +466,7 @@ export const callAccess = {
   Push: task('changes.ship'),
   PushBranch: task('changes.ship'),
   PushHere: task('changes.ship'),
+  PushFromWorker: task('changes.ship'),
   ReplacePullRequest: task('changes.ship'),
   ClosePullRequest: task('changes.ship'),
   Merge: task('changes.merge'),

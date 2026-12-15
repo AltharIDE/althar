@@ -298,6 +298,19 @@ export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused'
 }) {}
 
 /**
+ * A task's work on its worker didn't reach its code host: its worker pushes the task's branch there itself (its checkout is
+ * the task's own copy of the work), and nothing of the home's copy behind it is shipped, merged or pushed, nor its folder
+ * removed, until it has. The worker by its name, and why: it isn't connected (`kept`), its release can't push (`old`), it
+ * isn't signed in to the host for git (`sign_in`), or the host refused (`push`), in what git said there (`said`).
+ */
+export class NotHome extends Schema.TaggedError<NotHome>()('NotHome', {
+  taskId: Schema.String,
+  name: Schema.String,
+  why: Schema.Literals(['kept', 'old', 'sign_in', 'push']),
+  said: Schema.optional(Schema.String),
+}) {}
+
+/**
  * A task's branch can't be merged here: it has a pull request to merge
  * instead, it's settled, what the person saw isn't on its branch any more,
  * it conflicts (and, where the project says so, the lead is resolving it),
@@ -361,6 +374,7 @@ export class PushRefused extends Schema.TaggedError<PushRefused>()('PushRefused'
     'fork_gone',
     'unplaced',
     'no_push_address',
+    'queued',
   ]),
   /** The branch it follows: origin/main. */
   remote: Schema.String,
@@ -485,7 +499,8 @@ export class FileRefused extends Schema.TaggedError<FileRefused>()('FileRefused'
  * And a finished task isn't done while what its agents left running, such as
  * a page, wouldn't stop. Its folder isn't removed by hand while something
  * runs from it, and doesn't come back where something else is in its place.
- * Its team doesn't change without a lead in its plan to change.
+ * Its team doesn't change without a lead in its plan to change. A chat with no
+ * project stays a chat: its place has no board for it to go on.
  */
 export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused', {
   taskId: Schema.String,
@@ -499,6 +514,7 @@ export class TaskRefused extends Schema.TaggedError<TaskRefused>()('TaskRefused'
     'folder_in_way',
     'no_lead',
     'pull_open',
+    'no_board',
   ]),
 }) {}
 

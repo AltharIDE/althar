@@ -1,0 +1,71 @@
+/* The review's steps drawn isometric as tiles (Iso.tsx), cobalt where something moves, in the review's own colours (Reviewed.module.css). */
+
+.iso {
+  --i-ink: var(--r-ink, #141417);
+  --i-lift: var(--r-lift, #ffffff);
+  --i-shade: var(--r-shade, #3a2c16);
+  --i-cobalt: var(--r-beat, #2b3bff);
+  --i-amber: var(--r-amber, #b8791c);
+  --i-green: var(--r-green, #2e8c46);
+  --i-violet: var(--r-violet, #7a3ff0);
+  display: block; width: 100%; height: auto; overflow: visible;
+}
+
+/* White tiles, as the app's cards are: their sides shaded where they turn from the light, a hairline round them, a soft shadow under them, the mark on the top in ink. */
+.top { fill: var(--i-lift); }
+.near { stop-color: color-mix(in srgb, var(--i-shade) 7%, var(--i-lift)); }
+.far { stop-color: color-mix(in srgb, var(--i-shade) 19%, var(--i-lift)); }
+.edges polygon { fill: none; stroke: color-mix(in srgb, var(--i-ink) 22%, transparent); stroke-width: 0.06; stroke-linejoin: round; }
+.shadow { fill: var(--i-shade); opacity: 0.2; }
+.mark { color: var(--i-ink); }
+
+/* The one at work: drawn in cobalt, its top a shade of it, as the graph lights its card. */
+.lit .edges polygon { transition: stroke 500ms ease; }
+.lit .top { transition: fill 500ms ease; }
+.iso[data-on] .lit .edges polygon { stroke: var(--i-cobalt); }
+.iso[data-on] .lit .top { fill: color-mix(in srgb, var(--i-cobalt) 6%, var(--i-lift)); }
+.iso[data-on] .lit .mark { color: var(--i-cobalt); }
+
+/* What goes between: dashes running along it. */
+.wire, .orbit { fill: none; stroke: var(--i-cobalt); stroke-width: 0.12; stroke-linecap: round; stroke-dasharray: 0.45 0.5; animation: flow 1.5s linear infinite; }
+.back { stroke: var(--i-ink); opacity: 0.45; }
+.head { fill: var(--i-cobalt); }
+.backHead { fill: var(--i-ink); opacity: 0.45; }
+.behind { opacity: 0.4; }
+.arrow { fill: none; stroke: var(--i-cobalt); stroke-width: 0.14; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The findings standing on the work, amber, going green as they're settled, and back as it goes round. */
+.pin line { stroke: var(--i-ink); stroke-width: 0.085; stroke-linecap: round; }
+.pin circle { fill: var(--i-amber); stroke: var(--i-ink); stroke-width: 0.07; animation: settle 7s ease infinite; }
+.pinFoot { fill: var(--i-ink); opacity: 0.22; }
+.f2 circle { animation-delay: 0.5s; }
+
+/* Your desk, where it lands, and the pull request coming down onto it, flagged ready. */
+.landing { fill: var(--i-cobalt); opacity: 0.07; transition: opacity 500ms ease; }
+.iso[data-on] .landing { opacity: 0.16; }
+.drop { animation: drop 6s cubic-bezier(0.22, 0.8, 0.24, 1) infinite; }
+.flag line { stroke: var(--i-ink); stroke-width: 0.085; stroke-linecap: round; }
+.flag path { fill: var(--i-violet); stroke: var(--i-violet); stroke-width: 0.3; stroke-linejoin: round; }
+.flag { animation: flag 6s ease infinite; }
+
+@keyframes flow { to { stroke-dashoffset: -0.95; } }
+@keyframes settle {
+  0%, 42% { fill: var(--i-amber); }
+  52%, 92% { fill: var(--i-green); }
+  100% { fill: var(--i-amber); }
+}
+@keyframes drop {
+  0% { transform: translateY(-3.4px); opacity: 0; }
+  14% { opacity: 1; }
+  36%, 90% { transform: none; opacity: 1; }
+  100% { transform: none; opacity: 0; }
+}
+@keyframes flag {
+  0%, 38% { opacity: 0; }
+  46%, 88% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wire, .orbit, .pin circle, .drop, .flag { animation: none; }
+}

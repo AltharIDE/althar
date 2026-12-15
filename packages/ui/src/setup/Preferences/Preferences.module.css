@@ -53,9 +53,7 @@
   grid-template-columns: 30px minmax(0, 1fr) auto;
   column-gap: 12px;
 }
-.row + .row,
-.row + .block,
-.block + .row {
+.row + .row {
   border-top: 1px solid var(--line);
 }
 /* a row that depends on the one above, set in under its words */
@@ -274,14 +272,11 @@
   opacity: 0.6;
 }
 
-/* ---- editors, each by its icon ---- */
-.block {
-  display: grid;
-  gap: 10px;
-  padding: 14px 0 6px;
+/* ---- editors, each by its icon, on their section's panel ---- */
+.editorsPanel {
+  padding: 8px 10px;
 }
 .editors {
-  margin: 0 -6px;
   gap: 2px;
 }
 .editors > * {

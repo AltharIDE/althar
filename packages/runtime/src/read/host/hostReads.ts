@@ -80,7 +80,8 @@ export const storeSize = Effect.gen(function* () {
  */
 export const storeNames = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
-  const projects = yield* sql<{ name: string; slug: string }>`SELECT name, slug FROM projects`
+  // The person's projects first, so each keeps its stand-in however many places for chats with no project there are.
+  const projects = yield* sql<{ name: string; slug: string }>`SELECT name, slug FROM projects ORDER BY kind = 'computer'`
   const bindings = yield* sql<{ slug: string; displayName: string; remoteFingerprints: string }>`
     SELECT slug, display_name, remote_fingerprints FROM repository_bindings`
   const locations = yield* sql<{ path: string; observedRemotes: string }>`SELECT path, observed_remotes FROM repository_locations`
