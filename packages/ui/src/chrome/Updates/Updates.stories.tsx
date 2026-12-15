@@ -121,6 +121,31 @@ export const TasksRunningHere: Story = {
   },
 }
 
+/**
+ * Told, its worker said it waits, with no task of its home's there: never "Getting", which it isn't; what it waits for, and
+ * Update anyway, which stops it.
+ */
+export const WaitsOnItsWorker: Story = {
+  args: {
+    open: true,
+    rows: [
+      {
+        ...WORKERS,
+        tone: 'quiet',
+        title: 'hermes-box updates once it’s free',
+        line: 'Something still runs on it.',
+        who: 'hermes-box',
+        end: { kind: 'press', label: 'Update anyway', onPress: fn() },
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await expect(body.queryByText(/Getting/u)).toBeNull()
+    await expect(body.getByRole('button', { name: 'Update anyway' })).toBeTruthy()
+  },
+}
+
 /** What stopped leads, in the danger colour, each with Try again; the glyph is the problem mark. */
 export const Failed: Story = {
   args: {

@@ -13,6 +13,7 @@
   font: inherit;
   color: inherit;
   cursor: pointer;
+  transition: color var(--fast) var(--ease);
 }
 .trigger:hover {
   color: var(--t-2);

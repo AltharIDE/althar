@@ -345,7 +345,8 @@ describe('how far a Ship goes', () => {
       git(working, 'switch', '-q', 'main')
       // An existing name from an earlier retarget must also survive the refusal.
       git(task.path, 'branch', `${BRANCH}-2`, before)
-      const refused = yield* Effect.flip(changes.retarget(task.taskId, 'release'))
+      const asked = yield* changes.askToward(task.taskId, 'release', null, (yield* Instance).personId)
+      const refused = yield* Effect.flip(changes.retarget(task.taskId, null, { ask: asked?.id ?? '', commitLeft: false, fetched: false }))
       assert.match(String(refused), /still works toward main: its commits conflict with release in change.txt/)
       assert.strictEqual(git(task.path, 'branch', '--show-current'), BRANCH)
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), before)
@@ -484,11 +485,12 @@ describe('how far a Ship goes', () => {
 
       yield* ship(task.taskId, { review: false, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
-      const [waiting] = yield* until(
-        Effect.map(header(task.threadId), (seen) => [seen.shipping] as const),
-        ([shipping]) => shipping?.at === 'merge',
+      // At its merge stop, it names the pull request whose merge waits on its checks: its card's one wait.
+      const [waiting, url] = yield* until(
+        Effect.map(header(task.threadId), (seen) => [seen.shipping, seen.changes[0]?.url] as const),
+        ([shipping]) => shipping?.at === 'merge' && (shipping.waiting?.length ?? 0) > 0,
       )
-      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge' })
+      assert.deepStrictEqual(waiting, { route: { review: false, far: 'merge' }, at: 'merge', waiting: [url ?? ''] })
       yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
       // Its card says the stop, not the opening of a pull request.
       const [card] = yield* cards(task.projectId)
@@ -558,6 +560,30 @@ describe('how far a Ship goes', () => {
 })
 
 describe('a Ship at its stops past its push, where its host says otherwise', () => {
+  it.live('takes its pull request out of the merge queue, which locks its branch, before it pushes to it, and says so', () => {
+    const { working, bare, github } = onGitHub()
+    github.mergeQueue()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      // Put in main's merge queue on GitHub's site while its lead kept working.
+      github.enqueueByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(header(task.threadId), (seen) => seen.changes[0]?.queued === true)
+      // Its lead kept working: what it committed waits for Ship.
+      yield* say(task.threadId, 'Make it retry twice. [lead:commit]')
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      yield* idle(task.threadId)
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.include(github.calls, 'leaveQueue')
+      assert.isTrue(
+        (yield* titles(task.threadId)).some((one) => one.startsWith('Took PR #1 out of main’s merge queue, which locks its branch')),
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('says why where its host refuses the merge, and is over at ready', () => {
     const { working, bare, github } = onGitHub(requires('test'))
     return Effect.gen(function* () {
@@ -1361,8 +1387,16 @@ describe('a route’s parts, read alone', () => {
         }),
         'publish',
       ),
-      { route: { review: false, far: 'merge' }, at: 'merge' },
+      { route: { review: false, far: 'merge' }, at: 'merge', waiting: [] },
     )
+    // At its merge stop, what it waits on, as kept; never at another stop.
+    const at = (stop: 'ready' | 'merge') =>
+      shipUnderWayOf(
+        JSON.stringify({ steps: [], ships: { route: { review: false, far: 'merge' }, at: stop, waiting: ['https://x/pull/2'] } }),
+        'publish',
+      )?.waiting
+    assert.deepStrictEqual(at('merge'), ['https://x/pull/2'])
+    assert.isUndefined(at('ready'))
   })
 
   it.live('gives a task it doesn’t know no review, and goes no further than a push', () => {

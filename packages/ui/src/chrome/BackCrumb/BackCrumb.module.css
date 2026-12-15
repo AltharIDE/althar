@@ -18,7 +18,8 @@
   color: var(--t-2);
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .back:hover {
   color: var(--t-1);
@@ -26,6 +27,7 @@
 }
 .back:active {
   background: var(--line-2);
+  transform: scale(var(--scale-press));
 }
 .arrow {
   transform: scaleX(-1);

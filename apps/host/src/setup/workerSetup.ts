@@ -210,15 +210,43 @@ const checkAgents = async (folder: string) => {
   return { agents: checked }
 }
 
-/** Whether the worker runs a task now: one of its agents' or a project command's own units is active. */
+/**
+ * Whether the worker runs a task now: an agent, command or terminal beside a run (`althar-managed-…`), a project's command
+ * (`althar-wpr_…`), or a run's own unit still setting its folder up. A run's unit that only holds its folder, its agents
+ * gone (apps/worker's agent.rs `NO_AGENT`), runs nothing: the update doesn't wait on it, and moving drops it with its
+ * worker, its folder kept for its task.
+ */
 const busy = async () => {
   try {
-    return (
-      (await system.systemctl(['list-units', '--state=active', '--plain', '--no-legend', 'althar-agent-*', 'althar-wpr_*'])).trim() !== ''
-    )
+    const active = (await system.systemctl(['list-units', '--state=active', '--plain', '--no-legend', ...WORK_UNITS])).split('\n')
+    for (const line of active) {
+      const unit = line.trim().split(/\s+/u)[0] ?? ''
+      if (unit === '') continue
+      if (!unit.startsWith(RUN_UNIT)) return true
+      if (await system.runsBeyondGuardian(unit)) return true
+    }
+    return false
   } catch {
     return true
   }
+}
+/** A run's own unit: its folder, held by its guardian (apps/worker's agent_reservation.rs `agent_service`). */
+const RUN_UNIT = 'althar-agent-'
+/** The units a task's work runs in: its runs', what runs beside them, and its project's commands. */
+const WORK_UNITS = [`${RUN_UNIT}*`, 'althar-managed-*', 'althar-wpr_*'] as const
+
+/**
+ * Whether more than its guardian runs in a run's unit: its folder's setup, or the tools it installs, under it in its
+ * control group (`cgroup.procs`, one process a line). A unit gone meanwhile runs nothing.
+ */
+export const runsBeyondGuardian = async (unit: string, cgroups = '/sys/fs/cgroup') => {
+  const group = (await system.systemctl(['show', unit, '--property=ControlGroup', '--value'])).trim()
+  if (group === '') return false
+  const processes = await fs.readFile(join(cgroups, group, 'cgroup.procs'), 'utf8').catch((error: unknown) => {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return ''
+    throw error
+  })
+  return processes.split('\n').filter((line) => line.trim() !== '').length > 1
 }
 
 const systemctl = (...args: string[]) => system.systemctl(args)
@@ -227,6 +255,8 @@ const systemctl = (...args: string[]) => system.systemctl(args)
 export interface WorkerSystem {
   /** `systemctl --user` with these arguments: what it printed. */
   readonly systemctl: (args: ReadonlyArray<string>) => Promise<string>
+  /** Whether a run's unit runs more than its guardian: its folder's setup (`runsBeyondGuardian`). */
+  readonly runsBeyondGuardian: (unit: string) => Promise<boolean>
   /** Whether the agent is signed in; `unknown` where it can't say (its own status command reads nothing). */
   readonly signedIn: (agent: AgentDefinition) => Promise<boolean | 'unknown'>
   /** The agents a release has, the one this runs from unless said. */
@@ -319,6 +349,7 @@ const staysUp = async () => {
 
 let system: WorkerSystem = {
   systemctl: async (args) => (await run('systemctl', ['--user', ...args], { timeout: 30_000 })).stdout,
+  runsBeyondGuardian: (unit) => runsBeyondGuardian(unit),
   signedIn: async (agent) => signedInAs((await Effect.runPromise(signInCheck(agent, process.execPath))).status),
   agents: shipped,
   check: checkHere,

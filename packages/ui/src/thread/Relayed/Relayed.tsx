@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { cx } from '../../lib/dom/cx'
@@ -7,14 +8,9 @@ import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Markdown } from '../Markdown/Markdown'
 import s from './Relayed.module.css'
 
-export interface RelayedText {
-  /** Who passed it on, over it. */
-  from: string
-  showAll: string
-  showLess: string
-}
+export type RelayedText = Words['kit']['thread']['relayed']
 
-export const relayedText: RelayedText = { from: 'From the coordinator', showAll: 'Show all', showLess: 'Show less' }
+export const relayedText: RelayedText = words.kit.thread.relayed
 
 export type RelayedProps = RootProps<
   'div',
@@ -37,8 +33,8 @@ export type RelayedProps = RootProps<
 export function Relayed({ title, body, text, className, ...rest }: RelayedProps) {
   const t = { ...relayedText, ...text }
   const [all, setAll] = useState(false)
-  const words = useRef<HTMLDivElement>(null)
-  const cut = useCut(words, body, all)
+  const shown = useRef<HTMLDivElement>(null)
+  const cut = useCut(shown, body, all)
   return (
     <div className={cx(s.relayed, className)} {...rest}>
       <p className={s.from}>{t.from}</p>
@@ -48,7 +44,7 @@ export function Relayed({ title, body, text, className, ...rest }: RelayedProps)
         </span>
         <div className={s.words}>
           {title != null && title !== '' && <p className={s.title}>{title}</p>}
-          <div ref={words} className={cx(all ? s.body : s.clamp, !all && cut && s.cut)}>
+          <div ref={shown} className={cx(all ? s.body : s.clamp, !all && cut && s.cut)}>
             <Markdown source={body} />
           </div>
           {/* its foot holds Show all where there is more, and the mark's room either way, so the mark sits under the words */}

@@ -495,6 +495,8 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await expect.poll(async () => (await drawn(electronApp)).length).toBe(1)
 
     // In a tab of its own, it is there again as the window reloads on it; the bar's Close closes it and goes back to the conversation it came from.
+    // ⋯ closed by Escape leaves its button focused, its tooltip over the page's bar under it: off it, the tooltip goes.
+    await page.getByRole('button', { name: 'More', exact: true }).blur()
     await panel.getByRole('button', { name: 'Open as a tab' }).click()
     const tab = page.getByRole('list', { name: 'Pages' }).getByRole('button', { name: 'Refunds', exact: true })
     await expect(tab).toHaveAttribute('aria-current', 'page')

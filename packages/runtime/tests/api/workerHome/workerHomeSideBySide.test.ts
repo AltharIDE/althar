@@ -880,11 +880,14 @@ it.live('makes the home’s canvases the worker’s, and never through a link', 
 it.live('stops what runs in a folder as its task moves off, and keeps it there where its work isn’t all pushed', () =>
   Effect.gen(function* () {
     const worker = newerWorker()
+    // Connected, or away from the home.
+    let gone = false
+    const pool: AgentWorkerPool = { ...worker.pool, connected: () => (gone ? [] : worker.pool.connected()) }
     const { ledger } = ledgerOf()
     const worktree = repository()
     const workspaceId = 'ws_' + '1'.repeat(32)
     const service = workerExecution(
-      () => worker.pool,
+      () => pool,
       () => ledger,
     )
     const scope = yield* Scope.make()
@@ -904,7 +907,17 @@ it.live('stops what runs in a folder as its task moves off, and keeps it there w
     )
     service.unbar!({ workerId, worktree })
     assert.isTrue(service.holds!({ workerId, projectId, worktree }))
-    // The person said to move from its branch as it was last pushed: it closes all the same.
+    // Asked to close from its last push while it is connected, as one back since the move judged it away: its work there is
+    // the task's own, so the move asks for it once more, and then it stays there with it.
+    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }), { stopped: 0, again: true })
+    assert.include(
+      (yield* Effect.flip(service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }))).message,
+      'its folder stays there',
+    )
+    assert.isTrue(service.holds!({ workerId, projectId, worktree }))
+    service.unbar!({ workerId, worktree })
+    // Away, and the person said to move from its branch as it was last pushed: it closes all the same.
+    gone = true
     assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree, fromLastCheckpoint: true }), { stopped: 0 })
     assert.isFalse(service.holds!({ workerId, projectId, worktree }))
     yield* waitFor(() => worker.asked.stopped.length === 1)

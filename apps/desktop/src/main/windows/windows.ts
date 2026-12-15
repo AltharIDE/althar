@@ -247,6 +247,9 @@ export const startWindows = (options: WindowsOptions) => {
     // The window's own buttons say maximize or restore by what the window is (windowOptions.ts).
     window.on('maximize', () => tell(window.webContents, 'althar:maximized', true))
     window.on('unmaximize', () => tell(window.webContents, 'althar:maximized', false))
+    // In full screen macOS draws no traffic lights, so the bar keeps no room for them.
+    window.on('enter-full-screen', () => tell(window.webContents, 'althar:full-screen', true))
+    window.on('leave-full-screen', () => tell(window.webContents, 'althar:full-screen', false))
     window.on('closed', () => {
       windows.delete(window)
       // The window the person closed was every home parked behind it too.
@@ -337,6 +340,7 @@ export const startWindows = (options: WindowsOptions) => {
 
   // Whether the window is maximized, as its own buttons ask.
   answer('althar:maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
+  answer('althar:full-screen', (event) => BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false)
   // A terminal's paste key (Ctrl+V on Windows, Ctrl+Shift+V on Linux): the clipboard pasted where the window's focus is, as the Edit menu's Paste does.
   hear('althar:paste', (event) => {
     if (mine(event.sender)) event.sender.paste()

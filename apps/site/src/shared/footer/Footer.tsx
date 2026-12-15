@@ -2,6 +2,7 @@ import '@fontsource-variable/instrument-sans'
 import '@fontsource/instrument-serif/400-italic.css'
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 
+import { SLOGAN } from '../../content/facts'
 import { ASPECT, type Clear, engravingUrl, LAND_Y, LIGHTHOUSE_X } from './engraving'
 import s from './Footer.module.css'
 import { Links, Signature, YEAR } from './Links'
@@ -20,9 +21,6 @@ import { Links, Signature, YEAR } from './Links'
  * in view. It loads as the footer comes near (or once the page has opened
  * and is idle), and fades in when it is ready.
  */
-
-/** What the footer says: what Althar is, and who it is for, the second its beat. */
-const STATEMENT = ['The agentic development environment (ADE)', 'for your entire software team.'] as const
 
 /** How far ahead of the footer, in screens, the engraving starts loading. */
 const AHEAD = '0px 0px 150% 0px'
@@ -99,6 +97,7 @@ function useWanted(ref: RefObject<Element | null>) {
   return wanted
 }
 
+/** The footer every page ends on, the home page too: the site's slogan, the scene close under the words. */
 export function Footer() {
   const box = useRef<HTMLElement>(null)
   const words = useRef<HTMLDivElement>(null)
@@ -164,7 +163,7 @@ export function Footer() {
         <div className={s.left}>
           <Signature />
           <h2 className={s.statement}>
-            {STATEMENT[0]} <b>{STATEMENT[1]}</b>
+            {SLOGAN.title} <b>{SLOGAN.beat}</b>
           </h2>
           <p className={s.line}>Althar © {YEAR} · Free and open source.</p>
         </div>

@@ -35,6 +35,7 @@ import {
   join_,
   listAgents,
   programFolder,
+  runsBeyondGuardian,
   signIn,
   update,
   withWorkerSystem,
@@ -57,7 +58,10 @@ const out = (text: string) => {
   for (const line of text.split('\n')) if (line !== '') said.push(JSON.parse(line) as Record<string, unknown>)
 }
 let calls: Array<ReadonlyArray<string>>
+/** What `systemctl list-units` lists of the units a task's work runs in. */
 let busy = ''
+/** A task at work: its run's unit, and its lead's agent beside it. */
+const working = ['althar-agent-war_1.service loaded active running', 'althar-managed-war_1-cmd_1.service loaded active running'].join('\n')
 /** Its check, stood in for: bubblewrap starts, git is there, and an agent started says its models. */
 const checking: CheckSystem = {
   run: async (command) => ({ ok: true, stdout: command.endsWith('git') ? 'git version 2.43.0' : '', stderr: '' }),
@@ -395,7 +399,7 @@ describe('updating itself', () => {
     expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current', version: HOST_VERSION })
     // While a task runs, not even its check: that starts its agents.
     const checked = said.filter((one) => one.step === 'check').length
-    busy = 'althar-agent-war_1.service loaded active running'
+    busy = working
     await update(out, answer(installed.envelope))
     expect(said.filter((one) => one.step === 'check')).toHaveLength(checked)
     busy = ''
@@ -412,7 +416,7 @@ describe('updating itself', () => {
       signature: sign(null, body, installed.pair.privateKey).toString('base64url'),
     })
     ask(version)
-    busy = 'althar-agent-war_1.service loaded active running'
+    busy = working
     await update(out, answer(envelope))
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'waiting', version })
     // That release, exactly, from its own tag: no listing of releases, no feed.
@@ -918,7 +922,7 @@ describe('updating itself to a newer release', () => {
     const back = withWorkerSystem({
       prepare: async (path) => {
         prepared.push(path)
-        busy = 'althar-agent-war_1.service loaded active running'
+        busy = working
       },
     })
     await update(out, fetcher)
@@ -941,6 +945,57 @@ describe('updating itself to a newer release', () => {
     expect(prepared.at(-1)).toBe(join(program, `bundle-${sha256}`))
     expect(downloads()).toBe(1)
     expect(calls).toContainEqual(['restart', 'althar-worker.service'])
+  })
+
+  it('doesn’t wait on a run’s unit that only holds its folder, its agent gone, and waits while one sets its folder up', async () => {
+    const { program, version, sha256, fetcher } = await newerRelease()
+    // A finished task's run, held open with nothing beside it: its guardian alone in its group.
+    busy = 'althar-agent-war_1.service loaded active running'
+    const beyond: string[] = []
+    let settingUp = true
+    const back = withWorkerSystem({
+      runsBeyondGuardian: async (unit) => {
+        beyond.push(unit)
+        return settingUp
+      },
+    })
+    // Its setup still runs under it: that's work, and the update waits.
+    await update(out, fetcher)
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'waiting', version })
+    expect(beyond).toContain('althar-agent-war_1.service')
+    // Set up, and its agent come and gone: nothing runs, so it moves.
+    settingUp = false
+    await update(out, fetcher)
+    back()
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
+    expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+    expect(calls).toContainEqual([
+      'list-units',
+      '--state=active',
+      '--plain',
+      '--no-legend',
+      'althar-agent-*',
+      'althar-managed-*',
+      'althar-wpr_*',
+    ])
+  })
+
+  it('reads a run’s unit as busy only where its group holds more than its guardian', async () => {
+    const cgroups = temporary()
+    const group = '/user.slice/user-1000.slice/user@1000.service/app.slice/althar-agent-war_1.service'
+    mkdirSync(join(cgroups, group), { recursive: true })
+    const back = withWorkerSystem({
+      systemctl: async (args) => (args[0] === 'show' && args[1] === 'althar-agent-war_1.service' ? `${group}\n` : ''),
+    })
+    writeFileSync(join(cgroups, group, 'cgroup.procs'), '4242\n')
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(false)
+    writeFileSync(join(cgroups, group, 'cgroup.procs'), '4242\n4250\n')
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(true)
+    // Gone between the list and the look: no group, or none left on disk.
+    expect(await runsBeyondGuardian('althar-agent-war_2.service', cgroups)).toBe(false)
+    rmSync(join(cgroups, group), { recursive: true })
+    expect(await runsBeyondGuardian('althar-agent-war_1.service', cgroups)).toBe(false)
+    back()
   })
 
   it('goes back to the release before at once where the worker doesn’t stay up on the new one, and doesn’t try it again', async () => {
@@ -1000,7 +1055,7 @@ describe('updating itself to a newer release', () => {
 
   it('updates anyway where the person said to: what runs here stops, and it moves now, said once', async () => {
     const { program, version, sha256, fetcher } = await newerRelease()
-    busy = 'althar-agent-war_1.service loaded active running'
+    busy = working
     ask(version, true)
     await update(out, fetcher)
     expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
@@ -1013,7 +1068,7 @@ describe('updating itself to a newer release', () => {
 
   it('moves anyway only once what runs here is seen stopped: else it runs on, on the release it has', async () => {
     const { folder, program, version, sha256, fetcher } = await newerRelease()
-    const running = 'althar-agent-war_1.service loaded active running'
+    const running = working
     // systemd refuses the stop, or times out.
     busy = running
     ask(version, true)
@@ -1110,7 +1165,7 @@ describe('updating itself to a newer release', () => {
 
   it('takes anyway once: where it can’t move then, a later run waits for its tasks again', async () => {
     const { folder, program, version, fetcher } = await newerRelease()
-    busy = 'althar-agent-war_1.service loaded active running'
+    busy = working
     ask(version, true)
     const back = withWorkerSystem({ starts: async () => false })
     await update(out, fetcher)

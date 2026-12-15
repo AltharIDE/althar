@@ -989,7 +989,9 @@ export const recorder = (
           else yield* updateItem(place.projectId, plan, 'plan', { entries: event.entries })
         })
       case 'SkillsSeen':
-        return place.lead === undefined
+      case 'CommandsSeen':
+        // Of its commands, only the skills it says it could see are kept here; the rest are its running session's (`heardContext`).
+        return place.lead === undefined || event.skills === undefined
           ? Effect.void
           : Effect.andThen(flushMessage, sawSkills({ ...place, lead: place.lead }, event.skills))
       case 'Notice':

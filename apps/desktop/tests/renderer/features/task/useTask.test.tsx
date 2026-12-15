@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { Activity, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, PAGE, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import { ApiError, codedError, PAGE, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 
 import type { Client } from '../../../../src/renderer/data/client'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
@@ -29,6 +29,11 @@ const hook = (client: Client) => {
   const services = servicesFor(client)
   const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
   return renderHook(() => useTask('th1'), { wrapper })
+}
+/** Its view model on a fake client made of these. */
+hook.withClient = (overrides: Parameters<typeof fakeClient>[0]) => {
+  const fake = fakeClient(overrides)
+  return { ...fake, ...hook(fake.client) }
 }
 
 /** Its thread read, with these changes to its task and session. */
@@ -60,7 +65,6 @@ describe('a task before its thread is read', () => {
       () => model().pushBranch(),
       () => model().accept([{ head: 'abc', url: change().url }]),
       () => model().push('abc'),
-      () => model().replace('abc', 'def', change().url),
       () => model().mergeNote(change().url),
       () => model().runProject(),
       () => model().abandon(),
@@ -676,8 +680,9 @@ describe('what a press on a task shows, before the runtime says so', () => {
       refuse(new ApiError({ reason: 'NotHome', message: said }))
       await pressed
     })
+    // Said once, by the task's own line, which goes by itself once it's past: not again as a refusal beside it.
     expect(task.result.current.snapshot?.task.notHome).toBe(said)
-    expect(task.result.current.error).toBe(said)
+    expect(task.result.current.error).toBeNull()
   })
 
   it('takes Done back where it failed, saying why', async () => {
@@ -770,5 +775,32 @@ describe('a turn undone', () => {
     expect(task.result.current.snapshot?.items.map((item) => item.sequence)).toEqual([4])
     expect(task.client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: PAGE })
     expect(task.result.current.busy.has(presses.undo)).toBe(false)
+  })
+})
+
+// Ship pressed while #1380's worker was away: its refusal said the worker wasn't connected beside the task's own line saying
+// the same, and stayed, telling the person to try again, once the worker was back and the line had gone.
+describe('a press refused as its lead’s work on its worker hasn’t come home', () => {
+  it('leaves it to the task’s own line, which goes once the work is home, and keeps no refusal of it', async () => {
+    const away = 'hermes-box isn’t connected. The lead’s work there comes in once it’s back.'
+    let now = snapshot({ task: { ...snapshot().task, phase: 'ready', commits: 2 } })
+    const { client, emit, result } = hook.withClient({
+      getThread: vi.fn(async () => now),
+      ship: vi.fn(async () => {
+        // The runtime keeps why on the task's card as it refuses.
+        now = snapshot({ task: { ...now.task, notHome: away, notHomeAwaySince: '2026-12-09T21:00:00.000Z' } })
+        throw codedError({ _tag: 'NotHome', why: 'kept', name: 'hermes-box' })
+      }),
+    })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    await act(() => result.current.ship())
+    expect(client.ship).toHaveBeenCalled()
+    await waitFor(() => expect(result.current.snapshot?.task.notHome).toBe(away))
+    expect(result.current.error).toBeNull()
+    // Back: its work came home, and nothing says it isn't.
+    now = snapshot({ task: { ...now.task, notHome: null, notHomeAwaySince: undefined } })
+    act(() => emit(changed('task', 't1')))
+    await waitFor(() => expect(result.current.snapshot?.task.notHome).toBeNull())
+    expect(result.current.error).toBeNull()
   })
 })

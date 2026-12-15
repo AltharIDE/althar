@@ -186,8 +186,8 @@ export const threadsHandlers = ({
               if (thread?.kind === 'coordinator') yield* coordinator.say(message)
               else {
                 // Written to again, a task kept for later is back: what its lead does next ends in Needs you.
-                if (thread?.kind === 'task' && thread.taskId !== null) yield* tasks.bringBack(thread.taskId)
-                yield* sessions.send(message)
+                if (thread?.kind === 'task' && thread.taskId !== null) yield* tasks.writtenTo(thread.taskId, sessions.send(message))
+                else yield* sessions.send(message)
               }
               // Links in what the person said unfurl on their message, without holding up the reply.
               yield* Effect.forkDetach(issues.unfurlInput(commandId))

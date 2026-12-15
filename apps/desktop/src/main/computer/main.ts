@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { BrowserWindow, globalShortcut, powerMonitor, screen, systemPreferences } from 'electron'
 
 import { ownersIn, type RuntimeProcess } from '../runtimeProcess/runtimeProcess'
@@ -72,9 +73,9 @@ export const startComputerUse = ({ here, runtime, windows, quitting }: ComputerU
           if (runtime.current() === child) child.postMessage({ type: 'computer-done', requestId, ...done })
         })
     })
-  runtime.gone(() => connection.stop('The task runtime stopped.'))
+  runtime.gone(() => connection.stop(words.main.processes.computer.runtimeStopped))
   runtime.hear('settled', (message) => {
-    for (const owner of ownersIn(message.owners)) computers.stop(owner, 'The task ended.')
+    for (const owner of ownersIn(message.owners)) computers.stop(owner, words.main.processes.computer.taskEnded)
   })
 
   return {
@@ -83,13 +84,13 @@ export const startComputerUse = ({ here, runtime, windows, quitting }: ComputerU
     /** Answers Althar's own window on this computer's home, once the app is ready, and stops every session on what ends it. */
     ready: (mineLocal: Windows['mineLocal']) => {
       handleComputerWindow(computers, mineLocal)
-      powerMonitor.on('lock-screen', () => connection.stop('The screen locked.'))
-      powerMonitor.on('suspend', () => connection.stop('The computer went to sleep.'))
-      powerMonitor.on('user-did-resign-active', () => connection.stop('The graphical session changed.'))
-      screen.on('display-added', () => connection.stop('The screen layout changed.'))
-      screen.on('display-removed', () => connection.stop('The screen layout changed.'))
-      screen.on('display-metrics-changed', () => connection.stop('The screen layout changed.'))
-      globalShortcut.register('CommandOrControl+Shift+Escape', () => connection.stop('Computer access stopped by you.'))
+      powerMonitor.on('lock-screen', () => connection.stop(words.main.processes.computer.locked))
+      powerMonitor.on('suspend', () => connection.stop(words.main.processes.computer.asleep))
+      powerMonitor.on('user-did-resign-active', () => connection.stop(words.main.processes.computer.sessionChanged))
+      screen.on('display-added', () => connection.stop(words.main.processes.computer.layoutChanged))
+      screen.on('display-removed', () => connection.stop(words.main.processes.computer.layoutChanged))
+      screen.on('display-metrics-changed', () => connection.stop(words.main.processes.computer.layoutChanged))
+      globalShortcut.register('CommandOrControl+Shift+Escape', () => connection.stop(words.main.processes.computer.stoppedByYou))
     },
   }
 }

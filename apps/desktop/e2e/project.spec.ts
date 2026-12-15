@@ -57,8 +57,9 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await expect(page.getByRole('heading', { name: 'Refunds v2', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeVisible()
 
-    // Drawn in another ink: the header's mark takes it, and it is kept.
-    await page.getByRole('radio', { name: /^Rose/ }).click()
+    // Drawn in another ink: the header's mark takes it, and it is kept. Its dot may be off the strip's window, where a
+    // click lands on what is beside it, so it is chosen from the keys, as the strip's radios are.
+    await page.getByRole('radio', { name: /^Rose/ }).press('Space')
     await expect(page.getByRole('radio', { name: /^Rose/ })).toBeChecked()
     await expect(
       page.locator('header', { has: page.getByRole('heading', { name: 'Refunds v2', level: 1 }) }).locator('[data-ink]'),
@@ -79,13 +80,11 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     const here = page.getByRole('list', { name: HERE })
     // The name, first in its card; its folder, which ends the same, follows.
     await expect(here.getByText('kestrel-web', { exact: true }).first()).toBeVisible()
-    // The branch its new tasks work toward, a picker on its card.
-    await expect(here.getByRole('button', { name: /^Branch new tasks in kestrel-web work toward: / })).toBeVisible()
+    // It fans into GitHub, where its work goes; kestrel's own work stays here: it has no remote.
     const github = page.getByRole('region', { name: 'GitHub' })
-    await expect(github.getByText('kestrel/web')).toBeVisible()
     await expect(github.getByText('Not connected')).toBeVisible()
-    // Its own work stays here: it has no remote.
-    await expect(page.getByRole('region', { name: 'No remote' }).getByText('kestrel', { exact: true })).toBeVisible()
+    await expect(page.getByText(/^Its work goes to kestrel\/web on GitHub\./)).toBeAttached()
+    await expect(page.getByText(/^Its work stays on /)).toBeAttached()
     await page.screenshot({ path: 'test-results/project-repositories.png', animations: 'disabled' })
     // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no kestrel/web, which the check
     // says; connected as it is, the walk closes.
@@ -105,11 +104,15 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     // The page hears it, and says who Althar is there.
     await expect(github.getByText('Connected as you')).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories-connected.png', animations: 'disabled' })
-    await here.getByRole('button', { name: 'More for kestrel-web' }).click()
-    await page.getByRole('menuitem', { name: /Leave out of Refunds v2/ }).click()
+    // Its own page: the branch its new tasks work toward, and leaving it out.
+    await here.getByRole('button', { name: /^kestrel-web/ }).click()
+    await expect(page.getByRole('button', { name: /^Work toward in kestrel-web: / })).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-repository.png', animations: 'disabled' })
+    await page.getByRole('button', { name: 'Leave kestrel-web out of the project' }).click()
     await expect(here.getByText('kestrel-web', { exact: true })).toHaveCount(0)
-    // The last one stays: with no remote, it has nothing more to offer.
-    await expect(here.getByRole('button', { name: /More for/ })).toBeHidden()
+    // The last one stays: its page has no way to leave it out.
+    await here.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('button', { name: /^Leave/ })).toHaveCount(0)
     // Back to its work.
     await backToWork(page)
     await expect(page.getByRole('textbox', { name: 'Tell the coordinator something' })).toBeVisible()

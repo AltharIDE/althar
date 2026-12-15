@@ -106,8 +106,12 @@ export const ShipRouteOf = Schema.Struct({
 })
 export type ShipRouteOf = typeof ShipRouteOf.Type
 
-/** A Ship under way: its route, as chosen or changed since, and the stop it is at. */
-export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop })
+/**
+ * A Ship under way: its route, as chosen or changed since, and the stop it is at. At its merge stop, `waiting` names the
+ * pull requests, by address, whose merge waits on their checks there, none while it hasn't found any yet; absent from an
+ * older home.
+ */
+export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop, waiting: Schema.optional(Schema.Array(Schema.String)) })
 export type ShipUnderWay = typeof ShipUnderWay.Type
 
 /**
@@ -305,6 +309,11 @@ export const ThreadSnapshot = Schema.Struct({
     conflictUnchecked: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why its lead's last work on its worker hasn't come home, the worker still having it, as its card says. */
     notHome: Schema.optional(Schema.NullOr(Schema.String)),
+    /**
+     * Since when its worker hasn't been connected, where that's why: its work comes home by itself once it is, with nothing
+     * for the person to try. What they put aside of one outage stays aside for it alone.
+     */
+    notHomeAwaySince: Schema.optional(Schema.String),
     /** When its lead made it a change, where it began as a quick task: what it showed before was a prototype's, not the change's. */
     madeChangeAt: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its step held until an agent's usage limit resets: which agent, and when it is back. */

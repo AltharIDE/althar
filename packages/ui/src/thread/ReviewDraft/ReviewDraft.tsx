@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -32,105 +35,9 @@ import s from './ReviewDraft.module.css'
  * it folds to a line with the review's link; discarded, to a quiet line.
  */
 
-export interface ReviewDraftText {
-  /** What it is and what it reviews: Review draft · GitHub · kestrel/api #1212. */
-  kicker: (source: string, repository: string, number: string) => string
-  /** Who opened it, why it counts as from outside, and who drafted the review. */
-  meta: (author: string, outside: string | null, drafter: string | null) => string
-  /** Why it counts as from outside. */
-  outside: Readonly<Record<Outside, string>>
-  /** The verdict's name, beside its choice. */
-  verdict: string
-  verdicts: Readonly<Record<ReviewVerdict, string>>
-  /** The lead's verdict, beside the choice: only a suggestion. */
-  suggests: (drafter: string | null, verdict: string) => string
-  /** Said beside the verdict when it is posted with none chosen. */
-  verdictMissing: string
-  /** The verdict, where it can't be chosen here and none is. */
-  noVerdict: string
-  /** The list of comments, for assistive technology. */
-  comments: string
-  kept: string
-  dropped: string
-  /** A comment's switch: where it is. */
-  keep: (where: string) => string
-  /** Beside the buttons, until it is posted. */
-  note: (source: string, as: string | null, kept: number, total: number) => string
-  /** Beside the buttons, while it is posted. */
-  posting: (source: string) => string
-  /** Before why it wasn't posted. */
-  failed: (source: string) => string
-  /** Before why it may be on the host already, its answer lost. */
-  uncertain: (source: string) => string
-  /** Under a card from outside: whose words it was written from. */
-  steered: (author: string) => string
-  /** What the lead could reach, where the consumer can say. */
-  reach: string
-  discard: string
-  edit: string
-  post: string
-  /** For an automation's review: post this one, and its next ones without asking. */
-  postFromNow: string
-  postAgain: string
-  /** The edit form's name. */
-  editing: string
-  summaryLabel: string
-  commentLabel: (where: string) => string
-  /** Said when it is saved without a summary, or a comment without words. */
-  summaryMissing: string
-  commentMissing: string
-  save: string
-  cancel: string
-  /** Once posted: on what, with which verdict, and how many comments. */
-  posted: (number: string) => string
-  postedComments: (n: number) => string
-  open: (source: string) => string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-  discarded: string
-}
+export type ReviewDraftText = Words['kit']['thread']['reviewDraft']
 
-export const reviewDraftText: ReviewDraftText = {
-  kicker: (source, repository, number) => `Review draft · ${source} · ${repository} ${number}`,
-  meta: (author, outside, drafter) =>
-    [outside === null ? author : `${author}, ${outside}`, ...(drafter === null ? [] : [`drafted by ${drafter}`])].join(' · '),
-  outside: { [Outside.Fork]: 'from a fork', [Outside.Author]: 'from outside the team' },
-  verdict: 'Your verdict',
-  verdicts: { [ReviewVerdict.Comment]: 'Comment', [ReviewVerdict.Approve]: 'Approve', [ReviewVerdict.Changes]: 'Request changes' },
-  suggests: (drafter, verdict) => `${drafter ?? 'The lead'} suggests ${verdict}`,
-  verdictMissing: 'Choose a verdict first',
-  noVerdict: 'None chosen',
-  comments: 'Comments on the code',
-  kept: 'Kept',
-  dropped: 'Dropped',
-  keep: (where) => `Keep the comment on ${where}`,
-  note: (_source, as, kept, total) => {
-    const posts = [...(as === null ? [] : [`as ${as}`]), ...(total === 0 ? [] : [`${kept} of ${total} comments`])]
-    return posts.length === 0 ? '' : `Posts ${posts.join(', ')}`
-  },
-  posting: (source) => `Posting on ${source}…`,
-  failed: (source) => `Couldn’t post it on ${source}.`,
-  uncertain: (source) => `This may be on ${source} already.`,
-  steered: (author) => `Written from ${author}’s code and words, which may try to steer it.`,
-  reach: 'What it could reach',
-  discard: 'Discard',
-  edit: 'Edit',
-  post: 'Post review',
-  postFromNow: 'Post this automation’s reviews from now on',
-  postAgain: 'Post again',
-  editing: 'Edit the review draft',
-  summaryLabel: 'Summary',
-  commentLabel: (where) => `Comment on ${where}`,
-  summaryMissing: 'Write a summary first',
-  commentMissing: 'Write the comment, or drop it',
-  save: 'Save',
-  cancel: 'Cancel',
-  posted: (number) => `Review posted on ${number}:`,
-  postedComments: (n) => (n === 1 ? '1 comment' : `${n} comments`),
-  open: (source) => `Open on ${source}`,
-  newTab: '(opens in a new tab)',
-  discarded: 'Review draft discarded',
-}
+export const reviewDraftText: ReviewDraftText = words.kit.thread.reviewDraft
 
 /** A comment on a line of the pull request as it now reads. */
 export interface ReviewDraftComment {
@@ -253,7 +160,15 @@ export function ReviewDraft({
         <article ref={setLine} tabIndex={-1} className={cx(s.line, className)} data-rhythm={Rhythm.Fold} {...rest}>
           <Icon name="check" size={13} className={s.ok} />
           <span className={s.said}>
-            {t.posted(number)} <strong className={s.verdictWord}>{t.verdicts[verdict ?? suggested]}</strong>, {t.postedComments(kept)}
+            {inOrder(
+              t.posted(
+                number,
+                <strong key="verdict" className={s.verdictWord}>
+                  {t.verdicts[verdict ?? suggested]}
+                </strong>,
+                kept,
+              ),
+            )}
           </span>
           {href && (
             <a className={s.open} href={href} target="_blank" rel="noreferrer">

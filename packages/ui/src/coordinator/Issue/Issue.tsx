@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -19,18 +21,9 @@ import { Pixels } from './Pixels'
  * priority below. Linear's card is the one place Linear's colour is used.
  */
 
-export interface IssueText {
-  /** For the link, after the title: where it opens. */
-  opensIn: (source: string) => string
-  unread: string
-  connect: (source: string) => string
-}
+export type IssueText = Words['kit']['coordinator']['issue']
 
-export const issueText: IssueText = {
-  opensIn: (source) => `, opens in ${source} in a new tab`,
-  unread: 'Couldn’t read this issue',
-  connect: (source) => `Connect ${source}`,
-}
+export const issueText: IssueText = words.kit.coordinator.issue
 
 interface IssueBase {
   /** The tracker's mark. */
@@ -176,20 +169,9 @@ export function IssueRef({ mark, id, linear, also = [] }: IssueRefProps) {
   )
 }
 
-export interface IssuePartText {
-  /** The choice's name, for the issue's key: What merging does to KES-231. */
-  label: (id: string) => string
-  /** The task does all of it: its merge closes the issue. */
-  closes: string
-  /** The task does part of it: its merge says what landed and leaves the issue open. */
-  part: string
-}
+export type IssuePartText = Words['kit']['coordinator']['issuePart']
 
-export const issuePartText: IssuePartText = {
-  label: (id) => `What merging does to ${id}`,
-  closes: 'Closes it',
-  part: 'Part of it',
-}
+export const issuePartText: IssuePartText = words.kit.coordinator.issuePart
 
 export interface IssuePartProps {
   /** The issue's key: KES-231. */

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { ToolKind, ToolState, unreachable } from '../../foundations/vocabulary'
@@ -69,30 +71,9 @@ export function glyphOf(kind: ToolKind): IconName {
   }
 }
 
-export interface ToolText {
-  copy: Partial<CopyButtonText>
-  /** After a declined call. */
-  declined: string
-  /** After a cancelled call. */
-  cancelled: string
-  /** The name of the link on the target. */
-  openTarget: (target: string) => string
-  exit: (code: number) => string
-  /** Where the person allowed it, where that wasn't here: on their phone, say. */
-  allowedFrom: (where: string) => string
-  /** Where the person denied it, after "Denied". */
-  deniedFrom: (where: string) => string
-}
+export type ToolText = Omit<Words['kit']['thread']['tool'], 'copy'> & { copy: Partial<CopyButtonText> }
 
-export const toolText: ToolText = {
-  copy: { copy: 'Copy command' },
-  declined: 'Denied',
-  cancelled: 'Stopped',
-  openTarget: (target) => `Open ${target}`,
-  exit: (code) => `exit ${code}`,
-  allowedFrom: (where) => `Allowed from ${where}`,
-  deniedFrom: (where) => `from ${where}`,
-}
+export const toolText: ToolText = words.kit.thread.tool
 
 export interface ToolProps extends Disclosable {
   kind: ToolKind

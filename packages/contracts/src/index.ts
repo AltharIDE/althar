@@ -53,6 +53,7 @@ export * from './agents/signInHost'
 export * from './homes/identities'
 export * from './protocol/wire'
 export * from './attention/attention'
+export * from './attention/nudgeCopy'
 export * from './agents/agentCatalog'
 
 export * from './homes/pairing'

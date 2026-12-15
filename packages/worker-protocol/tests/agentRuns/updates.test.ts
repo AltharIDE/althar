@@ -203,6 +203,19 @@ describe('the home’s own release', () => {
     expect(updates(connect(older, naming))).toBe(0)
   })
 
+  // hermes-box, told as it connected, said it started and then that something of its own still ran: told is only
+  // started, and its updater's answer is what it waits on, never a release being got.
+  it('told to a busy worker as it connects, waits once its updater says something of its own runs', () => {
+    const { pool } = home({}, { release: '1.1.0' })
+    const call = connect(pool, naming)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
+    said(call, AgentWorkerUpdateOutcome.STARTED)
+    expect(pool.updateOf(workerId)).toEqual({ state: 'started' })
+    said(call, AgentWorkerUpdateOutcome.WAITING, { version: '1.1.0' })
+    expect(pool.updateOf(workerId)).toEqual({ state: 'waiting' })
+    expect(ended(call)).toEqual([])
+  })
+
   it('waits while the home readies a task there, taking no new task meanwhile, and goes anyway where the person says', () => {
     const { pool } = home({}, { release: '1.1.0' })
     let holding = true

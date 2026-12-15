@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 
 import { type HomeWorker, type HomeWorkers, workerName } from '@althar/contracts'
 import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { newer } from '../../../homes/homes'
 import type { Client } from '../../data/client'
@@ -25,11 +26,7 @@ import { tasksOf } from './useWorkers'
  * the update under way.
  */
 
-export const updateText = {
-  noneNewer: 'It found no newer release it trusts.',
-  refused: 'Couldn’t ask it to update.',
-  cancelRefused: 'It had started already, so it goes on.',
-}
+export const updateText = words.app.connections.workerUpdates
 
 /**
  * The release a home's workers are brought to: the home's own, as it says it; from an older home, which names none, the
@@ -150,25 +147,25 @@ export const workerUpdateOf = (
   const update = worker.update
   switch (update?.state) {
     case 'asked':
-      // Not yet between runs: after its tasks; away: once it connects; else its home is asking it now.
-      return !worker.connected
-        ? { state: 'whenOnline', to }
-        : tasksOf(worker).length > 0
-          ? { state: 'afterTask', to, ...anyway }
-          : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
+      // Asked and not yet told: away, once it connects; else once nothing runs there, before its next task. Nothing is
+      // got until its updater runs (`started`), so it never shows as getting, and Update anyway moves it now.
+      return !worker.connected ? { state: 'whenOnline', to } : { state: 'afterTask', to, ...anyway }
     case 'waiting':
-      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows.
+      // Something runs there: it is told once that's over, and says what of its home's it waits for, where it knows; where
+      // it knows none, that something still runs on it.
       return !worker.connected
         ? { state: 'whenOnline', to }
         : update.for === undefined || update.for.length === 0
-          ? { state: 'afterTask', to, ...anyway }
+          ? { state: 'afterTask', to, ...anyway, ...(tasksOf(worker).length === 0 ? { busy: true } : {}) }
           : { state: 'afterTask', to, ...anyway, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
-      // Its updater restarts it: gone from its home meanwhile.
+      // Told: its updater looks whether anything runs there, then gets the release and restarts it, gone from its home
+      // meanwhile. Nothing says when it gets the release, so it says only that the update starts: one that finds work
+      // there answers waiting, and says so.
       return {
         state: 'running',
         to,
-        step: worker.connected ? 'getting' : 'restarting',
+        step: worker.connected ? 'starting' : 'restarting',
         ...(cancelRefused === undefined ? {} : { note: cancelRefused }),
       }
     case 'done':

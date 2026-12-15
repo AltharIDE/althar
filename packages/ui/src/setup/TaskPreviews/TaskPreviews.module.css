@@ -95,9 +95,11 @@
   left: 0;
   bottom: 0;
   height: 2px;
-  width: calc(var(--left) * 100%);
+  width: 100%;
   background: var(--t-3);
-  transition: width var(--slow) var(--ease);
+  transform: scaleX(var(--left));
+  transform-origin: left;
+  transition: transform var(--slow) var(--ease);
 }
 
 /* review: up to so many rounds, a seal each, and what happens once they run out */

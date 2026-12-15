@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 
@@ -38,11 +39,9 @@ export const EVERY = 3_000
 export const SLOTS = 40
 
 export const text = {
-  althar: 'Althar',
-  coordinator: 'Coordinator',
-  defaultBranch: 'Default branch',
+  ...words.app.projects.load,
   /** The meter's words for the home it reads, by its name. */
-  meter: (machine: string) => ({ machine, peek: `${machine}’s load` }) satisfies Partial<LoadMeterText>,
+  meter: (machine: string): Partial<LoadMeterText> => words.app.projects.load.meter(machine),
 }
 
 const GB = 1024 ** 3
@@ -50,8 +49,8 @@ const MB = 1024 ** 2
 
 /** Memory as macOS shows it, in units of 1024: 19.5 GB, 32 GB, 640 MB; anything at all reads as 1 MB, and none as 0 MB. */
 export const memoryOf = (bytes: number): string => {
-  if (bytes >= GB) return `${Number((bytes / GB).toFixed(1))} GB`
-  return bytes > 0 ? `${Math.max(1, Math.round(bytes / MB))} MB` : '0 MB'
+  if (bytes >= GB) return text.gigabytes(Number((bytes / GB).toFixed(1)))
+  return text.megabytes(bytes > 0 ? Math.max(1, Math.round(bytes / MB)) : 0)
 }
 
 const pressureOf = (pressure: Load['pressure']): MemoryPressure | null => {
