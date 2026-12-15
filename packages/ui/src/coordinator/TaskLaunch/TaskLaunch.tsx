@@ -542,6 +542,8 @@ function Row({
   under,
   who,
   pick,
+  chevron = true,
+  truncating = false,
   out = false,
 }: {
   i: number
@@ -553,6 +555,10 @@ function Row({
   who: ReactNode
   /** What changes it, given where the pointer pressed. */
   pick?: (onOpenChange: (open: boolean) => void) => ReactNode
+  /** Whether the row draws its own chevron; where its who already has a picker with one, it doesn't, so there is one. */
+  chevron?: boolean
+  /** Whether the who gives way to the label on a narrow row, its words truncating: the ending's, with its branch beside them. */
+  truncating?: boolean
   out?: boolean
 }) {
   const arrives = useArrives()
@@ -568,9 +574,9 @@ function Row({
           <span className={cx(s.label, struck && s.struck)}>{label}</span>
           {under !== undefined && under !== null && <span className={s.under}>{under}</span>}
         </span>
-        <span className={s.who}>
+        <span className={cx(s.who, truncating && s.truncating)}>
           {who}
-          {pick !== undefined && <Icon name="chevronD" size={10} className={s.chev} />}
+          {pick !== undefined && chevron && <Icon name="chevronD" size={10} className={s.chev} />}
         </span>
         {/* the same shape with or without what changes it, so nothing in the row is made again as the plan comes */}
         {pick === undefined ? null : (
@@ -1035,6 +1041,8 @@ export function TaskLaunch({
               }
               link={null}
               label={hideEnd ? t.toward : t.endLabel}
+              chevron={!picks}
+              truncating
               who={
                 hideEnd ? (
                   branchPick
@@ -1066,7 +1074,7 @@ export function TaskLaunch({
                         label={t.endLabel}
                         width={420}
                         onOpenChange={onOpenChange}
-                        trigger={<button type="button" aria-label={`${t.endLabel}: ${t.end[end].title}`} />}
+                        trigger={<button type="button" aria-label={`${t.endLabel}: ${t.end[end].title}`} title={t.end[end].title} />}
                       >
                         <MenuRadioGroup label={t.endLabel} value={end} onChange={(v) => setEnd(ENDS.find((x) => x === v) ?? end)}>
                           {ENDS.map((x) => (
