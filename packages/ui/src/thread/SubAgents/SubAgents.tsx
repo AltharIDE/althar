@@ -1,5 +1,6 @@
 import { Accordion as A } from 'radix-ui'
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
@@ -29,22 +30,9 @@ export interface SubAgent {
   calls: ReactNode
 }
 
-export interface SubAgentsText {
-  label: string
-  /** Each sub-agent's state, read after its name. */
-  state: Record<ToolState, string>
-}
+export type SubAgentsText = Words['kit']['thread']['subAgents']
 
-export const subAgentsText: SubAgentsText = {
-  label: 'Sub-agents',
-  state: {
-    [ToolState.Running]: 'running',
-    [ToolState.Done]: 'done',
-    [ToolState.Failed]: 'failed',
-    [ToolState.Declined]: 'declined',
-    [ToolState.Cancelled]: 'cancelled',
-  },
-}
+export const subAgentsText: SubAgentsText = words.kit.thread.subAgents
 
 function Glyph({ state }: { state: ToolState }) {
   switch (state) {

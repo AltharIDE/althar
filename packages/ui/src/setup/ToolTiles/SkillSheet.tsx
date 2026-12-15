@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -27,37 +29,12 @@ import s from './ToolTiles.module.css'
  * GitHub, whose links come out of each agent's folder.
  */
 
-export interface SkillSheetText extends ToolWordsText {
-  didntLoad: string
-  frontIgnored: string
-  from: string
-  update: string
-  agentsLabel: string
-  /** For a screen reader, after an agent's name: whether it has the skill. */
-  hasIt: string
-  hasntIt: string
-  remove: string
-  removeTitle: (name: string) => string
-  removeWhat: string
-  removeConfirm: string
-  cancel: string
-}
+/** SKILL.md's own keys, as the file writes them. */
+const FRONT = { name: 'name:', description: 'description:' }
 
-export const skillSheetText: SkillSheetText = {
-  ...toolWordsText,
-  didntLoad: 'Didn’t load',
-  frontIgnored: 'Frontmatter ignored',
-  from: 'From',
-  update: 'Update',
-  agentsLabel: 'Your agents',
-  hasIt: 'has it',
-  hasntIt: 'hasn’t it',
-  remove: 'Remove…',
-  removeTitle: (name) => `Remove ${name}?`,
-  removeWhat: 'Its links come out of each agent’s folder. Add it from GitHub again to bring it back.',
-  removeConfirm: 'Remove',
-  cancel: 'Cancel',
-}
+export type SkillSheetText = ToolWordsText & Words['kit']['setup']['skillSheet']
+
+export const skillSheetText: SkillSheetText = { ...toolWordsText, ...words.kit.setup.skillSheet }
 
 export interface SkillSheetProps {
   skill: SkillTileModel
@@ -171,9 +148,9 @@ export function SkillSheet({
           <pre className={s.front}>
             <span className={s.frontRule}>---</span>
             {'\n'}
-            <span className={s.frontKey}>name:</span> {skill.name}
+            <span className={s.frontKey}>{FRONT.name}</span> {skill.name}
             {'\n'}
-            <span className={s.frontKey}>description:</span> {skill.about}
+            <span className={s.frontKey}>{FRONT.description}</span> {skill.about}
             {'\n'}
             <span className={s.frontRule}>---</span>
           </pre>

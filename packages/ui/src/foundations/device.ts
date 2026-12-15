@@ -6,25 +6,15 @@
  * Storybook) is a Mac. The keys of the system are in keys.ts.
  */
 
-export interface DeviceWords {
-  /** this Mac, this PC, this computer */
-  readonly this: string
-  /** This Mac, as a title */
-  readonly This: string
-  /** the Mac, the PC, the computer */
-  readonly the: string
-  /** Where an app's icon carries a count, where the system has one: the Dock, Linux's launcher; Windows has none. */
-  readonly count: string | null
-  /** The system's file manager: Finder, File Explorer, Files. */
-  readonly files: string
-}
+import { type Words, words } from '@althar/words'
 
-export const deviceWords = (platform: string): DeviceWords =>
-  platform === 'darwin'
-    ? { this: 'this Mac', This: 'This Mac', the: 'the Mac', count: 'the Dock icon', files: 'Finder' }
-    : platform === 'win32'
-      ? { this: 'this PC', This: 'This PC', the: 'the PC', count: null, files: 'File Explorer' }
-      : { this: 'this computer', This: 'This computer', the: 'the computer', count: 'the launcher icon', files: 'Files' }
+export type DeviceWords = Words['kit']['foundations']['devices']['mac']
+
+/** The words for a system's computer, read when asked, so the main process has them in the locale it chose as it started. */
+export const deviceWords = (platform: string): DeviceWords => {
+  const { mac, windows, linux } = words.kit.foundations.devices
+  return platform === 'darwin' ? mac : platform === 'win32' ? windows : linux
+}
 
 /** The system Althar runs on, as Node names it: darwin, win32, linux. */
 export const platform: string =

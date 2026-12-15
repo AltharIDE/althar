@@ -24,6 +24,7 @@ import {
   TaskFolders,
   taskFoldersText,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import altharFace from '../../../../resources/faces/althar-ai.svg'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
@@ -94,8 +95,8 @@ import { type InstructionsModel, useInstructions } from '../../shared/instructio
 /** The person's instructions for every project, where the window's home doesn't show them here. */
 const unshownInstructions: Unshown = {
   icon: 'pencil',
-  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
-  line: `${farText('them')} Its agents there still follow them.`,
+  title: words.app.settings.instructionsElsewhere.title,
+  line: words.app.settings.instructionsElsewhere.line(farText('them')),
 }
 
 export interface SettingsPageProps {
@@ -313,13 +314,13 @@ function SectionBody({
       return home.remote && !canCall(client, 'GetAgentTools') ? (
         <HomeBehind line={behindText.servers} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <ServersSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <ServersSection start={start} {...(home.remote ? { home: home.name } : {})} />
       )
     case 'skills':
       return home.remote && !canCall(client, 'ListSkills') ? (
         <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <SkillsSection start={start} {...(home.remote ? { home: home.name } : {})} />
       )
     case 'instructions':
       // A home's own, shown to a window on another computer as they stand: only its own window changes them.
@@ -421,7 +422,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
   const folders = useTaskFolders(onTask)
   const place = useTaskFolderPlace()
   const own = !home.remote
-  const words = text.atOnce(home.name)
+  const atOnceWords = text.atOnce(home.name)
   return (
     <>
       <SettingGroup title={text.whileWork} headingLevel={2}>
@@ -441,7 +442,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
               most={MOST_AT_ONCE}
               onChange={atOnce.set}
               fewer={places === null ? null : fewerOf(places)}
-              text={words}
+              text={atOnceWords}
             />
           )}
           {/* The bar's load is the home's the window is on: named by it. */}

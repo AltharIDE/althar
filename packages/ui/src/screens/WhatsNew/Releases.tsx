@@ -1,12 +1,14 @@
 import { Fragment } from 'react'
 
+import { type Words as LocaleWords, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { safeHref } from '../../lib/dom/safeHref'
 import { Code } from '../../primitives/Code/Code'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading } from '../../primitives/Heading/Heading'
-import { CHANGE_KINDS, type ChangeKind, compareVersions, dated, named, type ReleaseNotes } from './notes'
+import { CHANGE_KINDS, compareVersions, dated, named, type ReleaseNotes } from './notes'
 import s from './Releases.module.css'
 
 /*
@@ -15,21 +17,9 @@ import s from './Releases.module.css'
  * changelog on the site.
  */
 
-export interface ReleasesText {
-  title: string
-  kinds: Record<ChangeKind, string>
-  /** A release the person hadn't had: new since the one they updated from. */
-  newSince: (version: string) => string
-  /** The rest, on the site. */
-  earlier: (version: string) => string
-}
+export type ReleasesText = LocaleWords['kit']['screens']['releases']
 
-export const releasesText: ReleasesText = {
-  title: 'Every change, and before',
-  kinds: { new: 'New', improved: 'Improved', fixed: 'Fixed' },
-  newSince: (version) => `New since ${version}`,
-  earlier: (version) => `${version} and earlier`,
-}
+export const releasesText: ReleasesText = words.kit.screens.releases
 
 /** A line's words, its `code` set as code. */
 export function Words({ text }: { text: string }) {

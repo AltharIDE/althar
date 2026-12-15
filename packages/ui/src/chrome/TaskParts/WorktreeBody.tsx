@@ -1,5 +1,7 @@
 import { type FormEvent, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
@@ -23,32 +25,9 @@ export interface WorktreeFile {
   binary?: boolean
 }
 
-export interface WorktreeBodyText {
-  /** The button on the branch it goes into. */
-  changeTarget: (branch: string) => string
-  /** The same button where the branch it goes into isn't known. */
-  towardOther: string
-  towardField: string
-  towardIt: string
-  files: (n: number) => string
-  /** The bar, said: Show the 21 files, Hide them. */
-  showFiles: (n: number) => string
-  hideFiles: string
-  copyBranch: string
-  copyFolder: string
-}
+export type WorktreeBodyText = Words['kit']['chrome']['worktreeBody']
 
-export const worktreeBodyText: WorktreeBodyText = {
-  changeTarget: (branch) => `Goes into ${branch}. Work toward another branch`,
-  towardOther: 'Work toward…',
-  towardField: 'Another branch to work toward',
-  towardIt: 'Work toward it',
-  files: (n) => `${n} ${n === 1 ? 'file' : 'files'} changed`,
-  showFiles: (n) => `Show the ${n} ${n === 1 ? 'file' : 'files'}`,
-  hideFiles: 'Hide the files',
-  copyBranch: 'Copy the branch',
-  copyFolder: 'Copy the folder',
-}
+export const worktreeBodyText: WorktreeBodyText = words.kit.chrome.worktreeBody
 
 /** Text that shortens in its middle, keeping its start and its last `keep` characters. */
 function Middle({ text, keep, className }: { text: string; keep: number; className?: string | undefined }) {

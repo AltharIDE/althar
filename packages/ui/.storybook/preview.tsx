@@ -1,5 +1,7 @@
 // oxlint-disable-next-line typescript/triple-slash-reference -- the pre-commit hook checks staged files from the root, where env.d.ts is out of view
 /// <reference path="./env.d.ts" />
+// The language first: a story's `?althar-locale=` puts its words in use before any story's modules load.
+import './locale'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import '../src/styles/global.css'

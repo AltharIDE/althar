@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 
@@ -37,20 +38,7 @@ import s from './Asides.module.css'
  * its card on the board. The coordinator's conversation keeps a line of either.
  */
 
-export const asidesText = {
-  newPlaceholder: 'Ask on the side',
-  quotePlaceholder: 'Ask about this, on the side',
-  dropQuote: 'Drop the quote',
-  quoting: 'Quoting the coordinator',
-  asked: (when: string) => `Asked ${when}`,
-  clearFailed: (title: string, why: string) => `Couldn’t clear ${title}. ${why}`,
-  stillOpen: 'Something of it is still open.',
-  taskFailed: (title: string, why: string) => `Couldn’t make ${title} a task. ${why}`,
-  startFailed: (why: string) => `Couldn’t start the aside. ${why}`,
-  dismiss: 'Dismiss',
-  /** Whose pick the new aside's picker is: its lead's, as in an aside's own composer. */
-  lead: 'Lead',
-}
+export const asidesText = words.app.projects.asides
 
 /**
  * An aside the person moved, before the board says so: cleared, made a task, or, cleared before it began while it waits for its
@@ -138,7 +126,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
     if (tasks.length === 0) return
     setFailed(null)
     for (const task of tasks) {
-      const title = task.title === '' ? 'the aside' : `“${task.title}”`
+      const title = asidesText.named(task.title)
       // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
       const shown: Move = move === 'clear' && waitsToStart(task, board) ? 'hold' : move
       void press({
@@ -613,7 +601,9 @@ const fly = (ghost: HTMLElement, from: DOMRect, taskId: string) => {
   // Its card, once the board has drawn it; with the board closed, the tab that opens it.
   const target = () =>
     document.querySelector<HTMLElement>(`[data-move="${CSS.escape(taskId)}"]`) ??
-    [...document.querySelectorAll<HTMLElement>('[role="radio"], [role="tab"]')].find((one) => one.textContent?.trim() === 'Board') ??
+    [...document.querySelectorAll<HTMLElement>('[role="radio"], [role="tab"]')].find(
+      (one) => one.textContent?.trim() === words.kit.chrome.roomSwitch.room.board,
+    ) ??
     null
   requestAnimationFrame(() => {
     const to = target()

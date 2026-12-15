@@ -1,5 +1,8 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { type CSSProperties, type ReactNode } from 'react'
 
+import { words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -30,39 +33,40 @@ const WindowsMark = () => (
 
 /** Windows signing: the installer, its publisher unknown, then Althar's, verified. */
 function Installer() {
+  const t = words.kit.screens.roadmapPicture.installer
   return (
     <div className={p.installer}>
       <div className={p.dialog}>
         <div className={p.dialogBar}>
           <WindowsMark />
-          <span>Althar Setup</span>
+          <span>{t.window}</span>
         </div>
         <div className={p.dialogBody}>
           <Logo size={30} />
           <span className={p.dialogWords}>
-            <b>Install Althar</b>
-            <span>For everyone on this computer</span>
+            <b>{t.title}</b>
+            <span>{t.everyone}</span>
           </span>
         </div>
         <div className={p.publisher}>
-          <span className={p.pubLabel}>Publisher</span>
+          <span className={p.pubLabel}>{t.publisher}</span>
           <span className={p.pubStates}>
             <span className={p.unknown}>
               <Icon name="problem" size={12} />
-              Unknown publisher
+              {t.unknown}
             </span>
             <span className={p.verified}>
               <Icon name="lock" size={12} />
-              Althar, verified
+              {t.verified}
             </span>
           </span>
         </div>
         <div className={p.dialogFoot}>
           <Button size="small" variant="quiet" tabIndex={-1}>
-            Cancel
+            {t.cancel}
           </Button>
           <Button size="small" variant="ink" tabIndex={-1}>
-            Install
+            {t.install}
           </Button>
         </div>
         <span className={p.seal}>
@@ -75,6 +79,7 @@ function Installer() {
 
 /** Event-based automations: main goes red, the automation's rule takes it, a fix starts. */
 function Trigger() {
+  const t = words.kit.screens.roadmapPicture.trigger
   return (
     <div className={p.trigger}>
       <div className={`${p.node} ${p.event}`}>
@@ -82,7 +87,8 @@ function Trigger() {
           <BrandMark brand={Brand.GitHub} size={14} />
         </span>
         <span className={p.nodeWords}>
-          <b>Check failed on main</b>
+          <b>{t.failed}</b>
+          {/* oxlint-disable-next-line althar/worded -- a made-up repository and check, by their names */}
           <code>kestrel-api · test</code>
         </span>
       </div>
@@ -94,8 +100,8 @@ function Trigger() {
           <Icon name="automation" size={14} />
         </span>
         <span className={p.nodeWords}>
-          <b>Fix main when it goes red</b>
-          <span>When a check fails on main</span>
+          <b>{t.rule}</b>
+          <span>{t.when}</span>
         </span>
       </div>
       <span className={`${p.wire} ${p.wireB}`}>
@@ -106,10 +112,10 @@ function Trigger() {
           <BrandMark brand={Brand.ClaudeCode} size={14} />
         </span>
         <span className={p.nodeWords}>
-          <b>Fix the failing test</b>
+          <b>{t.task}</b>
           <span className={p.running}>
             <LiveDot pulse />
-            Running
+            {t.running}
           </span>
         </span>
       </div>
@@ -119,6 +125,7 @@ function Trigger() {
 
 /** The mobile app: a task's ask comes to the phone, and is allowed there. */
 function Phone() {
+  const t = words.kit.screens.roadmapPicture.phone
   return (
     <div className={p.phoneScene}>
       <div className={p.phone}>
@@ -133,19 +140,20 @@ function Phone() {
               <Logo size={11} />
             </span>
             <span>Althar</span>
-            <span className={p.noticeWhen}>now</span>
+            <span className={p.noticeWhen}>{t.now}</span>
           </div>
-          <b>Partial refunds asks</b>
+          <b>{t.asks}</b>
           <span className={p.noticeWhat}>
-            Run <code>bun test src/refunds</code>?
+            {/* oxlint-disable-next-line althar/worded -- a command */}
+            {inOrder(t.run(<code>bun test src/refunds</code>))}
           </span>
           <div className={p.noticeWays}>
             <Button size="small" variant="quiet" tabIndex={-1}>
-              Deny
+              {t.deny}
             </Button>
             <span className={p.press}>
               <Button size="small" variant="signal" tabIndex={-1}>
-                Allow
+                {t.allow}
               </Button>
             </span>
           </div>
@@ -153,7 +161,7 @@ function Phone() {
         <div className={p.allowed}>
           <LiveDot pulse />
           <span>
-            <b>Allowed</b> · tests running on build-01
+            <b>{t.allowed}</b> · {t.testsRunning}
           </span>
         </div>
         <span className={p.homeBar} />
@@ -164,6 +172,7 @@ function Phone() {
 
 /** Integrated simulators: the lead taps through the app it changed, and brings back what it saw. */
 function Simulator() {
+  const t = words.kit.screens.roadmapPicture.simulator
   return (
     <div className={p.sim}>
       <div className={p.thread}>
@@ -171,24 +180,24 @@ function Simulator() {
           <span className={p.saidMark}>
             <BrandMark brand={Brand.ClaudeCode} size={12} />
           </span>
-          <span>Tried checkout on the simulator.</span>
+          <span>{t.tried}</span>
         </div>
         <div className={p.shot}>
           <span className={p.shotScreen}>
             <Icon name="check" size={12} />
           </span>
           <span className={p.shotWords}>
-            <b>Paid</b>
-            <span>Screenshot · step 3</span>
+            <b>{t.paid}</b>
+            <span>{t.screenshot}</span>
           </span>
         </div>
-        <div className={p.said2}>Paid in two taps; nothing broke.</div>
+        <div className={p.said2}>{t.result}</div>
       </div>
       <div className={p.device}>
         <span className={p.deviceIsland} />
         <div className={p.screen}>
           <div className={p.cart}>
-            <span className={p.cartTitle}>Your cart</span>
+            <span className={p.cartTitle}>{t.cart}</span>
             <span className={p.cartLine}>
               <i />
               <span>€24.00</span>
@@ -198,11 +207,11 @@ function Simulator() {
               <span>€18.00</span>
             </span>
             <span className={p.cartTotal}>
-              <span>Total</span>
+              <span>{t.total}</span>
               <b>€42.00</b>
             </span>
             <span className={p.pay}>
-              Pay
+              {t.pay}
               <span className={p.tap} />
             </span>
           </div>
@@ -210,7 +219,7 @@ function Simulator() {
             <span className={p.paidMark}>
               <Icon name="check" size={16} />
             </span>
-            <b>Paid</b>
+            <b>{t.paid}</b>
             <span>€42.00</span>
           </div>
         </div>
@@ -219,10 +228,11 @@ function Simulator() {
   )
 }
 
+const { queue, bun, tokens } = words.kit.screens.roadmapPicture.knowledge
 const NOTES = [
-  { what: 'Refunds go through the queue', from: 'PR #1184’s review', icon: 'pr' },
-  { what: 'Use bun, never npm', from: 'CONTRIBUTING.md', icon: 'file' },
-  { what: 'Tokens refresh every 5 minutes', from: 'Task 418', icon: 'session' },
+  { ...queue, icon: 'pr' },
+  { ...bun, icon: 'file' },
+  { ...tokens, icon: 'session' },
 ] as const
 
 /** Its place in a run that comes in one after another. */
@@ -258,10 +268,12 @@ const PEOPLE = ['AK', 'MR', 'JS'] as const
 
 /** Teams, in the cloud: a project shared, its people and a hosted agent at work on it. */
 function Team() {
+  const t = words.kit.screens.roadmapPicture.team
   return (
     <div className={p.team}>
       <div className={p.teamHead}>
         <span className={p.projMark}>m</span>
+        {/* oxlint-disable-next-line althar/worded -- a made-up project’s name */}
         <b>kestrel</b>
         <span className={p.people}>
           {PEOPLE.map((who, i) => (
@@ -276,23 +288,25 @@ function Team() {
       </div>
       <ul className={p.teamTasks}>
         <li style={nth(0)}>
+          {/* oxlint-disable-next-line althar/worded -- a made-up person’s initials */}
           <span className={p.owner}>AK</span>
-          <span className={p.teamTask}>Partial refunds</span>
+          <span className={p.teamTask}>{t.refunds}</span>
           <LiveDot />
         </li>
         <li style={nth(1)}>
+          {/* oxlint-disable-next-line althar/worded -- a made-up person’s initials */}
           <span className={p.owner}>MR</span>
-          <span className={p.teamTask}>Webhook retries</span>
-          <span className={p.teamState}>Review</span>
+          <span className={p.teamTask}>{t.webhooks}</span>
+          <span className={p.teamState}>{t.review}</span>
         </li>
         <li style={nth(2)}>
           <span className={`${p.owner} ${p.hosted}`}>
             <BrandMark brand={Brand.ClaudeCode} size={10} />
           </span>
-          <span className={p.teamTask}>Payout export</span>
+          <span className={p.teamTask}>{t.payouts}</span>
           <span className={p.teamState}>
             <Icon name="globe" size={11} />
-            Hosted
+            {t.hosted}
           </span>
         </li>
       </ul>

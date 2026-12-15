@@ -1,5 +1,7 @@
 import { Children, useState, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -16,7 +18,7 @@ import { MergeFeel, type MergeFeelStage } from '../../primitives/MergeFeel/Merge
 import { ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './ChangeSet.module.css'
-import { type ChecksWent, type MergeNeed, MergeNeeds, type MergeNeedsProps, mergeNeedsText, type MergeNeedsText } from './MergeNeeds'
+import { type ChecksWent, type MergeNeed, MergeNeeds, type MergeNeedsProps, type MergeNeedsText } from './MergeNeeds'
 
 /*
  * What a task changed, beside what it is, for deciding on it: each thing
@@ -62,74 +64,9 @@ export interface ChangeReview {
   by: readonly ModelInfo[]
 }
 
-export interface ChangeSetText {
-  /** What the card is, read out. */
-  label: string
-  /** Said beside its pull request where it isn't open for accepting; with no pull request and no branch named, in its place. */
-  state: Record<ChangeState, string>
-  /** A pull request by its number, alone: PR #258. */
-  pr: (n: number) => string
-  /** One of several, by its repository: kestrel-api #1187. */
-  named: (repo: string, n: number) => string
-  onHostLabel: (repo: string, n: number, host: string) => string
-  /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
-  unpushed: (n: number) => string
-  uncommitted: (n: number) => string
-  /** The host's page for a new pull request from the branch, without a connection: as it is, or pushed first. */
-  newPullRequest: (host: string | undefined) => string
-  pushAndOpen: (host: string | undefined) => string
-  checksPassed: (n: number, skipped?: number) => string
-  checksFailed: (names: readonly string[]) => string
-  checksRunning: (passed: number, total: number) => string
-  checksHeld: (name: string) => string
-  /** Before any check has started, as on a pull request just opened. */
-  noChecks: string
-  /** How its checks went, after the line that says they passed: on the first push, on every push, after 2 fixes. */
-  went: (went: ChecksWent) => string
-  /** Opens the list of its checks, read out. */
-  checks: string
-  reviewed: Record<'passed' | 'failed' | 'running', string>
-  files: (n: number) => string
-  diff: string
-  openFile: (path: string) => string
-  more: (n: number) => string
-  fewer: string
-}
+export type ChangeSetText = Words['kit']['outputs']['changeSet']
 
-export const changeSetText: ChangeSetText = {
-  label: 'The change',
-  state: {
-    [ChangeState.Draft]: 'Draft',
-    [ChangeState.Ready]: 'Ready to accept',
-    [ChangeState.Merged]: 'Merged',
-    [ChangeState.Queued]: 'In the merge queue',
-    [ChangeState.Branch]: 'On its branch',
-  },
-  pr: (n) => `PR #${n}`,
-  named: (repo, n) => `${repo.slice(repo.lastIndexOf('/') + 1)} #${n}`,
-  onHostLabel: (repo, n, host) => `Open ${repo} #${n} on ${host}`,
-  unpushed: (n) => (n === 1 ? '1 commit not pushed' : `${n.toLocaleString('en-US')} commits not pushed`),
-  uncommitted: (n) => (n === 1 ? 'Uncommitted changes in 1 file' : `Uncommitted changes in ${n.toLocaleString('en-US')} files`),
-  newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open on ${host}`),
-  pushAndOpen: (host) => (host === undefined ? 'Push and open a pull request' : `Push and open on ${host}`),
-  checksPassed: (n, skipped = 0) => {
-    const ran = n - skipped
-    if (skipped === 0) return n === 1 ? '1 check passed' : `${n} checks passed`
-    return ran === 0 ? `${skipped} skipped` : `${ran} ${ran === 1 ? 'check' : 'checks'} passed, ${skipped} skipped`
-  },
-  checksFailed: (names) => (names.length === 1 ? `${names[0] ?? ''} failed` : `${names.length} checks failed: ${names.join(', ')}`),
-  checksRunning: (passed, total) => `${passed} of ${total} checks passed, the rest running`,
-  checksHeld: (name) => `${name} waits on your call`,
-  noChecks: 'No checks have run yet',
-  went: mergeNeedsText.went,
-  checks: 'Its checks',
-  reviewed: { passed: 'Reviewed by', failed: 'Changes asked by', running: 'Being reviewed by' },
-  files: (n) => (n === 1 ? '1 file' : `${n.toLocaleString('en-US')} files`),
-  diff: 'Review the diff',
-  openFile: (path) => `Open the diff of ${path}`,
-  more: (n) => `${n} more folders`,
-  fewer: 'Fewer folders',
-}
+export const changeSetText: ChangeSetText = words.kit.outputs.changeSet
 
 export interface ChangeSetProps {
   state: ChangeState
@@ -430,7 +367,10 @@ export function ChecksLine({
 }: {
   checks: readonly ChangeCheck[]
   went?: ChecksWent | undefined
-  t: Pick<ChangeSetText, 'noChecks' | 'checks' | 'checksPassed' | 'checksFailed' | 'checksRunning' | 'checksHeld' | 'went'>
+  t: Pick<
+    ChangeSetText,
+    'noChecks' | 'checks' | 'checksWhole' | 'checksLabel' | 'checksPassed' | 'checksFailed' | 'checksRunning' | 'checksHeld' | 'went'
+  >
 }) {
   if (checks.length === 0) return <p className={cx(s.line, s.quiet)}>{t.noChecks}</p>
   const failed = checks.filter((check) => check.state === CheckState.Failed)
@@ -447,11 +387,11 @@ export function ChecksLine({
           : [<Icon key="m" name="check" size={12} />, t.checksPassed(checks.length, skipped), s.good]
   // Said only beside checks that all passed: never beside a failure, or checks still to finish.
   const how = failed.length === 0 && held === undefined && passed === checks.length && went !== undefined ? t.went(went) : null
-  const whole = how === null ? said : `${said}, ${how}`
+  const whole = how === null ? said : t.checksWhole(said, how)
   return (
     <Disclosure>
       <DisclosureTrigger>
-        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={`${t.checks}: ${whole}`}>
+        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={t.checksLabel(t.checks, whole)}>
           <span className={s.mark}>{mark}</span>
           <span className={s.said} title={whole}>
             {said}

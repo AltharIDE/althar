@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -34,78 +36,14 @@ import s from './LoadPeek.module.css'
  * Computers' too, for the home.
  */
 
-export interface LoadPeekText {
+export type LoadPeekText = Words['kit']['chrome']['loadPeek'] & {
   /** The computer, as the peek titles it. */
   machine: string
-  cpu: string
-  memory: string
-  percent: (percent: number) => string
-  memoryFigure: (used: string, total: string) => string
-  /** Althar's work's part, under a bar. */
-  work: (percent: number) => string
-  agents: string
-  /** How many are at work, of the number. */
-  agentsFigure: (busy: number, configured: number) => string
   /** Fewer may work for now, and until when. */
   fewer: (atOnce: number, why: AgentsWhy) => string
-  /** Tasks waiting for an agent. */
-  waiting: (n: number) => string
-  /** Of those at work, the ones on the home's workers rather than here. */
-  onWorkers: (n: number) => string
-  running: string
-  /** Over what runs here, where the home's workers are listed above it. */
-  runningOn: (machine: string) => string
-  workers: string
-  /** Where a worker stands, at its row's end. */
-  workerState: Record<LoadWorker['state'], string>
-  /** A worker's agents at work, of how many it takes at once. */
-  workerAgents: (running: number, atOnce: number) => string
-  /** Offline, and since when. */
-  workerAway: (since: string) => string
-  /** An update waits to start: in place of Free, else after where it stands. */
-  workerUpdateNext: string
-  /** Its CPU and memory, as figures in its row. */
-  workerCpu: (percent: number) => string
-  workerMemory: (percent: number) => string
-  processes: (n: number) => string
-  otherApps: string
-  nothingRuns: string
-  /** The ends of the trace. */
-  ago: string
-  now: string
-  show: string
-  showNote: string
 }
 
-export const loadPeekText: LoadPeekText = {
-  machine: device.This,
-  cpu: 'CPU',
-  memory: 'Memory',
-  percent: (p) => `${p}%`,
-  memoryFigure: (used, total) => `${used} of ${total}`,
-  work: (p) => `Althar’s work ${p}%`,
-  agents: 'Agents',
-  agentsFigure: (busy, configured) => `${busy} of ${configured}`,
-  fewer: fewerWords,
-  waiting: (n) => (n === 1 ? '1 task waiting' : `${n} tasks waiting`),
-  onWorkers: (n) => (n === 1 ? '1 more on a worker' : `${n} more on workers`),
-  running: 'Running',
-  runningOn: (machine) => `Running on ${machine}`,
-  workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline', updating: 'Updating' },
-  workerAgents: (running, atOnce) => `${running} of ${atOnce}`,
-  workerAway: (since) => `Offline ${since}`,
-  workerUpdateNext: 'Update next',
-  workerCpu: (p) => `CPU ${p}%`,
-  workerMemory: (p) => `Mem ${p}%`,
-  processes: (n) => (n === 1 ? '1 process' : `${n} processes`),
-  otherApps: 'Other apps',
-  nothingRuns: 'Nothing running',
-  ago: '2 min ago',
-  now: 'now',
-  show: 'Show in the bar',
-  showNote: 'Settings brings it back.',
-}
+export const loadPeekText: LoadPeekText = { ...words.kit.chrome.loadPeek, machine: device.This, fewer: fewerWords }
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -252,7 +190,7 @@ function standingOf(worker: LoadWorker, t: LoadPeekText) {
   const standing = standingNow(worker, t)
   // An update waiting holds it from new work: in place of Free, else beside where it stands (At work, 2 of 3, Full, Not ready).
   if (worker.updateNext !== true) return standing
-  return standing === t.workerState.free ? t.workerUpdateNext : `${standing} · ${t.workerUpdateNext}`
+  return standing === t.workerState.free ? t.workerUpdateNext : t.workerStandingThen(standing, t.workerUpdateNext)
 }
 
 function standingNow(worker: LoadWorker, t: LoadPeekText) {
@@ -264,10 +202,10 @@ function standingNow(worker: LoadWorker, t: LoadPeekText) {
 }
 
 /** A small meter, its share filled: a worker's CPU or memory, its number in its label. */
-function Meter({ name, share }: { name: string; share: number }) {
+function Meter({ name, short, share }: { name: string; short: string; share: number }) {
   return (
     <span className={s.meter} role="img" aria-label={name} title={name}>
-      <span className={s.meterName}>{name.split(' ')[0]}</span>
+      <span className={s.meterName}>{short}</span>
       <span className={s.meterTrack}>
         <i className={cx(s.meterFill, share >= 0.9 && s.meterHigh)} style={{ width: `${clamp(share) * 100}%` }} />
       </span>
@@ -288,8 +226,10 @@ function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
         <span className={cx(s.title, off && s.away)}>{worker.name}</span>
       </span>
       <span className={s.usage}>
-        {!off && worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} share={worker.cpu} />}
-        {!off && worker.memory !== undefined && <Meter name={t.workerMemory(percent(worker.memory))} share={worker.memory} />}
+        {!off && worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} short={t.workerCpuShort} share={worker.cpu} />}
+        {!off && worker.memory !== undefined && (
+          <Meter name={t.workerMemory(percent(worker.memory))} short={t.workerMemoryShort} share={worker.memory} />
+        )}
         <span
           className={cx(s.figure, s.standing, off && s.away, (worker.state === 'full' || worker.state === 'unready') && s.troubled)}
           title={worker.why}

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -30,27 +32,9 @@ export interface RoadmapItem {
   say: string
 }
 
-export interface ComingNextText {
-  title: string
-  why: string
-  stages: Record<RoadmapStage, string>
-  say: string
-  missing: string
-  missingLine: string
-  suggest: string
-  talk: string
-}
+export type ComingNextText = Words['kit']['screens']['comingNext']
 
-export const comingNextText: ComingNextText = {
-  title: 'Shape what’s next',
-  why: 'What we’re building, and what comes after. Tell us what you’d need from one before it’s built.',
-  stages: { now: 'Being built', next: 'Next', later: 'Later' },
-  say: 'Say what you’d need',
-  missing: 'What’s missing?',
-  missingLine: 'Something you’d want that isn’t here: say what it would do for you.',
-  suggest: 'Suggest it on GitHub',
-  talk: 'Talk it over on Discord',
-}
+export const comingNextText: ComingNextText = words.kit.screens.comingNext
 
 export type ComingNextProps = RootProps<
   'div',

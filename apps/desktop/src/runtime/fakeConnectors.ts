@@ -78,6 +78,7 @@ if (process.env.ALTHAR_FAKE_REMOTE_WEB !== undefined) github.addRepository(['kes
 // A token made for some of the account's repositories, for a test that sees it said (ALTHAR_FAKE_LIMITED).
 if (process.env.ALTHAR_FAKE_LIMITED !== undefined)
   github.limitReach({ by: 'token', url: `${HOST}/settings/personal-access-tokens`, owner: null })
+// oxlint-disable-next-line althar/worded -- a fixture: what someone wrote on the code host
 github.addIssue({ ref: 'kestrel/api#12', title: 'Checkout gives up after one try', body: 'It should retry.' })
 // Pull requests someone else opened on kestrel/api, for a test that reviews them: each its title, author and head commit, which
 // the test pushed to the remote as refs/pull/<n>/head, numbered from 1 in the order given.
@@ -261,7 +262,8 @@ const demoMake =
     const service = demo[product]
     const account = Effect.flatMap(options.credential, (credential) =>
       credential.token.includes('old')
-        ? Effect.fail(new ConnectorFailed({ product, reason: 'unauthorized', status: 401, message: 'Unauthorized' }))
+        ? // oxlint-disable-next-line althar/worded -- a fixture: the code host’s own refusal
+          Effect.fail(new ConnectorFailed({ product, reason: 'unauthorized', status: 401, message: 'Unauthorized' }))
         : serviceFor(product, credential.token).account,
     )
     // Linear's two workspaces, each through the token that signs in to it.
