@@ -149,6 +149,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/ArtifactHead.tsx': 'the artifact’s title in its head, in the head’s own type, which opens the others',
   'thread/Canvas/CanvasPanel.tsx': 'a comment’s numbered pin, the mark it has on the page, which shows it there',
   /* close to a primitive, not yet moved onto one */
+  'files/FileViewer/Bar.tsx': 'how large a file shows, a number in the bar between its zoom’s two buttons, pressed to fit the width',
+  'files/Sheet/SheetView.tsx': 'a sheet’s tab at the foot of its workbook, as a spreadsheet’s are',
   'chrome/BackCrumb/BackCrumb.tsx': 'a ChromeButton that is never pressed',
 }
 

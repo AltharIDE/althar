@@ -92,6 +92,8 @@ import {
   WarningCircle,
   WifiOff,
   Xmark,
+  ZoomIn,
+  ZoomOut,
 } from 'iconoir-react'
 import { type ComponentType, createElement, type SVGProps } from 'react'
 
@@ -147,6 +149,8 @@ export const ICONS = {
   unpin: PinSlash,
   mic: Microphone,
   search: Search,
+  zoomIn: ZoomIn,
+  zoomOut: ZoomOut,
   /** Stop, as on a media control. */
   square: Square,
   pencil: EditPencil,

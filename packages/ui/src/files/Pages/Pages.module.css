@@ -1,0 +1,128 @@
+/* a column of pages on the desk they lie on, scrolled both ways where one is zoomed past the width */
+.desk {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  background: var(--n-2);
+  outline: 0;
+}
+.desk:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--signal);
+}
+.column {
+  position: relative;
+  min-width: 100%;
+  margin: 0 auto;
+}
+/* paper is white in the dark too: what is on it was drawn for white */
+.page {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+.paper {
+  position: absolute;
+  inset: 0;
+}
+.picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.undrawn {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-size: 12.5px;
+  color: #6d675d;
+}
+/* its words, over the picture of them */
+.layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1.2;
+  font-family: sans-serif;
+  font-kerning: none;
+  text-size-adjust: none;
+  cursor: text;
+}
+.layer > div {
+  position: absolute;
+  inset: 0;
+}
+.layer :is(span, a) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.layer a {
+  cursor: pointer;
+  text-decoration: none;
+}
+.layer a:focus-visible {
+  outline: 2px solid #6b3fe0;
+}
+/* one br a line, so copied text has its lines, and none moves a word */
+.layer br {
+  user-select: text;
+}
+.layer ::selection {
+  background: rgba(106, 78, 224, 0.28);
+}
+/* the marks of a search, on paper in either theme */
+:global(::highlight(althar-found)) {
+  background: rgba(255, 196, 46, 0.42);
+}
+:global(::highlight(althar-found-at)) {
+  background: rgba(255, 138, 20, 0.62);
+}
+/* what was said under a slide */
+.notes {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t-2);
+  white-space: pre-line;
+}
+.notes b {
+  margin-right: 8px;
+  font-weight: 500;
+  color: var(--t-3);
+}
+.number {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.number input {
+  width: 38px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--inset);
+  color: var(--t-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

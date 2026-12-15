@@ -12,6 +12,7 @@
     "./composer": "./src/composer/index.ts",
     "./coordinator": "./src/coordinator/index.ts",
     "./board": "./src/board/index.ts",
+    "./files": "./src/files/index.ts",
     "./dock": "./src/dock/index.ts",
     "./home": "./src/home/index.ts",
     "./outputs": "./src/outputs/index.ts",
@@ -38,6 +39,7 @@
     "verify": "bun run check && bun run test:coverage && bun run build"
   },
   "dependencies": {
+    "@althar/documents": "workspace:*",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-unicode11": "^0.9.0",

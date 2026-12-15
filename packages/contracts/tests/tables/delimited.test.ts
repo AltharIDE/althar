@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { CELL_KEPT, markOf, rowsIn, separatorOf } from '../../../src/kit/files/delimited'
+import { CELL_KEPT, markOf, rowsIn, separatorOf } from '../../src/tables/delimited'
 
 const COMMA = 0x2c
 const TAB = 0x09
