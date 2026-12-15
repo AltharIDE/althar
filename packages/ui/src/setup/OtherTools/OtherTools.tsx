@@ -1,6 +1,8 @@
 import { Checkbox } from 'radix-ui'
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -49,25 +51,9 @@ export interface OtherToolTile {
   readonly groups: ReadonlyArray<OtherToolGroup>
 }
 
-export interface OtherToolsText {
-  heading: string
-  all: string
-  none: string
-  /** The chevron's name: what's in a tool. */
-  inside: (tool: string) => string
-  lookInside: string
-  /** Part of a tool picked. */
-  someOf: (picked: number, of: number) => string
-}
+export type OtherToolsText = Words['kit']['setup']['otherTools']
 
-export const otherToolsText: OtherToolsText = {
-  heading: 'Found',
-  all: 'All',
-  none: 'None',
-  inside: (tool) => `What’s in ${tool}`,
-  lookInside: 'Look inside',
-  someOf: (picked, of) => `${picked} of ${of}`,
-}
+export const otherToolsText: OtherToolsText = words.kit.setup.otherTools
 
 export type OtherToolsProps = RootProps<
   'div',

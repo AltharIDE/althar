@@ -1,23 +1,11 @@
+import { type Words, words } from '@althar/words'
+
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './ChecksWait.module.css'
 
-export interface ChecksWaitText {
-  /** How many of its checks still run, while Ship waits at its merge stop. */
-  toGo: (n: number) => string
-  /** Where it can't say how many: its host doesn't say what merging requires. */
-  waiting: string
-  /** The ticks, as a screen reader hears the lot: as many done of as many required. */
-  passed: (passed: number, total: number) => string
-  /** Takes it out of the merge, before it merges: it stops at Ready, the pull request open. */
-  leave: string
-}
+export type ChecksWaitText = Words['kit']['outputs']['checksWait']
 
-export const checksWaitText: ChecksWaitText = {
-  toGo: (n) => (n === 1 ? '1 check to go' : `${n} checks to go`),
-  waiting: 'Merges once checks pass',
-  passed: (passed, total) => `${passed} of ${total} passed`,
-  leave: 'Don’t merge',
-}
+export const checksWaitText: ChecksWaitText = words.kit.outputs.checksWait
 
 /** A tick, one for each thing merging counts: its name, said on hover, and how it stands (`passed` once done). */
 export interface ChecksWaitCheck {
@@ -47,7 +35,7 @@ export function ChecksWait({ checks, have, need, onLeave, text }: ChecksWaitProp
         <span className={s.ticks} role="img" aria-label={t.passed(have, need)}>
           {checks.map((one, i) => (
             // oxlint-disable-next-line react/no-array-index-key -- Two runs can share a name, each a tick where every run counts; the list never reorders.
-            <i key={`${i}-${one.name}`} data-state={one.state} title={`${one.name}: ${one.state}`} />
+            <i key={`${i}-${one.name}`} data-state={one.state} title={t.tick(one.name, one.state)} />
           ))}
         </span>
       )}

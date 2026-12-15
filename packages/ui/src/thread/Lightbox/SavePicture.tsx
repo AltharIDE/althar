@@ -1,26 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { type ImageRef, type PictureSaved, useThreadShell } from '../Shell/Shell'
 import s from './SavePicture.module.css'
 
-export interface SavePictureText {
-  label: string
-  /** While the person picks where it goes, and it is written there. */
-  busy: string
-  saved: string
-  /** It wasn't kept: why, and that pressing again tries again. */
-  failed: (why: string) => string
-}
+export type SavePictureText = Words['kit']['thread']['savePicture']
 
-export const savePictureText: SavePictureText = {
-  label: 'Download',
-  busy: 'Downloading…',
-  saved: 'Downloaded',
-  failed: (why) => `${why} Press to try again.`,
-}
+export const savePictureText: SavePictureText = words.kit.thread.savePicture
 
 /** A picture there is an original of to save: one with its address, neither still coming nor lost. */
 export const savable = (image: ImageRef): boolean => image.src !== undefined && image.status === undefined
@@ -51,7 +41,7 @@ export const useSaving = (save: ((image: ImageRef) => Promise<PictureSaved>) | u
     clearTimeout(timer.current)
     setSaving({ kind: 'busy' })
     void save(image)
-      .catch((): PictureSaved => ({ kind: 'failed', why: 'Couldn’t save this picture.' }))
+      .catch((): PictureSaved => ({ kind: 'failed', why: words.kit.thread.pictureNotSaved }))
       .then((done) => {
         if (!live.current) return
         if (done.kind === 'saved') {

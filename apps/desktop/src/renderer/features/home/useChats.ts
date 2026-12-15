@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -32,18 +33,7 @@ import { saidInChat, taskOfChat } from './handOff'
  * is back as it was, with a line saying why.
  */
 
-export const chatsText = {
-  untitled: 'New chat',
-  pinFailed: (title: string, why: string) => `Couldn’t pin ${title}. ${why}`,
-  unpinFailed: (title: string, why: string) => `Couldn’t unpin ${title}. ${why}`,
-  renameFailed: (title: string, why: string) => `Couldn’t rename ${title}. ${why}`,
-  archiveFailed: (title: string, why: string) => `Couldn’t archive ${title}. ${why}`,
-  startFailed: (why: string) => `Couldn’t start the chat. ${why}`,
-  handOffFailed: (title: string, project: string, why: string) => `Couldn’t hand ${title} to ${project}. ${why}`,
-  nothingSaid: 'Nothing you said in it was found to hand over.',
-  notTaken: 'Its coordinator didn’t take the message.',
-  notReached: 'The message didn’t reach its coordinator.',
-}
+export const chatsText = words.app.projects.chats
 
 /** Why a chat wasn't handed over, in its words: nothing of the person's in it, or the coordinator didn't take it. */
 class NotHandedOver extends Error {}
@@ -77,7 +67,7 @@ export type OpenChat =
     }
 
 /** A chat's title as its row and its moves say it, in quotes, or the chat where it has none. */
-const quoted = (title: string) => (title === '' ? 'the chat' : `“${title}”`)
+const quoted = (title: string) => chatsText.quoted(title)
 
 /** When a chat was last said to, or made, the latest first. */
 const lastAt = (task: BoardTask) => task.latest?.at ?? task.createdAt

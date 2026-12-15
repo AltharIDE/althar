@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import type { CommandOutput as Kept } from '@althar/contracts'
 import { Terminal } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -16,9 +17,7 @@ import { linesOf, type Ran } from '../items/handed'
  * Althar didn't keep are counted.
  */
 
-export const text = {
-  notKept: 'Output not kept.',
-}
+export const text = words.app.conversation.commandOutput
 
 export interface CommandOutputProps {
   readonly threadId: string

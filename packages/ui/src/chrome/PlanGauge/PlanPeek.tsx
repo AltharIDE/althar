@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { cx } from '../../lib/dom/cx'
@@ -20,64 +22,9 @@ import s from './PlanPeek.module.css'
  * Ink only, deeper as a window runs down; no new colour.
  */
 
-export interface PlanPeekText {
-  heading: string
-  level: {
-    nothing: string
-    plenty: string
-    down: (agent: string) => string
-    nearly: (agent: string) => string
-    out: (agent: string) => string
-    /** Every agent read is stopped: no work can start on any. */
-    stopped: (agent: string) => string
-    /** No agent has a figure, and one can run: its windows have reset since they were read. */
-    unread: (agent: string) => string
-  }
-  /** An agent's figure: 62% left, Out. */
-  left: (percent: number) => string
-  out: string
-  /** A window's figure: 62%, Out. */
-  share: (percent: number) => string
-  shareOut: string
-  until: (at: string) => string
-  /** Hover on the bar's tick: how far through its window now is. */
-  through: (percent: number) => string
-  /** The button beside an agent a sign-in stops. */
-  signIn: string
-  /** An account whose sign-in has gone, at the head of its card. */
-  signedOut: string
-  /** The button on that card. */
-  accountSignIn: string
-  /** An agent opened that nothing was read of. */
-  nothingRead: string
-  /** The agents with no reading, by name. */
-  /** "Copilot, Junie and Vibe". */
-  list: (names: readonly string[]) => string
-}
+export type PlanPeekText = Words['kit']['chrome']['planPeek']
 
-export const planPeekText: PlanPeekText = {
-  heading: 'Plan usage',
-  level: {
-    nothing: 'Nothing read yet',
-    plenty: 'Plenty left',
-    down: (agent) => `${agent} is running down`,
-    nearly: (agent) => `${agent} is nearly out`,
-    out: (agent) => `${agent} is out`,
-    stopped: (agent) => `${agent} can’t start work`,
-    unread: (agent) => `${agent} reset since last check`,
-  },
-  left: (n) => `${n}% left`,
-  out: 'Out',
-  share: (n) => `${n}%`,
-  shareOut: 'Out',
-  until: (at) => `until ${at}`,
-  through: (n) => `${n}% of the way through`,
-  signIn: 'Sign in again',
-  signedOut: 'Signed out',
-  accountSignIn: 'Sign in',
-  nothingRead: 'No usage read yet.',
-  list: (names) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`),
-}
+export const planPeekText: PlanPeekText = words.kit.chrome.planPeek
 
 /** How the plans stand, by the agent with least room that work can start on. */
 export const levelOf = (agents: readonly PlanAgent[], t: PlanPeekText = planPeekText): string => {
@@ -134,7 +81,7 @@ function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: P
         <span className={s.windowLabel}>{window.label}</span>
         {/* Reset since it was read: when, and that it wasn't checked since, with no figure that could read as an empty limit. */}
         <span className={s.windowUnknown} title={window.resetsTitle}>
-          {[window.resets ?? window.until, window.note].filter((part) => part !== undefined && part !== null).join(', ')}
+          {t.parts([window.resets ?? window.until, window.note].filter((part) => part !== undefined && part !== null))}
         </span>
       </li>
     )

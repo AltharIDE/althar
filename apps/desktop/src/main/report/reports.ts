@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir, hostname, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 
+import { words } from '@althar/words'
 import { app, BrowserWindow, net, shell, type WebContents } from 'electron'
 
 import { tail } from '@althar/runtime/logFile'
@@ -79,10 +80,10 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/
 export const choicesIn = (value: unknown): ReportChoices | string => {
   const given = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
   const text = typeof given.text === 'string' ? given.text.trim() : ''
-  if (text === '') return 'Say what happened first.'
-  if (text.length > 20_000) return 'That’s longer than a report takes: 20,000 characters.'
+  if (text === '') return words.main.processes.report.sayFirst
+  if (text.length > 20_000) return words.main.processes.report.tooLong
   const email = typeof given.email === 'string' ? given.email.trim() : ''
-  if (email !== '' && (email.length > 254 || !EMAIL.test(email))) return 'That email address doesn’t look right.'
+  if (email !== '' && (email.length > 254 || !EMAIL.test(email))) return words.main.processes.report.badEmail
   return { text, email: email === '' ? null : email, screenshot: given.screenshot === true, logs: given.logs === true }
 }
 
@@ -228,13 +229,13 @@ export const startReports = (options: ReportsOptions) => {
 
   answer('althar:report-preview', async (_event, reportId: unknown) => {
     const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
-    if (gathering === undefined) throw new Error('That report isn’t open.')
+    if (gathering === undefined) throw new Error(words.main.processes.report.notOpen)
     return preview(await gathering)
   })
 
   answer('althar:report-send', async (_event, reportId: unknown, given: unknown): Promise<Sent> => {
     const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
-    if (gathering === undefined) return { kind: 'failed', reason: 'That report isn’t open any more.' }
+    if (gathering === undefined) return { kind: 'failed', reason: words.main.processes.report.notOpenAnyMore }
     const choices = choicesIn(given)
     if (typeof choices === 'string') return { kind: 'failed', reason: choices }
     try {
@@ -253,7 +254,7 @@ export const startReports = (options: ReportsOptions) => {
       await shell.openExternal(mailto(options.email, report, file)).catch(() => undefined)
       return { kind: 'saved', file }
     } catch (error) {
-      return { kind: 'failed', reason: error instanceof NotDelivered ? error.message : 'Althar couldn’t put the report together.' }
+      return { kind: 'failed', reason: error instanceof NotDelivered ? error.message : words.main.processes.report.notAssembled }
     }
   })
 

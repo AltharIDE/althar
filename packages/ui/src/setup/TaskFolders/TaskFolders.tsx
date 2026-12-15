@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -54,75 +56,12 @@ export interface HeldFolder extends FinishedFolder {
   readonly count?: number
 }
 
-export interface TaskFoldersText {
-  title: string
-  waits: Record<FolderWait, { readonly label: string; readonly note: string }>
-  canGo: string
-  held: string
-  cleanUp: string
-  /** What Clean up freed, measured after, in bytes. */
-  freed: (bytes: number) => string
-  /** The folders' sizes are still being worked out. */
-  measuring: string
-  /** What folders take where some couldn't be measured: what those that could take, in bytes. */
-  unknown: (bytes: number) => string
-  /** What the legend opens, as a screen reader names it. */
-  list: string
-  goesHead: string
-  heldHead: string
-  why: Record<HeldWhy, string>
-  /** What Remove says first, of what goes with a held-back folder or what stays. */
-  ask: Record<Exclude<HeldWhy, 'running'>, (count: number) => string>
-  remove: string
-  removeAnyway: string
-  cancel: string
-  /** With no finished task's folder on this computer: what the bar will show, and how one gets there. */
-  none: string
-}
-
-const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
+export type TaskFoldersText = Words['kit']['setup']['taskFolders']
 
 /** Bytes as GB, or MB under one: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
-const sizeOf = (bytes: number): string => {
-  const gb = bytes / 1024 ** 3
-  if (bytes < 1024 ** 2) return bytes === 0 ? '0 MB' : 'under 1 MB'
-  if (gb < 1) return `${Math.round(bytes / 1024 ** 2)} MB`
-  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
-}
+const sizeOf = words.kit.setup.taskFoldersSize
 
-export const taskFoldersText: TaskFoldersText = {
-  title: 'Remove finished tasks’ folders',
-  waits: {
-    smart: {
-      label: 'Smart',
-      note: 'As each task finishes, unless something still needs it. Its branch stays, and it comes back when needed.',
-    },
-    day: { label: 'After a day', note: 'Sooner when space runs low. Their branches stay.' },
-    week: { label: 'After a week', note: 'Sooner when space runs low. Their branches stay.' },
-    month: { label: 'After a month', note: 'Sooner when space runs low. Their branches stay.' },
-    never: { label: 'Only when I clean up', note: 'Their branches stay.' },
-  },
-  canGo: 'Can go now',
-  held: 'Held back',
-  cleanUp: 'Clean up',
-  freed: (bytes) => `Freed ${sizeOf(bytes)} just now`,
-  measuring: 'Measuring…',
-  unknown: (bytes) => (bytes === 0 ? 'unknown' : `at least ${sizeOf(bytes)}`),
-  list: 'Finished tasks’ folders',
-  goesHead: 'Goes with Clean up',
-  heldHead: 'Held back',
-  why: { uncommitted: 'Not committed', unpushed: 'Never pushed', running: 'Running', opened: 'Opened today', unreadable: 'Can’t be read' },
-  ask: {
-    uncommitted: (n) => `${plural(n, 'changed file goes', 'changed files go')} with it.`,
-    unpushed: (n) => `Its ${plural(n, 'commit stays', 'commits stay')} on its branch, on this computer.`,
-    opened: () => 'If an editor has it open, its files close there.',
-    unreadable: () => 'Git can’t say what is in it: whatever is goes with it.',
-  },
-  remove: 'Remove',
-  removeAnyway: 'Remove anyway',
-  cancel: 'Cancel',
-  none: 'No finished tasks’ folders yet. A task’s joins the bar once the task is finished.',
-}
+export const taskFoldersText: TaskFoldersText = words.kit.setup.taskFolders
 
 /** The choices, in the order the menu offers them. */
 const WAITS: ReadonlyArray<FolderWait> = ['smart', 'day', 'week', 'month', 'never']
@@ -184,7 +123,7 @@ export interface TaskFoldersProps {
 
 /** A folder Clean up takes: how its task ended, its name, when, its size; pressed, where it can, it opens its task. */
 function GoesRow({ one, onOpen }: { one: FinishedFolder; onOpen: ((id: string) => void) | undefined }) {
-  const words = (
+  const row = (
     <>
       <Icon name={KIND_GLYPH[one.kind]} size={11} className={cx(s.mark, one.kind === 'merged' && s.merged)} />
       <span className={s.title}>{one.title}</span>
@@ -195,10 +134,10 @@ function GoesRow({ one, onOpen }: { one: FinishedFolder; onOpen: ((id: string) =
   return (
     <li>
       {onOpen === undefined ? (
-        <div className={s.item}>{words}</div>
+        <div className={s.item}>{row}</div>
       ) : (
         <button type="button" className={cx(s.item, s.opens)} onClick={() => onOpen(one.id)}>
-          {words}
+          {row}
         </button>
       )}
     </li>
@@ -239,7 +178,7 @@ function HeldRow({
         </span>
       )}
       {asking && removable && (
-        <fieldset className={s.ask} aria-label={`${t.remove}: ${one.title}`}>
+        <fieldset className={s.ask} aria-label={t.removeNamed(t.remove, one.title)}>
           <span className={s.askWords}>{t.ask[one.why](one.count ?? 0)}</span>
           <LinkButton onClick={() => onAsk(false)}>{t.cancel}</LinkButton>
           <Button size="small" variant={loses(one.why) ? 'danger' : 'default'} busy={busy} onClick={onRemove}>

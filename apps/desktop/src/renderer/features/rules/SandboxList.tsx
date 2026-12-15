@@ -3,8 +3,9 @@ import { type ReactNode, useId, useState } from 'react'
 import { commandStartOf, hostOf, runsOutside } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
 import { Field, Kbd } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
-import { commandGroups, domainOf, groupOfTyped, programOf, siteGroups } from './sandboxGroups'
+import { commandGroups, domainOf, groupName, groupOfTyped, programOf, siteGroups } from './sandboxGroups'
 import s from './SandboxList.module.css'
 
 /*
@@ -16,24 +17,10 @@ import s from './SandboxList.module.css'
 
 export type SandboxKind = 'commands' | 'hosts'
 
-export const sandboxListText = {
-  commands: { add: 'Add a command, as it starts', unit: ['command', 'commands'] },
-  hosts: { add: 'Add a site, such as registry.npmjs.org', unit: ['site', 'sites'] },
-  goes: 'Goes in',
-  already: 'Already in',
-  remove: (value: string) => `Take out ${value}`,
-  /** Why what's typed can't go in, in a line. */
-  refused: {
-    notASite: 'Not a site: a name such as registry.npmjs.org',
-    wildSite: 'One site at a time, such as pkgs.example.com',
-    bun: 'A line that starts with bun always runs in the sandbox; bunx ones can go',
-    noCommand: 'How the command starts, such as vite or bunx vp test',
-  },
-} as const
+export const sandboxListText = words.app.settings.sandboxList
 
 /** How many a list has, in words. */
-export const countOf = (list: SandboxKind, values: ReadonlyArray<string>) =>
-  `${values.length} ${values.length === 1 ? sandboxListText[list].unit[0] : sandboxListText[list].unit[1]}`
+export const countOf = (list: SandboxKind, values: ReadonlyArray<string>) => sandboxListText[list].count(values.length)
 
 /** What was typed, as the list keeps it; null where it can't be one of its entries. */
 const entryOf = (list: SandboxKind, typed: string) =>
@@ -129,11 +116,11 @@ export function SandboxList({
             refusalOf(list, typed)
           ) : goes === null ? null : there ? (
             <>
-              {t.already} <b>{goes}</b>
+              {t.already} <b>{groupName(goes)}</b>
             </>
           ) : (
             <>
-              {t.goes} <b>{goes}</b> <Kbd className={s.adderKey}>↵</Kbd>
+              {t.goes} <b>{groupName(goes)}</b> <Kbd className={s.adderKey}>↵</Kbd>
             </>
           )}
         </span>
@@ -141,9 +128,9 @@ export function SandboxList({
       {groups.length > 0 && (
         <div className={s.groups}>
           {groups.map((group) => (
-            <section key={group.name} className={s.group} aria-label={group.name} data-goes={goes === group.name || undefined}>
+            <section key={group.name} className={s.group} aria-label={groupName(group.name)} data-goes={goes === group.name || undefined}>
               <span className={s.groupName} aria-hidden="true">
-                {group.name} <span className={s.count}>{group.items.length}</span>
+                {groupName(group.name)} <span className={s.count}>{group.items.length}</span>
               </span>
               <ul className={s.list}>
                 {group.items.map((one) => (

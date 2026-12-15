@@ -14,6 +14,7 @@ import {
   TrackerBinding,
   upstreamOfferText,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { productBrand, productName } from '../../shared/words/products'
@@ -38,28 +39,14 @@ import { useProjectTracker } from './useProjectTracker'
  * Connections are Althar's, for every project: managing them is in Althar's own settings.
  */
 
+const w = words.app.settings.code
+
 export const text = {
-  trackers: 'Trackers',
-  trackersNote:
-    'Where its issues are. Connected, an issue can become a task, and a task’s issue moves along with it. Connections are Althar’s, for every project.',
-  connectTracker: 'Connect a tracker',
-  /** Beside trackers already there: connecting another is still valid, and no call to action. */
-  connectAnother: 'Connect another',
-  none: 'None yet: Linear, Jira, GitHub, Trello or ClickUp',
-  /** On the tracker its drafts go to, where its issues are on others too. */
-  draftsHere: 'Drafts go here',
+  ...w,
   /** KES issues · Linear; a tracker whose issues share no key by its name alone: Trello cards. */
   issues: (tracker: Tracker) =>
-    tracker.key === null ? frontText.issues(tracker) : `${frontText.issues(tracker)} · ${productName(tracker.product)}`,
-  standing: {
-    connected: (login: string) => `Connected as ${login}`,
-    notConnected: 'Not connected',
-    signedOut: (login: string) => `Signed out as ${login}`,
-  },
-  connect: 'Connect',
-  signIn: 'Sign in again',
-  openOn: (tracker: Tracker) => `Open on ${productName(tracker.product)}`,
-  manage: 'Connections',
+    tracker.key === null ? frontText.issues(tracker) : w.issuesOn(frontText.issues(tracker), productName(tracker.product)),
+  openOn: (tracker: Tracker) => w.openOn(productName(tracker.product)),
 }
 
 /** Where Althar stands there, in a line: who it is, or in violet what can't happen. */
@@ -148,12 +135,8 @@ function ForkOfferNote({ offer: { offering, error, answer } }: { offer: ReturnTy
 
 /** Where a window on another computer's home can't show a part of this section: what isn't shown, and what still holds. */
 const unshownText = {
-  repositories: { icon: 'branch', title: (home: string) => `This project’s repositories stay on ${home} for now`, line: farText('them') },
-  trackers: {
-    icon: 'plug',
-    title: (home: string) => `This project’s tracker and artifacts stay on ${home} for now`,
-    line: `${farText('them')} Its tasks there still use them.`,
-  },
+  repositories: { icon: 'branch', title: w.unshownRepositories, line: farText('them') },
+  trackers: { icon: 'plug', title: w.unshownTrackers, line: w.unshownTrackersLine(farText('them')) },
 } satisfies Record<string, Unshown>
 
 /** The calls a change to its repositories makes. */

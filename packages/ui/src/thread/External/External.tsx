@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { safeHref } from '../../lib/dom/safeHref'
@@ -15,25 +17,9 @@ import s from './External.module.css'
  * without standing up off the page. Several pages read in a row fold into one.
  */
 
-export interface ExternalText {
-  read: string
-  searched: string
-  pages: (n: number) => string
-  results: (n: number) => string
-  /** Hosts beyond the first two. */
-  more: (n: number) => string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-}
+export type ExternalText = Words['kit']['thread']['external']
 
-export const externalText: ExternalText = {
-  read: 'Read',
-  searched: 'Searched',
-  pages: (n) => `${n} web pages`,
-  results: (n) => `${n} results`,
-  more: (n) => `+${n}`,
-  newTab: '(opens in a new tab)',
-}
+export const externalText: ExternalText = words.kit.thread.external
 
 /* the host a reader recognises: no scheme, no www */
 function hostOf(url: string) {
@@ -172,7 +158,7 @@ export function WebReads({ pages, text, ...disclosure }: WebReadsProps) {
       }
       kind={t.read}
       title={t.pages(pages.length)}
-      aside={`${hosts.slice(0, 2).join(', ')}${hosts.length > 2 ? ` ${t.more(hosts.length - 2)}` : ''}`}
+      aside={`${t.hosts(hosts.slice(0, 2))}${hosts.length > 2 ? ` ${t.more(hosts.length - 2)}` : ''}`}
       {...disclosure}
     >
       <ul className={s.list}>

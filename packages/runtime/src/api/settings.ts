@@ -20,6 +20,7 @@ import {
   declinePresetOffer,
   BUILT_IN,
   describe as describePreset,
+  presetNames,
   editPreset,
   partsOfTask,
   presetsIn,
@@ -146,6 +147,7 @@ export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
               return {
                 ...one,
                 about: describePreset(one.parts, models),
+                ...presetNames(one.parts, models),
                 ...(built === undefined ? {} : { asBuilt: { parts: built.parts, about: describePreset(built.parts, models) } }),
                 ...(keptTo === undefined ? {} : { keptTo }),
                 ...(from === undefined ? {} : { from }),

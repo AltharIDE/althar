@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -22,27 +24,9 @@ import s from './Instructions.module.css'
  * are, with how long they may be, quiet, and Save and Cancel at its foot.
  */
 
-export interface InstructionsText {
-  /** The field's name. */
-  field: string
-  /** What goes in it, while it's empty. */
-  placeholder: string
-  /** How long they may be, in characters, as a number says it. */
-  most: (n: string) => string
-  /** Close to how long they may be: how many characters are left. */
-  left: (n: number) => string
-  save: string
-  cancel: string
-}
+export type InstructionsText = Words['kit']['setup']['instructions']
 
-export const instructionsText: InstructionsText = {
-  field: 'Instructions',
-  placeholder: 'How you like agents to work and talk with you: the language to write in, how to run the tests, what to ask you first.',
-  most: (n) => `Up to ${n} characters`,
-  left: (n) => (n === 1 ? '1 character left' : `${n.toLocaleString('en')} characters left`),
-  save: 'Save',
-  cancel: 'Cancel',
-}
+export const instructionsText: InstructionsText = words.kit.setup.instructions
 
 export type InstructionsProps = RootProps<
   'div',
@@ -111,7 +95,7 @@ export function Instructions({ value, changed, onChange, onSave, onCancel, limit
   const foot = (
     <div className={s.foot}>
       <span id={lengthId} className={s.length}>
-        {left <= NEAR ? t.left(Math.max(left, 0)) : t.most(limit.toLocaleString('en'))}
+        {left <= NEAR ? t.left(Math.max(left, 0)) : t.most(limit.toLocaleString(words.tag))}
       </span>
       {changed && (
         <span className={s.buttons}>

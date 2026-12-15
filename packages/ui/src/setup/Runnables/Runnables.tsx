@@ -1,5 +1,7 @@
 import { type PointerEvent as Press, useId, useLayoutEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { AddWay, RunFrom } from '../../chrome/RunButton/RunButton'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -39,50 +41,9 @@ export interface PickableScript {
   repository?: string
 }
 
-export interface AddRunnableText {
-  title: string
-  description: string
-  way: string
-  ways: Record<AddWay, string>
-  command: string
-  commandNote: string
-  commandPlaceholder: string
-  name: string
-  nameNote: string
-  namePlaceholder: string
-  repository: string
-  find: (n: number) => string
-  scripts: string
-  reading: string
-  noScripts: string
-  ask: string
-  askAbout: string
-  cancel: string
-  add: (n: number) => string
-}
+export type AddRunnableText = Words['kit']['setup']['addRunnable']
 
-export const addRunnableText: AddRunnableText = {
-  title: 'Add something to run',
-  description: 'Althar runs it with no agent: on the project, in a copy of the default branch; on a task, in its worktree.',
-  way: 'How to add it',
-  ways: { type: 'Type a command', scripts: 'From package.json', ask: 'Ask the coordinator' },
-  command: 'Command',
-  commandNote: 'Run from the repository’s root, once what it needs is installed.',
-  commandPlaceholder: 'bun --filter @althar/ui storybook',
-  name: 'Name',
-  nameNote: 'Optional. Without one, the command names it.',
-  namePlaceholder: 'Storybook',
-  repository: 'Repository',
-  find: (n) => (n === 1 ? 'Find the script' : `Find among ${n} scripts`),
-  scripts: 'Scripts in package.json',
-  reading: 'Reading the repository’s scripts…',
-  noScripts: 'The repository has no package.json scripts that aren’t kept already.',
-  ask: 'Ask the coordinator',
-  askAbout:
-    'The request goes in the coordinator’s composer, unsent, after anything you’ve written there, for you to change or send. It reads the repository and keeps what is worth running by hand.',
-  cancel: 'Cancel',
-  add: (n) => (n > 1 ? `Add ${n}` : 'Add'),
-}
+export const addRunnableText: AddRunnableText = words.kit.setup.addRunnable
 
 export interface AddRunnableProps {
   /** The way it opens on. */
@@ -231,37 +192,9 @@ export function AddRunnable({
 
 /* ---- changing one ---- */
 
-export interface EditRunnableText {
-  title: (label: string) => string
-  name: string
-  namePlaceholder: string
-  command: string
-  /** Under its command, who said how it runs. */
-  from: Record<RunFrom, string>
-  own: string
-  repository: string
-  remove: string
-  cancel: string
-  save: string
-}
+export type EditRunnableText = Words['kit']['setup']['editRunnable']
 
-export const editRunnableText: EditRunnableText = {
-  title: (label) => `Edit ${label}`,
-  name: 'Name',
-  namePlaceholder: 'What it is, in a word or two',
-  command: 'Command',
-  from: {
-    repository: 'Worked out from the repository. Changing it keeps yours instead.',
-    person: 'Added by you.',
-    coordinator: 'Added by the coordinator.',
-    agent: 'Kept by an agent.',
-  },
-  own: 'Its repository’s own way to run, which follows the repository as it changes until you change it here.',
-  repository: 'Repository',
-  remove: 'Remove',
-  cancel: 'Cancel',
-  save: 'Save',
-}
+export const editRunnableText: EditRunnableText = words.kit.setup.editRunnable
 
 export interface EditRunnableProps {
   name: string | null
@@ -376,63 +309,13 @@ const kindOf = (from: RunFrom | undefined): RunKind | null =>
 /** Past this many, the list is long: it can be searched and sorted by who added each, and shows this many until asked for all. */
 export const LONG_LIST = 8
 
-export interface RunnableListText {
-  default: string
-  makeDefault: string
-  /** Its grip, to drag it by or move it with the arrow keys. */
-  move: (label: string) => string
-  moveKeys: string
-  edit: (label: string) => string
-  remove: (label: string) => string
-  /** With nothing in it: what will be here. */
-  empty: string
-  /** Under it: how something gets here. */
-  emptyLine: string
-  /** A long list's search. */
-  find: (n: number) => string
-  /** A long list sorted by who added each. */
-  kinds: string
-  kind: Record<RunKind, string>
-  /** What a long list hides until asked. */
-  showAll: (n: number) => string
-  showFewer: string
-  /** Nothing found. */
-  noneFound: string
-  clear: string
-}
+export type RunnableListText = Words['kit']['setup']['runnableList']
 
-export const runnableListText: RunnableListText = {
-  default: 'Default',
-  makeDefault: 'Make default',
-  move: (label) => `Drag to move ${label}`,
-  moveKeys: '↑ ↓',
-  edit: (label) => `Edit ${label}`,
-  remove: (label) => `Remove ${label}`,
-  empty: 'Nothing to run yet',
-  emptyLine: 'Add a command you start by hand, such as a dev server or the tests, and Run starts it without an agent.',
-  find: (n) => `Find among ${n}`,
-  kinds: 'Who added it',
-  kind: { all: 'All', person: 'Yours', repository: 'Repository', agents: 'Agents' },
-  showAll: (n) => `Show all ${n}`,
-  showFewer: 'Show fewer',
-  noneFound: 'Nothing here matches.',
-  clear: 'Clear',
-}
+export const runnableListText: RunnableListText = words.kit.setup.runnableList
 
-export interface RunnablesText extends RunnableListText {
-  title: (project: string) => string
-  description: string
-  add: string
-  done: string
-}
+export type RunnablesText = Words['kit']['setup']['runnables']
 
-export const runnablesText: RunnablesText = {
-  ...runnableListText,
-  title: (project) => `What ${project} runs`,
-  description: 'Drag them into the order you want. The first is the default: a single press of Run runs it.',
-  add: 'Add something to run',
-  done: 'Done',
-}
+export const runnablesText: RunnablesText = words.kit.setup.runnables
 
 export interface RunnableListProps {
   /** What the project runs, in its order: the first is its default. */
@@ -521,8 +404,8 @@ export function RunnableList({ runnables, onOrder, onDefault, onEdit, onRemove, 
   // The kinds there are: sorting by who added each is offered where there are two or more.
   const kinds = (['person', 'repository', 'agents'] as const).filter((one) => shown.some((it) => kindOf(it.from) === one))
   const picked = kinds.includes(kind as (typeof kinds)[number]) ? kind : 'all'
-  const words = find.trim().toLowerCase()
-  const narrowed = long && (words !== '' || picked !== 'all')
+  const sought = find.trim().toLowerCase()
+  const narrowed = long && (sought !== '' || picked !== 'all')
   // Each with where it stands in the whole list: the first is the default, wherever it shows.
   const matching = shown
     .map((one, index) => ({ one, index }))
@@ -530,7 +413,7 @@ export function RunnableList({ runnables, onOrder, onDefault, onEdit, onRemove, 
       ({ one }) =>
         !narrowed ||
         ((picked === 'all' || kindOf(one.from) === picked) &&
-          `${one.name ?? ''} ${one.command} ${one.about}`.toLowerCase().includes(words)),
+          `${one.name ?? ''} ${one.command} ${one.about}`.toLowerCase().includes(sought)),
     )
   const listed = long && !all ? matching.slice(0, LONG_LIST) : matching
   // Moved with the arrow keys, its grip keeps the focus wherever its row goes.
