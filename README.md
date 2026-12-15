@@ -402,6 +402,7 @@ Want a hand getting set up? Book 20 minutes with me: [althar.ai/office-hours](ht
 | [Glossary](docs/glossary.md) | The words the interface uses: project, coordinator, task, lead, step |
 | [Thesis](THESIS.md) | What happens to software engineering once coding agents are abundant |
 | [Components](packages/ui) | The interface, piece by piece, with every state as a story |
+| [Translating](packages/words) | Where the app's words are, and how to add a language |
 | [Brand](brand) | The mark, lockups, banners, screenshots and the characters |
 
 ## Contributing

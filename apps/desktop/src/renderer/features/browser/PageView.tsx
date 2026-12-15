@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -28,50 +29,13 @@ import { pages, usePage, type Where } from './pages'
  * page, and goes in the conversation's composer with the others.
  */
 
+const said = words.app.projects.pageView
+
 export const text = {
-  label: 'Page',
-  viewports: {
-    fit: 'Fit the panel',
-    desktop: 'Desktop',
-    laptop: 'Laptop',
-    tablet: 'Tablet',
-    phone: 'Phone',
-  } as Readonly<Record<Viewport, string>>,
-  sized: (width: number, height: number) => `${width} × ${height}`,
-  keeps: {
-    page: 'until the page closes',
-    quit: 'until Althar quits',
-    task: 'until the task is done',
-    site: 'as long as each site asks',
-  } as Readonly<Record<CookieKeep, string>>,
-  keepsProject: 'until the project is removed',
-  taskSession: 'This task’s own session',
-  projectSession: 'The project’s own session',
-  taskApart: 'Cookies and storage of its own, apart from Althar, your browser and other tasks.',
-  projectApart: 'Cookies and storage of its own, apart from Althar, your browser and the tasks.',
-  besideTask: 'Back beside the task',
-  besideProject: 'Back beside the conversation',
-  empty: 'Type an address, or open a link from the conversation.',
-  refused: {
-    file: 'Files on this computer don’t open here.',
-    scheme: 'Only web pages open here.',
-    address: 'That isn’t a web address.',
-  },
-  signIn: (service: string) => `${service}’s sign-in opened in your browser.`,
-  asked: (host: string, what: string) => `${host === '' ? 'The page' : host} asked for the ${what}, which pages here don’t get.`,
-  outside: 'Open in your browser',
-  download: (name: string) => `${name} wasn’t downloaded here.`,
-  downloadOutside: 'Download in your browser',
-  failed: (host: string) => `${host === '' ? 'The page' : host} didn’t answer.`,
-  gone: 'The page stopped.',
-  reload: 'Reload',
-  /** A run on a worker the page shows, once it ended or was stopped: where it answered no longer does. */
-  runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),
-  runAgain: 'Run again',
-  /** Who is acting on the page now, and that the person's own press in it ends that. */
-  atWorkTask: 'The lead is at work on this page. A click or key press from you stops the lead.',
-  atWorkProject: 'The coordinator is at work on this page. A click or key press from you stops the coordinator.',
-} as const
+  ...said,
+  viewports: said.viewports as Readonly<Record<Viewport, string>>,
+  keeps: said.keeps as Readonly<Record<CookieKeep, string>>,
+}
 
 const VIEWPORT_OPTIONS: ReadonlyArray<PageViewportOption<Viewport>> = VIEWPORTS.map((value) =>
   value === 'fit'
@@ -484,7 +448,7 @@ function LineOf({ line, owner }: { line: Line; owner: string }) {
     case 'asked':
       return (
         <PageLine icon="session" action={{ label: text.outside, onAction: () => void browser.outside(owner, 'page') }} onDismiss={dismiss}>
-          {text.asked(line.host, line.asked)}
+          {text.asked(line.host, words.main.app.pagePermissions[line.asked])}
         </PageLine>
       )
     case 'download':

@@ -1,5 +1,8 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { commandDown, keys, modKey } from '../../foundations/keys'
 import { device } from '../../foundations/device'
 import type { CodeHost } from '../../foundations/codeHost'
@@ -133,103 +136,20 @@ export type NewProjectFinding =
       readonly project: string
     }
 
-export interface NewProjectText {
-  label: string
-  name: string
-  namePlaceholder: string
-  nameNote: string
-  colour: string
-  madeOf: string
-  folders: string
-  noRemote: string
-  leaveOut: (name: string) => string
-  choose: string
-  chooseNote: string
-  /** Starts a project from nothing: a new git repository, named after it. */
-  fresh: string
-  /** Said of a new repository in its row, where a read one says its remote. */
-  freshFact: string
-  /** Before anything is added: where the folders will be. */
-  zone: string
-  /** Under it, what New repository makes: named after the project, by the folder its name makes, null before it is named. */
-  freshNote: (folder: string | null) => string
-  found: string
-  foundLike: (name: string) => string
-  add: string
-  addLabel: (name: string) => string
-  inProject: (project: string) => string
-  more: (count: number) => string
-  /** Over the repositories on connected hosts named like the project: the hosts, then its name. */
-  hostedLike: (hosts: string, name: string) => string
-  clone: string
-  cloneLabel: (remote: string) => string
-  /** Said in a row being cloned, where a read one says its remote. */
-  cloning: (host: string) => string
-  read: string
+export interface NewProjectText extends Omit<ReturnType<Words['kit']['screens']['newProject']>, 'connected' | 'unconnected' | 'shared'> {
   connected: (host: string, owners: ReactNode, account: string) => ReactNode
   unconnected: (remote: ReactNode, host: string, changes: string) => ReactNode
-  connect: (host: string) => string
   shared: (name: ReactNode, project: string) => ReactNode
-  create: (name: string) => string
-  createUnnamed: string
-  createKbd: string
-  /** Said when Create is pressed without a name, or without a folder. */
-  needsName: string
-  needsFolder: string
-  /** The same, where a new repository can be started here too. */
-  needsFolderOrFresh: string
   swatches: Partial<InkSwatchesText>
 }
 
+const said = words.kit.screens.newProject({ this: device.this, createKbd: modKey(keys.enter) })
+
 export const newProjectText: NewProjectText = {
-  label: 'New project',
-  name: 'Name',
-  namePlaceholder: 'Name the project',
-  nameNote: 'You can rename it later.',
-  colour: 'Colour',
-  madeOf: 'Made of',
-  folders: 'Its folders',
-  noRemote: 'no remote',
-  leaveOut: (name) => `Leave out ${name}`,
-  choose: 'Choose a folder…',
-  chooseNote: 'or drop them here',
-  fresh: 'New repository…',
-  freshFact: 'new repository',
-  zone: 'Drop a git repository here',
-  freshNote: (folder) => `New repository makes an empty one named ${folder ?? 'after the project'}, in a folder you choose.`,
-  found: `On ${device.this}`,
-  foundLike: (name) => `On ${device.this}, named like ${name}`,
-  add: 'Add',
-  addLabel: (name) => `Add ${name}`,
-  inProject: (project) => `in ${project}`,
-  more: (count) => `${count} more on ${device.this}`,
-  hostedLike: (hosts, name) => `On ${hosts}, named like ${name}`,
-  clone: 'Clone',
-  cloneLabel: (remote) => `Clone ${remote}`,
-  cloning: (host) => `cloning from ${host}…`,
-  read: 'What Althar read',
-  connected: (host, owners, account) => (
-    <>
-      Code on {host}, {owners}. Connected as {account}.
-    </>
-  ),
-  unconnected: (remote, host, changes) => (
-    <>
-      {remote} is on {host}, which isn’t connected. Its tasks push their branch; connected, they open {changes}.
-    </>
-  ),
-  connect: (host) => `Connect ${host}`,
-  shared: (name, project) => (
-    <>
-      {name} is in {project} too. Each project’s tasks work on it in worktrees of their own.
-    </>
-  ),
-  create: (name) => `Create ${name}`,
-  createUnnamed: 'Create project',
-  createKbd: modKey(keys.enter),
-  needsName: 'Name the project first.',
-  needsFolder: 'Add a folder first.',
-  needsFolderOrFresh: 'Add a folder, or start a new repository.',
+  ...said,
+  connected: (host, owners, account) => inOrder(said.connected(host, owners, account)),
+  unconnected: (remote, host, changes) => inOrder(said.unconnected(remote, host, changes)),
+  shared: (name, project) => inOrder(said.shared(name, project)),
   swatches: {},
 }
 
@@ -755,7 +675,7 @@ const findingWords = (finding: NewProjectFinding, t: NewProjectText): ReactNode 
         finding.host.name,
         finding.owners.map((owner, i) => (
           <span key={owner}>
-            {i > 0 && ', '}
+            {i > 0 && t.comma}
             <code className={s.code}>{owner}</code>
           </span>
         )),
@@ -823,7 +743,7 @@ function Hosted({ hosted, t, onClone }: { hosted: NewProjectHosted; t: NewProjec
   return (
     <section className={s.found} aria-labelledby={titleId}>
       <h3 id={titleId} className={s.sub}>
-        {t.hostedLike(hosts.join(' and '), hosted.like)}
+        {t.hostedLike(t.hostNames(hosts), hosted.like)}
       </h3>
       <ul className={s.foundRows}>
         {hosted.repos.map((repo, at) => (

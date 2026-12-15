@@ -1,6 +1,7 @@
 import type { ChangeSummary } from '@althar/contracts'
 import { PostScreenshots } from '@althar/ui/outputs'
 import { type GalleryShot } from '@althar/ui/thread'
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import { productName } from '../../../shared/words/products'
@@ -15,12 +16,7 @@ import { productName } from '../../../shared/words/products'
  * of several repositories, the first.
  */
 
-export const text = {
-  /** A pull request by name, as the line and the button say it: PR #142. */
-  named: (change: ChangeSummary) => `${change.short} ${change.prefix}${change.number}`,
-  /** Where the screenshots go, in the sheet: a comment on kestrel/api #142. */
-  destination: (change: ChangeSummary) => `a comment on ${change.repository} ${change.prefix}${change.number}`,
-}
+export const text = words.app.task.screenshots
 
 /** The pull request whose comment shows the screenshots: the first open one whose host takes pictures. */
 export const screenshotsTarget = (changes: ReadonlyArray<ChangeSummary>) =>

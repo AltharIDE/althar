@@ -1,8 +1,9 @@
+import { words } from '@althar/words'
 import { Button, Problem } from '@althar/ui/primitives'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 
 /** Said by a screen whose first read failed. */
-export const readFailedText = { again: 'Try again' }
+export const readFailedText = words.app.shared.readFailed
 
 /**
  * What a screen shows where it couldn't read what it draws: the problem on

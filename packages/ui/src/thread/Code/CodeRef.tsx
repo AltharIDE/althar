@@ -1,5 +1,7 @@
 import { type MouseEvent, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Code } from '../../primitives/Code/Code'
@@ -8,12 +10,9 @@ import { useThreadShell } from '../Shell/Shell'
 import { codeKey, type FoundCode, linesOf, nameOf, withoutLines } from './code'
 import s from './Code.module.css'
 
-export interface CodeRefText {
-  /** The name's button, for a screen reader: what it opens. */
-  open: (where: string) => string
-}
+export type CodeRefText = Words['kit']['thread']['codeRef']
 
-export const codeRefText: CodeRefText = { open: (where) => `Open ${where}` }
+export const codeRefText: CodeRefText = words.kit.thread.codeRef
 
 export interface CodeRefProps {
   found: FoundCode

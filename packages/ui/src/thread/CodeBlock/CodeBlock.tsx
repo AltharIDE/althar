@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -10,24 +12,9 @@ import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './CodeBlock.module.css'
 import { scriptLike, scriptTokens } from './tokens'
 
-export interface CodeBlockText {
-  /** The block's name when it has no file. */
-  label: (lang: string) => string
-  lines: (from: number, to: number) => string
-  changed: (n: number) => string
-  /** Read before a changed line, for a screen reader. */
-  changedLine: string
-  open: string
-  copy?: Partial<CopyButtonText>
-}
+export type CodeBlockText = Words['kit']['thread']['codeBlock'] & { copy?: Partial<CopyButtonText> }
 
-export const codeBlockText: CodeBlockText = {
-  label: (lang) => `${lang} code`,
-  lines: (from, to) => `lines ${from}–${to}`,
-  changed: (n) => `${n} changed`,
-  changedLine: 'changed:',
-  open: 'Open in editor',
-}
+export const codeBlockText: CodeBlockText = words.kit.thread.codeBlock
 
 /** Colours one line of code. Return the line as nodes; plain text is fine. */
 export type Highlighter = (line: string, lang: string) => ReactNode

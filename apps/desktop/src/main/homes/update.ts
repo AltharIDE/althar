@@ -1,5 +1,6 @@
 import { API_VERSION } from '@althar/contracts'
 import { sshReleaseInfoArguments, sshUpdateArguments } from '@althar/transport-node'
+import { words } from '@althar/words'
 
 import type { HomeUpdateCheck, HomeUpdated, SshRemoteHome } from '../../homes/homes'
 import type { HostRelease } from './release'
@@ -57,22 +58,22 @@ const firstSentence = (text: string) => /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? t
 export const problemOf = (said: string, name: string) => {
   const host = (pattern: RegExp) => pattern.exec(said)?.[1]
   const lookup = host(/DNS didn’t answer for (\S+)\./)
-  if (lookup !== undefined) return `${name}’s DNS didn’t answer for ${lookup}.`
+  if (lookup !== undefined) return words.main.app.homeUpdate.dns(name, lookup)
   const connect = host(/Couldn’t connect to (\S+)\./)
-  if (connect !== undefined) return `${name} couldn’t connect to ${connect}.`
+  if (connect !== undefined) return words.main.app.homeUpdate.noConnection(name, connect)
   const slow = host(/^(\S+) took too long to answer\./)
-  if (slow !== undefined) return `${slow} took too long to answer ${name}.`
+  if (slow !== undefined) return words.main.app.homeUpdate.slow(slow, name)
   const limiting = host(/^(\S+) is limiting requests from this computer\./)
-  if (limiting !== undefined) return `${limiting} is limiting requests from ${name}. Try again in an hour.`
+  if (limiting !== undefined) return words.main.app.homeUpdate.limiting(limiting, name)
   const status = /^(\S+) answered with HTTP (\d{3})\./.exec(said)
-  if (status !== null) return `${status[1]} answered ${name} with HTTP ${status[2]}.`
-  if (/could not be downloaded completely/.test(said)) return `${name} couldn’t download the update.`
-  if (/No authenticated host release is available/.test(said)) return `${name} found no update it could take.`
-  if (/does not match its authenticated digest/.test(said)) return `The update ${name} downloaded was damaged. Nothing changed.`
+  if (status !== null) return words.main.app.homeUpdate.httpStatus(String(status[1]), name, String(status[2]))
+  if (/could not be downloaded completely/.test(said)) return words.main.app.homeUpdate.notDownloaded(name)
+  if (/No authenticated host release is available/.test(said)) return words.main.app.homeUpdate.noUpdate(name)
+  if (/does not match its authenticated digest/.test(said)) return words.main.app.homeUpdate.damaged(name)
   // Refused for a new data format: only where the window couldn't look at the release first, so it didn't ask.
   if (/changes the API or stored-data format|moves the home’s data to a new format/.test(said))
-    return `The update changes how ${name} stores its data, and Althar couldn’t look at it first. Try again.`
-  if (/serves API version \d+, and this home serves/.test(said)) return `${name}’s update needs a newer Althar app. Update this app first.`
+    return words.main.app.homeUpdate.newFormat(name)
+  if (/serves API version \d+, and this home serves/.test(said)) return words.main.app.homeUpdate.appTooOld(name)
   return firstSentence(said)
 }
 
@@ -82,17 +83,17 @@ export const updatedFrom = (ran: Ran, name: string): HomeUpdated => {
     const result = resultIn(ran.stdout)
     const version = typeof result?.version === 'string' ? result.version : undefined
     if (result?.state === 'applied') return version === undefined ? { state: 'applied' } : { state: 'applied', version }
-    if (result?.state === 'current') throw new Error(`There’s no newer Althar for ${name} yet.`)
-    throw new Error(`${name} downloaded the update but didn’t apply it.`)
+    if (result?.state === 'current') throw new Error(words.main.app.homeUpdate.noNewer(name))
+    throw new Error(words.main.app.homeUpdate.notApplied(name))
   }
   if (ran.code === 255) {
     if (/Permission denied|Authentication failed|no supported authentication methods/i.test(ran.stderr))
-      throw new Error(`SSH couldn’t sign in to ${name}.`)
-    throw new Error(`Couldn’t reach ${name} over SSH.`)
+      throw new Error(words.main.app.homeUpdate.noSignIn(name))
+    throw new Error(words.main.app.homeUpdate.unreachable(name))
   }
-  if (ran.code === null) throw new Error(`${name} took too long to update. It may still be updating: check again in a few minutes.`)
+  if (ran.code === null) throw new Error(words.main.app.homeUpdate.tooLong(name))
   const said = lastWords(ran.stderr)
-  throw new Error(said === undefined ? `${name} couldn’t update.` : problemOf(said, name))
+  throw new Error(said === undefined ? words.main.app.homeUpdate.failed(name) : problemOf(said, name))
 }
 
 /**
@@ -144,16 +145,16 @@ export const changeOf = (
 /** Why the window doesn't update a home to a release of another API, and what to do. */
 export const apiLine = (check: HomeUpdateCheck, newest: number, name: string, apiVersion = API_VERSION) =>
   newest > apiVersion
-    ? `Althar ${check.to} for ${name} needs a newer Althar app. Update this app first, then ${name}.`
-    : `Althar ${check.to} for ${name} doesn’t work with this Althar app.`
+    ? words.main.app.homeUpdate.releaseNeedsNewerApp(check.to, name)
+    : words.main.app.homeUpdate.releaseTooOld(check.to, name)
 
 /** Why the home couldn't be asked what it runs, as the window says it in a line. */
 const unasked = (ran: Ran, name: string) => {
   if (ran.code === 255)
     return /Permission denied|Authentication failed|no supported authentication methods/i.test(ran.stderr)
-      ? `SSH couldn’t sign in to ${name}.`
-      : `Couldn’t reach ${name} over SSH.`
-  return `${name} didn’t say which Althar it runs.`
+      ? words.main.app.homeUpdate.noSignIn(name)
+      : words.main.app.homeUpdate.unreachable(name)
+  return words.main.app.homeUpdate.versionUnsaid(name)
 }
 const downloadFailed = (ran: Ran) =>
   ran.code !== 0 && ran.code !== 255 && ran.code !== null && /could not be downloaded completely/.test(ran.stderr)

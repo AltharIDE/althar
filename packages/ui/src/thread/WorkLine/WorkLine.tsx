@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
@@ -12,22 +13,9 @@ import { Markdown } from '../Markdown/Markdown'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './WorkLine.module.css'
 
-export interface WorkLineText {
-  /** How long it worked, once it's done. */
-  worked: (took: string) => string
-  /** How long it has worked so far. */
-  working: (took: string) => string
-  /** The same, after the name of who worked, for a round that said nothing. */
-  workedBy: (took: string) => string
-  workingBy: (took: string) => string
-}
+export type WorkLineText = Words['kit']['thread']['workLine']
 
-export const workLineText: WorkLineText = {
-  worked: (took) => `Worked ${took}`,
-  working: (took) => `Working · ${took}`,
-  workedBy: (took) => `worked ${took}`,
-  workingBy: (took) => `working · ${took}`,
-}
+export const workLineText: WorkLineText = words.kit.thread.workLine
 
 export interface WorkLineProps extends Disclosable {
   /** How long it worked, or has so far. */
@@ -65,14 +53,14 @@ export function WorkLine({
 }: WorkLineProps) {
   const t = { ...workLineText, ...text }
   const [opened, setOpened] = useControlled(open, defaultOpen, onOpenChange)
-  const words = who === undefined ? (live ? t.working(took) : t.worked(took)) : live ? t.workingBy(took) : t.workedBy(took)
+  const said = who === undefined ? (live ? t.working(took) : t.worked(took)) : live ? t.workingBy(took) : t.workedBy(took)
   const line = (
     <>
       {who !== undefined && <Model model={who} className={s.who} />}
       <span className={s.mark}>
         {live ? <Spinner size="small" /> : children !== undefined && <Icon name="chevron" size={11} className={s.chevron} />}
       </span>
-      <span className={s.took}>{words}</span>
+      <span className={s.took}>{said}</span>
       {/* While it works, each new step it names comes in by a fade, not a flip. */}
       {summary !== undefined && summary !== '' && (
         <span key={summary} className={cx(s.summary, live && s.relabelled)}>
@@ -126,7 +114,7 @@ export function WorkShots({
   text?: { view?: (name: string) => string }
 }) {
   const { openImage } = useThreadShell()
-  const view = text?.view ?? ((name: string) => `View ${name} full size`)
+  const view = text?.view ?? words.kit.thread.workShots.view
   if (shots.length === 0) return null
   return (
     <div className={s.shots}>

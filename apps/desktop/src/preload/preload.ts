@@ -360,6 +360,11 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever home it's on.
   appVersion: appVersionFromArgs(process.argv),
+  language: () => String(askNow('althar:language-now')),
+  languages: (): ReadonlyArray<string> => {
+    const offered = askNow('althar:languages-now')
+    return Array.isArray(offered) ? offered.filter((one): one is string => typeof one === 'string') : []
+  },
   startup: (stage: string, duration?: number): void => say('althar:startup', stage, duration),
   welcomeUsage: (...milestone: WelcomeMilestone): void => say('althar:welcome-usage', ...milestone),
   onStartupStage: (listener: (stage: StartupStage) => void): (() => void) => {

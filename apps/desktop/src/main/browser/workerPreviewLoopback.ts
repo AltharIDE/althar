@@ -4,19 +4,20 @@ import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { ApiError, errorWords, type WorkerPreviewResponse } from '@althar/contracts'
+import { words } from '@althar/words'
 
 export const PREVIEW_HEADER = 'x-althar-preview-session'
 /** What the browser shows where the run on the worker doesn't answer: what to look at. */
-const unavailable = 'This preview isn’t answering. Check in Althar that its run is still going.'
+const unavailable = () => words.main.app.preview.unavailable
 
 const escaped = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
 
 /** Why a preview didn't open, in a line: the home's words where it answered, else that it isn't answering. */
-export const reasonOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : unavailable)
+export const reasonOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : unavailable())
 
 /** A page of one line, in place of a blank window, saying why the preview didn't open. */
 export const reasonPage = (line: string): string =>
-  '<!doctype html><html><head><meta charset="utf-8"><title>Preview</title><style>' +
+  `<!doctype html><html><head><meta charset="utf-8"><title>${escaped(words.main.app.preview.title)}</title><style>` +
   'html{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;' +
   'font:14px/1.5 system-ui,-apple-system,sans-serif;color:CanvasText;background:Canvas}' +
   'p{max-width:32rem;margin:24px;text-align:center;opacity:.75}</style></head>' +
@@ -31,13 +32,13 @@ const refuse = (response: ServerResponse, line: string) => {
 
 /** How long a run's app may take to start answering a page: a dev server's first build counts, a stalled one doesn't. */
 const ANSWER_WITHIN = 60_000
-const stalled = 'The app on the worker didn’t start answering within a minute. Check its run’s output in Althar.'
+const stalled = () => words.main.app.preview.stalled
 
 /** A redirect the preview won't follow, off this run's own origin: said, rather than an empty page. */
 const leaving = (status: number, sent: string | undefined, kept: string | null) => {
   if (sent === undefined || kept !== null || status < 300 || status >= 400) return null
   const where = URL.parse(sent, REMOTE_ORIGIN)?.host
-  return `The app sent this preview on to ${where === undefined || where === '' ? 'another site' : where}, which a preview doesn’t open. Open it in your browser instead.`
+  return words.main.app.preview.sentElsewhere(where ?? '')
 }
 
 /** Whether the home answered for its own release: one without the socket calls, older, reads a page whole instead. */
@@ -140,7 +141,7 @@ export const workerPreviewLoopback = async (
         peer.destroy()
       }, answerWithin)
       peer.once('close', () => clearTimeout(deadline))
-      peer.on('error', () => refuse(response, late ? stalled : unavailable))
+      peer.on('error', () => refuse(response, late ? stalled() : unavailable()))
       peer.once('response', (result) => {
         clearTimeout(deadline)
         const headers = headersFor(result.headers, ['location', 'set-cookie'])

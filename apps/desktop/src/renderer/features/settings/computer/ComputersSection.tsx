@@ -14,6 +14,7 @@ import {
   SettingGroup,
   SettingList,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { reads } from '../../../data/reads'
 import { useServices } from '../../../data/Services'
@@ -273,13 +274,13 @@ export function ComputersSection({
         slots={SLOTS}
       />
       <SettingGroup
-        title="Phones"
+        title={words.app.settings.computers.phones}
         headingLevel={2}
         {...(here.canPair && phones.devices !== null && phones.devices.length > 0
           ? {
               action: (
                 <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
-                  Pair a phone…
+                  {words.app.settings.computers.pairPhone}
                 </Button>
               ),
             }

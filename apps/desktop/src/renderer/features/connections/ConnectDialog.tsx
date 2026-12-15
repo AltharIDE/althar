@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { ConnectionList, Product } from '@althar/contracts'
 import { Button, Dialog, dialogText } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { hostnameOf } from '../../shared/repositories/remotes'
 import { ConnectFlow } from './ConnectFlow'
@@ -23,7 +24,7 @@ import { serviceName, serviceOfProduct } from './ways'
  * open, a press outside leaves it open.
  */
 
-export const text = { done: 'Done', backToList: connectionsText.backToList }
+export const text = words.app.connections.connectDialog
 
 /** How wide it is: the code hosts beside the trackers, or a walk in, as a sign-in card. */
 const WIDTH = { all: 720, walk: 480 } as const

@@ -1,5 +1,6 @@
 import { Dialog, Notice } from '@althar/ui/primitives'
 import { PairPhone, PhoneList } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useNow } from '../../shared/words/time'
 import { phoneOf, usePairedPhones, usePairing } from './usePairing'
@@ -16,10 +17,9 @@ import s from './Phones.module.css'
  * the phone app is out, that it isn't in the app stores yet.
  */
 
-export const soonText = {
-  title: 'The Althar phone app isn’t in the app stores yet',
-  body: 'It’s coming very soon.',
-}
+const text = words.app.connections.phonesDialog
+
+export const soonText = text.soon
 
 export interface PhonesDialogProps {
   /** The window's home, as the window names it: This Mac, or the remote home's name. */
@@ -34,10 +34,9 @@ export function PhonesDialog({ home, onClose }: PhonesDialogProps) {
   const list = phones.devices ?? []
   // Where phones reach it: on the Wi-Fi, and from anywhere where the relay is on.
   const relayOn = useRelay().view?.stage.kind === 'on'
-  const reach =
-    pairing.reach === null ? null : relayOn ? pairing.reach.replace(/\.$/, ', and from anywhere through Althar’s relay.') : pairing.reach
+  const reach = relayOn ? pairing.reachAnywhere : pairing.reach
   return (
-    <Dialog title={`Pair a phone with ${home}`} onClose={onClose} width={660}>
+    <Dialog title={text.title(home)} onClose={onClose} width={660}>
       <Notice icon="phone" title={soonText.title} className={s.soon}>
         {soonText.body}
       </Notice>
@@ -55,7 +54,7 @@ export function PhonesDialog({ home, onClose }: PhonesDialogProps) {
       <RelayOfferHere at="phone" />
       {list.length > 0 && (
         <section className={s.paired}>
-          <span className={s.pairedHead}>Paired with a code</span>
+          <span className={s.pairedHead}>{text.paired}</span>
           <PhoneList home={home} phones={list.map((device) => phoneOf(device, now, phones.fresh))} onRemove={phones.remove} />
           {phones.problem !== null && <span className={s.problem}>{phones.problem}</span>}
         </section>

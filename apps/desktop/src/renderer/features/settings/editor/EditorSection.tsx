@@ -1,5 +1,6 @@
 import { Problem } from '@althar/ui/primitives'
 import { OpenFilesIn } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { useEditorPictures, useEditorsRead } from '../../../shared/code/OpenIn'
 import { usePreferences } from '../../../shared/window/usePreferences'
@@ -17,11 +18,7 @@ import { text } from '../setting/text'
 
 export const editorText = {
   /** On another computer's home, whose files open here over SSH. */
-  onHome: (home: string) => ({
-    none: `No editor here opens ${home}’s files`,
-    noneLine: `${home}’s files open in VS Code, Cursor, Windsurf or Zed on ${device.this}, through the SSH this window reaches it by. Install one, and it shows here.`,
-    note: `A task’s files and its folder on ${home} open in this editor, over SSH.`,
-  }),
+  onHome: (home: string) => words.app.settings.editor.onHome(home, device.this),
 }
 
 export function EditorSection() {

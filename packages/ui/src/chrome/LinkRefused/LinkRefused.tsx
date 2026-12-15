@@ -1,5 +1,8 @@
-import type { ReactNode } from 'react'
+import { type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { Button } from '../../primitives/Button/Button'
@@ -44,47 +47,16 @@ export type LinkRefusal =
   /** `looking` while Althar looks again, as Try again asked. */
   | { readonly kind: 'failed'; readonly why: string; readonly looking?: boolean }
 
-export interface LinkRefusedText {
-  unknown: string
+export type LinkRefusedText = Omit<Words['kit']['chrome']['linkRefused'], 'unknownWhat' | 'severalWhat'> & {
   /** How a link to what it names can be followed: by adding it, then opening the link again. */
   unknownWhat: (project: ReactNode) => ReactNode
-  several: string
   severalWhat: (project: ReactNode) => ReactNode
-  unread: string
-  noProject: string
-  /** A link longer than it may be: its task, mostly, and, rarely, its project or the whole link. */
-  tooLong: (most: number) => string
-  command: string
-  /** A task the link names that Althar doesn't have: deleted, or on a home this computer isn't connected to. */
-  taskGone: string
-  taskGoneWhat: string
-  /** A home Althar is connected to couldn't be looked on, so the task may be on it. */
-  taskGoneUnreached: string
-  taskUnreadWhat: string
-  board: string
-  close: string
-  newProject: string
-  tryAgain: string
 }
 
 export const linkRefusedText: LinkRefusedText = {
-  unknown: 'This project isn’t in Althar',
-  unknownWhat: (project) => <>Add {project} as a project, then open the link again.</>,
-  several: 'Which project is it for?',
-  severalWhat: (project) => <>{project} is in more than one project.</>,
-  unread: 'This link can’t be opened',
-  noProject: 'It doesn’t say which project the task is for.',
-  tooLong: (most) =>
-    `It’s longer than a link can be: a task may be at most ${most.toLocaleString('en-US')} characters. Copy the text into the project’s composer instead.`,
-  command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
-  taskGone: 'This task isn’t in Althar',
-  taskGoneWhat: 'It may have been deleted, or it may be on a computer this one isn’t connected to.',
-  taskGoneUnreached: 'Althar couldn’t look on every computer it’s connected to, so the task may be on one of them.',
-  taskUnreadWhat: 'A link to a task holds its task and its project, and nothing else.',
-  board: 'Open the board',
-  close: 'Close',
-  newProject: 'New project',
-  tryAgain: 'Try again',
+  ...words.kit.chrome.linkRefused,
+  unknownWhat: (project) => inOrder(words.kit.chrome.linkRefused.unknownWhat(project)),
+  severalWhat: (project) => inOrder(words.kit.chrome.linkRefused.severalWhat(project)),
 }
 
 export interface LinkRefusedProps {

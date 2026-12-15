@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { Said } from '@althar/ui/chrome'
+import { words } from '@althar/words'
 
 import { heard, saidNow } from './useCopyTaskLink'
 
@@ -8,5 +9,5 @@ import { heard, saidNow } from './useCopyTaskLink'
 export function LinkCopied() {
   const said = useSyncExternalStore(heard, saidNow)
   if (said === null) return null
-  return said === 'copied' ? <Said>Link copied</Said> : <Said failed>Couldn’t copy the link</Said>
+  return said === 'copied' ? <Said>{words.app.shared.taskLink.copied}</Said> : <Said failed>{words.app.shared.taskLink.failed}</Said>
 }

@@ -1,6 +1,8 @@
 import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Path } from '../../primitives/Path/Path'
@@ -104,92 +106,14 @@ export type FileView =
       whole?: boolean
     }
 
-export interface ChangeViewText {
-  title: string
-  close: string
-  closeKey: string
-  files: (count: number) => string
-  /** Where the change goes: `branch into main`. */
-  into: (branch: string, base: string) => string
-  status: Record<Exclude<ChangedFileStatus, 'modified'>, string>
-  movedFrom: (from: string) => string
-  uncommitted: string
-  uncommittedNote: string
-  binary: string
-  moved: (from: string) => string
-  empty: string
-  loading: string
-  failed: string
-  tryAgain: string
-  truncated: string
-  list: string
-  /** Where generated files are listed, after the rest. */
-  generatedList: string
-  generated: (add: number, del: number) => string
-  showGenerated: string
-  /** What became of a review's findings: `3 open, 2 fixed, 1 kept`. */
-  findingsSum: (open: number, fixed: number, kept: number) => string
-  findingCount: (count: number) => string
-  /** Where findings about no file of the change are. */
-  loose: string
-  untouched: string
-  /** Sends the comments waiting to go, to the lead in one message. */
-  send: (count: number) => string
-  commentCount: (count: number) => string
-  /** Comments whose lines are gone from the file. */
-  commentsGone: string
+/** The view's words, with the slots a consumer fills. */
+export type ChangeViewText = Words['kit']['outputs']['changeView'] & {
   comments: Partial<LineCommentsText>
-  /** A markdown file's ways to show: as a page; as a page with its change marked; or as its diff. */
-  show: string
-  rendered: string
-  renderedTip: string
-  changes: string
-  changesTip: string
-  source: string
-  sourceTip: string
-  /** The key between them. */
+  /** The key between a markdown file's ways to show. */
   showKey: string
 }
 
-export const changeViewText: ChangeViewText = {
-  title: 'Changes',
-  close: 'Close',
-  closeKey: 'esc',
-  files: (count) => (count === 1 ? '1 file' : `${count} files`),
-  into: (branch, base) => `${branch} into ${base}`,
-  status: { added: 'New', deleted: 'Deleted', renamed: 'Moved' },
-  movedFrom: (from) => `from ${from}`,
-  uncommitted: 'Not committed',
-  uncommittedNote: 'Not committed yet. Althar pushes commits only, so this part isn’t in what it pushes.',
-  binary: 'A binary file. Its contents aren’t shown.',
-  moved: (from) => `Moved from ${from}, with nothing else changed.`,
-  empty: 'Nothing has changed yet.',
-  loading: 'Reading the diff',
-  failed: 'Althar couldn’t read this file’s diff.',
-  tryAgain: 'Try again',
-  truncated: 'Cut short here. The rest is in the file.',
-  list: 'Changed files',
-  generatedList: 'Generated',
-  generated: (add, del) => `Made by a tool, not written: ${add} lines added, ${del} removed. Its diff is folded.`,
-  showGenerated: 'Show the diff',
-  findingsSum: (open, fixed, kept) =>
-    [open > 0 && `${open} open`, fixed > 0 && `${fixed} fixed`, kept > 0 && `${kept} kept`].filter(Boolean).join(', '),
-  findingCount: (count) => (count === 1 ? '1 finding' : `${count} findings`),
-  loose: 'Not in the code',
-  untouched: 'Unchanged',
-  send: (count) => (count === 1 ? 'Send 1 comment' : `Send ${count} comments`),
-  commentCount: (count) => (count === 1 ? '1 comment' : `${count} comments`),
-  commentsGone: 'Their lines aren’t in this file’s change any more.',
-  comments: {},
-  show: 'Show',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what changed marked',
-  source: 'Source',
-  sourceTip: 'The diff',
-  showKey: 'm',
-}
+export const changeViewText: ChangeViewText = { ...words.kit.outputs.changeView, comments: {}, showKey: 'm' }
 
 /** What the host gives a markdown file's images and links: the files it names beside it, by their paths as the list names them. */
 export interface ChangeViewMarkdown {
@@ -491,7 +415,7 @@ export function ChangeView({
                           <Delta {...counts(file.add, file.del)} className={s.delta} />
                           {(status !== null || file.uncommitted) && (
                             <span className={s.meta}>
-                              {[status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null).join(' · ')}
+                              {t.meta([status, file.uncommitted ? t.uncommitted : null].filter((part) => part !== null))}
                             </span>
                           )}
                           {here.length > 0 && <FindingMark here={here} t={t} />}

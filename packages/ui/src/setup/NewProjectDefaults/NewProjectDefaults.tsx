@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -50,58 +52,17 @@ export const newProjectDefault: NewProjectDefaultsValue = {
   afterMergeReview: 'major',
 }
 
-interface Worded {
-  readonly label: string
-  readonly note: string
+type LocaleText = ReturnType<Words['kit']['setup']['newProjectDefaults']>
+
+export type NewProjectDefaultsText = Omit<LocaleText, 'accountStrategy'> & {
+  accountStrategy: { title: string; options: typeof accountStrategies }
 }
 
-export interface NewProjectDefaultsText {
-  end: { title: string; options: Record<NewTaskEnd, Worded> }
-  pushCommits: { title: string; note: string }
-  postScreenshots: { title: string; note: string }
-  resolveConflicts: { title: string; note: string }
-  moveIssues: { title: string; note: string }
-  usageLimit: { title: string; options: Record<NewUsageLimit, Worded> }
-  rotate: { title: string; note: string }
-  accountStrategy: { title: string; options: typeof accountStrategies }
-  afterMergeReview: { title: string; options: Record<AfterMergeReview, Worded> }
-  /** Goes back to what a project starts with, named. */
-  reset: (label: string) => string
-}
+const said = words.kit.setup.newProjectDefaults(device.this)
 
 export const newProjectDefaultsText: NewProjectDefaultsText = {
-  end: {
-    title: 'When a task is done',
-    options: {
-      draft: { label: 'Open a draft pull request', note: 'Checks run on it; you mark it ready.' },
-      ready: { label: 'Open a pull request for review', note: 'Ready for review as soon as its last step passes.' },
-      none: { label: 'Push the branch only', note: 'You open the pull request when you want one.' },
-      here: { label: `Keep it on ${device.this}`, note: 'Nothing is pushed; you push it when you want.' },
-    },
-  },
-  pushCommits: { title: 'Push the lead’s commits automatically', note: 'If someone else pushed there, it waits for you.' },
-  postScreenshots: { title: 'Post screenshots to pull requests automatically', note: '' },
-  resolveConflicts: { title: 'Resolve merge conflicts automatically', note: '' },
-  moveIssues: { title: 'Move issues along with their tasks', note: 'To In Progress, In Review, then Done.' },
-  usageLimit: {
-    title: 'When an account runs out',
-    options: {
-      move: { label: 'Move to the strongest model with usage left', note: 'With none left, the work waits for the reset.' },
-      wait: { label: 'Wait for the reset', note: 'The work runs again at the reset.' },
-      ask: { label: 'Ask me', note: 'Move it to a model with usage left, or wait for the reset.' },
-    },
-  },
-  rotate: { title: 'Try an agent’s other accounts first', note: '' },
-  accountStrategy: { title: 'Account strategy', options: accountStrategies },
-  afterMergeReview: {
-    title: 'When a review is set after merge',
-    options: {
-      major: { label: 'Bring back major findings', note: 'Minor findings and nits stay in the task’s thread.' },
-      all: { label: 'Bring back every finding', note: 'Any finding puts the task back in Needs you.' },
-      none: { label: 'Don’t review it', note: 'A review configured before Ship is unaffected.' },
-    },
-  },
-  reset: (label) => `Use ${label}`,
+  ...said,
+  accountStrategy: { ...said.accountStrategy, options: accountStrategies },
 }
 
 /** Each row's glyph. */
@@ -145,7 +106,7 @@ export function NewProjectDefaults({ value, onChange, differs = {}, text }: NewP
   const row = <V extends string>(
     key: 'end' | 'usageLimit' | 'afterMergeReview' | 'accountStrategy',
     title: string,
-    options: Record<V, Worded>,
+    options: Record<V, { readonly label: string; readonly note: string }>,
   ) => {
     const chosen = value[key] as string as V
     const start = newProjectDefault[key] as string as V
@@ -180,12 +141,12 @@ export function NewProjectDefaults({ value, onChange, differs = {}, text }: NewP
   }
   const toggle = (
     key: 'pushCommits' | 'postScreenshots' | 'resolveConflicts' | 'moveIssues' | 'rotateAccounts',
-    words: { title: string; note: string },
+    setting: { title: string; note: string },
   ) => (
     <SettingSwitch
-      title={words.title}
+      title={setting.title}
       glyph={glyph(key)}
-      {...(note(key, words.note) === undefined ? {} : { note: note(key, words.note) })}
+      {...(note(key, setting.note) === undefined ? {} : { note: note(key, setting.note) })}
       checked={value[key]}
       onChange={(next) => onChange({ [key]: next })}
     />

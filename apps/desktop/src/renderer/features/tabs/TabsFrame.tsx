@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
@@ -31,10 +32,7 @@ import { BarUpdates } from '../updates/BarUpdates'
 import { SLOTS, useLoad } from './useLoad'
 import { useTabs } from './useTabs'
 
-const text = {
-  /** A page's tab, before it has a title or an address. */
-  page: 'Page',
-} as const
+const text = words.app.projects.tabsFrame
 
 /*
  * Every screen under the window's tabs: the home's, Althar's settings' while
