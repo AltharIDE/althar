@@ -290,13 +290,22 @@ export const RemovesAWorkerAtWork: Story = {
     await expect(dialog.getAllByText('At work')).toHaveLength(2)
     await expect(dialog.getByText('Placed')).toBeInTheDocument()
     await expect(dialog.getByText('Planned')).toBeInTheDocument()
-    await expect(dialog.getByText('What their leads are doing there stops, and they carry on on This Mac.')).toBeInTheDocument()
+    await expect(dialog.getByText('The leads at work there stop first, and pick up on This Mac where they left off.')).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Stop its work and remove' }))
     await expect(onRemove).toHaveBeenCalledWith(WORKER_AT_WORK.id, true)
   },
 }
 
-export const RemovesAWorkerAtWorkDark: Story = { ...RemovesAWorkerAtWork, globals: { theme: 'dark' } }
+/** Remove asked of a worker at work, the dialog open on the tasks that move home. */
+export const RemoveAskedAtWork: Story = {
+  args: { opened: WORKER_AT_WORK.id, removeTasks: ON_WORKER },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Remove Linux worker 3c3f9a' }))
+    await expect(within(canvasElement.ownerDocument.body).getByRole('button', { name: 'Stop its work and remove' })).toBeInTheDocument()
+  },
+}
+
+export const RemoveAskedAtWorkDark: Story = { ...RemoveAskedAtWork, globals: { theme: 'dark' } }
 
 /** A free worker with a task placed and one planned on it: both move home, and nothing stops. */
 export const RemovesAWorkerWithTasks: Story = {

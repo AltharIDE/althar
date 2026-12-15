@@ -388,7 +388,7 @@ export const computersText: ComputersText = {
   removeConfirm: 'Remove',
   removeStop: 'Stop its work and remove',
   removeTasks: (home) => `Its tasks move to ${home} first:`,
-  removeWorking: (home) => `What their leads are doing there stops, and they carry on on ${home}.`,
+  removeWorking: (home) => `The leads at work there stop first, and pick up on ${home} where they left off.`,
   removeTasksOffline: 'It’s offline, so they move as its last turn there left them.',
   removeTaskOn: { planned: 'Planned', placed: 'Placed', working: 'At work' },
   cancel: 'Cancel',
