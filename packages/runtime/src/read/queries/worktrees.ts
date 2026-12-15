@@ -538,5 +538,5 @@ export const worktreeFacts = (instance: InstanceInfo) => {
         .pipe(Effect.orElseSucceed(() => none))
     })
 
-  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff }
+  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff, forkOf }
 }

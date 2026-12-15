@@ -115,6 +115,7 @@ const spawnGit = (
   input: string | undefined,
   first: boolean,
   base64 = false,
+  max = MAX_OUTPUT,
 ): {
   readonly result: Effect.Effect<GitProcessResult>
   readonly timeout: (milliseconds: number) => GitProcessResult
@@ -130,7 +131,7 @@ const spawnGit = (
     detached: process.platform !== 'win32',
     env: environmentIn(cwd, env),
     ...(input === undefined ? {} : { input }),
-    max: MAX_OUTPUT,
+    max,
     first,
     // A fetch or a push waits on the network, in a lane of its own: never what a read of the repository waits behind.
     network: reachesRemote(args),
@@ -243,9 +244,17 @@ export const gitExactly = (cwd: string, ...args: ReadonlyArray<string>): Effect.
 export const gitWithInput = (cwd: string, input: string, ...args: ReadonlyArray<string>): Effect.Effect<string, GitFailed> =>
   run(60_000, cwd, args, {}, false, input)
 
-/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. */
-export const blobBase64 = (cwd: string, object: string): Effect.Effect<string, GitFailed> =>
-  runProcess(60_000, cwd, ['cat-file', 'blob', object], {}, undefined, true).pipe(
+/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. `most` is how many bytes it may have, where it may have more than any other answer of git's. */
+export const blobBase64 = (cwd: string, object: string, most?: number): Effect.Effect<string, GitFailed> =>
+  runProcess(
+    60_000,
+    cwd,
+    ['cat-file', 'blob', object],
+    {},
+    undefined,
+    true,
+    most === undefined ? MAX_OUTPUT : Math.max(MAX_OUTPUT, Math.ceil(most / 3) * 4),
+  ).pipe(
     Effect.flatMap((result) =>
       result.error === null
         ? Effect.succeed(result.stdout)
@@ -384,11 +393,12 @@ const runProcess = (
   env: Readonly<Record<string, string>>,
   input: string | undefined,
   base64 = false,
+  max = MAX_OUTPUT,
 ): Effect.Effect<GitProcessResult> =>
   // What git says when asked straight out can't be looked at again without asking it again: an answer that waits on it isn't kept.
   Effect.flatMap(Effect.all([Untouched, Foreground, noteUnsure(`git ${args[0] ?? ''}`)]), ([aside, first]) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64)),
+      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64, max)),
       (running) =>
         Effect.race(
           running.result,
