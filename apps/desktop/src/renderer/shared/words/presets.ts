@@ -39,10 +39,13 @@ export const partsAbout = (parts: Preset['parts'], lead: string | null, reviewer
     reviewerEffort: parts.reviewerEffort ?? null,
   })
 
-/** What a preset holds, in a line; as the home said it where it names a lead or reviewer the home didn't name. */
+/**
+ * What a preset holds, in a line; as the home said it where it names a lead or reviewer the home didn't name. A name is
+ * said only where its parts name that model: parts that pick for each task say so, whatever names came with them.
+ */
 export const presetAbout = (preset: Pick<Preset, 'parts' | 'about' | 'leadName' | 'reviewerName'>): string => {
   const { parts } = preset
   const reviewed = parts.reviewer != null && parts.checked !== 'none'
   if ((parts.lead != null && preset.leadName === undefined) || (reviewed && preset.reviewerName === undefined)) return preset.about
-  return partsAbout(parts, preset.leadName ?? null, preset.reviewerName ?? null)
+  return partsAbout(parts, parts.lead == null ? null : (preset.leadName ?? null), reviewed ? (preset.reviewerName ?? null) : null)
 }

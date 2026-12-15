@@ -50,6 +50,12 @@ describe('a preset, as the app says it', () => {
     expect(presetAbout(preset({}))).toBe('a worktree, reviewed before it ships, ends as the project says, the coordinator picks its lead')
   })
 
+  it('names no model its parts don’t name, whatever names came with them', () => {
+    expect(presetAbout(preset({ leadName: 'GPT-5', reviewerName: 'Claude Opus 5.5' }))).toBe(
+      'a worktree, reviewed before it ships, ends as the project says, the coordinator picks its lead',
+    )
+  })
+
   it('says it as the home did where the home names no model its parts name', () => {
     expect(presetAbout(preset({ parts: { ...preset({}).parts, lead: 'claude/opus-5.5' } }))).toBe('as the home said it')
   })

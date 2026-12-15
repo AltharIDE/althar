@@ -216,7 +216,8 @@ function useResetAtOnce(items: ReadonlyArray<Preset> | undefined) {
   }
   const asBuilt = (one: Preset): Preset => {
     if (!held.has(one.id) || one.asBuilt === undefined) return one
-    const { tuned: _tuned, asBuilt: built, ...rest } = one
+    // The built-in names no model: the names that came with its tuning go with it.
+    const { tuned: _tuned, asBuilt: built, leadName: _lead, reviewerName: _reviewer, ...rest } = one
     return { ...rest, parts: built.parts, about: built.about }
   }
   return {
