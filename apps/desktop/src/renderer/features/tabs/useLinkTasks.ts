@@ -29,11 +29,13 @@ export const useLinkTasks = () => {
   const [shown, setShown] = useState<Shown | null>(null)
   // The link last handed over: what the window says is of it alone, an earlier one's answer coming too late to say.
   const latest = useRef<TaskLink | null>(null)
+  // The look main numbered for the link last handed over, for looking again.
+  const looking = useRef<number | null>(null)
 
   /** The task isn't on any home: its project's board is the way on, where the project is here. */
-  const gone = (link: Extract<TaskLink, { kind: 'task' }>, unreached: boolean) => {
+  const gone = (link: Extract<TaskLink, { kind: 'task' }>, unreached: boolean, unsearched: boolean) => {
     const none = (project: LinkProject | null) => {
-      if (latest.current === link) setShown({ link, refusal: { kind: 'task-gone', board: project, unreached } })
+      if (latest.current === link) setShown({ link, refusal: { kind: 'task-gone', board: project, unreached, unsearched } })
     }
     if (link.project === null) return none(null)
     // The project, as the window knows it: found by its id on this home, and named from the projects the window holds.
@@ -48,28 +50,36 @@ export const useLinkTasks = () => {
 
   const follow = (link: TaskLink, hunt?: LinkHunt) => {
     latest.current = link
+    looking.current = hunt?.hunt ?? null
     // What an earlier link said is let go at once, but this one's own, while it is looked for again; the task's thread is shown once the home has said where it is.
     setShown((now) => (now !== null && now.link === link && now.refusal.kind === 'task-gone' && now.refusal.looking === true ? now : null))
     if (link.kind === 'task-refused') return setShown({ link, refusal: { kind: 'task-unread' } })
-    if (hunt?.nowhere === true) return gone(link, hunt.unreached)
-    // Not here, or this home couldn't say: the next home is asked, and the hunt keeps whether one couldn't.
-    const missing = (unreached: boolean) =>
-      host.linkMissed === undefined
-        ? gone(link, unreached)
-        : host.linkMissed(link.task, link.project, hunt?.tried ?? [], unreached || hunt?.unreached === true)
-    // A home of an older release has no such call: its task, if it has it, is for that home's window to open in its own release.
-    if (!reads(client).allows('GetTask')) return missing(false)
+    if (hunt?.nowhere === true) return gone(link, hunt.unreached, hunt.unsearched)
+    // Not here, or this home couldn't say, or can't look a task up: the next home is asked, and the hunt keeps whether one couldn't.
+    const missing = (unreached: boolean, unsearched: boolean) =>
+      host.linkMissed === undefined || hunt === undefined
+        ? gone(link, unreached || hunt?.unreached === true, unsearched || hunt?.unsearched === true)
+        : host.linkMissed(hunt.hunt, link.task, link.project, hunt.tried, unreached || hunt.unreached, unsearched || hunt.unsearched)
+    // A home of an older release has no such call: it is told apart from a task that isn't there, since it may be on that home.
+    if (!reads(client).allows('GetTask')) return missing(false, true)
     void client.getTask({ taskId: link.task }).then(
       (task) => {
         if (latest.current !== link) return
-        setShown(null)
-        // A window the link was passed on to isn't brought forward until it has the task.
-        if (hunt !== undefined) host.linkFound?.()
-        void navigate({ to: '/threads/$threadId', params: { threadId: task.threadId } })
+        const open = () => {
+          if (latest.current !== link) return
+          setShown(null)
+          void navigate({ to: '/threads/$threadId', params: { threadId: task.threadId } })
+        }
+        // Main brings the window forward only if this look is still the one it is making: a newer link may have taken over.
+        if (hunt === undefined || host.linkFound === undefined) return open()
+        void host.linkFound(hunt.hunt).then(
+          (current) => current && open(),
+          () => undefined,
+        )
       },
       (error: unknown) => {
         if (latest.current !== link) return
-        missing(!refusedAs(error, 'NotFound'))
+        missing(!refusedAs(error, 'NotFound'), false)
       },
     )
   }
@@ -81,6 +91,7 @@ export const useLinkTasks = () => {
     refusal,
     close: () => {
       latest.current = null
+      looking.current = null
       setShown(null)
     },
     /** The board of the project a link names, where its task isn't found. */
@@ -92,7 +103,11 @@ export const useLinkTasks = () => {
     tryAgain: () => {
       if (shown === null || shown.refusal.kind !== 'task-gone' || shown.refusal.unreached !== true) return
       setShown({ link: shown.link, refusal: { ...shown.refusal, looking: true } })
-      follow(shown.link)
+      // A new look of the same number: main goes on with it from this computer's home again.
+      follow(
+        shown.link,
+        looking.current === null ? undefined : { hunt: looking.current, tried: [], nowhere: false, unreached: false, unsearched: false },
+      )
     },
   }
 }

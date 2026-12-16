@@ -39,9 +39,16 @@ export type LinkRefusal =
   | { readonly kind: 'command' }
   /**
    * A task Althar has on no home it's connected to; its project's board is the way on where the project is here. `unreached`
-   * where a home couldn't be looked on, so the task may be there: Try again looks again, `looking` while it does.
+   * where a home couldn't be looked on, so the task may be there: Try again looks again, `looking` while it does. `unsearched`
+   * where a home runs an older release that can't look a task up, so it may be there too: it is updated there, and not tried again.
    */
-  | { readonly kind: 'task-gone'; readonly board: LinkProject | null; readonly unreached?: boolean; readonly looking?: boolean }
+  | {
+      readonly kind: 'task-gone'
+      readonly board: LinkProject | null
+      readonly unreached?: boolean
+      readonly unsearched?: boolean
+      readonly looking?: boolean
+    }
   /** A link to a task that holds more than its task and project, or less, or is too long. */
   | { readonly kind: 'task-unread' }
   /** `looking` while Althar looks again, as Try again asked. */
@@ -115,7 +122,9 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
       return (
         <Dialog
           title={t.taskGone}
-          description={refusal.unreached === true ? t.taskGoneUnreached : t.taskGoneWhat}
+          description={
+            refusal.unreached === true ? t.taskGoneUnreached : refusal.unsearched === true ? t.taskGoneUnsearched : t.taskGoneWhat
+          }
           onClose={onClose}
           width={440}
           actions={

@@ -11,10 +11,10 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type AppLink, type LinkHunt, taskLinkOf } from '@althar/contracts'
+import { ApiError, type AppLink, type ConnectionInfo, type LinkHunt, SOCKET_CALLS, taskLinkOf } from '@althar/contracts'
 
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
-import { fakeClient, fakeHost, project, task } from '../../../fixtures'
+import { fakeClient, fakeHost, project, remoteConnection, task } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 /*
@@ -43,10 +43,12 @@ const routes = ['/', '/projects/$projectId', '/threads/$threadId'].map((path) =>
 )
 
 /** The window at home, a link to come as main would hand it, and what its home says of the task. */
-const windowWith = (getTask: () => Promise<typeof task>, found: ReadonlyArray<string> = [PROJECT]) => {
+const windowWith = (getTask: () => Promise<typeof task>, found: ReadonlyArray<string> = [PROJECT], connection?: ConnectionInfo) => {
+  // Whether main still has the look as the one it is making, as it answers a window that found the task.
+  let current = true
   let hand: (link: AppLink, hunt?: LinkHunt) => void = () => undefined
   const linkMissed = vi.fn()
-  const linkFound = vi.fn()
+  const linkFound = vi.fn(async (_hunt: number) => current)
   const host = fakeHost({
     onLink: vi.fn((listener: (link: AppLink, hunt?: LinkHunt) => void) => {
       hand = listener
@@ -59,10 +61,11 @@ const windowWith = (getTask: () => Promise<typeof task>, found: ReadonlyArray<st
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [{ ...project, id: PROJECT }] })),
     findProjects: vi.fn(async () => found),
     getTask: vi.fn(getTask),
+    ...(connection === undefined ? {} : { connection }),
   })
   const router = createRouter({ routeTree: rootRoute.addChildren(routes), history: createMemoryHistory({ initialEntries: ['/'] }) })
   withServices(<RouterProvider router={router} />, client, host)
-  return { client, linkMissed, linkFound, link: (one: AppLink, hunt?: LinkHunt) => hand(one, hunt) }
+  return { client, linkMissed, linkFound, link: (one: AppLink, hunt?: LinkHunt) => hand(one, hunt), supersede: () => (current = false) }
 }
 
 const where = () => screen.getByTestId('where').textContent
@@ -71,30 +74,39 @@ const notFound = () =>
 
 describe('a link that opens a task', () => {
   it('opens the task’s thread, changing and sending nothing', async () => {
-    const { client, linkFound, link: hand } = windowWith(async () => ({ ...task, id: TASK, threadId: 'th_task' }))
+    const { client, link: hand } = windowWith(async () => ({ ...task, id: TASK, threadId: 'th_task' }))
     await screen.findByTestId('where')
     hand(link)
     await waitFor(() => expect(where()).toBe('/threads/th_task'))
     expect(client.getTask).toHaveBeenCalledWith({ taskId: TASK })
     expect(client.send).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
-    // The window main brought forward for it first: nothing more to bring.
-    expect(linkFound).not.toHaveBeenCalled()
   })
 
-  it('asks main to bring the window forward only once a link passed on to it finds the task', async () => {
+  it('opens it once main says its look is the one being made, which brings the window forward', async () => {
     const { linkFound, link: hand } = windowWith(async () => ({ ...task, id: TASK, threadId: 'th_task' }))
     await screen.findByTestId('where')
-    hand(link, { tried: ['local'], nowhere: false, unreached: false })
+    hand(link, { hunt: 1, tried: ['local'], nowhere: false, unreached: false, unsearched: false })
     await waitFor(() => expect(where()).toBe('/threads/th_task'))
-    expect(linkFound).toHaveBeenCalledTimes(1)
+    expect(linkFound).toHaveBeenCalledWith(1)
+  })
+
+  it('opens nothing where a newer link has taken the look over by the time a slow home answers', async () => {
+    const { linkFound, link: hand, supersede } = windowWith(async () => ({ ...task, id: TASK, threadId: 'th_task' }))
+    await screen.findByTestId('where')
+    supersede()
+    hand(link, { hunt: 1, tried: ['local'], nowhere: false, unreached: false, unsearched: false })
+    await waitFor(() => expect(linkFound).toHaveBeenCalledWith(1))
+    await Promise.resolve()
+    expect(where()).toBe('/')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('is passed on to the next home where this one hasn’t the task, saying nothing yet', async () => {
     const { linkMissed, link: hand } = windowWith(async () => Promise.reject(notFound()))
     await screen.findByTestId('where')
-    hand(link, { tried: ['local'], nowhere: false, unreached: false })
-    await waitFor(() => expect(linkMissed).toHaveBeenCalledWith(TASK, PROJECT, ['local'], false))
+    hand(link, { hunt: 1, tried: ['local'], nowhere: false, unreached: false, unsearched: false })
+    await waitFor(() => expect(linkMissed).toHaveBeenCalledWith(1, TASK, PROJECT, ['local'], false, false))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(where()).toBe('/')
   })
@@ -106,11 +118,11 @@ describe('a link that opens a task', () => {
     ]
     const { linkMissed, linkFound, link: hand } = windowWith(() => answers.shift()!())
     await screen.findByTestId('where')
-    hand(link, { tried: ['local'], nowhere: false, unreached: false })
-    await waitFor(() => expect(linkMissed).toHaveBeenCalledWith(TASK, PROJECT, ['local'], true))
+    hand(link, { hunt: 1, tried: ['local'], nowhere: false, unreached: false, unsearched: false })
+    await waitFor(() => expect(linkMissed).toHaveBeenCalledWith(1, TASK, PROJECT, ['local'], true, false))
     // A later home that only hasn’t the task passes on what the hunt kept: one before it couldn’t.
-    hand(link, { tried: ['local', 'home_a'], nowhere: false, unreached: true })
-    await waitFor(() => expect(linkMissed).toHaveBeenLastCalledWith(TASK, PROJECT, ['local', 'home_a'], true))
+    hand(link, { hunt: 1, tried: ['local', 'home_a'], nowhere: false, unreached: true, unsearched: false })
+    await waitFor(() => expect(linkMissed).toHaveBeenLastCalledWith(1, TASK, PROJECT, ['local', 'home_a'], true, false))
     expect(linkFound).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -118,7 +130,7 @@ describe('a link that opens a task', () => {
   it('says it isn’t in Althar where no home has it, with the project’s board where the project is here', async () => {
     const { client, link: hand } = windowWith(async () => Promise.reject(notFound()))
     await screen.findByTestId('where')
-    hand(link, { tried: ['local', 'home_a'], nowhere: true, unreached: false })
+    hand(link, { hunt: 1, tried: ['local', 'home_a'], nowhere: true, unreached: false, unsearched: false })
     const dialog = await screen.findByRole('dialog', { name: 'This task isn’t in Althar' })
     expect(client.getTask).not.toHaveBeenCalled()
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Open the board' }))
@@ -129,7 +141,7 @@ describe('a link that opens a task', () => {
   it('says it with no board where the project isn’t here either', async () => {
     const { link: hand } = windowWith(async () => Promise.reject(notFound()), [])
     await screen.findByTestId('where')
-    hand(link, { tried: ['local'], nowhere: true, unreached: false })
+    hand(link, { hunt: 1, tried: ['local'], nowhere: true, unreached: false, unsearched: false })
     const dialog = await screen.findByRole('dialog', { name: 'This task isn’t in Althar' })
     expect(within(dialog).queryByRole('button', { name: 'Open the board' })).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
@@ -140,13 +152,32 @@ describe('a link that opens a task', () => {
     const answers = [async () => ({ ...task, threadId: 'th_task' })]
     const { linkMissed, link: hand } = windowWith(() => answers.shift()!())
     await screen.findByTestId('where')
-    hand(link, { tried: ['local', 'home_a'], nowhere: true, unreached: true })
+    hand(link, { hunt: 1, tried: ['local', 'home_a'], nowhere: true, unreached: true, unsearched: false })
     const dialog = await screen.findByRole('dialog', { name: 'This task isn’t in Althar' })
     expect(dialog.textContent).toContain('couldn’t look on every computer')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(where()).toBe('/threads/th_task'))
     expect(linkMissed).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('passes it on, keeping that the home couldn’t look it up, where its release has no such call', async () => {
+    const calls = SOCKET_CALLS.filter((call) => call !== 'GetTask')
+    const { client, linkMissed, link: hand } = windowWith(async () => task, [PROJECT], remoteConnection(calls, ['GetTask']))
+    await screen.findByTestId('where')
+    hand(link, { hunt: 1, tried: ['local'], nowhere: false, unreached: false, unsearched: false })
+    await waitFor(() => expect(linkMissed).toHaveBeenCalledWith(1, TASK, PROJECT, ['local'], false, true))
+    expect(client.getTask).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says a home that can’t look a task up may have it, where none has it, and offers no Try again', async () => {
+    const { link: hand } = windowWith(async () => task)
+    await screen.findByTestId('where')
+    hand(link, { hunt: 1, tried: ['local'], nowhere: true, unreached: false, unsearched: true })
+    const dialog = await screen.findByRole('dialog', { name: 'This task isn’t in Althar' })
+    expect(dialog.textContent).toContain('older version')
+    expect(within(dialog).queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
   it('says why, where main couldn’t read it', async () => {

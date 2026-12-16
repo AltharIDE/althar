@@ -288,6 +288,7 @@ const windows = startWindows({
   quiet,
   profile: () => locations().profile,
   homeOf: (id) => homes.state(id).current,
+  savedHomes: () => homes.saved(),
   register: (window, home) => homes.register(window, home),
   readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
   connect: (window) => runtime.connect(window),

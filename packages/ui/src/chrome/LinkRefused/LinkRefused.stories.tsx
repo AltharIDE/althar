@@ -99,6 +99,13 @@ export const TaskGone: Story = {
   },
 }
 
+/** A link to a task no home has, where a home runs an older release that can't look a task up: it may be on that home. */
+export const TaskGoneUnsearched: Story = {
+  args: {
+    refusal: { kind: 'task-gone', board: { id: 'p1', name: 'kestrel', seed: 'proj_kestrel', ink: ProjectInk.Teal }, unsearched: true },
+  },
+}
+
 /** A link to a task no home has, where one couldn't be looked on: it may be there, and Try again looks again. */
 export const TaskGoneUnreached: Story = {
   args: {

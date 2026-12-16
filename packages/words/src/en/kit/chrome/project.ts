@@ -351,6 +351,8 @@ interface LinkRefusedText {
   taskGoneWhat: string
   /** A home Althar is connected to couldn't be looked on, so the task may be on it. */
   taskGoneUnreached: string
+  /** A home runs an older Althar that can't look a task up by its link, so the task may be on it. */
+  taskGoneUnsearched: string
   taskUnreadWhat: string
   board: string
   close: string
@@ -371,6 +373,8 @@ const linkRefused: LinkRefusedText = {
   taskGone: 'This task isn’t in Althar',
   taskGoneWhat: 'It may have been deleted, or it may be on a computer this one isn’t connected to.',
   taskGoneUnreached: 'Althar couldn’t look on every computer it’s connected to, so the task may be on one of them.',
+  taskGoneUnsearched:
+    'A computer Althar is connected to runs an older version that can’t look up a task from a link, so the task may be on it. Update Althar there, then open the link again.',
   taskUnreadWhat: 'A link to a task holds its task and its project, and nothing else.',
   board: 'Open the board',
   close: 'Close',

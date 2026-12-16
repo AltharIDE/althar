@@ -95,6 +95,12 @@ export interface Asks {
   'althar:homes-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
   'althar:homes-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
 
+  /**
+   * A window has the task a link names, in the look numbered `hunt`: whether that look is still the one being made, and so the
+   * window is brought forward and opens it. A newer link's look has taken over where it isn't.
+   */
+  'althar:link-found': (hunt: number) => boolean
+
   // The window itself.
   'althar:maximized': () => boolean
   /** Whether the window is in full screen, where macOS draws no traffic lights. */
@@ -221,9 +227,14 @@ export interface Says {
   'althar:paste': () => void
   'althar:homes-report': (projects: ReadonlyArray<HomeProject>) => void
   /** A task a link names isn't on the home the window is on: main asks the window of the next home, with the homes already asked. */
-  'althar:link-missed': (task: string, project: string | null, tried: ReadonlyArray<string>, unreached: boolean) => void
-  /** The window a link was passed on to has the task: it is brought forward, as the window that shows it. */
-  'althar:link-found': () => void
+  'althar:link-missed': (
+    hunt: number,
+    task: string,
+    project: string | null,
+    tried: ReadonlyArray<string>,
+    unreached: boolean,
+    unsearched: boolean,
+  ) => void
   // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
   'althar:edge-drawn': (rect: Rect) => void
   'althar:edge-size': (height: number) => void

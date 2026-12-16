@@ -617,6 +617,8 @@ export const startHomeConnections = ({
       }
     },
     state: controller.state,
+    /** The homes the person has saved, whether a window is open on them or not. */
+    saved: () => store.list(),
     register: (window: BrowserWindow, home: WindowHome) => {
       const id = window.webContents.id
       controller.register(id, home)

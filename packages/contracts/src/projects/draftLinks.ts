@@ -140,10 +140,14 @@ export const taskLinkOf = (task: string, project: string | null): string =>
 
 /** Where a task link has been looked for: the homes whose windows were asked, and whether none is left, so the task is nowhere. */
 export interface LinkHunt {
+  /** Which look for a task this is, as main numbered it: what an earlier link's windows say after a later one began is let go. */
+  readonly hunt: number
   readonly tried: ReadonlyArray<string>
   readonly nowhere: boolean
   /** A home that couldn't say whether it has the task was asked: where none has it, the task may be there. */
   readonly unreached: boolean
+  /** A home of an older release, which can't look a task up by its id, was asked: where none has it, the task may be there. */
+  readonly unsearched: boolean
 }
 
 /** What any link to Althar asks, or null for an address of Althar's that isn't one the window follows (the phone's pairing link). */

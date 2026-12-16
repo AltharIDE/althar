@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { type AppLink, THREAD_LINK_FEATURE } from '@althar/contracts'
 import { app, BrowserWindow, nativeImage, nativeTheme, protocol, shell, systemPreferences, type WebContents } from 'electron'
 
-import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../../homes/homes'
+import { APP_VERSION_ARG, NO_SETUP_ARG, type RemoteHome, type WindowHome } from '../../homes/homes'
 import { availableWindows, bringForward, focusedLast } from './bringForward'
 import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
 import { chromeOf, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
@@ -14,7 +14,7 @@ import { canSetUp } from '../homes/setup'
 import { answer, hear, tell } from '../ipc/ipc'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
-import { passLinkOn } from './linkHunt'
+import { linkHunts } from './linkHunt'
 import { PAGE, windowOptions } from './windowOptions'
 import { takePlace, windowPlaces } from './windowPlaces'
 
@@ -40,6 +40,8 @@ export interface WindowsOptions {
   readonly profile: () => string
   /** The home a window is on, by its web contents' id (main/homes/main.ts). */
   readonly homeOf: (id: number) => WindowHome
+  /** The homes the person has saved, those with a window open or not: a link to a task looks for it on each. */
+  readonly savedHomes: () => Promise<ReadonlyArray<RemoteHome>>
   /** Puts a new window on its home. */
   readonly register: (window: BrowserWindow, home: WindowHome) => void
   /** A picture a home keeps, by its digest. */
@@ -347,39 +349,56 @@ export const startWindows = (options: WindowsOptions) => {
     if (mine(event.sender)) event.sender.paste()
   })
 
-  // A task a link names isn't on the home a window is on (or it couldn't say): the next home's window is asked, as it is, and this computer's, once none is left, says so.
+  // A task a link names isn't on the home a window is on (or it couldn't say): the next home is asked, as it is, a saved one with no
+  // window in a window opened for it, and this computer's, once none is left, says so (linkHunt.ts).
   const homeKey = (contents: WebContents) => {
     const home = options.homeOf(contents.id)
     return home.kind === 'local' ? 'local' : home.home.homeId
   }
-  hear('althar:link-missed', (event, task: unknown, project: unknown, tried: unknown, unreached: unknown) => {
-    if (!mine(event.sender)) return
-    passLinkOn(
-      {
-        windows: () =>
-          [...availableWindows(windows, closingWindows)].map((window) => ({
-            window,
-            home: homeKey(window.webContents),
-            shown: places.isShown(window),
-          })),
-        nowhere: (link, hunt) => forwardTelling((contents) => tell(contents, 'althar:link', link, hunt)),
-        passOn: (window, link, hunt) => {
-          const send = () => tell(window.webContents, 'althar:link', link, hunt)
-          if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
-          else send()
-        },
-      },
-      homeKey(event.sender),
-      task,
-      project,
-      tried,
-      unreached,
-    )
+  const hunts = linkHunts<BrowserWindow>({
+    windows: () =>
+      [...availableWindows(windows, closingWindows)].map((window) => ({
+        window,
+        home: homeKey(window.webContents),
+        shown: places.isShown(window),
+      })),
+    saved: async () =>
+      (await options.savedHomes()).map((home) => ({
+        home: home.homeId,
+        open: () => open({ kind: home.https === undefined ? 'ssh' : 'https', home }),
+      })),
+    tell: (window, link, hunt, fresh) => {
+      const send = () => tell(window.webContents, 'althar:link', link, hunt)
+      if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
+      else send()
+    },
+    nowhere: (link, hunt) => forwardTelling((contents) => tell(contents, 'althar:link', link, hunt)),
+    closing: (window, then) => {
+      window.once('closed', then)
+      return () => void window.off('closed', then)
+    },
+    close: (window) => {
+      if (standing(window)) window.close()
+    },
+    later: (ms, then) => {
+      const timer = setTimeout(then, ms)
+      return () => clearTimeout(timer)
+    },
   })
-  // The window a link was passed on to has the task: it comes forward, and nothing before it did.
-  hear('althar:link-found', (event) => {
+  hear(
+    'althar:link-missed',
+    (event, hunt: unknown, task: unknown, project: unknown, tried: unknown, unreached: unknown, unsearched: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      if (window !== null && mine(event.sender))
+        hunts.missed(window, homeKey(event.sender), hunt, task, project, tried, unreached, unsearched)
+    },
+  )
+  // The window a link was passed on to has the task: it comes forward, and nothing before it did, unless a newer link has taken over.
+  answer('althar:link-found', (event, hunt: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    if (window !== null && mine(event.sender)) reveal(window)
+    if (window === null || !mine(event.sender) || !hunts.found(window, hunt)) return false
+    reveal(window)
+    return true
   })
 
   // The window's own buttons, from its strip: close, minimize, or maximize and back (windowOptions.ts names the chrome).
@@ -487,7 +506,11 @@ export const startWindows = (options: WindowsOptions) => {
      */
     openThread: (threadId: string, asked = false) => forwardTelling((contents) => tell(contents, 'althar:open', threadId, asked)),
     /** Brings the window forward on a link that drafts a task in a project or opens a task, or on why it can't be followed (appLinks.ts). */
-    openLink: (link: AppLink) => forwardTelling((contents) => tell(contents, 'althar:link', link)),
+    openLink: (link: AppLink) => {
+      // A task's link begins a look for it, this computer's window first; any other link has none.
+      const hunt = link.kind === 'task' ? hunts.begin() : undefined
+      forwardTelling((contents) => tell(contents, 'althar:link', link, hunt))
+    },
     /** A home's name, as the person keeps it, by its identity: from a window open on it, where one is. */
     homeName: (homeId: string) => {
       for (const window of windows) {
