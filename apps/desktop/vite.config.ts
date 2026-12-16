@@ -4,6 +4,7 @@ import { documents } from '@althar/documents/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
+import DurationSequencer from '@althar/testing/sequencer'
 
 const pages = join(import.meta.dirname, 'src/renderer')
 
@@ -31,6 +32,8 @@ export default defineConfig(({ mode }) => ({
   },
   test: {
     ...testing('medium'),
+    // CI splits the tests between machines by how long each file takes (packages/testing/src/ci/select.ts).
+    sequence: { sequencer: DurationSequencer },
     root: '.',
     include: ['tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',

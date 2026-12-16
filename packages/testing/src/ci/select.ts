@@ -96,7 +96,8 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
     ],
     e2e: false,
   },
-  desktop: { jobs: [{ name: 'apps/desktop', dirs: ['apps/desktop'] }], e2e: true },
+  // The app's tests take one machine about ten minutes, which is the whole of its job's time: three leave each part room.
+  desktop: { jobs: [{ name: 'apps/desktop', dirs: ['apps/desktop'], shards: 3 }], e2e: true },
   ui: { jobs: [{ name: 'packages/ui', dirs: ['packages/ui'] }], e2e: false },
   windows: {
     jobs: [
@@ -126,7 +127,7 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
   },
 }
 
-/** A machine's worth of the runtime's tests, a few minutes. More take more machines, up to the group's shards. */
+/** A machine's worth of a split package's tests, a few minutes at most. More take more machines, up to the group's shards. */
 const PER_SHARD = 50
 
 /**
