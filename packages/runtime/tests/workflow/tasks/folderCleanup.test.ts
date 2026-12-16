@@ -653,6 +653,93 @@ describe('finished tasks’ folders', () => {
       }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('leaves a folder whose project is removed between choosing it and removing it, and Clean up takes it', () => {
+    // What happens between choosing the folders and removing them, as the disk is read before they go.
+    let between: Effect.Effect<void> = Effect.void
+    const disk = () =>
+      Effect.suspend(() => {
+        const now = between
+        between = Effect.void
+        return Effect.as(now, ROOMY_DISK)
+      })
+    return Effect.gen(function* () {
+      const task = yield* finished('done', 30)
+      const projects = yield* Projects
+      between = projects.remove(task.projectId).pipe(Effect.asVoid, Effect.orDie)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+      yield* cleanup.cleanUp(yield* person)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk })))))
+  })
+
+  it.live('never erases a worktree that holds another task’s folder, by itself, on Clean up or by hand', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 30)
+      // Another task still at work, whose folder is inside this one's worktree.
+      const other = yield* finished('abandoned', 0, 'Someone else')
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${other.taskId}`
+      const theirs = join(task.worktree, 'deep', 'theirs')
+      mkdirSync(theirs, { recursive: true })
+      writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
+      // Ignored where it is, so git says nothing of it: only the record says it is another's.
+      writeFileSync(join(task.root, '.git', 'info', 'exclude'), 'deep/\n')
+      yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at)
+        SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, binding_id, device_id, access, ${theirs}, base_ref, 'theirs', 'ready',
+          created_at FROM workspaces WHERE id = ${other.workspaceId}`
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      yield* cleanup.remove(task.taskId, null, yield* person)
+      assert.isTrue(existsSync(join(theirs, 'work.ts')))
+      assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live.skipIf(windows || process.getuid?.() === 0)(
+    'holds a task’s folder it can’t read, though git reads its worktree in it, and Clean up leaves it',
+    () =>
+      Effect.gen(function* () {
+        const task = yield* finished('done', 30)
+        const folder = dirname(task.worktree)
+        writeFileSync(join(folder, 'notes.md'), 'mine\n')
+        // Searchable, not readable: its worktree is reached by name, what is beside it can't be listed.
+        chmodSync(folder, 0o311)
+        yield* Effect.gen(function* () {
+          const cleanup = yield* FolderCleanup
+          yield* cleanup.sweep
+          yield* cleanup.cleanUp(yield* person)
+          assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
+          assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+        }).pipe(Effect.ensuring(Effect.sync(() => chmodSync(folder, 0o755))))
+        assert.isTrue(existsSync(join(folder, 'notes.md')))
+      }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('makes room from a folder left with only what tools keep, its worktree gone, when the disk runs low', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 2)
+      const folder = dirname(task.worktree)
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${task.workspaceId}`
+      mkdirSync(join(folder, '.claude'))
+      writeFileSync(join(folder, '.claude', 'settings.local.json'), '{}\n')
+      yield* keepFor('week')
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(folder))
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(runtime(':memory:', {}, { disk: () => Effect.succeed({ total: 1000, free: 50, used: 950 }) })),
+        ),
+      ),
+    ),
+  )
+
   it.live('makes room when the disk runs low, the oldest finished folder first, whatever its wait, until there is enough', () => {
     // 5% free until the older folder goes, then half.
     let watched: string | null = null

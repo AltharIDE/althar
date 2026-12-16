@@ -408,11 +408,20 @@ const filesIn = async (path: string): Promise<number> => {
  * screenshots, a build of their own), which nothing else keeps. Never
  * committed, they would be lost with it, as a worktree's changes would.
  * Only what a sandbox leaves at a name it guards, holding nothing, counts
- * nothing: an empty file or folder anywhere else is someone's.
+ * nothing: an empty file or folder anywhere else is someone's. Null where
+ * the folder can't be read, as one searchable but not readable, which git
+ * reads a worktree in all the same: what is beside it can't be said.
  */
 const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
-  Effect.promise(async () => {
-    const names = await readdir(folder).catch(() => [])
+  Effect.promise(async (): Promise<number | null> => {
+    let names: ReadonlyArray<string>
+    try {
+      names = await readdir(folder)
+    } catch (error) {
+      // Gone meanwhile holds nothing; anything else that can't be read may hold someone's.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      return null
+    }
     let count = 0
     for (const name of names) {
       if (own.has(name) || LEFT_BY_TOOLS.has(name)) continue
@@ -439,7 +448,7 @@ const eraseEmpty = (path: string) =>
   Effect.gen(function* () {
     const left = yield* Effect.try(() => readdirSync(path)).pipe(Effect.orElseSucceed(() => null))
     // One that went already stays gone; one with files of its own stays, held for them where its task is listed.
-    if (left === null || (yield* filesOfItsOwn(path, new Set())) > 0) return
+    if (left === null || (yield* filesOfItsOwn(path, new Set())) !== 0) return
     for (const name of left) {
       if (LEFT_BY_TOOLS.has(name)) {
         yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
@@ -580,7 +589,12 @@ export class FolderCleanup extends Context.Service<
                 : task.quick === 1
                   ? 'done'
                   : 'merged'
-          const mine = workspaces.filter((workspace) => workspace.taskId === task.taskId)
+          // A worktree that holds another folder Althar knows, any task's or tool's, isn't cleanup's to erase whole: it stays.
+          const mine = workspaces.filter(
+            (workspace) =>
+              workspace.taskId === task.taskId &&
+              !places.some((place) => place.state !== 'cleaned' && place.path.startsWith(workspace.path + sep)),
+          )
           const its = placesOf.get(task.taskId) ?? []
           const folders = [
             ...new Set(
@@ -672,7 +686,8 @@ export class FolderCleanup extends Context.Service<
           // What its agents wrote in its own folder, beside its worktrees, is never committed either.
           for (const folder of candidate.folders) {
             const files = yield* filesOfItsOwn(folder.path, folder.own)
-            if (files > 0) found.push({ why: 'uncommitted', count: files })
+            if (files === null) found.push({ why: 'unreadable', count: null })
+            else if (files > 0) found.push({ why: 'uncommitted', count: files })
           }
           const gravest = GRAVITY.find((why) => found.some((one) => one.why === why))
           if (gravest === undefined) return null
@@ -867,6 +882,8 @@ export class FolderCleanup extends Context.Service<
               // As it is now: it may have gone back to work, come back, been opened, changed or started running meanwhile.
               const now = (yield* candidates).find((one) => one.taskId === candidate.taskId)
               if (now === undefined) return null
+              // Its project removed meanwhile: held back from the sweep, as it would have been chosen, and only Clean up or Remove take it.
+              if (now.removed && (why === 'wait' || why === 'low')) return null
               // Its lead's work still on its worker, or coming home from it as its idle lead stops: it comes into this folder.
               const away = notHomeIn(now)
               if (away !== null) return why === 'hand' ? new NotHome({ taskId: now.taskId, ...away }) : null
@@ -963,7 +980,9 @@ export class FolderCleanup extends Context.Service<
           const here: Array<Candidate> = []
           for (const candidate of oldest) {
             if (tried.has(candidate.taskId)) continue
-            const devices = yield* Effect.forEach(candidate.workspaces, (workspace) => deviceAt(workspace.path))
+            // Its worktrees and its own folder, as one left with only that, its worktrees gone.
+            const paths = [...candidate.workspaces.map((workspace) => workspace.path), ...candidate.folders.map((folder) => folder.path)]
+            const devices = yield* Effect.forEach(paths, (path) => deviceAt(path))
             if (devices.length > 0 && devices.every((one) => one === device)) here.push(candidate)
           }
           const rest = yield* free(here, 'low', chosen)
