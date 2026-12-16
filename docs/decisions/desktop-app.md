@@ -398,7 +398,9 @@ in its own app.
 
 - **Only to look at.** Nothing is edited, and nothing in a file runs: not a
   macro, a PDF's script or a notebook's cell, whose outputs are those saved in
-  it. Open in its app is on the bar where the file is on this computer.
+  it. Open in its app is on the bar where the file is on this computer, and says
+  so where nothing opened. An SVG has none: its app is a browser, which would
+  run the scripts in it, so its card opens the editor.
 - **What each shows.** Pages and slides scroll, zoom and go by number, their
   words found and copied, a slide's notes under it. A workbook has a tab for
   each sheet, its cells selected, copied and found. A film or a sound plays from
@@ -414,11 +416,14 @@ in its own app.
 - **Off the window's thread, loaded when first needed.** Each kind's library
   loads as the first file of it opens, in a worker that goes with the file.
   Limits are what a library can hold (256 MB for Word and Excel, 512 MB for
-  PowerPoint, none for a PDF), and one passed says so and offers the file's own
-  app.
+  PowerPoint, 2 GB or 25,000 pages for a PDF), and one passed says so and offers
+  the file's own app.
 - **Wherever the work is.** The home reads a file's bytes 2 MB at a time
   (`ReadFilePiece`), from the task's folder, from git as it was before the
-  change (to 64 MB), or from the worker the task runs on.
+  change (to 64 MB), or from the worker the task runs on, which sends only the
+  part asked for. While the task's folder is open on its worker, what the home
+  has of the file is never shown in its place: one that can't be read says so.
+  A worker from before this sends a file whole, to 16 MB, until it is updated.
 - **PDF.js for PDF, BetterOffice for Office**, both Apache-2.0, pinned and
   behind `@althar/documents`, so either can be swapped. They add 46.5 MB
   installed and 21.3 MB to the download, and nothing to starting Althar ([what

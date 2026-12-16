@@ -2,6 +2,7 @@ import { waitFor } from '@althar/testing'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { openPdf, type Pages } from '../../src/index'
+import { PDF_BYTES, PDF_PAGES } from '../../src/pdf/pdf'
 import { MOST_PIXELS } from '../../src/pages/pages'
 import { pdf } from '../../src/testing/files'
 import { failureOf } from '../../src/worker/failure'
@@ -98,6 +99,23 @@ describe('a PDF', () => {
     const canvas = await pages.paint(0, 1, unhurried())
     expect(inkIn(canvas, { x: 90, y: 90, width: 100, height: 40 })).toBeGreaterThan(20)
     expect(asked.some(({ path }) => path.endsWith('standard_fonts/FoxitSymbol.pfb'))).toBe(true)
+  })
+})
+
+describe('a PDF past what a window can show', () => {
+  it('is refused by its size alone, before anything of it is read or made', async () => {
+    const asked = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(
+        async () => new Response(new Uint8Array([37]), { status: 206, headers: { 'content-range': `bytes 0-0/${PDF_BYTES + 1}` } }),
+      )
+    expect(failureOf(await openPdf({ url: 'https://app.test/a.pdf' }, unhurried()).catch((error: unknown) => error))).toBe('too-large')
+    expect(asked).toHaveBeenCalledTimes(1)
+  })
+
+  it('is refused by the pages it says it has, before room is made for each', async () => {
+    const many = pdf(Array.from({ length: PDF_PAGES + 1 }, () => ({ lines: [] })))
+    expect(failureOf(await opened(many).catch((error: unknown) => error))).toBe('too-large')
   })
 })
 

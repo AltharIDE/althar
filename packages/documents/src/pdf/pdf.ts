@@ -25,6 +25,12 @@ const PIECE = 512 * 1024
 /** How many pages' sizes are read before the first is shown: the rest take the first's until theirs are. */
 const SIZED_FIRST = 4
 
+/** The largest opened: PDF.js keeps room for all of a file, however little of it is read. */
+export const PDF_BYTES = 2 * 1024 ** 3
+
+/** The most pages shown: past about this many, they are taller together than a window can scroll. */
+export const PDF_PAGES = 25_000
+
 export interface PdfOptions {
   readonly password?: string
 }
@@ -41,6 +47,7 @@ export const openPdf = async (source: FileSource, signal: AbortSignal, options: 
   const closed = new AbortController()
   const asked = AbortSignal.any([signal, closed.signal])
   const start = await readPart(source, 0, PIECE, asked)
+  if (start.total > PDF_BYTES) throw new DocumentError('too-large')
 
   // A piece that doesn't come stops the reading: PDF.js would wait for it for ever.
   let stop: (error: unknown) => void = () => {}
@@ -102,6 +109,8 @@ export const openPdf = async (source: FileSource, signal: AbortSignal, options: 
 
   try {
     const pdf: PDFDocumentProxy = await held(task.promise)
+    // What a file says it has, before anything is made for each.
+    if (pdf.numPages > PDF_PAGES) throw new DocumentError('too-large')
     const first = await held(pdf.getPage(1))
     const like = viewOf(first)
     const sizes: Array<PageSize> = Array.from({ length: pdf.numPages }, () => ({ width: like.width, height: like.height }))

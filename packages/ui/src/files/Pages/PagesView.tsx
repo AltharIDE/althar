@@ -85,7 +85,7 @@ export function PagesView({
   const [room, setRoom] = useState({ width: 0, height: 0 })
   const [zoom, setZoom] = useState(() => place.current.zoom)
   const [scrolled, setScrolled] = useState(0)
-  const widest = useMemo(() => Math.max(1, ...now.sizes.map((size) => size.width)), [now])
+  const widest = useMemo(() => now.sizes.reduce((most, size) => Math.max(most, size.width), 1), [now])
   const fit = room.width === 0 ? 1 : Math.min(FITS, Math.max(0.1, (room.width - 2 * EDGE) / widest))
   const scale = zoom ?? fit
 
