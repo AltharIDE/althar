@@ -27,6 +27,8 @@ interface Asked {
   readonly url: string
   /** The others of the same merge, which Don't merge on this one calls off with it. */
   readonly also?: ReadonlyArray<string>
+  /** The merge Don't merge calls off, as the card read it: another kept for the same pull request goes on. */
+  readonly errand?: string
   /** The head the person saw, for a press; none for Don't merge. */
   readonly head?: string
   /** The press's own id, which a read that answers it names (`whenGreen.press`). */
@@ -37,6 +39,7 @@ interface Pressed {
   readonly url: string
   readonly also: ReadonlyArray<string>
   readonly leave: boolean
+  readonly errand: string | undefined
   readonly press: string | undefined
   readonly status: 'idle' | 'pending' | 'success' | 'error'
   readonly at: number
@@ -49,6 +52,7 @@ const pressedOf = (mutation: Mutation<unknown, unknown, unknown>): Pressed => {
     url: asked?.url ?? '',
     also: asked?.also ?? [],
     leave: asked?.head === undefined,
+    errand: asked?.errand,
     press: asked?.press,
     status: mutation.state.status,
     at: mutation.state.submittedAt,
@@ -79,7 +83,12 @@ export const useWhenGreen = (): WhenGreen => {
     mutationKey: KEY,
     mutationFn: (asked: Asked) =>
       asked.head === undefined
-        ? client.leaveMergeLine({ taskId: asked.taskId, url: asked.url, press: asked.press ?? '' })
+        ? client.leaveMergeLine({
+            taskId: asked.taskId,
+            url: asked.url,
+            press: asked.press ?? '',
+            ...(asked.errand === undefined ? {} : { errand: asked.errand }),
+          })
         : client.mergeWhenGreen({ taskId: asked.taskId, url: asked.url, head: asked.head, press: asked.press ?? '' }),
   })
   const presses = useMutationState({ filters: { mutationKey: KEY }, select: pressedOf })
@@ -103,8 +112,11 @@ export const useWhenGreen = (): WhenGreen => {
       if (one.status === 'pending') return !one.leave
       if (one.status === 'error') return read(change)
       // Gone through: as pressed until a read answers it (this very press, waiting or sent back already; for Don't merge, no
-      // longer waiting), or a while has gone by. An older read, of before the press, never takes it back.
-      if ((one.leave && !read(change)) || (one.press !== undefined && change.whenGreen?.press === one.press))
+      // longer waiting, or waiting in another merge kept for it, which goes on), or a while has gone by. An older read, of before
+      // the press, never takes it back.
+      const reads = change.whenGreen?.errand
+      const another = one.errand !== undefined && reads !== undefined && reads !== one.errand
+      if ((one.leave && (!read(change) || another)) || (one.press !== undefined && change.whenGreen?.press === one.press))
         agreed.add(keyOf(one, change.url))
       if (agreed.has(keyOf(one, change.url)) || one.at + HOLDS_FOR <= now) return read(change)
       return !one.leave
@@ -132,7 +144,13 @@ export const useWhenGreen = (): WhenGreen => {
       leave: (taskId, url, changes = []) => {
         const errand = changes.find((one) => one.url === url)?.whenGreen?.errand
         const also = errand === undefined ? [] : changes.filter((one) => one.url !== url && one.whenGreen?.errand === errand)
-        mutate({ taskId, url, also: also.map((one) => one.url), press: crypto.randomUUID() })
+        mutate({
+          taskId,
+          url,
+          also: also.map((one) => one.url),
+          ...(errand === undefined ? {} : { errand }),
+          press: crypto.randomUUID(),
+        })
       },
       waiting,
       back,

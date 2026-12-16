@@ -35,6 +35,7 @@ import {
   type ErrandStep,
   Errands,
   type FreshAction,
+  mergesKept,
   PRESSED,
   pressSubject,
 } from '../connections/errands/errands'
@@ -42,6 +43,7 @@ import { contained } from '../store/instance/failures'
 import { Instance } from '../store/instance/instance'
 import { errandTaskPulls } from '../workflow/pullRequests/errandTask'
 import { plainReason } from '../connections/errands/errandNotes'
+import { mergeGoes } from '../connections/errands/errandWords'
 import { taskWaitStatus } from '../connections/errands/errandTaskWaits'
 import { taskWaitsReady } from '../connections/errands/errandWaits'
 import { settleHeldErrands } from '../workflow/pullRequests/errandSettle'
@@ -497,12 +499,13 @@ export class MergeLine extends Context.Service<
       readonly head: string
       readonly pressId: string
     }): Effect.Effect<void, ToolRefused>
-    /** The person's Don't merge on one waiting: out of the line, and out of the host's queue (`unpress` below). */
+    /** The person's Don't merge on one waiting, in the errand named or any: out of the line, and out of the host's queue (`unpress` below). */
     unpress(input: {
       readonly projectId: string
       readonly taskId: string
       readonly url: string
       readonly pressId: string
+      readonly errand?: string | undefined
     }): Effect.Effect<void, ToolRefused>
   }
 >()('@althar/runtime/MergeLine') {
@@ -1158,7 +1161,7 @@ export class MergeLine extends Context.Service<
           readonly press: string
           readonly state: 'asked' | 'sent_back' | 'left'
           readonly reason?: string
-          /** The errand an asked press joined, kept before it by another press or an agent. */
+          /** The errand an asked press joined, kept before it by another press or an agent; or the only one Don't merge calls off. */
           readonly errand?: string
         },
       ) =>
@@ -1203,14 +1206,15 @@ export class MergeLine extends Context.Service<
       /** Whether a press's errand still stands as the person's word: open, and no Don't merge since. */
       const pressStands = (entry: Pick<Entry, 'errandId' | 'target'>) =>
         Effect.gen(function* () {
-          if (yield* left(entry.target)) return false
+          if (yield* left(entry)) return false
           const [row] = yield* provide(
             Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ state: string }>`SELECT state FROM errands WHERE id = ${entry.errandId}`),
           )
           return row?.state === 'open'
         })
-      /** Whether Don't merge is the person's last word on the pull request, after any press. */
-      const left = (url: string) => Effect.map(lastPress(url), (last) => last?.state === 'left')
+      /** Whether Don't merge is the person's last word on the pull request, after any press: said of this errand, or of any. */
+      const left = (entry: Pick<Entry, 'errandId' | 'target'>) =>
+        Effect.map(lastPress(entry.target), (last) => last?.state === 'left' && (last.errand ?? entry.errandId) === entry.errandId)
 
       /**
        * A press's errand, sent back by the line or by its host: said where its card reads it, with the errand's own reason,
@@ -1391,9 +1395,9 @@ export class MergeLine extends Context.Service<
 
       /**
        * The errands with a merge of this pull request still to make: the next step of theirs or a later one, or a merge of its
-       * whole task that names none of its pull requests yet.
+       * whole task that names none of its pull requests yet. Only the one named, where one is.
        */
-      const waitingOn = (url: string, taskId: string) =>
+      const waitingOn = (url: string, taskId: string, only?: string) =>
         Effect.map(
           Effect.flatMap(
             SqlClient.SqlClient,
@@ -1401,19 +1405,29 @@ export class MergeLine extends Context.Service<
               WHERE e.state IN ('open', 'paused') AND s.state = 'waiting' AND s.tool = ${MERGE_TOOL}
                 AND (lower(s.target) = ${url.toLowerCase()} OR (s.task_id = ${taskId} AND s.target LIKE 'task:%'))`,
           ),
-          (rows) => rows.map((row) => row.id),
+          (rows) => rows.map((row) => row.id).filter((id) => only === undefined || id === only),
         )
 
       /**
-       * The person's Don't merge, on a pull request of their task's waiting to merge when its checks pass: noted, and every
-       * merge errand waiting on it called off, by whoever it was kept, at once; behind it, the host's queue, train or
-       * auto-merge lets go of it, as leave_queue does. Where the host won't, the card says so. Pressing Merge when checks pass
-       * again puts it back.
+       * The person's Don't merge, on a pull request of their task's waiting to merge when its checks pass: noted, and the
+       * merge errand the person saw it wait in called off, by whoever it was kept, at once, or every one waiting on it where none
+       * is named; behind it, the host's queue, train or auto-merge lets go of it, as leave_queue does, unless another merge of it
+       * goes on. Where the host won't, the card says so. Pressing Merge when checks pass again puts it back.
        */
-      const unpress = (input: { readonly projectId: string; readonly taskId: string; readonly url: string; readonly pressId: string }) =>
+      const unpress = (input: {
+        readonly projectId: string
+        readonly taskId: string
+        readonly url: string
+        readonly pressId: string
+        readonly errand?: string | undefined
+      }) =>
         Effect.gen(function* () {
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
-          yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'left' })
+          yield* pressNote(input.projectId, link.url, {
+            press: input.pressId,
+            state: 'left',
+            ...(input.errand === undefined ? {} : { errand: input.errand }),
+          })
           // What the host does after is said to this Don't merge, where it didn't let go: it may still merge.
           // Only while this Don't merge is still the person's last word: a press since it isn't overwritten, nor dropped.
           const stillSet = (reason: string) =>
@@ -1425,7 +1439,7 @@ export class MergeLine extends Context.Service<
               })
               if (said) yield* touchTask(input.taskId).pipe(provide)
             })
-          for (const errandId of yield* provide(waitingOn(link.url, input.taskId))) yield* errands.callOff(errandId, '', true)
+          for (const errandId of yield* provide(waitingOn(link.url, input.taskId, input.errand))) yield* errands.callOff(errandId, '', true)
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(
             locks
@@ -1435,8 +1449,12 @@ export class MergeLine extends Context.Service<
                   const place = yield* provide(placeOf(input.projectId, link.url))
                   const { host, repository } = place
                   const change = yield* viaHost(host.change(repository, place.number, { queue: true }))
-                  for (const errandId of yield* provide(waitingOn(change.url, input.taskId))) yield* errands.callOff(errandId, '', true)
+                  for (const errandId of yield* provide(waitingOn(change.url, input.taskId, input.errand)))
+                    yield* errands.callOff(errandId, '', true)
                   if (change.state !== 'open' || (change.queued !== true && change.autoMerge !== true)) return
+                  // Another merge of it goes on, as its card says: it stays where that one wants it.
+                  for (const url of new Set([link.url, change.url]))
+                    if ((yield* provide(mergesKept(url, input.taskId))).some(mergeGoes)) return
                   const out = yield* host.leaveQueue(repository, change).pipe(Effect.option)
                   // Read back: only the host's own word that it no longer has it set to merge says it let go.
                   const after = Option.isNone(out)
@@ -2228,7 +2246,7 @@ export class MergeLine extends Context.Service<
               const take = (entry: Entry, why: string) =>
                 Effect.gen(function* () {
                   // A press is the person's word for each step: Althar takes it now, with no agent's turn, unless Don't merge came.
-                  if (entry.pressed && (yield* left(entry.target)))
+                  if (entry.pressed && (yield* left(entry)))
                     return yield* errands.callOff(entry.errandId, '', true).pipe(Effect.catch(() => Effect.void))
                   if (entry.pressed)
                     return yield* step(pressAccess(projectId, entry), entry).pipe(
@@ -2290,7 +2308,7 @@ export class MergeLine extends Context.Service<
                 let held = false
                 for (const entry of here) {
                   // A press the person took back with Don't merge, kept as it was said: called off, nothing done for it.
-                  if (entry.pressed && entry.state === 'open' && (yield* left(entry.target))) {
+                  if (entry.pressed && entry.state === 'open' && (yield* left(entry))) {
                     yield* errands.callOff(entry.errandId, '', true).pipe(Effect.catch(() => Effect.void))
                     continue
                   }

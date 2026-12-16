@@ -524,6 +524,10 @@ are the same call:
   repositories doesn't allow merges none of them: the errand goes on hold and
   says which. `task_merged`, and a tag of `task:<slug>`, wait until all of them
   are in, those that were in before the errand named any included.
+- **Don't merge** calls off the one errand the card shows the pull request
+  waiting in (`whenGreen.errand`), with every step of it. Another merge kept
+  for the same pull request goes on, shown in its place, and the pull request
+  stays in its host's queue for it.
 - **A kept merge that can't go on** (it can't be bound, it is on hold, or
   the host refused it) never stands as under way: `whenGreen` reads
   `sent_back` with why, so the task is the person's, its change card says

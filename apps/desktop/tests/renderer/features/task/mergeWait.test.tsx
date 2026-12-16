@@ -199,7 +199,9 @@ describe('one merge wait, from Don’t merge on', () => {
       expect(header()).toBe('Ready to accept')
       // Asked once, of the one merge they are both of.
       await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(1))
-      expect(client.leaveMergeLine).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://github.com/kestrel/api/pull/1' }))
+      expect(client.leaveMergeLine).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'https://github.com/kestrel/api/pull/1', errand: 'errand_both' }),
+      )
     })
 
     it('leaves one asked for on its own waiting, with a Don’t merge of its own next', async () => {
@@ -213,7 +215,9 @@ describe('one merge wait, from Don’t merge on', () => {
       expect(header()).toBe('Merging')
       await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
       await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(2))
-      expect(client.leaveMergeLine).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'https://github.com/kestrel/web/pull/2' }))
+      expect(client.leaveMergeLine).toHaveBeenLastCalledWith(
+        expect.objectContaining({ url: 'https://github.com/kestrel/web/pull/2', errand: 'errand_web' }),
+      )
       expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
       expect(header()).toBe('Ready to accept')
     })

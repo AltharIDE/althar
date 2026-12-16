@@ -35255,6 +35255,16 @@
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
+          "errand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "press": {
             "type": "string"
           },

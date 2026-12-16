@@ -23,7 +23,7 @@ import { Instance } from '../../src/store/instance/instance'
 import { snapshotColumns } from '../../src/store/records/linkSnapshots'
 import { timestamp } from '../../src/store/records/records'
 import { Projects } from '../../src/workspace/projects/projects'
-import { callTool, fakeConnectors, HOST, repository, runtime } from '../support/support'
+import { callTool, fakeConnectors, HOST, repository, runtime, until } from '../support/support'
 
 /*
  * One merge of a task is of all its pull requests: kept by the task's name, it binds each of them in the order its card shows
@@ -570,6 +570,95 @@ describe('a merge kept for a task of two pull requests', () => {
       assert.strictEqual(new Set(alone).size, 2)
       yield* line.unpress({ ...at, url: `${HOST}/meridian/api/pull/${api}`, pressId: 'leave_2' })
       assert.deepStrictEqual(yield* errandsOf, [undefined, alone[1]])
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('Don’t merge on one waiting in two merges at once calls off the one its card shows, and the other goes on', () => {
+    const { service, pull } = host()
+    const [api, phone] = [pull('api', 'Retry refunds'), pull('phone', 'Show the retry')]
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf([
+        ['api', api],
+        ['phone', phone],
+      ])
+      service.mergeQueue()
+      const url = `${HOST}/meridian/api/pull/${api}`
+      const waitsIn = Effect.gen(function* () {
+        const read = yield* Effect.orDie((yield* Queries).thread(task.threadId))
+        return (read.task?.changes ?? []).map((one) => one.whenGreen?.errand)
+      })
+      const states = Effect.map(sql<{ id: string; state: string }>`SELECT id, state FROM errands`, (rows) =>
+        Object.fromEntries(rows.map((row) => [row.id, row.state])),
+      )
+      const queued = Effect.gen(function* () {
+        const repository = yield* service.repository(['meridian', 'api'])
+        return (yield* service.change(repository, api, { queue: true })).queued === true
+      })
+      // The whole task's, with a tag after it, and then api asked for alone, which puts it in its queue.
+      const whole = yield* keep(task, 'v1.0.0')
+      yield* sweep(task)
+      const message = yield* turn(task, 'person', 'Merge api now')
+      yield* callTool(task.lead, 'merge_pull_request', { message, pull_request: url, head: `head-${api}` })
+      const [alone] = yield* waitsIn
+      assert.isDefined(alone)
+      assert.notStrictEqual(alone, whole)
+      assert.deepStrictEqual(yield* waitsIn, [alone, whole])
+      assert.isTrue(yield* queued)
+
+      const leave = (errand: string, pressId: string) =>
+        Effect.flatMap(MergeLine, (line) => line.unpress({ projectId: task.lead.projectId, taskId: task.taskId, url, pressId, errand }))
+      yield* leave(alone ?? '', 'leave_1')
+      // Under the project's lock, as what Don't merge does with the host is: done once this has been.
+      yield* sweep(task)
+      assert.deepStrictEqual(yield* states, { [whole]: 'open', [alone ?? '']: 'cancelled' })
+      assert.deepStrictEqual(yield* waitsIn, [whole, whole])
+      assert.lengthOf(
+        (yield* steps(whole)).filter(([, , , state]) => state === 'waiting'),
+        3,
+      )
+      // The whole task's wants it there still.
+      assert.isTrue(yield* queued)
+
+      yield* leave(whole, 'leave_2')
+      assert.deepStrictEqual(yield* states, { [whole]: 'cancelled', [alone ?? '']: 'cancelled' })
+      yield* until(queued, (now) => !now)
+      assert.deepStrictEqual(yield* waitsIn, [undefined, undefined])
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('Don’t merge on the whole task’s leaves a Merge when checks pass pressed on one of them, which still merges it', () => {
+    const { service, checks, pull } = host()
+    const [api, phone] = [pull('api', 'Retry refunds'), pull('phone', 'Show the retry')]
+    for (const number of [api, phone]) checks.set(`head-${number}`, 'running')
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf([
+        ['api', api],
+        ['phone', phone],
+      ])
+      const url = `${HOST}/meridian/api/pull/${api}`
+      const line = yield* MergeLine
+      const at = { projectId: task.lead.projectId, taskId: task.taskId, url }
+      yield* line.press({ ...at, head: `head-${api}`, pressId: 'cmd_1' })
+      const pressed = yield* until(
+        Effect.map(sql<{ id: string }>`SELECT id FROM errands`, (rows) => rows[0]?.id),
+        (id) => id !== undefined,
+      )
+      const whole = yield* keep(task)
+      yield* sweep(task)
+      yield* line.unpress({ ...at, pressId: 'leave_1', errand: whole })
+      yield* sweep(task)
+      const state = (errand: string) =>
+        Effect.map(sql<{ state: string }>`SELECT state FROM errands WHERE id = ${errand}`, (rows) => rows[0]?.state)
+      assert.strictEqual(yield* state(whole), 'cancelled')
+      assert.strictEqual(yield* state(pressed ?? ''), 'open')
+      for (const number of [api, phone]) checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      assert.deepStrictEqual(
+        service.merged.map((one) => one.number),
+        [api],
+      )
     }).pipe(Effect.provide(layer(service)))
   })
 

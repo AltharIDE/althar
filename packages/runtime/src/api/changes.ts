@@ -78,13 +78,13 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
               .pipe(Effect.mapError((refusal) => ChangeRefused.of({ _tag: 'ChangeRefused', why: 'merge_line' }, refusal.message)))
           }),
         ),
-      LeaveMergeLine: ({ taskId, url, press }) =>
+      LeaveMergeLine: ({ taskId, url, press, errand }) =>
         api(
           Effect.gen(function* () {
             const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
             if (task === undefined) return
             yield* mergeLine
-              .unpress({ projectId: task.projectId, taskId, url, pressId: press })
+              .unpress({ projectId: task.projectId, taskId, url, pressId: press, errand })
               .pipe(Effect.mapError((refusal) => ChangeRefused.of({ _tag: 'ChangeRefused', why: 'merge_line' }, refusal.message)))
           }),
         ),
