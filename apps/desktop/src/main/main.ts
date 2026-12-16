@@ -25,6 +25,8 @@ import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
 import { locations as locationsOf } from './places/locations'
 import { startLogs } from './diagnostics/logs'
 import { showMenu } from './windows/menu'
+import { FILE_SCHEME, VIEWER_SCHEME } from './files/fileAddress'
+import { homePictures } from './homes/pictures'
 import { PICTURE_SCHEME } from './places/pictureAddress'
 import { answerPlaces, taskFoldersAtStart } from './places/places'
 import { askingToQuit } from './quit/quit'
@@ -180,6 +182,9 @@ const launch = startLaunch(logs, () => runtime.post({ type: 'first-screen' }))
  */
 protocol.registerSchemesAsPrivileged([
   { scheme: PICTURE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  // The files a thread shows, as the window's viewer reads them, a video as it plays; and the viewer's own code, which runs apart.
+  { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  { scheme: VIEWER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, codeCache: true } },
   // An HTML canvas's files (ADR-104): an origin for each canvas, handled only in its project's canvas partition (canvases/views.ts).
   { scheme: CANVAS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
   { scheme: WORKER_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -282,6 +287,9 @@ const crashes = startCrashReports({
 const sendersStopped = () =>
   Promise.race([Promise.all([usage.stop(), crashes.stop()]), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
 
+/* The files this computer's windows draw, read from its runtime over a connection of their own (homes/pictures.ts). */
+const filesHere = homePictures(async () => runtime.port())
+
 /* Althar's own windows, apart from the edge's pages (windows/windows.ts). */
 const windows = startWindows({
   here,
@@ -291,6 +299,7 @@ const windows = startWindows({
   savedHomes: () => homes.saved(),
   register: (window, home) => homes.register(window, home),
   readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
+  readFile: (homeId, ...asked) => (homeId === null ? filesHere.piece('', ...asked) : homes.readPiece(homeId, ...asked)),
   connect: (window) => runtime.connect(window),
   hidePages: (window) => browser.hideIn(window),
   // Off a Mac, closing Althar's last window leaves it in the system tray where there is one, and otherwise quits, as it did
@@ -405,8 +414,8 @@ void ready.then(() => {
     fakeModel: fakeSpeech,
     fakeMicrophone,
   })
-  // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest.
-  windows.servePictures()
+  // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest; and the files the viewer opens.
+  windows.serveHere()
   // The pages beside the conversations, each in its own session (ADR-100); what a quit cut short of clearing goes first.
   browser.start()
   // Computer use answers Althar's window, and stops on what ends it: the screen locked, sleep, a change of screens.

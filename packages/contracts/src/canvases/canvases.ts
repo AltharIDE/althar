@@ -47,6 +47,17 @@ const EXTENSION = /\.([a-z0-9]+)$/
 
 const extensionOf = (path: string) => EXTENSION.exec(path.toLowerCase())?.[1] ?? ''
 
+/** The files the window shows as what they are, in its own viewer: a PDF, a workbook, a film. */
+const FILES: ReadonlySet<string> = new Set(
+  'pdf docx xlsx pptx ipynb csv tsv avif bmp ico heic heif mp4 m4v mov webm mp3 m4a wav ogg flac'.split(' '),
+)
+
+/**
+ * Whether a canvas's entry is a file the window shows in its own viewer, rather than a picture it draws. Its kind is
+ * `picture` all the same: a client from before the viewer knows no other, and shows its name.
+ */
+export const isFileEntry = (path: string) => FILES.has(extensionOf(path))
+
 /** How a canvas whose entry is at `path` is drawn; null for an entry Althar can't draw. */
 export const canvasKindOf = (path: string): CanvasKind | null => {
   if (path === BOARDS_ENTRY) return 'boards'
@@ -69,7 +80,7 @@ export const canvasKindOf = (path: string): CanvasKind | null => {
     case 'htm':
       return 'html'
     default:
-      return null
+      return isFileEntry(path) ? 'picture' : null
   }
 }
 

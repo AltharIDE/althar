@@ -650,6 +650,8 @@ export const startHomeConnections = ({
     previewPort,
     /** A picture the home keeps, by its digest: what main serves a window on the home (pictures.ts). */
     readPicture: pictures.read,
+    /** A piece of a file one of the home's threads shows, for the window's viewer. */
+    readPiece: pictures.piece,
     stopAll: async () => {
       controller.stopping()
       pictures.stop()

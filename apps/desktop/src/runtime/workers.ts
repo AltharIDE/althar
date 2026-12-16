@@ -16,6 +16,23 @@ import { said } from '../startup/language'
 
 type Home = typeof import('@althar/runtime/workerHome')
 
+/**
+ * What the runtime asks of its workers, each member passed on to the transport once that is loaded: all of them, so one
+ * added to the platform and forgotten here doesn't compile. `kept` goes to the listener; the others named here aren't
+ * passed on yet.
+ */
+type Delegating = Pick<WorkerExecutionPlatform, 'kept' | NotPassedOn> & Required<Omit<WorkerExecutionPlatform, 'kept' | NotPassedOn>>
+type NotPassedOn =
+  | 'release'
+  | 'fetchesFrom'
+  | 'ownedOn'
+  | 'openingOn'
+  | 'setAsideOn'
+  | 'pushBranch'
+  | 'checkRepository'
+  | 'bar'
+  | 'openReviewer'
+
 export const workersForProfile = (
   paths: WorkerHomePaths,
   connectionChanged?: Parameters<typeof listenWorkers>[2],
@@ -86,7 +103,7 @@ export const workersForProfile = (
     // Each call goes to the worker transport once it is loaded; until then the home takes no workers, and adding one loads it.
     const notYet = (command: string) => new AgentStartFailed({ command, reason: said().workers.noneYet })
     const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: said().workers.noneYet })
-    const delegating: WorkerExecutionPlatform = {
+    const delegating: Delegating = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
       relayNames: (names) => {
         atRelay = names
@@ -110,6 +127,7 @@ export const workersForProfile = (
       openHelper: (input) => (execution?.openHelper === undefined ? Effect.fail(notYet(input.providerId)) : execution.openHelper(input)),
       startCommand: (input) => (execution?.startCommand === undefined ? Effect.fail(notYet(input.command)) : execution.startCommand(input)),
       readFile: (input) => (execution?.readFile === undefined ? Effect.fail(unloaded()) : execution.readFile(input)),
+      readFilePart: (input) => (execution?.readFilePart === undefined ? Effect.fail(unloaded()) : execution.readFilePart(input)),
       // Not loaded, nothing of any task is on a worker: the home's copy is all of it.
       pushFrom: (input) => (execution?.pushFrom === undefined ? Effect.succeed('here' as const) : execution.pushFrom(input)),
       bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),

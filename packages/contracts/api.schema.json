@@ -4946,6 +4946,16 @@
             "canvasKind": {
               "$ref": "#/$defs/CanvasKind"
             },
+            "entry": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "name": {
               "type": "string"
             },
@@ -12279,6 +12289,29 @@
       "required": ["path", "how", "mediaType", "bytes", "title"],
       "type": "object"
     },
+    "FilePiece": {
+      "additionalProperties": true,
+      "properties": {
+        "bodyBase64": {
+          "maxLength": 2796204,
+          "type": "string"
+        },
+        "bytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["bytes", "version", "bodyBase64"],
+      "type": "object"
+    },
+    "FileSide": {
+      "enum": ["before", "sent"],
+      "type": "string"
+    },
     "FinderQuery": {
       "additionalProperties": true,
       "properties": {
@@ -17733,6 +17766,35 @@
               "type": "null"
             }
           ]
+        },
+        "swap": {
+          "additionalProperties": true,
+          "properties": {
+            "total": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "used": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["used", "total"],
+          "type": "object"
         }
       },
       "required": ["cpu", "memoryUsed", "memoryTotal", "pressure", "shares", "althar", "history"],
@@ -37417,6 +37479,53 @@
         "$ref": "#/$defs/OutputText"
       }
     },
+    "ReadCanvasPiece": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "canvasId": {
+            "type": "string"
+          },
+          "length": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "number": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "offset": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["canvasId", "number", "offset", "length"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/FilePiece"
+      }
+    },
     "ReadCanvasText": {
       "admin": false,
       "error": {
@@ -37530,6 +37639,61 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/DocumentText"
+      }
+    },
+    "ReadFilePiece": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "length": {
+            "maximum": 2097152,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FileSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["threadId", "path", "offset", "length"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/FilePiece"
       }
     },
     "ReadFolder": {
