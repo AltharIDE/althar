@@ -291,7 +291,8 @@ export const MergesOnceChecksPass: Story = {
   ),
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByText('Merges once checks pass')).toBeInTheDocument()
+    await expect(card.getByText('Checks running')).toBeInTheDocument()
+    await expect(card.queryByText('Merges once checks pass')).not.toBeInTheDocument()
     await expect(card.queryByText('Ready to accept')).not.toBeInTheDocument()
   },
 }
