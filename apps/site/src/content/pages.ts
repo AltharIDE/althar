@@ -98,6 +98,15 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/asides': {
+    path: '/docs/asides',
+    name: 'Asides',
+    title: 'Asides · Althar docs',
+    description:
+      'Quick side conversations beside a project’s coordinator: starting one, searching across them, how they run off the board, and making one a task.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/docs/tasks': {
     path: '/docs/tasks',
     name: 'Tasks and their lead',

@@ -35,6 +35,7 @@ export const GROUPS = [
       { href: '/docs/agents', name: 'Agents' },
       { href: '/docs/projects', name: 'Projects' },
       { href: '/docs/coordinator', name: 'Coordinator' },
+      { href: '/docs/asides', name: 'Asides' },
       { href: '/docs/tasks', name: 'Tasks' },
       { href: '/docs/homes', name: 'Homes' },
       { href: '/docs/workers', name: 'Workers' },

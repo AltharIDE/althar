@@ -268,6 +268,7 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/docs/agents': webPage('/docs/agents'),
   '/docs/projects': webPage('/docs/projects'),
   '/docs/coordinator': webPage('/docs/coordinator'),
+  '/docs/asides': webPage('/docs/asides'),
   '/docs/tasks': webPage('/docs/tasks'),
   '/docs/homes': webPage('/docs/homes'),
   '/docs/workers': webPage('/docs/workers'),

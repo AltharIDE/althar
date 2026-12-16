@@ -48,7 +48,7 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
+  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/asides' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
   title: string
   lede: string
   sections: readonly Section[]
@@ -293,7 +293,7 @@ export const PROJECTS: DocPage = {
             'You, a project’s coordinator, and the tasks it hands out, each to a lead: one being implemented, one in review, one ready for you to accept.',
         },
         {
-          p: 'The [coordinator](/docs/coordinator) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
+          p: 'The [coordinator](/docs/coordinator), [asides](/docs/asides) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
         },
       ],
     },
@@ -484,7 +484,7 @@ export const COORDINATOR: DocPage = {
       title: 'Talking to it',
       blocks: [
         {
-          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. With the conversation hidden, its box stays under the board. It answers questions itself. A change, or anything to try out, becomes a task.',
+          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. With the conversation hidden, its box stays under the board. It answers questions itself, and for a quick question on the side that leaves this conversation as it was, open an [aside](/docs/asides). A change, or anything to try out, becomes a task.',
         },
         { p: 'It’s always on, though tasks don’t all come from it: a lead can start tasks too, and so can an automation.' },
       ],
@@ -615,6 +615,151 @@ export const COORDINATOR: DocPage = {
   ],
 }
 
+export const ASIDES: DocPage = {
+  path: '/docs/asides',
+  title: 'Asides',
+  lede: 'An aside is a quick conversation on the side of a project’s coordinator: its own thread and its own copy of the code, with the coordinator’s tools, kept off the board so the main conversation stays as it was.',
+  sections: [
+    {
+      id: 'what-an-aside-is',
+      title: 'What an aside is',
+      blocks: [
+        {
+          p: 'Each aside is a light chat kept on **Scratch**, off the board’s lanes. It opens in the coordinator’s place in the **Tasks** view, its replies signed **Coordinator** with Althar’s mark, and its agent has both the coordinator’s tools and a lead’s.',
+        },
+        {
+          p: 'Nothing you ask in an aside goes into the coordinator’s conversation or its news. The coordinator’s starting brief and its list of open tasks leave asides out; it still finds one when you ask it to search past work, marked as an aside on **Scratch**.',
+        },
+        {
+          p: 'Conversations brought in from Claude Code or Codex without an imported worktree arrive as asides too, with their history so far and a copy of the code made when you next write to them.',
+        },
+      ],
+    },
+    {
+      id: 'starting',
+      title: 'Starting one',
+      blocks: [
+        { p: 'Start an aside in any of four ways:' },
+        {
+          terms: [
+            {
+              term: 'Over the conversation',
+              says: 'Press [[+]] (**New aside**) at the top right of the conversation, or choose **New aside** at the foot of **Search conversations** (⌘J, or Ctrl+J on Windows and Linux), then write where it says **Ask on the side**.',
+            },
+            {
+              term: 'From the composer',
+              says: 'Type `/aside` followed by what to ask in the coordinator’s box, and press Enter.',
+            },
+            {
+              term: 'From the coordinator’s words',
+              says: 'Select words in a reply from the coordinator and press [[Ask in an aside]] beside [[Quote]] (`Q` quotes into the conversation you’re in). What you selected sits over the box, up to 600 characters, with **Drop the quote** ([[×]]), and goes above your first message.',
+            },
+            {
+              term: 'By the coordinator, or from a task',
+              says: 'The coordinator can start a quick job on **Scratch** itself, shown in its conversation as an **Aside on Scratch** card with [[Open aside]] (or [[Answer]] when it waits on you). An open quick task with no pull request can also move there with **Move to Scratch** in its **⋯** menu, or `/scratch`.',
+            },
+          ],
+        },
+        {
+          p: 'Pressing [[+]] gets the aside’s copy and agent ready while you write, and your first line names it. Closing an unsaid aside with [[×]] returns to **Coordinator** and keeps it ready for the next [[+]].',
+        },
+        {
+          p: 'A new aside starts on the agent, model and effort picked in the coordinator’s box. Change **Lead** under the box before or after you send to pick another for this aside alone, without changing the coordinator’s.',
+        },
+      ],
+    },
+    {
+      id: 'finding-and-switching',
+      title: 'Finding and switching',
+      blocks: [
+        {
+          p: 'One pill floats over the top of the conversation, naming what’s open, **Coordinator** or the aside, with the count of asides and a pulsing dot while another is running. Opening an aside swaps the conversation in place and puts [[< Coordinator]] and [[×]] beside the pill; nothing reorders into a row of tabs.',
+        },
+        {
+          p: 'Press the pill, or ⌘J (Ctrl+J on Windows and Linux), to open **Search conversations**. With nothing typed, it lists **Coordinator**, recent asides from the last seven days, and any untouched for longer under **older**. Type to search across the coordinator and every aside by title or by anything said in them, with title matches first.',
+        },
+        {
+          p: 'With the conversation pane hidden in the board-only view, asides sit behind **Asides ·** and their count at the head of **Up next**, opening a list in place; choosing one there opens it on its own task screen.',
+        },
+      ],
+    },
+    {
+      id: 'how-it-runs',
+      title: 'How it runs',
+      blocks: [
+        {
+          p: 'An aside runs on the [home](/docs/homes), never on a [worker](/docs/workers). It gets a detached git worktree for each of the project’s repositories at the branch new tasks work toward, as last fetched, with no wait on the network.',
+        },
+        {
+          terms: [
+            {
+              term: 'No queue',
+              says: 'Asides take none of **Agents at once** and never wait behind tasks in **Up next**.',
+            },
+            {
+              term: 'No setup or Run',
+              says: 'Althar skips dependency installs and repository setup on **Scratch**, so an aside answers in seconds. **Run** isn’t available until you make it a task. If an aside you started needs dependencies installed or the project running, its agent asks you to press [[Make it a task]]; one the coordinator started moves to the board on its own and carries on.',
+            },
+            {
+              term: 'One turn at a time',
+              says: 'The first reply ends the step, with no review or pull request. Follow up as in any conversation, with file drops, dictation, context and commands (`/model`, `/compact`, `/goal`, `/rename`, `/done`, `/keep`, `/board`, `/change`).',
+            },
+          ],
+        },
+        {
+          note: 'Asides stay out of **Needs you**, the board’s lanes, tab dots, the menu bar or notch, Dock badges and notifications — unless an aside raises a call (such as a permission or a question), which shows in **Needs you** and counts until you answer or clear it.',
+          yours: true,
+        },
+      ],
+    },
+    {
+      id: 'making-it-a-task',
+      title: 'Making it a task',
+      blocks: [
+        {
+          p: 'An aside leaves **Scratch** and joins the board as a [task](/docs/tasks) when you move it, or when its work outgrows a chat:',
+        },
+        {
+          terms: [
+            {
+              term: 'By hand',
+              says: 'Press [[Make it a task]] over its box, type `/board`, or choose **Move to the board** from its **⋯** menu on its task screen. The pane returns to **Coordinator** and opens the task.',
+            },
+            {
+              term: 'By what its agent does',
+              says: 'Writing or committing to the repository (outside `.althar/scratch/` and screenshots), opening or attaching a pull request, or drafting a review creates a branch of its own and moves the aside to the board on its own, its pill flying to its new card.',
+            },
+          ],
+        },
+        {
+          p: 'Either way, the coordinator’s conversation notes **An aside became a task**, Althar runs the repository’s setup in its folder, its next turn gets a full task lead’s brief, and it counts toward **Agents at once** like any other task. If its agent was waiting only for you to make it a task, it carries on by itself.',
+        },
+        {
+          p: 'On the board it starts as a quick task, kept on your computer with no review. Choose **Make it a change** or type `/change` to give it a reviewer and a pull request. Nothing moves a task back to **Scratch** on its own, though you can while it’s an open quick task with no pull request.',
+        },
+      ],
+    },
+    {
+      id: 'clearing',
+      title: 'Clearing',
+      blocks: [
+        {
+          p: 'Press [[×]] beside the open aside’s pill (or Delete or Backspace while the pill is focused), [[×]] on its row in **Asides** on the board, or [[Clear it]] / [[Clear these]] next to **older** in **Search conversations** for asides untouched for a week.',
+        },
+        {
+          p: 'Clearing settles the aside as **Done** at once, stopping a running turn and withdrawing any open call. One the coordinator started in your own **Local** checkout, cleared before it began while waiting on that checkout, isn’t thrown away: its checkout prompt closes and it waits **Held** in **Up next** on the board.',
+        },
+        {
+          p: 'Cleared asides leave the pill and **Scratch**, and stay findable in **Find a task** (⌘K, or Ctrl+K on Windows and Linux).',
+        },
+        {
+          note: 'Chats started on **Home** with **No project** picked are separate: they run only on your own computer in a folder of their own, sign turns with their model rather than **Coordinator**, can be pinned, archive themselves after a quiet week, and never move to a board — **Make it a task** sends what you asked to a project’s coordinator instead.',
+        },
+      ],
+    },
+  ],
+}
+
 export const TASKS: DocPage = {
   path: '/docs/tasks',
   title: 'Tasks and their lead',
@@ -639,7 +784,7 @@ export const TASKS: DocPage = {
           ],
         },
         {
-          p: 'A chat, the lightest of them, is kept on **Scratch**, off the board, until you choose **Move to the board**.',
+          p: 'A chat, the lightest of them, is kept on **Scratch** as an [aside](/docs/asides), off the board, until you press [[Make it a task]], choose **Move to the board**, or its lead writes to the repository.',
         },
         {
           p: 'To make a quick task a change, choose **Make it a change** in its menu, type `/change`, or ask its lead. It gains a reviewer and a pull request, and its conversation says so: **This task is a change now**.',
@@ -1377,7 +1522,7 @@ journalctl --user -u althar-worker-update.service # what its updates did`,
 
 export const DOC_GROUPS: readonly DocGroup[] = [
   { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
-  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, TASKS], out: [] },
+  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, ASIDES, TASKS], out: [] },
   { name: 'Where work runs', icon: 'computer', pages: [HOMES, WORKERS], out: [] },
   {
     name: 'Building Althar',

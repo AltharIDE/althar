@@ -29,6 +29,7 @@ describe('page meta', () => {
       '/compare/t3-code',
       '/docs',
       '/docs/agents',
+      '/docs/asides',
       '/docs/coordinator',
       '/docs/homes',
       '/docs/projects',
