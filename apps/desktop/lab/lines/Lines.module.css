@@ -1,0 +1,268 @@
+/* a group's line: the thread's quiet grey at the message's own left edge, a chevron right after its words */
+.opens {
+  display: block;
+  min-width: 0;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 22px;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--t-3);
+  text-align: left;
+  transition: color var(--fast) var(--ease);
+}
+.head:hover,
+.opens[data-state='open'] > .head {
+  color: var(--t-1);
+}
+.head:focus-visible,
+.row:focus-visible,
+.step:focus-visible,
+.more:focus-visible {
+  border-radius: var(--r-sm);
+}
+/* what is over gives way first; what goes on keeps its words */
+.past {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.going {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: comes var(--enter) var(--ease-out);
+}
+.past + span + .going {
+  flex-shrink: 0.2;
+}
+@keyframes comes {
+  from {
+    opacity: 0;
+  }
+}
+/* the light over what goes on: WorkedFor's own (its .sheen) */
+.sheen {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  pointer-events: none;
+  user-select: none;
+  animation: sweep 2.2s linear infinite;
+}
+.sheen::before {
+  content: attr(data-words);
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+  animation: stay 2.2s linear infinite;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-175%);
+  }
+  to {
+    transform: translateX(575%);
+  }
+}
+@keyframes stay {
+  from {
+    transform: translateX(87.5%);
+  }
+  to {
+    transform: translateX(-287.5%);
+  }
+}
+.chevron {
+  flex: none;
+  color: var(--t-4);
+  transition: transform var(--fold) var(--ease-fold);
+}
+[data-state='open'] > :is(.head, .row, .step) > .chevron,
+.trouble[data-state='open'] > .troubleHead .chevron {
+  transform: rotate(90deg);
+}
+
+/* right after an answer, whose own actions wait under it: closer to it than to what comes next */
+:is(.opens, .outcome, .trouble).after:not(:first-child) {
+  margin-top: 6px;
+}
+
+/* opened: one bordered list, a short row each */
+.list {
+  margin: 6px 0 2px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  list-style: none;
+}
+.list > li + li {
+  border-top: 1px solid var(--line);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  color: var(--t-2);
+  text-align: left;
+  transition: background var(--fast) var(--ease);
+}
+.row:hover {
+  background: var(--hover-paper);
+}
+.row:focus-visible {
+  outline-offset: -2px;
+}
+.rowWords {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.when {
+  flex: none;
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 11.5px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+.rowBody {
+  padding: 0 12px 10px;
+}
+
+/* what an event was, whole */
+.full {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-3);
+  overflow-wrap: anywhere;
+}
+.full a,
+.outcome a,
+.trouble a {
+  color: var(--t-2);
+  font-weight: 550;
+  text-decoration: none;
+}
+.full a:hover,
+.outcome a:hover,
+.trouble a:hover {
+  text-decoration: underline;
+}
+/* its logs, or its raw answer, under the sentence */
+.full:not(:last-child) {
+  margin-bottom: 8px;
+}
+/* a story's steps, each after its time, down one hairline as a turn's work is */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps > li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+.steps time {
+  font-size: 11.5px;
+  line-height: 19px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+.told {
+  margin: 6px 0 2px 5px;
+  padding: 2px 0 2px 12px;
+  box-shadow: -1px 0 0 var(--line-2);
+}
+
+.outcome {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 22px;
+  color: var(--t-3);
+}
+
+/* what hasn't recovered */
+.trouble {
+  display: block;
+}
+.troubleHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ways {
+  display: inline-flex;
+  gap: 12px;
+}
+.more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+/* in a turn's work, as quiet as its tool calls */
+.inWork {
+  display: block;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 2px;
+  max-width: 100%;
+  min-height: 24px;
+  font-size: 12.5px;
+  color: var(--t-3);
+  text-align: left;
+}
+.step:hover {
+  color: var(--t-1);
+}
+.step > svg:first-child {
+  flex: none;
+}
+.stepBody {
+  padding: 4px 0 6px 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron,
+  .head {
+    transition: none;
+  }
+  .going {
+    animation: none;
+  }
+  .sheen {
+    display: none;
+  }
+}
