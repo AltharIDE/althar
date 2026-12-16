@@ -250,6 +250,15 @@ export const ownedBytes = async (roots: ReadonlyArray<string>): Promise<number> 
   return total
 }
 
+/** Whether a path is a folder with nothing in it; one it can't read is taken to hold something. */
+const isEmptyFolder = (path: string) => {
+  try {
+    return readdirSync(path).length === 0
+  } catch {
+    return false
+  }
+}
+
 /** What removing folders together frees, in bytes, by what their files hold that nothing outside them shares; null where it can't say. */
 const sizeOf = (paths: ReadonlyArray<string>) =>
   process.platform !== 'darwin'
@@ -686,7 +695,8 @@ export class FolderCleanup extends Context.Service<
             ...(workspace.access === 'write' ? [reviewCopyOf(workspace.path)] : []),
           ]),
         ]
-        const present = paths.filter((path) => existsSync(path))
+        // An empty folder, as a task's own once its checkout was deleted by hand, frees nothing to speak of: not its block.
+        const present = paths.filter((path) => existsSync(path) && !isEmptyFolder(path))
         return present.length === 0 ? Effect.succeed(0) : sizeOf(present)
       }
 
