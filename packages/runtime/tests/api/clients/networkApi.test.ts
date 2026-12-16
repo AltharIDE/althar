@@ -230,6 +230,27 @@ describe('direct HTTPS and WSS home connections', () => {
         )
         const after = decodePairingCode((yield* pairings.create()).code)
         assert.strictEqual(after.tlsCertificate, code.tlsCertificate)
+        // Nor is an authority that didn't sign the certificate carried: a client would turn every code away.
+        const foreign = newAuthority('Althar home clients', now)
+        yield* Effect.flip(
+          network.useCertificate({
+            certificate: Buffer.from(renewed.certificate),
+            ...renewing,
+            authority: Buffer.from(foreign.certificate),
+          }),
+        )
+        assert.strictEqual(decodePairingCode((yield* pairings.create()).code).tlsAuthority, code.tlsAuthority)
+        yield* Effect.flip(
+          listenNetworkApi({
+            origin: 'https://127.0.0.1:0',
+            address: '127.0.0.1',
+            port: 0,
+            certificate: Buffer.from(first.certificate),
+            key: Buffer.from(first.key),
+            authority: Buffer.from(foreign.certificate),
+            version: 'test',
+          }),
+        )
       }).pipe(Effect.provide(environment)),
     ),
   )

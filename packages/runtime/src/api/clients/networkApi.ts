@@ -63,6 +63,22 @@ export interface NetworkApiOptions {
   readonly approvalCredentials?: ApprovalCredentials
 }
 
+/**
+ * How a pairing code has clients trust what the home serves: its key's pin, the certificate, and the authority that
+ * signed it, where one did. An authority that didn't sign it is refused, never carried: a client would turn the code away.
+ */
+const trustOf = (served: HomeCertificate) => {
+  const certificate = new X509Certificate(served.certificate)
+  const authority = served.authority === undefined ? undefined : new X509Certificate(served.authority)
+  if (authority !== undefined && !(certificate.checkIssued(authority) && certificate.verify(authority.publicKey)))
+    throw new Error('The authority given did not sign the certificate')
+  return {
+    tlsKeyPin: tlsPublicKeyPin(served.certificate),
+    tlsCertificate: certificate.raw.toString('base64url'),
+    ...(authority === undefined ? {} : { tlsAuthority: authority.raw.toString('base64url') }),
+  }
+}
+
 const body = (request: IncomingMessage) =>
   Effect.tryPromise({
     try: (signal) =>
@@ -387,6 +403,7 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<Networ
           reply(response, 404, { error: 'NotFound' })
         }),
     })
+    const trusted = yield* Effect.try({ try: () => trustOf(given), catch: rejected })
     const server = createServer(
       {
         ...SERVED,
@@ -435,24 +452,18 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<Networ
     const address = server.address()
     if (address === null || typeof address === 'string') return yield* rejected()
     if (given.port === 0 && origin.port === '0') origin.port = String(address.port)
-    // Pairing codes made from now carry where phones reach the home, its key's pin, the certificate it serves, and the
-    // authority that signed it, where one did.
-    const reach = (served: HomeCertificate) =>
-      pairings.reachable({
-        origin: origin.origin,
-        tlsKeyPin: tlsPublicKeyPin(served.certificate),
-        tlsCertificate: new X509Certificate(served.certificate).raw.toString('base64url'),
-        ...(served.authority === undefined ? {} : { tlsAuthority: new X509Certificate(served.authority).raw.toString('base64url') }),
-      })
-    const pin = tlsPublicKeyPin(given.certificate)
-    yield* reach(given)
+    // Pairing codes made from now carry where phones reach the home and how they trust it.
+    const reach = (trust: ReturnType<typeof trustOf>) => pairings.reachable({ origin: origin.origin, ...trust })
+    const pin = trusted.tlsKeyPin
+    yield* reach(trusted)
     yield* Effect.addFinalizer(() => pairings.reachable(null))
     const useCertificate = (renewed: HomeCertificate) =>
       Effect.gen(function* () {
+        const trust = trustOf(renewed)
         // Another key would turn every paired client away: only the same key's certificate is served.
-        if (tlsPublicKeyPin(renewed.certificate) !== pin) return yield* rejected()
+        if (trust.tlsKeyPin !== pin) return yield* rejected()
         server.setSecureContext({ ...SERVED, cert: renewed.certificate, key: renewed.key })
-        yield* reach(renewed)
+        yield* reach(trust)
       }).pipe(Effect.catchDefect(() => rejected()))
     return { port: address.port, useCertificate }
   }).pipe(Effect.mapError(() => rejected()))

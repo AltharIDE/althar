@@ -9,7 +9,10 @@ import { X509Certificate } from 'node:crypto'
 import { it as effect } from '@effect/vitest'
 import { waitFor } from '@althar/testing'
 import type { Host } from '@althar/runtime/host'
-import { issueCertificate, tlsPublicKeyPin } from '@althar/transport-node'
+import { createServer } from 'node:https'
+
+import { API_VERSION } from '@althar/contracts'
+import { decodePairingCode, encodePairingCode, homeHttpsAgent, httpsJson, issueCertificate, tlsPublicKeyPin } from '@althar/transport-node'
 import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, it } from 'vitest'
@@ -22,6 +25,7 @@ import {
   phonesIn,
   phonesTls,
   savedSetting,
+  served,
   tlsDue,
   tlsFor,
 } from '../../src/runtime/phones'
@@ -286,5 +290,70 @@ describe('This Mac letting phones in', () => {
       expect(origins).toEqual(['https://fedora.home.arpa:6769', 'https://office.home.arpa:6769', 'https://office.home.arpa:6769'])
       expect(yield* savedSetting(profile)).toBe(true)
     }).pipe(Effect.scoped),
+  )
+
+  /** A pairing code made of what the listener is given, as the home makes one: the decoder is what a client checks. */
+  const codeOf = (kept: KeptTls) => {
+    const given = served(kept)
+    const der = (pem: Buffer) => new X509Certificate(pem).raw.toString('base64url')
+    return encodePairingCode({
+      protocol: 1,
+      homeId: `home_${'1'.repeat(32)}`,
+      apiVersion: API_VERSION,
+      origin: `https://${kept.name}:6769`,
+      tlsKeyPin: tlsPublicKeyPin(given.certificate),
+      tlsCertificate: der(given.certificate),
+      ...(given.authority === undefined ? {} : { tlsAuthority: der(given.authority) }),
+      token: 'A'.repeat(43),
+      expiresAt: Date.now() + 60_000,
+    })
+  }
+
+  it('codes carry the authority only beside a certificate it signed, as at .local after a name that wasn’t', async () => {
+    const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+    const away = await Effect.runPromise(tlsFor(profile, 'fedora.home.arpa'))
+    expect(decodePairingCode(codeOf(away)).tlsAuthority).toBeDefined()
+    const home = await Effect.runPromise(tlsFor(profile, 'studio-mac.local'))
+    // Kept, for when the name goes back, but no root of the .local certificate, which signs itself.
+    expect(home.authority).toEqual(away.authority)
+    expect(served(home).authority).toBeUndefined()
+    const code = decodePairingCode(codeOf(home))
+    expect(code.tlsAuthority).toBeUndefined()
+    expect(code.tlsKeyPin).toBe(tlsPublicKeyPin(away.certificate))
+    // Back at a name that isn't .local, the same authority signs again, and codes carry it.
+    const back = await Effect.runPromise(tlsFor(profile, 'fedora.home.arpa'))
+    expect(back.authority).toEqual(away.authority)
+    expect(decodePairingCode(codeOf(back)).tlsAuthority).toBe(decodePairingCode(codeOf(away)).tlsAuthority)
+  })
+
+  effect.live('still verifies, for a client paired at its old name, through the relay after the home is renamed', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+        const first = yield* tlsFor(profile, 'fedora.home.arpa')
+        const paired = decodePairingCode(codeOf(first))
+        const renamed = yield* tlsFor(profile, 'office.home.arpa')
+        expect(renamed.names).toEqual(['fedora.home.arpa'])
+        const certificate = new X509Certificate(renamed.certificate)
+        expect(certificate.checkHost('office.home.arpa')).toBe('office.home.arpa')
+        expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
+        // The home serves the renamed one; the client dials a relay's name and checks the name it was paired at.
+        const server = createServer({ cert: renamed.certificate, key: renamed.key, minVersion: 'TLSv1.2' }, (_request, response) => {
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end('{"ok":true}')
+        })
+        yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)))
+        yield* Effect.addFinalizer(() => Effect.sync(() => void server.close()))
+        const address = server.address()
+        if (address === null || typeof address === 'string') throw new Error('No port')
+        const relayed = 'https://h1234.relay.example'
+        const route = { host: '127.0.0.1', port: address.port }
+        const agent = yield* homeHttpsAgent(relayed, paired, { ...route, homeName: 'fedora.home.arpa' })
+        expect(yield* httpsJson(relayed, '/v1/info', agent)).toEqual({ ok: true })
+        // A name the home was never made for is still turned away.
+        const stranger = yield* homeHttpsAgent(relayed, paired, { ...route, homeName: 'elsewhere.home.arpa' })
+        yield* Effect.flip(httpsJson(relayed, '/v1/info', stranger))
+      }),
+    ),
   )
 })

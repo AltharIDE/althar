@@ -108,7 +108,15 @@ export interface KeptTls {
    * of the workers' authority, never the same one.
    */
   readonly authority?: { readonly certificate: string; readonly key: string }
+  /**
+   * Names it was made for before, at names that aren't .local, newest first: the authority's certificate still names
+   * them, so a client paired at one, reaching the home through the relay after the name changed, still finds it named.
+   */
+  readonly names?: ReadonlyArray<string>
 }
+
+/** How many earlier names a certificate keeps naming. */
+const NAMES_KEPT = 8
 
 /** Whether a name is one iOS asks nothing of a certificate's length at: a .local one, which App Transport Security exempts. */
 const localOnly = (name: string) => /\.local$/i.test(name)
@@ -142,6 +150,12 @@ export const tlsDue = (kept: KeptTls, name: string, now: number) => {
   }
 }
 
+/** The earlier names kept in what was read, where they are names. */
+const namesIn = (kept: object): KeptTls['names'] => {
+  const names = Reflect.get(kept, 'names') as unknown
+  return Array.isArray(names) && names.every((one) => typeof one === 'string') ? names.slice(0, NAMES_KEPT) : undefined
+}
+
 /** The authority kept in what was read, where it is whole. */
 const authorityIn = (kept: object): KeptTls['authority'] => {
   const authority = Reflect.get(kept, 'authority') as unknown
@@ -164,24 +178,41 @@ export const tlsFor = (profile: string, name: string) =>
       typeof kept.key === 'string' &&
       typeof kept.certificate === 'string' &&
       typeof kept.name === 'string'
-        ? { name: kept.name, certificate: kept.certificate, key: kept.key, ...withAuthority(authorityIn(kept)) }
+        ? {
+            name: kept.name,
+            certificate: kept.certificate,
+            key: kept.key,
+            ...withAuthority(authorityIn(kept)),
+            ...withNames(namesIn(kept)),
+          }
         : undefined
     const now = yield* Clock.currentTimeMillis
     if (was !== undefined && !tlsDue(was, name, now)) return was
     const title = `Althar on ${name}`
-    const hosts = [name, 'localhost']
+    // The names it was made for before, the one it had last first, but this one.
+    const earlier = [...new Set(was === undefined ? [] : [was.name, ...(was.names ?? [])])]
+      .filter((one) => one !== name && !localOnly(one))
+      .slice(0, NAMES_KEPT)
     if (localOnly(name)) {
-      const next: KeptTls = { name, ...selfSignedCertificate(title, hosts, now, was?.key), ...withAuthority(was?.authority) }
+      const made = selfSignedCertificate(title, [name, 'localhost'], now, was?.key)
+      const next: KeptTls = { name, ...made, ...withAuthority(was?.authority), ...withNames(earlier) }
       yield* keepTls(profile, next)
       return next
     }
     const authority = was?.authority ?? newAuthority('Althar home clients', now)
-    const next: KeptTls = { name, ...authoritySignedCertificate(title, hosts, now, authority, was?.key), authority }
+    const hosts = [name, ...earlier, 'localhost']
+    const next: KeptTls = {
+      name,
+      ...authoritySignedCertificate(title, hosts, now, authority, was?.key),
+      authority,
+      ...withNames(earlier),
+    }
     yield* keepTls(profile, next)
     return next
   })
 
 const withAuthority = (authority: KeptTls['authority']) => (authority === undefined ? {} : { authority })
+const withNames = (names: KeptTls['names']) => (names === undefined || names.length === 0 ? {} : { names })
 
 const keepTls = (profile: string, next: KeptTls) =>
   Effect.tryPromise({
@@ -236,11 +267,16 @@ export type PhonesTls = Effect.Success<ReturnType<typeof phonesTls>>
 /** The home's listener for phones, open. */
 type NetworkListener = Effect.Success<ReturnType<Host['listenNetwork']>>
 
-/** What the listener serves of what is kept, and the authority pairing codes carry, where there is one. */
-const served = (kept: KeptTls) => ({
+/**
+ * What the listener serves of what is kept, and the authority pairing codes carry, where it signed the certificate: one
+ * kept from a name that wasn't .local, beside a .local home's own certificate, is no root of it.
+ */
+export const served = (kept: KeptTls) => ({
   certificate: Buffer.from(kept.certificate),
   key: Buffer.from(kept.key),
-  ...(kept.authority === undefined ? {} : { authority: Buffer.from(kept.authority.certificate) }),
+  ...(kept.authority === undefined || !signedBy(new X509Certificate(kept.certificate), kept.authority)
+    ? {}
+    : { authority: Buffer.from(kept.authority.certificate) }),
 })
 
 /**
