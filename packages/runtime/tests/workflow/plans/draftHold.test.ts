@@ -204,6 +204,29 @@ describe('a task held while it was drafted', () => {
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 
+  it.live('holds by the task a window names only where its thread has the card, and turns down any other', () =>
+    Effect.gen(function* () {
+      const { threadId, coordinator } = yield* opened(repository())
+      const elsewhere = yield* opened(repository())
+      yield* callTool(coordinator, 'draft_task', { title: 'Add a retry', description: 'Retry the upload once. [lead:finish]' })
+      yield* callTool(coordinator, 'propose_plan', { task: 'add-a-retry', lead: { agent: 'claude-code', reason: 'Small.' }, review: null })
+      const [task] = yield* (yield* SqlClient.SqlClient)<{ id: string }>`SELECT id FROM tasks WHERE slug = 'add-a-retry'`
+      const hold = (thread: string, taskId: string | undefined) =>
+        Effect.gen(function* () {
+          return yield* (yield* Coordinator).holdDraft(thread, 'gone', (yield* Instance).personId, taskId)
+        })
+      // Another project's thread, and a task this thread has no card of: nothing held, and the window told so.
+      for (const [thread, taskId] of [
+        [elsewhere.threadId, task?.id],
+        [threadId, 'no-such-task'],
+      ] as const)
+        assert.deepInclude(yield* Effect.flip(hold(thread, taskId)), { _tag: 'NotFound', kind: 'draft', id: 'gone' })
+      assert.isNotNull((yield* planOf('add-a-retry'))?.startsAt ?? null, 'it still counts down')
+      yield* hold(threadId, task?.id)
+      assert.deepStrictEqual(yield* planOf('add-a-retry'), { state: 'proposed', startsAt: null })
+    }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { countdown: heldLong }))))),
+  )
+
   it.live('holds the plan that came, where Hold comes by its call once the turn is over', () =>
     Effect.gen(function* () {
       const thread = yield* opened(repository())

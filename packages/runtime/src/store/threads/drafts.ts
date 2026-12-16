@@ -116,7 +116,10 @@ export const writtenPick = (value: unknown): WrittenPick | undefined => {
   }
 }
 
-/** A call to one of the tools followed began; a draft's call makes a draft of the key given, unique to it. */
+/**
+ * A call to one of the tools followed began; a draft's call makes a draft of the key given, unique to it: the agent may give
+ * a call of a later turn the same id, and a Hold from a window behind, by this draft's key, must never reach that one's draft.
+ */
 export const callBegan = (state: Drafts, callId: string, tool: 'draft_task' | 'propose_plan', key: string = callId): Drafts => {
   if (state.calls.has(callId)) return state
   const calls = new Map(state.calls)

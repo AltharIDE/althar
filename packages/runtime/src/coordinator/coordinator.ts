@@ -24,7 +24,7 @@ import { Background } from '../kit/background/background'
 import { Busy } from '../workflow/busy/busy'
 import type { Connections } from '../connections/connections'
 import { Errands } from '../connections/errands/errands'
-import { postCard, touchCard } from '../store/threads/cards'
+import { cardIn, postCard, touchCard } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
 import { words } from '../store/words/words'
@@ -486,10 +486,7 @@ export class Coordinator extends Context.Service<
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
     }): Effect.Effect<void, unknown>
-    /**
-     * The person held a task while it was drafted, by its draft's key, and its task where the window knew it: its plan comes
-     * held, or is held where it came already.
-     */
+    /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
     holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/Coordinator') {
@@ -1279,8 +1276,6 @@ export class Coordinator extends Context.Service<
             const tool = call.althar
             if (tool !== 'draft_task' && tool !== 'propose_plan') return
             if ((yield* coordinatorProject(threadId)) === null) return
-            // A key of its own: the agent may give a call of a later turn the same id, and a Hold from a window behind,
-            // by this draft's key, must never reach that one's draft.
             const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
             yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
@@ -1419,14 +1414,11 @@ export class Coordinator extends Context.Service<
       const holdDraft = (threadId: string, key: string, actorId: ActorId, task?: string) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
-          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds; or the
-          // task the window knew it as, where the home has let that go too (turns later, or after a restart).
+          // Its task: the live draft's, or, its turn over, the one it became; or, the home past that, the window's, if its card is here.
           const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
-          const taskId =
-            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ??
-            task ??
-            (key.startsWith('task:') ? key.slice(5) : null)
-          // Neither being drafted nor drafted: nothing to hold, which the window is told, so it shows the card as it was.
+          const known = live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId
+          const taskId = known ?? (yield* cardIn(threadId, task ?? (key.startsWith('task:') ? key.slice(5) : undefined)))
+          // Nothing to hold, which the window is told, so it shows the card as it was.
           if (taskId === null) return live === undefined ? yield* new NotFound({ kind: 'draft', id: key }) : undefined
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
