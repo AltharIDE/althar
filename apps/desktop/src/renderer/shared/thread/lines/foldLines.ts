@@ -1,7 +1,7 @@
 import type { CheckLogShown, ThreadItem } from '@althar/contracts'
 import { words } from '@althar/words'
 
-import { carriedOn, noticeText, type SettingChangeContent } from '../thread'
+import { type Block, carriedOn, noticeText, type SettingChangeContent } from '../thread'
 
 /*
  * What Althar did between two messages, as one quiet line. A thread's blocks
@@ -17,7 +17,7 @@ import { carriedOn, noticeText, type SettingChangeContent } from '../thread'
  */
 
 type Notice = Extract<ThreadItem, { kind: 'notice' }>['content']
-type Arrival = Extract<ThreadItem, { kind: 'arrival' }>['content']
+type ArrivalBlock = Extract<Block, { kind: 'arrival' }>
 export type Act = keyof typeof words.app.conversation.systemLines.did
 
 interface Link {
@@ -45,8 +45,10 @@ export interface Line {
   readonly act: Act
   /** What it was done to: #1571, v0.9.0, a model. */
   readonly on: ReadonlyArray<string>
-  /** Where each of those is, for those that are links. */
+  /** Where each of those is, for those that are links: which pull request it is, where two repositories each have a #12. */
   readonly links: ReadonlyArray<Link>
+  /** How often the same news came, one after the other. */
+  readonly times: number
   /** When, as an instant; null where its item is kept current and says only when it was made. */
   readonly at: string | null
   /** The one fact that goes with it where it is said on its own: how far the context went. */
@@ -134,9 +136,11 @@ const readNotice = (content: Notice): { readonly act: Act; readonly on: Readonly
   return null
 }
 
-const bare = { links: [], note: null, going: null, more: null } satisfies Partial<Line>
+const bare = { links: [], times: 1, note: null, going: null, more: null } satisfies Partial<Line>
 
-const arrivalLine = (id: string, at: string, arrival: Arrival): Line | null => {
+/** News from the code host, as its block has it: the latest of those that say the same, and how often it came. */
+const arrivalLine = (block: ArrivalBlock): Line | null => {
+  const { id, when: at, arrival, count: times } = block
   const name = refIn(arrival.where) ?? arrival.where
   const links = arrival.url === null ? [] : [{ label: name, url: arrival.url }]
   const whole = (text: string, logs?: ReadonlyArray<CheckLogShown>): LineMore => ({
@@ -150,7 +154,7 @@ const arrivalLine = (id: string, at: string, arrival: Arrival): Line | null => {
     case 'closed':
     case 'ready': {
       const text = words.app.conversation.systemLines.arrived[arrival.kind](arrival.from, arrival.where)
-      return { ...bare, id, at, act: arrival.kind, on: [name], links, more: arrival.from === null ? null : whole(text) }
+      return { ...bare, id, at, times, act: arrival.kind, on: [name], links, more: arrival.from === null ? null : whole(text) }
     }
     case 'checks': {
       const failed = (arrival.failed ?? 0) > 0
@@ -164,6 +168,7 @@ const arrivalLine = (id: string, at: string, arrival: Arrival): Line | null => {
         ...bare,
         id,
         at,
+        times,
         act: failed ? 'checksFailed' : 'checksPassed',
         on: [name],
         links,
@@ -198,12 +203,12 @@ const compactionLine = (id: string, at: string, content: Notice): Line => {
   }
 }
 
+const isArrival = (block: { readonly kind: string }): block is ArrivalBlock => block.kind === 'arrival'
+
 /** An item as a small line, where it is one that went as it should, or may yet be found to have. */
-export const lineOf = (item: ThreadItem): Line | null => {
+const lineOf = (item: ThreadItem): Line | null => {
   const { id, createdAt: at } = item
   switch (item.kind) {
-    case 'arrival':
-      return arrivalLine(id, at, item.content)
     case 'merge_line': {
       const { rows } = item.content
       if (rows.length === 0 || rows.some((row) => row.state !== 'merged')) return null
@@ -254,12 +259,6 @@ export const lineOf = (item: ThreadItem): Line | null => {
   }
 }
 
-/** What went wrong, and what after it, on the same thing, says it came right: until then it stands in the open. */
-const CAME_RIGHT: Partial<Record<Act, ReadonlyArray<Act>>> = {
-  // The agent went on without it, once its service answered again.
-  compactingFailed: ['compacted', 'reconnected', 'carriedOn'],
-  checksFailed: ['checksPassed'],
-}
 /** What a later line makes old news, so the summary leaves it out; the row for it stays. */
 const OVER: Partial<Record<Act, ReadonlyArray<Act>>> = {
   compactingFailed: ['compacted'],
@@ -274,15 +273,48 @@ const OVER: Partial<Record<Act, ReadonlyArray<Act>>> = {
   model: ['model'],
   effort: ['effort'],
 }
+/** Those said of one pull request, which only news of that same one makes old: two repositories can each have a #12. */
+const OF_ONE = new Set<Act>(['checksFailed', 'checksPassed', 'queued', 'willMerge'])
 
-const settledBy = (by: ReadonlyArray<Act> | undefined, line: Line, after: ReadonlyArray<Line>): boolean =>
-  by !== undefined &&
-  after.some(
-    (later) =>
-      by.includes(later.act) &&
-      later.going === null &&
-      (later.act === line.act || line.on.length === 0 || later.on.length === 0 || line.on.every((one) => later.on.includes(one))),
+/** Whether a later line is about every pull request this one is, by where each is; one whose address isn't known never matches. */
+const sameOnes = (line: Line, later: Line): boolean =>
+  line.links.length > 0 &&
+  line.links.length >= line.on.length &&
+  line.links.every(({ url }) => later.links.some((link) => link.url === url))
+
+const isOver = (line: Line, after: ReadonlyArray<Line>): boolean => {
+  const by = OVER[line.act]
+  return (
+    by !== undefined &&
+    after.some((later) => by.includes(later.act) && later.going === null && (!OF_ONE.has(line.act) || sameOnes(line, later)))
   )
+}
+
+/** Why a compaction failed, in its agent's words, where that was the connection. */
+const UNREACHED = /\bconnect|\bnetwork\b|\bECONN|\bENOTFOUND\b|\bETIMEDOUT\b/i
+
+/**
+ * Whether what went wrong came right before the next message; until then it stands in the open. Failed checks, once they
+ * pass on the same pull request. A compaction, once one goes through, or where the lost connection was all that failed it
+ * and is back: lost before it, its reason the connection, back after it.
+ */
+const cameRight = (line: Line, before: ReadonlyArray<Line>, after: ReadonlyArray<Line>): boolean => {
+  switch (line.act) {
+    case 'checksFailed':
+      return isOver(line, after)
+    case 'compactingFailed':
+      return (
+        isOver(line, after) ||
+        (line.more?.kind === 'said' &&
+          UNREACHED.test(line.more.text) &&
+          before.findLast(({ act }) => act === 'lost' || BACK.has(act))?.act === 'lost' &&
+          after.some(({ act }) => BACK.has(act)))
+      )
+    default:
+      return true
+  }
+}
+const BACK = new Set<Act>(['reconnected', 'carriedOn'])
 
 /** A run of lines in the few words its line says: each thing once, with all it was done to, what is old news left out. */
 export const summaryOf = ({ lines, now }: Pick<LinesBlock, 'lines' | 'now'>): string => {
@@ -291,7 +323,7 @@ export const summaryOf = ({ lines, now }: Pick<LinesBlock, 'lines' | 'now'>): st
   lines.forEach((line, at) => {
     // What goes on now says itself, as a service that failed does with when it is tried again.
     if (line.going !== null || (line.act === 'retried' && now !== null)) return
-    if (settledBy(OVER[line.act], line, lines.slice(at + 1))) return
+    if (isOver(line, lines.slice(at + 1))) return
     // Placed by the last of it: merged in two goes, it says so once, at the second.
     const known = done.get(line.act) ?? { on: new Set<string>(), times: 0 }
     done.delete(line.act)
@@ -306,7 +338,8 @@ export const wordsOf = (line: Line): string => {
   const said = words.app.conversation.systemLines
   if (line.going !== null) return line.going
   const did = said.sentence([said.did[line.act](line.on, 1)])
-  return line.note === null || line.note === '' ? did : said.noted(did, line.note)
+  const noted = line.note === null || line.note === '' ? did : said.noted(did, line.note)
+  return line.times > 1 ? said.noted(noted, said.times(line.times)) : noted
 }
 
 /**
@@ -337,11 +370,10 @@ export const foldLines = <B extends { readonly kind: string; readonly id: string
   const flush = () => {
     const all = run
     run = []
+    const lines = all.map(({ line }) => line)
     all.forEach((one, at) => {
       const { line } = one
-      const right = CAME_RIGHT[line.act]
-      const after = all.slice(at + 1).map((later) => later.line)
-      if (right === undefined || settledBy(right, line, after)) run.push(one)
+      if (cameRight(line, lines.slice(0, at), lines.slice(at + 1))) run.push(one)
       else {
         close()
         out.push(one.block)
@@ -351,7 +383,7 @@ export const foldLines = <B extends { readonly kind: string; readonly id: string
   }
   for (const block of blocks) {
     const item = SMALL.has(block.kind) ? byId.get(block.id) : undefined
-    const line = item === undefined ? null : lineOf(item)
+    const line = isArrival(block) ? arrivalLine(block) : item === undefined ? null : lineOf(item)
     if (line !== null) run.push({ block, line })
     else {
       flush()

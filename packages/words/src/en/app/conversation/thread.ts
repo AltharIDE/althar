@@ -150,6 +150,8 @@ const systemLines = {
   },
   /** One thing on its own, with the one fact that goes with it: "Compacted the context · 412k → 38k tokens". */
   noted: (did: string, note: string) => `${did} · ${note}`,
+  /** How often the same news came, one after the other: "Checks passed on #12 · 3×". */
+  times: (n: number) => `${number(n)}×`,
   did: {
     lost: (on: ReadonlyArray<string>) => (on.length === 0 ? 'lost the connection' : `lost the connection to ${list(on)}`),
     retried: (on: ReadonlyArray<string>) => (on.length === 0 ? 'tried again' : `tried ${list(on)} again`),

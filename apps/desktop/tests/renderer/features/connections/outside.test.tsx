@@ -671,6 +671,41 @@ describe('the thread, reaching outside', () => {
     expect(screen.getByText(/^Merged/, { selector: 'span' }).textContent).toBe('Merged #12')
   })
 
+  it('keeps failed checks in the open until they pass on the same pull request, then says both in one line', async () => {
+    const thread = snapshot()
+    const checks = (failing: ReadonlyArray<string>, repository: string) =>
+      items.arrival({
+        kind: 'checks',
+        from: null,
+        text: null,
+        passed: 1,
+        failed: failing.length,
+        failing: [...failing],
+        url: `https://github.com/kestrel/${repository}/pull/12`,
+      })
+    let current = { ...thread, items: [...thread.items, checks(['test'], 'api')] }
+    const { client, emit } = fakeClient({
+      getThread: vi.fn(async () => current),
+      getThreadItem: vi.fn(async () => current.items.at(-1) as ThreadItem),
+    })
+    const hear = (item: ThreadItem) => {
+      current = { ...current, items: [...current.items, item] }
+      act(() => emit(changed('thread_item', item.id)))
+    }
+    withServices(<Task />, client)
+    expect(await screen.findByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    // Another repository's #12 passes: this one's failure stays where it was.
+    hear(checks([], 'web'))
+    expect(await screen.findByText(/^Checks passed on/)).toBeTruthy()
+    expect(screen.getByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    hear(checks([], 'api'))
+    const line = await screen.findByRole('button', { name: 'Checks passed on #12' })
+    expect(screen.queryByText('1 of 2 checks failed on PR #12')).toBeNull()
+    await userEvent.click(line)
+    await userEvent.click(screen.getByRole('button', { name: /^Checks failed on #12/ }))
+    expect(screen.getByText('Failed: test')).toBeTruthy()
+  })
+
   it('reads a pasted link as its key, with its card in the message it came in', async () => {
     const { client } = fakeClient({
       getThread: vi.fn(async (): Promise<ThreadSnapshot> =>

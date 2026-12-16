@@ -256,7 +256,15 @@ export type Block =
     }
   | { readonly kind: 'card'; readonly id: string; readonly card: TaskCardContent }
   /** Something heard from outside: a comment on the task's pull request, its checks, its merge. */
-  | { readonly kind: 'arrival'; readonly id: string; readonly at: string; readonly arrival: ArrivalContent; readonly count: number }
+  | {
+      readonly kind: 'arrival'
+      readonly id: string
+      readonly at: string
+      /** When it was heard, as an instant: the latest of them, where several say the same. */
+      readonly when: string
+      readonly arrival: ArrivalContent
+      readonly count: number
+    }
   /** A question an agent asked the person, standing on its own, as the turn waited on it: answered where it is. */
   | { readonly kind: 'question'; readonly id: string; readonly at: string; readonly question: QuestionContent }
   /** A run of the project Althar started, where it was asked for (ADR-023). */
@@ -967,6 +975,7 @@ export const blocksOf = (
           kind: 'arrival',
           id: item.id,
           at: ago(item.createdAt),
+          when: item.createdAt,
           arrival: item.content,
           count: 1,
         })

@@ -41,8 +41,14 @@ const compacted = (status: 'in_progress' | 'completed' | 'failed', more: Partial
   said('Context compacted.', { role: 'compacted', compaction: { status, summary: 'We were on the retry.' }, ...more })
 const lost = () => said('Lost the connection to Anthropic.', { description: 'No HTTP response.' })
 const back = () => said('The connection is back.')
-const checks = (failing: ReadonlyArray<string>) =>
-  items.arrival({ kind: 'checks', from: null, text: null, passed: 2, failed: failing.length, failing: [...failing] })
+type Arrival = Extract<ThreadItem, { kind: 'arrival' }>['content']
+const API = 'https://github.com/kestrel/api/pull/12'
+const WEB = 'https://github.com/kestrel/web/pull/12'
+const checks = (failing: ReadonlyArray<string>, more: Partial<Arrival> = {}) =>
+  items.arrival({ kind: 'checks', from: null, text: null, url: API, passed: 2, failed: failing.length, failing: [...failing], ...more })
+/** A compaction that failed as its agent couldn't reach its service, and one that failed for a reason of its own. */
+const unreached = () => failedFor('Error during compaction: API Error: Unable to connect to API: SSL certificate hostname mismatch')
+const failedFor = (error: string) => compacted('failed', { compaction: { status: 'failed', error } })
 
 const chat = (thread: ReadonlyArray<ThreadItem>) =>
   foldLines(
@@ -77,6 +83,9 @@ describe('what stands between two messages', () => {
   it('says each thing once, with all it was done to, and leaves out what a later one made old news', () => {
     expect(reads(chat([kept(1), kept(2), queued(1), queued(2)]))).toEqual(['Kept 2 errands, queued #1 and #2'])
     expect(reads(chat([queued(1), queued(2), merged(1)]))).toEqual(['Queued #2, merged #1'])
+    // Another repository's #12 being merged says nothing of this one's.
+    const elsewhere = items.arrival({ kind: 'merged', from: null, text: null, url: WEB })
+    expect(reads(task([checks([]), elsewhere]))).toEqual(['Checks passed on #12, merged #12'])
     expect(reads(task([lost(), back()]))).toEqual(['Reconnected'])
     // Each is still a row of what it opens to.
     expect(linesIn(task([lost(), back()]))[0]?.lines.map((line) => line.act)).toEqual(['lost', 'reconnected'])
@@ -145,9 +154,31 @@ describe('what stays in the open', () => {
     expect(reads(task([checks(['test']), items.says('Fixed.'), checks([])]))).toEqual(['arrival', 'round', 'Checks passed on #12'])
   })
 
-  it('a compaction that failed, until the agent went on', () => {
-    expect(reads(task([lost(), compacted('failed')]))).toEqual(['Lost the connection to Anthropic', 'compacted'])
-    expect(reads(task([lost(), compacted('failed'), back()]))).toEqual(['Couldn’t compact the context, reconnected'])
+  it('failed checks, whatever another repository’s pull request of the same number did', () => {
+    expect(reads(task([checks(['test']), checks([], { url: WEB })]))).toEqual(['arrival', 'Checks passed on #12'])
+    expect(reads(task([checks(['test']), checks([], { url: WEB }), checks([])]))).toEqual(['Checks passed on #12'])
+    // Whose they are isn't known: they stay.
+    expect(reads(task([checks(['test'], { url: null }), checks([])]))).toEqual(['arrival', 'Checks passed on #12'])
+    expect(reads(task([checks(['test']), checks([], { url: null })]))).toEqual(['arrival', 'Checks passed on #12'])
+  })
+
+  it('a compaction that failed, until one goes through', () => {
+    expect(reads(task([failedFor('The context is too long.'), compacted('completed')]))).toEqual(['Compacted the context'])
+    expect(reads(task([failedFor('The context is too long.'), compacted('in_progress')]))).toEqual(['compacted', ''])
+  })
+
+  it('a compaction the lost connection failed, until that is back', () => {
+    expect(reads(task([lost(), unreached()]))).toEqual(['Lost the connection to Anthropic', 'compacted'])
+    expect(reads(task([lost(), unreached(), back()]))).toEqual(['Couldn’t compact the context, reconnected'])
+  })
+
+  it.each([
+    ['for a reason of its own', () => [lost(), failedFor('The context is too long.'), back()]],
+    ['for a reason it didn’t say', () => [lost(), compacted('failed'), back()]],
+    ['with no connection lost before it', () => [unreached(), back()]],
+    ['after the connection was back', () => [lost(), back(), unreached(), lost(), back()]],
+  ])('a compaction that failed %s, though the connection came back', (_why, thread) => {
+    expect(reads(task(thread()))).toContain('compacted')
   })
 
   it('one change to a setting alone, with its Undo; among others, a row that has it', () => {
@@ -191,10 +222,23 @@ describe('a line, drawn', () => {
 
   it('opens a compaction that failed to why, in the agent’s words', async () => {
     const error = 'Error during compaction: API Error: Unable to connect to API'
-    show([lost(), compacted('failed', { compaction: { status: 'failed', error } }), back()])
+    show([lost(), failedFor(error), back()])
     await userEvent.click(screen.getByRole('button', { name: 'Couldn’t compact the context, reconnected' }))
     await userEvent.click(screen.getByRole('button', { name: /^Couldn’t compact the context(?!,)/ }))
     expect(screen.getByText(error)).toBeTruthy()
+  })
+
+  it('says the same news once, as it last came, with how often', async () => {
+    const first = checks([])
+    const last = { ...checks([], { optional: ['e2e (windows)'] }), createdAt: '2026-12-16T21:07:00.000Z' }
+    const [line] = linesIn(task([first, last]))
+    expect(line?.lines).toMatchObject([{ id: first.id, at: last.createdAt, times: 2 }])
+    show([first, last, kept(1)])
+    await userEvent.click(screen.getByRole('button', { name: 'Checks passed on #12, kept an errand' }))
+    const [row] = screen.getAllByRole('listitem')
+    expect(row?.querySelector('time')?.dateTime).toBe(last.createdAt)
+    await userEvent.click(within(row!).getByRole('button', { name: /^Checks passed on #12 · 2×/ }))
+    expect(within(row!).getByText(/e2e \(windows\)/)).toBeTruthy()
   })
 
   it('opens one thing alone to the whole of it, with no list of one', async () => {
