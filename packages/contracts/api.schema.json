@@ -5734,6 +5734,16 @@
             {
               "additionalProperties": true,
               "properties": {
+                "errand": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "head": {
                   "anyOf": [
                     {

@@ -425,6 +425,15 @@ const note = (projectId: string, subject: string, kind: string, id: string, payl
     return (inserted?.n ?? 0) > 0
   })
 
+/** Why a repository can't merge the way asked for, in words; undefined where it can, or no way was asked for. */
+const notAllowed = (
+  repository: { readonly path: ReadonlyArray<string>; readonly merges: ReadonlyArray<string> },
+  method: string | undefined,
+): string | undefined =>
+  method === undefined || repository.merges.length === 0 || repository.merges.includes(method)
+    ? undefined
+    : `${repository.path.join('/')} doesn’t allow ${method}: it allows ${repository.merges.join(', ')}.`
+
 /**
  * Notes where a step stands, as it changes, and tells its task's card to read it again: the card's words come from it
  * (errandWords), and nothing else need change on the task when only this does. With why it can't go on, where it can't, and
@@ -1512,6 +1521,12 @@ export class MergeLine extends Context.Service<
           const own = asked.pull_request === undefined ? yield* provide(ownPullRequests(access)) : undefined
           // Its task's, all of them: kept as one errand, which merges them one after another in the order its card shows.
           if (own !== undefined && own.urls.length > 1 && access.taskId !== null) {
+            // The way the person asked for is theirs to change, never Althar's: refused before anything is kept.
+            for (const url of asked.method === undefined ? [] : own.urls) {
+              const { repository } = yield* provide(placeOf(access.projectId, url))
+              const not = notAllowed(repository, asked.method)
+              if (not !== undefined) return yield* refused(not)
+            }
             const errandId = yield* errands.keep(access, asked.message, [
               {
                 key: STEP,
@@ -1576,8 +1591,8 @@ export class MergeLine extends Context.Service<
               return yield* step(access, waiting)
             }
           const method = asked.method ?? repository.merges[0] ?? 'merge'
-          if (repository.merges.length > 0 && !repository.merges.includes(method))
-            return yield* refused(`${repository.path.join('/')} doesn’t allow ${method}: it allows ${repository.merges.join(', ')}.`)
+          const not = notAllowed(repository, method)
+          if (not !== undefined) return yield* refused(not)
           const way = yield* waysOf(host, repository, change.target)
           const [task] = yield* provide(
             Effect.flatMap(
@@ -1989,19 +2004,22 @@ export class MergeLine extends Context.Service<
           const all = yield* errandTaskPulls(projectId, kept.taskId)
           if (all.length === 0) return
           const open = all.filter((pull) => pull.change.state === 'open')
+          const holdTask = (why: string) =>
+            errands
+              .pause({ role: 'coordinator', projectId, threadId: kept.threadId, taskId: null, sessionId: '' }, kept.errandId, why)
+              .pipe(Effect.asVoid)
+          // Those in already, by whoever: kept with the errand as its merges are named, so a step after them, a tag in any of their
+          // repositories, still finds its own.
+          const landed = all.filter((pull) => pull.change.state === 'merged')
           if (open.length === 0) {
-            // All in already, by whoever: bound as it is, the line settles it as done.
-            const merged = all.findLast((pull) => pull.change.state === 'merged')
+            // All in already: the last is bound as it is, and the line settles it as done.
+            const merged = landed.pop()
             if (merged === undefined)
-              return yield* errands
-                .pause(
-                  { role: 'coordinator', projectId, threadId: kept.threadId, taskId: null, sessionId: '' },
-                  kept.errandId,
-                  all.length > 1
-                    ? 'The task’s pull requests were closed before their merge.'
-                    : 'The task’s pull request was closed before its merge step.',
-                )
-                .pipe(Effect.asVoid)
+              return yield* holdTask(
+                all.length > 1
+                  ? 'The task’s pull requests were closed before their merge.'
+                  : 'The task’s pull request was closed before its merge step.',
+              )
             open.push(merged)
           }
           const label = (pull: (typeof all)[number]) => nameOf({ number: pull.number, words: pull.host.words })
@@ -2032,16 +2050,19 @@ export class MergeLine extends Context.Service<
             })
           }
           const asked = JSON.parse(kept.request) as { method?: typeof MergeMethod.Type; now?: boolean }
+          // The way asked for is part of what the person asked: where one of the repositories doesn't allow it, none is merged, in
+          // another way least of all, and the person is told, to ask again.
+          for (const pull of open) {
+            const not = notAllowed(pull.repository, asked.method)
+            if (not === undefined || pull.change.state !== 'open') continue
+            yield* standAt(projectId, kept, 'unbound', { url: pull.url })
+            return yield* holdTask(not)
+          }
           const bound = ready.map((pull) => {
             const request: MergeRequest = {
               repository: `${pull.host.product}:${pull.repository.path.join('/')}`,
               number: pull.number,
-              // The way asked for, where its repository allows it: one of several may not.
-              method:
-                asked.method !== undefined &&
-                (ready.length === 1 || pull.repository.merges.length === 0 || pull.repository.merges.includes(asked.method))
-                  ? asked.method
-                  : (pull.repository.merges[0] ?? 'merge'),
+              method: asked.method ?? pull.repository.merges[0] ?? 'merge',
               now: asked.now === true,
               title: pull.change.title,
             }
@@ -2100,6 +2121,7 @@ export class MergeLine extends Context.Service<
                   head: step.head,
                   branch: step.targetBranch,
                   request,
+                  ...(index === 0 && landed.length > 0 ? { landed: landed.map((one) => one.url) } : {}),
                 })
               }
               if (later.length > 0)

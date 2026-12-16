@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChangeSummary, ShipRoute, ShipUnderWay, ThreadSnapshot } from '@althar/contracts'
 
 import { useWhenGreen } from '../../../../src/renderer/data/whenGreen'
-import { Outputs } from '../../../../src/renderer/features/task/Outputs'
+import { latestOf, Outputs } from '../../../../src/renderer/features/task/Outputs'
 import { mergeWaitOf, shipNow } from '../../../../src/renderer/features/task/outputs/mergeWait'
 import { statusOf } from '../../../../src/renderer/features/task/TaskView'
 import { change, fakeClient, snapshot } from '../../../fixtures'
@@ -54,7 +54,7 @@ function Held({ snap, routeShip }: { snap: ThreadSnapshot; routeShip: (route: Sh
       waiting: green.waiting,
       back: green.back,
       onPress: (url, head) => green.press('t1', url, head),
-      onLeave: (url) => green.leave('t1', url),
+      onLeave: (url) => green.leave('t1', url, snap.task.changes),
     },
     ship,
     snap.task.changes,
@@ -173,7 +173,7 @@ describe('one merge wait, from Don’t merge on', () => {
       failing: [],
       list: [{ name: 'test', state: 'passed' as const, summary: null }],
     }
-    const waits = (head: string) => ({ whenGreen: { state: 'waiting' as const, head } })
+    const waits = (head: string, errand = 'errand_both') => ({ whenGreen: { state: 'waiting' as const, head, errand } })
     const both = (first: Partial<ChangeSummary> = {}, second: Partial<ChangeSummary> = {}) => [
       pr('api', 1, { checks: passed, ...waits('head-1'), ...first }),
       pr('web', 2, { checks: passed, ...waits('head-2'), ...second }),
@@ -196,7 +196,35 @@ describe('one merge wait, from Don’t merge on', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
       expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
       expect(screen.queryByText(/Merges (next|after)/)).toBeNull()
+      expect(header()).toBe('Ready to accept')
+      // Asked once, of the one merge they are both of.
+      await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(1))
+      expect(client.leaveMergeLine).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://github.com/kestrel/api/pull/1' }))
+    })
+
+    it('leaves one asked for on its own waiting, with a Don’t merge of its own next', async () => {
+      const client = unanswered()
+      const changes = both(waits('head-1', 'errand_api'), waits('head-2', 'errand_web'))
+      withServices(<Held snap={task({ step: 'merging', changes })} routeShip={vi.fn()} />, client)
+      // Neither waits for the other, so neither is said to.
+      expect(screen.queryByText(/Merges after/)).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(1))
+      expect(header()).toBe('Merging')
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
       await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(2))
+      expect(client.leaveMergeLine).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'https://github.com/kestrel/web/pull/2' }))
+      expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
+      expect(header()).toBe('Ready to accept')
+    })
+
+    it('shows one that replaces a closed one in its place, where the merge takes it', () => {
+      const closed = pr('api', 1, { state: 'closed', whenGreen: undefined })
+      const changes = [closed, pr('web', 2, { checks: passed, ...waits('head-2') }), pr('api', 3, { checks: passed, ...waits('head-3') })]
+      expect(latestOf(changes).latest.map((one) => one.number)).toEqual([3, 2])
+      withServices(<Held snap={task({ step: 'merging', changes })} routeShip={vi.fn()} />, unanswered())
+      expect(stops()[0]).not.toMatch(/Merges after/)
+      expect(stops()[1]).toMatch(/Merges after api/)
     })
 
     it('says one merged and the other in its queue, with Don’t merge for the one left', () => {

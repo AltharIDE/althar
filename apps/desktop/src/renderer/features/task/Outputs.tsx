@@ -1,4 +1,4 @@
-import type { ChangeSummary, ChangedFile, ThreadSnapshot } from '@althar/contracts'
+import { byChange, type ChangeSummary, changeKeyOf, type ChangedFile, type ThreadSnapshot } from '@althar/contracts'
 import { doing, type Doing } from './outputs/actions'
 import { Failure } from './Failure'
 import type { ErrorMore } from './useTask'
@@ -230,8 +230,7 @@ export function Outputs({
     /** Why it came back without merging, or why the press was refused. */
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
-    /** Don't merge, for every one named: those that wait as one merge go at one press. */
-    readonly onLeave: (...urls: ReadonlyArray<string>) => void
+    readonly onLeave: (url: string) => void
     /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
     readonly shipMerges?: boolean
     /** Its Ship waits to merge, its home not saying on which of several: one wait for the task, called off by `onLeaveShip`. */
@@ -520,13 +519,12 @@ export function Outputs({
     const refusedAt = error === null ? null : mergeRefused
     // Merge when checks pass that came back: why, on its own stop, until it is pressed again.
     const backOf = (one: ChangeSummary) => (one.state === 'open' ? (whenGreen?.back(one) ?? null) : null)
-    // Several waiting to merge go one after another: the first says what it waits on, and each after it waits for the one before,
-    // unless something of its own stands in its way, which its line says.
-    const firstWaiting = whenGreen === undefined ? -1 : open.findIndex((one) => whenGreen.waiting(one))
+    // Several asked for as one merge go one after another: the first says what it waits on, and each after it waits for the one
+    // before, unless something of its own stands in its way, which its line says. One asked for on its own waits for none.
     const waitsAfter = (one: ChangeSummary, i: number) =>
-      firstWaiting !== -1 &&
-      i > firstWaiting &&
       whenGreen?.waiting(one) === true &&
+      one.whenGreen?.errand !== undefined &&
+      open.slice(0, i).some((before) => before.whenGreen?.errand === one.whenGreen?.errand && whenGreen.waiting(before)) &&
       one.queued !== true &&
       !one.draft &&
       one.conflicts !== true &&
@@ -580,21 +578,20 @@ export function Outputs({
     // The next to merge, its checks still running, is the one Merge when checks pass schedules, so they still merge in order;
     // pressed, wherever, it waits there with Don't merge beside it, and the rest after it.
     // Its one merge wait is on the next, or on a later one its Ship waits on while the next is in its host's queue.
-    const waiting = whenGreen === undefined ? [] : left.filter((one) => whenGreen.waiting(one))
-    const [waits] = waiting
-    // Don't merge is for all that wait here: one merge of the task's, shown as one wait.
-    const leaveAll = () => whenGreen?.onLeave(...waiting.map((one) => one.url))
+    // Don't merge is for that one merge, with the others it covers (`useWhenGreen`): one asked for on its own goes on waiting,
+    // and is here next, with a Don't merge of its own.
+    const waits = whenGreen === undefined ? undefined : left.find((one) => whenGreen.waiting(one))
     const green =
       next === undefined || whenGreen === undefined ? null : waits === undefined && whenGreen.shipWaitsUnnamed === true ? (
         // Its Ship waits on one of them its home doesn't name: the wait is the task's, and so is Don't merge.
         <ChecksWait key="green" checks={[]} onLeave={() => whenGreen.onLeaveShip?.()} />
       ) : waits !== undefined ? (
         waits.queued === true ? (
-          <Button key="green" variant="quiet" onClick={leaveAll}>
+          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(waits.url)}>
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={leaveAll} />
+          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={() => whenGreen.onLeave(waits.url)} />
         )
       ) : standing &&
         whenGreen.shipMerges !== true &&
@@ -961,15 +958,13 @@ const PAGE_HOSTS: ReadonlyArray<readonly [RegExp, string]> = [
  */
 export const latestOf = (changes: ReadonlyArray<ChangeSummary>) => {
   // By the change each belongs to, where the task has several in a repository; else by repository, as before.
-  const byRepository = new Map<string, Array<ChangeSummary>>()
-  for (const change of changes) {
-    const where = change.change?.id ?? change.slug ?? change.repository
-    byRepository.set(where, [...(byRepository.get(where) ?? []), change])
-  }
-  const latest = [...byRepository.values()].flatMap((all) => {
-    const one = all.find((change) => change.state === 'open') ?? all.at(-1)
-    return one === undefined ? [] : [one]
-  })
+  // A merge of the whole task goes in this order too (`byChange`).
+  const latest = byChange(changes, (one) => changeKeyOf({ changeId: one.change?.id, slug: one.slug, repository: one.repository })).flatMap(
+    (all) => {
+      const one = all.find((change) => change.state === 'open') ?? all.at(-1)
+      return one === undefined ? [] : [one]
+    },
+  )
   return { latest, earlier: changes.filter((change) => !latest.includes(change)).toReversed() }
 }
 

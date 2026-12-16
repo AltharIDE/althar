@@ -518,8 +518,12 @@ are the same call:
   draft, the sweep binds it (`bindTaskMerge`): a step for each, in the order
   its card shows them, each at the head it has then. One stacked on another
   is left as a step that still names the task, and is bound once the one
-  below is in and it goes where that went. `task_merged`, and a tag of
-  `task:<slug>`, wait until all of them are in.
+  below is in and it goes where that went. The card and the line share the
+  order (`byChange` in the contract), so a pull request that replaces a closed
+  one merges in its place. A way to merge the person asked for that one of the
+  repositories doesn't allow merges none of them: the errand goes on hold and
+  says which. `task_merged`, and a tag of `task:<slug>`, wait until all of them
+  are in, those that were in before the errand named any included.
 - **A kept merge that can't go on** (it can't be bound, it is on hold, or
   the host refused it) never stands as under way: `whenGreen` reads
   `sent_back` with why, so the task is the person's, its change card says

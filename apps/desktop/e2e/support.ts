@@ -1,5 +1,16 @@
 import type { ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -597,4 +608,20 @@ export const toConversation = async (page: Page) => {
     .getByRole('radiogroup', { name: 'Face' })
     .getByRole('radio', { name: /Conversation/ })
     .click()
+}
+
+/** The worktree Althar made for a repository of a task, by the task's slug and the repository's name: a folder with its `.git`, under the task's folder. */
+export const worktreeOf = (home: string, task: string, name: string): string => {
+  const look = (path: string, depth: number, inTask: boolean): string | undefined => {
+    if (depth > 6 || !existsSync(path)) return undefined
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const inside = join(path, entry.name)
+      if (inTask && entry.name === name && existsSync(join(inside, '.git')) && statSync(join(inside, '.git')).isFile()) return inside
+      const found = look(inside, depth + 1, inTask || entry.name === task)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return look(join(home, 'worktrees'), 0, false) ?? ''
 }

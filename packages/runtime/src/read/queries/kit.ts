@@ -372,7 +372,7 @@ export const queriesKit = Effect.gen(function* () {
         partOf: number
       }>`
         SELECT id, kind, product, ref, key, url, snapshot, listening, connection_id, part_of FROM external_links WHERE task_id = ${taskId}
-        ORDER BY created_at`
+        ORDER BY created_at, rowid`
       const issueRows = links.filter((link) => link.kind === 'issue')
       const issueRow = issueRows[0]
       const summaryOf = (issueRow: (typeof links)[number]): IssueSummary | null => {

@@ -29,6 +29,7 @@ export const whenGreenOf = (url: string, taskId: string, short: string) =>
     if (open !== undefined)
       return {
         state: 'waiting' as const,
+        errand: open.errandId,
         ...(open.head === null ? {} : { head: open.head }),
         ...(last?.state === 'asked' && last.press != null
           ? { press: last.press }

@@ -658,9 +658,10 @@ nobody saw; an errand's merge takes the head that went green.
 **A task's merge is of all its pull requests.** "Merge it once it's green"
 on a task with several open merges each in turn, in the order its card shows
 them, a stacked one once the one below it is in; a step kept after it, a tag
-say, waits until all of them are in. A kept merge that can't go on hides
-nothing: the task is back with the person, its change card says what is
-stuck, and Merge is there to press.
+say, waits until all of them are in. Asked for in a way one of the
+repositories doesn't allow, none is merged, and never in another way. A kept
+merge that can't go on hides nothing: the task is back with the person, its
+change card says what is stuck, and Merge is there to press.
 
 The window's Merge also follows the host's queue by default, including for an
 admin who can bypass it. Where GitHub explicitly permits this viewer to bypass

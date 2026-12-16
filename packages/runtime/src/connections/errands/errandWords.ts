@@ -32,7 +32,7 @@ export interface ErrandRecord {
   readonly why?: string | null | undefined
   /** Whether what it waits for of its task (a settled review, passing checks) has come; absent where it waits for nothing such. */
   readonly due?: boolean | undefined
-  /** An earlier step of its errand can't go on, so neither does this one. */
+  /** A step before it in its errand isn't a merge on its way (a tag, an approval, a merge held or stuck), so neither is this one. */
   readonly blocked?: boolean | undefined
   /** The step in a few plain words, as the agent that kept it put it, and its tool's arguments, where they name a tag. */
   readonly says?: string | null | undefined
@@ -198,7 +198,7 @@ const CARRIED = new Set([
   'merged',
 ])
 
-export const standsGoing = (stands: string): boolean => CARRIED.has(stands)
+const standsGoing = (stands: string): boolean => CARRIED.has(stands)
 
 /**
  * Whether a kept merge goes on by itself: not on hold, what it waits for of its task come, no earlier step of its errand in
@@ -256,7 +256,8 @@ export const errandCardLines = (
   // Its own pull request's, by its address, or its task's, while that names no pull request yet.
   const isOurs = (errand: ErrandRecord) => change !== null && (sameUrl(errand.target, change.url) || errand.target.startsWith('task:'))
   const rank = (errand: ErrandRecord) => (errand.tool !== MERGE_TOOL ? 2 : isOurs(errand) ? 0 : 1)
-  for (const errand of errands.toSorted((a, b) => rank(a) - rank(b))) {
+  // One after a step that isn't done says nothing: that step does.
+  for (const errand of errands.filter((one) => one.tool !== MERGE_TOOL || one.blocked !== true).toSorted((a, b) => rank(a) - rank(b))) {
     const stuck = isOurs(errand) && !errand.paused && !mergeGoes(errand) ? (errand.why ?? null) : null
     const line =
       stuck !== null
