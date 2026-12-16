@@ -67,19 +67,14 @@ export const fileReads = (
         if (owner.baseCommit === null) return yield* gone(asked)
         return yield* blobPiece(held, owner.path, yield* baseOf(owner.path, owner.baseRef, owner.baseCommit), path, piece)
       }
-      // On a worker, and its folder open there: the home's copy may be behind it. One its worker can't give is the copy's.
+      // On a worker, and its folder open there: the home's copy may be behind it, so what the worker can't give is never taken from it.
       const workerId = yield* taskWorker(taskId)
       const at = { workerId: workerId ?? '', projectId: owner.projectId, worktree: owner.path }
-      const read = config.workers?.readFile
+      const read = config.workers?.readFilePart
       if (workerId !== null && read !== undefined && (config.workers?.holds?.(at) ?? true)) {
-        const there = yield* held
-          .piece(
-            `${workerId}\0${owner.path}\0${path}`,
-            piece,
-            Effect.map(read({ ...at, path }), (file) => ({ version: file.sha256, bytes: file.bytes })),
-          )
-          .pipe(Effect.catch(() => Effect.succeed(null)))
-        if (there !== null) return there
+        const there = yield* read({ ...at, path, offset: piece.offset, length: piece.length })
+        if (there === null) return yield* gone(asked)
+        return { bytes: there.total, version: there.version, bodyBase64: Buffer.from(there.bytes).toString('base64') }
       }
       return yield* diskPiece(join(owner.path, path), [owner.path], piece)
     })

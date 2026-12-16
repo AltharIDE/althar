@@ -101,18 +101,19 @@ describe('the bytes of a file a thread shows', () => {
     }).pipe(Effect.provide(reading())),
   )
 
-  it.live('come from the task’s worker while its folder is open there, and from the home’s copy otherwise', () => {
-    const reads: Array<string> = []
+  it.live('come from the task’s worker a part at a time while its folder is open there, and from the home’s copy once it isn’t', () => {
+    const reads: Array<readonly [string, number, number]> = []
     let open = true
+    const bytes = new TextEncoder().encode('on the worker')
     const workers = {
       holds: () => open,
-      readFile: ({ path }: { readonly path: string }) =>
+      readFilePart: ({ path, offset, length }: { readonly path: string; readonly offset: number; readonly length: number }) =>
         Effect.suspend(() => {
-          reads.push(path)
-          const bytes = new TextEncoder().encode('on the worker')
+          reads.push([path, offset, length])
+          if (path === 'gone.pdf') return Effect.succeed(null)
           return path === 'report.pdf'
-            ? Effect.succeed({ bytes, sha256: createHash('sha256').update(bytes).digest('hex') })
-            : Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'Too large.' }))
+            ? Effect.succeed({ bytes: bytes.subarray(offset, offset + length), total: bytes.length, version: 'v1' })
+            : Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'The worker went away.' }))
         }),
     } as unknown as NonNullable<NonNullable<Parameters<typeof runtime>[2]>['workers']>
     return Effect.gen(function* () {
@@ -129,10 +130,16 @@ describe('the bytes of a file a thread shows', () => {
           (SELECT id FROM actors LIMIT 1), 'accepted', ${at}, ${at} FROM tasks WHERE id = ${taskId}`
       const first = yield* queries.filePiece(threadId, 'report.pdf', undefined, { offset: 0, length: 6 })
       const rest = yield* queries.filePiece(threadId, 'report.pdf', undefined, { offset: 6, length: 20, version: first.version })
-      assert.deepStrictEqual([text(first), text(rest), reads.length], ['on the', ' worker', 1])
-      // One the worker can't give is the home's copy of it, as it last came home.
-      writeFileSync(join(worktree, 'large.mp4'), 'copy')
-      assert.strictEqual(text(yield* queries.filePiece(threadId, 'large.mp4', undefined, WHOLE)), 'copy')
+      assert.deepStrictEqual([text(first), text(rest), first.bytes], ['on the', ' worker', 13])
+      // Only what was asked for crosses the network.
+      assert.deepStrictEqual(reads, [
+        ['report.pdf', 0, 6],
+        ['report.pdf', 6, 20],
+      ])
+      // What came home of it earlier never stands for what the worker has now: it says it can't be read, or is gone.
+      for (const name of ['large.mp4', 'gone.pdf']) writeFileSync(join(worktree, name), 'copy')
+      assert.instanceOf(yield* Effect.flip(queries.filePiece(threadId, 'large.mp4', undefined, WHOLE)), AgentRequestFailed)
+      yield* refused(queries.filePiece(threadId, 'gone.pdf', undefined, WHOLE))
       open = false
       assert.strictEqual(text(yield* queries.filePiece(threadId, 'report.pdf', undefined, WHOLE)), 'after')
     }).pipe(Effect.provide(reading({ workers })))

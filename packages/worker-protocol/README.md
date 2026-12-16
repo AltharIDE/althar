@@ -128,6 +128,10 @@ sequenceDiagram
     W->>H: branch_pushed (pushed, or git's words)
 ```
 
+## The home shows a file of a checkout a part at a time
+
+A viewer in the window reads a file of any size from where the task works. A worker that says so in its hello (`file_parts`) sends the part asked for (`AgentFileRequest.part`, 2 MB at most), with how large the whole file is and a version. The version changes as the file does, so a reader never joins two files into one. The parts a run is asked for wait their turn, one at a time. Where the worker has no such file it says so, and anything else fails the read: the home's older copy never stands in for it. An older worker sends the file whole, up to 16 MB, until the home has updated it.
+
 ## Execution leases
 
 Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.

@@ -25,6 +25,7 @@ import type {
   ThreadItem,
   ThreadSnapshot,
 } from '@althar/contracts'
+import type { AgentRequestFailed } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
 import type { SqlError } from 'effect/sql'
 
@@ -124,7 +125,7 @@ export class Queries extends Context.Service<
       path: string,
       side: FileSide | undefined,
       asked: PieceAsked,
-    ): Effect.Effect<FilePiece, SqlError.SqlError | NotFound | DocumentRefused>
+    ): Effect.Effect<FilePiece, SqlError.SqlError | NotFound | DocumentRefused | AgentRequestFailed>
     /** A piece of a canvas version's entry, from the artifact store. */
     canvasPiece(canvasId: string, number: number, asked: PieceAsked): Effect.Effect<FilePiece, SqlError.SqlError | NotFound>
     /** A task's card, as its board shows it: where it stands and what it makes. */
