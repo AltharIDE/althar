@@ -591,7 +591,8 @@ see it.
 - **Each asked-for step says what it did** in a line: what, which, at which
   head, and the person's words it acted on ("Merged #461 at 9b50d2c:
   'merge the green ones'"). Each rests on a receipt. An errand says what it
-  waits on, and its task's card says so too.
+  waits on in its thread. Its task's card on the board doesn't: its status
+  says where the task stands, and its change card what its merge waits on.
 - **Each step reads before it acts, and skips what's done:** a tag already
   at the commit, a release already out, a pull request merged. A call whose
   answer was lost is read back before it is tried again, so a restart
@@ -634,7 +635,8 @@ another of the project's goes as the coordinator's tools take it.
 **A lead merges and tags on the person's word in its own thread,** as the
 coordinator does: "see it through to merge", "merge once green", "tag it
 after". Its merge is the same `merge_pull_request`, errand and line, its
-task's pull request where it names none, or any other the person asks for.
+task's pull requests, all it has open, where it names none, or any other the
+person asks for.
 Its `push_tag` pushes a tag it made with the person's own git, or has Althar
 make one on the host as the coordinator's does, a task's landed commit
 included; without their word it still asks them on a card. An errand a lead
@@ -652,6 +654,13 @@ the task settles as done.
 `merge_pull_request` merges at the head the agent read, with a method the
 repository allows. A head that moved since is refused, as merging what
 nobody saw; an errand's merge takes the head that went green.
+
+**A task's merge is of all its pull requests.** "Merge it once it's green"
+on a task with several open merges each in turn, in the order its card shows
+them, a stacked one once the one below it is in; a step kept after it, a tag
+say, waits until all of them are in. A kept merge that can't go on hides
+nothing: the task is back with the person, its change card says what is
+stuck, and Merge is there to press.
 
 The window's Merge also follows the host's queue by default, including for an
 admin who can bypass it. Where GitHub explicitly permits this viewer to bypass
@@ -894,6 +903,10 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 16 Dec 2026: one merge asked for on a task covers all its open pull
+  requests, in its card's order; one that is stuck gives the task back with
+  why on its change card; and a task's card on the board says no errand
+  lines, its status alone saying where it stands.
 - 7 Dec 2026: a lead holds back from failed checks while another agent is
   at work on its pull request, a bot having pushed to it, or a bot that
   fixes code having been asked on it, since the failure the lead hasn't

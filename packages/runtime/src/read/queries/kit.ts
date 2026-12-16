@@ -479,7 +479,7 @@ export const queriesKit = Effect.gen(function* () {
                   LIMIT 1`
                     const held = pushing?.get(change.url)
                     const pictures = screenshots.get(change.url)
-                    const green = yield* whenGreenOf(change.url)
+                    const green = yield* whenGreenOf(change.url, taskId, `${change.prefix}${change.number}`)
                     const shown = {
                       ...change,
                       ...(held === undefined ? {} : { pushing: held }),

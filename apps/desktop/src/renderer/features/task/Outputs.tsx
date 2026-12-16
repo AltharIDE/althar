@@ -26,7 +26,7 @@ import { hasOutcome, outcomeOf } from '../../shared/tasks/outcome'
 import { mergeHereLabel } from '../../shared/merges/mergeHere'
 import { type MergeStanding, shownQueued } from '../../data/merges'
 import { productBrand, productName } from '../../shared/words/products'
-import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
+import { checkFailuresOf, offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
 import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
@@ -110,9 +110,13 @@ const tickOf = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck =>
  * every run of it is; where it doesn't name them, a tick for each run. Its `have` and `need` say how many, the ticks
  * agreeing with them; nothing counted where the host doesn't say.
  */
-const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number } => {
+const checksWaitOf = (
+  change: ChangeSummary,
+): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number; passed?: boolean } => {
   const need = change.needs?.find((one) => one.kind === 'checks')
-  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [] }
+  // All of them done, what it waits on is its turn: no wait on its checks is said.
+  const passed = change.checks?.outcome === 'passed'
+  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [], passed }
   const runs = change.checks?.list ?? []
   const checks =
     need.required === undefined
@@ -123,7 +127,7 @@ const checksWaitOf = (change: ChangeSummary): { checks: ReadonlyArray<ChecksWait
             runs.filter((run) => run.name === name),
           ),
         )
-  return { checks, have: need.have ?? 0, need: need.need }
+  return { checks, have: need.have ?? 0, need: need.need, passed }
 }
 
 const reviewModelOf = (snapshot: ThreadSnapshot, agentId: string) =>
@@ -226,7 +230,8 @@ export function Outputs({
     /** Why it came back without merging, or why the press was refused. */
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
-    readonly onLeave: (url: string) => void
+    /** Don't merge, for every one named: those that wait as one merge go at one press. */
+    readonly onLeave: (...urls: ReadonlyArray<string>) => void
     /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
     readonly shipMerges?: boolean
     /** Its Ship waits to merge, its home not saying on which of several: one wait for the task, called off by `onLeaveShip`. */
@@ -515,6 +520,18 @@ export function Outputs({
     const refusedAt = error === null ? null : mergeRefused
     // Merge when checks pass that came back: why, on its own stop, until it is pressed again.
     const backOf = (one: ChangeSummary) => (one.state === 'open' ? (whenGreen?.back(one) ?? null) : null)
+    // Several waiting to merge go one after another: the first says what it waits on, and each after it waits for the one before,
+    // unless something of its own stands in its way, which its line says.
+    const firstWaiting = whenGreen === undefined ? -1 : open.findIndex((one) => whenGreen.waiting(one))
+    const waitsAfter = (one: ChangeSummary, i: number) =>
+      firstWaiting !== -1 &&
+      i > firstWaiting &&
+      whenGreen?.waiting(one) === true &&
+      one.queued !== true &&
+      !one.draft &&
+      one.conflicts !== true &&
+      partedFrom(one) === undefined &&
+      checkFailuresOf(one).failed === 0
     const standingOf = (one: ChangeSummary, i: number): TrackStanding =>
       one.state === 'merged'
         ? 'merged'
@@ -525,7 +542,7 @@ export function Outputs({
             ? 'queued'
             : merging === one.url || mergeStanding?.(one.url) === 'merging'
               ? 'merging'
-              : (at !== -1 && i > at && acting === doing.accept) || mergeAwaits?.(one.url) === true
+              : (at !== -1 && i > at && acting === doing.accept) || mergeAwaits?.(one.url) === true || waitsAfter(one, i)
                 ? 'waiting'
                 : one.queued === true
                   ? 'queued'
@@ -563,18 +580,21 @@ export function Outputs({
     // The next to merge, its checks still running, is the one Merge when checks pass schedules, so they still merge in order;
     // pressed, wherever, it waits there with Don't merge beside it, and the rest after it.
     // Its one merge wait is on the next, or on a later one its Ship waits on while the next is in its host's queue.
-    const waits = whenGreen === undefined ? undefined : left.find((one) => whenGreen.waiting(one))
+    const waiting = whenGreen === undefined ? [] : left.filter((one) => whenGreen.waiting(one))
+    const [waits] = waiting
+    // Don't merge is for all that wait here: one merge of the task's, shown as one wait.
+    const leaveAll = () => whenGreen?.onLeave(...waiting.map((one) => one.url))
     const green =
       next === undefined || whenGreen === undefined ? null : waits === undefined && whenGreen.shipWaitsUnnamed === true ? (
         // Its Ship waits on one of them its home doesn't name: the wait is the task's, and so is Don't merge.
         <ChecksWait key="green" checks={[]} onLeave={() => whenGreen.onLeaveShip?.()} />
       ) : waits !== undefined ? (
         waits.queued === true ? (
-          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(waits.url)}>
+          <Button key="green" variant="quiet" onClick={leaveAll}>
             {mergeButtonText.leave}
           </Button>
         ) : (
-          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={() => whenGreen.onLeave(waits.url)} />
+          <ChecksWait key="green" {...checksWaitOf(waits)} onLeave={leaveAll} />
         )
       ) : standing &&
         whenGreen.shipMerges !== true &&

@@ -98,7 +98,7 @@ const errandsOf = (access: ToolAccess) =>
 
 /** What a task's card says of a merge errand, as its records and the line's last read of it stand. */
 const cardSays = (access: ToolAccess, errandId: string) =>
-  Effect.map(errandRecords(access.projectId, { errandId }), (records) => errandCardLines(records, null))
+  Effect.map(errandRecords({ errandId }), (records) => errandCardLines(records, null))
 
 /** What Althar's news woke the coordinator with, and the lines in its chat. */
 const news = (access: ToolAccess) =>
@@ -1012,7 +1012,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       return fix
     })
 
-  it.live('prompts its lead to keep an errand while there is no pull request and to choose when there are several', () => {
+  it.live('prompts its lead to keep an errand while there is no pull request', () => {
     const { service, pull, did } = leadsHost()
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
@@ -1023,14 +1023,6 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       const message = yield* turn(lead, 'person')
       yield* sql`UPDATE external_links SET listening = 0 WHERE id = ${linkId}`
       assert.include(yield* merge(lead, { message }), `target task:${slug}`)
-      yield* sql`UPDATE external_links SET listening = 1 WHERE id = ${linkId}`
-      const other = pull('Cap retries')
-      yield* sql`INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key,
-        url, snapshot, listening, created_at, updated_at)
-        SELECT ${yield* newId(Ids.externalLink)}, project_id, task_id, connection_id, product, kind, ${String(other)},
-          ${String(other)}, ${String(other)}, ${`${HOST}/meridian/api/pull/${other}`}, snapshot, 1, created_at, updated_at
-        FROM external_links WHERE id = ${linkId}`
-      assert.match(yield* merge(lead, { message }), /Your task has 2 pull requests: say which/)
       assert.deepStrictEqual(did.merged, [])
     }).pipe(Effect.provide(layer(service)))
   })

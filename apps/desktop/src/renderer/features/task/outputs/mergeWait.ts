@@ -54,7 +54,13 @@ export const mergeWaitOf = (
   ship: ShipUnderWay | null,
   changes: ReadonlyArray<ChangeSummary>,
   routeShip: (route: ShipRoute) => void,
-): GreenFor & { readonly shipMerges: boolean; readonly shipWaitsUnnamed: boolean; readonly onLeaveShip: () => void } => {
+): Omit<GreenFor, 'onLeave'> & {
+  /** Don't merge, for each of these at once: those that wait as one merge are called off at one press. */
+  readonly onLeave: (...urls: ReadonlyArray<string>) => void
+  readonly shipMerges: boolean
+  readonly shipWaitsUnnamed: boolean
+  readonly onLeaveShip: () => void
+} => {
   const shipWaitsOn = (change: ChangeSummary) => shipWaitsToMerge(ship) && shipTargets(ship, change, changes)
   const leaveShip = () => {
     if (ship !== null && shipWaitsToMerge(ship)) routeShip({ ...ship.route, far: 'ready' })
@@ -64,12 +70,11 @@ export const mergeWaitOf = (
     waiting,
     back: (change) => (shipWaitsOn(change) ? null : green.back(change)),
     onPress: green.onPress,
-    onLeave: (url) => {
-      const change = changes.find((one) => one.url === url)
-      if (change === undefined) return
-      if (green.waiting(change)) green.onLeave(url)
-      // The Ship's merge stop is one for all it sent to: called off, it stops at ready for each.
-      if (shipWaitsOn(change)) leaveShip()
+    onLeave: (...urls) => {
+      const left = changes.filter((one) => urls.includes(one.url))
+      for (const one of left) if (green.waiting(one)) green.onLeave(one.url)
+      // The Ship's merge stop is one for all it sent to: called off once, it stops at ready for each.
+      if (left.some(shipWaitsOn)) leaveShip()
     },
     shipMerges: ship !== null && ship.route.far === 'merge',
     // Its Ship waits to merge, from a home that doesn't say on which of several: one wait for the task, none of them named.

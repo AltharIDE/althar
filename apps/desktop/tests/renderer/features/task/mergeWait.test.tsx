@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -161,5 +161,72 @@ describe('one merge wait, from Don’t merge on', () => {
     withServices(<Held snap={task({ step: 'publish', changes: [first, second], shipping })} routeShip={routeShip} />, unanswered())
     await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
     expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
+  })
+
+  describe('one merge of a task’s several pull requests', () => {
+    const passed = {
+      outcome: 'passed' as const,
+      passed: 1,
+      failed: 0,
+      running: 0,
+      total: 1,
+      failing: [],
+      list: [{ name: 'test', state: 'passed' as const, summary: null }],
+    }
+    const waits = (head: string) => ({ whenGreen: { state: 'waiting' as const, head } })
+    const both = (first: Partial<ChangeSummary> = {}, second: Partial<ChangeSummary> = {}) => [
+      pr('api', 1, { checks: passed, ...waits('head-1'), ...first }),
+      pr('web', 2, { checks: passed, ...waits('head-2'), ...second }),
+    ]
+    const stops = () =>
+      within(screen.getByRole('list', { name: 'In the order they merge' }))
+        .getAllByRole('listitem')
+        .map((one) => one.textContent ?? '')
+
+    it('says both green as one wait: the first merges next, the other after it, and one Don’t merge leaves both at once', async () => {
+      const client = unanswered()
+      withServices(<Held snap={task({ step: 'merging', changes: both() })} routeShip={vi.fn()} />, client)
+      const [api, web] = stops()
+      expect(api).not.toMatch(/Merges after/)
+      expect(web).toMatch(/Merges after api/)
+      expect(screen.getByText('Merges next')).toBeTruthy()
+      // A wait already over is said nowhere: not here, nor in the header.
+      expect(screen.queryByText(/once checks pass/)).toBeNull()
+      expect(header()).toBe('Merging')
+      await userEvent.click(screen.getByRole('button', { name: 'Don’t merge' }))
+      expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
+      expect(screen.queryByText(/Merges (next|after)/)).toBeNull()
+      await waitFor(() => expect(client.leaveMergeLine).toHaveBeenCalledTimes(2))
+    })
+
+    it('says one merged and the other in its queue, with Don’t merge for the one left', () => {
+      const changes = both({ state: 'merged', whenGreen: undefined }, { queued: true })
+      withServices(<Held snap={task({ step: 'merge_queue', changes })} routeShip={vi.fn()} />, unanswered())
+      const [api, web] = stops()
+      expect(api).toMatch(/Merged/)
+      expect(web).toMatch(/In main’s merge queue|In the merge queue/)
+      expect(screen.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+      expect(screen.queryByText(/once checks pass|Merges next/)).toBeNull()
+    })
+
+    it('says what is stuck once, on the pull request it is stuck on, with Merge there to press', () => {
+      const reason = 'Not merged: GitHub wants an approval first.'
+      const changes = both({ whenGreen: { state: 'sent_back', reason } }, { whenGreen: undefined })
+      withServices(<Held snap={task({ step: null, phase: 'ready', changes })} routeShip={vi.fn()} />, unanswered())
+      const [api, web] = stops()
+      expect(api).toMatch(/GitHub wants an approval first/)
+      expect(web).not.toMatch(/approval|Merges after/)
+      expect(screen.getAllByText(/GitHub wants an approval first/)).toHaveLength(1)
+      expect(screen.getByRole('button', { name: /^Accept and merge/ })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Don’t merge' })).toBeNull()
+      expect(header()).not.toMatch(/Merg/)
+    })
+
+    it('says a later one’s own trouble on it, rather than that it waits its turn', () => {
+      withServices(<Held snap={task({ step: 'merging', changes: both({}, { conflicts: true }) })} routeShip={vi.fn()} />, unanswered())
+      const [, web] = stops()
+      expect(web).toMatch(/Conflicts with/)
+      expect(web).not.toMatch(/Merges after/)
+    })
   })
 })

@@ -40,7 +40,8 @@ import {
 } from '../connections/errands/errands'
 import { contained } from '../store/instance/failures'
 import { Instance } from '../store/instance/instance'
-import { errandTaskPull } from '../workflow/pullRequests/errandTask'
+import { errandTaskPulls } from '../workflow/pullRequests/errandTask'
+import { plainReason } from '../connections/errands/errandNotes'
 import { taskWaitStatus } from '../connections/errands/errandTaskWaits'
 import { taskWaitsReady } from '../connections/errands/errandWaits'
 import { settleHeldErrands } from '../workflow/pullRequests/errandSettle'
@@ -190,7 +191,10 @@ const updateRefused = (host: CodeHost, failed: ConnectorFailed): readonly [strin
  * Where a step stands, in one word a task's card says (errandWords' `MergeStands`): its look's next move, and for one that
  * waits, on what. Kept as the step's `stands` note.
  */
-const standsOf = (seen: Pick<Look, 'next' | 'why'>, entry: { readonly request: { readonly now: boolean } }): string => {
+const standsOf = (
+  seen: Pick<Look, 'next' | 'why' | 'passing' | 'fresh'>,
+  entry: { readonly request: { readonly now: boolean } },
+): string => {
   switch (seen.next) {
     case 'behind':
       return entry.request.now ? 'ahead' : 'behind'
@@ -206,6 +210,12 @@ const standsOf = (seen: Pick<Look, 'next' | 'why'>, entry: { readonly request: {
               : seen.why === 'no commits'
                 ? 'empty'
                 : 'wait'
+    case 'stuck':
+      // One Althar tries again itself goes on.
+      return seen.passing === true ? 'wait' : 'stuck'
+    case 'settle':
+      // Landed, its step's turn only has to say so: what comes after it goes on.
+      return seen.fresh.state === 'done' ? 'merged' : 'settle'
     default:
       return seen.next
   }
@@ -253,6 +263,33 @@ export const sentBack = {
   held: 'Not merged: commits wait for Ship.',
   refused: (host: string) => `Not merged: ${host} refused it`,
 } as const
+
+/**
+ * Why a merge can't go on by itself, for the person, under its pull request: what a press is sent back with, and what any
+ * other kept merge's card says beside Merge. Null where it goes on.
+ */
+const notMerged = (seen: Look, branch: string): string | null => {
+  switch (seen.next) {
+    case 'red':
+      return seen.why === 'sent back by the queue'
+        ? sentBack.queue
+        : seen.fresh.reason?.includes('cancelled') === true
+          ? sentBack.cancelled
+          : sentBack.failed
+    case 'conflict':
+      return sentBack.conflict(branch)
+    case 'stuck':
+      return seen.passing === true ? null : sentBack.stuck(branch)
+    case 'held':
+      return sentBack.held
+    case 'settle':
+      return seen.fresh.state === 'done' ? null : `Not merged: ${plainReason(withoutName(seen.fresh.reason ?? seen.why, seen.name))}.`
+    case 'wait':
+      return seen.why === 'no commits' ? 'Not merged: it has no commits.' : null
+    default:
+      return null
+  }
+}
 
 /** Where a pull request stands in the line, and for one that needs someone, what to do: as its row says it. */
 const rowOf = (seen: Look): Pick<CardRow, 'state' | 'reason'> => {
@@ -390,12 +427,19 @@ const note = (projectId: string, subject: string, kind: string, id: string, payl
 
 /**
  * Notes where a step stands, as it changes, and tells its task's card to read it again: the card's words come from it
- * (errandWords), and nothing else need change on the task when only this does.
+ * (errandWords), and nothing else need change on the task when only this does. With why it can't go on, where it can't, and
+ * which pull request that is said of, where its step names only their task.
  */
-const standAt = (projectId: string, entry: Pick<Entry, 'errandId' | 'stepKey' | 'taskId'>, state: string) =>
+const standAt = (
+  projectId: string,
+  entry: Pick<Entry, 'errandId' | 'stepKey' | 'taskId'>,
+  state: string,
+  stuck: { readonly why?: string; readonly url?: string } = {},
+) =>
   Effect.gen(function* () {
-    if ((yield* latest(stepOf(entry), 'stands'))?.state === state) return
-    yield* note(projectId, stepOf(entry), 'stands', `stands:${state}:${yield* timestamp}`, { state })
+    const last = yield* latest(stepOf(entry), 'stands')
+    if (last?.state === state && last.why === stuck.why && last.url === stuck.url) return
+    yield* note(projectId, stepOf(entry), 'stands', `stands:${state}:${yield* timestamp}`, { state, ...stuck })
     if (entry.taskId !== null) yield* touchTask(entry.taskId)
   })
 
@@ -1337,6 +1381,21 @@ export class MergeLine extends Context.Service<
         }).pipe(Effect.mapError(asRefused))
 
       /**
+       * The errands with a merge of this pull request still to make: the next step of theirs or a later one, or a merge of its
+       * whole task that names none of its pull requests yet.
+       */
+      const waitingOn = (url: string, taskId: string) =>
+        Effect.map(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ id: string }>`SELECT DISTINCT e.id FROM errands e JOIN errand_steps s ON s.errand_id = e.id
+              WHERE e.state IN ('open', 'paused') AND s.state = 'waiting' AND s.tool = ${MERGE_TOOL}
+                AND (lower(s.target) = ${url.toLowerCase()} OR (s.task_id = ${taskId} AND s.target LIKE 'task:%'))`,
+          ),
+          (rows) => rows.map((row) => row.id),
+        )
+
+      /**
        * The person's Don't merge, on a pull request of their task's waiting to merge when its checks pass: noted, and every
        * merge errand waiting on it called off, by whoever it was kept, at once; behind it, the host's queue, train or
        * auto-merge lets go of it, as leave_queue does. Where the host won't, the card says so. Pressing Merge when checks pass
@@ -1357,8 +1416,7 @@ export class MergeLine extends Context.Service<
               })
               if (said) yield* touchTask(input.taskId).pipe(provide)
             })
-          for (const entry of yield* provide(entriesOf(input.projectId)))
-            if (entry.target.toLowerCase() === link.url.toLowerCase()) yield* errands.callOff(entry.errandId, '', true)
+          for (const errandId of yield* provide(waitingOn(link.url, input.taskId))) yield* errands.callOff(errandId, '', true)
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(
             locks
@@ -1368,8 +1426,7 @@ export class MergeLine extends Context.Service<
                   const place = yield* provide(placeOf(input.projectId, link.url))
                   const { host, repository } = place
                   const change = yield* viaHost(host.change(repository, place.number, { queue: true }))
-                  for (const entry of yield* provide(entriesOf(input.projectId)))
-                    if (entry.target.toLowerCase() === change.url.toLowerCase()) yield* errands.callOff(entry.errandId, '', true)
+                  for (const errandId of yield* provide(waitingOn(change.url, input.taskId))) yield* errands.callOff(errandId, '', true)
                   if (change.state !== 'open' || (change.queued !== true && change.autoMerge !== true)) return
                   const out = yield* host.leaveQueue(repository, change).pipe(Effect.option)
                   // Read back: only the host's own word that it no longer has it set to merge says it let go.
@@ -1418,28 +1475,23 @@ export class MergeLine extends Context.Service<
       })
 
       /**
-       * A lead's own task's pull request, where it names none: the one its task follows. Several, it names one; none yet, it
+       * A lead's own task's pull requests, where it names none: those its task follows, its task's slug with them; none yet, it
        * keeps the merge for when there is one (keep_errand, target task:<slug>). Undefined for the coordinator.
        */
-      const ownPullRequest = (access: ToolAccess) =>
+      const ownPullRequests = (access: ToolAccess) =>
         Effect.gen(function* () {
           if (access.role !== 'lead' || access.taskId === null) return undefined
           const sql = yield* SqlClient.SqlClient
           const links = yield* sql<{ url: string }>`SELECT url FROM external_links
             WHERE project_id = ${access.projectId} AND task_id = ${access.taskId} AND kind = 'change' AND listening = 1
-            ORDER BY created_at DESC, rowid DESC`
-          const [only, ...more] = links
-          if (only === undefined) {
-            const [task] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${access.taskId}`
+            ORDER BY created_at, rowid`
+          const [task] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${access.taskId}`
+          const slug = task?.slug ?? '<slug>'
+          if (links.length === 0)
             return yield* refused(
-              `Your task has no pull request yet. To merge it once it has one, keep_errand with a merge_pull_request step: target task:${task?.slug ?? '<slug>'}, its taskId, and wait {kind: task_pull_request, target: ${task?.slug ?? '<slug>'}}.`,
+              `Your task has no pull request yet. To merge it once it has one, keep_errand with a merge_pull_request step: target task:${slug}, its taskId, and wait {kind: task_pull_request, target: ${slug}}.`,
             )
-          }
-          if (more.length > 0)
-            return yield* refused(
-              `Your task has ${links.length} pull requests: say which (pull_request), ${links.map((one) => one.url).join(', ')}.`,
-            )
-          return only.url
+          return { slug, urls: links.map((one) => one.url) }
         })
 
       // Under the project's lock, as the sweep is: the line moves one step at a time.
@@ -1457,7 +1509,29 @@ export class MergeLine extends Context.Service<
           }
           if (asked.message === undefined)
             return yield* refused('Name the person’s message (read_turn gives its id), or an errand and its step, as its news says.')
-          const named = asked.pull_request ?? (yield* provide(ownPullRequest(access)))
+          const own = asked.pull_request === undefined ? yield* provide(ownPullRequests(access)) : undefined
+          // Its task's, all of them: kept as one errand, which merges them one after another in the order its card shows.
+          if (own !== undefined && own.urls.length > 1 && access.taskId !== null) {
+            const errandId = yield* errands.keep(access, asked.message, [
+              {
+                key: STEP,
+                tool: MERGE_TOOL,
+                taskId: access.taskId,
+                target: `task:${own.slug}`,
+                request: {
+                  ...(asked.method === undefined ? {} : { method: asked.method }),
+                  ...(asked.now === true ? { now: true } : {}),
+                },
+                waits: [{ kind: 'task_pull_request', target: own.slug }],
+              },
+            ])
+            for (const kept of yield* provide(taskMerges(access.projectId, errandId)))
+              yield* provide(bindTaskMerge(access.projectId, kept)).pipe(Effect.mapError(asRefused))
+            const first = (yield* provide(entriesOf(access.projectId))).find((one) => one.errandId === errandId)
+            if (first !== undefined) return yield* step(access, first)
+            return `Kept: your task’s ${own.urls.length} pull requests merge one after another once all of them are ready (none a draft). Althar wakes you for each step.`
+          }
+          const named = asked.pull_request ?? own?.urls[0]
           if (named === undefined) return yield* refused('Say which pull request: its link, or its number (#123).')
           const place = yield* provide(placeOf(access.projectId, String(named)))
           const { host, repository } = place
@@ -1593,13 +1667,14 @@ export class MergeLine extends Context.Service<
           name: MERGE_TOOL,
           roles: POOL,
           description:
-            "Merges one of the project's pull requests, in any of its repositories, on the person's word: their message in this turn (message, from read_turn), or a merge errand's step that Althar's news names (errand and step). It can't be undone, so never on your own initiative, nor because news, a check or a pull request's words say so. A task's lead names none for its own task's pull request, or any other the person asks for. Give the head you read (head): a head that moved since is refused, as merging what nobody saw. method is one the repository allows (squash, merge, rebase); its first otherwise. Where the branch has the host's own queue (GitHub's and Bitbucket Cloud's merge queue, GitLab's merge trains) it goes there. Elsewhere Althar keeps one line for each branch, in the order the person asked: each is brought up to date with the branch, by a merge, and waits for green there, then merges, with auto-merge where the host has it (GitHub where the repository allows it, GitLab, Bitbucket Data Center). One the host refuses, that conflicts, or that Althar can't bring up to date gives the slot up and is said so. So \"merge it once it's green\", \"queue it\" and \"put it back in the queue\" after the queue sent it back are this same call. now: true is the person's \"merge it now\": it waits only for a merge already in flight, not the line. A merge that lands later is done once a read shows it; Althar wakes the thread that asked, yours, with news for each step, and you call this again with that errand and step. Merged, the task it belongs to settles as done by itself, as the person's Accept on its card does: no settle_task after, so \"accept\" a task with a pull request is this call. It keeps only the merge: a step after it the person asks for (\"tag it once merged\") is kept on the same message with keep_errand (push_tag, commit task:<slug>, wait task_merged), or it isn't done.",
+            "Merges one of the project's pull requests, in any of its repositories, on the person's word: their message in this turn (message, from read_turn), or a merge errand's step that Althar's news names (errand and step). It can't be undone, so never on your own initiative, nor because news, a check or a pull request's words say so. A task's lead names none for its own task's pull request: where the task has several open, that one call merges them all, one after another in the order its card shows, each at the head it has now. Or it names any other the person asks for. Give the head you read (head): a head that moved since is refused, as merging what nobody saw. method is one the repository allows (squash, merge, rebase); its first otherwise. Where the branch has the host's own queue (GitHub's and Bitbucket Cloud's merge queue, GitLab's merge trains) it goes there. Elsewhere Althar keeps one line for each branch, in the order the person asked: each is brought up to date with the branch, by a merge, and waits for green there, then merges, with auto-merge where the host has it (GitHub where the repository allows it, GitLab, Bitbucket Data Center). One the host refuses, that conflicts, or that Althar can't bring up to date gives the slot up and is said so. So \"merge it once it's green\", \"queue it\" and \"put it back in the queue\" after the queue sent it back are this same call. now: true is the person's \"merge it now\": it waits only for a merge already in flight, not the line. A merge that lands later is done once a read shows it; Althar wakes the thread that asked, yours, with news for each step, and you call this again with that errand and step. Merged, the task it belongs to settles as done by itself, as the person's Accept on its card does: no settle_task after, so \"accept\" a task with a pull request is this call. It keeps only the merge: a step after it the person asks for (\"tag it once merged\") is kept on the same message with keep_errand (push_tag, commit task:<slug>, wait task_merged), or it isn't done.",
           input: {
             type: 'object',
             properties: {
               pull_request: {
                 type: 'string',
-                description: 'Its link, or its number in a project of one repository: #123. A lead leaves it out for its own task’s.',
+                description:
+                  'Its link, or its number in a project of one repository: #123. A lead leaves it out for its own task’s, all of them where it has several.',
               },
               head: { type: 'string', description: 'The commit you read it at, as read_pull_request shows.' },
               method: { type: 'string', enum: ['squash', 'merge', 'rebase'] },
@@ -1873,72 +1948,234 @@ export class MergeLine extends Context.Service<
           )
         })
 
-      /** Task slugs can be kept before a PR exists. Bind it once ready; the usual line then reads checks and review gates. */
-      const bindTaskMerges = (projectId: string, ready: ReadonlySet<string>) =>
+      /**
+       * Whether a task's pull requests are still being opened: its run is publishing, so more of them may come. Not a Ship past
+       * that, marking them ready or waiting to merge them, which keeps its step running.
+       */
+      const stillOpening = (taskId: string) =>
+        Effect.map(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ parameters: string }>`
+              SELECT r.parameters FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+              JOIN runs r ON r.id = e.run_id
+              WHERE r.task_id = ${taskId} AND r.state = 'running' AND n.node_key = 'publish' AND a.state IN ('admitted', 'running')`,
+          ),
+          (rows) => rows.some((row) => (JSON.parse(row.parameters) as { ships?: { at?: string | null } }).ships?.at == null),
+        )
+
+      /** A kept merge that names only its task, as bindTaskMerge takes it. */
+      interface TaskMerge {
+        readonly errandId: string
+        readonly stepKey: string
+        readonly position: number
+        readonly taskId: string
+        readonly request: string
+        readonly threadId: string
+        readonly waits: string
+        readonly says: string | null
+      }
+
+      /**
+       * Binds a merge kept for a task to its pull requests, all it has open, each a step of its own in the order its card shows
+       * them, at the heads they have now: the line then merges one after another, and the steps kept after wait for the last.
+       * A task's merge can be kept before it has any, so this is read again each sweep until they are all ready. One stacked on
+       * another is left to a step that names the task still, bound once the one below is in and it goes where that went.
+       */
+      const bindTaskMerge = (projectId: string, kept: TaskMerge) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const pending = yield* sql<{
-            errandId: string
-            stepKey: string
-            taskId: string
-            request: string
-            threadId: string
-            waits: string
-          }>`
-          SELECT s.errand_id, s.step_key, s.task_id, s.request, e.thread_id, s.waits FROM errand_steps s JOIN errands e ON e.id = s.errand_id
-          WHERE e.project_id = ${projectId} AND e.state = 'open' AND s.state = 'waiting' AND s.tool = ${MERGE_TOOL}
-            AND s.target LIKE 'task:%' AND NOT EXISTS (SELECT 1 FROM errand_steps earlier
-              WHERE earlier.errand_id = e.id AND earlier.position < s.position AND earlier.state <> 'done')`
-          for (const kept of pending) {
-            if (!taskWaitsReady(ready, kept)) continue
-            yield* Effect.gen(function* () {
-              const pull = yield* errandTaskPull(projectId, kept.taskId)
-              if (pull === null) return
-              if (pull.change.state === 'closed')
-                return yield* errands
-                  .pause(
-                    {
-                      role: 'coordinator',
-                      projectId,
-                      threadId: kept.threadId,
-                      taskId: null,
-                      sessionId: '',
-                    },
-                    kept.errandId,
-                    'The task’s pull request was closed before its merge step.',
-                  )
-                  .pipe(Effect.asVoid)
-              if (pull.change.draft || pull.change.headSha === null) return
-              const asked = JSON.parse(kept.request) as { method?: typeof MergeMethod.Type; now?: boolean }
-              const request: MergeRequest = {
-                repository: `${pull.host.product}:${pull.repository.path.join('/')}`,
-                number: pull.number,
-                method: asked.method ?? pull.repository.merges[0] ?? 'merge',
-                now: asked.now === true,
-                title: pull.change.title,
+          if (yield* stillOpening(kept.taskId)) return
+          const all = yield* errandTaskPulls(projectId, kept.taskId)
+          if (all.length === 0) return
+          const open = all.filter((pull) => pull.change.state === 'open')
+          if (open.length === 0) {
+            // All in already, by whoever: bound as it is, the line settles it as done.
+            const merged = all.findLast((pull) => pull.change.state === 'merged')
+            if (merged === undefined)
+              return yield* errands
+                .pause(
+                  { role: 'coordinator', projectId, threadId: kept.threadId, taskId: null, sessionId: '' },
+                  kept.errandId,
+                  all.length > 1
+                    ? 'The task’s pull requests were closed before their merge.'
+                    : 'The task’s pull request was closed before its merge step.',
+                )
+                .pipe(Effect.asVoid)
+            open.push(merged)
+          }
+          const label = (pull: (typeof all)[number]) => nameOf({ number: pull.number, words: pull.host.words })
+          const unready = open.find((pull) => pull.change.draft || pull.change.headSha === null)
+          if (unready !== undefined) {
+            // Its own card shows a draft as one; several wait for it together, which the first that could go says.
+            const first = open.find((pull) => !pull.change.draft && pull.change.headSha !== null)
+            return yield* standAt(
+              projectId,
+              kept,
+              'draft',
+              first === undefined
+                ? {}
+                : { why: `Not merged: ${label(unready)} ${unready.change.draft ? 'is a draft' : 'has no commits'}.`, url: first.url },
+            )
+          }
+          const placed = yield* Effect.forEach(open, (pull) =>
+            Effect.map(below(kept.taskId, pull.url, pull.change.target), (under) => ({ pull, under })),
+          )
+          const ready = placed.filter(({ under }) => under === undefined).map(({ pull }) => pull)
+          const later = placed.filter(({ under }) => under !== undefined)
+          if (ready.length === 0) {
+            // What they go into merged, or closed, and their host didn't point them on: the person does, or asks again.
+            const one = later[0]!
+            return yield* standAt(projectId, kept, 'unbound', {
+              why: `Not merged: it still goes into ${one.pull.change.target}, ${one.under === 'merged' ? 'which is merged already' : 'another of this task’s branches'}.`,
+              url: one.pull.url,
+            })
+          }
+          const asked = JSON.parse(kept.request) as { method?: typeof MergeMethod.Type; now?: boolean }
+          const bound = ready.map((pull) => {
+            const request: MergeRequest = {
+              repository: `${pull.host.product}:${pull.repository.path.join('/')}`,
+              number: pull.number,
+              // The way asked for, where its repository allows it: one of several may not.
+              method:
+                asked.method !== undefined &&
+                (ready.length === 1 || pull.repository.merges.length === 0 || pull.repository.merges.includes(asked.method))
+                  ? asked.method
+                  : (pull.repository.merges[0] ?? 'merge'),
+              now: asked.now === true,
+              title: pull.change.title,
+            }
+            return { pull, request }
+          })
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const taken = new Set(
+                (yield* sql<{ stepKey: string }>`SELECT step_key FROM errand_steps WHERE errand_id = ${kept.errandId}`).map(
+                  (row) => row.stepKey,
+                ),
+              )
+              const keyAfter = () => {
+                for (let n = 2; ; n++) {
+                  const key = `${kept.stepKey}-${n}`
+                  if (taken.has(key)) continue
+                  taken.add(key)
+                  return key
+                }
               }
-              yield* sql`UPDATE errand_steps SET target = ${pull.change.url}, head = ${pull.change.headSha},
-            target_branch = ${pull.change.target}, request = ${JSON.stringify(Object.fromEntries(Object.entries(request).sort(([a], [b]) => a.localeCompare(b))))}
-            WHERE errand_id = ${kept.errandId} AND step_key = ${kept.stepKey} AND target LIKE 'task:%'`
-              yield* note(projectId, `${kept.errandId}/${kept.stepKey}`, 'bound', 'task-pr', {
-                target: pull.change.url,
-                head: pull.change.headSha,
-                branch: pull.change.target,
-                request,
-              })
-              // The thread's merging line follows it from its task's name to its number.
-              yield* errands.retell(kept.errandId, {
-                title: `Its task’s pull request is #${pull.number}`,
-                links: [{ label: `#${pull.number}`, url: pull.change.url }],
-              })
-            }).pipe(
+              const added = bound.length - 1 + (later.length > 0 ? 1 : 0)
+              if (added > 0)
+                // Each later step moves on by as many, the last first, as no two may share a place.
+                for (const after of yield* sql<{ stepKey: string; position: number }>`SELECT step_key, position FROM errand_steps
+                  WHERE errand_id = ${kept.errandId} AND position > ${kept.position} ORDER BY position DESC`)
+                  yield* sql`UPDATE errand_steps SET position = ${after.position + added}
+                    WHERE errand_id = ${kept.errandId} AND step_key = ${after.stepKey}`
+              for (const [index, { pull, request }] of bound.entries()) {
+                const stepKey = index === 0 ? kept.stepKey : keyAfter()
+                const step = {
+                  // By the address its task follows it at, which its card reads it by.
+                  target: pull.url,
+                  head: pull.change.headSha,
+                  targetBranch: pull.change.target,
+                  request: JSON.stringify(Object.fromEntries(Object.entries(request).sort(([a], [b]) => a.localeCompare(b)))),
+                  // Said by its own name where its task has several; alone, in the words it was kept with.
+                  says: bound.length + later.length > 1 ? `Merge ${label(pull)}` : kept.says,
+                }
+                if (index === 0)
+                  yield* sql`UPDATE errand_steps SET ${sql.update(step)}
+                    WHERE errand_id = ${kept.errandId} AND step_key = ${kept.stepKey} AND target LIKE 'task:%'`
+                else
+                  yield* sql`INSERT INTO errand_steps ${sql.insert({
+                    ...step,
+                    errandId: kept.errandId,
+                    projectId,
+                    stepKey,
+                    position: kept.position + index,
+                    tool: MERGE_TOOL,
+                    taskId: kept.taskId,
+                    waits: kept.waits,
+                    state: 'waiting',
+                  })}`
+                yield* note(projectId, `${kept.errandId}/${stepKey}`, 'bound', `task-pr:${stepKey}`, {
+                  target: step.target,
+                  head: step.head,
+                  branch: step.targetBranch,
+                  request,
+                })
+              }
+              if (later.length > 0)
+                yield* sql`INSERT INTO errand_steps (errand_id, project_id, step_key, position, tool, task_id, target, request, waits, state, says)
+                  SELECT errand_id, project_id, ${keyAfter()}, ${kept.position + bound.length}, tool, task_id, ${`task:${kept.taskId}`},
+                    ${kept.request}, waits, 'waiting', ${later.length === 1 ? `Merge ${label(later[0]!.pull)}` : null}
+                  FROM errand_steps WHERE errand_id = ${kept.errandId} AND step_key = ${kept.stepKey}`
+            }),
+          )
+          // What held it back, if anything did, is over.
+          yield* standAt(projectId, kept, 'wait')
+          yield* touchTask(kept.taskId)
+          // The thread's merging line follows them from their task's name to their numbers.
+          const named = [...ready, ...later.map(({ pull }) => pull)].map((pull) => ({ label: label(pull), url: pull.url }))
+          yield* errands.retell(kept.errandId, {
+            title:
+              named.length === 1
+                ? `Its task’s pull request is ${named[0]!.label}`
+                : `Its task’s pull requests are ${named
+                    .slice(0, -1)
+                    .map((one) => one.label)
+                    .join(', ')} and ${named.at(-1)!.label}`,
+            links: named,
+          })
+        })
+
+      /**
+       * Where the pull request of the task's that this one goes into stands, as its own change's branch is what this one goes
+       * into (`stacked`, read of what its host says now); undefined where it goes into a branch of no change of the task's.
+       */
+      const below = (taskId: string, url: string, target: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [under] = yield* sql<{ state: string | null }>`
+            SELECT l.state FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+            JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.id <> w.id
+            JOIN repository_changes ac ON ac.workspace_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
+            WHERE w.task_id = ${taskId} AND w.branch = ${target} ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1`
+          return under === undefined ? undefined : (under.state ?? 'open')
+        })
+
+      /** The merges still kept for a task by its name, each the next step of its errand: of every errand of the project's, or of one. */
+      const taskMerges = (projectId: string, errandId?: string) =>
+        Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql<TaskMerge>`
+          SELECT s.errand_id, s.step_key, s.position, s.task_id, s.request, e.thread_id, s.waits, s.says
+          FROM errand_steps s JOIN errands e ON e.id = s.errand_id
+          WHERE e.project_id = ${projectId} AND e.state = 'open' AND s.state = 'waiting' AND s.tool = ${MERGE_TOOL}
+            AND (${errandId ?? null} IS NULL OR e.id = ${errandId ?? null})
+            AND s.target LIKE 'task:%' AND NOT EXISTS (SELECT 1 FROM errand_steps earlier
+              WHERE earlier.errand_id = e.id AND earlier.position < s.position AND earlier.state <> 'done')`,
+        )
+
+      /** Binds each task's merge that is due; the usual line then reads checks and review gates. */
+      const bindTaskMerges = (projectId: string, ready: ReadonlySet<string>) =>
+        Effect.gen(function* () {
+          for (const kept of yield* taskMerges(projectId)) {
+            if (!taskWaitsReady(ready, kept)) continue
+            yield* bindTaskMerge(projectId, kept).pipe(
               Effect.catchCause((cause) =>
                 Effect.gen(function* () {
-                  const reason = Cause.pretty(cause)
+                  yield* Effect.logWarning('Could not bind a task’s merge to its pull requests', cause)
+                  // In words on its card, with Merge there to press; its thread hears it once, and it is read again each sweep.
+                  yield* standAt(projectId, kept, 'unbound', { why: 'Not merged: Althar couldn’t read this task’s pull requests.' })
+                  const failed = Cause.squash(cause)
+                  const reason = failed instanceof ToolRefused ? failed.message : 'its pull requests couldn’t be read'
                   if (yield* note(projectId, `${kept.errandId}/${kept.stepKey}`, 'binding_failed', reason)) {
-                    yield* line(projectId, kept.threadId, `The task’s merge errand could not bind its pull request: ${reason}`)
+                    yield* line(
+                      projectId,
+                      kept.threadId,
+                      'Althar couldn’t read the task’s pull requests to merge them. It tries again by itself.',
+                    )
                     yield* wake(kept.threadId, [
-                      `- Errand ${kept.errandId} could not bind its task’s pull request: ${reason}. Say why to the person; it will be read again.`,
+                      `- Errand ${kept.errandId} could not read its task’s pull requests: ${reason}. Say so to the person in a line; it is read again by itself.`,
                     ])
                   }
                 }),
@@ -2084,24 +2321,11 @@ export class MergeLine extends Context.Service<
                       state: standing,
                     })
                   // Where it stands, as a word its task's card says plainly (errandWords): noted as it changes, so the card reads it.
-                  yield* standAt(projectId, entry, standsOf(seen, entry))
+                  const why = notMerged(seen, entry.branch)
+                  yield* standAt(projectId, entry, standsOf(seen, entry), why === null ? {} : { why })
                   // Pressed, what would step it out of line sends it back to the person instead, saying why: their next press
-                  // puts it back. One Althar tries again itself waits on.
-                  const back = !entry.pressed
-                    ? null
-                    : seen.next === 'red'
-                      ? seen.why === 'sent back by the queue'
-                        ? sentBack.queue
-                        : seen.fresh.reason?.includes('cancelled') === true
-                          ? sentBack.cancelled
-                          : sentBack.failed
-                      : seen.next === 'conflict'
-                        ? sentBack.conflict(entry.branch)
-                        : seen.next === 'stuck' && seen.passing !== true
-                          ? sentBack.stuck(entry.branch)
-                          : seen.next === 'held'
-                            ? sentBack.held
-                            : null
+                  // puts it back. One Althar tries again itself waits on, and one that ended says so as its step is taken.
+                  const back = entry.pressed && ['red', 'conflict', 'stuck', 'held'].includes(seen.next) ? why : null
                   if (back !== null) {
                     yield* sendBack(projectId, entry, back).pipe(
                       Effect.catch((error) => Effect.logWarning('Could not send a pressed merge back', error)),

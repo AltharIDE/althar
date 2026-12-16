@@ -238,8 +238,12 @@ export const statusOf = (
   const shipping = snapshot.task.shipping ?? null
   const shipAt = shipCalledOff(shipping) ? null : shipping?.at
   // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
+  // Only while its checks still run: passed, it is merging, and the wait is over.
   const lineWaits =
-    shown?.state === 'open' && shown.queued !== true && mergeWaits(shown) && (step === 'checks_running' || step === 'merging')
+    shown?.state === 'open' &&
+    shown.queued !== true &&
+    mergeWaits(shown) &&
+    (step === 'checks_running' || (step === 'merging' && shown.checks?.outcome !== 'passed'))
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
