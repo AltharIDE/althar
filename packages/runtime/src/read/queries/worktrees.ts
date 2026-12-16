@@ -322,9 +322,9 @@ export const worktreeFacts = (instance: InstanceInfo) => {
           Effect.gen(function* () {
             const owner = { path: worktree.path, taskId: worktree.taskId, projectId: worktree.projectId }
             const inPlace = yield* there(worktree.path)
-            // Its folder removed once it finished, what it changed is read in its repository, from the commit kept as it went (ADR-056).
-            if (!inPlace && worktree.state === 'cleaned')
-              return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
+            // Cleanup keeps the commit before removing the folder, then records that it went. Reads can see the folder gone before the record moves.
+            const keptChanges = !inPlace && wants.changed ? yield* removedChanges(worktree) : nothingChanged
+            if (!inPlace && worktree.state === 'cleaned') return { worktree, changed: keptChanges, here: [], merged: [] }
             const branch = `refs/heads/${worktree.defaultBranch}`
             const [[head = null, base = null, tip = null, started = null], index] = inPlace
               ? yield* Effect.all(
@@ -348,7 +348,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
               [
                 wants.changed && head !== null && worktree.baseCommit !== null
                   ? changedIn(owner, { head, base, index }, worktree.baseCommit, lead?.calls ?? '', wants.fresh === true)
-                  : Effect.succeed(nothingChanged),
+                  : Effect.succeed(keptChanges),
                 merges && head !== null && tip !== null && worktree.root !== null
                   ? mergedKept
                       .of(owner, `${head} ${tip} ${theirs}`, landedIn(worktree.root, head, tip, theirs))
@@ -357,6 +357,11 @@ export const worktreeFacts = (instance: InstanceInfo) => {
               ],
               { concurrency: 'unbounded' },
             )
+            // The folder may disappear between the first check and the Git reads.
+            const visibleChanges =
+              wants.changed && inPlace && changed === nothingChanged && !(yield* there(worktree.path))
+                ? yield* removedChanges(worktree)
+                : changed
             // Merged here, once it holds work of its own: whether its default branch is on its remote yet. Past a base still
             // here: one a history rewrite pruned says nothing of what is its own, and an empty branch moved onto the new
             // history would read as merged (DEV-312) until Ship or publishing finds its base again.
@@ -368,7 +373,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             const remote = mergedHere && worktree.root !== null ? yield* aheadOf(worktree.root, worktree.defaultBranch) : null
             return {
               worktree,
-              changed,
+              changed: visibleChanges,
               // Neither here nor on the remote's: work of its own to merge. One merged on its remote already (a pull request
               // merged there, or nothing of its own past where it started) has nothing to merge here, nor to push.
               here:
@@ -416,29 +421,36 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       }
     })
 
-  /**
-   * What a task whose folder was removed changed, read in its repository:
-   * from where it met its default branch to the commit kept as its folder
-   * went, or its branch; nothing where git can't tell.
-   */
-  const removedChanges = (worktree: {
+  /** The commits to compare once a checkout has gone. A ready row can still have a kept ref from an earlier cleanup. */
+  const removedRange = (worktree: {
     readonly root: string | null
     readonly workspaceId: string
     readonly branch: string
     readonly baseRef: string | null
     readonly baseCommit: string | null
+    readonly state: string
   }) =>
     Effect.gen(function* () {
-      if (worktree.root === null || worktree.baseCommit === null) return nothingChanged
+      if (worktree.root === null || worktree.baseCommit === null) return null
+      if (worktree.state !== 'cleaned' && worktree.state !== 'ready') return null
       const root = worktree.root
       const [kept = null, branch = null, base = null] = yield* commitsOf(root, [
         `${KEPT}${worktree.workspaceId}`,
         `refs/heads/${worktree.branch}`,
         worktree.baseRef ?? '',
       ])
-      const head = kept ?? branch
-      if (head === null) return nothingChanged
+      const head = worktree.state === 'cleaned' ? (kept ?? branch) : (branch ?? kept)
+      if (head === null) return null
       const fork = yield* forkOf(root, head, base, worktree.baseCommit)
+      return { root, fork, head }
+    })
+
+  /** What a task whose folder was removed changed, read in its repository (ADR-056). */
+  const removedChanges = (worktree: Parameters<typeof removedRange>[0]) =>
+    Effect.gen(function* () {
+      const range = yield* removedRange(worktree)
+      if (range === null) return nothingChanged
+      const { root, fork, head } = range
       return { files: yield* changedBetween(root, fork, head), commits: yield* commitsAhead(root, fork, head) }
     }).pipe(
       // Read as nothing changed, which the window shows until a later read: said, so a failure of git's here isn't hidden (#745).
@@ -448,29 +460,11 @@ export const worktreeFacts = (instance: InstanceInfo) => {
     )
 
   /** One file's diff for a task whose folder was removed, read in its repository as `removedChanges` reads its files (ADR-056). */
-  const removedDiff = (
-    worktree: {
-      readonly root: string | null
-      readonly workspaceId: string
-      readonly branch: string
-      readonly baseRef: string | null
-      readonly baseCommit: string | null
-      readonly state: string
-    },
-    path: string,
-  ) =>
+  const removedDiff = (worktree: Parameters<typeof removedRange>[0], path: string) =>
     Effect.gen(function* () {
-      if (worktree.state !== 'cleaned' || worktree.root === null || worktree.baseCommit === null)
-        return yield* new NotFound({ kind: 'task’s worktree', id: worktree.workspaceId })
-      const root = worktree.root
-      const [kept = null, branch = null, base = null] = yield* commitsOf(root, [
-        `${KEPT}${worktree.workspaceId}`,
-        `refs/heads/${worktree.branch}`,
-        worktree.baseRef ?? '',
-      ])
-      const head = kept ?? branch
-      if (head === null) return yield* new NotFound({ kind: 'task’s worktree', id: worktree.workspaceId })
-      return yield* fileDiff(root, yield* forkOf(root, head, base, worktree.baseCommit), path, head)
+      const range = yield* removedRange(worktree)
+      if (range === null) return yield* new NotFound({ kind: 'task’s worktree', id: worktree.workspaceId })
+      return yield* fileDiff(range.root, range.fork, path, range.head)
     })
 
   /** How many commits `from` has that none of `not` has; failing, so it isn't kept, where git can't tell. */

@@ -189,6 +189,43 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('reads kept changes as soon as the folder goes, before cleanup records it', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 1)
+      git(task.root, 'update-ref', `${KEPT}${task.workspaceId}`, task.head)
+      git(task.root, 'worktree', 'remove', task.worktree)
+      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'ready')
+
+      const queries = yield* Queries
+      const snapshot = yield* queries.thread(task.threadId, { fresh: true })
+      assert.deepStrictEqual(
+        snapshot.task.files.map((file) => file.path),
+        ['retry.ts'],
+      )
+      assert.strictEqual(snapshot.task.commits, 1)
+      const diff = yield* queries.fileDiff(task.taskId, 'retry.ts')
+      assert.deepStrictEqual(
+        diff.lines.filter((line) => line.kind === 'added').map((line) => line.text),
+        ['retry'],
+      )
+
+      // Without its branch, the folder comes back detached. The next cleanup keeps its new commit.
+      git(task.root, 'branch', '-D', task.branch)
+      git(task.root, 'worktree', 'add', '--detach', task.worktree, task.head)
+      const detachedHead = commit(task.worktree, 'second.ts', 'second\n')
+      git(task.root, 'update-ref', `${KEPT}${task.workspaceId}`, detachedHead)
+      git(task.root, 'worktree', 'remove', task.worktree)
+      const detached = yield* queries.thread(task.threadId, { fresh: true })
+      assert.deepStrictEqual(detached.task.files.map((file) => file.path).sort(), ['retry.ts', 'second.ts'])
+      assert.strictEqual(detached.task.commits, 2)
+      const detachedDiff = yield* queries.fileDiff(task.taskId, 'second.ts')
+      assert.deepStrictEqual(
+        detachedDiff.lines.filter((line) => line.kind === 'added').map((line) => line.text),
+        ['second'],
+      )
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('measures what removing a folder frees, not installs it shares with a store outside it, and says it freed what went', () =>
     Effect.gen(function* () {
       const MB = 1024 ** 2
