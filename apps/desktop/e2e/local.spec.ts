@@ -58,13 +58,22 @@ const shoot = async (page: Page, part: Locator, name: string) => {
  */
 const whatItSaw = async (page: Page, root: string) => {
   const words = async (part: Locator, last: number) => {
-    // Only what is there now: waiting for a part that never came would spend the failure's own time.
-    const text = (await part.count()) === 0 ? '' : await part.innerText().catch(() => '')
+    // Only what is there now, read in one go: waiting for a part that never came, or went as it was read, would spend the
+    // failure's own time. The last one shown, as the frames of other screens stay behind it.
+    const text = await part
+      .evaluateAll(
+        (all) =>
+          all
+            .filter((one) => one.checkVisibility())
+            .map((one) => (one as HTMLElement).innerText)
+            .at(-1) ?? '',
+      )
+      .catch(() => '')
     const flat = text.replace(/\s+/g, ' ').trim()
     return flat === '' ? '(nothing)' : flat.length > last ? `…${flat.slice(-last)}` : flat
   }
-  const header = await words(page.getByRole('banner').filter({ visible: true }).last(), 200)
-  const thread = await words(page.getByRole('region', { name: 'Thread' }).filter({ visible: true }).last(), 500)
+  const header = await words(page.getByRole('banner'), 200)
+  const thread = await words(page.getByRole('region', { name: 'Thread' }), 500)
   // A git that can't read it says why, rather than losing what the window showed and the failure itself.
   const checkout = (() => {
     try {
@@ -123,7 +132,9 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await expect(wait)
       .toBeVisible()
       .catch(async (error: unknown) => {
-        throw new Error(`The ask didn't come. ${await whatItSaw(page, root)}\n${error instanceof Error ? error.message : String(error)}`)
+        // The report never stands in for the failure: one it can't make says so, and the failure follows all the same.
+        const saw = await whatItSaw(page, root).catch((unread: unknown) => `It saw nothing it could read: ${String(unread)}`)
+        throw new Error(`The ask didn't come. ${saw}\n${error instanceof Error ? error.message : String(error)}`)
       })
     await shoot(page, blockWith(page, page.getByText('Before it starts'), wait), 'ask')
     expect(git(root, 'branch', '--show-current')).toBe('main')
