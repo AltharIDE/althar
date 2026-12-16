@@ -36,6 +36,10 @@ export const structure = {
     { path: 'main/diagnostics', purpose: 'This launch as its logs tell it, the thread running late, crash reports and usage data' },
     { path: 'main/places', purpose: 'Where Althar keeps things, and the folders, files and pictures the window is handed' },
     {
+      path: 'main/files',
+      purpose: "The files a thread shows, streamed to the window's viewer, and the viewer's own code, which it runs apart",
+    },
+    {
       path: 'main/system',
       purpose: "What only main can reach of the system: the app's icon, the clipboard, sounds, dictation, the keychain",
     },

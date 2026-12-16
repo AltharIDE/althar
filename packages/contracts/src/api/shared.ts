@@ -1248,6 +1248,8 @@ export const CanvasItem = Schema.Struct({
     name: Schema.String,
     title: Schema.String,
     canvasKind: CanvasKind,
+    /** The file drawn first, which says whether it is a picture or a file the viewer shows (`isFileEntry`); absent from an older home. */
+    entry: Schema.optional(Schema.String),
     version: Schema.Number,
     note: Schema.NullOr(Schema.String),
     /** What the agent did: published this version, or opened it beside its conversation. */

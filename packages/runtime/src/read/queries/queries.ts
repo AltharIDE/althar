@@ -6,6 +6,8 @@ import type {
   CodeText,
   CoordinatorSnapshot,
   DocumentText,
+  FilePiece,
+  FileSide,
   HomeSnapshot,
   HomeWorkers,
   LineComment,
@@ -23,12 +25,14 @@ import type {
   ThreadItem,
   ThreadSnapshot,
 } from '@althar/contracts'
+import type { AgentRequestFailed } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import type { CodeRoots } from '../../workspace/worktrees/code'
 import { Coordinator } from '../../coordinator/coordinator'
 import type { FileDiff } from '../../workspace/worktrees/diffs'
+import type { PieceAsked } from '../../workspace/worktrees/fileBytes'
 import type { DocumentRefused, NotFound, TableRefused } from '../../kit/errors/errors'
 import type { KeptLineComment } from '../../connections/codeHosts/lineComments'
 import { boardReads } from './board'
@@ -36,6 +40,7 @@ import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
 import { type ThreadChange, feedReads } from './feed'
+import { fileReads } from './files'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
@@ -114,6 +119,15 @@ export class Queries extends Context.Service<
     /** A file there, as findCode named it: as it is now, or at a commit its default branch was at when a message was said. */
     readCode(threadId: string, path: string, commit?: string, line?: number): Effect.Effect<CodeText, SqlError.SqlError | NotFound>
     readCodeImage(threadId: string, path: string): Effect.Effect<CodeText, SqlError.SqlError | NotFound>
+    /** A piece of a file a thread shows, as its viewer draws it: where its agent works, as it is now or was before the task, or one sent with a message. */
+    filePiece(
+      threadId: string,
+      path: string,
+      side: FileSide | undefined,
+      asked: PieceAsked,
+    ): Effect.Effect<FilePiece, SqlError.SqlError | NotFound | DocumentRefused | AgentRequestFailed>
+    /** A piece of a canvas version's entry, from the artifact store. */
+    canvasPiece(canvasId: string, number: number, asked: PieceAsked): Effect.Effect<FilePiece, SqlError.SqlError | NotFound>
     /** A task's card, as its board shows it: where it stands and what it makes. */
     card(taskId: string): Effect.Effect<TaskCard, unknown>
     /** A project's board: its tasks, by card, and the calls that wait on the person. */
@@ -160,11 +174,13 @@ export class Queries extends Context.Service<
       // The coordinator's list_tasks and read_task say how each task's pull request stands, from the same reads as the card.
       yield* (yield* Coordinator).reading((taskId) => kit.run(kit.pullRequestsOf(taskId)).pipe(Effect.orElseSucceed(() => undefined)))
 
+      const code = codeReads(kit)
       return Queries.of({
         ...taskReads(kit),
         ...threadReads(kit, cards),
         ...itemReads(kit, cards),
-        ...codeReads(kit),
+        ...code,
+        ...fileReads(kit, code.codeRoots),
         card: cards.card,
         ...boardReads(kit, cards),
         ...homeReads(kit, cards),

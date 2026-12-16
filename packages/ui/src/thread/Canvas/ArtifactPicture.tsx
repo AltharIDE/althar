@@ -27,6 +27,7 @@ const GLYPHS: Readonly<Record<CanvasKind, IconName>> = {
   mermaid: 'canvas',
   svg: 'canvas',
   picture: 'image',
+  file: 'file',
   html: 'globe',
   boards: 'boards',
 }
