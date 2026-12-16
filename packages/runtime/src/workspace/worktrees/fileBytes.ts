@@ -1,12 +1,12 @@
-import { open, stat } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import type { FilePiece } from '@althar/contracts'
 import { Clock, Effect } from 'effect'
 
 import { DocumentRefused, NotFound } from '../../kit/errors/errors'
+import { openBeneath } from '../../kit/files/openBeneath'
 import { blobBase64, git } from '../../kit/git/git'
-import { inside } from '../../store/artifacts/handed'
 
 /*
  * A file's bytes as the window's viewer draws it (a PDF, a spreadsheet, a
@@ -75,36 +75,45 @@ export const heldFiles = () => {
 }
 export type HeldFiles = ReturnType<typeof heldFiles>
 
-/** A piece of a file on the disk inside one of `folders`, links followed, as it is now. */
+/** The folder of `folders` a file is in, as both really are, and the way to it from there. */
+const placed = async (path: string, folders: ReadonlyArray<string>) => {
+  const real = await realpath(path)
+  for (const folder of folders) {
+    const root = await realpath(folder).catch(() => null)
+    if (root !== null && real.startsWith(`${root}${sep}`)) return { root, pieces: relative(root, real).split(sep) }
+  }
+  return null
+}
+
+/**
+ * A piece of a file on the disk inside one of `folders`, links followed, as it is now. Agents change those folders as it is
+ * read, so the bytes are those of the file found there and of no other: one put in its way meanwhile gives nothing.
+ */
 export const diskPiece = (path: string, folders: ReadonlyArray<string>, asked: PieceAsked): Effect.Effect<FilePiece, NotFound> =>
-  Effect.gen(function* () {
-    const real = yield* inside(path, folders)
-    if (real === null) return yield* gone(path)
-    return yield* Effect.tryPromise({
-      try: async () => {
-        // Never waited on, as a pipe would be: only a file is opened.
-        if (!(await stat(real)).isFile()) throw new Error('Not a file.')
-        const file = await open(real, 'r')
-        try {
-          const info = await file.stat()
-          const buffer = Buffer.alloc(Math.max(0, Math.min(asked.length, info.size - asked.offset)))
-          let read = 0
-          while (read < buffer.length) {
-            const { bytesRead } = await file.read(buffer, read, buffer.length - read, asked.offset + read)
-            if (bytesRead === 0) break
-            read += bytesRead
-          }
-          return {
-            bytes: info.size,
-            version: `${info.ino}-${info.size}-${info.mtimeMs}`,
-            bodyBase64: buffer.toString('base64', 0, read),
-          }
-        } finally {
-          await file.close()
+  Effect.tryPromise({
+    try: async () => {
+      const place = await placed(path, folders)
+      const file = place === null ? null : await openBeneath(place.root, place.pieces)
+      if (file === null) throw new Error('No such file.')
+      try {
+        const info = await file.stat()
+        const buffer = Buffer.alloc(Math.max(0, Math.min(asked.length, info.size - asked.offset)))
+        let read = 0
+        while (read < buffer.length) {
+          const { bytesRead } = await file.read(buffer, read, buffer.length - read, asked.offset + read)
+          if (bytesRead === 0) break
+          read += bytesRead
         }
-      },
-      catch: () => gone(path),
-    })
+        return {
+          bytes: info.size,
+          version: `${info.ino}-${info.size}-${info.mtimeMs}`,
+          bodyBase64: buffer.toString('base64', 0, read),
+        }
+      } finally {
+        await file.close()
+      }
+    },
+    catch: () => gone(path),
   })
 
 /** What Git LFS commits in a file's place, naming the file it keeps apart. */

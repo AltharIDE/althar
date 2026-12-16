@@ -1,0 +1,90 @@
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { openBeneath } from '../../../src/kit/files/openBeneath'
+
+/*
+ * A file opened beneath a folder others change as it is read: what happens to its path between the walk before it is
+ * opened, the opening and the walk after never opens another file in its place.
+ */
+
+const during = vi.hoisted(() => ({ before: () => {}, after: () => {} }))
+vi.mock('node:fs/promises', async (actual) => {
+  const real = await actual<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    open: async (...args: Parameters<typeof real.open>) => {
+      during.before()
+      const file = await real.open(...args)
+      during.after()
+      return file
+    },
+  }
+})
+
+beforeEach(() => {
+  during.before = () => {}
+  during.after = () => {}
+})
+
+const folders = () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'althar-beneath-')))
+  const root = join(top, 'in')
+  const outside = join(top, 'out')
+  for (const folder of [join(root, 'docs'), outside]) mkdirSync(folder, { recursive: true })
+  writeFileSync(join(root, 'docs', 'a.pdf'), 'inside')
+  writeFileSync(join(outside, 'a.pdf'), 'secret')
+  return { root, outside }
+}
+
+const words = async (root: string) => {
+  const file = await openBeneath(root, ['docs', 'a.pdf']).catch(() => null)
+  if (file === null) return null
+  const text = await file.readFile('utf8')
+  await file.close()
+  return text
+}
+
+describe('a file opened beneath a folder', () => {
+  it('is the one at its path, through no link', async () => {
+    const { root, outside } = folders()
+    expect(await words(root)).toBe('inside')
+    rmSync(join(root, 'docs'), { recursive: true })
+    symlinkSync(outside, join(root, 'docs'))
+    expect(await words(root)).toBeNull()
+  })
+
+  it('is none where its folder becomes a link out as it is opened, put back after or not', async () => {
+    for (const back of [false, true]) {
+      const { root, outside } = folders()
+      const docs = join(root, 'docs')
+      during.before = () => {
+        renameSync(docs, `${docs}-kept`)
+        symlinkSync(outside, docs)
+      }
+      during.after = () => {
+        if (!back) return
+        rmSync(docs)
+        renameSync(`${docs}-kept`, docs)
+      }
+      expect(await words(root)).toBeNull()
+    }
+  })
+
+  it('is none where it becomes a link itself, or is gone once opened', async () => {
+    const { root, outside } = folders()
+    const path = join(root, 'docs', 'a.pdf')
+    during.before = () => {
+      rmSync(path)
+      symlinkSync(join(outside, 'a.pdf'), path)
+    }
+    expect(await words(root)).toBeNull()
+    const other = folders()
+    during.before = () => {}
+    during.after = () => rmSync(join(other.root, 'docs', 'a.pdf'))
+    expect(await words(other.root)).toBeNull()
+  })
+})
