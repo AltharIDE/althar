@@ -26,6 +26,17 @@ const SHOTS: ReadonlyArray<readonly [name: string, query: string, width?: number
 
 const only = process.argv.slice(2)
 const browser = await chromium.launch()
+// `node lab/arena/shoot.ts pictures`: the picture kept of each design, for its card among the artifacts.
+if (only[0] === 'pictures') {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 0.5 })
+  for (const name of ['opus/v1', 'opus/v2', 'opus/v3', 'sol/v1', 'sol/v2', 'sol/v3', 'booking/now']) {
+    await page.goto(`http://localhost:6219/entries/${name}.html`)
+    await page.waitForTimeout(800)
+    await page.screenshot({ path: join(import.meta.dirname, 'entries', `${name}.jpg`), type: 'jpeg', quality: 80 })
+  }
+  await browser.close()
+  process.exit(0)
+}
 for (const [name, query, width = 1360] of SHOTS) {
   if (only.length > 0 && !only.some((prefix) => name.startsWith(prefix))) continue
   const page = await browser.newPage({ viewport: { width, height: 840 }, deviceScaleFactor: 1 })

@@ -410,7 +410,7 @@ const leadItems = (s: LabState, maker: Maker): ReadonlyArray<ThreadItem> => {
               step: 'review',
               summary: REVIEWED[maker].summary,
               verdict: 'changes_requested',
-              findings: REVIEWED[maker].findings as never,
+              findings: REVIEWED[maker].findings.map((one) => ({ severity: 'major' as const, file: null, line: null, ...one })),
               agentId: CHOICE[other].agentId,
             }),
             1,

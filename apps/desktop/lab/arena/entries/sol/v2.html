@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Give a class · Kiln Pottery Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,650;1,9..144,500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #302920;
+    --muted: #63594c;
+    --clay: #a13825;
+    --paper: #fbf8f0;
+    --line: #ddd3c4;
+    --serif: "Fraunces", Georgia, serif;
+    --sans: "DM Sans", sans-serif;
+    --mono: "DM Mono", monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font-family: var(--sans); }
+  h1, p, figure { margin: 0; }
+  button, input, textarea { font: inherit; }
+  .shell { width: min(1120px, calc(100% - 96px)); margin-inline: auto; }
+
+  .masthead { border-bottom: 1px solid var(--line); }
+  .masthead .shell { display: flex; align-items: center; justify-content: space-between; min-height: 68px; }
+  .brand { display: flex; align-items: center; gap: 15px; }
+  .wordmark { font: 650 39px/.9 var(--serif); letter-spacing: -.085em; }
+  .wordmark span { color: var(--clay); }
+  .brand-name, .location, .eyebrow, .class-price, .preview-label, .ticket-label, .ticket-class {
+    font: 400 11px/1.35 var(--mono);
+    letter-spacing: .09em;
+    text-transform: uppercase;
+  }
+  .brand-name { border-left: 1px solid var(--line); padding-left: 15px; }
+  .location { color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .location svg { width: 13px; height: 13px; color: var(--clay); }
+
+  .gift-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 476px) minmax(0, 532px);
+    justify-content: space-between;
+    column-gap: 52px;
+    row-gap: 20px;
+    padding-block: 30px 35px;
+  }
+  .intro { grid-column: 1; grid-row: 1; }
+  .eyebrow { display: flex; align-items: center; gap: 9px; color: var(--clay); font-weight: 500; }
+  .eyebrow::before { content: ""; width: 20px; border-top: 1px solid; }
+  h1 { margin: 11px 0 13px; font: 500 clamp(52px, 5.05vw, 73px)/.98 var(--serif); letter-spacing: -.06em; }
+  h1 em { display: block; font-weight: 500; color: var(--clay); }
+  .intro p:last-child { max-width: 355px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+
+  .gift-form { grid-column: 1; grid-row: 2; display: grid; align-content: start; gap: 15px; min-width: 0; }
+  fieldset { position: relative; min-width: 0; padding: 0; margin: 0; border: 0; }
+  legend { padding: 0; margin-bottom: 8px; font: 500 23px/1.15 var(--serif); letter-spacing: -.035em; }
+  .class-heading { padding-right: 88px; }
+  .class-price { position: absolute; inset: -26px 0 auto auto; color: var(--muted); }
+  .class-options { display: grid; gap: 5px; }
+  .choice-option {
+    position: relative;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) 15px;
+    align-items: center;
+    gap: 11px;
+    min-height: 49px;
+    padding: 4px 13px 4px 11px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 130ms, border-color 130ms;
+  }
+  .choice-option:hover { border-color: #aa8b77; }
+  .choice-option:has(input:checked) { border-color: #b75b43; background: #f5e8de; }
+  .choice-option:has(input:focus-visible) { outline: 2px solid var(--clay); outline-offset: 2px; }
+  .choice-option input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+  .class-icon { width: 29px; height: 29px; color: var(--clay); }
+  .choice-option strong, .class-option small { display: block; }
+  .choice-option strong { font-size: 14px; line-height: 1.22; font-weight: 700; }
+  .class-option small { color: var(--muted); font-size: 12px; line-height: 1.3; margin-top: 1px; }
+  .choice-dot { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid #9b8979; border-radius: 50%; }
+  .choice-option input:checked ~ .choice-dot { border-color: var(--clay); }
+  .choice-option input:checked ~ .choice-dot::after { content: ""; width: 7px; height: 7px; background: var(--clay); border-radius: 50%; }
+  .form-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px 12px; }
+  .form-fields label { display: grid; align-content: start; gap: 4px; font-size: 12px; font-weight: 700; }
+  .note-field { grid-column: 1 / -1; }
+  .form-fields input, .form-fields textarea {
+    width: 100%;
+    min-width: 0;
+    color: var(--ink);
+    background: #fffdf8;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.35;
+    padding: 8px 10px;
+  }
+  .form-fields textarea { min-height: 54px; resize: vertical; }
+  .form-fields :is(input, textarea):focus-visible { outline: 2px solid var(--clay); outline-offset: 1px; }
+  .delivery-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .delivery-option { min-height: 44px; grid-template-columns: 21px minmax(0, 1fr) 15px; gap: 8px; }
+  .delivery-icon { width: 21px; height: 21px; color: var(--clay); }
+  .delivery-fields { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  .delivery-fields, .print-details { margin-top: 10px; }
+  .form-fields input[type="date"] { min-height: 38px; }
+  .form-fields input::placeholder { color: #786d5e; opacity: 1; }
+  .print-details { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 12px; }
+  .print-details p { color: var(--muted); font-size: 13px; }
+  :is(.print-details, .delivery-fields)[hidden] { display: none; }
+  .print-button {
+    min-height: 38px;
+    padding: 5px 12px;
+    background: #fffdf8;
+    color: var(--clay);
+    border: 1px solid #b75b43;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .print-button:hover { background: #f5e8de; }
+  .print-button:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+  .pay {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 15px;
+    color: #fffaf1;
+    background: var(--clay);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 130ms;
+  }
+  .pay:hover { background: #892d1d; }
+  .pay:active { background: #722719; }
+  .pay:focus-visible { outline: 2px solid var(--clay); outline-offset: 3px; }
+  .pay svg { width: 21px; height: 21px; }
+
+  .gift-preview { grid-column: 2; grid-row: 1 / span 2; align-self: start; min-width: 0; }
+  .stage {
+    --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.73' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' opacity='.23' d='M0 0h150v150H0z'/%3E%3C/svg%3E");
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    min-height: 572px;
+    padding: 53px 42px 59px;
+    overflow: hidden;
+    border: 1px solid #e1d3bd;
+    background: radial-gradient(ellipse at 25% 0%, #f3e7d3, #e7d8be 92%);
+  }
+  .stage::before, .ticket::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--grain); mix-blend-mode: multiply; opacity: .34; }
+  .envelope {
+    position: absolute;
+    width: 77%;
+    left: 13%;
+    top: 32%;
+    height: 57%;
+    background: var(--grain), #d4ac81;
+    border: 1px solid #c49d74;
+    border-radius: 4px;
+    box-shadow: 3px 10px 23px #61392326;
+    transform: rotate(8deg);
+    overflow: hidden;
+  }
+  .envelope svg { width: 100%; height: 100%; opacity: .52; }
+  .ticket {
+    position: relative;
+    width: min(100%, 386px);
+    padding: 12px;
+    background: #fff8e8;
+    color: #8f3424;
+    transform: rotate(-3deg);
+    box-shadow: 0 1px 3px #472b2329, 5px 14px 27px #5c351b30;
+    text-align: center;
+  }
+  .ticket-inner { position: relative; border: 1px solid #b3785a; outline: 1px solid #b3785a55; outline-offset: 3px; padding: 16px 17px 17px; }
+  .ticket-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid #b3785a7a; }
+  .ticket-top .wordmark { font-size: 27px; }
+  .ticket-top .wordmark span { color: inherit; }
+  .ticket-label { font-size: 9px; letter-spacing: .14em; }
+  .ticket-to { margin: 13px 0 0; }
+  .recipient { display: block; margin-top: 2px; font: italic 500 43px/.98 var(--serif); letter-spacing: -.045em; overflow-wrap: anywhere; }
+  .pottery { display: block; width: min(100%, 274px); height: auto; margin: 3px auto 2px; }
+  .pottery .print[hidden] { display: none; }
+  .ticket-class { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+  .ticket-class::before, .ticket-class::after { content: ""; width: 12px; border-top: 1px solid #b3785a; }
+  .ticket-message { margin: 12px auto 0; padding-top: 10px; max-width: 278px; color: #4c3528; border-top: 1px solid #b3785a7a; }
+  .ticket-note { white-space: pre-wrap; overflow-wrap: anywhere; font: italic 500 16px/1.3 var(--serif); }
+  .ticket-from { margin: 7px 0 0; overflow-wrap: anywhere; font-size: 12px; font-weight: 700; }
+  .preview-label { text-align: center; margin-top: 12px; color: var(--muted); }
+
+  @media screen and (min-width: 901px) {
+    .gift-layout { grid-template-rows: auto 1fr; }
+    .gift-preview { margin-top: 5px; }
+  }
+  @media screen and (min-width: 901px) and (min-height: 680px) {
+    .gift-preview { position: sticky; top: 24px; }
+  }
+  @media screen and (min-width: 751px) and (max-width: 900px) {
+    .shell { width: calc(100% - 56px); }
+    .gift-layout { column-gap: 30px; }
+    .stage { padding-inline: 24px; min-height: 480px; }
+  }
+  @media screen and (max-width: 750px) {
+    .shell { width: min(515px, calc(100% - 40px)); }
+    .masthead .shell { min-height: 57px; }
+    .wordmark { font-size: 33px; }
+    .brand { gap: 10px; }
+    .brand-name { padding-left: 10px; }
+    .brand-name, .location { font-size: 9px; }
+    .gift-layout { display: flex; flex-direction: column; gap: 20px; padding-block: 26px 32px; }
+    h1 { margin-block: 9px 11px; font-size: clamp(40px, 12.2vw, 62px); }
+    .intro p:last-child { font-size: 14px; max-width: 318px; }
+    .stage { min-height: 0; padding: 20px 25px 22px; }
+    .envelope { left: 17%; }
+    .ticket { width: min(100%, 312px); padding: 10px; }
+    .ticket-inner { padding: 12px 12px 13px; }
+    .ticket-top { padding-bottom: 7px; }
+    .ticket-top .wordmark { font-size: 23px; }
+    .ticket-to { margin-top: 9px; }
+    .recipient { font-size: 35px; }
+    .pottery { width: min(100%, 221px); margin-block: 0; }
+    .ticket-message { margin-top: 8px; padding-top: 8px; }
+    .ticket-note { font-size: 14px; }
+    .ticket-from { margin-top: 5px; }
+    .ticket-class { font-size: 10px; }
+    .preview-label { margin-top: 8px; font-size: 9px; }
+    .class-option { min-height: 52px; }
+    .delivery-option { gap: 6px; padding-inline: 8px; }
+    .form-fields input, .form-fields textarea { font-size: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; }
+  }
+  @page { margin: 15mm; }
+  @media print {
+    body { background: white; }
+    .masthead, .intro, .gift-form, .envelope, .preview-label, .stage::before, .ticket::after { display: none; }
+    .gift-layout { display: block; width: auto; margin: 0; padding: 0; }
+    .stage { display: block; min-height: 0; padding: 0; overflow: visible; border: 0; background: none; }
+    .ticket {
+      width: 105mm;
+      max-width: 100%;
+      margin: 0 auto;
+      background: white;
+      box-shadow: none;
+      transform: none;
+      break-inside: avoid;
+      print-color-adjust: exact;
+    }
+  }
+</style>
+</head>
+<body>
+<header class="masthead" data-part="header">
+  <div class="shell">
+    <div class="brand">
+      <span class="wordmark">kiln<span>.</span></span>
+      <span class="brand-name">Pottery studio</span>
+    </div>
+    <p class="location">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 1v14M1 8h14M3 3l10 10M13 3 3 13"/></svg>
+      Margate, Kent
+    </p>
+  </div>
+</header>
+
+<main class="shell gift-layout">
+  <div class="intro" data-part="heading">
+    <p class="eyebrow">Gift a Saturday class</p>
+    <h1>Give a little <em>time with clay.</em></h1>
+    <p>A Saturday at our Margate pottery studio. Choose a class and write a note to make it theirs.</p>
+  </div>
+
+  <figure class="gift-preview" data-part="card">
+    <div class="stage">
+      <div class="envelope" aria-hidden="true">
+        <svg viewBox="0 0 400 285" preserveAspectRatio="none" fill="none">
+          <path d="M0 282 166 139q34-32 68 0l166 143" stroke="#8f5b3d"/>
+          <path d="M0 0h400L226 161q-26 24-52 0L0 0Z" fill="#e0bc93" stroke="#8f5b3d"/>
+          <path d="M7 4 176 156q24 22 48 0L393 4" stroke="#f5dbb6"/>
+        </svg>
+      </div>
+      <div class="ticket">
+        <div class="ticket-inner">
+          <div class="ticket-top">
+            <span class="wordmark">kiln<span>.</span></span>
+            <span class="ticket-label">Saturday at the studio<br>Margate, Kent</span>
+          </div>
+          <p class="ticket-to"><span class="ticket-label">A gift for</span><span class="recipient" id="card-recipient">Priya</span></p>
+          <svg class="pottery" viewBox="0 0 280 155" aria-hidden="true">
+            <defs>
+              <pattern id="hatching" width="3.5" height="3.5" patternTransform="rotate(31)" patternUnits="userSpaceOnUse">
+                <path d="M0 0v3.5" stroke="#682418" stroke-width=".65" opacity=".6"/>
+              </pattern>
+              <pattern id="specks" width="37" height="31" patternUnits="userSpaceOnUse" fill="#fff2d5">
+                <circle cx="3" cy="5" r=".65"/><circle cx="17" cy="2" r=".45"/><circle cx="29" cy="10" r=".8"/>
+                <circle cx="11" cy="16" r=".8"/><circle cx="21" cy="24" r=".5"/><circle cx="34" cy="28" r=".75"/>
+                <circle cx="3" cy="27" r=".45"/><circle cx="18" cy="10" r=".4"/>
+              </pattern>
+              <linearGradient id="ochre"><stop stop-color="#b75a3e"/><stop offset=".35" stop-color="#cd7755"/><stop offset="1" stop-color="#9b3d2d"/></linearGradient>
+              <linearGradient id="glaze-ink" x2=".55" y2="1"><stop stop-color="#c6c0a6"/><stop offset=".52" stop-color="#7a8978"/><stop offset="1" stop-color="#52685e"/></linearGradient>
+              <path id="vase" d="M115 27c1 13-1 23-13 33-17 13-27 25-26 43 1 20 13 34 34 38 18 4 46 4 64-1 18-5 29-20 30-37 1-18-11-32-28-44-12-9-15-18-14-32-11 4-34 4-47 0Z"/>
+              <path id="bowl" d="M63 67c0 29 11 57 39 70 19 8 57 10 78-1 25-13 38-38 39-69-11 15-142 18-156 0Z"/>
+              <path id="jug" d="M104 34c5 12 1 23-6 38-12 20-15 40-2 57 11 15 48 19 71 9 18-8 23-26 21-44-2-15-11-29-12-41-1-9 1-15 7-22-20 8-57 11-79 3Z"/>
+            </defs>
+            <g fill="none" stroke="#a5523a" stroke-linecap="round">
+              <path d="M47 140c26-5 57-8 92-8 43-1 77 3 96 8m-181 6c32-4 58-6 84-6 40 0 65 3 85 6m-138 4c24-3 52-4 68-4 18 0 38 2 47 4" opacity=".48"/>
+              <path d="M62 54v11m-5.5-5.5h11m151-17v14m-7-7h14" opacity=".8"/>
+              <path d="m51 84 .1.1m179-8 .1.1m-15 38 .1.1m-156-6 .1.1" stroke-width="2" opacity=".65"/>
+            </g>
+            <g class="print" data-pottery="wheel">
+              <use href="#vase" fill="url(#ochre)" stroke="#873321" stroke-width="1.5"/>
+              <path fill="url(#hatching)" d="M158 29c0 15 10 31 23 43 21 20 18 50-5 62-7 4-17 7-29 9 8 0 18-1 27-3 18-5 29-20 30-37 1-18-11-32-28-44-12-9-15-18-14-32Z"/>
+              <use href="#vase" fill="url(#specks)" opacity=".7"/>
+              <g fill="none" stroke-linecap="round">
+                <path stroke="#802e21" opacity=".76" d="M115 39c12 4 33 4 47 0m-50 9c12 5 37 5 51 0m-56 9c15 7 47 7 62-1m-72 9c20 11 65 11 82-1m-93 12c23 13 84 13 105-1M80 88c23 14 94 15 118-1M77 99c22 16 101 17 126 0M77 110c26 16 99 17 125 0M80 121c24 15 92 16 118 0m-111 10c26 12 78 13 103 0"/>
+                <path stroke="#ffe0b1" opacity=".65" d="M121 32c0 11-5 19-13 27M101 69c-11 11-17 23-16 35m6 16c2 4 6 8 10 11m-16-35c9 4 22 7 38 8m-32 16c8 4 21 7 38 8"/>
+              </g>
+              <ellipse cx="138.5" cy="27" rx="24" ry="6" fill="#d38661" stroke="#873321" stroke-width="1.4"/>
+              <ellipse cx="138.5" cy="27" rx="18.5" ry="3.3" fill="#743024"/>
+              <path d="M122 27c5-2 23-3 33 0" fill="none" stroke="#4d251c" stroke-linecap="round"/>
+            </g>
+            <g class="print" data-pottery="hand" hidden>
+              <use href="#bowl" fill="#b86449" stroke="#873321" stroke-width="1.5"/>
+              <path d="M65 79c7 25 24 45 44 51 33 9 66 4 86-12-6 8-13 15-20 18-19 9-53 8-73 1-25-10-35-32-37-58Z" fill="url(#hatching)"/>
+              <use href="#bowl" fill="url(#specks)"/>
+              <path d="M63 67c-3-7 5-10 15-12 6-1 13-7 18-8 9-2 17 3 25 1 12-4 14-7 27-7 8 0 14 5 22 6 10 2 17-2 26 1 6 2 10 8 16 11 6 3 10 5 7 10-8 10-39 16-77 17-40 1-75-5-79-19Z" fill="#d89670" stroke="#873321" stroke-width="1.5"/>
+              <path d="M71 67c6-5 12-4 22-11 10-5 20 2 31-2 11-4 18-9 30-5 12 6 26 6 37 5 8-1 12 7 21 12-11 8-37 13-71 13-33 1-62-3-70-12Z" fill="#8e3d2c"/>
+              <path d="M82 72c20-9 44-8 60-9 27-2 51 2 61 7-12 4-31 8-61 9-25 1-43-2-60-7Z" fill="#b96a4c"/>
+              <path d="M79 87c11 18 19 25 36 29m10 4c16 3 35 2 51-4m-59-26c7 4 10 8 11 17m40-20c-4 4-6 8-7 14m36-21c-2 6-6 11-13 16" fill="none" stroke="#f1b88e" stroke-linecap="round" opacity=".72"/>
+            </g>
+            <g class="print" data-pottery="glaze" hidden>
+              <path d="M179 59c21-13 40-5 39 12-1 19-18 38-37 47l-3-8c17-11 30-25 32-38 2-10-10-16-28-6Z" fill="#647c6c" stroke="#43574d" stroke-width="1.5"/>
+              <use href="#jug" fill="#c68260" stroke="#80503b" stroke-width="1.5"/>
+              <path d="M104 34c5 12 1 23-6 38-8 14-12 26-10 37 8-5 12-14 17-11 8 4 6 22 13 23 10 2 9-15 17-15 10 1 10 15 19 17 10 3 13-17 23-16 6 0 7 5 10 6 3-7 2-14 1-19-2-15-11-29-12-41-1-9 1-15 7-22-20 8-57 11-79 3Z" fill="url(#glaze-ink)" stroke="#4a6054" stroke-width="1.2"/>
+              <use href="#jug" fill="url(#specks)" opacity=".65"/>
+              <path d="M111 39c9 11 4 26-6 44m5 5c8-13 13-32 10-41m42 74c4-14 8-20 14-19m-64 25c13 9 40 11 56 4" stroke="#f8e0b5" fill="none" stroke-linecap="round" opacity=".67"/>
+              <path d="M104 34c7-6 25-9 44-9 15 0 25 4 35 6-8 9-22 12-40 12-15 1-30-2-39-9Z" fill="#9a9c81" stroke="#4a6054" stroke-width="1.5"/>
+              <path d="M114 34c8-3 21-5 34-5 11 0 20 2 27 3-8 4-19 6-32 7-11 0-23-2-29-5Z" fill="#495d50"/>
+            </g>
+          </svg>
+          <p class="ticket-class" id="card-class">Wheel throwing</p>
+          <div class="ticket-message">
+            <p class="ticket-note" id="card-note">For all the mugs we’ve talked over.
+Here’s to a few more. Happy birthday!</p>
+            <p class="ticket-from">From <span id="card-sender">Tom</span></p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption class="preview-label">Gift card preview</figcaption>
+  </figure>
+
+  <form class="gift-form">
+    <fieldset data-part="classes">
+      <legend class="class-heading">Choose a class</legend>
+      <span class="class-price">£48 each</span>
+      <div class="class-options">
+        <label class="choice-option class-option">
+          <input type="radio" name="class" value="wheel" aria-labelledby="wheel-name" aria-describedby="wheel-description" checked>
+          <svg class="class-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="16" cy="7.8" rx="4.7" ry="1.5"/><path d="M11.4 8c.5 4.6-1.6 5.6-4 8.1-2.5 2.6-2 7.7 1.3 9.5 2.7 1.5 11.7 1.5 14.5 0 3.3-1.8 3.8-6.9 1.3-9.5-2.4-2.5-4.5-3.5-4-8.1M6.2 19.2c4.3 2.4 15.3 2.4 19.6 0M8 23c4.3 1.5 11.7 1.5 16 0"/></svg>
+          <span><strong id="wheel-name">Wheel throwing</strong><small id="wheel-description">Shape a pot on the wheel.</small></span>
+          <span class="choice-dot" aria-hidden="true"></span>
+        </label>
+        <label class="choice-option class-option">
+          <input type="radio" name="class" value="hand" aria-labelledby="hand-name" aria-describedby="hand-description">
+          <svg class="class-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 13C5 10 11 9 14 9.8c3 .9 4.6-1.4 7.3-.2 2.4 1 5.9.7 6.2 3.5.6 4.8-3.1 11.3-6.7 12.1-2.6.6-7.2.6-9.7-.1C7.4 24 4 17 4.5 13Z"/><path d="M5 13.2c3.5 3.2 17.4 3.2 22 0M8.4 19c1.5 2.8 3 3.6 4.2 4m8.1-4c-.3 1.3-.9 2.5-1.8 3.4"/></svg>
+          <span><strong id="hand-name">Hand-building</strong><small id="hand-description">Pinch, coil and build by hand.</small></span>
+          <span class="choice-dot" aria-hidden="true"></span>
+        </label>
+        <label class="choice-option class-option">
+          <input type="radio" name="class" value="glaze" aria-labelledby="glaze-name" aria-describedby="glaze-description">
+          <svg class="class-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8.5c4 1.6 7.4 1.7 12.6-.7-2 4.2-.5 6.5 1.1 10.2 1.3 3.7-.6 7.9-4.5 8.5-3.5.6-7.3.4-9.3-1.6-2.4-2.3-2.3-6.2-.9-9.2 1.3-2.8 2.3-4.9 1-7.2Z"/><path d="M8 8.5c2.4-2.1 8.6-2.7 12.6-.7m.1 5.8c3.8-3 7.4-1.7 6.6 1.4-.6 2.8-2.5 4.8-5.3 5.7M6.3 20c3-.3 3.5-4.5 5.5-3.8 1.6.6 1.3 5.3 3.5 5.4 1.7.1 1.3-3.8 3.4-4.1.8-.2 1.8.4 2.9 1.2"/></svg>
+          <span><strong id="glaze-name">Glazing</strong><small id="glaze-description">Give pottery colour and finish.</small></span>
+          <span class="choice-dot" aria-hidden="true"></span>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset data-part="message">
+      <legend>Make it personal</legend>
+      <div class="form-fields">
+        <label>To <input id="recipient" name="recipient" maxlength="30" value="Priya"></label>
+        <label>From <input id="sender" name="sender" maxlength="30" value="Tom"></label>
+        <label class="note-field">Your note<textarea id="note" name="note" rows="2" maxlength="140">For all the mugs we’ve talked over.
+Here’s to a few more. Happy birthday!</textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset data-part="send">
+      <legend>How will it reach them?</legend>
+      <div class="delivery-options">
+        <label class="choice-option delivery-option">
+          <input type="radio" name="delivery" value="email" checked>
+          <svg class="delivery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="m3 6 8 6a1.7 1.7 0 0 0 2 0l8-6"/></svg>
+          <strong>Send by email</strong>
+          <span class="choice-dot" aria-hidden="true"></span>
+        </label>
+        <label class="choice-option delivery-option">
+          <input type="radio" name="delivery" value="print">
+          <svg class="delivery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 4 8h16a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 20 17h-3"/><path d="M7 14h10v6.5H7zM17.5 11h1"/></svg>
+          <strong>Print at home</strong>
+          <span class="choice-dot" aria-hidden="true"></span>
+        </label>
+      </div>
+      <fieldset class="form-fields delivery-fields" aria-label="Email delivery details">
+        <label>Recipient’s email <input type="email" name="giftEmail" placeholder="priya@example.com"></label>
+        <label>Send on <input type="date" name="sendOn"></label>
+      </fieldset>
+      <div class="print-details" hidden>
+        <p>Only the gift card goes to print.</p>
+        <button class="print-button" type="button">Print gift card</button>
+      </div>
+    </fieldset>
+
+    <button class="pay" data-part="pay" type="button">
+      <span>Pay £48</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
+    </button>
+  </form>
+</main>
+
+<script>
+  const form = document.querySelector(".gift-form");
+  const cardClass = document.querySelector("#card-class");
+  const potteryPrints = document.querySelectorAll("[data-pottery]");
+  const emailDetails = document.querySelector(".delivery-fields");
+  const printDetails = document.querySelector(".print-details");
+
+  const fields = [
+    [form.elements.recipient, document.querySelector("#card-recipient"), "Someone special"],
+    [form.elements.sender, document.querySelector("#card-sender"), ""],
+    [form.elements.note, document.querySelector("#card-note"), ""],
+  ];
+
+  function updateCard() {
+    const selected = form.querySelector('input[name="class"]:checked');
+    const className = document.getElementById(selected.getAttribute("aria-labelledby"));
+    cardClass.textContent = className.textContent;
+    for (const print of potteryPrints) {
+      print.toggleAttribute("hidden", print.dataset.pottery !== selected.value);
+    }
+    for (const [field, preview, fallback] of fields) {
+      preview.textContent = field.value.trim() || fallback;
+    }
+    document.querySelector(".ticket-from").hidden = !form.elements.sender.value.trim();
+    document.querySelector(".ticket-message").hidden = !form.elements.note.value.trim() && !form.elements.sender.value.trim();
+  }
+
+  function updateDelivery() {
+    const printing = form.elements.delivery.value === "print";
+    emailDetails.hidden = printing;
+    emailDetails.disabled = printing;
+    printDetails.hidden = !printing;
+  }
+
+  function restoreForm() {
+    const today = new Date();
+    const localDay = new Date(today.getTime() - today.getTimezoneOffset() * 60_000);
+    form.elements.sendOn.min = localDay.toISOString().slice(0, 10);
+    updateCard();
+    updateDelivery();
+  }
+
+  form.addEventListener("input", event => {
+    if (event.target.name === "delivery") updateDelivery();
+    else if (!emailDetails.contains(event.target)) updateCard();
+  });
+  form.addEventListener("submit", event => event.preventDefault());
+  document.querySelector(".print-button").addEventListener("click", () => window.print());
+  window.addEventListener("pageshow", restoreForm);
+  restoreForm();
+</script>
+</body>
+</html>

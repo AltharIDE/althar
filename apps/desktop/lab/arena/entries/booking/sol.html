@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kiln · Wheel throwing</title>
+    <style>
+      :root {
+        --clay: #a4532f;
+        --clay-deep: #7d3a1f;
+        --cream: #f6efe4;
+        --sand: #eadfcd;
+        --ink: #2a211b;
+        --ink-2: #6b5b4e;
+        --line: #dccdb6;
+        font-family: 'Inter Variable', 'Inter', system-ui, sans-serif;
+        color: var(--ink);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--cream);
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding: 26px 64px;
+        font-size: 14px;
+        color: var(--ink-2);
+      }
+      .mark {
+        font: 600 22px/1 Georgia, 'Times New Roman', serif;
+        letter-spacing: 0.02em;
+        color: var(--ink);
+        margin-right: auto;
+      }
+      .mark span {
+        color: var(--clay);
+      }
+      main {
+        display: grid;
+        grid-template-columns: 540px 1fr;
+        gap: 64px;
+        padding: 14px 64px 48px;
+      }
+      .photo {
+        height: 640px;
+        border-radius: 20px;
+        background:
+          radial-gradient(120% 80% at 30% 20%, #d98b5f 0%, transparent 60%),
+          radial-gradient(90% 70% at 80% 90%, #6e3a22 0%, transparent 70%),
+          linear-gradient(160deg, #c26a40, #8a4426);
+        display: grid;
+        place-items: end center;
+        padding-bottom: 80px;
+      }
+      .info {
+        padding-top: 22px;
+      }
+      .eyebrow {
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--clay);
+        font-weight: 600;
+      }
+      h1 {
+        margin: 14px 0 16px;
+        font: 500 52px/1.04 Georgia, 'Times New Roman', serif;
+        letter-spacing: -0.01em;
+      }
+      .lede {
+        margin: 0 0 30px;
+        font-size: 17px;
+        line-height: 1.55;
+        color: var(--ink-2);
+        max-width: 480px;
+      }
+      .booking {
+        --booking-rule: #ddc9b2;
+        --booking-clay: #873e27;
+        container-type: inline-size;
+        border: 1px solid var(--booking-rule);
+        border-radius: 16px;
+        background: #fffaf2;
+      }
+      .booking .booking-details {
+        display: grid;
+        grid-template-columns: 1.04fr 1fr;
+      }
+      .booking .booking-date {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        display: grid;
+        align-content: center;
+        justify-items: start;
+        padding: 27px 26px;
+        border-radius: 15px 0 0;
+        background: #f8edde;
+      }
+      .booking .booking-rings {
+        position: absolute;
+        z-index: -1;
+        right: -47px;
+        bottom: -64px;
+        width: 158px;
+        height: 158px;
+        color: #bb8760;
+        opacity: 0.28;
+        pointer-events: none;
+      }
+      .booking .booking-day {
+        color: var(--booking-clay);
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      .booking .booking-calendar {
+        margin-top: 5px;
+        font: 500 44px/1.05 Georgia, 'Times New Roman', serif;
+        letter-spacing: -0.045em;
+      }
+      .booking .booking-hours {
+        margin-top: 11px;
+        color: var(--ink-2);
+        font-size: 14px;
+        line-height: 20px;
+        font-variant-numeric: tabular-nums;
+      }
+      .booking .booking-visit {
+        display: grid;
+        align-content: center;
+        justify-items: start;
+        gap: 18px;
+        padding: 23px 24px;
+        border-left: 1px solid var(--booking-rule);
+      }
+      .booking .booking-venue {
+        margin: 0;
+        color: var(--ink-2);
+        font-size: 14px;
+        line-height: 19px;
+      }
+      .booking .booking-studio {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--ink);
+        font: 500 25px/1 Georgia, 'Times New Roman', serif;
+      }
+      .booking .booking-availability {
+        margin: 0;
+        color: var(--ink-2);
+        font-size: 13px;
+        line-height: 18px;
+      }
+      .booking .booking-availability strong {
+        color: var(--booking-clay);
+        font-weight: 700;
+      }
+      .booking .booking-seats {
+        display: flex;
+        gap: 5px;
+        margin-top: 7px;
+      }
+      .booking .booking-seats i {
+        width: 10px;
+        height: 10px;
+        border: 1px solid #ddc8ac;
+        border-radius: 50%;
+        background: #f0e2ce;
+      }
+      .booking .booking-seats i:nth-child(-n + 3) {
+        border-color: #a05635;
+        background: #b16a46;
+        box-shadow: inset 0 0 0 1.5px #cc8d67;
+      }
+      .booking .booking-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px 24px;
+        padding: 17px 24px 17px 26px;
+        border-top: 1px solid var(--booking-rule);
+      }
+      .booking .booking-price {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 0;
+        font: 500 36px/1 Georgia, 'Times New Roman', serif;
+        letter-spacing: -0.04em;
+      }
+      .booking .booking-price small {
+        color: var(--ink-2);
+        font: 400 13px/1.4 'Inter Variable', system-ui, sans-serif;
+        letter-spacing: normal;
+      }
+      .booking .booking-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 22px;
+        width: min(219px, 100%);
+        min-height: 50px;
+        padding: 0 16px 0 19px;
+        border: 1px solid #753320;
+        border-radius: 8px;
+        background: var(--booking-clay);
+        color: #fffaf2;
+        font: 600 15px/1 'Inter Variable', system-ui, sans-serif;
+        cursor: pointer;
+      }
+      .booking .booking-button:hover {
+        background: #753320;
+      }
+      .booking .booking-button:active {
+        background: #632b1b;
+      }
+      .booking .booking-button:focus-visible {
+        outline: 2px solid var(--booking-clay);
+        outline-offset: 3px;
+      }
+      @container (max-width: 440px) {
+        .booking .booking-date,
+        .booking .booking-visit,
+        .booking .booking-footer {
+          padding-inline: 17px;
+        }
+        .booking .booking-calendar {
+          font-size: 35px;
+        }
+        .booking .booking-button {
+          width: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav data-part="header">
+      <span class="mark">Kiln<span>.</span></span>
+      <span>Classes</span>
+      <span>Studio</span>
+      <span>Gift a class</span>
+      <span>Sign in</span>
+    </nav>
+    <main>
+      <div class="photo" data-part="photo">
+        <svg width="320" height="258" viewBox="0 0 260 210" aria-hidden="true">
+          <ellipse cx="130" cy="196" rx="118" ry="12" fill="rgba(42,33,27,0.28)" />
+          <path d="M42 70 C 44 150, 80 190, 130 190 C 180 190, 216 150, 218 70 Z" fill="#efe2cf" />
+          <ellipse cx="130" cy="70" rx="88" ry="20" fill="#e4d2b8" />
+          <ellipse cx="130" cy="72" rx="74" ry="14" fill="#c9ad8c" />
+        </svg>
+      </div>
+      <div class="info">
+        <span class="eyebrow">Beginners · 2½ hours</span>
+        <h1 data-part="heading">Wheel throwing for beginners</h1>
+        <p class="lede" data-part="words">
+          Centre clay on the wheel, throw a bowl and a cup, and choose a glaze. We fire them; you collect in two weeks.
+        </p>
+        <section class="booking" data-part="booking">
+          <div class="booking-details">
+            <div class="booking-date">
+              <span class="booking-day">Saturday</span>
+              <time class="booking-calendar" datetime="01-09">9 January</time>
+              <span class="booking-hours"><time>10:00</time>–<time>12:30</time></span>
+              <svg class="booking-rings" viewBox="0 0 160 160" fill="none" stroke="currentColor" aria-hidden="true">
+                <path d="M81 6C123 4 151 37 153 78c2 42-32 76-73 75C37 152 7 123 6 79 5 37 37 8 81 6Z" />
+                <path d="M81 16c36-1 61 28 62 63 1 36-27 65-63 65-37 0-64-28-64-65 0-35 27-62 65-63Z" />
+                <path d="M80 28c28-1 51 24 51 51 0 30-22 53-52 52-29 0-51-23-51-52 0-29 23-50 52-51Z" />
+                <path d="M80 40c23-1 40 17 40 40 0 22-17 40-40 40-23 0-40-18-40-40 0-24 17-39 40-40Z" />
+                <path d="M80 52c16 0 28 11 28 28s-12 28-28 28-28-12-28-28 12-28 28-28Z" />
+              </svg>
+            </div>
+            <div class="booking-visit">
+              <p class="booking-venue">
+                <strong class="booking-studio">Kiln</strong>
+                14 Mill Lane, Margate
+              </p>
+              <div>
+                <p class="booking-availability"><strong>3 places left</strong> · Up to 8</p>
+                <span class="booking-seats" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="booking-footer">
+            <p class="booking-price">£48 <small>a place</small></p>
+            <button class="booking-button" type="button">
+              Book a place
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 10h12.5m-5-5 5 5-5 5" />
+              </svg>
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
