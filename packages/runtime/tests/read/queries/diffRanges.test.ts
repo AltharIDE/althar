@@ -184,6 +184,14 @@ describe('a task’s diff since a point', () => {
         (yield* queries.lineComments(taskId)).comments.map((one) => [one.at, one.addressed]),
         [[{ path: 'second.txt', line: 2 }, false]],
       )
+      // While the comments' turn is still under way, it answered nothing yet, though something changed since the look.
+      const [last] = yield* sql<{ id: string; state: string; endedAt: string }>`
+        SELECT id, state, ended_at FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+      yield* sql`UPDATE turn_deliveries SET state = 'delivered', ended_at = NULL WHERE id = ${last?.id ?? ''}`
+      const running = yield* queries.diffRanges(taskId)
+      assert.isNotNull(running.seen)
+      assert.isFalse(running.answered)
+      yield* sql`UPDATE turn_deliveries SET state = ${last?.state ?? ''}, ended_at = ${last?.endedAt ?? null} WHERE id = ${last?.id ?? ''}`
       // A round that answered comments since the look: the diff opens on what changed since.
       const ranges = yield* queries.diffRanges(taskId)
       assert.isTrue(ranges.answered)

@@ -678,7 +678,10 @@ lead changed for the findings and the person's comments (DEV-332).
   before anything is read, and its keeping answers the look it took the place
   of, in the same write: a turn that ends while the points are read is after
   it, and the view open is measured from that look, whoever opens the diff
-  meanwhile. Closed, the points are read again as the task changes.
+  meanwhile. Open or closed, the points, and the file open on one, are read
+  again as the task changes and as each turn of its lead starts or ends, which
+  may change a file's lines and not its size; a file read from one point is
+  never shown under another.
 - **A round is named by what it was asked:** the person's first line, with
   how many comments on lines they sent, a review's findings settled, or news.
   Its diff is from the start of its first turn.
@@ -689,9 +692,10 @@ lead changed for the findings and the person's comments (DEV-332).
   The choice's foot, or a line where there is nothing to choose, says why,
   and a point not offered is refused by the runtime too.
 - **Review the diff opens on Since you looked** where a round since the look
-  answered a review or the person's comments, as the points read as it opens
-  say, unless the person picked first; a file asked for, or a finding's note,
-  opens on the whole change, where it is.
+  answered a review or the person's comments, its turns all ended (a message
+  still queued or a turn still running answered nothing yet), as the points
+  read as it opens say, unless the person picked first; a file asked for, or a
+  finding's note, opens on the whole change, where it is.
 - **Comments work in any range.** A comment is on the file as it is now, so
   one made since a point anchors as on the whole change. Lines only taken out
   are numbered as the file was at the point, not the base, so they aren't

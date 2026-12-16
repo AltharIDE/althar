@@ -811,10 +811,14 @@ export function TaskView({
   const changes = useChanges(
     model.snapshot?.task.id ?? null,
     (files.find((file) => !isGenerated(file.path)) ?? files[0])?.path ?? null,
-    // What the reviews found is placed and read again as the change moves, and as a review or its settling reports.
-    [...files.map((file) => `${file.path}:${file.add}:${file.del}`), ...(model.snapshot?.reports ?? []).map((report) => report.id)].join(
-      '\n',
-    ),
+    // What the reviews found is placed and read again as the change moves, and as a review or its settling reports; and
+    // the points it is measured from as each turn of its lead starts or ends, which may change a file's lines and not its
+    // size, and begins a round.
+    [
+      ...files.map((file) => `${file.path}:${file.add}:${file.del}`),
+      ...(model.snapshot?.reports ?? []).map((report) => report.id),
+      `turn:${model.snapshot?.session?.turnStartedAt ?? ''}:${model.snapshot?.session?.turnEndedAt ?? ''}`,
+    ].join('\n'),
   )
   const turnUndo = useTurnUndo(
     model,

@@ -1,13 +1,13 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { DiffRanges, ThreadSnapshot } from '@althar/contracts'
+import type { DiffFrom, DiffRanges, ThreadSnapshot } from '@althar/contracts'
 
 import { roundWords, missingWords } from '../../../../src/renderer/features/task/outputs/diffRange'
 import { TaskView } from '../../../../src/renderer/features/task/TaskView'
 import { useTask } from '../../../../src/renderer/features/task/useTask'
-import { change, fakeClient, snapshot } from '../../../fixtures'
+import { change, changed, fakeClient, snapshot } from '../../../fixtures'
 import { withServices } from '../../../render'
 
 /*
@@ -49,28 +49,33 @@ const diffOf = async ({ path }: { path: string }) => ({
   whole: true,
 })
 
+const thread = (session: Partial<NonNullable<ThreadSnapshot['session']>> = {}) => {
+  const base = snapshot()
+  return snapshot({
+    task: {
+      ...base.task,
+      branch: 'althar/retry',
+      baseRef: 'origin/main',
+      changes: [change()],
+      files: [file('README.md'), file('src/limit.ts')],
+    },
+    session: base.session === null ? null : { ...base.session, ...session },
+  })
+}
+
 const opened = (more: Parameters<typeof fakeClient>[0] = {}) => {
   const getFileDiff = vi.fn(diffOf)
   const seeTaskDiff = vi.fn(async () => null)
-  const { client } = fakeClient({
+  const { client, emit } = fakeClient({
     getFileDiff,
     seeTaskDiff,
     getDiffRanges: vi.fn(async () => RANGES),
-    getThread: vi.fn(async () =>
-      snapshot({
-        task: {
-          ...snapshot().task,
-          branch: 'althar/retry',
-          baseRef: 'origin/main',
-          changes: [change()],
-          files: [file('README.md'), file('src/limit.ts')],
-        },
-      }),
-    ),
+    getChangedFiles: vi.fn(async () => ({ files: RANGES.seen?.files ?? [], earlier: RANGES.seen?.earlier ?? 0 })),
+    getThread: vi.fn(async () => thread()),
     ...more,
   })
   withServices(<Task />, client)
-  return { getFileDiff, seeTaskDiff }
+  return { getFileDiff, seeTaskDiff, client, emit }
 }
 
 describe('a task’s diff since a point', () => {
@@ -120,6 +125,55 @@ describe('a task’s diff since a point', () => {
     // The look first, at once, then the points it opens with.
     expect(seeTaskDiff).toHaveBeenCalledOnce()
     expect(order.indexOf('look')).toBeLessThan(order.indexOf('points from the look before'))
+  })
+
+  it('reads the file it is on again where its opening moves the look it is measured from, the same file picked', async () => {
+    // As the task had them: since a look at turn A. Another window looked at turn B since, which this opening's keeping
+    // answers: the same file changed since both, its lines otherwise.
+    const at = (turn: string) => ({ ...RANGES, seen: { ...(RANGES.seen as NonNullable<DiffRanges['seen']>), turn } })
+    const getDiffRanges = vi.fn(async ({ looked }: { taskId: string; looked?: { at: string; turn: string | null } | null }) =>
+      at(looked?.turn ?? 'turn_a'),
+    )
+    let look: (value: { at: string; turn: string }) => void = () => {}
+    const seeTaskDiff = vi.fn(() => new Promise<{ at: string; turn: string }>((resolve) => (look = resolve)))
+    const getFileDiff = vi.fn(async ({ path, from }: { path: string; from?: DiffFrom }) => ({
+      ...(await diffOf({ path })),
+      lines: [
+        { kind: 'hunk' as const, text: '@@ -1 +1 @@' },
+        { kind: 'added' as const, new: 1, text: `since ${from === undefined || from.kind === 'base' ? 'the base' : from.turn}` },
+      ],
+    }))
+    opened({ getDiffRanges, seeTaskDiff, getFileDiff })
+    await userEvent.keyboard('o')
+    await waitFor(() => expect(getDiffRanges).toHaveBeenCalled())
+    await userEvent.click(await screen.findByRole('button', { name: /Review the diff/ }))
+    const view = await screen.findByRole('dialog', { name: 'Changes' })
+    // Opened on since you looked as the task had it, from turn A, while its look is kept.
+    expect(await within(view).findByText('since turn_a')).toBeTruthy()
+
+    look({ at: '2026-12-14T15:00:00.000Z', turn: 'turn_b' })
+    // From turn B now, on the same file: its lines from B, never A's under B's line.
+    expect(await within(view).findByText('since turn_b')).toBeTruthy()
+    expect(within(view).queryByText('since turn_a')).toBeNull()
+    expect(getFileDiff).toHaveBeenLastCalledWith({ taskId: 't1', path: 'src/limit.ts', from: { kind: 'after', turn: 'turn_b' } })
+  })
+
+  it('reads its points and the file it is on again as a turn ends, though no file’s size changed', async () => {
+    const { getFileDiff, client, emit } = opened()
+    await userEvent.keyboard('o')
+    await userEvent.click(await screen.findByRole('button', { name: /Review the diff/ }))
+    const view = await screen.findByRole('dialog', { name: 'Changes' })
+    expect(await within(view).findByText('12 lines in 1 file')).toBeTruthy()
+    await waitFor(() => expect(getFileDiff).toHaveBeenCalled())
+    const points = vi.mocked(client.getDiffRanges).mock.calls.length
+    const reads = getFileDiff.mock.calls.length
+
+    // A turn ends that changed a line of a file already changed, `return 2` to `return 3`: its size stays.
+    vi.mocked(client.getThread).mockImplementation(async () => thread({ turnEndedAt: '2026-12-14T15:10:00.000Z' }))
+    act(() => emit(changed('provider_session', 's1')))
+    await waitFor(() => expect(vi.mocked(client.getDiffRanges).mock.calls.length).toBeGreaterThan(points))
+    await waitFor(() => expect(getFileDiff.mock.calls.length).toBeGreaterThan(reads))
+    expect(getFileDiff).toHaveBeenLastCalledWith({ taskId: 't1', path: 'src/limit.ts', from: { kind: 'after', turn: 'turn_seen' } })
   })
 
   it('shows a round as it is picked, reads its files behind it, and goes back with a line where they can’t be read', async () => {

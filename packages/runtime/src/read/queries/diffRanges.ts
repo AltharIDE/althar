@@ -290,10 +290,19 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
           if (since.files.length > 0) seen = { at: look.seenAt, turn: seenTurn.id, ...since }
         }
       }
+      // A round answered: its turns, to the next round's, have all ended. A prompt still queued or a turn still running
+      // answered nothing yet, whatever changed since the look before it.
+      const answeredBy = (at: number) => {
+        const next = rounds[at + 1]?.index ?? turns.length
+        return turns.slice(rounds[at]?.index ?? turns.length, next).every((turn) => turn.ended)
+      }
       const answered =
         seen !== null &&
         rounds.some(
-          (round) => round.index > seenAt && (round.ask.kind === 'review' || (round.ask.kind === 'person' && round.ask.comments > 0)),
+          (round, at) =>
+            round.index > seenAt &&
+            (round.ask.kind === 'review' || (round.ask.kind === 'person' && round.ask.comments > 0)) &&
+            answeredBy(at),
         )
       return {
         seen,

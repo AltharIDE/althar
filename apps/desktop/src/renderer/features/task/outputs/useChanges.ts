@@ -43,6 +43,13 @@ export const fromOf = (value: string, ranges: DiffRanges | null): Exclude<DiffFr
   return ranges?.rounds.some((round) => round.turn === turn) === true ? { kind: 'before', turn } : undefined
 }
 
+/**
+ * What a read since a point is for: the task, the choice, and the point it names as read then, so a read from one
+ * look's turn is never shown for another's under the same choice.
+ */
+const sinceKey = (taskId: string | null, value: string, from: DiffFrom | undefined) =>
+  `${taskId ?? ''}:${value}:${from === undefined || from.kind === 'base' ? 'base' : `${from.kind}:${from.turn}`}`
+
 /** What the diff is measured from, the points it offers, and what it holds from there. */
 export interface ChangesRange {
   /** `base`, `seen`, or a round's key. */
@@ -153,7 +160,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   const held = useRef(ranges)
   held.current = ranges
   const from = fromOf(value, ranges)
-  const rangeKey = `${taskId ?? ''}:${value}`
+  const rangeKey = sinceKey(taskId, value, from)
   // Since you looked came with the points; another point, once read for it.
   const shownSince =
     from === undefined
@@ -178,7 +185,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   // A file the change left alone that a finding names is read whole, every line unchanged.
   const untouched = [...new Set(findings.flatMap((one) => (one.at?.untouched === true ? [one.at.path] : [])))]
   const whole = from === undefined && path !== null && untouched.includes(path)
-  const key = `${taskId ?? ''}:${path ?? ''}:${whole}:${attempt}:${moved}:${value}`
+  const key = `${path ?? ''}:${whole}:${attempt}:${moved}:${rangeKey}`
 
   // The look, kept as the diff opens: whether it is still open when it lands or not, it is the moment it opened.
   useEffect(() => {
@@ -262,7 +269,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
             ? Promise.resolve(null)
             : client.getChangedFiles({ taskId, from: point }),
         kept: (read) => {
-          if (read !== null) setSince({ key: `${taskId}:${next}`, moved, read })
+          if (read !== null) setSince({ key: sinceKey(taskId, next, point), moved, read })
         },
         back: (failure) => {
           setValue(was)
@@ -330,7 +337,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
     return () => {
       current = false
     }
-    // `from` is in the key, by the value it is read for.
+    // `from` is in the key, by the point it names.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [client, open, waiting, taskId, path, whole, key])
 
