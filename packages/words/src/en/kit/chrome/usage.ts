@@ -19,6 +19,8 @@ const load = {
 interface LoadPeekText {
   cpu: string
   memory: string
+  /** Swap, under memory, where the computer has any. */
+  swap: string
   percent: (percent: number) => string
   memoryFigure: (used: string, total: string) => string
   /** Althar's work's part, under a bar. */
@@ -63,6 +65,7 @@ interface LoadPeekText {
 const loadPeek: LoadPeekText = {
   cpu: 'CPU',
   memory: 'Memory',
+  swap: 'Swap',
   percent: (p) => `${number(p)}%`,
   memoryFigure: (used, total) => `${used} of ${total}`,
   work: (p) => `Althar’s work ${number(p)}%`,
