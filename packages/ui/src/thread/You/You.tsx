@@ -20,7 +20,8 @@ export type MessageAttachment =
       kind: AttachmentKind.File | AttachmentKind.Folder | AttachmentKind.Paste
       name: string
       meta?: string
-      /** False for one that has nowhere to open: its chip is still. */ opens?: boolean
+      /** False for one that has nowhere to open: its chip is still. */
+      opens?: boolean
     }
 
 export type YouText = Words['kit']['thread']['you']

@@ -26,7 +26,7 @@ const AT_ONCE = 24
 /** The pictures it carries show; one it only names stays its words, since showing it would ask a server for it. */
 const CARRIED: MarkdownFile = {
   folder: '',
-  image: ({ path, alt }) => (path.startsWith('data:image/') ? <img className={s.picture} src={path} alt={alt} /> : alt),
+  carried: ({ url, alt }) => <img className={s.picture} src={url} alt={alt} />,
 }
 
 /** A notebook as it was saved: its words, its code, and what each cell last printed. Nothing in it runs. */
