@@ -12,13 +12,17 @@ import s from './Privacy.module.css'
  * other pages open on, the date and the two answers people look for first along
  * its top, and the page itself on the thesis's cream paper under it, one
  * reading column. Every claim here is what the code does
- * (apps/desktop/src/main/diagnostics/usageData.ts, crashReports.ts, report/, and
- * althar-mobile's src/ and modules/); change this page when that changes, and
- * when the phone app gains a library that talks to anyone.
+ * (apps/desktop/src/main/diagnostics/usageData.ts, crashReports.ts, report/,
+ * apps/relay/PROTOCOL.md section 10, and althar-mobile's src/ and modules/);
+ * change this page when that changes, and when the phone app gains a library
+ * that talks to anyone. The relay is off in released desktop builds
+ * (apps/desktop/src/main/preferences/heldFeatureFlags.ts): before a release
+ * turns it on, change what this page says of it, "Accounts: None" at the top
+ * included.
  */
 
 /** When this page last changed. */
-const UPDATED = '29 Nov 2026'
+const UPDATED = '16 Dec 2026'
 
 /** Where privacy questions and deletion requests go. */
 const MAIL = 'mailto:hello@althar.ai'
@@ -37,7 +41,7 @@ const PARTS: Part[] = [
       <>
         <p>
           Althar runs on your computer. Your code, your prompts and what your agents write stay there, or go to the agents’ own providers,
-          under your own accounts. Althar has no account of its own and no server that sees your work.
+          under your own accounts. Althar has no account of its own and no server that can read your work.
         </p>
         <p>
           The app on your computer sends us two small things, both anonymous and both on until you turn them off:{' '}
@@ -45,8 +49,9 @@ const PARTS: Part[] = [
           <strong>problem report</strong> goes only when you write one and press send. This site sets no cookies and runs no analytics.
         </p>
         <p>
-          <a href="#phone">Althar for iPhone and Android</a> sends us nothing. It connects to your own home, the computer or server that
-          runs Althar for you. On Android, Google’s code reader sends Google some figures about itself.
+          <a href="#phone">Althar for iPhone and Android</a> has no analytics or crash reports of ours. It connects to your own home, the
+          computer or server that runs Althar for you. <a href="#relay">Our relay</a>, which can carry that connection without being able to
+          read it, is off in the Althar we release for computers. On Android, Google’s code reader sends Google some figures about itself.
         </p>
       </>
     ),
@@ -164,16 +169,17 @@ const PARTS: Part[] = [
       <>
         <p>
           The phone app, Althar for iPhone and Android, has no account and no analytics, crash reporting, advertising or tracking of ours.
-          We receive nothing from it, and run no server between it and your home.
+          With Althar as we release it for computers, we receive nothing from it, and no server of ours is between it and your home.
         </p>
         <p>
-          It connects to the home you pair it with, at the address in that home’s pairing code: on your local network, or a private network
-          you set up such as <a href="https://tailscale.com">Tailscale</a>. The connection is encrypted, and the phone accepts only that
-          home’s key. This is what goes over it, so that you can work on your home from your phone:
+          It connects to the home you pair it with, at the address in that home’s pairing code: on your local network, a private network you
+          set up such as <a href="https://tailscale.com">Tailscale</a>, or a server’s own address. The connection is encrypted, and the
+          phone accepts only that home’s key. This is what goes over it, so that you can work on your home from your phone:
         </p>
         <ul className={s.ul}>
           <li>To pair: the code’s one-time token, a public key made for that home, and the name “iPhone” or “Android phone”</li>
           <li>After that: what you write and choose, such as messages to agents, new tasks, and stopping or resuming them</li>
+          <li>When the phone last failed to reach your home, sent to that home once it can be reached</li>
           <li>Back to the phone: your projects, tasks, conversations, file changes, what agents made and your plan usage</li>
         </ul>
         <p>
@@ -196,6 +202,34 @@ const PARTS: Part[] = [
         <p>
           It never asks for your microphone, photos, contacts or location. A web link you tap in a conversation opens in your browser, under
           that site’s own terms.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'relay',
+    title: 'Our relay, off for now',
+    body: (
+      <>
+        <p>
+          Althar’s relay is a server of ours that can carry the connection when your phone is away from your home’s network.{' '}
+          <strong>It’s off in the Althar we release for computers</strong>, and no setting there turns it on. A server running{' '}
+          <code>althar-host</code> uses it only if whoever runs that server sets it up, with a pass from us.
+        </p>
+        <p>
+          The phone has what it needs to use it, and does only for a home that has it on. It tries the home’s own address first. The
+          connection stays encrypted from the phone to the home, and the phone still accepts only that home’s key, so the relay can’t read
+          what passes or change it. Pairing never goes through it.
+        </p>
+        <p>For a connection it carries, the relay sees:</p>
+        <ul className={s.ul}>
+          <li>Which home it’s for, by the home’s id, and whether that home is connected</li>
+          <li>The internet address the phone connects from</li>
+          <li>When the connection opened and closed, and how much data passed</li>
+        </ul>
+        <p>
+          Its logs keep the home’s id and the amounts of data for 7 days, and the internet address only while we need it to stop abuse. It
+          doesn’t learn who you are, or what you or your agents write.
         </p>
       </>
     ),
@@ -232,7 +266,8 @@ const PARTS: Part[] = [
             and isn’t synced or backed up.
           </li>
           <li>
-            <strong>Your homes</strong>: their names, addresses and certificates, in the phone’s secure storage, and which projects you
+            <strong>Your homes</strong>: their names, addresses (at our relay too, where a home has it on) and certificates, and when the
+            phone last couldn’t reach one, until it has told that home. These are in the phone’s secure storage, with which projects you
             pinned.
           </li>
           <li>
