@@ -2,7 +2,7 @@ diff --git a/dist/index.js b/dist/index.js
 index 0000000..0000000 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33598,16 +33598,49 @@
+@@ -33662,16 +33662,49 @@ function stripShellPrefix(command) {
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,33 +61,30 @@ index 0000000..0000000 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -40214,15 +40247,23 @@
-       return null;
-     }
-     const permissionProfileId = agentMode.permissionProfileId;
-+    const readOnlyHeld = process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && agentMode.sandboxPolicy.type === "readOnly";
+@@ -40386,12 +40419,20 @@ var CodexAcpClient = class _CodexAcpClient {
+   async sendPrompt(request, agentMode, modelId, serviceTier, disableSummary, cwd, additionalDirectories, onTurnStarted, shouldCancel, clientUserMessageId, stopSignal) {
+     const input2 = buildPromptItems(request.prompt);
+     const effort = modelId.effort;
++    const readOnlyHeld = process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && agentMode?.sandboxPolicy?.type === "readOnly";
      return await this.runPromptTurn({
        threadId: request.sessionId,
        input: input2,
--      approvalPolicy: agentMode.approvalPolicy,
-+      approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy,
-       approvalsReviewer: agentMode.approvalsReviewer,
-       ...permissionProfileId ? {
-         permissions: permissionProfileId,
-         runtimeWorkspaceRoots: [cwd, ...additionalDirectories]
--      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) },
-+      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
+       // A sandboxPolicy override would clear the restored profile, including its managed restrictions.
+-      ...agentMode && { approvalPolicy: agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
+-      ...agentMode?.sandboxPolicy ? { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) } : { runtimeWorkspaceRoots: [cwd, ...additionalDirectories] },
++      ...agentMode && { approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
++      ...agentMode?.sandboxPolicy ? { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
 +        !readOnlyHeld &&
 +        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
 +        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
 +          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }
 +          : agentMode.sandboxPolicy,
 +        additionalDirectories
-+      ) },
++      ) } : { runtimeWorkspaceRoots: [cwd, ...additionalDirectories] },
+       ...agentMode?.permissionProfileId && { permissions: agentMode.permissionProfileId },
        summary: disableSummary ? "none" : "auto",
        effort,
-       model: modelId.model,
-@@ -46926,6 +46967,7 @@
+@@ -47072,6 +47113,7 @@ function sameNetworkAmendment(left, right) {
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -95,7 +92,7 @@ index 0000000..0000000 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -46999,6 +47041,7 @@
+@@ -47145,6 +47187,7 @@ function fileChangeDecisionOptions() {
        "allow_always",
        "acceptForSession"
      ),
