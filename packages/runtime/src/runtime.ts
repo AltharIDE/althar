@@ -306,10 +306,14 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
+      // What waits for a place is looked at once all of it is known: every source added, and what a restart stopped waiting again.
       // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
       return Effect.andThen(
-        Context.get(services, FollowUps).resume,
-        Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+        Context.get(services, Busy).launched,
+        Effect.andThen(
+          Context.get(services, FollowUps).resume,
+          Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+        ),
       )
     }),
   )

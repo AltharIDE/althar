@@ -390,6 +390,13 @@ export class Busy extends Context.Service<
     queue(waiting: Effect.Effect<ReadonlyArray<Waiter>, unknown>): Effect.Effect<void>
     /** Looks at the queue again: a place may have freed, or something waits. */
     readonly wake: Effect.Effect<void>
+    /**
+     * The launch is up: every source of waiting work is added (`queue`), and the steps a restart stopped wait for their
+     * places again (workflow/runs/recovery.ts). The queue is looked at from now on, never before: a look that knew only some
+     * of what waits would give a place out of turn, as to a turn that waited on its thread before the step a restart
+     * stopped, which had its place first.
+     */
+    readonly launched: Effect.Effect<void>
   }
 >()('@althar/runtime/Busy') {
   static readonly layer: Layer.Layer<Busy, never, Reads> = Layer.effect(
@@ -635,6 +642,8 @@ export class Busy extends Context.Service<
       const lock = Semaphore.makeUnsafe(1)
       const wakes = yield* Queue.sliding<void>(1)
       const pressureWakes = yield* Queue.sliding<void>(1)
+      /* Offered once the launch is up (`launched`): the queue is looked at only from then. */
+      const up = yield* Queue.sliding<void>(1)
       const sources: Array<Effect.Effect<ReadonlyArray<Waiter>, unknown>> = []
       /* The agents whose waiting work has been started and is on its way, each held until its start ends, by how many hold it. */
       const starting = new Map<string, number>()
@@ -1392,8 +1401,10 @@ export class Busy extends Context.Service<
       const background = yield* Background
       yield* background.run('Busy.look', (loop) =>
         Effect.gen(function* () {
-          // It looks first, then waits: what wakes it meanwhile is its work already.
+          // It looks first, then waits: what wakes it meanwhile is its work already. Its first look waits for the launch to
+          // be up, when every source of what waits is read and what a restart stopped waits again (`launched`).
           yield* loop.claim(wakes)
+          yield* loop.take(up)
           for (;;) {
             const still = yield* loop.round(
               look.pipe(
@@ -1953,6 +1964,7 @@ export class Busy extends Context.Service<
             return wake
           }),
         wake,
+        launched: Queue.offer(up, undefined).pipe(Effect.asVoid),
       })
     }),
   )

@@ -958,6 +958,9 @@ describe('Agent places belong to work, not previews', () => {
         yield* working(first.taskId)
         const second = yield* started(projectId, 'Next', 'Work. [lead:wait]')
         yield* waiting(second.taskId)
+        // Its lead's turn under way, not only its step: a stop before the turn begins has nothing to stop, and the turn
+        // that begins after it would hold the place, as any turn at work does.
+        yield* until(turnsOn(first.threadId), (rows) => rows.at(-1)?.state === 'delivered')
         yield* (yield* Sessions).interrupt(first.threadId)
         yield* idle(first.threadId)
         const sql = yield* SqlClient.SqlClient
