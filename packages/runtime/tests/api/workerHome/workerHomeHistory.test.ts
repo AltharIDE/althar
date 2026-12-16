@@ -39,6 +39,7 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  bringsHome: false,
   sideBySide: false,
   detachedRuns: [],
   // A worker of version 1: each stream a connection of its own.

@@ -157,6 +157,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       keepsTaskFolders: false,
       moreDetached: false,
       takesNamedRelease: false,
+      bringsHome: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],

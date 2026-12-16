@@ -25,6 +25,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   keepsTaskFolders: false,
   moreDetached: false,
   takesNamedRelease: false,
+  bringsHome: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
