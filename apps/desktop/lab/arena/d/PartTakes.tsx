@@ -94,7 +94,7 @@ export function PartTakes({ version }: { version: number | null }) {
       ))}
       {at !== null && s.m === 0 && <Ask at={at} room={room} />}
       {at !== null && s.m === 1 && <Redrawing at={at} />}
-      {at !== null && s.m === 2 && <Flip at={at} shown={shown} />}
+      {at !== null && s.m === 2 && <Flip at={at} room={room} shown={shown} />}
       {at !== null && s.m >= 3 && shown !== 'was' && <Pin key={`${s.m}:${s.peek}`} at={at} />}
     </div>
   )
@@ -151,11 +151,15 @@ function Ask({ at, room }: { at: Box; room: { readonly width: number; readonly h
   )
 }
 
+/** Lined up with the part, or kept in by the page's right edge where that leaves a row of controls too little room. */
+const ROW = 356
+const across = (x: number, width: number): CSSProperties => (x + ROW > width ? { right: 8 } : { left: x })
+
 /** The comment's box, as tall as the kit draws it, and the row of models on its far side from the part. */
 const BOX = 118
 const askAt = (at: Box, room: { readonly width: number; readonly height: number }): CSSProperties => {
   const box = boxPlace(at, room)
-  return { left: box.x, top: box.y > at.y ? box.y + BOX + 6 : box.y - 44, minWidth: box.width }
+  return { ...across(box.x, room.width), top: box.y > at.y ? box.y + BOX + 6 : box.y - 44, minWidth: box.width }
 }
 
 /** Only the part is being redrawn: the rest of the page stays as it is. */
@@ -168,12 +172,12 @@ function Redrawing({ at }: { at: Box }) {
 }
 
 /** The takes, flipped in the part's own place, with the page as it was. */
-function Flip({ at, shown }: { at: Box; shown: Shown }) {
+function Flip({ at, room, shown }: { at: Box; room: { readonly width: number }; shown: Shown }) {
   const s = useLab()
   return (
     <>
       <span className={p.ring} style={over(at, 12)} aria-hidden="true" />
-      <div className={p.flip} style={{ left: at.x - 12, top: at.y + at.height + 22 }}>
+      <div className={p.flip} style={{ ...across(at.x - 12, room.width), top: at.y + at.height + 22 }}>
         <Segmented<Shown>
           label="Take"
           value={shown}
@@ -185,7 +189,7 @@ function Flip({ at, shown }: { at: Box; shown: Shown }) {
           ]}
         />
         <Button size="small" variant="signal" disabled={shown === 'was'} onClick={() => shown !== 'was' && lab.choose(shown)}>
-          {shown === 'was' ? 'Choose' : `Choose ${said(s, shown)}`}
+          {shown !== 'was' && hidden(s) ? `Choose ${said(s, shown)}` : 'Choose'}
         </Button>
       </div>
     </>

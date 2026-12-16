@@ -41,8 +41,8 @@ export function Duel({ onClose }: { onClose: () => void }) {
           value={now}
           onChange={(shown) => lab.set({ shown })}
           options={[
-            { value: 'one', label: names ? '1' : said(s, 'one'), ...(names ? {} : { kbd: '1' }) },
-            { value: 'two', label: names ? '2' : said(s, 'two'), ...(names ? {} : { kbd: '2' }) },
+            { value: 'one', label: said(s, 'one') },
+            { value: 'two', label: said(s, 'two') },
             { value: 'both', label: 'Both', kbd: '3' },
           ]}
         />
@@ -58,7 +58,7 @@ export function Duel({ onClose }: { onClose: () => void }) {
         />
         {!picked && now !== 'both' && (
           <Button size="small" variant="signal" onClick={() => lab.choose(now)}>
-            Choose {said(s, now)}
+            {names ? `Choose ${said(s, now)}` : 'Choose'}
           </Button>
         )}
         <IconButton icon="close" label="Close" size="small" tooltipAlign="end" onClick={onClose} />

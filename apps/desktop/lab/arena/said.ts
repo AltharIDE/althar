@@ -39,8 +39,8 @@ export const NOTES: Readonly<Record<Maker, Said>> = {
     v2Said:
       'Pick a date for Priya’s email or print the card to give her in person. The print button opens your print dialog, and email delivery is a preview.',
     borrow: 'The other one was wrapped up, with a bow and a tag, and I miss that: it looked like a present. Bring that in, your way.',
-    v3: 'x',
-    v3Said: 'x',
+    v3: 'Wrapped the gift in stamped paper, ribbon and a tag',
+    v3Said: 'I wrapped the gift in stamped paper, tied it with a clay-red bow, and put Priya’s name on the tag.',
     part: 'The date leads, clay dots show the places left',
     partSaid: 'The date leads for quick scanning, clay dots show remaining places, and the price sits beside the booking button.',
     doing: 'A clay-red studio print becomes a personal gift card as you choose a class and write your note.',
