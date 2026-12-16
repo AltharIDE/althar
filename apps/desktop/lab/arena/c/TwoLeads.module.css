@@ -18,6 +18,15 @@
   display: flex;
   flex-direction: column;
 }
+.lead {
+  container-type: inline-size;
+}
+/* a narrow column keeps whose it is and Choose; the branch is in its thread */
+@container (max-width: 520px) {
+  .branch {
+    display: none;
+  }
+}
 .lead + .lead {
   border-left: 1px solid var(--line-2);
 }

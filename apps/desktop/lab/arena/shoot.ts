@@ -16,6 +16,7 @@ const SHOTS: ReadonlyArray<readonly [name: string, query: string, width?: number
   ['b3-phone', 'd=b&m=3&size=phone'],
   ['b3-hidden', 'd=b&m=3&names=hidden&deal=sol'],
   ['b4-peek', 'd=b&m=4&peek=1'],
+  ['b5-two', 'd=b&m=5&pick=two'],
   ['d3-two', 'd=d&m=3&deal=sol&shown=two'],
   ['d3-was', 'd=d&m=3&deal=sol&was=1'],
   ['narrow-a3', 'd=a&m=3&deal=sol&narrow=1', 960],
