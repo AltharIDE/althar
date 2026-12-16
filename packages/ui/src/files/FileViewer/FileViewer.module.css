@@ -7,6 +7,10 @@
   height: 100%;
   overflow: hidden;
 }
+.unopened {
+  flex: none;
+  margin: 10px 14px;
+}
 /* the bar's place, before there is anything to put in it */
 .bar {
   flex: none;

@@ -8,7 +8,7 @@ import { refusedAs } from '@althar/contracts'
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { useOwnApp } from '../files/ownApp'
+import { useOwnApp, viewedIn } from '../files/ownApp'
 import { showsFile } from '../files/shown'
 import { bytesText, type Handed, type HandedFile, isTable } from '../items/handed'
 
@@ -34,6 +34,18 @@ export interface HandedBackProps {
 export function HandedBack({ handed, threadId, versionOf, openFile }: HandedBackProps) {
   // A file whose kind has an app of its own opens there, not in an editor; neither opens one that isn't on this computer.
   const inApp = useOwnApp(threadId, openFile === undefined)
+  /** How a file Althar shows is opened elsewhere: in its own app, or, a drawing, in the editor. */
+  const openedBy = (file: HandedFile) => {
+    const own = viewedIn(inApp, file.whole)
+    if (own.onOpen !== undefined)
+      return {
+        onOpen: own.onOpen,
+        text: { open: filePanelText.openApp },
+        ...(own.unopened === true ? { error: filePanelText.unopened } : {}),
+      }
+    const { local } = file
+    return openFile === undefined || local === null ? {} : { onOpen: () => openFile(local) }
+  }
   return (
     <>
       {handed.pictures.length > 0 && <Shots items={handed.pictures} />}
@@ -50,9 +62,8 @@ export function HandedBack({ handed, threadId, versionOf, openFile }: HandedBack
             source={file.whole}
             kind={file.kind}
             shows
-            text={{ open: filePanelText.openApp }}
             {...(file.size === null ? {} : { size: file.size })}
-            {...(inApp === undefined ? {} : { onOpen: () => inApp(file.whole) })}
+            {...openedBy(file)}
           />
         ) : (
           <FileArtifact

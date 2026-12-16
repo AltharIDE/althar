@@ -40,6 +40,8 @@ export interface FileViewerProps {
   before?: ViewedFile | null
   /** Opens it in the app its kind has on this computer. Without it, there is no such button. */
   onOpen?: () => void
+  /** Its app was asked for and didn't open: said over the file. */
+  unopened?: boolean
   /** Follows a link in it out of Althar: a new window by default, which the app hands to the person's browser. */
   onLink?: (url: string) => void
   /** What reads each kind: a test gives its own. */
@@ -50,7 +52,16 @@ export interface FileViewerProps {
 
 const elsewhere = (url: string) => void window.open(url, '_blank', 'noopener,noreferrer')
 
-export function FileViewer({ file, before, onOpen, onLink = elsewhere, readers = real, text, className }: FileViewerProps) {
+export function FileViewer({
+  file,
+  before,
+  onOpen,
+  unopened = false,
+  onLink = elsewhere,
+  readers = real,
+  text,
+  className,
+}: FileViewerProps) {
   const t = { ...fileViewerText, ...text }
   const [version, setVersion] = useState<'before' | 'after'>('after')
   const both = file !== null && before !== undefined && before !== null
@@ -72,6 +83,11 @@ export function FileViewer({ file, before, onOpen, onLink = elsewhere, readers =
   ) : undefined
   return (
     <div className={cx(s.viewer, className)} data-file-viewer={format}>
+      {unopened && (
+        <Problem banner className={s.unopened}>
+          {t.unopened}
+        </Problem>
+      )}
       <Shown
         // Another file, or its other version, starts afresh; a newer version of this one takes its place.
         key={`${shown.name} ${both ? version : ''}`}

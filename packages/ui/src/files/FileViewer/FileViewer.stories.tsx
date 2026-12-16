@@ -40,6 +40,9 @@ const dark = { globals: { theme: 'dark' } } satisfies Story
 export const Pdf: Story = {}
 export const PdfDark: Story = dark
 
+/** Its own app was asked for, and nothing opened it. */
+export const Unopened: Story = { args: { unopened: true } }
+
 /** Finding: what it found, marked, with the steps through it. */
 export const Finding: Story = {
   play: async ({ canvasElement }) => {

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -78,6 +78,31 @@ describe('a file a turn hands back', () => {
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'logo.avif' })).toBeNull())
   })
 
+  it('says where its own app didn’t open, until it is asked for again', async () => {
+    const { client } = handing([linked('/w/kestrel/art/logo.avif')])
+    const opened = vi.fn(async () => false)
+    withServices(<Task />, Object.assign(client, { openCode: opened }))
+    const said = 'No app on this computer opened it.'
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in its app' }))
+    expect(await screen.findByText(said)).toBeTruthy()
+    opened.mockResolvedValue(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Open in its app' }))
+    await waitFor(() => expect(screen.queryByText(said)).toBeNull())
+
+    opened.mockResolvedValue(false)
+    await userEvent.click(screen.getByRole('button', { name: 'View' }))
+    const panel = await screen.findByRole('complementary', { name: 'logo.avif' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Open in its app' }))
+    expect((await within(panel).findByRole('alert')).textContent).toContain(said)
+  })
+
+  it('opens a drawing in the editor, as a browser is the app it has', async () => {
+    const { client } = handing([linked('/w/kestrel/art/logo.svg')])
+    withServices(<Task />, client)
+    expect(await screen.findByRole('button', { name: 'View' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open in its app' })).toBeNull()
+  })
+
   it('opens from a worker too, with no app here to open it in', async () => {
     const { client } = handing([linked('/w/kestrel/art/logo.avif')], onWorker())
     withServices(<Task />, client)
@@ -113,7 +138,7 @@ describe('a file sent with a message', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Open sketch.png' }))
     const panel = await screen.findByRole('complementary', { name: 'sketch.png' })
     const picture = await within(panel).findByRole('img', { name: 'sketch.png' })
-    expect(picture.getAttribute('src')).toMatch(/side=sent/)
+    expect(picture.getAttribute('src')).toMatch(/side=sent.*name=sketch\.png/)
     expect(within(panel).queryByRole('button', { name: 'Open in its app' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Open all.zip' })).toBeNull()
   })
@@ -254,8 +279,10 @@ describe('a file’s own app', () => {
     withServices(<Asks threadId={null} />, client)
     expect(seen.at(-1)).toBeUndefined()
     withServices(<Asks threadId="th1" />, client)
-    seen.at(-1)!('a.pdf')
-    await waitFor(() => expect(client.openCode).toHaveBeenCalledTimes(1))
+    expect(seen.at(-1)!.opens('logo.svg')).toBeUndefined()
+    act(() => seen.at(-1)!.opens('a.pdf')!())
+    await waitFor(() => expect(seen.at(-1)!.unopened('a.pdf')).toBe(true))
+    expect(seen.at(-1)!.unopened('b.pdf')).toBe(false)
     withServices(<Asks threadId="th1" />, Object.assign(Object.create(client) as typeof client, { connection: {} }))
     expect(seen.at(-1)).toBeUndefined()
   })

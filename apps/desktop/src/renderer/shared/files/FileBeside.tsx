@@ -1,7 +1,7 @@
 import { FilePanel } from '@althar/ui/files'
 import type { ShownFile } from '@althar/ui/thread'
 
-import { useOwnApp } from './ownApp'
+import { useOwnApp, viewedIn } from './ownApp'
 import { viewedFile } from './shown'
 
 /** A file open beside a thread as what it is: one its agent handed back, or one sent with a message. */
@@ -20,7 +20,7 @@ export function FileBeside({
   away: boolean
   onClose: () => void
 }) {
-  const openIn = useOwnApp(threadId, away)
+  const inApp = useOwnApp(threadId, away)
   const path = file.source ?? file.path
   const sent = file.sent === true
   return (
@@ -34,7 +34,7 @@ export function FileBeside({
       })}
       onClose={onClose}
       // A message's file is Althar's copy of it: its own app would open a file the person doesn't keep.
-      {...(openIn === undefined || sent ? {} : { onOpen: () => openIn(path) })}
+      {...(sent ? {} : viewedIn(inApp, path))}
     />
   )
 }

@@ -18,6 +18,8 @@ interface FileViewerText {
   retry: string
   /** Opens it in the app its kind has on this computer. */
   openApp: string
+  /** Its own app wasn't opened: there is none for its kind here, or the system refused. */
+  unopened: string
   password: string
   unlock: string
   page: string
@@ -71,6 +73,7 @@ const fileViewer: FileViewerText = {
   undrawn: 'This page can’t be drawn.',
   retry: 'Try again',
   openApp: 'Open in its app',
+  unopened: 'No app on this computer opened it.',
   password: 'Password',
   unlock: 'Open',
   page: 'Page',

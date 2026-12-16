@@ -109,7 +109,7 @@ import { usePrinted } from '../../shared/items/useOutputs'
 import { useStreaming } from '../../shared/items/useStreamed'
 import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
-import { useOwnApp } from '../../shared/files/ownApp'
+import { useOwnApp, viewedIn } from '../../shared/files/ownApp'
 import { showsFile, viewedFile } from '../../shared/files/shown'
 import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/thread/ThreadHost'
 import { type Outgoing, takesImages, useAttachments } from '../../shared/composer/useAttachments'
@@ -2425,7 +2425,7 @@ export function TaskView({
                         ? null
                         : viewedFile({ threadId: snapshot.threadId, path: file.from ?? file.path, side: 'before' })
                     }
-                    {...(inApp === undefined || file.status === 'deleted' ? {} : { onOpen: () => inApp(file.path) })}
+                    {...(file.status === 'deleted' ? {} : viewedIn(inApp, file.path))}
                   />
                 ) : null
               }

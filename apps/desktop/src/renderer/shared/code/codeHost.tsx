@@ -29,7 +29,7 @@ import { ago } from '../words/time'
 import { usePreferences } from '../window/usePreferences'
 import { CODE_FRESH, codeKeys, foundRead, placeRead, useImagesFollow } from './finds'
 import { filePanelText, FileViewer, isShownFormat } from '@althar/ui/files'
-import { useOwnApp } from '../files/ownApp'
+import { useOwnApp, viewedIn } from '../files/ownApp'
 import { showsFile, viewedFile } from '../files/shown'
 import { pictureOf } from './FilePicture'
 
@@ -323,6 +323,7 @@ function CodePanelOf({
     inEditor(main.id, found)
   }
   const inApp = useOwnApp(threadId, away)
+  const ownApp = found.kind === 'file' ? inApp?.opens(found.path) : undefined
   return (
     <CodePanel
       found={found}
@@ -341,15 +342,15 @@ function CodePanelOf({
                 {...(found.changed === null || change == null || change.before === null
                   ? {}
                   : { before: viewedFile({ threadId, path: change.before, side: 'before' }) })}
-                {...(inApp === undefined ? {} : { onOpen: () => inApp(found.path) })}
+                {...viewedIn(inApp, found.path)}
               />
             ),
           })}
       actions={
         // A PDF opens in the app its kind has; a drawing or a table is text too, and opens in an editor.
         found.kind === 'file' && isShownFormat(found.path) ? (
-          inApp === undefined ? null : (
-            <Button size="small" onClick={() => inApp(found.path)}>
+          ownApp === undefined ? null : (
+            <Button size="small" onClick={ownApp}>
               {filePanelText.openApp}
             </Button>
           )
