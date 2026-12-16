@@ -5,7 +5,7 @@ import type { FilePiece } from '@althar/contracts'
 import { Clock, Effect } from 'effect'
 
 import { DocumentRefused, NotFound } from '../../kit/errors/errors'
-import { openBeneath } from '../../kit/files/openBeneath'
+import { type Anchor, anchorOf, openBeneath } from '../../kit/files/openBeneath'
 import { blobBase64, git } from '../../kit/git/git'
 
 /*
@@ -75,14 +75,16 @@ export const heldFiles = () => {
 }
 export type HeldFiles = ReturnType<typeof heldFiles>
 
-/** The folder of `folders` a file is in, as both really are, and the way to it from there. */
+/** The folder of `folders` a file is in, and the way to it from there: the folders first, so each is the one allowed, whatever becomes of its place. */
 const placed = async (path: string, folders: ReadonlyArray<string>) => {
-  const real = await realpath(path)
+  const anchors: Array<Anchor> = []
   for (const folder of folders) {
-    const root = await realpath(folder).catch(() => null)
-    if (root !== null && real.startsWith(`${root}${sep}`)) return { root, pieces: relative(root, real).split(sep) }
+    const anchor = await anchorOf(folder)
+    if (anchor !== null) anchors.push(anchor)
   }
-  return null
+  const real = await realpath(path)
+  const anchor = anchors.find((one) => real.startsWith(`${one.path}${sep}`))
+  return anchor === undefined ? null : { anchor, pieces: relative(anchor.path, real).split(sep) }
 }
 
 /**
@@ -93,7 +95,7 @@ export const diskPiece = (path: string, folders: ReadonlyArray<string>, asked: P
   Effect.tryPromise({
     try: async () => {
       const place = await placed(path, folders)
-      const file = place === null ? null : await openBeneath(place.root, place.pieces)
+      const file = place === null ? null : await openBeneath(place.anchor, place.pieces)
       if (file === null) throw new Error('No such file.')
       try {
         const info = await file.stat()

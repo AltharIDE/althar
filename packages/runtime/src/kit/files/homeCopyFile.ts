@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
 
 import { MAX_WORKER_FILE_BYTES, validWorkerFilePath } from '@althar/worker-protocol/agent-runs'
 
-import { openBeneath } from './openBeneath'
+import { anchorOf, openBeneath } from './openBeneath'
 
 /**
  * A file of a worker task's, read from the home's copy of its folder, as the worker reads one from its own: the same paths,
@@ -18,7 +17,8 @@ export const homeCopyFile = async (
   if (!validWorkerFilePath(path)) return null
   const pieces = path.split('/')
   try {
-    const file = await openBeneath(await realpath(worktree), pieces)
+    const anchor = await anchorOf(worktree)
+    const file = anchor === null ? null : await openBeneath(anchor, pieces)
     if (file === null) return null
     try {
       const opened = await file.stat()

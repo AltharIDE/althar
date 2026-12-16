@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import type { FileSide } from '@althar/contracts'
@@ -7,6 +8,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 
 import { NotFound } from '../../kit/errors/errors'
 import { artifactPath } from '../../kit/files/artifactFiles'
+import { ATTACHMENTS } from '../../kit/files/attachments'
 import { commitsOf } from '../../kit/git/git'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { KEPT } from '../../workspace/worktrees/bringBack'
@@ -88,7 +90,9 @@ export const fileReads = (
         SELECT f.path FROM user_input_files f JOIN user_inputs i ON i.id = f.user_input_id
         WHERE f.user_input_id = ${id.slice(0, at)} AND f.position = ${Number(id.slice(at + 1))} AND i.thread_id = ${threadId} AND f.kind = 'file'`
       if (row === undefined) return yield* gone(id)
-      return yield* diskPiece(row.path, [dirname(row.path)], piece)
+      // Beneath the folder its agent works in, not the copy's own, which the agent could put a link in the place of.
+      const kept = row.path.lastIndexOf(`${sep}${ATTACHMENTS}${sep}`)
+      return yield* diskPiece(row.path, [kept === -1 ? dirname(row.path) : row.path.slice(0, kept)], piece)
     })
 
   const filePiece = (threadId: string, path: string, side: FileSide | undefined, piece: PieceAsked) =>
@@ -111,7 +115,9 @@ export const fileReads = (
         SELECT entry_sha256 AS digest FROM canvas_versions WHERE canvas_id = ${canvasId} AND number = ${number}`
       const root = config.artifactsRoot
       if (row === undefined || root === undefined) return yield* gone(`${canvasId} v${number}`)
-      return yield* diskPiece(artifactPath(root, row.digest), [root], piece)
+      // The profile's own, which no agent writes: one kept elsewhere through a link is followed there.
+      const store = yield* Effect.promise(() => realpath(root).catch(() => root))
+      return yield* diskPiece(artifactPath(store, row.digest), [store], piece)
     })
 
   return {

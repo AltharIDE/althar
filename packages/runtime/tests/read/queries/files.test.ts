@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -165,6 +165,19 @@ describe('the bytes of a file a thread shows', () => {
       const coordinator = yield* queries.coordinator(projectId)
       yield* refused(queries.filePiece(coordinator.threadId, `${inputId}:1`, 'sent', WHOLE))
       for (const id of [`${inputId}:2`, `${inputId}:3`, 'spec.pdf']) yield* refused(queries.filePiece(threadId, id, 'sent', WHOLE))
+      // Nor what an agent's link puts in its folder's place, out of the task's own.
+      const outside = mkdtempSync(join(tmpdir(), 'althar-outside-'))
+      writeFileSync(join(outside, 'spec.pdf'), 'secret')
+      for (const folder of [dirname(path), dirname(dirname(path))]) {
+        renameSync(folder, `${folder}-kept`)
+        mkdirSync(join(outside, 'one'), { recursive: true })
+        writeFileSync(join(outside, 'one', 'spec.pdf'), 'secret')
+        symlinkSync(outside, folder)
+        yield* refused(queries.filePiece(threadId, `${inputId}:1`, 'sent', WHOLE))
+        unlinkSync(folder)
+        renameSync(`${folder}-kept`, folder)
+      }
+      assert.strictEqual(text(yield* queries.filePiece(threadId, `${inputId}:1`, 'sent', WHOLE)), 'the spec')
     }).pipe(Effect.provide(reading())),
   )
 

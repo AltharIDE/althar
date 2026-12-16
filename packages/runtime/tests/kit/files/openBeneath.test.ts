@@ -4,18 +4,27 @@ import { join } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { openBeneath } from '../../../src/kit/files/openBeneath'
+import { Effect } from 'effect'
+
+import { homeCopyFile } from '../../../src/kit/files/homeCopyFile'
+import { anchorOf, openBeneath } from '../../../src/kit/files/openBeneath'
+import { diskPiece } from '../../../src/workspace/worktrees/fileBytes'
 
 /*
  * A file opened beneath a folder others change as it is read: what happens to its path between the walk before it is
  * opened, the opening and the walk after never opens another file in its place.
  */
 
-const during = vi.hoisted(() => ({ before: () => {}, after: () => {} }))
+const during = vi.hoisted(() => ({ resolved: () => {}, before: () => {}, after: () => {} }))
 vi.mock('node:fs/promises', async (actual) => {
   const real = await actual<typeof import('node:fs/promises')>()
   return {
     ...real,
+    realpath: async (path: string) => {
+      const found = await real.realpath(path)
+      during.resolved()
+      return found
+    },
     open: async (...args: Parameters<typeof real.open>) => {
       during.before()
       const file = await real.open(...args)
@@ -26,6 +35,7 @@ vi.mock('node:fs/promises', async (actual) => {
 })
 
 beforeEach(() => {
+  during.resolved = () => {}
   during.before = () => {}
   during.after = () => {}
 })
@@ -41,7 +51,8 @@ const folders = () => {
 }
 
 const words = async (root: string) => {
-  const file = await openBeneath(root, ['docs', 'a.pdf']).catch(() => null)
+  const anchor = await anchorOf(root)
+  const file = anchor === null ? null : await openBeneath(anchor, ['docs', 'a.pdf']).catch(() => null)
   if (file === null) return null
   const text = await file.readFile('utf8')
   await file.close()
@@ -86,5 +97,52 @@ describe('a file opened beneath a folder', () => {
     during.before = () => {}
     during.after = () => rmSync(join(other.root, 'docs', 'a.pdf'))
     expect(await words(other.root)).toBeNull()
+  })
+
+  /** Puts another folder, or a link to it, where the root was. */
+  const replaced = (root: string, outside: string, how: 'link' | 'folder') => {
+    renameSync(root, `${root}-kept`)
+    if (how === 'link') symlinkSync(outside, root)
+    else renameSync(outside, root)
+  }
+  /** Outside laid out as the root is, so only the root itself tells them apart. */
+  const alike = () => {
+    const { root, outside } = folders()
+    mkdirSync(join(outside, 'docs'))
+    writeFileSync(join(outside, 'docs', 'a.pdf'), 'secret')
+    return { root, outside }
+  }
+  const readers: ReadonlyArray<readonly [string, (root: string) => Promise<unknown>]> = [
+    ['openBeneath', words],
+    ['homeCopyFile', async (root) => (await homeCopyFile(root, 'docs/a.pdf'))?.bytes.toString() ?? null],
+    [
+      'diskPiece',
+      (root) =>
+        Effect.runPromise(
+          diskPiece(join(root, 'docs', 'a.pdf'), [root], { offset: 0, length: 10 }).pipe(
+            Effect.map((piece) => Buffer.from(piece.bodyBase64, 'base64').toString()),
+            Effect.orElseSucceed(() => null),
+          ),
+        ),
+    ],
+  ]
+
+  it.each(readers)('is none where the folder itself is replaced, at any moment (%s)', async (_, read) => {
+    expect(await read(alike().root)).toBe('inside')
+    for (const how of ['link', 'folder'] as const)
+      for (const when of ['resolved', 'before', 'after'] as const) {
+        const { root, outside } = alike()
+        during[when] = () => {
+          during[when] = () => {}
+          replaced(root, outside, how)
+        }
+        expect(await read(root), `${how}, ${when}`).toBeNull()
+      }
+  })
+
+  it.each(readers)('is none where the folder was a link already (%s)', async (_, read) => {
+    const { root, outside } = alike()
+    replaced(root, outside, 'link')
+    expect(await read(root)).toBeNull()
   })
 })
