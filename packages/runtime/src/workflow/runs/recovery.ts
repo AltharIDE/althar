@@ -738,17 +738,30 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // The account and model the person picked, where they did; a model Althar chose comes first.
         const accountId = answer.kind === 'retry' ? answer.accountId : undefined
         const on = model ?? (answer.kind === 'retry' ? answer.model : undefined)
-        /** The waiting attempt runs again, reminded afresh; whether it does, its run not stopped meanwhile. */
+        /**
+         * Whether the step is still its attempt's, unended in a run going on: not where its report was kept first, which carried
+         * the run on itself, nor where its run stopped, which cut it short.
+         */
+        const stillOpen = Effect.gen(function* () {
+          if (attempt === undefined) return true
+          const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attempt.id}`
+          return now !== undefined && (UNENDED as ReadonlyArray<string>).includes(now.state) && (yield* going(current))
+        })
+        /** The waiting attempt runs again, reminded afresh; whether it does, its run not stopped nor its step reported meanwhile. */
         const resume = (sessionId: string) =>
-          attempt === undefined ? Effect.succeed(true) : begin(current, attempt.id, sessionId, current.threadId, true)
-        /** Whether the step is still the attempt's to carry on: false where its report was kept first, which carries the run on itself. */
+          attempt === undefined
+            ? Effect.succeed(true)
+            : Effect.flatMap(begin(current, attempt.id, sessionId, current.threadId, true), (begun) =>
+                begun ? stillOpen : Effect.succeed(false),
+              )
+        /** Whether the step is still the attempt's to carry on: false where its report was kept first, or its run stopped. */
         const endAttempt = (state: 'failed' | 'cancelled', output: unknown) =>
           attempt === undefined
             ? Effect.succeed(true)
             : sql.withTransaction(
                 Effect.gen(function* () {
-                  // Stopped just before, its attempt was cut short with its run, and stays so.
-                  if (!(yield* going(current))) return true
+                  // Stopped just before, its attempt was cut short with its run, and stays so: nothing is carried on.
+                  if (!(yield* going(current))) return false
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold; one that ended meanwhile, as its agent's report
                   // came in as it was handed on, stays as it ended.
@@ -870,7 +883,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (!(yield* endAttempt('cancelled', { abandoned: true }))) return
           return yield* finish(current, 'cancelled')
         }
-        // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is.
+        // The lead's step: its agent (or the one picked) on the task's thread, told again what the step is. Not where it reported
+        // as it was handed on: the agent that reported stays its lead, and isn't told to carry on with what it finished.
+        if (!(yield* stillOpen)) return
         const sessionId = yield* leadOn(
           current,
           answer.kind === 'retry' ? answer.agentId : undefined,

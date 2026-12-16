@@ -1782,7 +1782,18 @@ export class Runs extends Context.Service<
           // A review or publishing handed on ends its attempt: what was missed is kept with that end, as only a hand-over that
           // ended it went through. A lead's step goes on in its attempt, under another agent, so it is kept here.
           const ending = next !== undefined && (on.step === 'review' || on.step === 'publish')
+          const step = on.step === 'publish' ? undefined : on.step
+          const said =
+            next === undefined
+              ? ''
+              : noReportWords({
+                  from: yield* limits.named(agentId ?? next.agentId, model),
+                  to: yield* limits.named(next.agentId, next.model),
+                  ...(step === undefined ? {} : { step }),
+                  did: detail,
+                })
           // Finding who takes it over took a while: the step may have reported meanwhile, which stands, and nothing is handed on.
+          // Read last before it is handed on, so `carryOn` finds it as it was here.
           const atWork = yield* sql.withTransaction(
             Effect.gen(function* () {
               const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${on.attemptId}`
@@ -1806,13 +1817,6 @@ export class Runs extends Context.Service<
           if (!atWork) return
           if (next === undefined)
             return yield* stuck(on.run, { id: on.attemptId }, before === undefined ? asked : { ...asked, tried: ['handed_on'] })
-          const step = on.step === 'publish' ? undefined : on.step
-          const said = noReportWords({
-            from: yield* limits.named(agentId ?? next.agentId, model),
-            to: yield* limits.named(next.agentId, next.model),
-            ...(step === undefined ? {} : { step }),
-            did: detail,
-          })
           const handing = yield* envelope('thread.send', { threadId: on.run.threadId, noReport: on.attemptId })
           const carried = yield* Effect.exit(
             carryOn(
