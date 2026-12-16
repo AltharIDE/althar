@@ -46,8 +46,7 @@ const API = 'https://github.com/kestrel/api/pull/12'
 const WEB = 'https://github.com/kestrel/web/pull/12'
 const checks = (failing: ReadonlyArray<string>, more: Partial<Arrival> = {}) =>
   items.arrival({ kind: 'checks', from: null, text: null, url: API, passed: 2, failed: failing.length, failing: [...failing], ...more })
-/** A compaction that failed as its agent couldn't reach its service, and one that failed for a reason of its own. */
-const unreached = () => failedFor('Error during compaction: API Error: Unable to connect to API: SSL certificate hostname mismatch')
+/** A compaction that failed, with why, in its agent's words. */
 const failedFor = (error: string) => compacted('failed', { compaction: { status: 'failed', error } })
 
 const chat = (thread: ReadonlyArray<ThreadItem>) =>
@@ -167,18 +166,25 @@ describe('what stays in the open', () => {
     expect(reads(task([failedFor('The context is too long.'), compacted('in_progress')]))).toEqual(['compacted', ''])
   })
 
-  it('a compaction the lost connection failed, until that is back', () => {
-    expect(reads(task([lost(), unreached()]))).toEqual(['Lost the connection to Anthropic', 'compacted'])
-    expect(reads(task([lost(), unreached(), back()]))).toEqual(['Couldn’t compact the context, reconnected'])
+  it.each([
+    ['as the connection was lost', 'API Error: Unable to connect to API', 'The connection is back.'],
+    [
+      'for the context itself, naming the connection',
+      'The context is too long. Check your connection and try again.',
+      'The connection is back.',
+    ],
+    ['as something here stopped it', 'API Error: Unable to connect to API', 'What stopped it is gone: carrying on.'],
+  ])('a compaction that failed %s, whatever came back since', (_why, error, gone) => {
+    const [first, second, ...rest] = reads(task([lost(), failedFor(error), said(gone)]))
+    expect(first).toBe('compacted')
+    // The connection lost and back is one line still, after it.
+    expect(second).toMatch(/^(Reconnected|Carried on)$/)
+    expect(rest).toEqual([])
   })
 
-  it.each([
-    ['for a reason of its own', () => [lost(), failedFor('The context is too long.'), back()]],
-    ['for a reason it didn’t say', () => [lost(), compacted('failed'), back()]],
-    ['with no connection lost before it', () => [unreached(), back()]],
-    ['after the connection was back', () => [lost(), back(), unreached(), lost(), back()]],
-  ])('a compaction that failed %s, though the connection came back', (_why, thread) => {
-    expect(reads(task(thread()))).toContain('compacted')
+  it('a compaction that failed, though another task’s lead compacted', () => {
+    const other = said('Compacted the context of “Docs”')
+    expect(reads(chat([failedFor('The context is too long.'), other]))).toEqual(['compacted', 'divider'])
   })
 
   it('one change to a setting alone, with its Undo; among others, a row that has it', () => {
@@ -200,6 +206,8 @@ describe('what goes on now', () => {
     expect(linesIn(task([lost(), back()]))[0]?.now).toBeNull()
     expect(linesIn(task([lost(), items.says('On.')], waits))[0]?.now).toBeNull()
     expect(linesIn(task([kept(1)], waits))[0]?.now).toBeNull()
+    // Said after a compaction that failed meanwhile, too.
+    expect(linesIn(task([lost(), failedFor('Unable to connect')], waits))[0]?.now).toBe(waits)
   })
 })
 
@@ -222,8 +230,8 @@ describe('a line, drawn', () => {
 
   it('opens a compaction that failed to why, in the agent’s words', async () => {
     const error = 'Error during compaction: API Error: Unable to connect to API'
-    show([lost(), failedFor(error), back()])
-    await userEvent.click(screen.getByRole('button', { name: 'Couldn’t compact the context, reconnected' }))
+    show([failedFor(error), compacted('completed')])
+    await userEvent.click(screen.getByRole('button', { name: 'Compacted the context' }))
     await userEvent.click(screen.getByRole('button', { name: /^Couldn’t compact the context(?!,)/ }))
     expect(screen.getByText(error)).toBeTruthy()
   })

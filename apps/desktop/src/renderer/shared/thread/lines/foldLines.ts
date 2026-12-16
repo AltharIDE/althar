@@ -91,7 +91,7 @@ const SAID: ReadonlyArray<{
   { is: /^The connection is back\.$/, act: 'reconnected', whole: true },
   { is: /^What stopped it is gone: carrying on\.$/, act: 'carriedOn', whole: true },
   { is: /^Started again after its agent stopped on its own\.$/, act: 'startedAgain' },
-  { is: /^Compacted .+’s context|^Compacted .+'s context/, act: 'compacted', whole: true },
+  { is: /^Compacted (?!the context of ).+[’']s context/, act: 'compacted', whole: true },
   { is: /^Kept your errand\b/, act: 'kept' },
   { is: /^(?:.+ put )?(?:PR |MR )?[#!]\d+ (?:is )?in \S+ merge (?:queue|train) at /, act: 'queued', on: (found) => refs(found[0]) },
   { is: /^Auto-merge is on for .*?[#!]\d+/, act: 'willMerge', on: (found) => refs(found[0]) },
@@ -290,31 +290,12 @@ const isOver = (line: Line, after: ReadonlyArray<Line>): boolean => {
   )
 }
 
-/** Why a compaction failed, in its agent's words, where that was the connection. */
-const UNREACHED = /\bconnect|\bnetwork\b|\bECONN|\bENOTFOUND\b|\bETIMEDOUT\b/i
-
 /**
- * Whether what went wrong came right before the next message; until then it stands in the open. Failed checks, once they
- * pass on the same pull request. A compaction, once one goes through, or where the lost connection was all that failed it
- * and is back: lost before it, its reason the connection, back after it.
+ * What went wrong, which stands in the open until what makes it old news comes before the next message: failed checks, until
+ * they pass on the same pull request; a compaction, until one goes through. The connection coming back settles neither: no
+ * record says it was what failed the compaction.
  */
-const cameRight = (line: Line, before: ReadonlyArray<Line>, after: ReadonlyArray<Line>): boolean => {
-  switch (line.act) {
-    case 'checksFailed':
-      return isOver(line, after)
-    case 'compactingFailed':
-      return (
-        isOver(line, after) ||
-        (line.more?.kind === 'said' &&
-          UNREACHED.test(line.more.text) &&
-          before.findLast(({ act }) => act === 'lost' || BACK.has(act))?.act === 'lost' &&
-          after.some(({ act }) => BACK.has(act)))
-      )
-    default:
-      return true
-  }
-}
-const BACK = new Set<Act>(['reconnected', 'carriedOn'])
+const FAILED = new Set<Act>(['checksFailed', 'compactingFailed'])
 
 /** A run of lines in the few words its line says: each thing once, with all it was done to, what is old news left out. */
 export const summaryOf = ({ lines, now }: Pick<LinesBlock, 'lines' | 'now'>): string => {
@@ -373,9 +354,10 @@ export const foldLines = <B extends { readonly kind: string; readonly id: string
     const lines = all.map(({ line }) => line)
     all.forEach((one, at) => {
       const { line } = one
-      if (cameRight(line, lines.slice(0, at), lines.slice(at + 1))) run.push(one)
+      if (!FAILED.has(line.act) || isOver(line, lines.slice(at + 1))) run.push(one)
       else {
-        close()
+        // A compaction that failed as the connection went stands before its line, which says lost and back as one.
+        if (line.act !== 'compactingFailed') close()
         out.push(one.block)
       }
     })
