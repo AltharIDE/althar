@@ -430,8 +430,10 @@ const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
         try {
           const { mtimeNs } = await stat(index, { bigint: true })
           await copyFile(index, copy)
-          // To the millisecond, rounded down: a moment earlier only has git read a few more files again, a later one misses one.
-          const at = new Date(Number(mtimeNs / 1_000_000n))
+          // A millisecond before it: a moment earlier only has git read a few more files again, a later one misses one, and
+          // Node writes a time through a float of seconds, a fraction of a microsecond off what it is asked (…002 as
+          // …002000093), which a git that compares nanoseconds would see.
+          const at = new Date(Number(mtimeNs / 1_000_000n) - 1)
           await utimes(copy, at, at)
         } catch (error) {
           // No index yet, as in a repository nothing was ever staged in: git reads none.

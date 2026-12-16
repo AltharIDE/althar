@@ -264,6 +264,26 @@ describe('what a worktree holds', () => {
     }),
   )
 
+  // Node writes a time through a float of seconds, a little later than asked (…20.002 as …20.002000093): the moment is set
+  // to the nanosecond by the system's own touch instead, which Windows lacks.
+  effect.live.skipIf(process.platform === 'win32')(
+    'has an edit made in the moment its index was written, to the nanosecond, to a file of the same size',
+    () =>
+      Effect.gen(function* () {
+        const { path } = repository()
+        run(path, 'config', 'core.trustctime', 'false')
+        const at = (file: string) => execFileSync('touch', ['-d', '2023-11-14T22:13:20.002000000Z', join(path, file)])
+        writeFileSync(join(path, 'a.txt'), 'one\n')
+        at('a.txt')
+        run(path, 'add', 'a.txt')
+        at('.git/index')
+        writeFileSync(join(path, 'a.txt'), 'two\n')
+        at('a.txt')
+        assert.strictEqual(run(path, 'cat-file', '-p', `${yield* treeOf(path)}:a.txt`), 'two')
+        assert.strictEqual(run(path, 'cat-file', '-p', `${yield* workTreeOf(path)}:a.txt`), 'two')
+      }),
+  )
+
   effect.live('as its work, is its files with Althar’s own folder as its head has it, whether or not the repository ignores it', () =>
     Effect.gen(function* () {
       const { path } = repository()
