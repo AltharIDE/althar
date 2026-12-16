@@ -48,6 +48,14 @@ for (const [name, query, width = 1360] of SHOTS) {
   await page.locator('[data-lab-window]').waitFor()
   // The designs' frames load their type, and what opens comes in.
   await page.waitForTimeout(2500)
+  // C ends on what the one not chosen found: its review, open.
+  if (name === 'c5') {
+    await page
+      .locator('[data-lab-window]')
+      .getByRole('button', { name: /Review.*fixed/ })
+      .click({ timeout: 3000 })
+    await page.waitForTimeout(500)
+  }
   await page.locator('[data-lab-window]').screenshot({ path: join(out, `${name}.png`) })
   await page.close()
   process.stdout.write(`${name}\n`)

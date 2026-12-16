@@ -15,7 +15,6 @@ import type { Client } from '../../src/renderer/data/client'
 import {
   agents as fixtureAgents,
   card,
-  change,
   connectionList,
   coordinatorSnapshot,
   efforts,
@@ -28,7 +27,7 @@ import {
 } from '../../tests/fixtures'
 import { wins } from './a/Record'
 import { chosenOf, lab, type LabState, makerOf, type Maker } from './state'
-import { FACTS, NOTES, REVIEWED } from './said'
+import { NOTES, REVIEWED } from './said'
 import { BRIEF, CHOICE, FLAT, MODEL, NOTE } from './takes'
 
 /*
@@ -438,13 +437,13 @@ const leadThreadOf = (s: LabState, maker: Maker): ThreadSnapshot => {
       kind: 'change',
       branch: maker === 'opus' ? 'althar/gift-a-class' : 'althar/gift-a-class-2',
       worktree: `/Users/you/Charrette/kiln/gift-a-class${maker === 'opus' ? '' : '-2'}`,
-      phase: s.m === 4 ? 'ready' : 'running',
+      phase: 'running',
       steps: [step(maker), step(other, 'review')],
-      step: s.m === 3 ? 'review' : 'implement',
-      stepAt: minutesAgo(s.m === 3 ? 0.4 : 12),
+      step: s.m === 4 ? 'settle' : s.m === 3 ? 'review' : 'implement',
+      stepAt: minutesAgo(s.m >= 3 ? 0.4 : 12),
       lead: { agentId: CHOICE[maker].agentId, model: CHOICE[maker].model, account: null },
       startedAt: minutesAgo(12),
-      changes: s.m === 4 ? [giftChange(maker)] : [],
+      changes: [],
       commits: 3,
     } as ThreadSnapshot['task'],
     session: {
@@ -461,30 +460,6 @@ const leadThreadOf = (s: LabState, maker: Maker): ThreadSnapshot => {
     items: all as Array<ThreadItem>,
   })
 }
-
-const giftChange = (maker: Maker) =>
-  change({
-    number: 231,
-    title: 'A page to give a class to a friend',
-    url: 'https://github.com/kiln-studio/kiln/pull/231',
-    repository: 'kiln-studio/kiln',
-    draft: false,
-    additions: FACTS[maker].added,
-    deletions: 4,
-    changedFiles: 3,
-    checks: {
-      outcome: 'passed',
-      passed: 2,
-      failed: 0,
-      running: 0,
-      total: 2,
-      failing: [],
-      list: [
-        { name: 'test', state: 'passed', summary: null },
-        { name: 'build', state: 'passed', summary: null },
-      ],
-    } as never,
-  })
 
 const threadOf = (s: LabState, threadId: string): ThreadSnapshot => {
   sequence = 0
@@ -542,6 +517,15 @@ export const makeClient = (): Client =>
     getRepositories: async () => repositories.slice(0, 1).map((one) => ({ ...one, id: REPO, name: 'kiln', path: '/Users/you/Code/kiln' })),
     listConnections: async () => ({ ...connectionList, connections: [githubConnection] }),
     listCanvases: async () => canvases(lab.get()),
+    // The lead chosen has settled the first of what the other found, and is at the second (C).
+    getTaskFindings: async ({ review }: { review?: string }) =>
+      ({
+        review,
+        findings: [
+          { review, state: 'fixed' },
+          { review, state: 'open' },
+        ],
+      }) as never,
     startPlan: async () => lab.set({ m: 1 }) as never,
     // The standing offer taken (A): the one chosen leads designs from now on.
     answerSettingChange: async ({ yes }: { yes: boolean }) => lab.set({ kept: yes }) as never,

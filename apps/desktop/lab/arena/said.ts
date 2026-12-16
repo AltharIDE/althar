@@ -53,7 +53,22 @@ export const FACTS: Readonly<Record<Maker, { readonly added: number; readonly to
 export const REVIEWED: Readonly<
   Record<Maker, { readonly summary: string; readonly findings: ReadonlyArray<{ readonly title: string; readonly claim: string }> }>
 > = {
-  opus: { summary: '', findings: [] },
+  opus: {
+    summary:
+      'The wrapped parcel and handwritten note make the class feel like a present, and the prefilled gift details and inactive payment button need fixing.',
+    findings: [
+      {
+        title: 'Pay £48 leads nowhere',
+        claim:
+          'After the giver picks a class and fills in the gift details, pressing Pay £48 at the bottom leaves them on the same page without a payment screen or feedback.',
+      },
+      {
+        title: 'Sample names and note are already entered',
+        claim:
+          'The gift tag and note open with Priya, Tom, and a birthday message already entered. Changing the recipient leaves the sample sender and message in place, so the giver has to catch and replace both.',
+      },
+    ],
+  },
   sol: {
     summary: 'A warm, clear page whose live card really feels like a present, but it leaves out how the gift reaches the friend.',
     findings: [
