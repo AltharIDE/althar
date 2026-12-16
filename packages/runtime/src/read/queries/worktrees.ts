@@ -10,7 +10,7 @@ import { changedBetween, type ChangedFile, changedFiles, fileDiff } from '../../
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
-import { commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
+import { commitsAhead, commitsOf, git, gitOutcome, IN_TARGET, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
 import { madeOnto, sameWorkOn } from '../../kit/git/sameContent'
 import { reachedRemote } from '../../kit/git/sshHosts'
 import { toolCallMoves } from '../../store/tools/toolMoves'
@@ -326,10 +326,16 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             if (!inPlace && worktree.state === 'cleaned')
               return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
             const branch = `refs/heads/${worktree.defaultBranch}`
-            const [[head = null, base = null, tip = null, started = null], index] = inPlace
+            const [[head = null, base = null, tip = null, started = null, inTarget = null], index] = inPlace
               ? yield* Effect.all(
                   [
-                    commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                    commitsOf(worktree.path, [
+                      'HEAD',
+                      worktree.baseRef ?? '',
+                      branch,
+                      worktree.baseCommit ?? '',
+                      `${IN_TARGET}${worktree.branch}`,
+                    ]),
                     indexStamp(worktree.path),
                   ],
                   { concurrency: 'unbounded' },
@@ -347,7 +353,15 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             const [changed, landed] = yield* Effect.all(
               [
                 wants.changed && head !== null && worktree.baseCommit !== null
-                  ? changedIn(owner, { head, base, index }, worktree.baseCommit, lead?.calls ?? '', wants.fresh === true)
+                  ? // A head publishing found wholly in the branch it goes into, as its host had it, changed nothing of its own: what
+                    // it took in of that branch past its base isn't its change (DEV-328), as Changes.nothingBuilt reads it.
+                    changedIn(
+                      owner,
+                      { head, base: inTarget === head ? head : base, index },
+                      worktree.baseCommit,
+                      lead?.calls ?? '',
+                      wants.fresh === true,
+                    )
                   : Effect.succeed(nothingChanged),
                 merges && head !== null && tip !== null && worktree.root !== null
                   ? mergedKept

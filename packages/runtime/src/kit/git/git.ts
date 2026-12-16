@@ -1186,6 +1186,12 @@ export const onHead = (cwd: string, commit: string) =>
 export const PUSHED = 'refs/althar/pushed/'
 
 /**
+ * Where Althar keeps, by branch, the head publishing found wholly in the branch it goes into, here or as its destination had it:
+ * that head has nothing of its own to merge, and a commit after it does.
+ */
+export const IN_TARGET = 'refs/althar/in-target/'
+
+/**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`
  * names the commit the branch must still be on there: then it replaces what
  * the branch has, and only that (`--force-with-lease`), so commits someone
