@@ -16,28 +16,34 @@ import { diskPiece } from '../../../src/workspace/worktrees/fileBytes'
  */
 
 /** Asked before every look at the disk by a path, so a test changes what is there between any two. */
-const disk = vi.hoisted(() => ({ asked: (_look: string) => {}, held: true }))
+const disk = vi.hoisted(() => ({ asked: () => {} }))
 vi.mock('node:fs/promises', async (actual) => {
   const real = await actual<typeof import('node:fs/promises')>()
-  const asking = <Look>(name: string, look: Look) =>
+  const asking = <Look>(look: Look) =>
     (async (...given: ReadonlyArray<unknown>) => {
-      disk.asked(name)
-      // A system, or a volume, with no way to what is in a folder by the folder held open.
-      if (!disk.held && /^\/(?:proc|\.vol)\//.test(String(given[0]))) throw new Error('ENOENT')
+      disk.asked()
       return await (look as (...given: ReadonlyArray<unknown>) => Promise<unknown>)(...given)
     }) as Look
   return {
     ...real,
-    lstat: asking('lstat', real.lstat),
-    stat: asking('stat', real.stat),
-    realpath: asking('realpath', real.realpath),
-    open: asking('open', real.open),
+    lstat: asking(real.lstat),
+    realpath: asking(real.realpath),
+    open: asking(real.open),
   }
 })
 
+/** What stands in for Windows' keeper where a test says it is on Windows: whether it finds the file, and what it is asked. */
+const standIn = vi.hoisted(() => ({ finds: undefined as undefined | ((names: ReadonlyArray<string>) => boolean) }))
+vi.mock('@althar/provider-adapters', async (actual) => {
+  const real = await actual<typeof import('@althar/provider-adapters')>()
+  const keeperFinds: typeof real.keeperFinds = (path, folder, names, file) =>
+    standIn.finds === undefined ? real.keeperFinds(path, folder, names, file) : Effect.succeed(standIn.finds(names))
+  return { ...real, keeper: () => (standIn.finds === undefined ? real.keeper() : Effect.succeed('keeper.exe')), keeperFinds }
+})
+
 beforeEach(() => {
+  standIn.finds = undefined
   disk.asked = () => {}
-  disk.held = true
 })
 
 /** A folder, and another outside it laid out the same, so only which folder it is tells them apart. */
@@ -64,7 +70,7 @@ const swap = (place: string, outside: string, how: How) => {
     out = to
     if (to) {
       renameSync(place, `${place}-kept`)
-      if (how === 'link') symlinkSync(outside, place)
+      if (how === 'link') symlinkSync(outside, place, 'junction')
       else renameSync(outside, place)
     } else {
       if (how === 'link') rmSync(place)
@@ -103,7 +109,7 @@ describe('a file opened beneath a folder', () => {
     const { root, outside } = folders()
     expect(await words(root)).toBe('inside')
     rmSync(join(root, 'docs'), { recursive: true })
-    symlinkSync(join(outside, 'docs'), join(root, 'docs'))
+    symlinkSync(join(outside, 'docs'), join(root, 'docs'), 'junction')
     expect(await words(root)).toBeNull()
   })
 
@@ -126,8 +132,7 @@ describe('a file opened beneath a folder', () => {
       expect(anchor === null ? anchor : await openBeneath(anchor, pieces), pieces.join(' ')).toBeNull()
   })
 
-  // Node has nothing on Windows that opens a file from a folder held open.
-  it.skipIf(process.platform === 'win32').each(
+  it.each(
     // A folder moved to `docs` is inside from then on, so only a link there leads out.
     readers.flatMap(([name, read]) =>
       (
@@ -160,20 +165,31 @@ describe('a file opened beneath a folder', () => {
     },
   )
 
-  it.each(readers)('is none where the folder is another from any look on, with no way to it but its path (%s)', async (_name, read) => {
-    disk.held = false
-    const looks: Array<string> = []
-    const first = folders()
-    disk.asked = (look) => void looks.push(look)
-    expect(await read(first.root)).toBe('inside')
-    for (const how of ['link', 'folder'] as const)
-      for (let at = 1; at < looks.length; at += 1) {
-        const { root, outside } = folders()
-        const put = swap(root, outside, how)
-        let look = 0
-        disk.asked = () => void (look++ === at && put(true))
-        expect(await read(root), `${how}, before ${looks[at]} ${at}`).toBeNull()
+  it('is given on Windows only where its keeper finds it there', async () => {
+    const { root } = folders()
+    const { platform } = process
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const asked: Array<ReadonlyArray<string>> = []
+      for (const there of [true, false]) {
+        standIn.finds = (names) => {
+          asked.push(names)
+          return there
+        }
+        expect(await words(root)).toBe(there ? 'inside' : null)
       }
+      expect(asked).toEqual([
+        ['docs', 'a.pdf'],
+        ['docs', 'a.pdf'],
+      ])
+      // Names there that aren't one name: another folder's, or a stream of the file's.
+      const anchor = await anchorOf(root)
+      for (const pieces of [['docs\\a.pdf'], ['docs', 'a.pdf:kept']])
+        expect(anchor === null ? anchor : await openBeneath(anchor, pieces)).toBeNull()
+      expect(asked).toHaveLength(2)
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+    }
   })
 
   it.each(readers)('is none where the folder was a link already (%s)', async (_name, read) => {
