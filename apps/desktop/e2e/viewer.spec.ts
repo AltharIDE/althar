@@ -150,11 +150,9 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
 
     // Sent with a message, it opens from its chip.
     const form = page.locator('form').filter({ has: page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }) })
-    await form.locator('input[type="file"]').setInputFiles({
-      name: 'brief.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(pdf([{ lines: ['The brief'] }])),
-    })
+    const brief = join(home, 'brief.pdf')
+    writeFileSync(brief, pdf([{ lines: ['The brief'] }]))
+    await form.locator('input[type="file"]').setInputFiles(brief)
     await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
     await say(page, 'What does this say?')
     await page.getByRole('button', { name: 'Open brief.pdf' }).click()
@@ -177,6 +175,17 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await still(page)
     await page.screenshot({ path: 'test-results/viewer-changes.png' })
 
+    // What reads them couldn't reach a server if it tried: the page's policy holds in a worker it starts.
+    const tried = await page.evaluate(
+      (to) =>
+        new Promise((resolve) => {
+          const script = `fetch(${JSON.stringify(to)}, { mode: 'no-cors' }).then(() => postMessage('reached'), () => postMessage('refused'))`
+          const worker = new Worker(URL.createObjectURL(new Blob([script], { type: 'text/javascript' })))
+          worker.addEventListener('message', (event) => resolve(event.data))
+        }),
+      `${url}/worker`,
+    )
+    expect(tried).toBe('refused')
     expect(asked).toEqual([])
   } finally {
     await electronApp.close()
