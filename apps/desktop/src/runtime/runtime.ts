@@ -398,7 +398,7 @@ const program = Effect.gen(function* () {
   yield* phonesIn(profile, host, tls).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
   const relay = yield* relayIn(profile, host, relayCloudOf(host.cloud), tls.here, `Althar ${options.appVersion}`, workerHome.inject)
-  yield* tls.renewed(relay.renewed)
+  yield* tls.serving(relay.serving)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).

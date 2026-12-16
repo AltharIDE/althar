@@ -10,7 +10,7 @@ import { it as effect } from '@effect/vitest'
 import { waitFor } from '@althar/testing'
 import type { Host } from '@althar/runtime/host'
 import { issueCertificate, tlsPublicKeyPin } from '@althar/transport-node'
-import { Effect } from 'effect'
+import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, it } from 'vitest'
 
@@ -84,11 +84,13 @@ describe('This Mac letting phones in', () => {
     }),
   )
 
-  effect.effect('makes one into 2049 again at a name that isn’t .local, and keeps it at a .local name', () =>
+  effect.effect('makes one into 2049 at a .local name and keeps it, and makes it again short-lived at any other name', () =>
     Effect.gen(function* () {
       const now = Date.parse('2026-01-05T09:00:00Z')
       yield* TestClock.setTime(now)
       const made = yield* tlsFor(mkdtempSync(join(tmpdir(), 'althar-phones-')), 'studio-mac.local')
+      // At a .local name, a new home's runs into 2049 too, for clients that trust it by its bytes.
+      expect(new Date(endOf(made)).getUTCFullYear()).toBe(2049)
       const publicKey = new X509Certificate(made.certificate).publicKey.export({ type: 'spki', format: 'der' })
       const certificate = issueCertificate({
         name: 'Althar on studio-mac.local',
@@ -114,50 +116,110 @@ describe('This Mac letting phones in', () => {
     }),
   )
 
-  effect.effect('serves its listener the certificate made again while it runs, from the same key', () =>
+  /** Where phones reach the Mac, for this test, as the env var names it. */
+  const phoneHost = (name: string) =>
     Effect.gen(function* () {
-      const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
       const before = process.env.ALTHAR_PHONE_HOST
-      process.env.ALTHAR_PHONE_HOST = 'fedora.home.arpa'
+      process.env.ALTHAR_PHONE_HOST = name
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           if (before === undefined) delete process.env.ALTHAR_PHONE_HOST
           else process.env.ALTHAR_PHONE_HOST = before
         }),
       )
+    })
+
+  effect.effect('serves its listener the certificate made again while it runs, and takes it next time where it failed to', () =>
+    Effect.gen(function* () {
+      const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+      yield* phoneHost('fedora.home.arpa')
       yield* TestClock.setTime(Date.parse('2026-01-05T09:00:00Z'))
       yield* keepSetting(profile, true)
       const listened: Array<{ origin: string; certificate: string }> = []
       const served: string[] = []
+      let refusals = 1
       const host = {
         listenNetwork: (options: { origin: string; certificate: Buffer }) =>
           Effect.sync(() => {
             listened.push({ origin: options.origin, certificate: options.certificate.toString() })
             return {
               port: 6769,
-              useCertificate: (renewed: { certificate: Buffer }) => Effect.sync(() => void served.push(renewed.certificate.toString())),
+              useCertificate: (renewed: { certificate: Buffer }) =>
+                refusals-- > 0 ? Effect.fail(new Error('refused')) : Effect.sync(() => void served.push(renewed.certificate.toString())),
             }
           }),
         phones: () => Effect.void,
       } as unknown as Host
       const tls = yield* phonesTls(profile)
       const relayed: string[] = []
-      yield* tls.renewed((renewed) => Effect.sync(() => void relayed.push(renewed.certificate)))
+      yield* tls.serving((current) => Effect.sync(() => void relayed.push(current.certificate)))
       yield* phonesIn(profile, host, tls)
       expect(listened.map((given) => given.origin)).toEqual(['https://fedora.home.arpa:6769'])
       const first = listened[0]?.certificate ?? ''
-      // Months on, within four of its end: the home's look, twice a day, makes it again and serves it at once.
+      // Months on, within four of its end: the home's look, twice a day, makes it again. The listener fails to take it.
       yield* TestClock.setTime(Date.parse(new X509Certificate(first).validTo) - 100 * DAY)
-      yield* Effect.promise(() => waitFor(() => served.length === 1 && relayed.length === 1))
+      yield* Effect.promise(() => waitFor(() => relayed.length === 1 && refusals === 0))
+      expect(served).toEqual([])
       const renewed = yield* tls.here
       expect(renewed.certificate).not.toBe(first)
       expect(tlsPublicKeyPin(renewed.certificate)).toBe(tlsPublicKeyPin(first))
-      expect(served).toEqual([renewed.certificate])
-      expect(relayed).toEqual([renewed.certificate])
-      // Looked at again, with nothing due, nothing more is told.
+      // The next look gives it again, and it takes it now; the one after finds it serving it already.
       yield* TestClock.adjust('12 hours')
-      yield* tls.here
+      yield* Effect.promise(() => waitFor(() => served.length === 1 && relayed.length === 2))
+      expect(served).toEqual([renewed.certificate])
+      yield* TestClock.adjust('12 hours')
+      yield* Effect.promise(() => waitFor(() => relayed.length === 3))
       expect(served).toHaveLength(1)
+      expect(listened).toHaveLength(1)
+    }).pipe(Effect.scoped),
+  )
+
+  effect.effect('keeps the listener shut where phones are let out as it opens again at a new name', () =>
+    Effect.gen(function* () {
+      const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+      yield* phoneHost('fedora.home.arpa')
+      yield* TestClock.setTime(Date.parse('2026-01-05T09:00:00Z'))
+      yield* keepSetting(profile, true)
+      const shutting = yield* Deferred.make<void>()
+      let opened = 0
+      let closed = 0
+      let closing = false
+      let change: ((on: boolean) => Effect.Effect<void, unknown>) | undefined
+      const host = {
+        listenNetwork: () =>
+          Effect.gen(function* () {
+            opened++
+            // The first listener's shutdown waits, as a real one may on connections still open.
+            const first = opened === 1
+            yield* Effect.addFinalizer(() =>
+              Effect.gen(function* () {
+                if (first) {
+                  closing = true
+                  yield* Deferred.await(shutting)
+                }
+                closed++
+              }),
+            )
+            return { port: 6769, useCertificate: () => Effect.void }
+          }),
+        phones: (given: (on: boolean) => Effect.Effect<void, unknown>) =>
+          Effect.sync(() => {
+            change = given
+          }),
+      } as unknown as Host
+      const tls = yield* phonesTls(profile)
+      yield* phonesIn(profile, host, tls)
+      expect(opened).toBe(1)
+      // The Mac renamed: the home's next look opens the listener again at the new name, and shutting the old one waits.
+      process.env.ALTHAR_PHONE_HOST = 'office.home.arpa'
+      yield* TestClock.adjust('12 hours')
+      yield* Effect.promise(() => waitFor(() => closing))
+      // The person lets phones out meanwhile.
+      const off = yield* Effect.forkScoped(change?.(false) ?? Effect.void)
+      yield* Deferred.succeed(shutting, undefined)
+      yield* Fiber.join(off)
+      expect(opened - closed).toBe(0)
+      expect(yield* savedSetting(profile)).toBe(false)
     }).pipe(Effect.scoped),
   )
 })

@@ -70,7 +70,7 @@ export interface HomeDial {
   readonly port: number
 }
 
-/** How long a pinned connection's TLS handshake may take before it is let go. */
+/** How long a pinned connection's TLS handshake may take, from its start, before it is let go. */
 const HANDSHAKE_TIMEOUT = 10_000
 
 type Connect = (options: ConnectionOptions, made?: (error: Error | null, socket?: Duplex) => void) => Duplex | undefined
@@ -91,24 +91,39 @@ const dialing = (agent: Agent, dial: HomeDial | undefined) => {
  * connection only once that key is the pinned one and the certificate is in
  * its dates: before then no HTTP byte is sent.
  */
-const pinning = (agent: Agent, pin: Buffer, now: () => number) => {
+const pinning = (agent: Agent, pin: Buffer, now: () => number, deadline: (late: () => void) => void) => {
+  // A connection still in its handshake is the agent's to close too, as its request is cancelled or its scope ends:
+  // Node's agent holds it only once it is handed over.
+  const handshaking = new Set<TLSSocket>()
+  const destroy = agent.destroy.bind(agent)
+  agent.destroy = () => {
+    for (const socket of handshaking) socket.destroy()
+    handshaking.clear()
+    destroy()
+  }
   const connection = agent.createConnection.bind(agent) as Connect
   ;(agent as { createConnection: Connect }).createConnection = (options, made) => {
+    const socket = connection({ ...options, rejectUnauthorized: false, checkServerIdentity: () => undefined }) as TLSSocket
+    handshaking.add(socket)
     let settled = false
-    const settle = (error: Error | null, socket?: Duplex) => {
+    const settle = (error: Error | null, handed?: Duplex) => {
       if (settled) return
       settled = true
-      made?.(error, socket)
+      handshaking.delete(socket)
+      made?.(error, handed)
     }
-    const socket = connection({ ...options, rejectUnauthorized: false, checkServerIdentity: () => undefined }) as TLSSocket
-    socket.once('error', (error) => settle(error))
-    // A handshake that never ends is let go, as nothing else holds its socket until it is handed over.
-    socket.setTimeout(HANDSHAKE_TIMEOUT, () => socket.destroy(new Error('The home did not finish its secure handshake.')))
-    socket.once('secureConnect', () => {
-      socket.setTimeout(0)
-      if (pinned(socket, pin, now())) return settle(null, socket)
+    // However slowly a peer sends, a handshake past its deadline is let go.
+    deadline(() => {
+      if (settled) return
+      settle(new Error('The home did not finish its secure handshake.'))
       socket.destroy()
+    })
+    socket.once('error', (error) => settle(error))
+    socket.once('close', () => settle(new Error('The connection closed before its secure handshake ended.')))
+    socket.once('secureConnect', () => {
+      if (pinned(socket, pin, now())) return settle(null, socket)
       settle(new Error('The home certificate does not match this pairing.'))
+      socket.destroy()
     })
     return undefined
   }
@@ -140,7 +155,16 @@ export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: Home
       })
       // No session is resumed: a resumed one shows no certificate to check the pin against.
       const agent = new Agent({ ...options, maxCachedSessions: 0 })
-      return pinning(dialing(agent, dial), pin, () => clock.currentTimeMillisUnsafe())
+      const scope = yield* Effect.scope
+      // Each handshake's deadline, on the agent's clock and in its scope: let go with it.
+      const deadline = (late: () => void) =>
+        void Effect.runFork(
+          Effect.forkIn(
+            Effect.sleep(HANDSHAKE_TIMEOUT).pipe(Effect.andThen(Effect.sync(late)), Effect.provideService(Clock.Clock, clock)),
+            scope,
+          ),
+        )
+      return pinning(dialing(agent, dial), pin, () => clock.currentTimeMillisUnsafe(), deadline)
     }),
     (agent) => Effect.sync(() => agent.destroy()),
   )

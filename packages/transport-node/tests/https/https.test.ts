@@ -2,6 +2,7 @@ import { randomBytes, verify, createPublicKey, X509Certificate } from 'node:cryp
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import type { Duplex } from 'node:stream'
 
 import {
@@ -15,7 +16,7 @@ import {
   serverProtocol,
 } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
-import { Clock, Deferred, Effect, Layer, Schema } from 'effect'
+import { Clock, Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
@@ -73,6 +74,21 @@ const fixture = (
     if (address === null || typeof address === 'string') throw new Error('No fixture port')
     return { server, origin: `https://127.0.0.1:${address.port}` }
   })
+/** The live clock, but every wait made on it ends as `wait` does. */
+const waitingOn =
+  (wait: Effect.Effect<void>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(Clock.Clock, (clock) =>
+      Effect.provideService(effect, Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+        currentTimeMillis: clock.currentTimeMillis,
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: () => wait,
+      }),
+    )
 const json = (response: ServerResponse, value: unknown) => {
   response.writeHead(200, { 'content-type': 'application/json' })
   response.end(JSON.stringify(value))
@@ -342,6 +358,62 @@ describe('secure bootstrap and device keys', () => {
         assert.strictEqual(requests, 2)
       }),
     ),
+  )
+
+  it.live('closes a connection still in its handshake as its request is cancelled and its agent let go', () =>
+    Effect.gen(function* () {
+      // A peer that takes the connection and never answers its TLS.
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        // Read, and drop, what it sends: the end of a stream is heard only by a socket that reads.
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          // Its deadline never comes: only letting the agent go closes it.
+          const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Effect.never))
+          const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent))
+          yield* Deferred.await(accepted)
+          yield* Fiber.interrupt(asking)
+        }),
+      )
+      // Let go with its agent: the peer sees the connection closed, long before any deadline.
+      yield* Deferred.await(gone)
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('lets a handshake go at its deadline, with its agent still held', () =>
+    Effect.gen(function* () {
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        // Read, and drop, what it sends: the end of a stream is heard only by a socket that reads.
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      // A clock whose waits end when the test says: the handshake's deadline is the only one it reaches.
+      const deadline = yield* Deferred.make<void>()
+      const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Deferred.await(deadline)))
+      const asking = yield* Effect.forkChild(Effect.flip(httpsJson(origin, '/v1/info', agent)))
+      yield* Deferred.await(accepted)
+      yield* Deferred.succeed(deadline, undefined)
+      yield* Deferred.await(gone)
+      yield* Fiber.join(asking)
+    }).pipe(Effect.scoped),
   )
 
   it.live('bounds both request and response bodies and refuses redirects, non-JSON and interrupted replies', () =>

@@ -154,20 +154,24 @@ describe('reaching This Mac from anywhere', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('gives its door the phones’ certificate made again while it is served, and nothing once it is closed', () =>
+  it.effect('gives its door the phones’ certificate made again while it is served, once, and nothing once it is closed', () =>
     Effect.gen(function* () {
       const fake = fakeHost()
       const cloud = fakeCloud()
       const relay = yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
       yield* until(() => fake.served.length === 1)
-      yield* relay.renewed({ name: 'studio-mac.local', certificate: 'RENEWED', key: 'KEY' })
+      // The one it opened with is the one it serves: nothing to take.
+      yield* relay.serving({ name: 'studio-mac.local', certificate: 'CERT', key: 'KEY' })
+      assert.lengthOf(fake.certificates, 0)
+      yield* relay.serving({ name: 'studio-mac.local', certificate: 'RENEWED', key: 'KEY' })
+      yield* relay.serving({ name: 'studio-mac.local', certificate: 'RENEWED', key: 'KEY' })
       assert.deepStrictEqual(
         fake.certificates.map((given) => given.certificate.toString()),
         ['RENEWED'],
       )
       yield* cloud.accounts(false)
       yield* until(() => fake.closed() === 1)
-      yield* relay.renewed({ name: 'studio-mac.local', certificate: 'AGAIN', key: 'KEY' })
+      yield* relay.serving({ name: 'studio-mac.local', certificate: 'AGAIN', key: 'KEY' })
       assert.lengthOf(fake.certificates, 1)
     }).pipe(Effect.scoped),
   )

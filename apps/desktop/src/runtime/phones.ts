@@ -102,11 +102,17 @@ export interface KeptTls {
   readonly key: string
 }
 
+/** Whether a name is one iOS asks nothing of a certificate's length at: a .local one, which App Transport Security exempts. */
+const localOnly = (name: string) => /\.local$/i.test(name)
+
 /**
  * Whether the kept certificate is made again: for another name, once it ends within `RENEW_WITHIN`, or where it lasts
- * longer than iOS lets a name that isn't .local. One made before certificates were short-lived runs into 2049: a .local
- * name keeps it, as iOS asks nothing of its length there and a phone released before pins went by the key trusted its
- * bytes; any other name never reached an iPhone with it.
+ * longer than iOS lets a name that isn't .local.
+ *
+ * At a .local name it lasts into 2049, as it always has: iOS asks nothing of its length there, and a client released
+ * before clients trusted a home by its pin alone trusts the certificate it paired with by its bytes, so one made again
+ * would turn it away. Short-lived certificates go where iOS needs them, any other name, where a certificate into 2049
+ * never reached an iPhone; .local follows once every client in use trusts by the pin.
  */
 export const tlsDue = (kept: KeptTls, name: string, now: number) => {
   if (kept.name !== name) return true
@@ -114,7 +120,7 @@ export const tlsDue = (kept: KeptTls, name: string, now: number) => {
     const certificate = new X509Certificate(kept.certificate)
     const from = Date.parse(certificate.validFrom)
     const to = Date.parse(certificate.validTo)
-    return to - now <= RENEW_WITHIN || (to - from > IOS_MOST && !/\.local$/i.test(name))
+    return to - now <= RENEW_WITHIN || (to - from > IOS_MOST && !localOnly(name))
   } catch {
     return true
   }
@@ -137,7 +143,7 @@ export const tlsFor = (profile: string, name: string) =>
         : undefined
     const now = yield* Clock.currentTimeMillis
     if (was !== undefined && !tlsDue(was, name, now)) return was
-    const made = selfSignedCertificate(`Althar on ${name}`, [name, 'localhost'], now, was?.key)
+    const made = selfSignedCertificate(`Althar on ${name}`, [name, 'localhost'], now, was?.key, localOnly(name) ? 'long' : 'short')
     const next: KeptTls = { name, ...made }
     yield* Effect.tryPromise({
       try: () => writePrivate(join(profile, TLS), JSON.stringify(next), true),
@@ -146,43 +152,45 @@ export const tlsFor = (profile: string, name: string) =>
     return next
   })
 
-/** What is told a certificate made again while the home runs: its listener for phones, and its relay's door. */
-export type TlsRenewed = (renewed: KeptTls) => Effect.Effect<void>
+/**
+ * What is told the certificate to serve, each time the home looks: its listener for phones, and its relay's door. Each
+ * keeps the one it serves and takes this one where it differs, so one it missed or failed to take, it takes next time.
+ */
+export type TlsToServe = (current: KeptTls) => Effect.Effect<void>
 
 /**
  * The certificate and key phones pinned, at this Mac's name now, for the listener and the relayed door alike: made
- * again before it ends while the app runs, looked at every `RENEWAL_LOOK`, and each made again told to `renewed`.
+ * again before it ends while the app runs, looked at every `RENEWAL_LOOK`, and told each time to what serves it.
  */
 export const phonesTls = (profile: string) =>
   Effect.gen(function* () {
-    let served: string | undefined
-    const told = new Set<TlsRenewed>()
-    // One at a time, so a listener opening as the loop looks doesn't make two; told after, as a listener told may open again.
+    let asked = false
+    const told = new Set<TlsToServe>()
+    // One at a time, so a listener opening as the home looks doesn't make two.
     const one = yield* Semaphore.make(1)
-    const here = Effect.gen(function* () {
-      const { tls, was } = yield* one.withPermits(1)(
-        Effect.gen(function* () {
-          const tls = yield* tlsFor(profile, yield* hostHere)
-          const was = served
-          served = tls.certificate
-          return { tls, was }
-        }),
-      )
-      if (was !== undefined && was !== tls.certificate) for (const tell of told) yield* tell(tls)
-      return tls
+    const here = one.withPermits(1)(
+      Effect.gen(function* () {
+        asked = true
+        return yield* tlsFor(profile, yield* hostHere)
+      }),
+    )
+    // Told only here, never as `here` makes one again: what serves it may be opening, and asking it, at that moment.
+    const look = Effect.gen(function* () {
+      const current = yield* here
+      for (const tell of told) yield* tell(current)
     })
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.sleep(RENEWAL_LOOK).pipe(
           // Only once something serves it: until then the listener or the relay makes it afresh as it opens.
-          Effect.andThen(Effect.suspend(() => (served === undefined ? Effect.void : here))),
+          Effect.andThen(Effect.suspend(() => (asked ? look : Effect.void))),
           Effect.catch((error) => Effect.logWarning('The certificate for phones could not be made again', error.message)),
         ),
       ),
     )
     return {
       here,
-      renewed: (tell: TlsRenewed) => Effect.sync(() => void told.add(tell)),
+      serving: (tell: TlsToServe) => Effect.sync(() => void told.add(tell)),
     }
   })
 
@@ -197,7 +205,11 @@ type NetworkListener = Effect.Success<ReturnType<Host['listenNetwork']>>
  */
 export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
   Effect.gen(function* () {
-    let open: { readonly scope: Scope.Closeable; readonly name: string; readonly listener: NetworkListener } | undefined
+    let open: { readonly scope: Scope.Closeable; readonly name: string; readonly listener: NetworkListener; installed: string } | undefined
+    /** Whether phones are let in, as last asked: what a certificate for a new name opens the listener again by. */
+    let wanted = false
+    // The switch and the certificate served one at a time, so neither opens a listener the other has just shut.
+    const one = yield* Semaphore.make(1)
     const close = Effect.suspend(() => {
       const was = open
       open = undefined
@@ -223,29 +235,50 @@ export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
           Effect.tapError(() => Scope.close(scope, Exit.void)),
           Effect.mapError(() => failed('port_taken', said().phones.portTaken(port))),
         )
-      open = { scope, name, listener }
+      open = { scope, name, listener, installed: kept.certificate }
     })
-    // A certificate made again for the same name is served at once, connections open keeping theirs; one for a new name
-    // (the Mac renamed) opens the listener again at it.
-    yield* tls.renewed((renewed) =>
-      Effect.suspend(() => {
-        if (open === undefined) return Effect.void
-        if (open.name !== renewed.name) return Effect.andThen(close, start)
-        return open.listener.useCertificate({ certificate: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
-      }).pipe(Effect.catch((error) => Effect.logWarning('Phones are not served the certificate made again', error.message))),
+    // The certificate made again for the same name is served at once, connections open keeping theirs; one for a new
+    // name (the Mac renamed) opens the listener again at it, while phones are still wanted.
+    yield* tls.serving((current) =>
+      one
+        .withPermits(1)(
+          Effect.suspend(() => {
+            const was = open
+            if (was === undefined || !wanted) return Effect.void
+            if (was.name !== current.name) return Effect.andThen(close, start)
+            if (was.installed === current.certificate) return Effect.void
+            return was.listener
+              .useCertificate({ certificate: Buffer.from(current.certificate), key: Buffer.from(current.key) })
+              .pipe(Effect.tap(() => Effect.sync(() => void (was.installed = current.certificate))))
+          }),
+        )
+        .pipe(Effect.catch((error) => Effect.logWarning('Phones are not served the certificate made again', error.message))),
     )
     const change = (on: boolean) =>
-      on
-        ? start.pipe(
-            Effect.andThen(keepSetting(profile, true)),
-            Effect.tapError(() => close),
-          )
-        : close.pipe(
-            Effect.andThen(keepSetting(profile, false)),
-            Effect.mapError(() => failed('shut_unsaved')),
-          )
+      one.withPermits(1)(
+        Effect.suspend(() => {
+          wanted = on
+          return on
+            ? start.pipe(
+                Effect.andThen(keepSetting(profile, true)),
+                Effect.tapError(() => close),
+              )
+            : close.pipe(
+                Effect.andThen(keepSetting(profile, false)),
+                Effect.mapError(() => failed('shut_unsaved')),
+              )
+        }),
+      )
     const wasOn = yield* savedSetting(profile)
     yield* host.phones(change, wasOn)
-    if (wasOn) yield* start.pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', error.message)))
+    if (wasOn)
+      yield* one
+        .withPermits(1)(
+          Effect.suspend(() => {
+            wanted = true
+            return start
+          }),
+        )
+        .pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', error.message)))
     yield* Effect.addFinalizer(() => close)
   })

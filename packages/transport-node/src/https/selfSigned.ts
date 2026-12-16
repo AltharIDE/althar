@@ -6,7 +6,7 @@ import { isIPv4, isIPv6 } from 'node:net'
  * This Mac on the same Wi-Fi or over a VPN. Nothing public vouches for it: a
  * client trusts it by its key pin, so the key is what stays, kept with the
  * certificate, and the pin a paired phone holds never changes. The certificate
- * itself is short-lived and made again from the same key before it ends.
+ * itself can be short-lived, and is then made again from the same key before it ends.
  *
  * It meets what iOS asks of every TLS server certificate, which App Transport
  * Security holds a name that isn't .local to (support.apple.com/103769): a
@@ -204,9 +204,16 @@ export const serverCertificateEnd = (now: number) => new Date(now - BACKDATED + 
 
 /**
  * A new P-256 key, or the one kept, and a server certificate for it naming the home's host names (a DNS name or an IP
- * address each), lasting `SERVER_CERTIFICATE_DAYS`.
+ * address each): lasting `SERVER_CERTIFICATE_DAYS`, or into 2049 where it is `long`, as a home's at a .local name is
+ * while clients that trust a certificate by its bytes are still about.
  */
-export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>, now: number, keptKey?: string): SelfSigned => {
+export const selfSignedCertificate = (
+  name: string,
+  hosts: ReadonlyArray<string>,
+  now: number,
+  keptKey?: string,
+  lasting: 'short' | 'long' = 'short',
+): SelfSigned => {
   const privateKey = keptKey === undefined ? generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey : createPrivateKey(keptKey)
   const key = keptKey ?? privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
   const publicKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' })
@@ -217,7 +224,7 @@ export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>
       use: { kind: 'server', hosts },
       selfKey: key,
       now,
-      until: serverCertificateEnd(now),
+      ...(lasting === 'short' ? { until: serverCertificateEnd(now) } : {}),
     }),
     key,
   }
