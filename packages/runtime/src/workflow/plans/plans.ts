@@ -265,7 +265,22 @@ export class Plans extends Context.Service<
       /** Whether a plan still counts down. */
       const counting = (plan: PlanRow) => plan.state === 'proposed' && plan.startsAt !== null
 
-      const propose: Plans['Service']['propose'] = (input) =>
+      /**
+       * Proposed to run on a worker by its id, picked a while before, as the coordinator picks one by name: refused where it
+       * is no longer enrolled or is being removed (workflow/runs/workerRemoval.ts), and else counted as on its way there
+       * until it is written, so a removal of it meanwhile waits for it and finds it.
+       */
+      const propose: Plans['Service']['propose'] = (input) => {
+        const runsOn = input.runsOn
+        if (runsOn === undefined || runsOn === null || runsOn === 'auto') return proposing(input)
+        const gone = placementRefused({ why: 'gone', name: enrolledName(config.workers, runsOn) })
+        return Effect.suspend(() => {
+          const enrolled = config.workers?.enrolled?.()
+          return enrolled != null && !enrolled.some((one) => one.workerId === runsOn) ? gone : busy.arriving(runsOn, proposing(input), gone)
+        })
+      }
+
+      const proposing: Plans['Service']['propose'] = (input) =>
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient

@@ -171,7 +171,9 @@ export const useRemoveWorker = (host?: Pick<WorkersHost, 'uninstall'>): RemoveWo
               { workerId, name: workerName(worker), uninstall: { kind: ssh === undefined ? 'later' : 'asking' } },
             ])
         },
-        send: () => client.removeWorker({ workerId, ...(stopWork ? { stopWork: true } : {}) }),
+        // Offline as its dialog showed it, the person was told its tasks move as its last turn there left them.
+        send: () =>
+          client.removeWorker({ workerId, ...(stopWork ? { stopWork: true } : {}), ...(worker.connected ? {} : { fromLastTurn: true }) }),
         kept: () => {
           goneAs(workerId, 'removed')
           void cache.refetchQueries({ queryKey: keys.workers })

@@ -25,6 +25,8 @@ export const workerRemoveRefused = (code: CodeOf<'WorkerRemoveRefused'>): string
       return said.kept(code.name, code.task, code.problem)
     case 'arriving':
       return said.arriving(code.name)
+    case 'offline':
+      return said.offline(code.name)
     case 'unknown':
       return undefined
   }

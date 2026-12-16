@@ -653,6 +653,10 @@ const HOME: ReadonlyArray<PinnedSentence> = [
     said: 'runner-1 is at work on 3 tasks. Stop its work to remove it.',
   },
   {
+    code: { _tag: 'WorkerRemoveRefused', why: 'offline', name: 'runner-1' },
+    said: 'runner-1 went offline as it was being removed, so its tasks didn’t move from it. Remove it again to move them as its last turn there left them.',
+  },
+  {
     code: { _tag: 'WorkerRemoveRefused', why: 'arriving', name: 'runner-1' },
     said: 'A task is still moving to runner-1. Remove it once that move is done.',
   },

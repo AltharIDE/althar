@@ -98,6 +98,9 @@ export const home = {
       }`,
     /** A task moved to it before Remove was pressed, still on its way: it goes once that move is done. */
     arriving: (name: string) => `A task is still moving to ${name}. Remove it once that move is done.`,
+    /** Gone offline as it was removed, the person not told its tasks would move as its last turn there left them. */
+    offline: (name: string) =>
+      `${name} went offline as it was being removed, so its tasks didn’t move from it. Remove it again to move them as its last turn there left them.`,
   },
 
   /** A workspace snapshot not made, by why: the home's copy behind, or the worker's own refusal, as the home says it. */

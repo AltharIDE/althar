@@ -7,7 +7,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { envelope } from '../../store/records/envelope'
 import type { Sessions } from '../../sessions/sessions'
 import { enrolledName } from '../../workspace/workers/homeWorkers'
-import { rewritePlacement } from '../../workspace/workers/taskPlaces'
+import { placingOf, rewritePlacement } from '../../workspace/workers/taskPlaces'
 import { type TaskOnWorker, tasksOnWorker } from '../../workspace/workers/workerTasks'
 import type { Busy } from '../busy/busy'
 import type { Plans } from '../plans/plans'
@@ -41,6 +41,11 @@ export interface WorkerRemoval {
   readonly workerId: string
   /** Stop the turns of its tasks' leads at work there, rather than refuse. */
   readonly stopWork: boolean
+  /**
+   * The person was told it is offline, and its tasks move as its last turn there left them: only then is a task moved off
+   * it while it isn't connected. Gone offline after Remove was asked, without it, the removal is refused.
+   */
+  readonly fromLastTurn: boolean
   readonly actorId: ActorId
 }
 
@@ -52,7 +57,10 @@ export interface WorkerRemovalServices {
   readonly busy: Busy['Service']
 }
 
-export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServices, { workerId, stopWork, actorId }: WorkerRemoval) =>
+export const removeWorker = (
+  { sessions, runs, plans, busy }: WorkerRemovalServices,
+  { workerId, stopWork, fromLastTurn, actorId }: WorkerRemoval,
+) =>
   Effect.gen(function* () {
     const config = yield* RuntimeConfig
     const sql = yield* SqlClient.SqlClient
@@ -70,6 +78,23 @@ export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServi
     const working = (tasks: ReadonlyArray<TaskOnWorker>) =>
       Effect.filter(tasks, (task) => (task.on === 'placed' ? atWork(task) : Effect.succeed(false)))
     const refusedAtWork = (count: number) => codedError({ _tag: 'WorkerRemoveRefused', why: 'working', name, count })
+    /**
+     * The tasks whose move home this removal left waiting for a turn to end, a handover's say, which waited for none before:
+     * where the removal is refused, each is called off, so none comes home later from a worker that stays.
+     */
+    const queued = new Set<string>()
+    const callOff = Effect.forEach(
+      queued,
+      (taskId) =>
+        sql.withTransaction(
+          rewritePlacement(
+            taskId,
+            ({ movingTo, ...rest }) => ((movingTo as { readonly to?: string } | undefined)?.to === 'home' ? rest : { ...rest, movingTo }),
+            actorId,
+          ),
+        ),
+      { discard: true },
+    )
 
     /** A task planned there and not begun: placed on the home, as its card's Runs on would. */
     const plannedHome = (task: TaskOnWorker) =>
@@ -80,7 +105,8 @@ export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServi
     /**
      * A task placed there: moved home with its work, between its lead's turns. Its lead at work there is stopped first only
      * where the person said to; else, as a turn started after Remove was pressed, the removal is refused. Off a worker
-     * that isn't connected, from what its last turn brought home: the worker is going.
+     * that isn't connected, from what its last turn brought home, only where the person was told so (`fromLastTurn`): its
+     * work there may not have come home, and taking it off its computer then would lose it.
      */
     const placedHome = (task: TaskOnWorker) =>
       Effect.gen(function* () {
@@ -93,6 +119,8 @@ export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServi
             yield* sessions.untilIdle(task.threadId, TURN_ENDS_WITHIN)
           }
           const connected = enrolledNow()?.connected === true
+          if (!connected && !fromLastTurn) return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'offline', name })
+          const waitedBefore = (yield* placingOf(task.taskId)) !== undefined
           const placing = yield* runs
             .place({
               envelope: yield* envelope('task.place', { taskId: task.taskId, to: 'home' }, undefined, actorId),
@@ -102,41 +130,48 @@ export const removeWorker = ({ sessions, runs, plans, busy }: WorkerRemovalServi
             })
             .pipe(Effect.catch((error) => (error instanceof ApiError ? Effect.fail(refused(error.message)) : Effect.fail(error))))
           // Waits for a turn under way: a lead not stopped, or one that went on meanwhile.
-          if (placing.kind !== 'waits') return
+          if (placing.kind !== 'waits') return void queued.delete(task.taskId)
+          if (!waitedBefore) queued.add(task.taskId)
         }
         return yield* refusedAtWork(1)
       })
 
-    return yield* busy.whileLeaving(
-      workerId,
-      Effect.gen(function* () {
-        // Closed first, so no lead starts there once its tasks are looked at; and what was on its way there written, so it is
-        // found among them.
-        for (let waited = 0; busy.arrivingAt(workerId) > 0; waited += 100) {
-          if (waited >= Duration.toMillis(ARRIVALS_WITHIN)) return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'arriving', name })
-          yield* Effect.sleep(Duration.millis(100))
-        }
-        let tasks = yield* tasksOnWorker(workerId)
-        const busyNow = (yield* working(tasks)).length
-        if (busyNow > 0 && !stopWork) return yield* refusedAtWork(busyNow)
-        for (let round = 0; tasks.length > 0; round++) {
-          // Still on it after every round: what keeps coming back is said, and the worker stays.
-          if (round === ROUNDS) {
-            const [left] = tasks
-            return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'kept', name, task: left?.title ?? '' })
+    return yield* busy
+      .whileLeaving(
+        workerId,
+        Effect.gen(function* () {
+          // Closed first, so no lead starts there once its tasks are looked at; and what was on its way there written, so it is
+          // found among them.
+          for (let waited = 0; busy.arrivingAt(workerId) > 0; waited += 100) {
+            if (waited >= Duration.toMillis(ARRIVALS_WITHIN))
+              return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'arriving', name })
+            yield* Effect.sleep(Duration.millis(100))
           }
-          for (const task of tasks) yield* task.on === 'planned' ? plannedHome(task) : placedHome(task)
-          // Its tasks home, what ran there for them stopped: it has a while to say it runs nothing more.
-          const busyThere = () => enrolledNow()?.connected === true && enrolledNow()?.busy === true
-          const moved = tasks.some((task) => task.on === 'placed')
-          for (let waited = 0; moved && busyThere() && waited < Duration.toMillis(SETTLES_WITHIN); waited += 200)
-            yield* Effect.sleep(Duration.millis(200))
-          // Looked at again: what was put on it meanwhile, before it was closed, moves too.
-          tasks = yield* tasksOnWorker(workerId)
-        }
-        return yield* revoke(workerId).pipe(
-          Effect.mapError((said) => codedError({ _tag: 'WorkerRefused', why: 'not_removed' }, { reason: 'WorkerNotRemoved', said })),
-        )
-      }),
-    )
+          let tasks = yield* tasksOnWorker(workerId)
+          const busyNow = (yield* working(tasks)).length
+          if (busyNow > 0 && !stopWork) return yield* refusedAtWork(busyNow)
+          for (let round = 0; tasks.length > 0; round++) {
+            // Still on it after every round: what keeps coming back is said, and the worker stays.
+            if (round === ROUNDS) {
+              const [left] = tasks
+              return yield* codedError({ _tag: 'WorkerRemoveRefused', why: 'kept', name, task: left?.title ?? '' })
+            }
+            for (const task of tasks) yield* task.on === 'planned' ? plannedHome(task) : placedHome(task)
+            // Its tasks home, what ran there for them stopped: it has a while to say it runs nothing more.
+            const busyThere = () => enrolledNow()?.connected === true && enrolledNow()?.busy === true
+            const moved = tasks.some((task) => task.on === 'placed')
+            for (let waited = 0; moved && busyThere() && waited < Duration.toMillis(SETTLES_WITHIN); waited += 200)
+              yield* Effect.sleep(Duration.millis(200))
+            // Looked at again: what was put on it meanwhile, before it was closed, moves too.
+            tasks = yield* tasksOnWorker(workerId)
+          }
+          return yield* revoke(workerId).pipe(
+            Effect.mapError((said) => codedError({ _tag: 'WorkerRefused', why: 'not_removed' }, { reason: 'WorkerNotRemoved', said })),
+          )
+        }),
+      )
+      .pipe(
+        // Refused, or the call given up: what it left waiting to come home stays where it is, with the worker.
+        Effect.onError(() => Effect.ignore(callOff)),
+      )
   })

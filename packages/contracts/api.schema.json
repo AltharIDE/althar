@@ -10538,14 +10538,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["working", "stranded", "kept", "arriving"],
+                  "enum": ["working", "stranded", "kept", "arriving", "offline"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["working", "stranded", "kept", "arriving"]
+                        "enum": ["working", "stranded", "kept", "arriving", "offline"]
                       }
                     }
                   ],
@@ -38246,6 +38246,9 @@
         "properties": {
           "commandId": {
             "$ref": "#/$defs/CommandId"
+          },
+          "fromLastTurn": {
+            "type": "boolean"
           },
           "stopWork": {
             "type": "boolean"

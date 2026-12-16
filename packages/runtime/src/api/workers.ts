@@ -51,10 +51,15 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
       // Adding, changing and removing workers is only the person's own clients', as pairing a device is (`admin` in the
       // calls' rules): a device paired over the network can't, nor can an agent's socket on another device.
       // Its tasks come home first, each as Move to the home moves it (workflow/runs/workerRemoval.ts).
-      RemoveWorker: ({ workerId, stopWork }) =>
+      RemoveWorker: ({ workerId, stopWork, fromLastTurn }) =>
         config.workers?.revoke === undefined
           ? Effect.fail(off)
-          : api(Effect.provideContext(removeWorker(removal, { workerId, stopWork: stopWork === true, actorId }), store)),
+          : api(
+              Effect.provideContext(
+                removeWorker(removal, { workerId, stopWork: stopWork === true, fromLastTurn: fromLastTurn === true, actorId }),
+                store,
+              ),
+            ),
       GetWorkerTasks: ({ workerId }) => api(queries.workerTasks(workerId)),
       // Updating a worker brings it to the home's own release, as the home does as it connects on another, between its
       // runs or anyway: any of the home's clients may ask.

@@ -245,6 +245,10 @@ describe('a worker taken out, or its projects changed', () => {
     await waitFor(() => expect(result.current.failed).toBe("Althar's runtime didn't answer. If it keeps happening, restart Althar."))
     expect(result.current.working).toBeNull()
     expect(result.current.hidden.size).toBe(0)
+    // Shown offline, its dialog said its tasks move as its last turn there left them: the removal says the person was told.
+    vi.mocked(client.removeWorker).mockResolvedValueOnce(undefined)
+    act(() => result.current.remove({ ...box, connected: false }, false))
+    expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: box.workerId, fromLastTurn: true })
   })
 
   it('says what came of a removed worker taking itself off its computer, asked over SSH, or that it does so later', async () => {

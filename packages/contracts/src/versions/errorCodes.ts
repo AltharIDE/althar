@@ -491,13 +491,14 @@ export const ErrorCode = OpenUnion(
     }),
     /**
      * A worker not removed, by its name: at work on the home's tasks (`working`, how many), which Remove stops only where the
-     * person says to; gone offline during a task (`stranded`), which it stops only once it is back; or one of the tasks on
-     * it (`kept`, by its title) that couldn't come home, with what its move said (`problem`). Nothing moved in the first
-     * two; in the last, the tasks before it are home, and the worker and the rest stay.
+     * person says to; gone offline during a task (`stranded`), which it stops only once it is back; gone offline as it was
+     * removed (`offline`), where the person wasn't told its tasks move as its last turn there left them; a task still on
+     * its way to it (`arriving`); or one of the tasks on it (`kept`, by its title) that couldn't come home, with what its
+     * move said (`problem`). In `kept` and `offline`, the tasks before it are home, and the worker and the rest stay.
      */
     Schema.Struct({
       _tag: Schema.Literal('WorkerRemoveRefused'),
-      why: OpenLiterals(['working', 'stranded', 'kept', 'arriving'], 'unknown'),
+      why: OpenLiterals(['working', 'stranded', 'kept', 'arriving', 'offline'], 'unknown'),
       name: Schema.String,
       count: Schema.optional(Schema.Int),
       task: Schema.optional(Schema.String),

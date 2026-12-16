@@ -308,11 +308,18 @@ export const WorkersApi = RpcGroup.make(
    * Takes a worker out of this home: its tasks move home first, each as Move to the home moves one (planned there, it
    * plans to start on the home; placed there, its work comes along); then its certificate is no longer accepted, and it
    * gets no more work. Refused while its tasks' leads are at work there, unless `stopWork`, which stops their turns first.
+   * A task placed on it while it is offline moves as its last turn there left them only with `fromLastTurn`, the person
+   * told so; else, it gone offline, the removal is refused.
    */
-  command('RemoveWorker', { workerId: WorkerId, stopWork: Schema.optionalKey(Schema.Boolean) }, Schema.Void, {
-    socket: true,
-    admin: true,
-  }),
+  command(
+    'RemoveWorker',
+    { workerId: WorkerId, stopWork: Schema.optionalKey(Schema.Boolean), fromLastTurn: Schema.optionalKey(Schema.Boolean) },
+    Schema.Void,
+    {
+      socket: true,
+      admin: true,
+    },
+  ),
   /**
    * Asks a worker to update to the home's own release now, as the home does as it connects on another: at once where it is
    * between runs, else once its run ends or it connects; `anyway`, at once whatever runs there, which stops. Its update
