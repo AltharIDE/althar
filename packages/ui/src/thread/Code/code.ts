@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { isWrittenFormat } from '../../lib/files/formats'
 import { isMarkdownPath } from '../Markdown/changes'
 
@@ -95,8 +97,11 @@ export const linesOf = (line?: number, end?: number) =>
   line === undefined ? '' : end === undefined || end === line ? `:${line}` : `:${line}–${end}`
 
 /** How big a file is, in words. */
-export const sizeOf = (bytes: number) =>
-  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`
+export const sizeOf = (bytes: number) => {
+  const t = words.kit.thread.fileSize
+  if (bytes >= 1024 * 1024) return t.megabytes((bytes / 1024 / 1024).toFixed(1))
+  return bytes >= 1024 ? t.kilobytes(Math.round(bytes / 1024)) : t.bytes(bytes)
+}
 
 /** How it opens first: as it was when said, where the lines it named were rewritten since; else as it is. */
 export const firstMode = (found: FoundCode): CodeMode => (found.kind === 'file' && found.since?.now === null ? 'then' : 'now')

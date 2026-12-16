@@ -1,5 +1,7 @@
 import { useId, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -14,32 +16,9 @@ import { columnsOf } from '../Table/columns'
 import { Table } from '../Table/Table'
 import s from './FileArtifact.module.css'
 
-export interface FileArtifactText {
-  lines: (n: number) => string
-  open: string
-  readMore: string
-  /** Opens one shown in the side panel with no preview here: a PDF, a workbook, a film. */
-  view: string
-  /** A file with nothing in it. */
-  empty: string
-  /** A table's rows and columns past those its preview shows. */
-  moreRows: (n: number) => string
-  moreColumns: (n: number) => string
-  /** The preview's table, for assistive technology. */
-  firstRows: string
-  copy?: Partial<CopyButtonText>
-}
+export type FileArtifactText = Words['kit']['thread']['fileArtifact'] & { copy?: Partial<CopyButtonText> }
 
-export const fileArtifactText: FileArtifactText = {
-  lines: (n) => (n === 1 ? '1 line' : `${n.toLocaleString('en')} lines`),
-  open: 'Open in editor',
-  readMore: 'Read in the panel',
-  view: 'View',
-  empty: 'Empty file',
-  moreRows: (n) => (n === 1 ? '1 more row' : `${n.toLocaleString('en')} more rows`),
-  moreColumns: (n) => (n === 1 ? '1 more column' : `${n.toLocaleString('en')} more columns`),
-  firstRows: 'First rows',
-}
+export const fileArtifactText: FileArtifactText = words.kit.thread.fileArtifact
 
 /** How much of a table its preview shows: its first rows, and its first columns. */
 const PREVIEW_ROWS = 5

@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { AttachmentKind, Delivery, unreachable } from '../../foundations/vocabulary'
@@ -22,38 +23,9 @@ export type MessageAttachment =
       /** False for one that has nowhere to open: its chip is still. */ opens?: boolean
     }
 
-export interface YouText {
-  you: string
-  youQueued: string
-  queued: string
-  /** Sent now, while the agent works: until it has stopped at a safe point to read it. */
-  interrupting: string
-  /** No agent is on its way to read it. */
-  notSent: string
-  sendAgain: string
-  /** Its turn failed, and it waits for you: nothing else sends it. */
-  held: string
-  tryAgain: string
-  view: (name: string) => string
-  open: (name: string) => string
-  showPaste: (name: string) => string
-  undo: string
-}
+export type YouText = Words['kit']['thread']['you']
 
-export const youText: YouText = {
-  you: 'You',
-  youQueued: 'You, queued',
-  queued: 'Queued',
-  interrupting: 'Sent now',
-  notSent: 'Not sent',
-  sendAgain: 'Send again',
-  held: 'Waiting for you',
-  tryAgain: 'Try again',
-  view: (name) => `View ${name}`,
-  open: (name) => `Open ${name}`,
-  showPaste: (name) => `Show pasted text, ${name}`,
-  undo: 'Undo from here',
-}
+export const youText: YouText = words.kit.thread.you
 
 export type YouProps = RootProps<
   'article',

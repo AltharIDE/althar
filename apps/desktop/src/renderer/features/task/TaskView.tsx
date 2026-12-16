@@ -66,6 +66,7 @@ import { ChangeView, type FileView } from '@althar/ui/outputs'
 import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
 import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 import { FileViewer } from '@althar/ui/files'
+import { words } from '@althar/words'
 
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
 import { text as boardText } from '../board/BoardView'
@@ -195,71 +196,18 @@ const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 export type Face = 'talk' | 'out' | 'graph'
 
 export const text = {
-  thread: 'Thread',
-  /** Dictation carried once the person leaves the task: whose it is, and putting another thread's here. */
-  carriedTo: (task: string) => `To the lead · ${task}`,
-  carriedSend: 'Send to the lead',
-  carriedTake: 'Move it to this task',
-  /** The sentence under a review's header: what its lead can reach. */
-  reach: 'What this review’s lead can reach',
-  noLead: 'No lead yet',
-  lead: 'Lead',
-  placeholderBusy: 'Add to the queue, or interrupt the lead',
-  placeholderBusySteer: 'Steer the lead, or add to the queue',
-  /** Whose usage the composer's ring says, under the context. */
-  usageHeading: 'This task',
-  placeholder: (lead: string) => (lead === '' ? 'Tell the lead something' : `Tell ${lead} something`),
-  needsAgent: 'No agent is signed in. Sign one in from Settings.',
-  /** Another agent's model, picked: nothing happens until the person says something. */
-  handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
+  ...words.app.task.view,
+  needsYou: taskStatusText[TaskStatus.Yours],
   /** A goal command where this window's home takes no goal from it, as an older one on another computer: where they're set. */
   goalsElsewhere: codeWords({ _tag: 'Forbidden', why: 'goals' }) ?? '',
-  /** A conflict with its default branch Althar didn't ask its lead to resolve, and why; the button asks it anyway (ADR-030). */
-  conflictUnsent: (why: string) => `Conflicts with its default branch. ${why}`,
-  resolveNow: 'Resolve now',
-  /** Althar couldn't look for a conflict here, whatever its host says, and why; the button looks again, fetching anew. */
-  conflictUnchecked: (why: string) => `Couldn’t check for a conflict with its default branch. ${why}`,
-  lookAgain: 'Look again',
-  keep: (from: string) => `Keep ${from}`,
-  /** What the lead is asked when merging its branch here conflicts: in each repository, the branch it merges into and where. */
-  resolve: (conflicts: ReadonlyArray<{ readonly name: string | null; readonly branch: string; readonly files: string }>) => {
-    const [only] = conflicts
-    if (conflicts.length === 1 && only !== undefined && only.name === null)
-      return `${only.branch} has moved on, and merging this task's branch into it conflicts in ${only.files}. Bring the branch up to date: merge ${only.branch} into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
-    const where = conflicts.map((one) => `in ${one.name ?? 'the repository'}, ${one.branch} conflicts in ${one.files}`).join('; ')
-    return `The default branches have moved on, and merging this task's branches into them conflicts: ${where}. Bring each branch up to date: merge its default branch into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
-  },
-  working: 'Working',
-  needsYou: taskStatusText[TaskStatus.Yours],
-  waiting: 'Waiting',
-  /** A review of someone else's pull request, drafted: the person's to post. */
-  drafted: 'Review drafted',
-  /** Drafted by the coordinator, its plan not proposed yet: it is off the board until it is. */
-  planning: 'Being planned',
-  /** A task that isn't a change, its lead done: the person settles it, or keeps it for later. */
-  finished: 'Finished',
-  kept: 'Kept for later',
-  /** Its folder coming back from its branch, and set up again, before its lead goes on (ADR-056). */
-  returning: 'Bringing its folder back',
-  /** What the composer suggests to a task that finished and isn't a change, in grey: Tab takes it, Enter sends it to its lead. */
-  suggest: 'Mark this as done',
-  reply: 'Reply',
   /** Issues its lead drafted wait for the person to file. */
   issues: kindWords.issues,
   /** Changes its lead proposed to its issue wait for the person to apply. */
   issueChanges: kindWords.issueChanges,
-  fileAll: (count: number) => `File all ${count}`,
   done: taskStatusText[TaskStatus.Done],
-  abandoned: 'Abandoned',
-  idle: 'Idle',
-  faces: { talk: 'Conversation', out: 'Outputs', graph: 'Graph' } satisfies Record<Face, string>,
   facesKbd: { talk: 'c', out: 'o', graph: 'g' } satisfies Record<Face, string>,
   /** Puts the task's page beside its conversation, and takes it away. */
   pageKbd: 'p',
-  dismiss: 'Dismiss',
-  tryAgain: 'Try again',
-  files: (count: number) => (count === 1 ? '1 file' : `${count} files`),
-  reviewDiff: 'Review the changes',
   diffKey: modKey('D'),
 }
 
@@ -1139,7 +1087,7 @@ export function TaskView({
     }
     const attached = images.props(receiver)
     if (attached.images.length > 0 || attached.files.length > 0 || comments.length > 0) {
-      setGoalNote('Send attachments in a message alongside the goal.')
+      setGoalNote(text.attachmentsWithGoal)
       setDraft((current) => (current === '' ? body : current))
       return true
     }
@@ -1569,9 +1517,9 @@ export function TaskView({
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
     setsGoals && goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
-    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, who.choose),
+    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.leadNoun, model.agents, choice, who.choose),
     compactCommandOf(session, () => void model.compact()),
-    interruptCommandOf(busy, text.lead.toLowerCase(), () => void model.interrupt()),
+    interruptCommandOf(busy, text.leadNoun, () => void model.interrupt()),
     held !== undefined &&
       pressOf('ship', commandText.ship.does(reviewed), 'up', () => void model.ship(), commandText.ship.commits(held.commits)),
     settleable && done && pressOf('done', commandText.done.does, 'check', () => void model.markDone()),
@@ -2008,7 +1956,7 @@ export function TaskView({
             >
               <BackCrumb
                 to={backTo ?? snapshot.project.name}
-                kbd="esc"
+                kbd={text.backKey}
                 title={snapshot.task.title}
                 shown={typedTitle}
                 titleLevel={1}

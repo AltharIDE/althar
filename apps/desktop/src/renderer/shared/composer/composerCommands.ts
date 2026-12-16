@@ -8,6 +8,7 @@ import {
   type ThreadGoal,
 } from '@althar/contracts'
 import type { CommandOption, ComposerCommand } from '@althar/ui/composer'
+import { words } from '@althar/words'
 
 import { type Choice, catalogOf, choiceOf, defaultEffortOf, effortName, infoOf, offersEffort } from '../models/models'
 
@@ -19,43 +20,11 @@ import { type Choice, catalogOf, choiceOf, defaultEffortOf, effortName, infoOf, 
  * lead at work /interrupt); none of them is said to the agent.
  */
 
+const said = words.app.conversation.composerCommands
+
 export const commandText = {
-  goal: {
-    does: 'Keep the lead working toward an objective',
-    takes: (set: boolean) => (set ? 'a new objective' : 'what the lead should keep working toward'),
-    title: 'Goal',
-    notSet: 'Not set',
-    what: `The lead keeps working toward it on its own, up to ${GOAL_ROUNDS} turns, until it’s done or stuck.`,
-    status: { active: 'Active', paused: 'Paused', blocked: 'Blocked', complete: 'Complete', limited: 'Limit reached', waiting: 'Waiting' },
-    turns: (status: string, rounds: number, limit: number) => `${status} · ${rounds} of ${limit} turns`,
-    pause: 'Stop working toward it for now',
-    resume: 'Go on working toward it',
-    edit: 'Change the objective',
-    clear: 'Remove the goal',
-    set: 'Set the goal',
-    replace: 'Replace the goal',
-    save: 'Save the goal',
-    task: 'Start a task that keeps working toward an objective',
-    newTask: 'A new task',
-    taskWhat: `The coordinator plans a task toward it, and its lead keeps working toward it on its own, up to ${GOAL_ROUNDS} turns.`,
-    start: 'Start a task toward it',
-  },
-  model: { does: (owner: string) => `Change the ${owner}’s model`, takes: 'a model', current: 'Current' },
-  compact: { does: 'Compact the conversation', full: (percent: number) => `${percent}% full` },
-  interrupt: { does: (owner: string) => `Interrupt the ${owner}` },
-  rename: { does: 'Rename the task', takes: 'a new title' },
-  run: { does: 'Run the project', takes: 'what to run' },
-  ship: {
-    does: (reviewed: boolean) => (reviewed ? 'Review it and send it up' : 'Send it up'),
-    commits: (n: number) => (n === 1 ? '1 commit' : `${n} commits`),
-  },
-  done: { does: 'Mark it done' },
-  keep: { does: 'Keep it for later' },
-  change: { does: 'Make it a change, with a review and a pull request' },
-  board: { does: 'Move it to the board' },
-  scratch: { does: 'Move it to Scratch' },
-  aside: { does: 'Ask on the side', takes: 'what to ask', start: 'Start the aside' },
-  clear: { does: 'Clear the conversation' },
+  ...said,
+  goal: { ...said.goal, what: said.goal.what(GOAL_ROUNDS), taskWhat: said.goal.taskWhat(GOAL_ROUNDS) },
 }
 
 const statusOf = (goal: ThreadGoal) => commandText.goal.status[goal.waiting ? 'waiting' : goal.status]
@@ -179,7 +148,7 @@ export const runCommandOf = (runnables: ReadonlyArray<Runnable>, onRun: (runnabl
     options: runnables.map((one) => ({
       name: typed(one.name ?? (one.own ? one.repository : one.command)),
       ...(one.name === null ? {} : { label: one.name }),
-      does: one.own ? `${one.repository}’s own way to run` : one.command,
+      does: one.own ? commandText.run.own(one.repository) : one.command,
       run: () => onRun(one.id),
     })),
     run: () => {},

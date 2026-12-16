@@ -1,6 +1,8 @@
 import { Lexer, type MarkedToken, type Token } from 'marked'
 import { cloneElement, createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react'
 
+import { type Words as AllWords, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useTheme } from '../../lib/dom/theme'
 import { usePacedText } from '../../lib/motion/pace'
@@ -78,42 +80,22 @@ export function markdownBlocks(source: string): number {
   return Lexer.lex(source).filter((t) => t.type !== 'space' && t.type !== 'def').length
 }
 
-export interface MarkdownText {
-  /** Read after a link, since it opens outside. */
-  newTab: string
-  /** A task list item's box, for a screen reader. */
-  done: string
-  notDone: string
+export type MarkdownText = AllWords['kit']['thread']['markdown'] & {
   /** A table's own copy, such as its name for a screen reader. */
   table?: Partial<TableText>
   /** A code block's copy button. */
   copy?: Partial<CopyButtonText>
   /** A ```mermaid block's, drawn. */
   diagram?: Partial<DiagramText>
-  /** What a change marks, for a screen reader: blocks it added, and text it took out. */
-  added: string
-  removed: string
   /** A GitHub alert's name (`> [!NOTE]`), as its callout says it. */
   alerts?: Partial<Record<AlertKind, string>>
 }
 
 export type AlertKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
-const ALERTS: Record<AlertKind, string> = {
-  note: 'Note',
-  tip: 'Tip',
-  important: 'Important',
-  warning: 'Warning',
-  caution: 'Caution',
-}
+const ALERTS: Record<AlertKind, string> = words.kit.thread.markdownAlerts
 
-export const markdownText: MarkdownText = {
-  newTab: '(opens in a new tab)',
-  done: 'done',
-  notDone: 'not done',
-  added: 'Added',
-  removed: 'Removed',
-}
+export const markdownText: MarkdownText = words.kit.thread.markdown
 
 /** Where a file's markdown is, so what it names beside it can be found: the host draws its images and opens its links. */
 export interface MarkdownFile {

@@ -1,5 +1,7 @@
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useId, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Logo } from '../../foundations/Logo/Logo'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { useControlled } from '../../lib/dom/controlled'
@@ -21,22 +23,9 @@ import s from './Island.module.css'
  * ink. It draws itself at the top of what holds it, centred.
  */
 
-export interface IslandText {
-  /** The island's name, as a landmark. */
-  label: string
-  /** The mark, as a way into the app. */
-  openApp: string
-  waiting: (n: number) => string
-  /** The count's name when nothing waits: it still opens the sheet. */
-  nothing: string
-}
+export type IslandText = Words['kit']['home']['island']
 
-export const islandText: IslandText = {
-  label: 'Althar',
-  openApp: 'Open Althar',
-  waiting: (n) => (n === 1 ? '1 needs you' : `${n} need you`),
-  nothing: 'Nothing needs you',
-}
+export const islandText: IslandText = words.kit.home.island
 
 /** The notch's size, in pixels. */
 export interface NotchSize {

@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { locale, words } from '@althar/words'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { followAppearance } from './windows/appearance'
@@ -16,8 +17,9 @@ import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
 import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
+import { languagesOffered, putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
 import { startHomeConnections } from './homes/main'
-import { tell } from './ipc/ipc'
+import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
 import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
 import { locations as locationsOf } from './places/locations'
@@ -194,6 +196,23 @@ const appearance = followAppearance(
   () => locations().profile,
 )
 
+/** The app's menu, made again as the language changes; nothing until the app is ready and has made it once. */
+let sayMenu = () => {}
+
+/** The person's new language: the menu says it at once, the runtime's process is told, and the windows load again in it. */
+const changeLanguage = (setting: string) => {
+  const next = putLanguageInUse(setting)
+  sayMenu()
+  runtime.post({ type: 'language', locale: next })
+  // A shot, a canvas export and a worker's preview are left as they are (preferences/language.ts).
+  reloadWindowsForLanguage()
+}
+
+/* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */
+answerNow('althar:language-now', () => locale)
+/* And the languages Settings lists, once there are two. */
+answerNow('althar:languages-now', () => languagesOffered())
+
 /* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({
   profile: () => locations().profile,
@@ -209,6 +228,7 @@ const preferences = holdPreferences({
     if (key === 'keepWorkingOnClose') quit.keepOn(now.keepWorkingOnClose)
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
+    if (key === 'language') changeLanguage(now.language)
     if (key === 'showLoad') runtime.meter()
     if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
@@ -285,7 +305,7 @@ const windows = startWindows({
   // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
   // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
   lastClosed: () => {
-    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    if (process.platform !== 'darwin') computers.stop(words.main.processes.computer.windowClosed)
     quit.lastClosed()
   },
   opened: usage.windowOpened,
@@ -413,14 +433,16 @@ void ready.then(() => {
     launch.background,
     launch.mark,
   )
-  showMenu({
-    name: app.name,
-    dev: !app.isPackaged,
-    checkForUpdates: updates.check(),
-    // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
-    report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
-    homes: windows.showHomes,
-  })
+  sayMenu = () =>
+    showMenu({
+      name: app.name,
+      dev: !app.isPackaged,
+      checkForUpdates: updates.check(),
+      // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+      report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
+      homes: windows.showHomes,
+    })
+  sayMenu()
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
   if (background) launch.firstScreen()
@@ -466,7 +488,7 @@ void ready.then(() => {
 
 // Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
-  computers.stop('The Althar window closed.')
+  computers.stop(words.main.processes.computer.windowClosed)
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
   quit.lastClosed()
@@ -501,7 +523,7 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
-  computers.stop('Althar is quitting.')
+  computers.stop(words.main.processes.computer.quitting)
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)

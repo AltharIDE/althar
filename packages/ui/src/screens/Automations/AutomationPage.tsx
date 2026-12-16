@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -31,76 +33,9 @@ import p from './AutomationPage.module.css'
  * field, and the first such field takes focus.
  */
 
-export interface AutomationPageText {
-  back: string
-  name: string
-  namePlaceholder: string
-  nameMissing: string
-  runNow: string
-  openRun: string
-  tryOnce: string
-  /** Keeps a new one, off. */
-  save: string
-  turnOn: string
-  /** The on/off switch's name. */
-  on: string
-  more: string
-  rename: string
-  delete: string
-  deleteTitle: (name: string) => string
-  deleteNote: string
-  deleteConfirm: string
-  cancel: string
-  /** The band, when it paused itself: the reason follows. */
-  pausedItself: string
-  runItNow: string
-  turnBackOn: string
-  does: string
-  doesNote: string
-  limits: string
-  runs: string
-  noRuns: string
-  /** What came of a run, said with its row to a screen reader. */
-  said: Readonly<Record<AutomationRunState, string>>
-}
+export type AutomationPageText = Words['kit']['screens']['automationPage']
 
-export const automationPageText: AutomationPageText = {
-  back: 'Automations',
-  name: 'Name',
-  namePlaceholder: 'Name it',
-  nameMissing: 'Give it a name first',
-  runNow: 'Run now',
-  openRun: 'Open run',
-  tryOnce: 'Try it once now',
-  save: 'Save',
-  turnOn: 'Turn on',
-  on: 'On',
-  more: 'More',
-  rename: 'Rename',
-  delete: 'Delete…',
-  deleteTitle: (name) => `Delete ${name}?`,
-  deleteNote: 'The tasks its runs made stay.',
-  deleteConfirm: 'Delete',
-  cancel: 'Cancel',
-  pausedItself: 'It paused itself.',
-  runItNow: 'Run it now',
-  turnBackOn: 'Turn it back on',
-  does: 'What it does',
-  doesNote: 'Changes apply to future runs.',
-  limits: 'Limits',
-  runs: 'Runs',
-  noRuns: 'No runs yet.',
-  said: {
-    [AutomationRunState.Starting]: 'Starting',
-    [AutomationRunState.Running]: 'Running',
-    [AutomationRunState.NeedsYou]: 'Needs you',
-    [AutomationRunState.Made]: 'Made something',
-    [AutomationRunState.Nothing]: 'Nothing to do',
-    [AutomationRunState.Failed]: 'Failed',
-    [AutomationRunState.Missed]: 'Missed',
-    [AutomationRunState.Skipped]: 'Skipped',
-  },
-}
+export const automationPageText: AutomationPageText = words.kit.screens.automationPage
 
 /** One of its limits: a switch, a choice, or what holds, in words. */
 export type AutomationLimit = { id: string; title: string; note?: string } & (

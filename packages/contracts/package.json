@@ -19,6 +19,7 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
+    "@althar/words": "workspace:*",
     "effect": "4.1.7"
   },
   "devDependencies": {

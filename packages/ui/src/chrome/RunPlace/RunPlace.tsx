@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -87,61 +89,9 @@ export const placeOf = (choice: BranchChoice): RunPlace =>
     ? { key: choiceKey(choice), kind: 'pull', label: choice.name, detail: choice.title, choice }
     : { key: choiceKey(choice), kind: 'branch', label: choice.branch, choice }
 
-export interface RunPlaceText {
-  label: string
-  find: string
-  tasks: string
-  pulls: string
-  branches: string
-  loading: string
-  /** Searching the host's other open pull requests for what is typed. */
-  searching: string
-  none: (query: string) => string
-  count: (n: number) => string
-  /** A number typed that the list doesn't have. */
-  typed: (number: number) => string
-  draft: string
-  fork: string
-  /** A name typed that no branch has, to make: Create release/0.9.0; quieter, where it starts. */
-  create: string
-  from: (branch: string) => string
-  /** A repository's default branch, in its heading. */
-  defaultIs: string
-  /** Quieter, on a repository's default branch. */
-  isDefault: string
-  /** Under a host Althar has no connection to. */
-  needsConnection: string
-  connect: string
-  connectHost: (host: string) => string
-  /** What picking does, under the ⓘ at the field's end, for whoever wonders. */
-  picking: string
-  pickingLabel: string
-}
+export type RunPlaceText = Words['kit']['chrome']['runPlace']
 
-export const runPlaceText: RunPlaceText = {
-  label: 'Where Run runs',
-  find: 'Find a task, pull request or branch',
-  tasks: 'Tasks',
-  pulls: 'Pull requests',
-  branches: 'Branches',
-  loading: 'Asking the remote…',
-  searching: 'Searching its other pull requests…',
-  none: (query) => `Nothing matches “${query}”`,
-  count: (n) => (n === 1 ? '1 place' : `${n} places`),
-  typed: (number) => `Pull request #${number}`,
-  draft: 'Draft',
-  fork: 'From a fork',
-  create: 'Create',
-  from: (branch) => `from ${branch}`,
-  defaultIs: 'default',
-  isDefault: 'Default',
-  needsConnection: 'Pull requests need a connection',
-  connect: 'Connect',
-  connectHost: (host) => `Connect ${host}`,
-  picking:
-    'Picking a branch here also makes it what new tasks start from and their pull requests go into. Picking a task or a pull request only moves Run.',
-  pickingLabel: 'What picking a branch does',
-}
+export const runPlaceText: RunPlaceText = words.kit.chrome.runPlace
 
 export interface RunPlaceProps {
   /** Where Run runs now. */
@@ -479,7 +429,7 @@ function Places({
         {place.failed !== undefined ? (
           <span className={cx(s.there, s.bad)}>{place.failed}</span>
         ) : place.running !== undefined && place.running.length > 0 ? (
-          <span className={s.there}>{place.running.join(', ')}</span>
+          <span className={s.there}>{t.running(place.running)}</span>
         ) : null}
       </div>
     )

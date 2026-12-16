@@ -1,5 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { keys, modKey, primaryDown } from '../../foundations/keys'
@@ -38,120 +40,14 @@ import { fuzzy, hitsIn } from './fuzzy'
  * what will be here where it thins.
  */
 
-export interface ArtifactsText {
-  title: string
-  table: string
-  kind: string
-  /** The kind menu's choice of every kind. */
-  all: string
-  /** Each kind, as the kind menu names those of it. */
-  kindsOf: Readonly<Record<CanvasKind, string>>
-  search: string
-  /** The field's ×. */
-  clear: string
-  /** The best matches dropped under the field as you type. */
-  found: string
-  /** The order while something is typed: the best match first. */
-  best: string
-  /** The menu of the order and Filter, and how many filters are on. */
-  view: string
-  filters: (n: number) => string
-  columns: Readonly<Record<SortKey, string>>
-  none: string
-  noMatch: (words: string) => string
-  emptyTitle: string
-  empty: string
+export interface ArtifactsText extends ReturnedArtifactsWords {
+  /** Each kind, by its name. */
   kinds: Readonly<Record<CanvasKind, string>>
-  layout: string
-  cards: string
-  list: string
-  filter: string
-  saved: string
-  commented: string
-  sort: string
-  sorts: Readonly<Record<'updated' | 'title' | 'comments', string>>
-  versions: (n: number) => string
-  openComments: (n: number) => string
-  inGit: (path: string) => string
-  savingTo: (path: string) => string
-  saveFailed: string
-  /** An artifact its own chat is still drawing the first version of. */
-  drawing: string
-  /** One whose chat stopped before publishing a first version. */
-  undrawn: string
-  /** Its latest version is new to you: its number, or 1 for a first. */
-  fresh: (version: number) => string
-  /** ⋯ and what it offers. */
-  more: string
-  open: string
-  saveTo: string
-  download: string
-  markSeen: string
-  /** ⋯'s Delete, and what it asks first. */
-  delete: string
-  deleteTitle: (title: string) => string
-  deleteWords: string
-  deleteDrawing: string
-  deleteInGit: (path: string) => string
-  cancel: string
-  confirmDelete: string
 }
 
-export const artifactsText: ArtifactsText = {
-  title: 'Artifacts',
-  table: 'The project’s artifacts',
-  kind: 'Kind',
-  all: 'All kinds',
-  kindsOf: {
-    boards: 'Boards',
-    html: 'Pages',
-    markdown: 'Documents',
-    mermaid: 'Diagrams',
-    svg: 'Drawings',
-    picture: 'Pictures',
-    file: 'Files',
-  },
-  search: 'Find an artifact',
-  clear: 'Clear',
-  found: 'Best matches',
-  best: 'Best match',
-  view: 'View',
-  filters: (n) => (n === 1 ? '1 filter' : `${n} filters`),
-  columns: { title: 'Name', kind: 'Kind', versions: 'Versions', comments: 'Comments', by: 'Made by', updated: 'Updated' },
-  none: 'none',
-  noMatch: (words) => `Nothing matches “${words}”.`,
-  emptyTitle: 'No artifacts yet',
-  empty: 'Mockups, diagrams and charts your agents draw are kept here.',
-  kinds: canvasKindWords,
-  layout: 'Show as',
-  cards: 'Cards',
-  list: 'List',
-  filter: 'Filter',
-  saved: 'Saved to a repository',
-  commented: 'With open comments',
-  sort: 'Sort',
-  sorts: { updated: 'Updated', title: 'Name', comments: 'Open comments' },
-  versions: (n) => (n === 1 ? '1 version' : `${n} versions`),
-  openComments: (n) => (n === 1 ? '1 open comment' : `${n} open comments`),
-  inGit: (path) => `In git at ${path}`,
-  savingTo: (path) => `Saving to ${path}`,
-  saveFailed: 'Saving failed',
-  drawing: 'Drawing the first version',
-  undrawn: 'Not drawn yet',
-  fresh: (version) => (version > 1 ? `v${version} new` : 'New'),
-  more: 'More',
-  open: 'Open',
-  saveTo: 'Save to repo…',
-  download: 'Download…',
-  markSeen: 'Mark as seen',
-  delete: 'Delete…',
-  deleteTitle: (title) => `Delete “${title}”?`,
-  deleteWords: 'Its versions and comments go with it. This can’t be undone.',
-  deleteDrawing: 'Its chat stops. This can’t be undone.',
-  deleteInGit: (path) => `The copy in ${path} stays in git.`,
-  cancel: 'Cancel',
-  confirmDelete: 'Delete',
-}
+type ReturnedArtifactsWords = Words['kit']['screens']['artifacts']
+
+export const artifactsText: ArtifactsText = { ...words.kit.screens.artifacts, kinds: canvasKindWords }
 
 /** An artifact as its row shows it. Today every one is a canvas. */
 export interface ArtifactRow {
@@ -482,10 +378,10 @@ export function Artifacts({
       {doomed !== null && (
         <Dialog
           title={t.deleteTitle(doomed.title)}
-          description={[
+          description={t.sentences([
             doomed.drawing === true ? t.deleteDrawing : t.deleteWords,
             ...((doomed.saved ?? null) === null ? [] : [t.deleteInGit(`${doomed.saved?.repository}/${doomed.saved?.path}`)]),
-          ].join(' ')}
+          ])}
           width={440}
           onClose={() => setDoomed(null)}
           actions={
@@ -632,7 +528,7 @@ export function Artifacts({
                               {/* The row opens it; this is its way in from the keyboard, and its name to assistive technology. */}
                               <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), openRow(row))}>
                                 <Marked title={row.title} words={words} />
-                                {row.fresh === true && <VisuallyHidden>, {t.fresh(row.version)}</VisuallyHidden>}
+                                {row.fresh === true && <VisuallyHidden>{t.alsoFresh(t.fresh(row.version))}</VisuallyHidden>}
                               </button>
                               <span className={s.slug}>{row.name}</span>
                             </span>

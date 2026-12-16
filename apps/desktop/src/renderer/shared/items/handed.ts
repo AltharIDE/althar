@@ -1,6 +1,7 @@
 import type { CommandOutput, FileMention, Picture } from '@althar/contracts'
 import { ToolKind, ToolState } from '@althar/ui/foundations'
 import { type ImageRef } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 
@@ -71,37 +72,13 @@ export interface Handed {
 
 export const NOTHING_HANDED: Handed = { pictures: [], documents: [], files: [] }
 
-export const text = {
-  picture: (n: number) => `Image ${n}`,
-  size: (width: number, height: number) => `${width} × ${height}`,
-  unkept: {
-    too_large: 'Not kept: larger than 20 MB',
-    unsupported: 'Not kept: unsupported image',
-    unkept: 'Not kept',
-  } satisfies Record<NonNullable<Picture['unkept']>, string>,
-  kinds: {
-    md: 'Markdown',
-    markdown: 'Markdown',
-    mdx: 'MDX',
-    csv: 'CSV',
-    tsv: 'TSV',
-    json: 'JSON',
-    txt: 'Text',
-    pdf: 'PDF',
-    docx: 'Word',
-    xlsx: 'Excel',
-    pptx: 'PowerPoint',
-    ipynb: 'Notebook',
-    html: 'HTML',
-  } as Readonly<Record<string, string>>,
-  file: 'File',
-}
+export const text = words.app.conversation.handed
 
 /** A size in bytes, as people read it. */
 export const bytesText = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024) return text.bytes(bytes)
+  if (bytes < 1024 * 1024) return text.kilobytes(Math.round(bytes / 1024))
+  return text.megabytes(bytes / (1024 * 1024))
 }
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i

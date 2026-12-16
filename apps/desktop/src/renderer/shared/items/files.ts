@@ -1,6 +1,7 @@
 import { type AttachedFile, MESSAGE_FILES } from '@althar/contracts'
 import { AttachmentKind } from '@althar/ui/foundations'
 import type { ShownFile, MessageAttachment } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { showsFile } from '../files/shown'
 import { bytesText } from './handed'
@@ -31,16 +32,11 @@ export type Attached =
 const MB = 1024 * 1024
 
 export const text = {
-  tooLarge: (name: string) => `${name} is larger than ${MESSAGE_FILES.bytes / MB} MB, so it can’t be sent.`,
-  tooManyFiles: (name: string) => `${name} holds more than ${MESSAGE_FILES.entries.toLocaleString('en')} files, so it can’t be sent.`,
-  unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
-  tooMany: `A message can carry at most ${MESSAGE_FILES.count} files and folders.`,
-  /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
-  noRoom: `Its files don’t fit beside these: a message can carry at most ${MESSAGE_FILES.count} files and folders. Remove some first.`,
-  stillReading: 'The files are still being read. Send again in a moment.',
-  /** What a folder holds, beside its size. */
-  entries: (n: number) => (n === 1 ? '1 file' : `${n.toLocaleString('en')} files`),
+  ...words.app.conversation.files,
+  tooLarge: (name: string) => words.app.conversation.files.tooLarge(name, MESSAGE_FILES.bytes / MB),
+  tooManyFiles: (name: string) => words.app.conversation.files.tooManyFiles(name, MESSAGE_FILES.entries),
+  tooMany: words.app.conversation.files.tooMany(MESSAGE_FILES.count),
+  noRoom: words.app.conversation.files.noRoom(MESSAGE_FILES.count),
 }
 
 /** Why main refused one, in a line over the field. */

@@ -12,7 +12,7 @@ export const structure = {
     {
       path: 'startup',
       purpose:
-        "What main, the preload and the window share of starting: the local startup steps, and V8's compiled code kept between launches",
+        "What main, the preload and the window share of starting: the local startup steps, and V8's compiled code kept between launches; and the language main chose, as the runtime's process reads it",
     },
     {
       path: 'homes',

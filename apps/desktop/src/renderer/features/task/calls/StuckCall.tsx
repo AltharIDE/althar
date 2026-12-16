@@ -1,7 +1,9 @@
 import type { AgentStatus, AttentionRequest, StuckStep } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Code, type ModelInfo } from '@althar/ui/primitives'
 import { Stuck, type StuckAttempt, type StuckWay } from '@althar/ui/thread'
-import { type ReactNode, useMemo, useState } from 'react'
+import { words } from '@althar/words'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
 
 import type { StuckAnswer } from '../../../data/client'
 import { useAgentsOff, useModels } from '../../../data/models'
@@ -12,7 +14,7 @@ import { useModelNames, useProviderNames } from '../../../shared/models/modelNam
 import { device } from '../../../shared/words/device'
 import { clock } from '../../../shared/words/time'
 import { saysMore } from '../../../shared/thread/WayOut'
-import { LimitCall, limitText } from './LimitCall'
+import { LimitCall } from './LimitCall'
 import { useHomeName } from '../../../shared/words/homeName'
 
 /*
@@ -97,127 +99,24 @@ export const waysFor = (stuck: StuckStep): Ways =>
   stuck.step === 'publish' ? publishWays(stuck.why) : waysOn[stuck.why][stuck.step === 'review' ? 'review' : 'lead']
 
 export const text = {
-  step: { implement: 'Implement', review: 'Review', settle: 'Settle', publish: 'Pull request' } satisfies Record<StuckStep['step'], string>,
+  ...words.app.task.stuck,
   /** `where` is the computer the agent runs on, by the window's name for it: this Mac, or the home's. */
-  what: (stuck: StuckStep, agent: string, where: string = device.this): string => {
-    // What went wrong, in a few words: the buttons under it are the ways on.
-    switch (stuck.why) {
-      case 'no_report':
-        // What it last did, where Althar could tell: a refused call and why, how its turn ended, its last words (DEV-311).
-        return `${agent} stopped without saying whether the step is done.${stuck.detail === null ? '' : ` ${stuck.detail}`}`
-      case 'session_ended':
-        return stuck.detail === null ? `${agent} closed before finishing the step.` : `${stuck.detail} It waits for you to start it again.`
-      case 'transient':
-        return `${stuck.service ?? agent}'s service kept failing.`
-      case 'failed_to_start':
-        return `${agent} couldn't start.${stuck.detail === null ? '' : ` ${stuck.detail}`}`
-      case 'restarted':
-        return text.crashed
-      case 'round_limit':
-        return `${text.reviewed(stuck.round)}${stuck.open === 0 ? '' : stuck.open === 1 ? ' 1 finding open.' : ` ${stuck.open} findings open.`}`
-      case 'not_connected':
-        return "Althar isn't connected to this repository's host."
-      case 'usage_limit':
-        return limitText.what(agent, stuck.limit?.resetsAt == null ? null : clock(stuck.limit.resetsAt), stuck.limit?.left)
-      case 'stalled':
-        return `${agent} has gone quiet.`
-      case 'looping':
-        return `${agent} keeps getting the same result.`
-      case 'over_budget':
-        return `${agent} has worked on this step for ${stuck.detail ?? 'a long time'}.`
-      case 'refused':
-        return `${agent} refused to go on.`
-      case 'signed_out':
-        return `${agent} is signed out.`
-      case 'sign_in_ended':
-        return `${agent}'s sign-in has ended.`
-      case 'not_installed':
-        return `${agent} isn't installed, or isn't on ${where}'s PATH.`
-      case 'waiting_on_person':
-        return stuck.detail ?? 'It needs your answer before it can go on.'
-      case 'local_cause':
-        return `${agent} can't start: ${stuck.detail ?? 'something on this computer is in its way.'}`
-      case 'push_refused':
-        return stuck.detail ?? "The code host refused Althar's sign-in for the push."
-    }
-  },
+  what: (stuck: StuckStep, agent: string, where: string = device.this): string =>
+    words.app.task.stuck.what(stuck, agent, where, stuck.limit?.resetsAt == null ? null : clock(stuck.limit.resetsAt)),
   /** What stops its agent on this computer, with the path in it as code (DEV-285). */
   local: (stuck: StuckStep, agent: string): ReactNode => {
     const parts = (stuck.detail ?? '').split('`')
-    return (
-      <>
-        {`${agent} can't start: `}
-        {parts.map((part, at) => (at % 2 === 1 ? <Code key={at}>{part}</Code> : part))}
-      </>
+    return inOrder(
+      words.app.task.stuck.local(
+        agent,
+        <Fragment key="reason">{parts.map((part, at) => (at % 2 === 1 ? <Code key={at}>{part}</Code> : part))}</Fragment>,
+      ),
     )
   },
-  coordinator: {
-    fix: 'Let the coordinator fix it',
-    asked: 'The coordinator is looking into it. This step goes on by itself once the cause is gone.',
-  },
-  /** How many rounds of review the task ran, not today's setting; its last settle changed code no review has seen. */
-  reviewed: (rounds: number): string =>
-    `Reviewed ${rounds <= 1 ? 'once' : rounds === 2 ? 'twice' : `${rounds} times`}; the last fixes weren't reviewed.`,
-  /** One provider within the agent refused its sign-in, not the agent: which, and for which model. */
-  refused: (provider: string, model: string): string => `${provider} refused the sign-in for ${model}.`,
-  /** What Althar did before it asked. */
-  tried: (agent: string): Record<NonNullable<StuckStep['tried']>[number], { what: string; result: string }> => ({
-    carried_on: { what: 'Told it to carry on', result: 'it stopped again' },
-    restarted: { what: `Started ${agent} again from the start`, result: 'it stopped again' },
-    redirected: { what: 'Told it to try another way', result: 'it did the same again' },
-    handed_on: { what: 'Handed it to another model', result: 'that one stopped without a report too' },
-  }),
-  /** Althar crashed on the step twice in a row; quitting or restarting it never pauses a step. */
-  crashed: 'Althar stopped unexpectedly twice while this step ran.',
-  /** Tried again on the same agent: started again where Althar or its session stopped it, or let go on where it ran long. */
-  again: {
-    session_ended: { again: (agent: string) => `Start ${agent} again`, tryingAgain: (agent: string) => `Starting ${agent} again` },
-    over_budget: { again: (agent: string) => `Let ${agent} carry on`, tryingAgain: (agent: string) => `${agent} carries on` },
-    restarted: { again: (agent: string) => `Start ${agent} again`, tryingAgain: (agent: string) => `Starting ${agent} again` },
-  },
-  /** What puts it right elsewhere: the agent's sign-in, or the repository's host, in Settings; on a worker, its sheet. */
-  fix: {
-    signIn: 'Sign in again',
-    install: 'Install',
-    provider: (provider: string) => `Sign in to ${provider}`,
-    connect: 'Connect',
-    hosts: 'Open code hosts',
-    worker: (name: string) => `Open ${name}`,
-  },
-  /** For the pull request, which Althar opens itself: what went wrong. */
-  publishing: (stuck: StuckStep): string =>
-    stuck.why === 'restarted'
-      ? text.crashed
-      : // Held by its merge queue, its own words say it whole, naming the pull request.
-        stuck.queued === true && stuck.detail !== null
-        ? stuck.detail
-        : `${stuck.into === undefined ? "Couldn't open the pull request." : `Couldn't push to ${stuck.into}.`}${stuck.detail === null ? '' : ` ${stuck.detail}`}`,
-  publish: {
-    abandon: 'Go on without it',
-    abandoned: 'Went on without it',
-  },
-  /** Its pull request held by the merge queue: trying again takes it out of the queue first, then pushes. */
-  outOfQueue: { again: 'Take it out of the queue and push', tryingAgain: 'Taking it out of the queue' },
-  reminded: { what: 'Reminded it to report', result: 'it stopped again' },
+  tried: (agent: string): Record<NonNullable<StuckStep['tried']>[number], { what: string; result: string }> =>
+    words.app.task.stuck.tried(agent),
   /** Its service tried again after growing pauses (ADR-060): one line for all the tries. */
-  waited: { what: 'Tried again 3 times', result: 'it failed each time', tries: 3 },
-  /** An agent out of usage: told nothing, since it would hit the same limit; handed on, or tried again once it is back. */
-  out: {
-    again: (agent: string) => `Try ${agent} again`,
-    tryingAgain: (agent: string) => `Trying ${agent} again`,
-  },
-  review: {
-    /** Its try again: the review again, on the reviewer it had. */
-    again: 'Review again',
-    tryingAgain: 'Reviewing again',
-    retry: 'Review with another model',
-    retryLabel: 'Review with',
-    retried: (agent: string) => `Reviewing with ${agent}`,
-    skip: 'Skip the review',
-    skipped: 'Skipped the review',
-    accept: 'Accept it as it is',
-    accepted: 'Accepted as it is',
-  },
+  waited: { ...words.app.task.stuck.waited, tries: 3 },
 }
 
 interface StuckCallProps {
@@ -347,7 +246,7 @@ function StuckCard({
   const onAWorker = worker !== undefined && stuck.step !== 'review' && stuck.step !== 'publish'
   const where = onAWorker ? worker.name : homeName
   const off = useAgentsOff()
-  const agent = agentName(stuck.agentId) || 'The agent'
+  const agent = agentName(stuck.agentId) || text.theAgent
   // A provider within the agent refused it: said by its name and the model's, and signed in to by its name.
   const provider =
     stuck.why === 'signed_out' && stuck.provider !== undefined && stuck.model !== undefined
@@ -439,8 +338,8 @@ function StuckCard({
   const again = review ? undefined : out ? text.out : (text.again as Partial<Record<Why, typeof text.out>>)[stuck.why]
   const lastRound = stuck.why === 'round_limit'
   const waiting = stuck.why === 'waiting_on_person'
-  const words = waiting
-    ? { kicker: 'Waiting on you', tell: 'Answer the lead', tellPlaceholder: 'What should it do?', send: 'Send the answer' }
+  const own = waiting
+    ? text.waiting
     : again !== undefined
       ? { again: again.again(agent), tryingAgain: again.tryingAgain(agent) }
       : review
@@ -477,7 +376,7 @@ function StuckCard({
         {...fixing}
         {...(offers('abandon') ? { onAbandon: () => onAnswer(request.id, { kind: 'abandon' }) } : {})}
         {...reporting(text.step[stuck.step])}
-        {...(words === undefined ? {} : { text: words })}
+        {...(own === undefined ? {} : { text: own })}
       />
       {browser}
     </>

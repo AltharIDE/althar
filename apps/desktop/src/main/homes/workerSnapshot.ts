@@ -1,5 +1,6 @@
 import { WorkerSnapshotApi, WorkerSnapshotRequest, clientProtocol, emitterPort, untraced, refusedAs } from '@althar/contracts'
 import { installWorkerSnapshot } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { dialog, shell, type BrowserWindow, type MessagePortMain } from 'electron'
 import { Cause, Effect, Layer, Option, Schema } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -20,9 +21,9 @@ export const saveWorkerSnapshot = (connect: (window: BrowserWindow, signal: Abor
     window.webContents.on('did-start-navigation', navigator)
     try {
       const place = await dialog.showOpenDialog(window, {
-        title: 'Choose where the copy goes',
-        message: 'Choose the folder the task’s files are copied into',
-        buttonLabel: 'Copy here',
+        title: words.main.app.workerSnapshot.title,
+        message: words.main.app.workerSnapshot.message,
+        buttonLabel: words.main.app.workerSnapshot.copyHere,
         properties: ['openDirectory', 'createDirectory'],
       })
       const folder = place.filePaths[0]
@@ -45,11 +46,11 @@ export const saveWorkerSnapshot = (connect: (window: BrowserWindow, signal: Abor
               const answer = yield* Effect.tryPromise(() =>
                 dialog.showMessageBox(window, {
                   type: 'question',
-                  title: 'Copy the home’s files instead?',
+                  title: words.main.app.workerSnapshot.homeCopyTitle,
                   // What the home said: the worker away with the task's folder open, or gone before its last changes came home.
                   message: failed.value.message,
-                  detail: 'The home has the task’s files as its last checkpoint brought them home.',
-                  buttons: ['Copy the home’s files', 'Cancel'],
+                  detail: words.main.app.workerSnapshot.homeCopyDetail,
+                  buttons: [words.main.app.workerSnapshot.homeCopy, words.main.app.workerSnapshot.cancel],
                   defaultId: 1,
                   cancelId: 1,
                 }),
@@ -79,8 +80,8 @@ export const saveWorkerSnapshot = (connect: (window: BrowserWindow, signal: Abor
       if (!window.isDestroyed() && !cancel.signal.aborted)
         await dialog.showMessageBox(window, {
           type: 'error',
-          message: 'Althar couldn’t copy the task’s files.',
-          detail: 'Check that the home is connected, Git is installed and the folder has room, then try again.',
+          message: words.main.app.workerSnapshot.failed,
+          detail: words.main.app.workerSnapshot.failedDetail,
         })
     } finally {
       saving.delete(window.id)

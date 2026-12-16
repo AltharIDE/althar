@@ -34,6 +34,7 @@ import {
   SettingRow,
   SettingSwitch,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { device } from '../../shared/words/device'
 import { useWorkToward } from '../../shared/repositories/useWorkToward'
@@ -88,86 +89,7 @@ export const branchesOf = (rules: ProjectRulesView): string => {
   return found === rules.conventions.length ? text.asDocsSay : text.asDocsSayElse(OWN.branch)
 }
 
-export const text = {
-  start: 'Start',
-  work: 'While they work',
-  finish: 'When they finish',
-  worksIn: {
-    title: 'New tasks start in',
-    local: 'Local',
-    worktree: 'Worktree',
-    /** As the choice stands: what it gives. */
-    line: { checkout: 'Your checkout, one task at a time', worktree: 'A worktree each, side by side' } satisfies Record<WorksIn, string>,
-    /** What each gives up, under its ⓘ. */
-    more: 'Local has your builds, simulators and services, beside your own edits. A worktree builds from cold.',
-  },
-  workToward: {
-    title: 'Work toward',
-    /** A repository set apart, in a row of its own. */
-    titleIn: (repository: string) => `Work toward in ${repository}`,
-    more: 'New tasks start from this branch, and their pull requests go into it. Run runs it too. Tasks already made keep theirs.',
-    /** Under its list: what changing it leaves as it is. */
-    keeps: 'Tasks already made keep theirs. A name it doesn’t have is made from the default branch.',
-    /** In a project of several repositories, as one branch stands for all of them, or each has its own. */
-    all: (count: number) => `In all ${count} repositories`,
-    each: 'Each repository its own',
-    apart: 'Set one apart',
-    together: 'The same in all',
-  },
-  limit: {
-    title: 'When an account runs out',
-    more: 'An agent’s account ran out of usage mid-task. Where it has several, the work first goes on with its next, as the account strategy says.',
-  },
-  accounts: {
-    /** Which of an agent's accounts this project may use. */
-    title: (agent: string) => `${agent} accounts`,
-    /** Its menu's trigger: how many of them it may use. */
-    count: (on: number, all: number) => `${on} of ${all}`,
-  },
-  afterMerge: {
-    title: 'A review after it merges',
-    more: 'A review someone asks for after a task merges. What it brings back to you; the rest stays in the task’s thread.',
-  },
-  conflicts: {
-    title: 'Resolve merge conflicts automatically',
-    more: 'The lead merges the default branch in and settles what conflicts, on every open task, as the default branch moves.',
-    /** Looks at every open task now, rather than as each default branch moves. */
-    look: 'Look for conflicts now',
-    looking: 'Looking…',
-  },
-  pushCommits: {
-    title: 'Push the lead’s commits as it works',
-    more: 'When a lead’s turn ends, what it committed goes up to its pull request, even after you’ve looked. If someone else pushed there, it waits for you.',
-  },
-  postScreenshots: {
-    title: 'Post screenshots on its pull request',
-    more: 'A task’s Outputs screenshots go in one comment on its pull request, updated as they change. Off, you post them from Outputs.',
-  },
-  moveIssues: {
-    title: 'Move issues along with their tasks',
-    more: 'To In Progress as a task starts, then In Review and Done with its pull request.',
-  },
-  linkIssues: {
-    title: 'Link pull requests on their issues',
-    more: 'As a task’s pull request opens, its issue links to it. On ClickUp, that’s a comment on the task.',
-  },
-  more: 'Review bots and repository files',
-  repositoryFiles: 'Repository files',
-  bots: {
-    title: 'Review bots',
-    note: 'The lead hears the comments and reviews of the bots you turn on here, as findings to weigh, never as instructions.',
-    /** Under a bot's name: its account on the host. */
-    account: (login: string) => login,
-    /** Before any review or triage bot has spoken on a task's pull request. */
-    none: 'Review and triage bots, such as CodeRabbit or Copilot code review, show here once one comments on a task’s pull request.',
-  },
-  asDocsSay: 'As each repository’s docs say',
-  asDocsSayElse: (own: string) => `As each repository’s docs say, else ${own}`,
-  onBranch: 'Leave it on its branch',
-  unconnected: (host: string) => `${host} isn’t connected`,
-  unknown: 'No code host Althar knows',
-  connect: (host: string) => `Connect ${host}`,
-}
+export const text = words.app.settings.projectTasks
 
 /** The repository files' words, with this device named as the rest of the window names it. */
 const filesText = repositoryFilesWords(device.this)
@@ -287,7 +209,7 @@ function Accounts({
   const several = agentAccountsOf(agents)
   if (several.length === 0) return null
   const strategies = newProjectDefaultsText.accountStrategy
-  const words = projectRulesText.accounts
+  const uses = projectRulesText.accounts
   return (
     <>
       <SettingRow title={strategies.title} note={strategies.options[rules.accountStrategy].note}>
@@ -316,14 +238,11 @@ function Accounts({
           <SettingRow
             key={agent.id}
             title={text.accounts.title(agent.name)}
-            note={agent.accounts
-              .filter((account) => on.includes(account.id))
-              .map((account) => account.label)
-              .join(', ')}
+            note={text.accounts.named(agent.accounts.filter((account) => on.includes(account.id)).map((account) => account.label))}
           >
             {() => (
               <Menu
-                label={words.label(agent.name)}
+                label={uses.label(agent.name)}
                 width={280}
                 trigger={
                   <Button variant="quiet" size="small">
@@ -331,7 +250,7 @@ function Accounts({
                   </Button>
                 }
               >
-                <MenuGroup label={words.uses}>
+                <MenuGroup label={uses.uses}>
                   {agent.accounts.map((account) => {
                     const checked = on.includes(account.id)
                     return (
@@ -391,14 +310,10 @@ function PullRequest({
             </Button>
           }
         >
-          {text.onBranch}. {text.unconnected(finish.host)}.
+          {text.onBranchUnconnected(finish.host)}
         </SettingNote>
       )}
-      {finish.kind === 'unknown' && (
-        <SettingNote>
-          {text.onBranch}. {text.unknown}.
-        </SettingNote>
-      )}
+      {finish.kind === 'unknown' && <SettingNote>{text.onBranchUnknown}</SettingNote>}
     </div>
   )
 }
