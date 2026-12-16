@@ -73,8 +73,6 @@ export type BoardCardProps = RootProps<
     artifact?: boolean
     /** How long, or since when: 9m. */
     at?: string
-    /** What its open errands wait on, in a few plain words each, one line apiece: In the merge queue, Merges once checks pass. */
-    errands?: readonly string[] | undefined
     title: string
     /** Under the title, where the word isn't enough to say why it needs you. */
     why?: string
@@ -239,7 +237,6 @@ export function BoardCard({
   artifact = false,
   at,
   title,
-  errands,
   why,
   whyOneLine,
   command,
@@ -307,11 +304,6 @@ export function BoardCard({
           </p>
         )
       )}
-      {errands?.map((line) => (
-        <p className={s.errand} key={line} title={line}>
-          {line}
-        </p>
-      ))}
       {track !== undefined && track.length > 0 && <StepTrack steps={track} labels status={status} className={s.track} />}
       {object !== undefined && object !== null && <div className={s.object}>{object}</div>}
       {foot !== undefined && foot !== null && <div className={b.foot}>{foot}</div>}

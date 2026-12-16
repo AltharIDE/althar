@@ -25,6 +25,8 @@ import { servePicture } from '../../../src/main/places/pictures'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
+const named = (said: string) => ({ bytes: said.length, version: 'one', bodyBase64: Buffer.from(said).toString('base64') })
+
 /** A home serving the pictures it keeps over a port of each connection opened to it, counting what it was asked. */
 const home = (kept: ReadonlyMap<string, Buffer>) =>
   Effect.gen(function* () {
@@ -47,6 +49,12 @@ const home = (kept: ReadonlyMap<string, Buffer>) =>
                       ? Effect.fail(new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' }))
                       : Effect.succeed({ mediaType: 'image/png' as const, bodyBase64: bytes.toString('base64') })
                   },
+                  // Its files' bytes are the name each was asked by.
+                  ReadFilePiece: ({ threadId, path, side }) =>
+                    path === 'gone.pdf'
+                      ? Effect.fail(new ApiError({ reason: 'NotFound', message: 'That file isn’t there any more.' }))
+                      : Effect.succeed(named(`${threadId} ${path} ${side ?? 'now'}`)),
+                  ReadCanvasPiece: ({ canvasId, number }) => Effect.succeed(named(`${canvasId} v${number}`)),
                 }),
               ),
               Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
@@ -70,6 +78,28 @@ const home = (kept: ReadonlyMap<string, Buffer>) =>
   })
 
 describe('a home’s pictures, for a window paired with it', () => {
+  it.live('reads a file’s bytes over the same connection, and says what the home said where it has none', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const there = yield* home(new Map())
+        const pictures = homePictures(there.open)
+        yield* Effect.addFinalizer(() => Effect.sync(pictures.stop))
+        const wanted = { offset: 0, length: 100 }
+        const read = (file: Parameters<typeof pictures.piece>[1]) =>
+          Effect.map(
+            Effect.promise(() => pictures.piece('home_1', file, wanted)),
+            (piece) => Buffer.from(piece.bodyBase64, 'base64').toString(),
+          )
+        assert.strictEqual(yield* read({ kind: 'thread', threadId: 'thr_1', path: 'a.pdf', side: null }), 'thr_1 a.pdf now')
+        assert.strictEqual(yield* read({ kind: 'thread', threadId: 'thr_1', path: 'a.pdf', side: 'before' }), 'thr_1 a.pdf before')
+        assert.strictEqual(yield* read({ kind: 'canvas', canvasId: 'cnv_1', number: 2, path: 'a.pdf' }), 'cnv_1 v2')
+        const gone = { kind: 'thread', threadId: 'thr_1', path: 'gone.pdf', side: null } as const
+        yield* Effect.promise(() => expect(pictures.piece('home_1', gone, wanted)).rejects.toMatchObject({ reason: 'NotFound' }))
+        assert.strictEqual(there.open.mock.calls.length, 1)
+      }),
+    ),
+  )
+
   it.live('reads a picture by its digest through one connection, once for the full one and its smaller copy asked together', () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -33,6 +33,7 @@ import {
   commitsOf,
   countBetween,
   git,
+  IN_TARGET,
   gitOutcome,
   inBranchOrItsRemote,
   isUnder,
@@ -483,12 +484,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (links.some((link) => link.state !== 'closed')) return false
       const worktrees = yield* sql<{
         path: string
+        branch: string
         baseCommit: string | null
         baseRef: string | null
         root: string | null
         defaultBase: string | null
       }>`
-            SELECT w.path, w.base_commit, w.base_ref, l.path AS root, coalesce(w.toward, b.default_base_ref, w.base_ref) AS default_base
+            SELECT w.path, w.branch, w.base_commit, w.base_ref, l.path AS root, coalesce(w.toward, b.default_base_ref, w.base_ref) AS default_base
             FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
             LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'`
@@ -506,6 +508,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const head = yield* commitOf(worktree.path, 'HEAD').pipe(Effect.orElseSucceed(() => ''))
         if (head !== '' && worktree.root !== null && worktree.defaultBase !== null)
           if (yield* inBranchOrItsRemote(worktree.root, head, worktree.defaultBase)) continue
+        // Its head as publishing found it, wholly in the branch it goes into as the host had it: nothing to merge.
+        if (head !== '' && (yield* commitOf(worktree.path, `${IN_TARGET}${worktree.branch}`).pipe(Effect.orElseSucceed(() => ''))) === head)
+          continue
         if ((yield* commitsAhead(worktree.path, base)) > 0) return false
       }
       return true

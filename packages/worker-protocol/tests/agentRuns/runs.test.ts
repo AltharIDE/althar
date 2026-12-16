@@ -627,6 +627,7 @@ describe('what a run does in its folder', () => {
         helperSkillFiles: true,
         helperCheckouts: true,
         terminals: true,
+        fileParts: true,
         manyCommands: true,
       },
     ],
@@ -643,6 +644,12 @@ describe('what a run does in its folder', () => {
     send(call, { case: 'fileResult', value: { file, size: 1, sha256: digest(Buffer.from('a')) } })
     send(call, { case: 'fileChunk', value: { file, data: Buffer.from('a') } })
     expect((await reading).bytes.toString()).toBe('a')
+    const part = run.readFilePart!('src/a.ts', 0, 1)
+    await vi.waitFor(() => expect(fileOf(call, 'fileRequest').fileId).not.toBe(file.fileId))
+    const again = fileOf(call, 'fileRequest')
+    send(call, { case: 'fileResult', value: { file: again, size: 1, sha256: digest(Buffer.from('a')), total: 9n, version: 'v' } })
+    send(call, { case: 'fileChunk', value: { file: again, data: Buffer.from('a') } })
+    expect(await part).toMatchObject({ total: 9, version: 'v' })
     const writing = run.writeFile!('.althar/plan.md', Buffer.from('plan'))
     send(call, { case: 'filePutResult', value: { file: fileOf(call, 'filePut') } })
     await writing
@@ -662,6 +669,7 @@ describe('what a run does in its folder', () => {
     const bundle = { size: 1, sha256: new Uint8Array(32), contents: async function* () {} }
     for (const refused of [
       run.readFile!('a', workspaceId),
+      run.readFilePart!('a', 0, 1, workspaceId),
       run.writeFile!('.althar/a', new Uint8Array(), workspaceId),
       run.listFiles!('a', workspaceId),
       run.bringRefs!([], bundle, workspaceId),

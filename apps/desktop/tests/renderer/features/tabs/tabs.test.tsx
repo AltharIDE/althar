@@ -706,6 +706,7 @@ describe('how hard the Mac works, in the bar', () => {
       '300 MB',
       '1 MB',
     ])
+    expect(memoryOf(0)).toBe('0 MB')
     const glance = glanceOf(load)
     expect(glance).toMatchObject({ cpu: 0.42, memory: 12.5 / 32, memoryUsed: '12.5 GB', memoryTotal: '32 GB', pressure: 'normal' })
     // Althar itself counts in its part, as a row of its own among its work's by its CPU, which opens nothing.
@@ -725,6 +726,15 @@ describe('how hard the Mac works, in the bar', () => {
     expect(unknown).toMatchObject({ work: null, workMemory: null, rows: null, pressure: null, memory: 0 })
     expect(glanceOf({ ...load, pressure: 'critical' }).pressure).toBe('critical')
     expect(glanceOf({ ...load, pressure: 'warning' }).pressure).toBe('warning')
+    // Swap only where the home says it has some: absent from a computer with none, and from an older home.
+    expect('swap' in glance).toBe(false)
+    expect(glanceOf({ ...load, swap: { used: 2 * 1024 ** 3, total: 8 * 1024 ** 3 } }).swap).toEqual({
+      share: 0.25,
+      used: '2 GB',
+      total: '8 GB',
+    })
+    expect(glanceOf({ ...load, swap: { used: 0, total: 512 * 1024 ** 2 } }).swap).toEqual({ share: 0, used: '0 MB', total: '512 MB' })
+    expect('swap' in glanceOf({ ...load, swap: { used: 0, total: 0 } })).toBe(false)
   })
 })
 

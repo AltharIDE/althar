@@ -90,6 +90,32 @@ const show = (lanes: ReturnType<typeof lanesOf>, more: Partial<Parameters<typeof
 const cardOf = (title: string) => within(screen.getByRole('button', { name: title }).closest('article') as HTMLElement)
 
 describe('a running change’s card', () => {
+  it('says its merge once while it merges: its status, and no line under its title, nor the checks that passed', () => {
+    const merging = (taskId: string, title: string, step: 'merging' | 'merge_queue', summary: ChangeSummary['checks']) =>
+      task({
+        taskId,
+        threadId: `th-${taskId}`,
+        title,
+        phase: 'running',
+        step,
+        errands: ['Merges once checks pass'],
+        change: change({ checks: summary }),
+      })
+    show(
+      lanesOf(
+        board([
+          merging('m1', 'Goes in', 'merging', checks(3, 0)),
+          merging('m2', 'Queued', 'merge_queue', checks(3, 0)),
+          merging('m3', 'One failed as it merges', 'merging', checks(2, 1)),
+        ]),
+      ),
+    )
+    expect(cardOf('Goes in').getByText('Merging')).toBeTruthy()
+    for (const title of ['Goes in', 'Queued']) expect(cardOf(title).queryByText(/checks? pass/)).toBeNull()
+    // A check that failed is news still.
+    expect(cardOf('One failed as it merges').getByText('1 check failed')).toBeTruthy()
+  })
+
   it('says how its checks stand: one or all passed, one or more failed, nothing where none ran', () => {
     const running = (taskId: string, title: string, summary: ChangeSummary['checks']) =>
       task({ taskId, threadId: `th-${taskId}`, title, phase: 'running', step: 'implement', change: change({ checks: summary }) })

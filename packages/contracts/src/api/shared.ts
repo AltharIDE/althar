@@ -588,7 +588,9 @@ export const ChangeSummary = Schema.Struct({
    * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
    * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
    * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
-   * `press` names the press it answers (`MergeWhenGreen`'s `press`), where a press asked for it. Absent where neither.
+   * `press` names the press it answers (`MergeWhenGreen`'s `press`), where a press asked for it. `errand` names the merge it
+   * waits as part of: pull requests that share one were asked for together, and Don't merge on any calls off them all.
+   * Absent where neither.
    */
   whenGreen: Schema.optional(
     Schema.Struct({
@@ -596,6 +598,7 @@ export const ChangeSummary = Schema.Struct({
       head: Schema.optional(Schema.String),
       reason: Schema.optional(Schema.String),
       press: Schema.optional(Schema.String),
+      errand: Schema.optional(Schema.String),
     }),
   ),
 })
@@ -1248,6 +1251,8 @@ export const CanvasItem = Schema.Struct({
     name: Schema.String,
     title: Schema.String,
     canvasKind: CanvasKind,
+    /** The file drawn first, which says whether it is a picture or a file the viewer shows (`isFileEntry`); absent from an older home. */
+    entry: Schema.optional(Schema.String),
     version: Schema.Number,
     note: Schema.NullOr(Schema.String),
     /** What the agent did: published this version, or opened it beside its conversation. */

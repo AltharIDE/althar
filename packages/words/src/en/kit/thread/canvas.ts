@@ -10,6 +10,7 @@ const canvasKinds = {
   mermaid: 'Diagram',
   svg: 'Drawing',
   picture: 'Picture',
+  file: 'File',
   html: 'Page',
   boards: 'Boards',
 }

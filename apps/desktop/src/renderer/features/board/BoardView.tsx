@@ -274,8 +274,11 @@ const theirs = (reviewing: ReviewBrief) => (
   />
 )
 
-/** How a running change's checks stand, in one fact: all passed, some failed, or how many so far. None where it has none to say. */
-const checksFact = (change: ChangeSummary): ReactNode => {
+/**
+ * How a running change's checks stand, in one fact: all passed, some failed, or how many so far. None where it has none to say,
+ * nor, while it is `merging`, that they passed: its word says what comes of that, and a wait already over is no news.
+ */
+const checksFact = (change: ChangeSummary, merging: boolean): ReactNode => {
   const checks = change.checks
   const ran = checks === null ? null : ranChecks(checks)
   if (checks === null || ran === null || ran.total === 0) return null
@@ -289,7 +292,7 @@ const checksFact = (change: ChangeSummary): ReactNode => {
     )
   if (optional.length > 0) return <Fact tone="quiet">{standingText.optional(optional)}</Fact>
   if (ran.passed === ran.total)
-    return (
+    return merging ? null : (
       <Fact icon="check" tone="ok">
         {text.checks.passed(ran.passed)}
       </Fact>
@@ -482,7 +485,7 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
         ...(beforeWork
           ? {}
           : change !== null && change.state === 'open'
-            ? { object: pullChip(change), foot: checksFact(change) }
+            ? { object: pullChip(change), foot: checksFact(change, work.step === 'merging' || work.step === 'merge_queue') }
             : work.branch !== null && !empty(work.changed)
               ? {
                   object: (
@@ -1493,7 +1496,6 @@ export function BoardView({
                 data-move={work.taskId}
                 {...stoppedCardOf(work, now, actions)}
                 {...parentOf(work, onOpen)}
-                errands={work.errands}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
@@ -1545,7 +1547,6 @@ export function BoardView({
                 data-move={work.taskId}
                 {...runningCardOf(work, now, name, actions)}
                 {...parentOf(work, onOpen)}
-                errands={work.errands}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
@@ -1583,7 +1584,6 @@ export function BoardView({
                 data-move={ask.waiting.task.taskId}
                 {...waitingCardOf(ask.waiting, name, signInOf(ask.waiting.call))}
                 {...parentOf(ask.waiting.task, onOpen)}
-                errands={ask.waiting.task.errands}
                 {...opens(ask.waiting.task.threadId)}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
               />
@@ -1631,7 +1631,6 @@ export function BoardView({
               data-move={work.taskId}
               {...issuesCardOf(work)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
@@ -1644,7 +1643,6 @@ export function BoardView({
               data-move={work.taskId}
               {...abandonedCardOf(work)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
@@ -1657,7 +1655,6 @@ export function BoardView({
               data-move={work.taskId}
               {...readyCardOf(work, actions)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
