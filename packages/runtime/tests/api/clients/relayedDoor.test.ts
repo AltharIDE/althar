@@ -20,6 +20,7 @@ import {
   openHttpsConnection,
   relayKey,
   type RelayLinkEvent,
+  selfSignedCertificate,
   signDeviceMessage,
   tlsPublicKeyPin,
 } from '@althar/transport-node'
@@ -106,7 +107,7 @@ const relayed = (
     const relay = relayKey(randomBytes(32))
     const pass = signedPass(signer, { home: instance.homeId, key: relay.publicKey, regions })
     const events: Array<RelayLinkEvent> = []
-    yield* serveRelay({
+    const served = yield* serveRelay({
       certificate,
       key,
       domain: DOMAIN,
@@ -128,7 +129,7 @@ const relayed = (
     )
     const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
     const dial: HomeDial = { host: node.host, port: node.clientPort }
-    return { name, dial, events, relay, homeId: instance.homeId }
+    return { name, dial, events, relay, homeId: instance.homeId, served }
   })
 
 const through = (target: HttpsHomeTarget, device: DeviceKey, name: string, dial: HomeDial) =>
@@ -170,6 +171,35 @@ describe('phones in through the relay', () => {
         // New pairing codes carry the names too.
         const made = yield* (yield* DevicePairings).create()
         assert.deepStrictEqual(decodePairingCode(made.code).relays, [name])
+      }).pipe(Effect.provide(environment())),
+    ),
+  )
+
+  it.live('serves phones the home’s certificate made again from its key, and refuses one of another key', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lan = yield* Scope.make()
+        const { target, device } = yield* paired(lan)
+        const node = yield* aNode
+        const { name, dial, served } = yield* relayed(node)
+        const renewed = selfSignedCertificate('Althar renewed', ['localhost'], Date.now(), key.toString())
+        yield* served.useCertificate({ certificate: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
+        const other = selfSignedCertificate('Althar renewed', ['localhost'], Date.now())
+        yield* Effect.flip(served.useCertificate({ certificate: Buffer.from(other.certificate), key: Buffer.from(other.key) }))
+        // The phone, paired with the first certificate, is served the new one, and still gets through.
+        const peer = yield* Effect.promise(
+          () =>
+            new Promise<Buffer>((resolve, reject) => {
+              const socket = connect({ host: dial.host, port: dial.port, servername: name, rejectUnauthorized: false }, () => {
+                resolve(socket.getPeerX509Certificate()?.raw ?? Buffer.alloc(0))
+                socket.destroy()
+              })
+              socket.once('error', reject)
+            }),
+        )
+        assert.isTrue(peer.equals(new X509Certificate(renewed.certificate).raw))
+        const { info } = yield* apiClient(yield* through(target, device, name, dial))
+        assert.strictEqual(info.identity.deviceId, target.deviceId)
       }).pipe(Effect.provide(environment())),
     ),
   )

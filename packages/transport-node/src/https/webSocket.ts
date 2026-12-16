@@ -29,6 +29,12 @@ export const webSocketPort = (socket: WebSocket) => {
   return streamPort({ readable: duplex, writable: duplex })
 }
 
+/** A saved connection trusts its home by the pin, the certificate it was paired with beside it where it kept one. */
+const trustOf = (target: HttpsHomeTarget) => ({
+  tlsKeyPin: target.tlsKeyPin,
+  ...(target.tlsCertificate === undefined ? {} : { tlsCertificate: target.tlsCertificate }),
+})
+
 const deviceProof = (
   target: HttpsHomeTarget,
   sign: (message: string) => Effect.Effect<string, ApiError | TransportError>,
@@ -36,12 +42,7 @@ const deviceProof = (
 ) =>
   Effect.gen(function* () {
     const origin = httpsOrigin(target.origin)
-    if (target.tlsCertificate === undefined)
-      return yield* transportError(
-        'InvalidConnection',
-        'This saved connection needs the home’s certificate. Pair it again with a new code.',
-      )
-    const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate }, dial)
+    const agent = yield* homeHttpsAgent(origin, trustOf(target), dial)
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
       yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.homeId, deviceId: target.deviceId }),
     ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The home returned an invalid device challenge.')))
@@ -80,8 +81,7 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
       const url = new URL(path, origin)
       const wait = Effect.scoped(
         Effect.gen(function* () {
-          if (target.tlsCertificate === undefined) return yield* transportError('ApprovalUnavailable', 'Pair this home again.')
-          const secure = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate })
+          const secure = yield* homeHttpsAgent(origin, trustOf(target))
           const code = url.hash.slice(1)
           for (;;) {
             const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ state: Schema.Literals(['pending', 'refused', 'accepted']) }))(

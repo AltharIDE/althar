@@ -8,13 +8,20 @@ export const PairingTokenHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{
 export const PAIRING_CODE_MAX_LENGTH = 12 * 1024
 export const TLS_CERTIFICATE_MAX_BYTES = 4096
 const tlsTrust = {
+  /** SHA-256 of the home's public key (SPKI DER), in hex: what a client trusts the home by. */
   tlsKeyPin: PairingTokenHash,
+  /**
+   * The certificate the home served as it made the code, base64url DER. A client trusts the home by `tlsKeyPin` alone,
+   * so a certificate the home makes again from the same key, as it does before one ends, still connects; a client
+   * released before that trusted these bytes, so a home's pairing code still carries them.
+   */
   tlsCertificate: Schema.String.check(
     Schema.isMaxLength(Math.ceil((TLS_CERTIFICATE_MAX_BYTES * 4) / 3)),
     Schema.isPattern(/^[A-Za-z0-9_-]+$/),
   ),
 }
-export const HomeTlsTrust = Schema.Struct(tlsTrust)
+/** How a client trusts a home: by its key pin, the certificate it was paired with beside it where it has one. */
+export const HomeTlsTrust = Schema.Struct({ tlsKeyPin: tlsTrust.tlsKeyPin, tlsCertificate: Schema.optional(tlsTrust.tlsCertificate) })
 export type HomeTlsTrust = typeof HomeTlsTrust.Type
 const Origin = Schema.String.check(Schema.isMaxLength(2048))
 export const HttpsHomeTarget = Schema.Struct({
@@ -22,7 +29,7 @@ export const HttpsHomeTarget = Schema.Struct({
   homeId: HomeId,
   deviceId: ClientDeviceId,
   tlsKeyPin: tlsTrust.tlsKeyPin,
-  // Retain saved preview targets so people can still select, forget or re-pair them.
+  // Kept as it was paired, for a client of an older version; this one connects by `tlsKeyPin`, with or without it.
   tlsCertificate: Schema.optional(tlsTrust.tlsCertificate),
   /** Where it's reached away from its network, through Althar's relay: its relay names, in order, as it last said them. */
   relays: Schema.optional(RelayNames),

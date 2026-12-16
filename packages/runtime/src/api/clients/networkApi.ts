@@ -26,11 +26,29 @@ import { permissionApprovalPage } from './permissionApprovalPage'
 import type { ApprovalCredentials } from './permissionApprovals'
 
 const MAX_CONNECTIONS = 32
+/** What the listener's TLS asks besides its certificate, as it opens and as its certificate is renewed. */
+const SERVED = { minVersion: 'TLSv1.2' } as const
 export const MAX_BODY = 16 * 1024
 const ChallengeRequest = Schema.Struct({ homeId: HomeId, deviceId: ClientDeviceId })
 const Proof = Schema.Struct({ challenge: ClientChallenge, signature: ClientSignature })
 export const rejected = () => codedError({ _tag: 'ConnectionRefused', why: 'refused' })
 export type Services = Layer.Services<ReturnType<typeof connection>> | DevicePairings
+
+/** The home's TLS certificate and its key, PEM: what its listener and its relayed door serve. */
+export interface HomeCertificate {
+  readonly certificate: Buffer
+  readonly key: Buffer
+}
+
+/** The home's listener, open: its port, and the certificate it serves made again, from the same key, before it ends. */
+export interface NetworkListener {
+  readonly port: number
+  /**
+   * Serves this certificate to every connection from now on, those open keeping theirs, and pairing codes carry it.
+   * Its key is the one the listener was opened with, so every paired client's pin still holds.
+   */
+  readonly useCertificate: (renewed: HomeCertificate) => Effect.Effect<void, ApiError>
+}
 
 export interface NetworkApiOptions {
   readonly origin: string
@@ -279,7 +297,7 @@ export const doorway = (door: Door) =>
   })
 
 /** Opt-in HTTPS ingress. A device proof is consumed before upgrading to a large-frame RPC stream. */
-export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port: number }, ApiError, Services | Scope.Scope> =>
+export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<NetworkListener, ApiError, Services | Scope.Scope> =>
   Effect.gen(function* () {
     const origin = new URL(httpsOrigin(given.origin))
     const pairings = yield* DevicePairings
@@ -368,9 +386,9 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
     })
     const server = createServer(
       {
+        ...SERVED,
         cert: given.certificate,
         key: given.key,
-        minVersion: 'TLSv1.2',
         handshakeTimeout: 10_000,
         maxHeaderSize: MAX_BODY,
         requestTimeout: 10_000,
@@ -414,12 +432,22 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
     const address = server.address()
     if (address === null || typeof address === 'string') return yield* rejected()
     if (given.port === 0 && origin.port === '0') origin.port = String(address.port)
-    // Pairing codes made from now carry where phones reach the home, and its certificate to pin.
-    yield* pairings.reachable({
-      origin: origin.origin,
-      tlsKeyPin: tlsPublicKeyPin(given.certificate),
-      tlsCertificate: new X509Certificate(given.certificate).raw.toString('base64url'),
-    })
+    // Pairing codes made from now carry where phones reach the home, its key's pin, and the certificate it serves.
+    const reach = (certificate: Buffer) =>
+      pairings.reachable({
+        origin: origin.origin,
+        tlsKeyPin: tlsPublicKeyPin(certificate),
+        tlsCertificate: new X509Certificate(certificate).raw.toString('base64url'),
+      })
+    const pin = tlsPublicKeyPin(given.certificate)
+    yield* reach(given.certificate)
     yield* Effect.addFinalizer(() => pairings.reachable(null))
-    return { port: address.port }
+    const useCertificate = (renewed: HomeCertificate) =>
+      Effect.gen(function* () {
+        // Another key would turn every paired client away: only the same key's certificate is served.
+        if (tlsPublicKeyPin(renewed.certificate) !== pin) return yield* rejected()
+        server.setSecureContext({ ...SERVED, cert: renewed.certificate, key: renewed.key })
+        yield* reach(renewed.certificate)
+      }).pipe(Effect.catchDefect(() => rejected()))
+    return { port: address.port, useCertificate }
   }).pipe(Effect.mapError(() => rejected()))

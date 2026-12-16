@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { request, type Agent } from 'node:https'
+import { connect } from 'node:tls'
 
 import { API_VERSION, clientChallengeMessage, type PairingCode } from '@althar/contracts'
 import {
@@ -14,6 +15,7 @@ import {
   signDeviceMessage,
   tlsPublicKeyPin,
   homeHttpsAgent,
+  selfSignedCertificate,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Option, Scope, Stream } from 'effect'
@@ -170,6 +172,53 @@ describe('direct HTTPS and WSS home connections', () => {
         yield* connect
         const retry = yield* completeDevicePairing(code, key, 'Desktop')
         assert.strictEqual(retry.deviceId, target.deviceId)
+      }).pipe(Effect.provide(environment)),
+    ),
+  )
+
+  it.live('serves a certificate made again from its key in place: a paired device still connects, and new codes carry it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const pairings = yield* DevicePairings
+        const now = Date.now()
+        const first = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now)
+        const network = yield* listenNetworkApi({
+          origin: 'https://127.0.0.1:0',
+          address: '127.0.0.1',
+          port: 0,
+          certificate: Buffer.from(first.certificate),
+          key: Buffer.from(first.key),
+          version: 'test',
+        })
+        const device = yield* createDeviceKey
+        const target = yield* completeDevicePairing(decodePairingCode((yield* pairings.create()).code), device, 'iPhone')
+        assert.strictEqual(target.tlsCertificate, new X509Certificate(first.certificate).raw.toString('base64url'))
+
+        const renewed = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now + 1_000, first.key)
+        yield* network.useCertificate({ certificate: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
+        const served = yield* Effect.promise(
+          () =>
+            new Promise<Buffer>((resolve, reject) => {
+              const socket = connect({ host: '127.0.0.1', port: network.port, rejectUnauthorized: false }, () => {
+                resolve(socket.getPeerX509Certificate()?.raw ?? Buffer.alloc(0))
+                socket.destroy()
+              })
+              socket.once('error', reject)
+            }),
+        )
+        assert.isTrue(served.equals(new X509Certificate(renewed.certificate).raw))
+        // The device paired with the first certificate reconnects by its pin.
+        const connection = yield* openHttpsConnection(target, (message) => signDeviceMessage(device.privateKey, message))
+        assert.strictEqual((yield* apiClient(connection)).info.identity.deviceId, target.deviceId)
+        // A code made now carries the certificate served, for a phone that trusts its bytes, and the same pin.
+        const code = decodePairingCode((yield* pairings.create()).code)
+        assert.strictEqual(code.tlsCertificate, new X509Certificate(renewed.certificate).raw.toString('base64url'))
+        assert.strictEqual(code.tlsKeyPin, tlsPublicKeyPin(first.certificate))
+        // Another key's certificate would turn every paired device away: it is refused, and the served one stays.
+        const other = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now)
+        yield* Effect.flip(network.useCertificate({ certificate: Buffer.from(other.certificate), key: Buffer.from(other.key) }))
+        const after = decodePairingCode((yield* pairings.create()).code)
+        assert.strictEqual(after.tlsCertificate, code.tlsCertificate)
       }).pipe(Effect.provide(environment)),
     ),
   )

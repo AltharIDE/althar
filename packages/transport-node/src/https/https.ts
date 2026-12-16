@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual, X509Certificate } from 'node:crypto'
 import { Agent, request } from 'node:https'
-import { getCACertificates } from 'node:tls'
+import type { Duplex } from 'node:stream'
+import type { ConnectionOptions, TLSSocket } from 'node:tls'
 
 import { Clock, Effect, Schema } from 'effect'
 import { HomeTlsTrust, TLS_CERTIFICATE_MAX_BYTES } from '@althar/contracts'
@@ -38,15 +39,25 @@ const keyPinOf = (certificate: X509Certificate) =>
 
 export const tlsPublicKeyPin = (certificate: string | Buffer): string => keyPinOf(new X509Certificate(certificate)).toString('hex')
 
-export const pairedCertificate = (given: HomeTlsTrust): X509Certificate => {
+/**
+ * The home's key pin, from a pairing code or a saved connection. A code carries
+ * the certificate it was made with too, which a client before this one trusted
+ * by its bytes; a client now reads it only to check that it is well formed and
+ * holds the pinned key, and trusts the home by the pin alone, so a certificate
+ * the home made again from the same key, as it does before one ends, still
+ * connects.
+ */
+export const pairedPin = (given: HomeTlsTrust): Buffer => {
   const trust = Schema.decodeUnknownSync(HomeTlsTrust)(given)
+  const pin = Buffer.from(trust.tlsKeyPin, 'hex')
+  if (trust.tlsCertificate === undefined) return pin
   const bytes = Buffer.from(trust.tlsCertificate, 'base64url')
   if (bytes.length > TLS_CERTIFICATE_MAX_BYTES || bytes.toString('base64url') !== trust.tlsCertificate)
     throw new Error('Invalid home certificate')
   const certificate = new X509Certificate(bytes)
-  if (!certificate.raw.equals(bytes) || !timingSafeEqual(keyPinOf(certificate), Buffer.from(trust.tlsKeyPin, 'hex')))
+  if (!certificate.raw.equals(bytes) || !timingSafeEqual(keyPinOf(certificate), pin))
     throw new Error('The home certificate does not match its key pin')
-  return certificate
+  return pin
 }
 
 /**
@@ -59,15 +70,63 @@ export interface HomeDial {
   readonly port: number
 }
 
+/** How long a pinned connection's TLS handshake may take before it is let go. */
+const HANDSHAKE_TIMEOUT = 10_000
+
+type Connect = (options: ConnectionOptions, made?: (error: Error | null, socket?: Duplex) => void) => Duplex | undefined
+
 /** Node's own connection, with its TLS options and the origin's server name, to another address. */
 const dialing = (agent: Agent, dial: HomeDial | undefined) => {
   if (dial === undefined) return agent
-  const connection = agent.createConnection.bind(agent)
-  agent.createConnection = (options, made) => connection({ ...options, host: dial.host, port: dial.port }, made)
+  const connection = agent.createConnection.bind(agent) as Connect
+  ;(agent as { createConnection: Connect }).createConnection = (options, made) =>
+    connection({ ...options, host: dial.host, port: dial.port }, made)
   return agent
 }
 
-/** The operator supplies the trust anchor and key pin in the pairing code. */
+/**
+ * A home's certificate is self-signed and no authority vouches for it, so its
+ * chain proves nothing; what does is the key. The handshake proves the server
+ * holds the key its certificate names, and this hands the request a
+ * connection only once that key is the pinned one and the certificate is in
+ * its dates: before then no HTTP byte is sent.
+ */
+const pinning = (agent: Agent, pin: Buffer, now: () => number) => {
+  const connection = agent.createConnection.bind(agent) as Connect
+  ;(agent as { createConnection: Connect }).createConnection = (options, made) => {
+    let settled = false
+    const settle = (error: Error | null, socket?: Duplex) => {
+      if (settled) return
+      settled = true
+      made?.(error, socket)
+    }
+    const socket = connection({ ...options, rejectUnauthorized: false, checkServerIdentity: () => undefined }) as TLSSocket
+    socket.once('error', (error) => settle(error))
+    // A handshake that never ends is let go, as nothing else holds its socket until it is handed over.
+    socket.setTimeout(HANDSHAKE_TIMEOUT, () => socket.destroy(new Error('The home did not finish its secure handshake.')))
+    socket.once('secureConnect', () => {
+      socket.setTimeout(0)
+      if (pinned(socket, pin, now())) return settle(null, socket)
+      socket.destroy()
+      settle(new Error('The home certificate does not match this pairing.'))
+    })
+    return undefined
+  }
+  return agent
+}
+
+/** Whether the connection's certificate holds the pinned key and is in its dates now. */
+const pinned = (socket: TLSSocket, pin: Buffer, now: number) => {
+  try {
+    const leaf = socket.getPeerX509Certificate()
+    return leaf !== undefined && Date.parse(leaf.validFrom) <= now && Date.parse(leaf.validTo) > now && timingSafeEqual(keyPinOf(leaf), pin)
+  } catch {
+    // An unreadable peer certificate cannot authenticate the home.
+    return false
+  }
+}
+
+/** The operator supplies the key pin in the pairing code; without one, the home's certificate is a public authority's. */
 export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: HomeDial) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
@@ -75,31 +134,13 @@ export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: Home
       const options = { keepAlive: false, maxSockets: 4, maxTotalSockets: 4, minVersion: 'TLSv1.2', rejectUnauthorized: true } as const
       if (trust === undefined) return dialing(new Agent(options), dial)
       const clock = yield* Clock.Clock
-      const certificate = yield* Effect.try({
-        try: () => pairedCertificate(trust),
+      const pin = yield* Effect.try({
+        try: () => pairedPin(trust),
         catch: () => transportError('InvalidConnection', 'This home certificate or pin is invalid. Pair the home again.'),
       })
-      const pin = Buffer.from(trust.tlsKeyPin, 'hex')
-      const agent = new Agent({
-        ...options,
-        ca: [...getCACertificates('default'), certificate.toString()],
-        allowPartialTrustChain: true,
-        maxCachedSessions: 0,
-        // The pairing code authenticates the key independently of the certificate's DNS name.
-        // Node verifies the chain before calling this check, and sends no HTTP bytes on failure.
-        checkServerIdentity: (_name, peer) => {
-          try {
-            const leaf = new X509Certificate(peer.raw)
-            const now = clock.currentTimeMillisUnsafe()
-            if (Date.parse(leaf.validFrom) <= now && Date.parse(leaf.validTo) > now && timingSafeEqual(keyPinOf(leaf), pin))
-              return undefined
-          } catch {
-            // An unreadable peer certificate cannot authenticate the home.
-          }
-          return new Error('The home certificate does not match this pairing.')
-        },
-      })
-      return dialing(agent, dial)
+      // No session is resumed: a resumed one shows no certificate to check the pin against.
+      const agent = new Agent({ ...options, maxCachedSessions: 0 })
+      return pinning(dialing(agent, dial), pin, () => clock.currentTimeMillisUnsafe())
     }),
     (agent) => Effect.sync(() => agent.destroy()),
   )

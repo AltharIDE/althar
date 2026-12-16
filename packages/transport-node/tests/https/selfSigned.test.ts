@@ -6,20 +6,50 @@ import { connect, createServer } from 'node:tls'
 import { describe, expect, it } from 'vitest'
 
 import { tlsPublicKeyPin } from '../../src/https/https'
-import { issueCertificate, newKey, selfSignedCertificate } from '../../src/https/selfSigned'
+import { issueCertificate, newKey, SERVER_CERTIFICATE_DAYS, selfSignedCertificate } from '../../src/https/selfSigned'
+
+const DAY = 24 * 60 * 60_000
 
 describe('a home’s self-signed certificate', () => {
-  it('is a P-256 certificate signed by its own key, for the names given, into 2049', () => {
-    const made = selfSignedCertificate('Althar on Studio Mac', ['studio-mac.local', 'localhost'], Date.now())
+  it('is a P-256 certificate signed by its own key, for the names given, lasting 397 days', () => {
+    const now = Date.now()
+    const made = selfSignedCertificate('Althar on Studio Mac', ['studio-mac.local', 'localhost'], now)
     const certificate = new X509Certificate(made.certificate)
     expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
     expect(certificate.verify(certificate.publicKey)).toBe(true)
     expect(certificate.checkPrivateKey(createPrivateKey(made.key))).toBe(true)
     expect(certificate.subjectAltName).toBe('DNS:studio-mac.local, DNS:localhost')
     expect(certificate.subject).toBe('CN=Althar on Studio Mac')
-    expect(new Date(certificate.validTo).getUTCFullYear()).toBe(2049)
-    expect(new Date(certificate.validFrom).getTime()).toBeLessThan(Date.now())
+    expect(Date.parse(certificate.validFrom)).toBeLessThan(now)
+    expect(Date.parse(certificate.validTo) - Date.parse(certificate.validFrom)).toBe(SERVER_CERTIFICATE_DAYS * DAY)
     expect(certificate.raw.length).toBeLessThan(600)
+  })
+
+  it('meets what iOS asks of a TLS server certificate at a name that isn’t .local', () => {
+    // support.apple.com/103769: a key of 256 bits or more for EC, a SHA-2 signature, the server's name in its subject
+    // alternative names, the serverAuth extended key usage, and 825 days or fewer from its start to its end.
+    const now = Date.now()
+    const certificate = new X509Certificate(selfSignedCertificate('Althar on fedora', ['fedora.home.arpa'], now).certificate)
+    const text = certificate.toLegacyObject()
+    expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
+    expect(certificate.subjectAltName).toBe('DNS:fedora.home.arpa')
+    expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
+    expect(certificate.keyUsage).toEqual(['1.3.6.1.5.5.7.3.1'])
+    expect(certificate.ca).toBe(false)
+    expect(text.ext_key_usage).toEqual(['1.3.6.1.5.5.7.3.1'])
+    expect(Date.parse(certificate.validTo) - Date.parse(certificate.validFrom)).toBeLessThanOrEqual(825 * DAY)
+    // ecdsa-with-SHA256, as the certificate's signature algorithm, after its signed part.
+    expect(certificate.raw.includes(Buffer.from('06082a8648ce3d040302', 'hex'))).toBe(true)
+    expect(Date.parse(certificate.validTo)).toBeGreaterThan(now + 390 * DAY)
+  })
+
+  it('names an IP address as one, which a client matches by its bytes', () => {
+    const made = new X509Certificate(
+      selfSignedCertificate('Althar', ['100.64.0.7', 'fd7a:115c:a1e0::1', '::ffff:10.0.0.1'], Date.now()).certificate,
+    )
+    expect(made.subjectAltName).toBe('IP Address:100.64.0.7, IP Address:FD7A:115C:A1E0:0:0:0:0:1, IP Address:0:0:0:0:0:FFFF:A00:1')
+    expect(made.checkIP('100.64.0.7')).toBe('100.64.0.7')
+    expect(made.checkIP('fd7a:115c:a1e0::1')).toBe('fd7a:115c:a1e0::1')
   })
 
   it('names an unnamed home Althar, and cuts a long name to what a common name holds', () => {

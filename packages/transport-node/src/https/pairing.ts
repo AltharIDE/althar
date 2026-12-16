@@ -11,7 +11,7 @@ import {
 } from '@althar/contracts'
 import { Clock, Effect, Schema } from 'effect'
 
-import { homeHttpsAgent, httpsJson, httpsOrigin, pairedCertificate } from './https'
+import { homeHttpsAgent, httpsJson, httpsOrigin, pairedPin } from './https'
 import { TransportError, transportError } from '../stream/errors'
 
 const invalid = () => transportError('InvalidConnection', 'Use a new pairing code from the host. This code is invalid or expired.')
@@ -61,7 +61,7 @@ export const decodePairingCode = (pasted: string): PairingCode => {
     const code = Schema.decodeUnknownSync(PairingCode)(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
     // A code from a home of another major version is a good code: it says which to update, not that it is wrong.
     if (code.apiVersion !== API_VERSION) throw transportError('ApiVersionMismatch', homeVersionWords(code.apiVersion))
-    pairedCertificate(code)
+    pairedPin(code)
     return { ...code, origin: httpsOrigin(code.origin) }
   } catch (error) {
     throw error instanceof TransportError && error.reason === 'ApiVersionMismatch' ? error : invalid()

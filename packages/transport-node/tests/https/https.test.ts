@@ -20,6 +20,7 @@ import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
 import { homeHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
+import { selfSignedCertificate } from '../../src/https/selfSigned'
 import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../../src/https/pairing'
 import {
   openHttpsConnection,
@@ -47,7 +48,10 @@ const info = {
   position: { homeId, cursor: 0, checkpoint: null },
 }
 
-const fixture = (handler: (request: IncomingMessage, response: ServerResponse) => void, tls = { cert: certificate, key }) =>
+const fixture = (
+  handler: (request: IncomingMessage, response: ServerResponse) => void,
+  tls: { cert: Buffer; key: Buffer } = { cert: certificate, key },
+) =>
   Effect.gen(function* () {
     const sockets = new Set<Duplex>()
     const server = createServer({ ...tls, minVersion: 'TLSv1.2' }, handler)
@@ -302,6 +306,44 @@ describe('secure bootstrap and device keys', () => {
     ),
   )
 
+  it.live('still connects, paired with a home’s first certificate, once the home makes it again from the same key', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const first = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now)
+        // Made again months on, as a home does before its certificate ends: another certificate, the same key.
+        const renewed = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now - 200 * 24 * 60 * 60_000, first.key)
+        assert.notStrictEqual(renewed.certificate, first.certificate)
+        const paired = {
+          tlsKeyPin: tlsPublicKeyPin(first.certificate),
+          tlsCertificate: new X509Certificate(first.certificate).raw.toString('base64url'),
+        }
+        let requests = 0
+        const handle = (_request: IncomingMessage, response: ServerResponse) => {
+          requests++
+          json(response, { ok: true })
+        }
+        const home = yield* fixture(handle, { cert: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
+        assert.deepStrictEqual(yield* httpsJson(home.origin, '/v1/info', yield* homeHttpsAgent(home.origin, paired)), { ok: true })
+        // So does a home serving its new certificate on a listener already open, as it takes it in place.
+        const switched = yield* fixture(handle, { cert: Buffer.from(first.certificate), key: Buffer.from(first.key) })
+        switched.server.setSecureContext({ cert: renewed.certificate, key: renewed.key })
+        assert.deepStrictEqual(yield* httpsJson(switched.origin, '/v1/info', yield* homeHttpsAgent(switched.origin, paired)), {
+          ok: true,
+        })
+        // A certificate with the home's name but another key is turned away before a byte is sent.
+        const impostor = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now)
+        const other = yield* fixture(handle, { cert: Buffer.from(impostor.certificate), key: Buffer.from(impostor.key) })
+        yield* Effect.flip(httpsJson(other.origin, '/v1/info', yield* homeHttpsAgent(other.origin, paired)))
+        // And one with the pinned key that has ended is too.
+        const ended = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now - 400 * 24 * 60 * 60_000, first.key)
+        const old = yield* fixture(handle, { cert: Buffer.from(ended.certificate), key: Buffer.from(ended.key) })
+        yield* Effect.flip(httpsJson(old.origin, '/v1/info', yield* homeHttpsAgent(old.origin, paired)))
+        assert.strictEqual(requests, 2)
+      }),
+    ),
+  )
+
   it.live('bounds both request and response bodies and refuses redirects, non-JSON and interrupted replies', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -377,14 +419,24 @@ describe('secure bootstrap and device keys', () => {
 })
 
 describe('authenticated WebSocket streams', () => {
-  it.live('requires a new pairing code for preview targets saved without a certificate', () =>
+  it.live('connects a target saved without a certificate by its pin alone', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const failure = yield* Effect.flip(
-          openHttpsConnection({ origin: 'https://127.0.0.1:1', homeId, deviceId, tlsKeyPin: pin }, () => Effect.die('Must not sign')),
+        const challenge = {
+          protocol: 1 as const,
+          homeId,
+          deviceId,
+          apiVersion: API_VERSION,
+          nonce: randomBytes(32).toString('base64url'),
+          expiresAt: (yield* Clock.currentTimeMillis) + 30_000,
+        }
+        const device = yield* createDeviceKey
+        const server = yield* fixture((_request, response) => json(response, challenge))
+        yield* serveRpc(server.server)
+        const connection = yield* openHttpsConnection({ origin: server.origin, homeId, deviceId, tlsKeyPin: pin }, (message) =>
+          signDeviceMessage(device.privateKey, message),
         )
-        assert.strictEqual(failure.reason, 'InvalidConnection')
-        assert.include(failure.message, 'Pair it again')
+        assert.deepStrictEqual((yield* apiClient(connection)).info, info)
       }),
     ),
   )

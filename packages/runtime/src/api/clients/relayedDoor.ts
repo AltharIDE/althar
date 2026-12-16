@@ -13,13 +13,14 @@ import {
   type RelayLink,
   type RelayLinkEvent,
   type RelayLinkOptions,
+  tlsPublicKeyPin,
 } from '@althar/transport-node'
 import { Clock, Data, Effect, Queue, type Scope } from 'effect'
 
 import { Background } from '../../kit/background/background'
 import { DevicePairings } from './devicePairings'
 import { Instance } from '../../store/instance/instance'
-import { doorway, MAX_BODY, rejected, reply, type Services } from './networkApi'
+import { doorway, type HomeCertificate, MAX_BODY, rejected, reply, type Services } from './networkApi'
 
 /*
  * The home's door for phones that come through Althar's relay
@@ -115,6 +116,8 @@ export interface RelayedDoor {
   readonly answer: RelayDoor
   /** A renewed pass named other regions: phones may use these names from now on. */
   readonly rename: (names: ReadonlyArray<string>) => Effect.Effect<void>
+  /** The home's certificate made again from the same key: phones the relay brings from now on are served it. */
+  readonly useCertificate: (renewed: HomeCertificate) => Effect.Effect<void, ApiError>
 }
 
 /** What the door has seen of an address or a network this minute, and holds of it now. */
@@ -150,10 +153,13 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
   Effect.gen(function* () {
     const pairings = yield* DevicePairings
     const clock = yield* Clock.Clock
-    const secureContext = yield* Effect.try({
-      try: () => createSecureContext({ cert: given.certificate, key: given.key, minVersion: 'TLSv1.2' }),
-      catch: rejected,
-    })
+    const contextOf = (served: HomeCertificate) =>
+      Effect.try({
+        try: () => createSecureContext({ cert: served.certificate, key: served.key, minVersion: 'TLSv1.2' }),
+        catch: rejected,
+      })
+    let secureContext = yield* contextOf(given)
+    const pin = tlsPublicKeyPin(given.certificate)
     let names = new Set(given.names.map((name) => name.toLowerCase()))
     let open = true
     /** What the door holds, oldest first. */
@@ -363,6 +369,12 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
           names = new Set(next.map((name) => name.toLowerCase()))
           yield* pairings.relayed([...next])
         }),
+      useCertificate: (renewed) =>
+        Effect.gen(function* () {
+          // Another key would turn every paired phone away: only the same key's certificate is served.
+          if (tlsPublicKeyPin(renewed.certificate) !== pin) return yield* rejected()
+          secureContext = yield* contextOf(renewed)
+        }).pipe(Effect.catchDefect(() => rejected())),
     }
   })
 
@@ -445,13 +457,18 @@ export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | '
  */
 export class RelayRefused extends Data.TaggedError('RelayRefused')<{ readonly message: string }> {}
 
+/** The home's relay, served: its link, and its door's certificate made again from the same key before it ends. */
+export interface ServedRelay extends RelayLink {
+  readonly useCertificate: RelayedDoor['useCertificate']
+}
+
 /**
  * Phones in through the relay: the relayed door, the link that brings them
  * to it, and the pass kept current, for as long as the scope is open. Fails
  * only on a pass that isn't this home's; one that has ended waits for its
  * renewal.
  */
-export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiError | RelayRefused, Services | Scope.Scope> =>
+export const serveRelay = (given: RelayOptions): Effect.Effect<ServedRelay, ApiError | RelayRefused, Services | Scope.Scope> =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const refused = (message: string) => new RelayRefused({ message })
@@ -509,5 +526,5 @@ export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiErr
           }),
         ),
       )
-    return link
+    return { ...link, useCertificate: door.useCertificate }
   })

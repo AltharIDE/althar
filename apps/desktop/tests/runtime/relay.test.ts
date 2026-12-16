@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { waitFor } from '@althar/testing'
 import type { Host } from '@althar/runtime/host'
-import type { RelayLink, RelayLinkEvent } from '@althar/transport-node'
+import type { RelayLinkEvent } from '@althar/transport-node'
 import { Effect, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -14,6 +14,8 @@ import { type CloudAnswer, readKept, type RelayCloud, relayCloudOf, relayIn, rel
 type Standing = Parameters<Host['relayStands']>[0]
 type Control = Parameters<Host['relay']>[0]
 type Served = Parameters<Host['serveRelay']>[0]
+type ServedRelay = Effect.Success<ReturnType<Host['serveRelay']>>
+type Certificate = Parameters<ServedRelay['useCertificate']>[0]
 
 const HOME = 'home_7d2e19b4c05a4f3e9b61a2c8d3e4f5a6'
 const TLS = Effect.succeed({ certificate: 'CERT', key: 'KEY' })
@@ -23,6 +25,7 @@ const PASS = { pass: { v: 1, home: HOME }, sig: 'signed' }
 const fakeHost = () => {
   const stands: Standing[] = []
   const served: Served[] = []
+  const certificates: Certificate[] = []
   let closed = 0
   let control: Control | undefined
   const host = {
@@ -37,13 +40,18 @@ const fakeHost = () => {
       Effect.gen(function* () {
         served.push(options)
         yield* Effect.addFinalizer(() => Effect.sync(() => void (closed += 1)))
-        return { renew: () => Effect.void, pass: Effect.die('unused') } as unknown as RelayLink
+        return {
+          renew: () => Effect.void,
+          pass: Effect.die('unused'),
+          useCertificate: (renewed: Certificate) => Effect.sync(() => void certificates.push(renewed)),
+        } as unknown as ServedRelay
       }),
   }
   return {
     host,
     stands,
     served,
+    certificates,
     closed: () => closed,
     control: () => {
       if (control === undefined) throw new Error('no control')
@@ -143,6 +151,24 @@ describe('reaching This Mac from anywhere', () => {
       assert.deepStrictEqual(cloud.keys, [key])
       yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l2' })
       assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('gives its door the phones’ certificate made again while it is served, and nothing once it is closed', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      const relay = yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* relay.renewed({ name: 'studio-mac.local', certificate: 'RENEWED', key: 'KEY' })
+      assert.deepStrictEqual(
+        fake.certificates.map((given) => given.certificate.toString()),
+        ['RENEWED'],
+      )
+      yield* cloud.accounts(false)
+      yield* until(() => fake.closed() === 1)
+      yield* relay.renewed({ name: 'studio-mac.local', certificate: 'AGAIN', key: 'KEY' })
+      assert.lengthOf(fake.certificates, 1)
     }).pipe(Effect.scoped),
   )
 
