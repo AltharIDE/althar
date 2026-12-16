@@ -5,6 +5,7 @@ import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { formatOf, isShownFormat, isWrittenFormat } from '../../lib/files/formats'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
@@ -49,6 +50,10 @@ import s from './ChangeView.module.css'
  * with nothing marked, and Source is its diff, as any file's. M goes through
  * them. A finding's line is in the source, so the file a finding is
  * jumped to opens there.
+ *
+ * A file the host shows itself (a picture, a PDF, a workbook) is shown as it was
+ * and as it is, in place of a line that says it isn't text; one kept as text too,
+ * a drawing, a table or a notebook, has its diff beside that.
  *
  * With a review's findings, each is a note under the line it is about, and
  * the files they name come first, worst finding first, each saying how many
@@ -184,6 +189,8 @@ export interface ChangeViewProps {
   range?: ChangeViewRange
   /** What a markdown file's images and links need of the host. */
   markdown?: ChangeViewMarkdown
+  /** Draws a file of a kind the host shows itself, as it was and as it is; null for one it doesn't. Without it, a binary file is only named. */
+  viewer?: (file: ViewedFile) => ReactNode
   /**
    * space: the system draws its lights over the window's top row, as on
    * macOS, so the view stays below that row; none: it may reach the top.
@@ -225,6 +232,7 @@ export function ChangeView({
   actions,
   range,
   markdown,
+  viewer,
   lights = 'none',
   text,
 }: ChangeViewProps) {
@@ -279,12 +287,19 @@ export function ChangeView({
     markdownFile && view.state === 'ready' && view.whole === true && view.truncated !== true && view.lines.length > 0
       ? markChanges(view.lines)
       : null
+  // A drawing, a table or a notebook, as the host shows it: a file that is text, so its diff is a press away.
+  const shownFile =
+    current !== undefined && isWrittenFormat(current.path) && current.binary !== true && current.untouched !== true
+      ? (viewer?.(current) ?? null)
+      : null
+  const looks = shownFile !== null
   // Its change marked, where it has one to mark: a file that is new is only a page, and one that is gone only what it took out.
-  const ways: readonly PageWay[] = !hasMarks(marked)
-    ? ['rendered', 'source']
-    : current?.status === 'deleted'
-      ? ['changes', 'source']
-      : ['rendered', 'changes', 'source']
+  const ways: readonly PageWay[] =
+    looks || !hasMarks(marked)
+      ? ['rendered', 'source']
+      : current?.status === 'deleted'
+        ? ['changes', 'source']
+        : ['rendered', 'changes', 'source']
   const commentedPath = comments.find((one) => one.id === comment)?.path
   const [openedComment, setOpenedComment] = useState(comment)
   if (openedComment !== comment) {
@@ -294,7 +309,11 @@ export function ChangeView({
   const wanted =
     current === undefined
       ? undefined
-      : (chosen.get(current.path) ?? (current.path === commentedPath || notes.some((note) => note.key === finding) ? 'source' : 'changes'))
+      : (chosen.get(current.path) ??
+        (current.path === commentedPath || notes.some((note) => note.key === finding) || (looks && formatOf(current.path) === 'table')
+          ? // What changed in a table is in its lines: its diff says which, the table doesn't.
+            'source'
+          : 'changes'))
   const way = wanted === undefined ? undefined : ways.includes(wanted) ? wanted : ways[0]
   const page = marked === null || way === 'source' ? null : way === 'changes' ? marked : unmarked(marked)
   const show = (next: PageWay) => {
@@ -345,7 +364,7 @@ export function ChangeView({
     else if (event.key === 'k' || event.key === 'ArrowUp') step(-1)
     else if (event.key === ']' && findings.length > 0) goFinding(1)
     else if (event.key === '[' && findings.length > 0) goFinding(-1)
-    else if (event.key === t.showKey && marked !== null && way !== undefined) show(nextWay(ways, way))
+    else if (event.key === t.showKey && (marked !== null || looks) && way !== undefined) show(nextWay(ways, way))
     else return
     event.preventDefault()
   }
@@ -512,7 +531,7 @@ export function ChangeView({
                   <div className={s.fileHead}>
                     <span className={s.filePath}>{current.path}</span>
                     {current.from && <span className={s.from}>{t.movedFrom(current.from)}</span>}
-                    {marked !== null && (
+                    {(marked !== null || looks) && (
                       <Segmented<PageWay>
                         label={t.show}
                         value={way ?? 'rendered'}
@@ -522,7 +541,8 @@ export function ChangeView({
                           value: one,
                           label: t[one],
                           tooltip: {
-                            label: one === 'rendered' ? t.renderedTip : one === 'changes' ? t.changesTip : t.sourceTip,
+                            label:
+                              one === 'rendered' ? (looks ? t.shownTip : t.renderedTip) : one === 'changes' ? t.changesTip : t.sourceTip,
                             kbd: t.showKey,
                           },
                         }))}
@@ -541,6 +561,13 @@ export function ChangeView({
                     comment={comment}
                     next={nextCommentNumber ?? waiting.length + 1}
                     page={page}
+                    shown={
+                      looks && way !== 'source'
+                        ? shownFile
+                        : current.binary === true || isShownFormat(current.path)
+                          ? (viewer?.(current) ?? null)
+                          : null
+                    }
                     {...(markdown === undefined ? {} : { markdown })}
                     onOpen={pick}
                     has={(path) => files.some((file) => file.path === path && file.untouched !== true)}
@@ -580,6 +607,7 @@ function FileBody({
   comment,
   next,
   page,
+  shown: viewed,
   markdown,
   onOpen,
   has,
@@ -600,6 +628,8 @@ function FileBody({
   next: number
   /** A markdown file as a page, with what of its change is marked; null where it shows as its diff. */
   page: MarkedMarkdown | null
+  /** The file as the host shows it; null where it shows as its diff, or is only named. */
+  shown: ReactNode
   markdown?: ChangeViewMarkdown
   /** Picks a file of the change, where a markdown page links to it. */
   onOpen: (path: string) => void
@@ -734,6 +764,14 @@ function FileBody({
       ))}
     </div>
   )
+  if (viewed !== null && viewed !== undefined)
+    return (
+      <>
+        {gone}
+        {alone}
+        <div className={s.viewer}>{viewed}</div>
+      </>
+    )
   if (file.binary)
     return (
       <>

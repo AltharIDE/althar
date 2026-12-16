@@ -3,6 +3,7 @@ import type { AgentRequestFailed, AgentStartFailed, Transport } from '@althar/pr
 import type {
   AgentKeptRuns,
   WorkerFile,
+  WorkerFilePart,
   WorkerLocalMcpCommand,
   WorkerManagedCommand,
   WorkerManagedProcess,
@@ -421,6 +422,17 @@ export interface WorkerExecutionPlatform {
   readonly readFile?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & { readonly path: string },
   ) => Effect.Effect<WorkerFile, AgentRequestFailed>
+  /**
+   * A part of a file of a task's folder open on its worker, however large the file: null where the folder has no such file,
+   * and failing where its worker can't be asked.
+   */
+  readonly readFilePart?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly path: string
+      readonly offset: number
+      readonly length: number
+    },
+  ) => Effect.Effect<WorkerFilePart | null, AgentRequestFailed>
   /**
    * Brings refs the home fetched for a task into its checkout on its worker (`refs/remotes/origin/main` at a commit): at
    * once where its folder is open there (`brought`), else as it next opens there (`later`), so its lead finds them as the

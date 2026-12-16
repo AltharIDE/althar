@@ -15,12 +15,21 @@ import { deferred, type Deferred } from './deferred.ts'
 /** The largest file a worker sends of its folder, or the home reads of its copy in its place. */
 export const MAX_WORKER_FILE_BYTES = 16 * 1024 * 1024
 const MAX_FILE = MAX_WORKER_FILE_BYTES
+/** The most of a file a worker sends as one part of it. */
+export const MAX_WORKER_FILE_PART = 2 * 1024 * 1024
 const MAX_CHUNK = 2048
 const FILE_TIMEOUT = 60_000
 
 export interface WorkerFile {
   readonly bytes: Uint8Array
   readonly sha256: string
+}
+
+/** A part of a file of a worker's folder, with how large the whole is, and what tells its bytes from another version's. */
+export interface WorkerFilePart {
+  readonly bytes: Uint8Array
+  readonly total: number
+  readonly version: string
 }
 
 export const validWorkerFilePath = (path: string) =>
@@ -30,8 +39,12 @@ export const validWorkerFilePath = (path: string) =>
 
 interface PendingFile {
   readonly id: string
-  readonly done: Deferred<WorkerFile>
+  readonly done: Deferred<(WorkerFile & WorkerFilePart) | null>
   readonly timer: ReturnType<typeof setTimeout>
+  /** The most that may come: what was asked for of it. */
+  readonly most: number
+  readonly part: boolean
+  about?: { readonly total: number; readonly version: string }
   transfer?: { hash: Uint8Array; bytes: Buffer; offset: number }
 }
 
@@ -97,8 +110,39 @@ export const makeWorkerFiles = (
     const actual = createHash('sha256').update(transfer.bytes).digest()
     if (!actual.equals(transfer.hash)) return invalid('The worker returned the wrong file checksum.')
     clear()
-    file.done.resolve({ bytes: transfer.bytes, sha256: actual.toString('hex') })
+    file.done.resolve({
+      bytes: transfer.bytes,
+      sha256: actual.toString('hex'),
+      ...(file.about ?? { total: transfer.bytes.length, version: '' }),
+    })
   }
+  /** Asks for a file, or a part of one: null where the worker's folder has no such file it can give. */
+  const ask = (workspaceId: string, relativePath: string, part?: { readonly offset: number; readonly length: number }) => {
+    const fileId = 'wfl_' + randomBytes(16).toString('hex')
+    const done: PendingFile['done'] = deferred()
+    void done.promise.catch(() => undefined)
+    active = {
+      id: fileId,
+      done,
+      most: part?.length ?? MAX_FILE,
+      part: part !== undefined,
+      timer: setTimeout(() => invalid('The worker did not return the requested file.'), FILE_TIMEOUT).unref(),
+    }
+    send({
+      case: 'fileRequest',
+      value: create(AgentFileRequestSchema, {
+        file: { runId, fileId },
+        workspaceId,
+        relativePath,
+        ...(part === undefined ? {} : { part: { offset: BigInt(part.offset), length: part.length } }),
+      }),
+    })
+    return done.promise
+  }
+  const unavailable = () => new Error('This worker file is unavailable.')
+  /** The reads waiting their turn, each after the one before it: a viewer asks for several parts of a file at once. */
+  let turn: Promise<unknown> = Promise.resolve()
+  let closed: Error | undefined
   /** The file the home is putting in the checkout now, one at a time, until the worker says it was written. */
   let putting: { readonly id: string; readonly done: Deferred<void>; readonly timer: ReturnType<typeof setTimeout> } | undefined
   const putDone = () => {
@@ -272,29 +316,52 @@ export const makeWorkerFiles = (
       if (frame.value.unavailable) put.done.reject(new Error('The worker couldn’t write the file in its checkout.'))
       else put.done.resolve()
     },
-    read(workspaceId: string, relativePath: string) {
-      if (!owns() || active !== undefined || !validWorkerFilePath(relativePath))
-        return Promise.reject(new Error('This worker file is unavailable.'))
-      const fileId = 'wfl_' + randomBytes(16).toString('hex')
-      const done = deferred<WorkerFile>()
-      void done.promise.catch(() => undefined)
-      active = { id: fileId, done, timer: setTimeout(() => invalid('The worker did not return the requested file.'), FILE_TIMEOUT).unref() }
-      send({ case: 'fileRequest', value: create(AgentFileRequestSchema, { file: { runId, fileId }, workspaceId, relativePath }) })
-      return done.promise
+    async read(workspaceId: string, relativePath: string): Promise<WorkerFile> {
+      // The parts a viewer is reading are waited out: they are many, and each is short.
+      while (active?.part === true) await turn
+      if (!owns() || active !== undefined || !validWorkerFilePath(relativePath)) throw unavailable()
+      const found = await ask(workspaceId, relativePath)
+      if (found === null) throw new Error('The file is unavailable in this worker checkout.')
+      return { bytes: found.bytes, sha256: found.sha256 }
+    },
+    /**
+     * A part of a file, after the reads asked for before it; null where the worker has no such file to give, and failing
+     * where it can't be asked.
+     */
+    part(workspaceId: string, relativePath: string, offset: number, length: number): Promise<WorkerFilePart | null> {
+      const asked = turn.then(async () => {
+        // A whole file being read is waited out as another part is.
+        while (active !== undefined) await active.done.promise.catch(() => undefined)
+        if (closed !== undefined) throw closed
+        if (!owns()) throw unavailable()
+        if (!validWorkerFilePath(relativePath)) return null
+        const found = await ask(workspaceId, relativePath, { offset, length: Math.min(length, MAX_WORKER_FILE_PART) })
+        return found === null ? null : { bytes: found.bytes, total: found.total, version: found.version }
+      })
+      turn = asked.catch(() => undefined)
+      return asked
     },
     receive(frame: FilePayload) {
       const pending = active
       if (pending === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== pending.id)
         return invalid('The worker sent a file for a different request.')
       if (frame.case === 'fileResult') {
-        const { unavailable, size, sha256 } = frame.value
-        if (pending.transfer !== undefined || size > MAX_FILE || (unavailable ? size !== 0 || sha256.length !== 0 : sha256.length !== 32))
+        const { unavailable, size, sha256, total, version } = frame.value
+        if (
+          pending.transfer !== undefined ||
+          size > pending.most ||
+          (unavailable ? size !== 0 || sha256.length !== 0 : sha256.length !== 32) ||
+          (pending.part &&
+            !unavailable &&
+            (total < BigInt(size) || total > Number.MAX_SAFE_INTEGER || version === '' || version.length > 200))
+        )
           return invalid('The worker sent an invalid file header.')
         if (unavailable) {
           clear()
-          pending.done.reject(new Error('The file is unavailable in this worker checkout.'))
+          pending.done.resolve(null)
           return
         }
+        if (pending.part) pending.about = { total: Number(total), version }
         pending.transfer = { hash: sha256, bytes: Buffer.alloc(size), offset: 0 }
         finish(pending)
       } else {
@@ -313,6 +380,7 @@ export const makeWorkerFiles = (
       }
     },
     close: (cause: Error) => {
+      closed = cause
       clear()?.done.reject(cause)
       putDone()?.done.reject(cause)
       listDone()?.done.reject(cause)

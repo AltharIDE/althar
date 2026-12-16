@@ -1,0 +1,14 @@
+.path {
+  flex: 1 1 0;
+  max-width: max-content;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  color: var(--t-3);
+}
+.viewer {
+  flex: 1;
+  height: auto;
+}

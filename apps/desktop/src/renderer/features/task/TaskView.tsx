@@ -65,6 +65,7 @@ import { Delivery, DiffLineKind, commandDown, keys, modKey, TaskStatus, taskStat
 import { ChangeView, type FileView } from '@althar/ui/outputs'
 import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
 import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
+import { FileViewer } from '@althar/ui/files'
 import { words } from '@althar/words'
 
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
@@ -109,6 +110,8 @@ import { usePrinted } from '../../shared/items/useOutputs'
 import { useStreaming } from '../../shared/items/useStreamed'
 import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
+import { useOwnApp, viewedIn } from '../../shared/files/ownApp'
+import { showsFile, viewedFile } from '../../shared/files/shown'
 import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/thread/ThreadHost'
 import { type Outgoing, takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
@@ -751,7 +754,11 @@ export function TaskView({
   // What the thread's parts open: a picture in the lightbox, a document or a file the lead names, or a page, beside the thread.
   const host = useThreadHost(
     true,
-    { threadId: model.snapshot?.threadId ?? null, taskId: model.snapshot?.task.id ?? null },
+    {
+      threadId: model.snapshot?.threadId ?? null,
+      taskId: model.snapshot?.task.id ?? null,
+      away: model.snapshot?.task.workerId != null,
+    },
     taskId === undefined
       ? null
       : {
@@ -766,6 +773,8 @@ export function TaskView({
         },
     conversation,
   )
+  // A file it changed that isn't text opens in the app its kind has.
+  const inApp = useOwnApp(model.snapshot?.threadId ?? null, model.snapshot?.task.workerId != null)
   // A canvas its lead publishes or opens beside the conversation opens on the workbench as it arrives (ADR-104); an artifact's
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
@@ -1040,6 +1049,10 @@ export function TaskView({
       : null
   // A file the lead wrote or pointed at opens in the person's editor, as its changes do.
   const openFile = editor === undefined || snapshot.task.workerId != null ? undefined : (path: string) => editors.open(editor.id, { path })
+  // What may last have rewritten a file it changed without naming it: the last command that ended.
+  const ranLast = changes.open
+    ? (snapshot.items.findLast((item) => item.kind === 'tool_call' && item.content.output !== null)?.id ?? '')
+    : ''
   // The document open beside the thread, as the editor opens it: by its whole path inside the task's folder.
   const docSource = host.doc?.source ?? host.doc?.path
   const docInEditor = docSource === undefined ? null : editorPath(docSource, snapshot.task.worktree)
@@ -2087,6 +2100,7 @@ export function TaskView({
                 return (
                   <ConversationFace
                     host={host}
+                    versionOf={versionOf}
                     className={s.face}
                     composer={composer}
                     // An aside sits under the conversation bar, which shades the thread scrolled beneath it.
@@ -2407,6 +2421,25 @@ export function TaskView({
               }}
               // A markdown file's pictures are read where the task works; a file it links to that isn't in the change opens in the editor.
               markdown={{ image: pictureOf(snapshot.threadId), ...(openFile === undefined ? {} : { open: openFile }) }}
+              // A picture, a PDF, a workbook: as it was before the task, and as it is now.
+              viewer={(file) =>
+                showsFile(file.path) ? (
+                  <FileViewer
+                    key={file.path}
+                    file={
+                      file.status === 'deleted'
+                        ? null
+                        : viewedFile({ threadId: snapshot.threadId, path: file.path, version: `${file.add}:${file.del}:${ranLast}` })
+                    }
+                    before={
+                      file.status === 'added' || file.untouched === true
+                        ? null
+                        : viewedFile({ threadId: snapshot.threadId, path: file.from ?? file.path, side: 'before' })
+                    }
+                    {...(file.status === 'deleted' ? {} : viewedIn(inApp, file.path))}
+                  />
+                ) : null
+              }
               // An editor opens the task's folder there, at the file and its first change.
               actions={
                 <OpenIn

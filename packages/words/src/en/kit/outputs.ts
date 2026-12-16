@@ -414,6 +414,8 @@ interface ChangeViewText {
   show: string
   rendered: string
   renderedTip: string
+  /** A drawing, a table or a notebook, as what it is. */
+  shownTip: string
   changes: string
   changesTip: string
   source: string
@@ -460,6 +462,7 @@ const changeView: ChangeViewText = {
   show: 'Show',
   rendered: 'Rendered',
   renderedTip: 'As a page',
+  shownTip: 'As it looks',
   changes: 'Changes',
   changesTip: 'As a page, with what changed marked',
   source: 'Source',

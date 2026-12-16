@@ -203,7 +203,23 @@ div.made {
   overflow: auto;
   padding: 16px 20px 24px;
 }
+/* a file the host shows itself takes the room there is, and scrolls on its own */
+.code:has(> .viewer) {
+  display: flex;
+  flex-direction: column;
+}
+.viewer {
+  flex: 1 0 420px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 0;
+  border-radius: var(--r);
+  box-shadow: 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
 .fileHead {
+  flex: none;
   display: flex;
   align-items: baseline;
   gap: 10px;

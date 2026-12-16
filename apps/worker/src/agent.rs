@@ -243,6 +243,7 @@ impl AgentConfig {
                     folder_runs: true,
                     ref_puts: true,
                     kept_helpers: true,
+                    file_parts: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),

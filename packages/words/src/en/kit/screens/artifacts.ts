@@ -12,7 +12,7 @@ interface ArtifactsText {
   /** The kind menu's choice of every kind. */
   all: string
   /** Each kind, as the kind menu names those of it. */
-  kindsOf: Readonly<Record<'boards' | 'html' | 'markdown' | 'mermaid' | 'svg' | 'picture', string>>
+  kindsOf: Readonly<Record<'boards' | 'html' | 'markdown' | 'mermaid' | 'svg' | 'picture' | 'file', string>>
   search: string
   /** The field's ×. */
   clear: string
@@ -72,7 +72,15 @@ export const artifacts: ArtifactsText = {
   table: 'The project’s artifacts',
   kind: 'Kind',
   all: 'All kinds',
-  kindsOf: { boards: 'Boards', html: 'Pages', markdown: 'Documents', mermaid: 'Diagrams', svg: 'Drawings', picture: 'Pictures' },
+  kindsOf: {
+    boards: 'Boards',
+    html: 'Pages',
+    markdown: 'Documents',
+    mermaid: 'Diagrams',
+    svg: 'Drawings',
+    picture: 'Pictures',
+    file: 'Files',
+  },
   search: 'Find an artifact',
   clear: 'Clear',
   found: 'Best matches',

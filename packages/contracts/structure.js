@@ -46,6 +46,11 @@ export const structure = {
       purpose:
         'What waits on the person: what a home nudges about, the one rule every place counts, and what stands between a ready change and merging it',
     },
+    {
+      path: 'tables',
+      purpose:
+        'CSV and TSV as both sides read them, from their bytes a row at a time: an entry of its own, so reading one loads nothing else',
+    },
     { path: 'automations', purpose: 'Automations as the window and the coordinator see them, and when one runs' },
     { path: 'canvases', purpose: "A project's canvases, as every side reads them" },
     { path: 'settings', purpose: "The Settings screens' sections by the ids their addresses name" },

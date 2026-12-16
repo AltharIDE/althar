@@ -381,6 +381,8 @@ export const callAccess = {
   ShowEarlier: thread('project.view'),
   GetCanvas: on('canvas')('project.view'),
   ReadPicture: on('picture')('project.view'),
+  ReadFilePiece: thread('project.view'),
+  ReadCanvasPiece: on('canvas')('project.view'),
   ReadCanvasText: on('canvas')('project.view'),
 
   // Talking to agents and steering tasks: one's own, or with Maintain anyone's.

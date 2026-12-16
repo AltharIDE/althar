@@ -2029,6 +2029,21 @@ export const workerExecution = (
           })
         return Effect.tryPromise({ try: () => read(input.path, found.workspaceId), catch: (error) => refused(unavailable(error)) })
       }),
+    readFilePart: ({ path, offset, length, ...input }) =>
+      Effect.suspend(() => {
+        const found = holdAt(input)
+        const refused = (message: string) => new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message })
+        if (found === undefined) return Effect.fail(refused('This task has nothing open on its worker now.'))
+        const { readFilePart, readFile } = found.hold.agent
+        const failing = <A>(read: () => Promise<A>) => Effect.tryPromise({ try: read, catch: (error) => refused(unavailable(error)) })
+        if (readFilePart !== undefined) return failing(() => readFilePart(path, offset, length, found.workspaceId))
+        // A worker from before parts sends a file whole, up to its limit, until the home has brought it to its own release.
+        if (readFile === undefined) return Effect.fail(refused('Update this worker to show its files.'))
+        return Effect.map(
+          failing(() => readFile(path, found.workspaceId)),
+          (file) => ({ bytes: file.bytes.subarray(offset, offset + length), total: file.bytes.length, version: file.sha256 }),
+        )
+      }),
     bringRefs: (input) =>
       Effect.gen(function* () {
         const kept = carried.get(input.worktree) ?? new Map<string, string>()
