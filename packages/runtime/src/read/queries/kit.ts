@@ -372,7 +372,7 @@ export const queriesKit = Effect.gen(function* () {
         partOf: number
       }>`
         SELECT id, kind, product, ref, key, url, snapshot, listening, connection_id, part_of FROM external_links WHERE task_id = ${taskId}
-        ORDER BY created_at`
+        ORDER BY created_at, rowid`
       const issueRows = links.filter((link) => link.kind === 'issue')
       const issueRow = issueRows[0]
       const summaryOf = (issueRow: (typeof links)[number]): IssueSummary | null => {
@@ -479,7 +479,7 @@ export const queriesKit = Effect.gen(function* () {
                   LIMIT 1`
                     const held = pushing?.get(change.url)
                     const pictures = screenshots.get(change.url)
-                    const green = yield* whenGreenOf(change.url)
+                    const green = yield* whenGreenOf(change.url, taskId, `${change.prefix}${change.number}`)
                     const shown = {
                       ...change,
                       ...(held === undefined ? {} : { pushing: held }),

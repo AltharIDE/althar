@@ -706,7 +706,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       const goes = going === 'checks_running' && (yield* ranTooLong(taskId, shown?.head ?? null)) ? null : going
       // Its open errands, and whether one is a merge the person asked for that Althar carries on its own: waiting on checks,
       // however long they run, the queue or its turn. Nothing of it is the person's then, so it is under way, not ready.
-      const errands = yield* errandRecords(task.projectId, { taskId })
+      const errands = yield* errandRecords({ taskId })
       const carried = carriesMerge(errands, shown)
       // Its last agent gone a moment ago, no turn of its cut short and nothing that says why: the next is on its way, as a step
       // is started again or the call that says why comes, not stopped. Sessions reads its card again once the moment is over.
@@ -858,8 +858,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       for (const oldest of settledKinds.keys()) if (settledKinds.size > SETTLED_KEPT) settledKinds.delete(oldest)
       const card = {
         taskId,
-        // In plain words from what Althar knows, and nothing the card's word, chip or checks say already: a ready task's queued
-        // pull request is "In the merge queue" by its word.
+        // One plain line at most, for its card in the coordinator's thread, the board's having none: nothing the card's word, chip
+        // or checks say already, as a ready task's queued pull request is "In the merge queue" by its word.
         errands: errandCardLines(errands, shown, { queueShown: phase === 'ready' }),
         threadId: task.threadId,
         title: task.title,

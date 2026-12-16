@@ -5744,6 +5744,16 @@
             {
               "additionalProperties": true,
               "properties": {
+                "errand": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "head": {
                   "anyOf": [
                     {
@@ -35277,6 +35287,16 @@
         "properties": {
           "commandId": {
             "$ref": "#/$defs/CommandId"
+          },
+          "errand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "press": {
             "type": "string"

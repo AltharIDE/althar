@@ -241,14 +241,23 @@ export const statusOf = (
   const shipping = snapshot.task.shipping ?? null
   const shipAt = shipCalledOff(shipping) ? null : shipping?.at
   // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
+  // Only while its checks still run: passed, it is merging, and the wait is over.
   const lineWaits =
-    shown?.state === 'open' && shown.queued !== true && mergeWaits(shown) && (step === 'checks_running' || step === 'merging')
+    shown?.state === 'open' &&
+    shown.queued !== true &&
+    mergeWaits(shown) &&
+    (step === 'checks_running' || (step === 'merging' && shown.checks?.outcome !== 'passed'))
+  // Every merge it waited for called off, while the read still says it merges: not said any more, from the press on.
+  const lineLeft =
+    step === 'merging' &&
+    snapshot.task.changes.some((one) => one.whenGreen?.state === 'waiting') &&
+    !snapshot.task.changes.some((one) => one.state === 'open' && (one.queued === true || mergeWaits(one)))
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
       : lineWaits
         ? stepText.shipAt.merge
-        : shipCalledOff(shipping)
+        : shipCalledOff(shipping) || lineLeft
           ? undefined
           : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
   switch (status) {
@@ -315,8 +324,8 @@ export const statusOf = (
       if (snapshot.task.folder === 'returning') return { status, state: text.returning }
       // On a step: what it does there, a review while its lead waits included.
       if (doing !== undefined) return { status, state: doing }
-      // Its Ship's merge called off, it stands as its pull request does, open and ready, while the Ship ends.
-      if (shipCalledOff(shipping)) return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
+      // Its merge called off, its Ship's or the line's, it stands as its pull request does, open and ready, while that ends.
+      if (shipCalledOff(shipping) || lineLeft) return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
       // Drafted by the coordinator, or its plan counting down or held: being planned.
       if (phase === 'drafting' || phase === 'planned' || phase === 'held') return { status, state: text.planning }
       // Its lead's session kept, with no turn running: idle; else at work, between agents, or on its way, as the board says.
@@ -792,7 +801,7 @@ export function TaskView({
           waiting: green.waiting,
           back: green.back,
           onPress: (url: string, head: string) => green.press(greenTask, url, head),
-          onLeave: (url: string) => green.leave(greenTask, url),
+          onLeave: (url: string) => green.leave(greenTask, url, greenChanges),
         },
         shipNow({ shipping }, shipPressed, shipRerouted),
         greenChanges ?? [],

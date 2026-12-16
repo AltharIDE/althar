@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 import { placeOf, repositoryOf, viaHost } from './coordinatorPullRequests'
 import { type Happened, labelOf, type SaidStep } from '../../connections/errands/errandNotes'
-import { errandTaskPull } from './errandTask'
+import { errandTaskPulls } from './errandTask'
 import { stepReceipt } from '../../connections/errands/errandReceipts'
 import { taskForWait } from '../../connections/errands/errandTaskWaits'
 import { errandWaitKinds } from '../../connections/errands/errandWaits'
@@ -68,9 +68,18 @@ const taskOf = (projectId: string, name: string | null | undefined) =>
     return ((yield* taskForWait(projectId, bare)) ?? (yield* taskForWait(projectId, slug)))?.id
   })
 
-/** Its task's pull request, as the host has it now; null where there is none, or none to tell from another. */
-const taskPull = (projectId: string, taskId: string, errandId: string) =>
-  errandTaskPull(projectId, taskId, errandId).pipe(Effect.orElseSucceed(() => null))
+/** Its task's pull requests, as their hosts have them now; none where there is none, or one couldn't be read. */
+const taskPulls = (projectId: string, taskId: string, errandId: string) =>
+  errandTaskPulls(projectId, taskId, errandId).pipe(Effect.orElseSucceed(() => []))
+
+/** Several names as people say them: #5 and #30. */
+const listed = (links: ReadonlyArray<{ readonly label: string }>) =>
+  links.length < 2
+    ? (links[0]?.label ?? '')
+    : `${links
+        .slice(0, -1)
+        .map((one) => one.label)
+        .join(', ')} and ${links.at(-1)!.label}`
 
 /**
  * The kinds of wait, as older versions kept them, a pull request read now proves: by name, never by a word inside one
@@ -80,7 +89,7 @@ const OPENED = ['pull_request_opened', 'pr_opened', 'pull_request_open', 'opened
 const MERGED = ['merged', 'pr_merged', 'pull_request_merged', 'task_merged']
 
 /**
- * A merge: done where its pull request merged; ended where it was closed. Met where it is open, not a draft, and every wait
+ * A merge: done where its pull request merged, each of its task's where it names only the task; ended where it was closed. Met where it is open, not a draft, and every wait
  * of the step is an opening of that same pull request: named by its link, number or branch, or by the task it is of. A wait
  * on its checks, its review, or another pull request, an open one doesn't prove.
  */
@@ -93,7 +102,16 @@ const mergeNow = (projectId: string, errandId: string, step: KeptStep) =>
       change = yield* viaHost(place.host.change(place.repository, place.number))
     } else {
       task = (yield* taskOf(projectId, step.taskId)) ?? (yield* taskOf(projectId, step.target))
-      if (task !== undefined) change = (yield* taskPull(projectId, task, errandId))?.change ?? null
+      if (task !== undefined) {
+        const pulls = yield* taskPulls(projectId, task, errandId)
+        // Several merge one after another: done once all are in, and until then none of them says more.
+        if (pulls.length > 1) {
+          if (pulls.some((one) => one.change.state !== 'merged')) return NOT
+          const links = pulls.map((one) => pullSaid(one.change))
+          return done(`${listed(links)} merged already`, links)
+        }
+        change = pulls[0]?.change ?? null
+      }
     }
     if (change === null) return NOT
     const link = pullSaid(change)
@@ -131,11 +149,12 @@ const tagNow = (projectId: string, errandId: string, step: KeptStep) =>
     const where = repository.path.join('/')
     const named = typeof request.commit === 'string' && request.commit.trim() !== '' ? request.commit.trim() : null
     const waits = waitsOf(step)
+    /** A task's merge in this tag's repository, once all the task's pull requests are in: the last, where it has several there. */
     const landed = (taskId: string) =>
       Effect.gen(function* () {
-        const pull = yield* taskPull(projectId, taskId, errandId)
-        if (pull?.change.state !== 'merged' || pull.host.product !== host.product || pull.repository.path.join('/') !== where) return null
-        return pull
+        const pulls = yield* taskPulls(projectId, taskId, errandId)
+        if (pulls.some((one) => one.change.state !== 'merged')) return null
+        return pulls.findLast((one) => one.host.product === host.product && one.repository.path.join('/') === where) ?? null
       })
     /** The commit a task's merge landed: undefined until the host says which, as push_tag refuses to guess. */
     const landedCommit = (task: string) =>
@@ -168,8 +187,9 @@ const tagNow = (projectId: string, errandId: string, step: KeptStep) =>
     for (const wait of waits) {
       if (!MERGED.includes(kindOf(wait))) continue
       const task = yield* taskOf(projectId, wait.target)
-      const pull = task === undefined ? null : yield* taskPull(projectId, task, errandId)
-      if (pull?.change.state === 'closed') {
+      const pull =
+        task === undefined ? undefined : (yield* taskPulls(projectId, task, errandId)).find((one) => one.change.state === 'closed')
+      if (pull !== undefined) {
         const link = pullSaid(pull.change)
         return ended(`${link.label} was closed without merging`, 'Ask again once it merges.', [link])
       }
