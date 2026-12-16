@@ -114,6 +114,7 @@ Beside `main.ts`, `src/main/` holds only `boot.ts`, where Electron starts it. Ev
 | `runtimeProcess/` | The runtime's utility process: started and restarted, its attention over the API, a store it can't serve, whether the computer is online |
 | `diagnostics/` | This launch as its logs tell it, the thread running late, crash reports and usage data |
 | `places/` | Where Althar keeps things and what the window is handed: the profile, logs and task folders, the window's own folder, folder and file grants, pictures by digest |
+| `files/` | The files a thread or an artifact shows, streamed from the window's home to its viewer a piece at a time (`althar-file:`, `serveFile.ts`), a HEIC photo as a JPEG by macOS' own converter (`heic.ts`), and the viewer's own code, served to the workers it runs in so the page's policy holds for them (`althar-viewer:`, `viewerCode.ts`) |
 | `system/` | What only main can reach of the system: the window's asks of it, the app's icon and the icons to choose from, the clipboard, alert sounds, dictation's microphone and speech process, the keychain secrets are sealed with |
 | `quit/`, `updates/` | Quitting with work under way; updates and the updater wired to Electron |
 | `browser/`, `canvases/`, `computer/`, `homes/`, `report/` | The pages beside the conversations and agents' screenshots; the canvases; computer use; homes on other computers, workers over SSH and a worker's run seen from the window; Report a problem |

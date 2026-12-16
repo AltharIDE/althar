@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { assetName, documents, withoutUnused } from '../src/vite'
+import { assetName, documents, licences, withoutUnused } from '../src/vite'
 
 const [leavesOut, settles] = documents()
 const transform = leavesOut!.transform!
@@ -58,5 +58,30 @@ describe("what a build is told of the engines' files", () => {
     expect(config.optimizeDeps.exclude).toContain('pdfjs-dist')
     expect(config.worker.format).toBe('es')
     expect(config.worker.plugins().map(({ name }) => name)).toEqual([leavesOut!.name])
+  })
+})
+
+describe('the licences of what ships', () => {
+  it("are the engines', each face's, the decoders' and those of the code adapted from others, each once", () => {
+    const all = licences()
+    for (const name of [
+      '@betteroffice/docx/LICENSE',
+      '@betteroffice/fonts/LICENSES/OFL-Carlito.txt',
+      '@betteroffice/fonts/LICENSES/MIT-wuff.txt',
+      'pdfjs-dist/LICENSE',
+      'pdfjs-dist/wasm/LICENSE_OPENJPEG',
+      'pdfjs-dist/standard_fonts/LICENSE_FOXIT',
+      't3code.txt',
+      'opencode.txt',
+    ])
+      expect(all).toContain(`${name}\n`)
+    const texts = all.split(`\n${'-'.repeat(80)}\n\n`).map((one) => one.slice(one.indexOf('\n\n')))
+    expect(new Set(texts).size).toBe(texts.length)
+  })
+
+  it('go out with the build, in one file', () => {
+    const files: Array<{ readonly fileName: string; readonly source: string }> = []
+    settles!.generateBundle!.call({ emitFile: (file) => files.push(file) })
+    expect(files).toEqual([{ type: 'asset', fileName: 'assets/documents-licences.txt', source: licences() }])
   })
 })

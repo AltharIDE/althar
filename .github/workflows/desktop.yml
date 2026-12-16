@@ -19,6 +19,7 @@ on:
         'packages/contracts/**',
         'packages/words/**',
         'packages/transport-node/**',
+        'packages/documents/**',
         'packages/domain/**',
         'packages/persistence-sqlite/**',
         'packages/provider-adapters/**',

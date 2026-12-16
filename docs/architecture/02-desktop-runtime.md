@@ -664,6 +664,7 @@ apps/
   site/
 packages/
   contracts/              # versioned client/runtime schemas
+  documents/              # reads files for the viewer, each engine in a worker
   domain/                 # entities, commands, policies, projections
   runtime/                # composition root, the workflow, Althar's tools
   persistence-sqlite/
