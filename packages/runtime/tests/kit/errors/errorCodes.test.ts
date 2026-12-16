@@ -129,6 +129,7 @@ const MADE = new Set([
   'InstructionsRefused',
   'SkillRefused',
   'PlacementRefused',
+  'WorkerRemoveRefused',
   // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.
   'CloudRefused',
   // Made by the host that runs the relay, of what it couldn't keep in its profile.
