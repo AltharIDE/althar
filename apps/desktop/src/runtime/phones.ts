@@ -206,7 +206,10 @@ type NetworkListener = Effect.Success<ReturnType<Host['listenNetwork']>>
 export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
   Effect.gen(function* () {
     let open: { readonly scope: Scope.Closeable; readonly name: string; readonly listener: NetworkListener; installed: string } | undefined
-    /** Whether phones are let in, as last asked: what a certificate for a new name opens the listener again by. */
+    /**
+     * Whether phones are let in, as the person last set it: while it is, each look opens the listener where it isn't
+     * open, as after it couldn't open again at a new name.
+     */
     let wanted = false
     // The switch and the certificate served one at a time, so neither opens a listener the other has just shut.
     const one = yield* Semaphore.make(1)
@@ -244,7 +247,9 @@ export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
         .withPermits(1)(
           Effect.suspend(() => {
             const was = open
-            if (was === undefined || !wanted) return Effect.void
+            if (!wanted) return Effect.void
+            // Wanted and not open, as where it couldn't open again at a new name or as the app started: tried again.
+            if (was === undefined) return start
             if (was.name !== current.name) return Effect.andThen(close, start)
             if (was.installed === current.certificate) return Effect.void
             return was.listener
@@ -257,10 +262,13 @@ export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
     const change = (on: boolean) =>
       one.withPermits(1)(
         Effect.suspend(() => {
-          wanted = on
+          // Wanted once let in, so a listener that fails to open as asked isn't opened later behind the person's back;
+          // not wanted at once as they let phones out.
+          if (!on) wanted = false
           return on
             ? start.pipe(
                 Effect.andThen(keepSetting(profile, true)),
+                Effect.tap(() => Effect.sync(() => void (wanted = true))),
                 Effect.tapError(() => close),
               )
             : close.pipe(

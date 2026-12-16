@@ -390,6 +390,29 @@ describe('secure bootstrap and device keys', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('lets a connection still in its handshake go as its request is cancelled, with its agent still held', () =>
+    Effect.gen(function* () {
+      const accepted = yield* Deferred.make<void>()
+      const gone = yield* Deferred.make<void>()
+      const silent = createNetServer((socket) => {
+        Deferred.doneUnsafe(accepted, Exit.void)
+        socket.resume()
+        socket.once('close', () => Deferred.doneUnsafe(gone, Exit.void))
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => silent.close()))
+      const address = silent.address()
+      if (address === null || typeof address === 'string') throw new Error('No fixture port')
+      const origin = `https://127.0.0.1:${address.port}`
+      // Its deadline never comes, and its agent stays: only the cancelled request lets the connection go.
+      const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Effect.never))
+      const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent))
+      yield* Deferred.await(accepted)
+      yield* Fiber.interrupt(asking)
+      yield* Deferred.await(gone)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('lets a handshake go at its deadline, with its agent still held', () =>
     Effect.gen(function* () {
       const accepted = yield* Deferred.make<void>()

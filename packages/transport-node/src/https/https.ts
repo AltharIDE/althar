@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual, X509Certificate } from 'node:crypto'
+import type { ClientRequest } from 'node:http'
 import { Agent, request } from 'node:https'
 import type { Duplex } from 'node:stream'
 import type { ConnectionOptions, TLSSocket } from 'node:tls'
@@ -73,6 +74,11 @@ export interface HomeDial {
 /** How long a pinned connection's TLS handshake may take, from its start, before it is let go. */
 const HANDSHAKE_TIMEOUT = 10_000
 
+/** Node's agent as a request reaches it, which its types leave out. */
+interface AddsRequests {
+  addRequest: (request: ClientRequest, options: object) => void
+}
+
 type Connect = (options: ConnectionOptions, made?: (error: Error | null, socket?: Duplex) => void) => Duplex | undefined
 
 /** Node's own connection, with its TLS options and the origin's server name, to another address. */
@@ -101,10 +107,23 @@ const pinning = (agent: Agent, pin: Buffer, now: () => number, deadline: (late: 
     handshaking.clear()
     destroy()
   }
+  // The request a connection is made for, as Node makes it while the request is added: cancelling the request lets the
+  // connection go too, which Node, handing a request its connection only once the handshake ends, can't close itself.
+  let asking: ClientRequest | undefined
+  const addRequest = (agent as unknown as AddsRequests).addRequest.bind(agent)
+  ;(agent as unknown as AddsRequests).addRequest = (request, options) => {
+    asking = request
+    try {
+      addRequest(request, options)
+    } finally {
+      asking = undefined
+    }
+  }
   const connection = agent.createConnection.bind(agent) as Connect
   ;(agent as { createConnection: Connect }).createConnection = (options, made) => {
     const socket = connection({ ...options, rejectUnauthorized: false, checkServerIdentity: () => undefined }) as TLSSocket
     handshaking.add(socket)
+    const request = asking
     let settled = false
     const settle = (error: Error | null, handed?: Duplex) => {
       if (settled) return
@@ -118,6 +137,18 @@ const pinning = (agent: Agent, pin: Buffer, now: () => number, deadline: (late: 
       settle(new Error('The home did not finish its secure handshake.'))
       socket.destroy()
     })
+    if (request !== undefined) {
+      // A request cancelled before it has a connection says so to nothing: Node only marks it, for when one comes.
+      const cancel = request.destroy.bind(request)
+      request.destroy = (error?: Error) => {
+        cancel(error)
+        if (!settled) {
+          settle(error ?? new Error('The request was cancelled before its secure handshake ended.'))
+          socket.destroy()
+        }
+        return request
+      }
+    }
     socket.once('error', (error) => settle(error))
     socket.once('close', () => settle(new Error('The connection closed before its secure handshake ended.')))
     socket.once('secureConnect', () => {

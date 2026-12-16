@@ -222,4 +222,38 @@ describe('This Mac letting phones in', () => {
       expect(yield* savedSetting(profile)).toBe(false)
     }).pipe(Effect.scoped),
   )
+
+  effect.effect('opens the listener on a later look where it couldn’t open again at a new name', () =>
+    Effect.gen(function* () {
+      const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+      yield* phoneHost('fedora.home.arpa')
+      yield* TestClock.setTime(Date.parse('2026-01-05T09:00:00Z'))
+      yield* keepSetting(profile, true)
+      const origins: string[] = []
+      let open = 0
+      const host = {
+        listenNetwork: (options: { origin: string }) =>
+          Effect.gen(function* () {
+            origins.push(options.origin)
+            // Its port is taken the first time it opens again at the new name.
+            if (origins.length === 2) return yield* Effect.fail(new Error('taken'))
+            open++
+            yield* Effect.addFinalizer(() => Effect.sync(() => void open--))
+            return { port: 6769, useCertificate: () => Effect.void }
+          }),
+        phones: () => Effect.void,
+      } as unknown as Host
+      const tls = yield* phonesTls(profile)
+      yield* phonesIn(profile, host, tls)
+      process.env.ALTHAR_PHONE_HOST = 'office.home.arpa'
+      yield* TestClock.adjust('12 hours')
+      yield* Effect.promise(() => waitFor(() => origins.length === 2))
+      expect(open).toBe(0)
+      // Phones are still let in: the next look opens it.
+      yield* TestClock.adjust('12 hours')
+      yield* Effect.promise(() => waitFor(() => origins.length === 3 && open === 1))
+      expect(origins).toEqual(['https://fedora.home.arpa:6769', 'https://office.home.arpa:6769', 'https://office.home.arpa:6769'])
+      expect(yield* savedSetting(profile)).toBe(true)
+    }).pipe(Effect.scoped),
+  )
 })
