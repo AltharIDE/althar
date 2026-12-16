@@ -323,8 +323,8 @@ const keep = (key: string, kept: ReadonlyArray<KeptImage>) => {
   void draftImages.write(key, kept).catch(() => written.delete(key))
 }
 
-/** How long a message waits for the images its draft kept to be read, at most. */
-const KEPT_WAIT = 2000
+/* The drafts whose message was sent before their kept images were read: those are forgotten as they arrive. */
+const sentEarly = new Set<string>()
 
 /* The drafts whose kept images this window has read (or found none of): until then what it holds isn't written over them. */
 const loaded = new Set<string>()
@@ -341,24 +341,23 @@ export function useAttachments(
   const setWaiting = (change: (now: ReadonlyArray<Waiting>) => ReadonlyArray<Waiting>) => setDraftImages(key, change)
   const setFiles = (change: (now: ReadonlyArray<WaitingFile>) => ReadonlyArray<WaitingFile>) => setDraftFiles(key, change)
   const [note, setNote] = useState<string | null>(null)
-  // Until the images kept with the draft are read, a message can't go: they are part of it.
-  const [, setLoading] = useState(!loaded.has(key))
 
   // The images the draft held when the window last closed, with their marks: back once, as the window first shows the draft.
   // What was added while they were read goes after them, and none is lost to the other.
   useEffect(() => {
     if (loaded.has(key)) return
-    // Nothing waits on storage that doesn't answer: after a while the draft goes without what it kept.
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const gone = new Promise<ReadonlyArray<KeptImage>>((resolve) => (timer = setTimeout(() => resolve([]), KEPT_WAIT)))
-    void Promise.race([draftImages.read(key).catch(() => []), gone]).then((kept) => {
-      clearTimeout(timer)
-      loaded.add(key)
-      const back = kept.slice(0, Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)).map(waitingFrom)
-      if (back.length > 0) setWaiting((now) => [...back, ...now])
-      else if (draftOf(key).images.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
-      setLoading(false)
-    })
+    void draftImages
+      .read(key)
+      .catch(() => [])
+      .then((kept) => {
+        loaded.add(key)
+        // Its message went before they were read: they were part of a draft that is sent, and are forgotten with it.
+        const sentFirst = sentEarly.delete(key)
+        const back = sentFirst ? [] : kept.slice(0, Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)).map(waitingFrom)
+        if (sentFirst && kept.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
+        else if (back.length > 0) setWaiting((now) => [...back, ...now])
+        else if (draftOf(key).images.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for a draft, whatever else changes
   }, [key])
   // Images with marks that no drawing is on its way to (kept from before, or put back by Undo after their drawing was dropped): drawn.
@@ -519,10 +518,6 @@ export function useAttachments(
 
   const take = (receiver: Receiver, readingCrop = false): Outgoing | null => {
     if (waiting.length > 0 && receiver.takes === false) return null
-    if (!loaded.has(key)) {
-      setNote(text.stillReading)
-      return null
-    }
     // More than a message carries, as after one given back beside others added meanwhile: none is dropped, and the person picks.
     if (waiting.length > MESSAGE_IMAGES.count) {
       setNote(text.tooMany)
@@ -584,6 +579,7 @@ export function useAttachments(
     props,
     take,
     clear: () => {
+      if (!loaded.has(key)) sentEarly.add(key)
       setNote(null)
       setWaiting(() => [])
       setFiles(() => [])

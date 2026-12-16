@@ -666,32 +666,26 @@ describe('marking up an image waiting in a composer', () => {
     await waitFor(() => expect(result.current.take(claude)).toMatchObject({ sent: [{ data: Buffer.from(marked).toString('base64') }] }))
   })
 
-  it('keeps the images kept with a draft when one is added while they are read, and holds the message back until they are', async () => {
+  const savedImage = {
+    name: 'old.png',
+    mediaType: 'image/png',
+    data: Buffer.from(original).toString('base64'),
+    digest: digest(original),
+    bytes: original.length,
+    width: 640,
+    height: 400,
+    marks: [box],
+  }
+
+  it('keeps the images kept with a draft when one is added while they are read: both are there, the kept ones first', async () => {
     const key = fresh('mark-13')
     let arrive: (kept: Awaited<ReturnType<typeof draftImages.read>>) => void = () => undefined
     kept.set(key, new Promise((resolve) => (arrive = resolve)))
     const { result } = renderHook(() => useAttachments(key, noFiles, asIs, drawnAs))
     act(() => result.current.props(claude).onAddFiles([fileOf(original, 'new.png')]))
     await waitFor(() => expect(result.current.props(claude).images[0]?.src).toBeDefined())
-    // Nothing goes without the images the draft holds.
-    let early: ReturnType<typeof result.current.take> = null
-    act(() => {
-      early = result.current.take(claude)
-    })
-    expect(early).toBeNull()
-    expect(result.current.props(claude).fileNote).toBe(text.stillReading)
-    const saved = {
-      name: 'old.png',
-      mediaType: 'image/png',
-      data: Buffer.from(original).toString('base64'),
-      digest: digest(original),
-      bytes: original.length,
-      width: 640,
-      height: 400,
-      marks: [box],
-    }
     vi.mocked(draftImages.write).mockClear()
-    await act(async () => arrive([saved]))
+    await act(async () => arrive([savedImage]))
     await waitFor(() => expect(result.current.props(claude).images.map((one) => one.name)).toEqual(['old.png', 'new.png']))
     await waitFor(() =>
       expect(draftImages.write).toHaveBeenLastCalledWith(key, [
@@ -699,19 +693,25 @@ describe('marking up an image waiting in a composer', () => {
         expect.objectContaining({ name: 'new.png' }),
       ]),
     )
-    await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
   })
 
-  it('goes without the images its draft kept where storage never answers, rather than holding the message back for good', async () => {
+  it('sends at once while the images kept with the draft are read, and forgets them as they arrive: they were not in the message', async () => {
     const key = fresh('mark-14')
-    kept.set(key, new Promise(() => undefined))
+    let arrive: (kept: Awaited<ReturnType<typeof draftImages.read>>) => void = () => undefined
+    kept.set(key, new Promise((resolve) => (arrive = resolve)))
     const { result } = renderHook(() => useAttachments(key, noFiles, asIs, drawnAs))
-    let early: ReturnType<typeof result.current.take> = null
+    // Nothing is held back for them.
+    let outgoing: ReturnType<typeof result.current.take> = null
     act(() => {
-      early = result.current.take(claude)
+      outgoing = result.current.take(claude)
     })
-    expect(early).toBeNull()
-    await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
+    expect(outgoing).toMatchObject({ sent: [], pictures: [] })
+    act(() => result.current.clear())
+    vi.mocked(draftImages.write).mockClear()
+    await act(async () => arrive([savedImage]))
+    // Not in the next draft; and the store is told to forget them.
+    await waitFor(() => expect(draftImages.write).toHaveBeenCalledWith(key, []))
+    expect(result.current.props(claude).images).toEqual([])
   })
 
   it('holds it back, saying why, where its marks couldn’t be drawn in', async () => {
