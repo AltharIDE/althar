@@ -38,6 +38,8 @@ export type Services = Layer.Services<ReturnType<typeof connection>> | DevicePai
 export interface HomeCertificate {
   readonly certificate: Buffer
   readonly key: Buffer
+  /** The certificate of the home's own authority that signed it, PEM, where one did: pairing codes carry it as clients' root. */
+  readonly authority?: Buffer
 }
 
 /** The home's listener, open: its port, and the certificate it serves made again, from the same key, before it ends. */
@@ -56,6 +58,7 @@ export interface NetworkApiOptions {
   readonly port: number
   readonly certificate: Buffer
   readonly key: Buffer
+  readonly authority?: Buffer
   readonly version: string
   readonly approvalCredentials?: ApprovalCredentials
 }
@@ -432,22 +435,24 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<Networ
     const address = server.address()
     if (address === null || typeof address === 'string') return yield* rejected()
     if (given.port === 0 && origin.port === '0') origin.port = String(address.port)
-    // Pairing codes made from now carry where phones reach the home, its key's pin, and the certificate it serves.
-    const reach = (certificate: Buffer) =>
+    // Pairing codes made from now carry where phones reach the home, its key's pin, the certificate it serves, and the
+    // authority that signed it, where one did.
+    const reach = (served: HomeCertificate) =>
       pairings.reachable({
         origin: origin.origin,
-        tlsKeyPin: tlsPublicKeyPin(certificate),
-        tlsCertificate: new X509Certificate(certificate).raw.toString('base64url'),
+        tlsKeyPin: tlsPublicKeyPin(served.certificate),
+        tlsCertificate: new X509Certificate(served.certificate).raw.toString('base64url'),
+        ...(served.authority === undefined ? {} : { tlsAuthority: new X509Certificate(served.authority).raw.toString('base64url') }),
       })
     const pin = tlsPublicKeyPin(given.certificate)
-    yield* reach(given.certificate)
+    yield* reach(given)
     yield* Effect.addFinalizer(() => pairings.reachable(null))
     const useCertificate = (renewed: HomeCertificate) =>
       Effect.gen(function* () {
         // Another key would turn every paired client away: only the same key's certificate is served.
         if (tlsPublicKeyPin(renewed.certificate) !== pin) return yield* rejected()
         server.setSecureContext({ ...SERVED, cert: renewed.certificate, key: renewed.key })
-        yield* reach(renewed.certificate)
+        yield* reach(renewed)
       }).pipe(Effect.catchDefect(() => rejected()))
     return { port: address.port, useCertificate }
   }).pipe(Effect.mapError(() => rejected()))

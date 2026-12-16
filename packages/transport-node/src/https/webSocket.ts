@@ -29,10 +29,11 @@ export const webSocketPort = (socket: WebSocket) => {
   return streamPort({ readable: duplex, writable: duplex })
 }
 
-/** A saved connection trusts its home by the pin, the certificate it was paired with beside it where it kept one. */
-const trustOf = (target: HttpsHomeTarget) => ({
+/** How a saved connection trusts its home: the roots and pin it was paired with, its authority among them where it had one. */
+const trustOf = (target: HttpsHomeTarget, tlsCertificate: string) => ({
   tlsKeyPin: target.tlsKeyPin,
-  ...(target.tlsCertificate === undefined ? {} : { tlsCertificate: target.tlsCertificate }),
+  tlsCertificate,
+  ...(target.tlsAuthority === undefined ? {} : { tlsAuthority: target.tlsAuthority }),
 })
 
 const deviceProof = (
@@ -42,7 +43,12 @@ const deviceProof = (
 ) =>
   Effect.gen(function* () {
     const origin = httpsOrigin(target.origin)
-    const agent = yield* homeHttpsAgent(origin, trustOf(target), dial)
+    if (target.tlsCertificate === undefined)
+      return yield* transportError(
+        'InvalidConnection',
+        'This saved connection needs the home’s certificate. Pair it again with a new code.',
+      )
+    const agent = yield* homeHttpsAgent(origin, trustOf(target, target.tlsCertificate), dial)
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
       yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.homeId, deviceId: target.deviceId }),
     ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The home returned an invalid device challenge.')))
@@ -81,7 +87,8 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
       const url = new URL(path, origin)
       const wait = Effect.scoped(
         Effect.gen(function* () {
-          const secure = yield* homeHttpsAgent(origin, trustOf(target))
+          if (target.tlsCertificate === undefined) return yield* transportError('ApprovalUnavailable', 'Pair this home again.')
+          const secure = yield* homeHttpsAgent(origin, trustOf(target, target.tlsCertificate))
           const code = url.hash.slice(1)
           for (;;) {
             const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ state: Schema.Literals(['pending', 'refused', 'accepted']) }))(
@@ -102,10 +109,26 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
     }).pipe(Effect.mapError(() => transportError('ApprovalUnavailable', 'This home could not open a security-key confirmation.'))),
   )
 
-/** A connection to a home's API, at its origin, or through its relay with `dial` and the home's relay name as the origin. */
-export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1], dial?: HomeDial) =>
+/** A home reached through Althar's relay: by one of its relay names, dialled at that name's nodes. */
+export interface RelayRoute {
+  readonly name: string
+  readonly dial: HomeDial
+}
+
+/**
+ * A connection to a home's API, at its origin, or through its relay: the relay's name its origin, dialled at its nodes,
+ * and the certificate checked for the home's own name, the one it was paired at.
+ */
+export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1], relay?: RelayRoute) =>
   Effect.gen(function* () {
-    const { origin, agent, authorization } = yield* deviceProof(target, sign, dial)
+    const routed =
+      relay === undefined
+        ? { target, dial: undefined }
+        : {
+            target: { ...target, origin: `https://${relay.name}` },
+            dial: { ...relay.dial, homeName: new URL(httpsOrigin(target.origin)).hostname },
+          }
+    const { origin, agent, authorization } = yield* deviceProof(routed.target, sign, routed.dial)
     const opened = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: (signal) =>
@@ -209,7 +232,7 @@ export const openHomeConnection = (
   const relays = target.relays ?? []
   const direct = openHttpsConnection(target, sign)
   if (relays.length === 0) return direct
-  const through = (name: string) => openHttpsConnection({ ...target, origin: `https://${name}` }, sign, nodes(name))
+  const through = (name: string) => openHttpsConnection(target, sign, { name, dial: nodes(name) })
   return relays.reduce(
     (tried, name) => Effect.catch(tried, () => through(name)),
     direct.pipe(

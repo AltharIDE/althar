@@ -2,7 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { networkInterfaces, hostname } from 'node:os'
 import { join } from 'node:path'
 
-import { issueCertificate, newKey } from '@althar/transport-node'
+import { issueCertificate, newAuthority, newKey } from '@althar/transport-node'
 import { Schema } from 'effect'
 
 import { privateDirectory, readPrivate, writePrivate } from '../../kit/files/privateFiles'
@@ -71,14 +71,8 @@ export const workerAuthority = async (profile: string, now: number): Promise<Wor
       )
     }
   }
-  const authority = newKey()
-  const certificate = issueCertificate({
-    name: 'Althar home workers',
-    publicKey: authority.publicKey,
-    use: { kind: 'authority' },
-    selfKey: authority.key,
-    now,
-  })
+  const authority = newAuthority('Althar home workers', now)
+  const certificate = authority.certificate
   const serving = newKey()
   const home = {
     certificate: issueCertificate({

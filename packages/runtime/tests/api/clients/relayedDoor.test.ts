@@ -5,7 +5,7 @@ import { request, type Agent } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type Duplex, duplexPair } from 'node:stream'
-import { connect, type PeerCertificate, type TLSSocket } from 'node:tls'
+import { checkServerIdentity, connect, type PeerCertificate, type TLSSocket } from 'node:tls'
 
 import { API_VERSION, type HttpsHomeTarget, type PairingCode, relayHomeName } from '@althar/contracts'
 import { isoAfter, waitFor } from '@althar/testing'
@@ -20,6 +20,7 @@ import {
   openHttpsConnection,
   relayKey,
   type RelayLinkEvent,
+  authoritySignedCertificate,
   selfSignedCertificate,
   signDeviceMessage,
   tlsPublicKeyPin,
@@ -133,7 +134,7 @@ const relayed = (
   })
 
 const through = (target: HttpsHomeTarget, device: DeviceKey, name: string, dial: HomeDial) =>
-  openHttpsConnection({ ...target, origin: `https://${name}` }, (message) => signDeviceMessage(device.privateKey, message), dial)
+  openHttpsConnection(target, (message) => signDeviceMessage(device.privateKey, message), { name, dial })
 
 /** A bare request through the relay: its status, 101 for an upgrade, or 0 where the connection was dropped. */
 const probe = (origin: string, agent: Agent, path: string, method = 'GET', headers: Record<string, string> = {}, body?: string) =>
@@ -182,7 +183,9 @@ describe('phones in through the relay', () => {
         const { target, device } = yield* paired(lan)
         const node = yield* aNode
         const { name, dial, served } = yield* relayed(node)
-        const renewed = selfSignedCertificate('Althar renewed', ['localhost'], Date.now(), key.toString())
+        // Made again from the same key by the authority the phone took as its root (the fixture's certificate is one).
+        const authority = { certificate: certificate.toString(), key: key.toString() }
+        const renewed = authoritySignedCertificate('Althar renewed', ['127.0.0.1', 'localhost'], Date.now(), authority, key.toString())
         yield* served.useCertificate({ certificate: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
         const other = selfSignedCertificate('Althar renewed', ['localhost'], Date.now())
         yield* Effect.flip(served.useCertificate({ certificate: Buffer.from(other.certificate), key: Buffer.from(other.key) }))
@@ -190,7 +193,13 @@ describe('phones in through the relay', () => {
         const peer = yield* Effect.promise(
           () =>
             new Promise<Buffer>((resolve, reject) => {
-              const socket = connect({ host: dial.host, port: dial.port, servername: name, rejectUnauthorized: false }, () => {
+              // Verified as the phone does: to its root, for the home's own name, whatever name routes it.
+              const home = new URL(target.origin).hostname
+              const checked = {
+                ca: certificate,
+                checkServerIdentity: (_name: string, peer: PeerCertificate) => checkServerIdentity(home, peer),
+              }
+              const socket = connect({ host: dial.host, port: dial.port, servername: name, ...checked }, () => {
                 resolve(socket.getPeerX509Certificate()?.raw ?? Buffer.alloc(0))
                 socket.destroy()
               })
@@ -230,7 +239,9 @@ describe('phones in through the relay', () => {
           const node = yield* aNode
           const { name, dial } = yield* relayed(node)
           const origin = `https://${name}`
-          const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }, dial)
+          const trust = { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }
+          // The certificate names the home's own address, the one it was paired at; the relay's name only routes.
+          const agent = yield* homeHttpsAgent(origin, trust, { ...dial, homeName: new URL(target.origin).hostname })
           const json = { 'content-type': 'application/json' }
           assert.strictEqual(yield* probe(origin, agent, '/v1/info'), 404)
           assert.strictEqual(yield* probe(origin, agent, '/v1/pairing/complete', 'POST', json, '{}'), 404)

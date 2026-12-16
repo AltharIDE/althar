@@ -69,6 +69,12 @@ describe('This Mac letting phones in', () => {
       yield* TestClock.setTime(Date.parse('2026-01-05T09:00:00Z'))
       const first = yield* tlsFor(profile, 'fedora.home.arpa')
       expect(endOf(first) - startOf(first)).toBeLessThanOrEqual(825 * DAY)
+      // Signed by the home's own authority for clients, made with it and kept beside the key.
+      const authority = new X509Certificate(first.authority?.certificate ?? '')
+      expect(authority.ca).toBe(true)
+      expect(authority.subject).toBe('CN=Althar home clients')
+      expect(new X509Certificate(first.certificate).checkIssued(authority)).toBe(true)
+      expect(new X509Certificate(first.certificate).verify(authority.publicKey)).toBe(true)
       // Four months and a day before it ends, it is kept.
       yield* TestClock.setTime(endOf(first) - 121 * DAY)
       expect((yield* tlsFor(profile, 'fedora.home.arpa')).certificate).toBe(first.certificate)
@@ -79,18 +85,25 @@ describe('This Mac letting phones in', () => {
       expect(renewed.key).toBe(first.key)
       expect(tlsPublicKeyPin(renewed.certificate)).toBe(tlsPublicKeyPin(first.certificate))
       expect(endOf(renewed)).toBeGreaterThan(endOf(first) + 200 * DAY)
+      // By the same authority, which a paired client took as its root.
+      expect(renewed.authority).toEqual(first.authority)
+      expect(new X509Certificate(renewed.certificate).verify(authority.publicKey)).toBe(true)
       // And it is what is kept, for the next start.
       expect((yield* tlsFor(profile, 'fedora.home.arpa')).certificate).toBe(renewed.certificate)
     }),
   )
 
-  effect.effect('makes one into 2049 at a .local name and keeps it, and makes it again short-lived at any other name', () =>
+  effect.effect('makes one self-signed into 2049 at a .local name and keeps it, and makes it again by its authority at any other', () =>
     Effect.gen(function* () {
       const now = Date.parse('2026-01-05T09:00:00Z')
       yield* TestClock.setTime(now)
       const made = yield* tlsFor(mkdtempSync(join(tmpdir(), 'althar-phones-')), 'studio-mac.local')
-      // At a .local name, a new home's runs into 2049 too, for clients that trust it by its bytes.
+      // At a .local name, a new home's runs into 2049 too, for clients that trust it by its bytes, signed by itself.
       expect(new Date(endOf(made)).getUTCFullYear()).toBe(2049)
+      expect(made.authority).toBeUndefined()
+      const own = new X509Certificate(made.certificate)
+      expect(own.issuer).toBe(own.subject)
+      expect(own.verify(own.publicKey)).toBe(true)
       const publicKey = new X509Certificate(made.certificate).publicKey.export({ type: 'spki', format: 'der' })
       const certificate = issueCertificate({
         name: 'Althar on studio-mac.local',
@@ -112,7 +125,18 @@ describe('This Mac letting phones in', () => {
         const read = yield* tlsFor(profile, name)
         expect(read.certificate === certificate).toBe(kept)
         expect(read.key).toBe(made.key)
+        expect(read.authority === undefined).toBe(kept)
       }
+      // A short-lived certificate that signs itself, as one made before the home's authority, is made again by it too.
+      const short = issueCertificate({
+        name: 'Althar on fedora.home.arpa',
+        publicKey,
+        use: { kind: 'server', hosts: ['fedora.home.arpa', 'localhost'] },
+        selfKey: made.key,
+        now,
+        until: new Date(now + 300 * DAY),
+      })
+      expect(tlsDue({ name: 'fedora.home.arpa', certificate: short, key: made.key }, 'fedora.home.arpa', now)).toBe(true)
     }),
   )
 
@@ -135,13 +159,17 @@ describe('This Mac letting phones in', () => {
       yield* phoneHost('fedora.home.arpa')
       yield* TestClock.setTime(Date.parse('2026-01-05T09:00:00Z'))
       yield* keepSetting(profile, true)
-      const listened: Array<{ origin: string; certificate: string }> = []
+      const listened: Array<{ origin: string; certificate: string; authority?: string }> = []
       const served: string[] = []
       let refusals = 1
       const host = {
-        listenNetwork: (options: { origin: string; certificate: Buffer }) =>
+        listenNetwork: (options: { origin: string; certificate: Buffer; authority?: Buffer }) =>
           Effect.sync(() => {
-            listened.push({ origin: options.origin, certificate: options.certificate.toString() })
+            listened.push({
+              origin: options.origin,
+              certificate: options.certificate.toString(),
+              ...(options.authority === undefined ? {} : { authority: options.authority.toString() }),
+            })
             return {
               port: 6769,
               useCertificate: (renewed: { certificate: Buffer }) =>
@@ -155,6 +183,9 @@ describe('This Mac letting phones in', () => {
       yield* tls.serving((current) => Effect.sync(() => void relayed.push(current.certificate)))
       yield* phonesIn(profile, host, tls)
       expect(listened.map((given) => given.origin)).toEqual(['https://fedora.home.arpa:6769'])
+      // Its pairing codes carry the authority that signed it, as clients' root.
+      expect(listened[0]?.authority).toBe((yield* tls.here).authority?.certificate)
+      expect(listened[0]?.authority).toBeDefined()
       const first = listened[0]?.certificate ?? ''
       // Months on, within four of its end: the home's look, twice a day, makes it again. The listener fails to take it.
       yield* TestClock.setTime(Date.parse(new X509Certificate(first).validTo) - 100 * DAY)

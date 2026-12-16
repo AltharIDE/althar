@@ -6,12 +6,19 @@ import { connect, createServer } from 'node:tls'
 import { describe, expect, it } from 'vitest'
 
 import { tlsPublicKeyPin } from '../../src/https/https'
-import { issueCertificate, newKey, SERVER_CERTIFICATE_DAYS, selfSignedCertificate } from '../../src/https/selfSigned'
+import {
+  authoritySignedCertificate,
+  issueCertificate,
+  newAuthority,
+  newKey,
+  SERVER_CERTIFICATE_DAYS,
+  selfSignedCertificate,
+} from '../../src/https/selfSigned'
 
 const DAY = 24 * 60 * 60_000
 
 describe('a home’s self-signed certificate', () => {
-  it('is a P-256 certificate signed by its own key, for the names given, lasting 397 days', () => {
+  it('is a P-256 certificate signed by its own key, for the names given, into 2049', () => {
     const now = Date.now()
     const made = selfSignedCertificate('Althar on Studio Mac', ['studio-mac.local', 'localhost'], now)
     const certificate = new X509Certificate(made.certificate)
@@ -21,26 +28,9 @@ describe('a home’s self-signed certificate', () => {
     expect(certificate.subjectAltName).toBe('DNS:studio-mac.local, DNS:localhost')
     expect(certificate.subject).toBe('CN=Althar on Studio Mac')
     expect(Date.parse(certificate.validFrom)).toBeLessThan(now)
-    expect(Date.parse(certificate.validTo) - Date.parse(certificate.validFrom)).toBe(SERVER_CERTIFICATE_DAYS * DAY)
+    // As long as a .local home's always has, which clients released before its authority trust by its bytes.
+    expect(Date.parse(certificate.validTo) - now).toBeGreaterThan(825 * DAY)
     expect(certificate.raw.length).toBeLessThan(600)
-  })
-
-  it('meets what iOS asks of a TLS server certificate at a name that isn’t .local', () => {
-    // support.apple.com/103769: a key of 256 bits or more for EC, a SHA-2 signature, the server's name in its subject
-    // alternative names, the serverAuth extended key usage, and 825 days or fewer from its start to its end.
-    const now = Date.now()
-    const certificate = new X509Certificate(selfSignedCertificate('Althar on fedora', ['fedora.home.arpa'], now).certificate)
-    const text = certificate.toLegacyObject()
-    expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
-    expect(certificate.subjectAltName).toBe('DNS:fedora.home.arpa')
-    expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
-    expect(certificate.keyUsage).toEqual(['1.3.6.1.5.5.7.3.1'])
-    expect(certificate.ca).toBe(false)
-    expect(text.ext_key_usage).toEqual(['1.3.6.1.5.5.7.3.1'])
-    expect(Date.parse(certificate.validTo) - Date.parse(certificate.validFrom)).toBeLessThanOrEqual(825 * DAY)
-    // ecdsa-with-SHA256, as the certificate's signature algorithm, after its signed part.
-    expect(certificate.raw.includes(Buffer.from('06082a8648ce3d040302', 'hex'))).toBe(true)
-    expect(Date.parse(certificate.validTo)).toBeGreaterThan(now + 390 * DAY)
   })
 
   it('names an IP address as one, which a client matches by its bytes', () => {
@@ -138,6 +128,46 @@ describe('a home’s own certificate authority', () => {
     } finally {
       tls.close()
     }
+  })
+
+  it('is made whole by newAuthority: CA:TRUE, signing certificates, for clients as for workers', () => {
+    const made = newAuthority('Althar home clients', now)
+    const certificate = new X509Certificate(made.certificate)
+    expect(certificate.ca).toBe(true)
+    expect(certificate.subject).toBe('CN=Althar home clients')
+    expect(certificate.verify(certificate.publicKey)).toBe(true)
+    expect(certificate.checkPrivateKey(createPrivateKey(made.key))).toBe(true)
+    expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
+    // Critical basic constraints, CA:TRUE, and a critical key usage of keyCertSign and cRLSign, as OpenSSL and iOS ask of
+    // an anchor that signs, by their DER.
+    expect(certificate.raw.includes(Buffer.from('0603551d130101ff040830060101ff020100', 'hex'))).toBe(true)
+    expect(certificate.raw.includes(Buffer.from('0603551d0f0101ff040403020106', 'hex'))).toBe(true)
+  })
+
+  it('signs a home’s server certificate as iOS asks of one at a name that isn’t .local, lasting 397 days', () => {
+    // support.apple.com/103769: a key of 256 bits or more for EC, a SHA-2 signature, the server's name in its subject
+    // alternative names, the serverAuth extended key usage, and 825 days or fewer from its start to its end.
+    const made = newAuthority('Althar home clients', now)
+    const served = authoritySignedCertificate('Althar on fedora', ['fedora.home.arpa', 'localhost'], now, made)
+    const certificate = new X509Certificate(served.certificate)
+    const authority = new X509Certificate(made.certificate)
+    expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
+    expect(certificate.subjectAltName).toBe('DNS:fedora.home.arpa, DNS:localhost')
+    expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
+    expect(certificate.keyUsage).toEqual(['1.3.6.1.5.5.7.3.1'])
+    expect(certificate.ca).toBe(false)
+    expect(certificate.checkIssued(authority)).toBe(true)
+    expect(certificate.verify(authority.publicKey)).toBe(true)
+    expect(certificate.checkPrivateKey(createPrivateKey(served.key))).toBe(true)
+    expect(Date.parse(certificate.validFrom)).toBeLessThan(now)
+    expect(Date.parse(certificate.validTo) - Date.parse(certificate.validFrom)).toBe(SERVER_CERTIFICATE_DAYS * DAY)
+    // ecdsa-with-SHA256, as the certificate's signature algorithm, after its signed part.
+    expect(certificate.raw.includes(Buffer.from('06082a8648ce3d040302', 'hex'))).toBe(true)
+    // Made again from the same key: the pin a paired phone holds stays.
+    const again = authoritySignedCertificate('Althar on fedora', ['fedora.home.arpa'], now, made, served.key)
+    expect(again.key).toBe(served.key)
+    expect(tlsPublicKeyPin(again.certificate)).toBe(tlsPublicKeyPin(served.certificate))
+    expect(again.certificate).not.toBe(served.certificate)
   })
 
   it('needs a key to sign with', () => {

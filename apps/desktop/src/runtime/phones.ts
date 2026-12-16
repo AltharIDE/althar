@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
-import { selfSignedCertificate } from '@althar/transport-node'
+import { authoritySignedCertificate, newAuthority, selfSignedCertificate } from '@althar/transport-node'
 import { Clock, Effect, Exit, Scope, Semaphore } from 'effect'
 import { said } from '../startup/language'
 
@@ -14,10 +14,12 @@ import { said } from '../startup/language'
  * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
  * the runtime's HTTPS listener, the one althar-host opens on a server, on the
  * Mac's own Bonjour name on the local network, with a certificate the Mac
- * makes itself. A phone trusts it by its key's pin, so the key is made once
- * and kept: re-pairing is never needed. The certificate is short-lived, as
- * iOS asks of a name that isn't .local, and made again from the same key
- * months before it ends. Whether phones are let in is kept too, so it holds
+ * makes itself. A phone checks its key's pin, so the key is made once and
+ * kept: re-pairing is never needed. At a name that isn't .local the Mac is its
+ * own certificate authority, made once and kept beside the key, which a phone
+ * takes as its root: the certificate it signs is short-lived, as iOS asks
+ * there, and made again from the same key months before it ends. Whether
+ * phones are let in is kept too, so it holds
  * across restarts. Every connection still proves a paired device's key
  * before it can do anything; the only thing open to anyone is completing a
  * pairing with a live code.
@@ -93,26 +95,39 @@ const IOS_MOST = 825 * DAY
 /** How often a running home looks whether its certificate is due. */
 const RENEWAL_LOOK = '12 hours'
 
-/** The certificate and key phones reach the home with, and the name it was made for. */
+/** The certificate and key phones reach the home with, the name it was made for, and the authority that signs it. */
 export interface KeptTls {
   readonly name: string
   /** PEM. */
   readonly certificate: string
   /** PKCS #8 PEM. */
   readonly key: string
+  /**
+   * The home's own authority for phones and other clients, its certificate and key (PEM), once a name that isn't .local
+   * asked for it: kept from then on, whatever the name, so a client that took it as its root still connects. A sibling
+   * of the workers' authority, never the same one.
+   */
+  readonly authority?: { readonly certificate: string; readonly key: string }
 }
 
 /** Whether a name is one iOS asks nothing of a certificate's length at: a .local one, which App Transport Security exempts. */
 const localOnly = (name: string) => /\.local$/i.test(name)
 
+/** Whether a certificate is signed by the kept authority. */
+const signedBy = (certificate: X509Certificate, authority: KeptTls['authority']) => {
+  if (authority === undefined) return false
+  const issuer = new X509Certificate(authority.certificate)
+  return certificate.checkIssued(issuer) && certificate.verify(issuer.publicKey)
+}
+
 /**
- * Whether the kept certificate is made again: for another name, once it ends within `RENEW_WITHIN`, or where it lasts
- * longer than iOS lets a name that isn't .local.
+ * Whether the kept certificate is made again: for another name, once it ends within `RENEW_WITHIN`, or, at a name that
+ * isn't .local, where it lasts longer than iOS lets one there or isn't the kept authority's.
  *
- * At a .local name it lasts into 2049, as it always has: iOS asks nothing of its length there, and a client released
- * before clients trusted a home by its pin alone trusts the certificate it paired with by its bytes, so one made again
- * would turn it away. Short-lived certificates go where iOS needs them, any other name, where a certificate into 2049
- * never reached an iPhone; .local follows once every client in use trusts by the pin.
+ * At a .local name it is self-signed and lasts into 2049, as it always has: iOS asks nothing of its length there, and a
+ * client released before the home's authority trusts the certificate it paired with by its bytes, so one made again
+ * would turn it away. The authority's short-lived certificates go where iOS needs them, any other name, where a
+ * certificate into 2049 never reached an iPhone; .local follows once every client in use takes the authority.
  */
 export const tlsDue = (kept: KeptTls, name: string, now: number) => {
   if (kept.name !== name) return true
@@ -120,10 +135,20 @@ export const tlsDue = (kept: KeptTls, name: string, now: number) => {
     const certificate = new X509Certificate(kept.certificate)
     const from = Date.parse(certificate.validFrom)
     const to = Date.parse(certificate.validTo)
-    return to - now <= RENEW_WITHIN || (to - from > IOS_MOST && !localOnly(name))
+    if (to - now <= RENEW_WITHIN) return true
+    return !localOnly(name) && (to - from > IOS_MOST || !signedBy(certificate, kept.authority))
   } catch {
     return true
   }
+}
+
+/** The authority kept in what was read, where it is whole. */
+const authorityIn = (kept: object): KeptTls['authority'] => {
+  const authority = Reflect.get(kept, 'authority') as unknown
+  if (typeof authority !== 'object' || authority === null) return undefined
+  const certificate = Reflect.get(authority, 'certificate') as unknown
+  const key = Reflect.get(authority, 'key') as unknown
+  return typeof certificate === 'string' && typeof key === 'string' ? { certificate, key } : undefined
 }
 
 /** The kept key and certificate, made the first time; the certificate is made again from the key as `tlsDue` says. */
@@ -139,17 +164,29 @@ export const tlsFor = (profile: string, name: string) =>
       typeof kept.key === 'string' &&
       typeof kept.certificate === 'string' &&
       typeof kept.name === 'string'
-        ? { name: kept.name, certificate: kept.certificate, key: kept.key }
+        ? { name: kept.name, certificate: kept.certificate, key: kept.key, ...withAuthority(authorityIn(kept)) }
         : undefined
     const now = yield* Clock.currentTimeMillis
     if (was !== undefined && !tlsDue(was, name, now)) return was
-    const made = selfSignedCertificate(`Althar on ${name}`, [name, 'localhost'], now, was?.key, localOnly(name) ? 'long' : 'short')
-    const next: KeptTls = { name, ...made }
-    yield* Effect.tryPromise({
-      try: () => writePrivate(join(profile, TLS), JSON.stringify(next), true),
-      catch: () => failed('certificate'),
-    })
+    const title = `Althar on ${name}`
+    const hosts = [name, 'localhost']
+    if (localOnly(name)) {
+      const next: KeptTls = { name, ...selfSignedCertificate(title, hosts, now, was?.key), ...withAuthority(was?.authority) }
+      yield* keepTls(profile, next)
+      return next
+    }
+    const authority = was?.authority ?? newAuthority('Althar home clients', now)
+    const next: KeptTls = { name, ...authoritySignedCertificate(title, hosts, now, authority, was?.key), authority }
+    yield* keepTls(profile, next)
     return next
+  })
+
+const withAuthority = (authority: KeptTls['authority']) => (authority === undefined ? {} : { authority })
+
+const keepTls = (profile: string, next: KeptTls) =>
+  Effect.tryPromise({
+    try: () => writePrivate(join(profile, TLS), JSON.stringify(next), true),
+    catch: () => failed('certificate'),
   })
 
 /**
@@ -199,6 +236,13 @@ export type PhonesTls = Effect.Success<ReturnType<typeof phonesTls>>
 /** The home's listener for phones, open. */
 type NetworkListener = Effect.Success<ReturnType<Host['listenNetwork']>>
 
+/** What the listener serves of what is kept, and the authority pairing codes carry, where there is one. */
+const served = (kept: KeptTls) => ({
+  certificate: Buffer.from(kept.certificate),
+  key: Buffer.from(kept.key),
+  ...(kept.authority === undefined ? {} : { authority: Buffer.from(kept.authority.certificate) }),
+})
+
 /**
  * Lets a window switch phones in and out of the runtime's home, and opens the
  * listener at once where the person had let them in before.
@@ -229,8 +273,7 @@ export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
           origin: `https://${name}:${port}`,
           address: '0.0.0.0',
           port,
-          certificate: Buffer.from(kept.certificate),
-          key: Buffer.from(kept.key),
+          ...served(kept),
           version: process.env.ALTHAR_APP_VERSION ?? '0.0.0',
         })
         .pipe(
@@ -253,7 +296,7 @@ export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>
             if (was.name !== current.name) return Effect.andThen(close, start)
             if (was.installed === current.certificate) return Effect.void
             return was.listener
-              .useCertificate({ certificate: Buffer.from(current.certificate), key: Buffer.from(current.key) })
+              .useCertificate(served(current))
               .pipe(Effect.tap(() => Effect.sync(() => void (was.installed = current.certificate))))
           }),
         )

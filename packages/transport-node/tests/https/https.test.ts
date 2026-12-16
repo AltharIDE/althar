@@ -21,7 +21,7 @@ import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
 import { homeHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
-import { selfSignedCertificate } from '../../src/https/selfSigned'
+import { authoritySignedCertificate, newAuthority, selfSignedCertificate } from '../../src/https/selfSigned'
 import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../../src/https/pairing'
 import {
   openHttpsConnection,
@@ -322,40 +322,82 @@ describe('secure bootstrap and device keys', () => {
     ),
   )
 
-  it.live('still connects, paired with a home’s first certificate, once the home makes it again from the same key', () =>
+  it.live('trusts a home’s own authority alone, and its certificate made again from the same key, for its name and pin', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        const first = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now)
-        // Made again months on, as a home does before its certificate ends: another certificate, the same key.
-        const renewed = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now - 200 * 24 * 60 * 60_000, first.key)
+        const DAY = 24 * 60 * 60_000
+        const hosts = ['127.0.0.1', 'localhost']
+        const authority = newAuthority('Althar home clients', now)
+        const first = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority)
+        // Made again months on, as a home does before its certificate ends: another certificate, the same key and authority.
+        const renewed = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now - 200 * DAY, authority, first.key)
         assert.notStrictEqual(renewed.certificate, first.certificate)
+        const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
         const paired = {
           tlsKeyPin: tlsPublicKeyPin(first.certificate),
-          tlsCertificate: new X509Certificate(first.certificate).raw.toString('base64url'),
+          tlsCertificate: der(first.certificate),
+          tlsAuthority: der(authority.certificate),
         }
         let requests = 0
         const handle = (_request: IncomingMessage, response: ServerResponse) => {
           requests++
           json(response, { ok: true })
         }
-        const home = yield* fixture(handle, { cert: Buffer.from(renewed.certificate), key: Buffer.from(renewed.key) })
-        assert.deepStrictEqual(yield* httpsJson(home.origin, '/v1/info', yield* homeHttpsAgent(home.origin, paired)), { ok: true })
+        const serving = (made: { certificate: string; key: string }) =>
+          fixture(handle, { cert: Buffer.from(made.certificate), key: Buffer.from(made.key) })
+        const reaches = (home: { origin: string }) =>
+          Effect.flatMap(homeHttpsAgent(home.origin, paired), (agent) => httpsJson(home.origin, '/v1/info', agent))
+        const home = yield* serving(renewed)
+        assert.deepStrictEqual(yield* reaches(home), { ok: true })
         // So does a home serving its new certificate on a listener already open, as it takes it in place.
-        const switched = yield* fixture(handle, { cert: Buffer.from(first.certificate), key: Buffer.from(first.key) })
+        const switched = yield* serving(first)
         switched.server.setSecureContext({ cert: renewed.certificate, key: renewed.key })
-        assert.deepStrictEqual(yield* httpsJson(switched.origin, '/v1/info', yield* homeHttpsAgent(switched.origin, paired)), {
-          ok: true,
-        })
-        // A certificate with the home's name but another key is turned away before a byte is sent.
-        const impostor = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1', 'localhost'], now)
-        const other = yield* fixture(handle, { cert: Buffer.from(impostor.certificate), key: Buffer.from(impostor.key) })
-        yield* Effect.flip(httpsJson(other.origin, '/v1/info', yield* homeHttpsAgent(other.origin, paired)))
-        // And one with the pinned key that has ended is too.
-        const ended = selfSignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now - 400 * 24 * 60 * 60_000, first.key)
-        const old = yield* fixture(handle, { cert: Buffer.from(ended.certificate), key: Buffer.from(ended.key) })
-        yield* Effect.flip(httpsJson(old.origin, '/v1/info', yield* homeHttpsAgent(old.origin, paired)))
+        assert.deepStrictEqual(yield* reaches(switched), { ok: true })
+        // Each of these is turned away before a byte is sent: another key the same authority signed (the pin),
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority))))
+        // the pinned key signed by another authority, or by itself (the chain: the home's authority is the only root),
+        const foreign = newAuthority('Althar home clients', now)
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, foreign, first.key))))
+        yield* Effect.flip(reaches(yield* serving(selfSignedCertificate('Althar on 127.0.0.1', hosts, now, first.key))))
+        // a certificate for another name (the name),
+        yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar', ['studio.example.com'], now, authority, first.key))))
+        // and one that has ended (its dates).
+        yield* Effect.flip(
+          reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now - 400 * DAY, authority, first.key))),
+        )
         assert.strictEqual(requests, 2)
+        // A code whose certificate isn't its authority's is no code.
+        yield* Effect.flip(homeHttpsAgent(home.origin, { ...paired, tlsAuthority: der(foreign.certificate) }))
+        yield* Effect.flip(homeHttpsAgent(home.origin, { ...paired, tlsAuthority: der(first.certificate) }))
+      }),
+    ),
+  )
+
+  it.live('checks the certificate for the name the home was paired at, whatever name routes the connection', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        const authority = newAuthority('Althar home clients', now)
+        const served = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
+        const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
+        const paired = {
+          tlsKeyPin: tlsPublicKeyPin(served.certificate),
+          tlsCertificate: der(served.certificate),
+          tlsAuthority: der(authority.certificate),
+        }
+        const home = yield* fixture((_request, response) => json(response, { ok: true }), {
+          cert: Buffer.from(served.certificate),
+          key: Buffer.from(served.key),
+        })
+        const port = Number(new URL(home.origin).port)
+        // Through a relay: TLS and Host name the relay's name, dialled at its node, and the certificate names the home.
+        const relayed = 'https://h1234.relay.example'
+        const through = yield* homeHttpsAgent(relayed, paired, { host: '127.0.0.1', port, homeName: '127.0.0.1' })
+        assert.deepStrictEqual(yield* httpsJson(relayed, '/v1/info', through), { ok: true })
+        // Checked for the relay's own name instead, it is turned away.
+        const misnamed = yield* homeHttpsAgent(relayed, paired, { host: '127.0.0.1', port })
+        yield* Effect.flip(httpsJson(relayed, '/v1/info', misnamed))
       }),
     ),
   )
@@ -379,8 +421,8 @@ describe('secure bootstrap and device keys', () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           // Its deadline never comes: only letting the agent go closes it.
-          const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Effect.never))
-          const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent))
+          const agent = yield* homeHttpsAgent(origin, trust)
+          const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
           yield* Deferred.await(accepted)
           yield* Fiber.interrupt(asking)
         }),
@@ -405,15 +447,15 @@ describe('secure bootstrap and device keys', () => {
       if (address === null || typeof address === 'string') throw new Error('No fixture port')
       const origin = `https://127.0.0.1:${address.port}`
       // Its deadline never comes, and its agent stays: only the cancelled request lets the connection go.
-      const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Effect.never))
-      const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent))
+      const agent = yield* homeHttpsAgent(origin, trust)
+      const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
       yield* Deferred.await(accepted)
       yield* Fiber.interrupt(asking)
       yield* Deferred.await(gone)
     }).pipe(Effect.scoped),
   )
 
-  it.live('lets a handshake go at its deadline, with its agent still held', () =>
+  it.live('lets a handshake go at its request’s deadline, with its agent still held', () =>
     Effect.gen(function* () {
       const accepted = yield* Deferred.make<void>()
       const gone = yield* Deferred.make<void>()
@@ -428,10 +470,10 @@ describe('secure bootstrap and device keys', () => {
       const address = silent.address()
       if (address === null || typeof address === 'string') throw new Error('No fixture port')
       const origin = `https://127.0.0.1:${address.port}`
-      // A clock whose waits end when the test says: the handshake's deadline is the only one it reaches.
+      // A clock whose waits end when the test says: the request's deadline is the only one it reaches.
       const deadline = yield* Deferred.make<void>()
-      const agent = yield* homeHttpsAgent(origin, trust).pipe(waitingOn(Deferred.await(deadline)))
-      const asking = yield* Effect.forkChild(Effect.flip(httpsJson(origin, '/v1/info', agent)))
+      const agent = yield* homeHttpsAgent(origin, trust)
+      const asking = yield* Effect.forkChild(Effect.flip(httpsJson(origin, '/v1/info', agent)).pipe(waitingOn(Deferred.await(deadline))))
       yield* Deferred.await(accepted)
       yield* Deferred.succeed(deadline, undefined)
       yield* Deferred.await(gone)
@@ -514,24 +556,14 @@ describe('secure bootstrap and device keys', () => {
 })
 
 describe('authenticated WebSocket streams', () => {
-  it.live('connects a target saved without a certificate by its pin alone', () =>
+  it.live('requires a new pairing code for preview targets saved without a certificate', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const challenge = {
-          protocol: 1 as const,
-          homeId,
-          deviceId,
-          apiVersion: API_VERSION,
-          nonce: randomBytes(32).toString('base64url'),
-          expiresAt: (yield* Clock.currentTimeMillis) + 30_000,
-        }
-        const device = yield* createDeviceKey
-        const server = yield* fixture((_request, response) => json(response, challenge))
-        yield* serveRpc(server.server)
-        const connection = yield* openHttpsConnection({ origin: server.origin, homeId, deviceId, tlsKeyPin: pin }, (message) =>
-          signDeviceMessage(device.privateKey, message),
+        const failure = yield* Effect.flip(
+          openHttpsConnection({ origin: 'https://127.0.0.1:1', homeId, deviceId, tlsKeyPin: pin }, () => Effect.die('Must not sign')),
         )
-        assert.deepStrictEqual((yield* apiClient(connection)).info, info)
+        assert.strictEqual(failure.reason, 'InvalidConnection')
+        assert.include(failure.message, 'Pair it again')
       }),
     ),
   )

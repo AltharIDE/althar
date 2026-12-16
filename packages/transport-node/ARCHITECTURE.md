@@ -72,13 +72,22 @@ trying the home's relay names, is the desktop's and the phone's to build.
 
 `https/https.ts` accepts canonical HTTPS origins only. Bootstrap requests are bounded
 at 16 KiB, follow no redirects and have a ten-second deadline. The operator's
-code supplies the home certificate and its SPKI pin out of band. Node verifies
-the certificate chain against its normal roots and that certificate. The
-home key pin authenticates the peer independently of the certificate's DNS
-name. HTTP and WebSocket requests wait for certificate and key verification.
-A renewal can reconnect with the same key and a chain the client still
-trusts. Replacing a self-signed certificate with another self-signed
-certificate requires pairing again.
+code supplies the home certificate and its SPKI pin out of band, and the
+certificate of the home's own authority where one signs it (`tlsAuthority`).
+With an authority, Node verifies the chain against it alone; without one,
+against its normal roots and the paired certificate, as clients released
+before do. Then the certificate must name the host the home was paired at
+and hold the pinned key, in its dates, before any HTTP or WebSocket byte is
+sent. A renewal reconnects with the same key and a chain the client still
+trusts: the home's authority signs a certificate it makes again. Replacing a
+self-signed certificate with another self-signed certificate requires pairing
+again, which is why a home at a .local name keeps its own into 2049.
+
+`https/selfSigned.ts` makes what a home serves: its authorities
+(`newAuthority`, the workers' and its clients', each CA:TRUE and kept in its
+profile), a server certificate one signs (`authoritySignedCertificate`, P-256,
+ECDSA-SHA256, serverAuth, 397 days, as iOS asks of a name that isn't .local),
+and the self-signed one a .local home keeps (`selfSignedCertificate`).
 
 `https/pairing.ts` generates an Ed25519 software key, proves possession against the
 invitation/home/name/key, and validates the returned connection-only device.
@@ -98,7 +107,10 @@ reconnect; the shared checked history positions remain required.
 
 A `HomeDial` has a client connect to another address than its origin's while
 TLS and `Host` still name the origin: a home's relay name, dialled at its
-relay region's address. The pin decides as before.
+relay region's address. The certificate is still checked for the home's own
+name (`homeName`, the host it was paired at), and the pin as before;
+`openHttpsConnection` takes the relay's name and its nodes as a `RelayRoute`
+and sets both.
 
 ## The relay link
 

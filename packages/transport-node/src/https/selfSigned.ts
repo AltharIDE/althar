@@ -2,15 +2,20 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { isIPv4, isIPv6 } from 'node:net'
 
 /*
- * A self-signed TLS certificate for a home that phones reach directly, such as
- * This Mac on the same Wi-Fi or over a VPN. Nothing public vouches for it: a
- * client trusts it by its key pin, so the key is what stays, kept with the
- * certificate, and the pin a paired phone holds never changes. The certificate
- * itself can be short-lived, and is then made again from the same key before it ends.
+ * The certificates a home makes itself, for phones and other clients that
+ * reach it directly, such as This Mac on the same Wi-Fi or over a VPN, and for
+ * its workers. Nothing public vouches for them. The home is its own authority:
+ * a client takes the authority's certificate, from its pairing code, as its only
+ * root, and checks the server's key against its pin too. The server's key is
+ * what stays, kept with the certificate, so the pin a paired phone holds never
+ * changes, while the certificate is short-lived and made again from the same key,
+ * by the same authority, before it ends. A home at a .local name keeps the
+ * self-signed certificate into 2049 it always had, which clients released before
+ * trust by its bytes.
  *
- * It meets what iOS asks of every TLS server certificate, which App Transport
- * Security holds a name that isn't .local to (support.apple.com/103769): a
- * P-256 key (at least 256 bits for EC) signed with SHA-256, the server's names
+ * A server certificate meets what iOS asks of every TLS server certificate,
+ * which App Transport Security holds a name that isn't .local to
+ * (support.apple.com/103769): a P-256 key (at least 256 bits for EC) signed with SHA-256, the server's names
  * in its subject alternative names (a common name is never read), the
  * serverAuth extended key usage, and a validity of 825 days or fewer. P-256
  * keeps the pairing code short.
@@ -202,29 +207,54 @@ export const newKey = (): { readonly key: string; readonly publicKey: Buffer } =
 /** When a certificate made now as a home's server certificate ends: `SERVER_CERTIFICATE_DAYS` after it starts. */
 export const serverCertificateEnd = (now: number) => new Date(now - BACKDATED + SERVER_CERTIFICATE_DAYS * DAY)
 
+/** The kept key, or a new P-256 one: as PKCS #8 PEM, and its public key as SPKI DER. */
+const keyOf = (keptKey: string | undefined) => {
+  if (keptKey === undefined) return newKey()
+  return { key: keptKey, publicKey: createPublicKey(createPrivateKey(keptKey)).export({ type: 'spki', format: 'der' }) }
+}
+
 /**
- * A new P-256 key, or the one kept, and a server certificate for it naming the home's host names (a DNS name or an IP
- * address each): lasting `SERVER_CERTIFICATE_DAYS`, or into 2049 where it is `long`, as a home's at a .local name is
- * while clients that trust a certificate by its bytes are still about.
+ * A new certificate authority of the home's own: a P-256 key and its certificate, CA:TRUE with keyCertSign, into 2049.
+ * The workers' authority is one, and the one phones and other clients take as their only root is another.
  */
-export const selfSignedCertificate = (
+export const newAuthority = (name: string, now: number): SelfSigned => {
+  const made = newKey()
+  return {
+    certificate: issueCertificate({ name, publicKey: made.publicKey, use: { kind: 'authority' }, selfKey: made.key, now }),
+    key: made.key,
+  }
+}
+
+/**
+ * A new P-256 key, or the one kept, and a self-signed certificate for it naming the home's host names (a DNS name or an
+ * IP address each), into 2049: a home's at a .local name, which clients released before the home's authority trust by
+ * its bytes.
+ */
+export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>, now: number, keptKey?: string): SelfSigned => {
+  const { key, publicKey } = keyOf(keptKey)
+  return { certificate: issueCertificate({ name, publicKey, use: { kind: 'server', hosts }, selfKey: key, now }), key }
+}
+
+/**
+ * A new P-256 key, or the one kept, and a server certificate for it naming the home's host names, signed by the home's
+ * authority and lasting `SERVER_CERTIFICATE_DAYS`: made again from the same key, by the same authority, before it ends.
+ */
+export const authoritySignedCertificate = (
   name: string,
   hosts: ReadonlyArray<string>,
   now: number,
+  authority: SelfSigned,
   keptKey?: string,
-  lasting: 'short' | 'long' = 'short',
 ): SelfSigned => {
-  const privateKey = keptKey === undefined ? generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey : createPrivateKey(keptKey)
-  const key = keptKey ?? privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-  const publicKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' })
+  const { key, publicKey } = keyOf(keptKey)
   return {
     certificate: issueCertificate({
       name,
       publicKey,
       use: { kind: 'server', hosts },
-      selfKey: key,
+      issuer: authority,
       now,
-      ...(lasting === 'short' ? { until: serverCertificateEnd(now) } : {}),
+      until: serverCertificateEnd(now),
     }),
     key,
   }
