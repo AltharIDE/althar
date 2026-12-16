@@ -6,12 +6,10 @@ import type { PageLink, TextSpan } from '../pages/pages'
 
 /* A slide's text, over the words the engine painted: each run of each line, where layout put it. */
 
-const ENDS: Record<'next' | 'previous' | 'first' | 'last', null> = { next: null, previous: null, first: null, last: null }
-
 const linkTo = (target: TextLinkTarget): PageLink | undefined => {
   if (target.kind === 'slide') return { kind: 'internal', bookmark: String(target.index) }
   // A step from slide to slide is for a show, and a column of slides is scrolled.
-  if (target.kind === 'jump') return ENDS[target.jump] ?? undefined
+  if (target.kind === 'jump') return undefined
   const url = externalUrl(target.href)
   return url === undefined ? undefined : { kind: 'external', url }
 }

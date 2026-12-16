@@ -18,7 +18,7 @@ const SEPARATOR = { br: '\n', tab: '\t' } as const
 const pattern = (query: string): RegExp | null => {
   const words = query.trim().split(/\s+/u)
   if (words[0] === undefined || words[0] === '') return null
-  return new RegExp(words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`)).join(String.raw`\s+`), 'giu')
+  return new RegExp(words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`)).join(String.raw`\s+`), 'giu')
 }
 
 /** The matches of one page's text. */

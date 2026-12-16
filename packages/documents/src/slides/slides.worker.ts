@@ -39,8 +39,8 @@ const maxBitmapPixels = 3840 * 2160
 const maxBitmapSide = 16384
 
 /**
- * Shadow pixels a slide may blur, per pixel of its bitmap: sixteen slide-sized shadows before they are dropped. Past
- * it a slide gives up its shadows within about half a second, rather than painting for many seconds.
+ * Shadow pixels a slide may blur, per pixel of its bitmap: sixteen slide-sized shadows. The painter leaves out those
+ * past it, rather than painting for many seconds.
  */
 const shadowPixelsPerPixel = 16
 
@@ -268,29 +268,13 @@ function createDeck(handle: PresentationHandle, layout: (index: number) => Promi
         maxShadowPixels: canvas.width * canvas.height * shadowPixelsPerPixel,
       }
 
-      const attempt = (list: SlideDisplayList) =>
-        // SAFETY: the painter draws through the members a worker's 2D context shares with the window's, and makes its
-        // scratch canvases with OffscreenCanvas wherever it exists, as it does in a worker. Only the window's context
-        // type is declared, and it has two focus and attribute members the worker's lacks, hence the double cast.
-        paintSlide(context as unknown as CanvasRenderingContext2D, list, scale, 1, options).then(
-          () => true,
-          () => false,
-        )
-
       const primitives: SlidePrimitive[] = []
       for (const primitive of laid.primitives) primitives.push(await tileScale(primitive))
-      const scaled = { ...laid, primitives }
-      const shadowed = await attempt(scaled)
 
-      // Past its shadow budget a slide throws, and paints again without shadows rather than not at all. It first lets
-      // through a cancellation that arrived meanwhile, such as a scroll that moved the slide away.
-      if (!shadowed) await new Promise((resolve) => setTimeout(resolve))
-
-      if (signal.aborted) return undefined
-
-      const done = shadowed || (await attempt(withoutShadows(scaled)))
-
-      if (!done) throw new Error('The slide does not paint')
+      // SAFETY: the painter draws through the members a worker's 2D context shares with the window's, and makes its
+      // scratch canvases with OffscreenCanvas wherever it exists, as it does in a worker. Only the window's context
+      // type is declared, and it has two focus and attribute members the worker's lacks, hence the double cast.
+      await paintSlide(context as unknown as CanvasRenderingContext2D, { ...laid, primitives }, scale, 1, options)
 
       if (signal.aborted) return undefined
 
@@ -428,26 +412,6 @@ function covers(bitmap: Size | undefined, need: Size | undefined) {
 /** A crop fraction as the painter reads it. */
 function fraction(value: number | undefined) {
   return value === undefined || !Number.isFinite(value) ? 0 : Math.min(Math.max(value, 0), 1)
-}
-
-function withoutShadows(frame: SlideDisplayList): SlideDisplayList {
-  const strip = (primitive: SlidePrimitive): SlidePrimitive => {
-    if (primitive.kind === 'shape' || primitive.kind === 'image') {
-      const { shadow: _shadow, ...rest } = primitive
-      return rest
-    }
-
-    if (primitive.kind === 'textBox') {
-      const { textShadow: _shadow, ...rest } = primitive
-      return rest
-    }
-
-    if (primitive.kind === 'table' || primitive.kind === 'chart') return { ...primitive, primitives: primitive.primitives.map(strip) }
-
-    return primitive
-  }
-
-  return { ...frame, primitives: frame.primitives.map(strip) }
 }
 
 /**
