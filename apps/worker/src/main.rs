@@ -84,15 +84,23 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
     {
         return serve(Path::new(folder)).await;
     }
-    if let [command, folder @ ..] = raw.as_slice()
+    if let [command, rest @ ..] = raw.as_slice()
         && command == "uninstall"
-        && folder.len() <= 1
+        && rest.len() <= 2
     {
-        let folder = match folder.first() {
+        let folder = match rest.first() {
             Some(folder) => Path::new(folder).to_path_buf(),
             None => althar_worker::uninstall::default_folder()?,
         };
-        return Ok(match althar_worker::uninstall::uninstall(&folder).await {
+        // Started by the worker its home removed, it names itself: only that worker is taken off.
+        let taken = match rest.get(1) {
+            Some(expected) => {
+                althar_worker::uninstall::uninstall_expecting(&folder, &expected.to_string_lossy())
+                    .await
+            }
+            None => althar_worker::uninstall::uninstall(&folder).await,
+        };
+        return Ok(match taken {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{error}");
@@ -448,7 +456,7 @@ async fn serve(
             if end == SlotEnd::Removed {
                 // Its uninstall stops this service; until it does, nothing more to do. Where it couldn't start,
                 // the home says so again at the next connection.
-                match uninstall::begin(folder).await {
+                match uninstall::begin(folder, worker_id).await {
                     Ok(()) => std::future::pending::<()>().await,
                     Err(error) => {
                         eprintln!(
