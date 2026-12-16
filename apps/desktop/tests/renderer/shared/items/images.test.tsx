@@ -702,6 +702,18 @@ describe('marking up an image waiting in a composer', () => {
     await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
   })
 
+  it('goes without the images its draft kept where storage never answers, rather than holding the message back for good', async () => {
+    const key = fresh('mark-14')
+    kept.set(key, new Promise(() => undefined))
+    const { result } = renderHook(() => useAttachments(key, noFiles, asIs, drawnAs))
+    let early: ReturnType<typeof result.current.take> = null
+    act(() => {
+      early = result.current.take(claude)
+    })
+    expect(early).toBeNull()
+    await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
+  })
+
   it('holds it back, saying why, where its marks couldn’t be drawn in', async () => {
     const key = fresh('mark-5')
     const { result, id } = await added(key, async () => null)

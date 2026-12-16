@@ -323,6 +323,9 @@ const keep = (key: string, kept: ReadonlyArray<KeptImage>) => {
   void draftImages.write(key, kept).catch(() => written.delete(key))
 }
 
+/** How long a message waits for the images its draft kept to be read, at most. */
+const KEPT_WAIT = 2000
+
 /* The drafts whose kept images this window has read (or found none of): until then what it holds isn't written over them. */
 const loaded = new Set<string>()
 
@@ -345,16 +348,17 @@ export function useAttachments(
   // What was added while they were read goes after them, and none is lost to the other.
   useEffect(() => {
     if (loaded.has(key)) return
-    void draftImages
-      .read(key)
-      .catch(() => [])
-      .then((kept) => {
-        loaded.add(key)
-        const back = kept.slice(0, Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)).map(waitingFrom)
-        if (back.length > 0) setWaiting((now) => [...back, ...now])
-        else if (draftOf(key).images.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
-        setLoading(false)
-      })
+    // Nothing waits on storage that doesn't answer: after a while the draft goes without what it kept.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const gone = new Promise<ReadonlyArray<KeptImage>>((resolve) => (timer = setTimeout(() => resolve([]), KEPT_WAIT)))
+    void Promise.race([draftImages.read(key).catch(() => []), gone]).then((kept) => {
+      clearTimeout(timer)
+      loaded.add(key)
+      const back = kept.slice(0, Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)).map(waitingFrom)
+      if (back.length > 0) setWaiting((now) => [...back, ...now])
+      else if (draftOf(key).images.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
+      setLoading(false)
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for a draft, whatever else changes
   }, [key])
   // Images with marks that no drawing is on its way to (kept from before, or put back by Undo after their drawing was dropped): drawn.

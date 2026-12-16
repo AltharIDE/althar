@@ -133,10 +133,6 @@ test('marks up an image in the coordinator’s composer, and sends it with its m
     }).toPass()
     const sent = page.getByRole('article', { name: 'You' }).filter({ hasText: 'Fix the spacing.' })
     await expect(sent.getByText('1: this padding should be 16px')).toBeVisible()
-    const saw = page.getByText(/saw images: image\/png \d+ B/).first()
-    await expect(saw).toBeAttached()
-    await expect(saw).not.toHaveText(new RegExp(`${original.length} B`))
-
     // And they are drawn where they were put: the picture this window sent, read back pixel by pixel, has the pin's disc near
     // a third in and down and the box's left edge halfway across, in the marks' ink, where the picture was a gradient of another blue.
     const picture = sent.locator('img').first()
@@ -165,6 +161,10 @@ test('marks up an image in the coordinator’s composer, and sends it with its m
     })
     expect(found).toMatchObject({ width: 640, height: 400, edge: true, away: false })
     expect(found.pin).toBeGreaterThan(100)
+    const saw = page.getByText(/saw images: image\/png \d+ B/).first()
+    await expect(saw).toBeAttached()
+    await expect(saw).not.toHaveText(new RegExp(`${original.length} B`))
+
     await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
   } finally {
     await electronApp.close()
