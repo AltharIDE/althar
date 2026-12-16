@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -63,6 +63,18 @@ describe('in the Changes view', () => {
     fireEvent.keyDown(view, { key: 'm' })
     expect(screen.getByRole('radio', { name: /Source/ })).toBeChecked()
     expect(screen.queryByText('as it looks: logo.svg')).not.toBeInTheDocument()
+  })
+
+  it('shows the diff, never the file as it looks, where Source is chosen', async () => {
+    for (const path of ['logo.svg', 'refunds.csv', 'refunds.tsv', 'analysis.ipynb']) {
+      const view = open(changed(path))
+      await userEvent.click(within(view).getByRole('radio', { name: /Rendered|Table/ }))
+      expect(within(view).getByText(`as it looks: ${path}`)).toBeInTheDocument()
+      await userEvent.click(within(view).getByRole('radio', { name: /Source/ }))
+      expect(within(view).queryByText(/as it looks/)).not.toBeInTheDocument()
+      expect(view).toHaveTextContent('Limits and reasons')
+      cleanup()
+    }
   })
 
   it('shows a table’s diff first, which says what changed in it', () => {
