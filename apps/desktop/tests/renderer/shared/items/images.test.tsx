@@ -605,17 +605,79 @@ describe('marking up an image waiting in a composer', () => {
   })
 
   it('holds the message back until its marks are drawn into it, and says so', async () => {
-    let finish: () => void = () => undefined
+    let finish: (() => void) | null = null
     const slow: Flatten = () => new Promise((resolve) => (finish = () => resolve({ bytes: marked, type: 'image/png' })))
     const { result, id } = await added('thread:mark-4', slow)
     act(() => result.current.props(claude).onMarkUp(id, [box]))
+    // Drawn behind the press, once it is painted: the press itself starts none.
+    expect(finish).toBeNull()
+    await waitFor(() => expect(finish).not.toBeNull())
     let outgoing: ReturnType<typeof result.current.take> = null
     act(() => {
       outgoing = result.current.take(claude)
     })
     expect(outgoing).toBeNull()
     expect(result.current.props(claude).fileNote).toBe(text.stillReading)
-    await act(async () => finish())
+    await act(async () => finish?.())
+    await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
+  })
+
+  it('draws the marks again where Undo brings back an image whose drawing finished while it was off', async () => {
+    let finish: (() => void) | null = null
+    const slow: Flatten = () => new Promise((resolve) => (finish = () => resolve({ bytes: marked, type: 'image/png' })))
+    const { result, id } = await added('thread:mark-12', slow)
+    act(() => result.current.props(claude).onMarkUp(id, [box]))
+    await waitFor(() => expect(finish).not.toBeNull())
+    act(() => result.current.props(claude).onRemoveImage(id))
+    // The drawing ends with the image off: its result has nowhere to go.
+    await act(async () => finish?.())
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    finish = null
+    act(() => void draftHistory('thread:mark-12').undo(() => undefined))
+    expect(result.current.props(claude).images[0]).toMatchObject({ name: 'shot.png', marks: [box] })
+    // Held back, not stuck: it is drawn again, and then it goes with its marks in it.
+    await waitFor(() => expect(finish).not.toBeNull())
+    let early: ReturnType<typeof result.current.take> = null
+    act(() => {
+      early = result.current.take(claude)
+    })
+    expect(early).toBeNull()
+    await act(async () => finish?.())
+    await waitFor(() => expect(result.current.take(claude)).toMatchObject({ sent: [{ data: Buffer.from(marked).toString('base64') }] }))
+  })
+
+  it('keeps the images kept with a draft when one is added while they are read, and holds the message back until they are', async () => {
+    let arrive: (kept: Awaited<ReturnType<typeof draftImages.read>>) => void = () => undefined
+    vi.mocked(draftImages.read).mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)))
+    const { result } = renderHook(() => useAttachments('thread:mark-13', noFiles, asIs, drawnAs))
+    act(() => result.current.props(claude).onAddFiles([fileOf(original, 'new.png')]))
+    await waitFor(() => expect(result.current.props(claude).images[0]?.src).toBeDefined())
+    // Nothing goes without the images the draft holds.
+    let early: ReturnType<typeof result.current.take> = null
+    act(() => {
+      early = result.current.take(claude)
+    })
+    expect(early).toBeNull()
+    expect(result.current.props(claude).fileNote).toBe(text.stillReading)
+    const kept = {
+      name: 'old.png',
+      mediaType: 'image/png',
+      data: Buffer.from(original).toString('base64'),
+      digest: digest(original),
+      bytes: original.length,
+      width: 640,
+      height: 400,
+      marks: [box],
+    }
+    vi.mocked(draftImages.write).mockClear()
+    await act(async () => arrive([kept]))
+    await waitFor(() => expect(result.current.props(claude).images.map((one) => one.name)).toEqual(['old.png', 'new.png']))
+    await waitFor(() =>
+      expect(draftImages.write).toHaveBeenLastCalledWith('thread:mark-13', [
+        expect.objectContaining({ name: 'old.png' }),
+        expect.objectContaining({ name: 'new.png' }),
+      ]),
+    )
     await waitFor(() => expect(result.current.take(claude)).not.toBeNull())
   })
 

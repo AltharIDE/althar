@@ -136,6 +136,35 @@ test('marks up an image in the coordinator’s composer, and sends it with its m
     const saw = page.getByText(/saw images: image\/png \d+ B/).first()
     await expect(saw).toBeAttached()
     await expect(saw).not.toHaveText(new RegExp(`${original.length} B`))
+
+    // And they are drawn where they were put: the picture this window sent, read back pixel by pixel, has the pin's disc near
+    // a third in and down and the box's left edge halfway across, in the marks' ink, where the picture was a gradient of another blue.
+    const picture = sent.locator('img').first()
+    await expect(picture).toBeVisible()
+    const found = await picture.evaluate(async (element) => {
+      const image = new Image()
+      image.src = (element as HTMLImageElement).currentSrc
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (context === null) throw new Error('no canvas')
+      context.drawImage(image, 0, 0)
+      // The marks' ink, #7a3ff0, whatever the edges' blending.
+      const inked = (x: number, y: number) => {
+        const [r = 0, g = 0, b = 0] = context.getImageData(Math.round(x), Math.round(y), 1, 1).data
+        return Math.abs(r - 0x7a) < 36 && Math.abs(g - 0x3f) < 36 && Math.abs(b - 0xf0) < 36
+      }
+      const { naturalWidth: w, naturalHeight: h } = image
+      let pin = 0
+      for (let y = h * 0.3 - 16; y <= h * 0.3 + 16; y += 1) for (let x = w * 0.3 - 16; x <= w * 0.3 + 16; x += 1) if (inked(x, y)) pin += 1
+      let edge = false
+      for (let x = w * 0.5 - 8; x <= w * 0.5 + 8; x += 1) if (inked(x, h * 0.65)) edge = true
+      return { width: w, height: h, pin, edge, away: inked(w * 0.1, h * 0.9) }
+    })
+    expect(found).toMatchObject({ width: 640, height: 400, edge: true, away: false })
+    expect(found.pin).toBeGreaterThan(100)
     await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
   } finally {
     await electronApp.close()

@@ -1,5 +1,5 @@
 import { Dialog } from 'radix-ui'
-import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 
 import { words } from '@althar/words'
 
@@ -8,7 +8,7 @@ import { Button } from '../../primitives/Button/Button'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import s from './MarkUp.module.css'
 import { MarksOverlay } from './MarksOverlay'
-import { drawn, type Mark, type MarkTool, pinNumber, pinsOf, within } from './marks'
+import { drawn, KEY_STEP, KEY_STEP_BIG, type Mark, type MarkTool, nudged, pinNumber, pinsOf, placedAt, within } from './marks'
 
 /*
  * An image large, over the composer, for the person to mark: Pin (a numbered
@@ -139,6 +139,42 @@ export function MarkUp({ src, name, size: known, marks: given = [], onDone, onCa
     setNoting(null)
   }
 
+  /** A mark as the keyboard reaches it: its kind and its number among those of its kind. */
+  const labelOf = (mark: Mark) =>
+    mark.kind === 'pin'
+      ? t.markPin(pinNumber(marks, mark.id))
+      : (mark.kind === 'box' ? t.markBox : t.markArrow)(
+          marks.filter((one) => one.kind === mark.kind).findIndex((one) => one.id === mark.id) + 1,
+        )
+
+  /** Keys on the stage: Enter places the chosen tool's mark in the middle; arrow keys move the mark that is chosen, with Alt they resize it. */
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement || event.defaultPrevented) return
+    const onMark = event.target instanceof Element && event.target.closest('[data-mark]') !== null
+    if (event.key === 'Enter' && !onMark && event.target === event.currentTarget) {
+      event.preventDefault()
+      const made = placedAt(tool, newId())
+      setMarks((now) => [...now, made])
+      setSelected(made.id)
+      setNoting(made.kind === 'pin' ? made.id : null)
+      return
+    }
+    const step = event.shiftKey ? KEY_STEP_BIG : KEY_STEP
+    const by =
+      event.key === 'ArrowLeft'
+        ? [-step, 0]
+        : event.key === 'ArrowRight'
+          ? [step, 0]
+          : event.key === 'ArrowUp'
+            ? [0, -step]
+            : event.key === 'ArrowDown'
+              ? [0, step]
+              : null
+    if (by === null || selected === null) return
+    event.preventDefault()
+    setMarks((now) => now.map((mark) => (mark.id === selected ? nudged(mark, by[0]!, by[1]!, event.altKey) : mark)))
+  }
+
   const pinned = pinsOf(marks).find((pin) => pin.id === selected)
   const number = pinned === undefined ? 0 : pinNumber(marks, pinned.id)
   const shown = drag === null ? marks : [...marks, dragged(drag)]
@@ -200,13 +236,16 @@ export function MarkUp({ src, name, size: known, marks: given = [], onDone, onCa
               </Button>
             </span>
           </div>
-          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- drawn with a pointer; its tools and Remove are buttons */}
+          {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the image the marks are made on: Enter places one, its marks are buttons, the arrow keys move one */}
           <div
             ref={stage}
             className={s.stage}
             role="img"
+            tabIndex={0}
             aria-label={t.stage(name, marks.length)}
+            aria-description={t.keys}
             data-tool={tool}
+            onKeyDown={keys}
             onPointerDown={press}
             onPointerMove={move}
             onPointerUp={release}
@@ -232,6 +271,15 @@ export function MarkUp({ src, name, size: known, marks: given = [], onDone, onCa
                 width={size.width}
                 height={size.height}
                 selected={selected}
+                labelOf={labelOf}
+                onFocusMark={(id) => {
+                  setSelected(id)
+                  setNoting(null)
+                }}
+                onActivate={(id) => {
+                  setSelected(id)
+                  setNoting(marks.find((mark) => mark.id === id)?.kind === 'pin' ? id : null)
+                }}
                 onPress={(id, event) => {
                   // A mark pressed is chosen; it doesn't start another.
                   event.stopPropagation()

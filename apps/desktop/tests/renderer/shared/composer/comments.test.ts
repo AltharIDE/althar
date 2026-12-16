@@ -274,8 +274,11 @@ describe('comments waiting in a draft', () => {
       takeOff(key, 'read')
       setDraftText(key, 'Look at these')
       const images = renderHook(() => useAttachments(key, { attach: async () => null, attachPasted: async () => [] }))
-      act(() => {
-        expect(takeMessage(key, images.result.current, { name: 'Claude', takes: true }, 'Look at these')).not.toBeNull()
+      // Nothing goes before the images its draft kept are read: it is taken as soon as they are.
+      await waitFor(() => {
+        act(() => {
+          expect(takeMessage(key, images.result.current, { name: 'Claude', takes: true }, 'Look at these')).not.toBeNull()
+        })
       })
       await act(async () => held.give(crop))
       expect(draftHistory(key).undo(() => undefined)).toBe(false)

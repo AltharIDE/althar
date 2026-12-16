@@ -565,6 +565,12 @@ interface MarkUpText {
   /** A pin's note field, by its number. */
   note: (pin: number) => string
   notePlaceholder: string
+  /** A mark as the keyboard reaches it: by its kind and its number among those of its kind. */
+  markPin: (n: number) => string
+  markBox: (n: number) => string
+  markArrow: (n: number) => string
+  /** How to mark with the keyboard, said with the image. */
+  keys: string
 }
 
 const markUp: MarkUpText = {
@@ -579,6 +585,10 @@ const markUp: MarkUpText = {
   stage: (name, marks) => (marks === 0 ? name : `${name}, ${plural(marks, { one: '1 mark', other: `${number(marks)} marks` })}`),
   note: (pin) => `Note for pin ${number(pin)}`,
   notePlaceholder: 'Add a note',
+  markPin: (n) => `Pin ${number(n)}`,
+  markBox: (n) => `Box ${number(n)}`,
+  markArrow: (n) => `Arrow ${number(n)}`,
+  keys: 'Press Enter to place the chosen tool’s mark in the middle. Tab to a mark and press Enter to choose it; arrow keys move it, with Alt they resize it, and Delete removes it.',
 }
 
 export const composer = {

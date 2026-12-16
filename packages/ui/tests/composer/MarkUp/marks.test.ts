@@ -7,6 +7,8 @@ import {
   type Mark,
   type MarkContext,
   noteLines,
+  nudged,
+  placedAt,
   notesText,
   pinNumber,
   pinsOf,
@@ -49,6 +51,10 @@ describe('notes', () => {
 
   it('are one line each, whatever the note held', () => {
     expect(noteLines([pin('a', 'one\n  two')])).toEqual(['1: one two'])
+    // Each line is trimmed, blank ones go, spaces inside a line stay, and a long run of whitespace costs no more than its length.
+    expect(noteLines([pin('a', ' one  x \r\n\n \t \n two\r three ')])).toEqual(['1: one  x two three'])
+    const long = ' '.repeat(200_000)
+    expect(noteLines([pin('a', `a${long}b`)])).toEqual([`1: a${long}b`])
   })
 
   it('are the plain `1: …` lines where one image is marked, and say whose they are where several are', () => {
@@ -158,5 +164,39 @@ describe('drawing marks into the pixels', () => {
     const { context, calls } = recording()
     drawMarks(context, 100, 100, [])
     expect(calls).toEqual([])
+  })
+})
+
+describe('marks by the keyboard', () => {
+  it('places each tool’s mark in the middle, in a form that is drawn', () => {
+    for (const tool of ['pin', 'box', 'arrow'] as const) expect(drawn(placedAt(tool, 'x'))).toBe(true)
+  })
+
+  it('moves a mark by a step and keeps it in the image, its size and shape as they were', () => {
+    expect(nudged({ id: 'p', kind: 'pin', x: 0.995, y: 0.5, note: '' }, 0.01, 0.01)).toMatchObject({ x: 1, y: 0.51 })
+    expect(nudged({ id: 'b', kind: 'box', x: 0.7, y: 0.1, width: 0.3, height: 0.2 }, 0.05, -0.2)).toMatchObject({
+      x: 0.7,
+      y: 0,
+      width: 0.3,
+      height: 0.2,
+    })
+    expect(nudged({ id: 'a', kind: 'arrow', x: 0.9, y: 0.2, toX: 1, toY: 0.4 }, 0.05, 0.05)).toMatchObject({
+      x: 0.9,
+      y: 0.25,
+      toX: 1,
+      toY: 0.45,
+    })
+  })
+
+  it('resizes a box and moves an arrow’s head, with the rest where it was and a box no smaller than it can be drawn', () => {
+    const box = { id: 'b', kind: 'box', x: 0.1, y: 0.1, width: 0.02, height: 0.2 } as const
+    expect(nudged(box, 0.05, 0, true)).toMatchObject({ x: 0.1, width: 0.07, height: 0.2 })
+    expect(nudged(box, -0.05, -0.5, true)).toMatchObject({ width: 0.01, height: 0.01 })
+    expect(nudged({ id: 'a', kind: 'arrow', x: 0.2, y: 0.2, toX: 0.5, toY: 0.5 }, 0.1, 0, true)).toMatchObject({
+      x: 0.2,
+      y: 0.2,
+      toX: 0.6,
+      toY: 0.5,
+    })
   })
 })

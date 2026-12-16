@@ -126,4 +126,50 @@ describe('MarkUp', () => {
     expect(onCancel).not.toHaveBeenCalled()
     expect(note).not.toBe(document.activeElement)
   })
+
+  describe('with the keyboard alone', () => {
+    it('places the chosen tool’s mark in the middle with Enter, and asks for a pin’s note at once', async () => {
+      const { stage, onDone } = open()
+      stage.focus()
+      await userEvent.keyboard('{Enter}')
+      expect(screen.getByRole('textbox', { name: 'Note for pin 1' })).toBe(document.activeElement)
+      await userEvent.keyboard('too tight{Escape}')
+      await userEvent.click(screen.getByRole('radio', { name: 'Box' }))
+      stage.focus()
+      await userEvent.keyboard('{Enter}')
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(onDone.mock.calls[0]![0]).toEqual([
+        expect.objectContaining({ kind: 'pin', x: 0.5, y: 0.5, note: 'too tight' }),
+        expect.objectContaining({ kind: 'box', x: 0.4, y: 0.4, width: 0.2, height: 0.2 }),
+      ])
+    })
+
+    it('reaches a mark already there by Tab, chooses it, moves and resizes it with the arrow keys, and removes it', async () => {
+      const box: Mark = { id: 'b', kind: 'box', x: 0.1, y: 0.1, width: 0.2, height: 0.2 }
+      const pin: Mark = { id: 'p', kind: 'pin', x: 0.5, y: 0.5, note: 'kept' }
+      const { onDone } = open([box, pin])
+      const reach = (name: string) => {
+        const mark = screen.getByRole('button', { name })
+        fireEvent.focusIn(mark)
+        return mark
+      }
+      const press = (target: Element, key: string, alt = false) => fireEvent.keyDown(target, { key, altKey: alt, bubbles: true })
+      const marked = reach('Box 1')
+      // Reaching it chooses it, so Remove is on.
+      expect(screen.getByRole('button', { name: 'Remove' })).toHaveProperty('disabled', false)
+      press(marked, 'ArrowRight')
+      press(marked, 'ArrowDown')
+      press(marked, 'ArrowRight', true)
+      // Its note, kept, is reached with Enter.
+      press(reach('Pin 1'), 'Enter')
+      expect(screen.getByRole('textbox', { name: 'Note for pin 1' })).toBe(document.activeElement)
+      expect(screen.getByRole('textbox', { name: 'Note for pin 1' })).toHaveProperty('value', 'kept')
+      press(reach('Pin 1'), 'Delete')
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      const [made] = onDone.mock.calls[0]![0] as Mark[]
+      expect(made).toMatchObject({ kind: 'box', x: 0.11, y: 0.11 })
+      expect((made as { width: number }).width).toBeCloseTo(0.21)
+      expect(onDone.mock.calls[0]![0]).toHaveLength(1)
+    })
+  })
 })

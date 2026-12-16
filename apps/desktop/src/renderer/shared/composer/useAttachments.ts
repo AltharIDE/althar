@@ -18,6 +18,7 @@ import { draftHistory, draftOf, nextImageId as next, setDraftDictated, setDraftF
 import { draftImages, type KeptImage } from './draftImages'
 import { type Attached, metaOf, refusedText, text as filesText } from '../items/files'
 import {
+  afterPaint,
   type Flatten,
   flattenInWindow,
   pictureOf,
@@ -250,18 +251,27 @@ const markedAs = (ready: Ready, marks: ReadonlyArray<Mark>): Ready => {
 /** The marks an image has, none where it has none. */
 const marksOf = (ready: Ready | null): ReadonlyArray<Mark> => ready?.marks ?? []
 
+/* The marks being drawn into each image right now (by its draft and id), so one set is drawn once however many times it is asked for. */
+const drawing = new Map<string, ReadonlyArray<Mark>>()
+
 /*
  * Draws an image's marks into it, behind the press that made them, so the person can go on: its result is kept with the
- * image, which is held back from sending until it is there. An answer for marks the image has since changed is dropped.
+ * image, which is held back from sending until it is there. An answer for marks the image has since changed, or for an
+ * image taken off meanwhile, is dropped: it is drawn again where the image comes back (`useAttachments`).
  */
 const draw = (key: string, id: string, name: string, ready: Ready, shrink: Shrink, flatten: Flatten) => {
   const { marks } = ready
-  if (marks === undefined || ready.data === null) return
-  void readMarked({ name, data: ready.data }, marks, shrink, flatten).then((drawn) => {
-    setDraftImages<Waiting>(key, (now) =>
-      now.map((one) => (one.id === id && one.ready?.marks === marks ? { ...one, ready: { ...one.ready, drawn } } : one)),
-    )
-  })
+  const at = `${key}:${id}`
+  if (marks === undefined || ready.data === null || drawing.get(at) === marks) return
+  drawing.set(at, marks)
+  void afterPaint()
+    .then(() => readMarked({ name, data: ready.data as string }, marks, shrink, flatten))
+    .then((drawn) => {
+      if (drawing.get(at) === marks) drawing.delete(at)
+      setDraftImages<Waiting>(key, (now) =>
+        now.map((one) => (one.id === id && one.ready?.marks === marks ? { ...one, ready: { ...one.ready, drawn } } : one)),
+      )
+    })
 }
 
 /** The kind of a stored image's bytes, drawn as an image waiting. */
@@ -328,8 +338,11 @@ export function useAttachments(
   const setWaiting = (change: (now: ReadonlyArray<Waiting>) => ReadonlyArray<Waiting>) => setDraftImages(key, change)
   const setFiles = (change: (now: ReadonlyArray<WaitingFile>) => ReadonlyArray<WaitingFile>) => setDraftFiles(key, change)
   const [note, setNote] = useState<string | null>(null)
+  // Until the images kept with the draft are read, a message can't go: they are part of it.
+  const [, setLoading] = useState(!loaded.has(key))
 
   // The images the draft held when the window last closed, with their marks: back once, as the window first shows the draft.
+  // What was added while they were read goes after them, and none is lost to the other.
   useEffect(() => {
     if (loaded.has(key)) return
     void draftImages
@@ -337,15 +350,20 @@ export function useAttachments(
       .catch(() => [])
       .then((kept) => {
         loaded.add(key)
-        // Added since in this window: those are the draft's, and kept now.
-        if (draftOf(key).images.length > 0) return keep(key, keptFrom(draftOf<Waiting>(key).images))
-        if (kept.length === 0) return
-        const back = kept.slice(0, MESSAGE_IMAGES.count).map(waitingFrom)
-        setWaiting(() => back)
-        for (const one of back) if (one.ready !== null) draw(key, one.id, one.name, one.ready, shrink, flatten)
+        const back = kept.slice(0, Math.max(0, MESSAGE_IMAGES.count - draftOf(key).images.length)).map(waitingFrom)
+        if (back.length > 0) setWaiting((now) => [...back, ...now])
+        else if (draftOf(key).images.length > 0) keep(key, keptFrom(draftOf<Waiting>(key).images))
+        setLoading(false)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for a draft, whatever else changes
   }, [key])
+  // Images with marks that no drawing is on its way to (kept from before, or put back by Undo after their drawing was dropped): drawn.
+  useEffect(() => {
+    for (const one of waiting)
+      if (one.ready !== null && one.ready.marks !== undefined && one.ready.drawn === null)
+        draw(key, one.id, one.name, one.ready, shrink, flatten)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as the images change
+  }, [key, waiting])
   // What the draft holds is kept as it changes, once what was kept is read.
   useEffect(() => {
     if (loaded.has(key)) keep(key, keptFrom(waiting))
@@ -497,6 +515,10 @@ export function useAttachments(
 
   const take = (receiver: Receiver, readingCrop = false): Outgoing | null => {
     if (waiting.length > 0 && receiver.takes === false) return null
+    if (!loaded.has(key)) {
+      setNote(text.stillReading)
+      return null
+    }
     // More than a message carries, as after one given back beside others added meanwhile: none is dropped, and the person picks.
     if (waiting.length > MESSAGE_IMAGES.count) {
       setNote(text.tooMany)

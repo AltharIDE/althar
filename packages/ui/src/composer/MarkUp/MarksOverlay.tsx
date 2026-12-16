@@ -1,4 +1,4 @@
-import type { PointerEvent } from 'react'
+import type { KeyboardEvent, PointerEvent } from 'react'
 
 import { HALO_WIDTH, headOf, LINE_WIDTH, type Mark, MARK_HALO, MARK_INK, MARK_ON_INK, PIN_RADIUS, pinNumber, unitOf } from './marks'
 
@@ -18,21 +18,56 @@ export interface MarksOverlayProps {
   selected?: string | null
   /** A mark was pressed: for the editor, which chooses it. Without it, the marks take no pointer. */
   onPress?: (id: string, event: PointerEvent<SVGElement>) => void
+  /**
+   * With `onPress`, the marks can be reached with the keyboard too: each is a button named by this, which takes the focus
+   * (and so is chosen) and is pressed by Enter or Space (`onPress`'s own, for the keyboard, is `onActivate`).
+   */
+  labelOf?: (mark: Mark) => string
+  onFocusMark?: (id: string) => void
+  onActivate?: (id: string) => void
   /** What one unit of a mark's size is in the image's pixels, where it isn't drawn at the image's own size, as in a thumbnail. */
   unit?: number
   className?: string
 }
 
-export function MarksOverlay({ marks, width, height, selected = null, onPress, unit: sized, className }: MarksOverlayProps) {
+export function MarksOverlay({
+  marks,
+  width,
+  height,
+  selected = null,
+  onPress,
+  labelOf,
+  onFocusMark,
+  onActivate,
+  unit: sized,
+  className,
+}: MarksOverlayProps) {
   const unit = sized ?? unitOf(width, height)
   const press = (id: string) => (onPress === undefined ? undefined : (event: PointerEvent<SVGElement>) => onPress(id, event))
   const hit = onPress === undefined ? 'none' : undefined
+  /** What makes a mark a button for the keyboard: where the marks can be pressed and named. */
+  const reach = (mark: Mark) =>
+    onPress === undefined || labelOf === undefined
+      ? {}
+      : {
+          'data-id': mark.id,
+          role: 'button',
+          tabIndex: 0,
+          'aria-label': labelOf(mark),
+          'aria-pressed': mark.id === selected,
+          onFocus: () => onFocusMark?.(mark.id),
+          onKeyDown: (event: KeyboardEvent<SVGElement>) => {
+            if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+            event.preventDefault()
+            onActivate?.(mark.id)
+          },
+        }
   return (
     <svg
       className={className}
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="xMidYMid slice"
-      aria-hidden="true"
+      aria-hidden={labelOf === undefined || onPress === undefined ? 'true' : undefined}
       strokeLinejoin="round"
       strokeLinecap="round"
     >
@@ -41,7 +76,7 @@ export function MarksOverlay({ marks, width, height, selected = null, onPress, u
         if (mark.kind === 'box') {
           const [x, y, w, h] = [mark.x * width, mark.y * height, mark.width * width, mark.height * height]
           return (
-            <g key={mark.id} data-mark="box" data-selected={chosen || undefined} onPointerDown={press(mark.id)}>
+            <g key={mark.id} data-mark="box" data-selected={chosen || undefined} onPointerDown={press(mark.id)} {...reach(mark)}>
               <rect x={x} y={y} width={w} height={h} fill="none" stroke={MARK_HALO} strokeWidth={HALO_WIDTH * unit} />
               <rect x={x} y={y} width={w} height={h} fill="none" stroke={MARK_INK} strokeWidth={LINE_WIDTH * unit} />
               {/* a wider line to take the pointer, so a thin edge is easy to press */}
@@ -65,7 +100,7 @@ export function MarksOverlay({ marks, width, height, selected = null, onPress, u
           const corners = headOf(tail, head, unit)
           const points = corners.map((corner) => `${corner.x},${corner.y}`).join(' ')
           return (
-            <g key={mark.id} data-mark="arrow" data-selected={chosen || undefined} onPointerDown={press(mark.id)}>
+            <g key={mark.id} data-mark="arrow" data-selected={chosen || undefined} onPointerDown={press(mark.id)} {...reach(mark)}>
               {[
                 [MARK_HALO, HALO_WIDTH],
                 [MARK_INK, LINE_WIDTH],
@@ -95,7 +130,7 @@ export function MarksOverlay({ marks, width, height, selected = null, onPress, u
         }
         const [x, y] = [mark.x * width, mark.y * height]
         return (
-          <g key={mark.id} data-mark="pin" data-selected={chosen || undefined} onPointerDown={press(mark.id)}>
+          <g key={mark.id} data-mark="pin" data-selected={chosen || undefined} onPointerDown={press(mark.id)} {...reach(mark)}>
             {chosen && <Dot x={x} y={y} unit={unit} radius={PIN_RADIUS + 5} />}
             <circle cx={x} cy={y} r={PIN_RADIUS * unit} fill={MARK_INK} stroke={MARK_HALO} strokeWidth={2 * unit} pointerEvents={hit} />
             <text

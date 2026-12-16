@@ -166,7 +166,21 @@ export const flattenInWindow: Flatten = async (bytes, type, marks) => {
   }
 }
 
-const fromBase64 = (data: string): Uint8Array => Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+/** The next frame after the one the press that asked for this is painted in: the work that follows doesn't hold the press. */
+export const afterPaint = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') return void setTimeout(resolve, 0)
+    requestAnimationFrame(() => setTimeout(resolve, 0))
+  })
+
+/** An image's bytes from its base64, decoded by the platform off the script's own loop, not byte by byte in it. */
+const fromBase64 = async (data: string): Promise<Uint8Array> => {
+  try {
+    return new Uint8Array(await (await fetch(`data:application/octet-stream;base64,${data}`)).arrayBuffer())
+  } catch {
+    return Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+  }
+}
 
 /**
  * An image with its marks drawn into it, as it is sent: read again as any image is, so it is held to the same limits
@@ -178,7 +192,7 @@ export const readMarked = async (
   shrink: Shrink,
   flatten: Flatten = flattenInWindow,
 ): Promise<Reading> => {
-  const bytes = fromBase64(original.data)
+  const bytes = await fromBase64(original.data)
   const type = pictureType(bytes)
   const drawn = type === null ? null : await flatten(bytes, type, marks).catch(() => null)
   if (drawn === null) return { ok: false, note: text.unmarkable(original.name) }

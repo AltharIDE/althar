@@ -77,9 +77,61 @@ export const within = (mark: Mark): Mark => {
   }
 }
 
+/** A mark of this tool put in the middle of the image, for a person who places marks with the keyboard: moved and sized from there. */
+export const placedAt = (tool: MarkTool, id: string): Mark =>
+  tool === 'pin'
+    ? { id, kind: 'pin', x: 0.5, y: 0.5, note: '' }
+    : tool === 'box'
+      ? { id, kind: 'box', x: 0.4, y: 0.4, width: 0.2, height: 0.2 }
+      : { id, kind: 'arrow', x: 0.4, y: 0.5, toX: 0.6, toY: 0.5 }
+
+/** How far a key moves a mark, in the image's fractions, and how far with Shift held. */
+export const KEY_STEP = 0.01
+export const KEY_STEP_BIG = 0.05
+
+/** `n` moved by `by`, and kept so that it and the `span` after it stay in the image. */
+const slid = (n: number, by: number, span = 0) => Math.min(1 - span, Math.max(0, n + by))
+
+/**
+ * A mark moved by an arrow key (`dx`, `dy` in steps of the image's size), or, with `resize`, a box's size changed, or an
+ * arrow's head moved, the rest staying. A mark stays inside the image, and a box at least `LEAST` large.
+ */
+export const nudged = (mark: Mark, dx: number, dy: number, resize = false): Mark => {
+  switch (mark.kind) {
+    case 'pin':
+      return { ...mark, x: slid(mark.x, dx), y: slid(mark.y, dy) }
+    case 'box':
+      return resize
+        ? {
+            ...mark,
+            width: Math.max(LEAST, Math.min(1 - mark.x, mark.width + dx)),
+            height: Math.max(LEAST, Math.min(1 - mark.y, mark.height + dy)),
+          }
+        : { ...mark, x: slid(mark.x, dx, mark.width), y: slid(mark.y, dy, mark.height) }
+    case 'arrow': {
+      if (resize) return { ...mark, toX: slid(mark.toX, dx), toY: slid(mark.toY, dy) }
+      // Both ends together, by as much as keeps both in the image.
+      const by = (from: number, to: number, d: number) => Math.min(1 - Math.max(from, to), Math.max(-Math.min(from, to), d))
+      const [mx, my] = [by(mark.x, mark.toX, dx), by(mark.y, mark.toY, dy)]
+      return { ...mark, x: mark.x + mx, y: mark.y + my, toX: mark.toX + mx, toY: mark.toY + my }
+    }
+  }
+}
+
 /** The notes of the pins that have one, each as `1: …` by its pin's number, in pin order. */
 export const noteLines = (marks: ReadonlyArray<Mark>): ReadonlyArray<string> =>
-  pinsOf(marks).flatMap((pin, index) => (pin.note.trim() === '' ? [] : [`${index + 1}: ${pin.note.trim().replace(/\s*\n\s*/g, ' ')}`]))
+  pinsOf(marks).flatMap((pin, index) => {
+    const note = oneLine(pin.note)
+    return note === '' ? [] : [`${index + 1}: ${note}`]
+  })
+
+/** A note on one line: its lines trimmed, the empty ones left out, the rest joined by a space; a line is split at its breaks, so no pattern backtracks over whitespace. */
+const oneLine = (note: string): string =>
+  note
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .join(' ')
 
 /**
  * The notes of the marked images of a message, as it says them under the person's words, in pin order. Pins are
