@@ -30,7 +30,7 @@ import { Coordinator } from '../../src/coordinator/coordinator'
 import { suggestedCoordinator } from '../../src/agents/models/coordinatorChoice'
 import { pauseAccount, turnAgentOff } from '../../src/sessions/turningOff'
 import { isBack, type StandIn, standInOf } from '../../src/sessions/standIn'
-import { atReset, fakeAgents, items, later, onTestClock, repository, runtime, turns, until, withWork } from '../support/support'
+import { atReset, fakeAgents, items, later, onTestClock, repository, runtime, settle, turns, until, withWork } from '../support/support'
 
 const claude = { id: 'claude-strong', name: 'Claude Strong' }
 const weak = { id: 'gpt-weak', name: 'GPT Weak' }
@@ -1299,7 +1299,7 @@ describe('an account the person paused', () => {
       yield* (yield* Models).gone(work.id, claude.id)
       yield* pauseAccount(main!.id, true)
       yield* say(task.threadId, 'Go on.')
-      yield* Effect.sleep('500 millis')
+      yield* settle()
       assert.lengthOf(yield* delivered(task.threadId), before)
       assert.lengthOf(yield* sessionsOn(task.threadId), 1)
       const [waiting] = yield* (yield* SqlClient.SqlClient)<{ count: number }>`
