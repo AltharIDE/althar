@@ -51,6 +51,7 @@ describe('the docs', () => {
     for (const page of DOC_PAGES) expect(PAGE_META[page.path].index).toBe(true)
     expect(docPage('/docs/agents').title).toBe('Agents')
     expect(docPage('/docs/asides').title).toBe('Asides')
+    expect(docPage('/docs/ship').title).toBe('Ship')
     expect(docPage('/docs')).toBe(DOC_PAGES[0])
   })
 

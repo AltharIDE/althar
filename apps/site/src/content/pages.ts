@@ -116,6 +116,15 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/ship': {
+    path: '/docs/ship',
+    name: 'Ship',
+    title: 'Ship · Althar docs',
+    description:
+      'Sending waiting commits up from a task: reviewing only what’s new, choosing how far Ship goes, from push to ready to merged, and shipping stacked changes.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/docs/homes': {
     path: '/docs/homes',
     name: 'Homes',

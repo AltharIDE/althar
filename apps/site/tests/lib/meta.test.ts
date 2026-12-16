@@ -33,6 +33,7 @@ describe('page meta', () => {
       '/docs/coordinator',
       '/docs/homes',
       '/docs/projects',
+      '/docs/ship',
       '/docs/tasks',
       '/docs/workers',
       '/enterprise',

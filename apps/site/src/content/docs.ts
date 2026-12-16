@@ -48,7 +48,16 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/asides' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
+  path:
+    | '/docs'
+    | '/docs/agents'
+    | '/docs/projects'
+    | '/docs/coordinator'
+    | '/docs/asides'
+    | '/docs/tasks'
+    | '/docs/ship'
+    | '/docs/homes'
+    | '/docs/workers'
   title: string
   lede: string
   sections: readonly Section[]
@@ -293,7 +302,7 @@ export const PROJECTS: DocPage = {
             'You, a project’s coordinator, and the tasks it hands out, each to a lead: one being implemented, one in review, one ready for you to accept.',
         },
         {
-          p: 'The [coordinator](/docs/coordinator), [asides](/docs/asides) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
+          p: 'The [coordinator](/docs/coordinator), [asides](/docs/asides), [tasks and their lead](/docs/tasks) and [Ship](/docs/ship) have pages of their own. This one is about the project around them.',
         },
       ],
     },
@@ -441,7 +450,7 @@ export const PROJECTS: DocPage = {
             { term: 'Push the branch only', says: 'The branch goes to your code host, with no pull request.' },
             {
               term: 'Keep it on this Mac',
-              says: 'Or this PC, or this computer, as Althar names the one it’s on. Nothing is pushed: the work stays committed on its branch until you ship it.',
+              says: 'Or this PC, or this computer, as Althar names the one it’s on. Nothing is pushed: the work stays committed on its branch until you [ship](/docs/ship) it.',
             },
           ],
         },
@@ -820,7 +829,7 @@ export const TASKS: DocPage = {
           ],
         },
         {
-          p: 'What you ask of a lead after that is a turn of the conversation, not another round. What it commits waits, **Not shipped**, until you press [[Ship]] or type `/ship`: the plan’s review reads the new commits, then they go up to the pull request.',
+          p: 'What you ask of a lead after that is a turn of the conversation, not another round. What it commits waits, **Not shipped**, until you press [[Ship]] or type `/ship`: the plan’s review reads the new commits, then they go up to the pull request. See [Ship](/docs/ship).',
         },
         {
           shot: 'review',
@@ -921,7 +930,7 @@ export const TASKS: DocPage = {
       title: 'When it’s done',
       blocks: [
         {
-          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, commits still to ship, a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
+          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Where only checks still running keep an open pull request from merging, the button is [[Merge when checks pass]]: it then says **Merges after checks**, with **Don’t merge** to call it off. A draft, a conflict, [commits still to ship](/docs/ship), a pull request stacked on another, and Bitbucket Cloud don’t offer it. Nothing merges without you, unless the project’s rules say so.',
         },
         {
           p: 'A quick task whose lead is done is **Finished**. Settle it with **Done**, which stops what it left running, or **Keep for later**, which keeps its page up. Write to its lead again, and it opens once more.',
@@ -934,6 +943,124 @@ export const TASKS: DocPage = {
             { term: 'Needs you', says: 'Calls, and work ready for you to accept or settle.' },
             { term: 'Settled', says: 'Calls answered, changes accepted, tasks abandoned, and finished tasks marked done.' },
           ],
+        },
+      ],
+    },
+  ],
+}
+
+export const SHIP: DocPage = {
+  path: '/docs/ship',
+  title: 'Ship',
+  lede: 'Ship is how commits waiting on a task’s branch go out: reviewed from where the last review left off, pushed to an open or new pull request, and optionally marked ready for review or merged once required checks pass.',
+  sections: [
+    {
+      id: 'when-commits-wait',
+      title: 'When commits wait for Ship',
+      blocks: [
+        { p: 'A task stands in **Needs you** as **Not shipped** whenever commits on its branch are held back from going up:' },
+        {
+          terms: [
+            {
+              term: 'Follow-up commits',
+              says: 'After a plan finishes, what you ask of a lead is a turn of the conversation, not a full round. Any commit the turn makes — or that you commit in the task’s worktree yourself — is held for **Ship**, even when **Push the lead’s commits as it works** is on.',
+            },
+            {
+              term: 'Kept on your computer, or newly a change',
+              says: 'Work that ended with **Keep it on this Mac** (this PC, or this computer), a quick task or prototype turned into a change with **Make it a change** or `/change`, or a stopped task with committed work waits for **Ship** to open its pull request.',
+            },
+            {
+              term: 'Commits after a pull request merged or closed',
+              says: 'New commits after the last pull request keep the task open and wait for **Ship** to open the next one.',
+            },
+          ],
+        },
+        {
+          p: 'While commits are held for **Ship**, plain **Push**, the lead’s own push and **Accept and merge** are held back so unreviewed commits aren’t sent up or merged over. Failing checks on the older pushed head aren’t sent to the lead, since **Ship** replaces it; comments on the pull request still reach the lead at once.',
+        },
+        {
+          p: 'A clean merge of the base branch that settled no conflict isn’t the task’s own work: it isn’t held for **Ship**, and goes straight to an open pull request without starting a review. A merge that settled a conflict is held and reviewed.',
+        },
+      ],
+    },
+    {
+      id: 'where-to-ship',
+      title: 'Where to start it',
+      blocks: [
+        {
+          p: 'Start **Ship** from the split [[Ship]] button on the **Change** card in **Outputs** — which shows its stops on the button and says in a sentence on hover what it will do — or press [[Ship]] in the task’s header chip (**N commits not shipped**), on its card on the board or **Home**, in the board’s peek, in the **Abandon task** dialog, or type `/ship` in the task’s box.',
+        },
+        {
+          p: 'Where the repository’s code host isn’t connected yet, the **Change** card offers [[Connect]] for that host first; with no known code host on its remotes, the work stays local to merge or push from your own git instead.',
+        },
+      ],
+    },
+    {
+      id: 'stops-and-routes',
+      title: 'How far it goes',
+      blocks: [
+        {
+          p: 'Open the menu beside [[Ship]] (**How far it goes**) to choose what runs before you press it, or **How Ship works** to toggle stops one by one for this **Ship** alone:',
+        },
+        {
+          terms: [
+            {
+              term: 'Review first',
+              says: 'On when the task has a reviewer: the reviewer reads the waiting commits before anything is pushed. Turn it off to send the commits up as they are.',
+            },
+            {
+              term: 'Push',
+              says: 'Always runs. Pushes the commits to the open pull request, or opens a draft pull request when there isn’t one yet (for a task whose ending is **Push the branch only**, it pushes the branch with no pull request). Omitted as a final stop once an open pull request is already ready for review.',
+            },
+            {
+              term: 'Ready',
+              says: 'Opens the pull request ready for review, or marks an open draft ready.',
+            },
+            {
+              term: 'Merged',
+              says: 'Marks the pull request ready if needed, then merges it (or puts it in the host’s merge queue) as soon as the checks the base branch requires pass. When the base branch needs someone else’s approval first, the default route stops at **Ready** and says why.',
+            },
+          ],
+        },
+        {
+          p: 'Choose **Make this my default** in the menu to keep the selected route (**Review and push**, **Review and mark ready**, **Review and merge**, **Push now**, **Push and mark ready** or **Push and merge**) for future Ships across tasks. Without a saved default, **Ship** reviews when the task has a reviewer and goes as far as the task’s ending (**Push** for a draft or work kept on your computer, **Ready** for a pull request opened for review).',
+        },
+        {
+          p: 'While **Ship** is under way, the button shows the stop it’s on (**Reviewing**, **Fixing what the review found**, **Pushing**, **Marking ready** or **Merges once checks pass**). Open its menu at any point to change **Goes as far as**, choose **Skip the review** while the review runs, or press [[Don’t merge]] while waiting on checks so it stops at **Ready** instead.',
+        },
+      ],
+    },
+    {
+      id: 'what-happens',
+      title: 'What happens at each stop',
+      blocks: [
+        {
+          p: '**Ship** pins the exact commit on each worktree as it starts (and updates that mark only to what its review read or its lead fixed for that review). Any commits made after that stay local on the branch, held for the next **Ship**, and uncommitted files are left untouched.',
+        },
+        {
+          p: 'In the task’s **Graph**, **Ship** appears as its own round marked **You shipped**, with no **Implement** step. Its review reads only what changed since the commit the last review read — even across rebases — and the lead settles findings as in [Steps](/docs/tasks#steps): a fix of ten lines or fewer isn’t read again, and a larger fix gets one short check.',
+        },
+        {
+          note: 'If the lead sets any finding of **Ship**’s review aside rather than fixing it, **Ship** stops at **Ready** instead of merging automatically, and says so in the conversation so you can read the reason and merge it yourself.',
+          yours: true,
+        },
+        {
+          p: 'When the pull request is in the host’s merge queue, **Ship** takes it out of the queue before pushing; when it was waiting on **Merge when checks pass**, shipping new commits calls that merge off. After an earlier pull request merged, **Ship** starts a fresh branch (`-2`, `-3`, and so on) from the target branch, cherry-picks the accepted commits onto it, and opens a pull request titled **After #N**; after a pull request closed unmerged, it pushes the branch under a new name.',
+        },
+      ],
+    },
+    {
+      id: 'several-changes',
+      title: 'Several changes, workers, and who may ship',
+      blocks: [
+        {
+          p: 'When a task holds several changes or a stack of branches, [[Ship]] ships every waiting change in turn from the bottom of the stack up, each in its own **Ship** with its own scoped review, stamping **Shipped** in the conversation as each finishes. Each change’s row in the task’s header also has its own [[Ship]], which ships that change and any waiting changes beneath it in its stack.',
+        },
+        {
+          p: 'On a [worker](/docs/workers#what-moves), **Ship** brings the worker’s new commits back to the [home](/docs/homes) as a git bundle before the review and again after any fixes, then lends the home’s sign-in for the worker to push (or pushes from the home if the worker is offline), and opens or updates the pull request from the home.',
+        },
+        {
+          p: 'Pressing [[Ship]] or running `/ship` takes [your word](/docs/homes#your-word): it works from Althar’s window on the home itself, and is refused over SSH, a paired device or the command line. You can also ask the coordinator or a task’s lead to ship: a lead asked mid-turn waits for its turn to end so its latest commits go with it, and an agent-started **Ship** goes at most as far as **Ready** — merging stays yours.',
         },
       ],
     },
@@ -1012,7 +1139,7 @@ export const HOMES: DocPage = {
             },
             {
               term: 'Only your word can',
-              says: 'Answer a permission or a question; push, merge, ship or post; run outside code; make, change, turn on or run an automation; let a task do anything without asking; undo a turn; and change your own instructions.',
+              says: 'Answer a permission or a question; push, merge, [ship](/docs/ship) or post; run outside code; make, change, turn on or run an automation; let a task do anything without asking; undo a turn; and change your own instructions.',
             },
           ],
         },
@@ -1390,11 +1517,11 @@ export const WORKERS: DocPage = {
             },
             {
               term: 'Back to the home',
-              says: 'Commits, when they’re needed: before Ship, a merge or a push, a conflict to settle or a move, and as a turn ends in a project that pushes by itself. The worker sends the commits the home doesn’t have as a git bundle. What isn’t committed stays on the worker.',
+              says: 'Commits, when they’re needed: before [Ship](/docs/ship), a merge or a push, a conflict to settle or a move, and as a turn ends in a project that pushes by itself. The worker sends the commits the home doesn’t have as a git bundle. What isn’t committed stays on the worker.',
             },
             {
               term: 'Pushes',
-              says: 'From the worker, when the home says: Ship, a push to the task’s pull request, and the branch’s first push. The home pushes the same commits itself where the worker is offline or can’t reach the code host, and opens the pull request either way.',
+              says: 'From the worker, when the home says: [Ship](/docs/ship), a push to the task’s pull request, and the branch’s first push. The home pushes the same commits itself where the worker is offline or can’t reach the code host, and opens the pull request either way.',
             },
           ],
         },
@@ -1522,7 +1649,7 @@ journalctl --user -u althar-worker-update.service # what its updates did`,
 
 export const DOC_GROUPS: readonly DocGroup[] = [
   { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
-  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, ASIDES, TASKS], out: [] },
+  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, ASIDES, TASKS, SHIP], out: [] },
   { name: 'Where work runs', icon: 'computer', pages: [HOMES, WORKERS], out: [] },
   {
     name: 'Building Althar',
