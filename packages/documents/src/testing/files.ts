@@ -572,7 +572,8 @@ export const pdf = (pages: ReadonlyArray<PdfPage>, password?: string): Uint8Arra
 /** A notebook: markdown cells as words, code cells with what they printed and the picture they drew. */
 export const ipynb = (
   cells: ReadonlyArray<
-    { readonly words: string } | { readonly code: string; readonly ran?: number; readonly printed?: string; readonly png?: string }
+    | { readonly words: string }
+    | { readonly code: string; readonly ran?: number; readonly printed?: string; readonly png?: string; readonly html?: string }
   >,
   language = 'python',
 ): string =>
@@ -591,6 +592,7 @@ export const ipynb = (
             outputs: [
               ...(cell.printed === undefined ? [] : [{ output_type: 'stream', name: 'stdout', text: cell.printed }]),
               ...(cell.png === undefined ? [] : [{ output_type: 'display_data', metadata: {}, data: { 'image/png': cell.png } }]),
+              ...(cell.html === undefined ? [] : [{ output_type: 'display_data', metadata: {}, data: { 'text/html': cell.html } }]),
             ],
           },
     ),
