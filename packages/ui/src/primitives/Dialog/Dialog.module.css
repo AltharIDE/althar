@@ -20,7 +20,7 @@
   border-radius: 14px;
   box-shadow: var(--lift-dialog);
   overflow-y: auto;
-  /* it grows from its middle; it closes at once, as its consumer takes it away */
+  /* it grows from its middle, and goes back to it quicker than it came (Dialog.tsx, as it unmounts) */
   transform-origin: 50% 50%;
   animation: in var(--enter) var(--ease-out);
 }
@@ -88,11 +88,5 @@
 @keyframes fade {
   from {
     opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .overlay,
-  .dialog {
-    animation: none;
   }
 }

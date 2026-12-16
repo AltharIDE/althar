@@ -1,3 +1,6 @@
+import { words } from '@althar/words'
+
+import { isWrittenFormat } from '../../lib/files/formats'
 import { isMarkdownPath } from '../Markdown/changes'
 
 /*
@@ -94,8 +97,11 @@ export const linesOf = (line?: number, end?: number) =>
   line === undefined ? '' : end === undefined || end === line ? `:${line}` : `:${line}–${end}`
 
 /** How big a file is, in words. */
-export const sizeOf = (bytes: number) =>
-  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`
+export const sizeOf = (bytes: number) => {
+  const t = words.kit.thread.fileSize
+  if (bytes >= 1024 * 1024) return t.megabytes((bytes / 1024 / 1024).toFixed(1))
+  return bytes >= 1024 ? t.kilobytes(Math.round(bytes / 1024)) : t.bytes(bytes)
+}
 
 /** How it opens first: as it was when said, where the lines it named were rewritten since; else as it is. */
 export const firstMode = (found: FoundCode): CodeMode => (found.kind === 'file' && found.since?.now === null ? 'then' : 'now')
@@ -104,12 +110,24 @@ export const firstMode = (found: FoundCode): CodeMode => (found.kind === 'file' 
 export const isMarkdown = (found: FoundCode): found is FoundFile =>
   found.kind === 'file' && found.content === 'text' && isMarkdownPath(found.path)
 
+/** A file that is text and shows as something else first, where the host shows it: a drawing, a table, a notebook. */
+export const isWritten = (found: FoundCode): found is FoundFile =>
+  found.kind === 'file' && found.content === 'text' && isWrittenFormat(found.path)
+
 /**
  * How the panel first shows a file: a markdown file as a page, with what the task changed in it marked where it changed it,
- * unless the lines named in it are what was asked for.
+ * unless the lines named in it are what was asked for; a drawing, a table or a notebook as what it is.
  */
 export const panelMode = (found: FoundCode): CodeMode =>
-  isMarkdown(found) && found.line === undefined ? (found.changed === null ? 'rendered' : 'change') : firstMode(found)
+  found.kind !== 'file' || found.line !== undefined
+    ? firstMode(found)
+    : isMarkdown(found)
+      ? found.changed === null
+        ? 'rendered'
+        : 'change'
+      : isWritten(found)
+        ? 'rendered'
+        : firstMode(found)
 
 /** The lines to mark in what is shown: those named, followed to where they are now; none past the file's end, nor rewritten. */
 export const markOf = (found: FoundFile, mode: CodeMode): { readonly line: number; readonly end: number } | null => {

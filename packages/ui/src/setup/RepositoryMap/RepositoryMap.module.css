@@ -48,7 +48,9 @@
 }
 .opens {
   cursor: pointer;
-  transition: transform var(--fast) var(--ease-out);
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .opens:active {
   transform: scale(0.99);

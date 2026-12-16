@@ -1,4 +1,6 @@
+import { words } from '@althar/words'
 import { MessageMotion } from '../../shared/thread/MessageMotion'
+import { presetAbout, presetName } from '../../shared/words/presets'
 import { useSearchReveal } from '../finder/revealSearch'
 import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
 import { reveal } from '../task/thread/reveal'
@@ -134,34 +136,7 @@ import { usePreferences } from '../../shared/window/usePreferences'
  * its task.
  */
 
-export const text = {
-  /** Dictation carried once the person leaves the coordinator: whose it is, and putting another thread's here. */
-  carriedTo: (project: string) => `To the coordinator · ${project}`,
-  carriedSend: 'Send to the coordinator',
-  carriedTake: 'Move it to the coordinator',
-  project: 'Project',
-  conversation: 'Conversation',
-  coordinator: 'Coordinator',
-  placeholder: 'Tell the coordinator something',
-  /** Another agent's model, picked: nothing happens until the person says something. */
-  handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
-  keep: (from: string) => `Keep ${from}`,
-  queued: 'Queued',
-  queue: (n: number) => (n === 1 ? 'Queued' : `${n} queued`),
-  placeholderBusy: 'Add to the queue, or interrupt the coordinator',
-  placeholderBusySteer: 'Steer the coordinator, or add to the queue',
-  /** Whose usage the composer's ring says, under the context. */
-  usageHeading: 'Today',
-  signedOut: (agent: string, instead: string) => `${agent} isn't signed in. Using ${instead}.`,
-  signIn: 'Sign in again',
-  needsAgent: 'No agent is signed in.',
-  signOneIn: 'Sign one in',
-  dismiss: 'Dismiss',
-  boardFailed: 'Althar couldn’t read the board.',
-  olderFailed: 'Althar couldn’t load older tasks.',
-  boardReading: 'Reading the board',
-  width: 'Width of the conversation',
-}
+export const text = words.app.projects.projectView
 
 /** The class names given, those that apply. */
 const classes = (...names: ReadonlyArray<string | false | undefined>) => names.filter(Boolean).join(' ')
@@ -531,11 +506,6 @@ export function ProjectView({
   const coordinator = model.coordinator
   // Who the coordinator runs on, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(coordinator?.session ?? null, model.choose)
-  const composing = useComposer(draftOf, images, who, {
-    takeBack: model.takeBack,
-    sendQueuedNow: model.sayQueuedNow,
-    handOver: model.handOver,
-  })
   // The tasks the coordinator is drafting, each as its card fills in, in its card's place in the thread once it is a task.
   const drafting = useDraftingCards(coordinator?.threadId ?? null, model.drafts, coordinator?.items ?? NO_DRAFTED_ITEMS, model.holdDraft)
   // Every run in the project, the tasks' too: Run's list and its switcher say them.
@@ -650,6 +620,25 @@ export function ProjectView({
   // What the composer's picker shows and sets: a new aside's own lead while one is open, else the coordinator's.
   const picking: Choice | null =
     docked || asides.lead === null ? chosen : { agentId: asides.lead.agentId, model: asides.lead.model, effort: asides.lead.effort ?? null }
+  const composing = useComposer(
+    draftOf,
+    images,
+    who,
+    {
+      takeBack: model.takeBack,
+      sendQueuedNow: model.sayQueuedNow,
+      handOver: model.handOver,
+    },
+    // What its `/` lists is the agent's it goes to: the coordinator's, or the new aside's, from the coordinator's thread
+    // until the aside has its own; not started yet where none of its runs there.
+    talkingTo.kind === 'new'
+      ? { threadId: talkingTo.threadId ?? coordinator?.threadId ?? null, session: null, agentId: picking?.agentId ?? null }
+      : {
+          threadId: coordinator?.threadId ?? null,
+          session: coordinator?.session ?? null,
+          agentId: who.waiting?.agentId ?? picking?.agentId ?? null,
+        },
+  )
   const name = model.project?.name ?? coordinator?.project.name ?? text.project
   // The presets a plan can start from, this project's own with them: what the plan card's kicker lists.
   const { client } = useServices()
@@ -701,7 +690,12 @@ export function ProjectView({
     ...(presets === undefined
       ? {}
       : {
-          presets: presets.map((one) => ({ name: one.name, about: one.about, reviews: one.parts.reviews === true })),
+          presets: presets.map((one) => ({
+            name: one.name,
+            label: presetName(one),
+            about: presetAbout(one),
+            reviews: one.parts.reviews === true,
+          })),
           onPreset: (planId: string, preset: string) => void model.applyPreset(planId, preset),
         }),
   }
@@ -724,7 +718,8 @@ export function ProjectView({
   const startAside = (body: string) => {
     if (body.trim() === '') return
     draftSent(draftOf)
-    void asides.say(body).then(
+    // Its picks as the aside's agent names them; what comes back is as the person wrote it.
+    void asides.say(composing.saidAs(body)).then(
       (went) => {
         if (!went) setDraft((current) => (current === '' ? body : current))
       },
@@ -808,9 +803,9 @@ export function ProjectView({
           setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
-            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
+            modelCommandOf(models, text.coordinatorInSentence, model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
-          interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
+          interruptCommandOf(busy, text.coordinatorInSentence, () => void model.interrupt()),
           clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
         )
 
@@ -822,6 +817,7 @@ export function ProjectView({
       <DraftComposer
         draft={draftOf}
         commands={commands}
+        picks={composing.picks}
         {...(helpMe.suggestion === undefined ? {} : { suggestion: helpMe.suggestion })}
         inputRef={voice.inputRef}
         dictation={voice.dictation}

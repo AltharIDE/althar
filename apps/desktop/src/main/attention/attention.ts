@@ -1,4 +1,5 @@
-import type { AttentionEvent } from '@althar/contracts'
+import { type AttentionEvent, nudgeBodyOf } from '@althar/contracts'
+import { words } from '@althar/words'
 import { app, BrowserWindow, Notification, powerMonitor, powerSaveBlocker } from 'electron'
 
 import type { AppPreferences } from '../preferences/appPreferences'
@@ -56,7 +57,7 @@ export const startAttention = (options: AttentionOptions) => {
    * A notification of what a runtime says needs the person, of a kind they want told: unless they are looking at a window
    * on that runtime's home (`local` for this computer's), where it shows already. Pressed, it opens the thread there.
    * One of a home's starts with the home's name as the person keeps it, which the home doesn't say: a home can't pass one
-   * of its own off as this computer's.
+   * of its own off as this computer's. Its body is said here, in the app's language, from the sentence the home names.
    */
   const notify = (event: AttentionEvent, home: string, open: (threadId: string) => void) => {
     if (event._tag !== 'Nudge' || typeof event.title !== 'string' || typeof event.body !== 'string' || typeof event.threadId !== 'string')
@@ -69,8 +70,9 @@ export const startAttention = (options: AttentionOptions) => {
     )
       return
     const { threadId } = event
-    const title = home === 'local' ? event.title : `${options.homeName(home) ?? 'Another computer'}: ${event.title}`
-    const notification = new Notification({ title, body: event.body, ...soundOf(preferences.now()) })
+    const title = home === 'local' ? event.title : words.main.attention.notifications.fromHome(options.homeName(home), event.title)
+    // Its body in the app's language, by the sentence the home says it is; as the home wrote it where this app doesn't know it.
+    const notification = new Notification({ title, body: nudgeBodyOf(event), ...soundOf(preferences.now()) })
     notification.on('click', () => {
       shown.drop(threadId, notification)
       open(threadId)

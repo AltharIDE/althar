@@ -758,7 +758,7 @@ export class Runs extends Context.Service<
                 case 'pushed':
                   return `Pushed ${one.branch}.`
                 case 'nothing':
-                  return 'The branch has no commits to propose, so nothing was pushed.'
+                  return 'Nothing to publish: no commits past the branch it goes into, so no pull request opened.'
                 case 'branch':
                   return "It isn't on a code host Althar knows, so it ends on its branch."
                 case 'kept':
@@ -786,10 +786,13 @@ export class Runs extends Context.Service<
             ...(host === null
               ? {
                   title: 'The task ends on its branch.',
+                  // The window says `endsOnBranch` in its language; the title is the English an older window still shows.
+                  copy: { key: 'endsOnBranch' },
                 }
               : {
                   title: `The task ends on its branch: ${host.name} isn't connected.`,
                   description: `Connect ${host.name} from the project, then open the pull request.`,
+                  copy: { key: 'endsOnBranchHost', with: { host: host.name } },
                 }),
           })
         })

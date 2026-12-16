@@ -1,5 +1,7 @@
 import { useId, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -26,40 +28,9 @@ import s from './ChatList.module.css'
  * moves as a whole.
  */
 
-export interface ChatListText {
-  title: string
-  /** The + beside the heading. */
-  newChat: string
-  pin: string
-  unpin: string
-  archive: string
-  /** The fold of the chats put away, its count quiet beside it. */
-  archived: string
-  /** Under the list: when a chat is put away by itself. */
-  note: string
-  /** With no chat at all: what will be here, and how it gets here. */
-  empty: string
-  /** Read after a pinned chat's title. */
-  pinned: string
-  /** Read after a chat whose agent is at it. */
-  live: string
-  /** Read after a chat that waits on the person. */
-  waiting: string
-}
+export type ChatListText = Words['kit']['home']['chatList']
 
-export const chatListText: ChatListText = {
-  title: 'Chats',
-  newChat: 'New chat',
-  pin: 'Pin',
-  unpin: 'Unpin',
-  archive: 'Archive',
-  archived: 'Archived',
-  note: 'A chat quiet for a week is archived.',
-  empty: 'Ask with no project picked, and the chat is kept here.',
-  pinned: 'pinned',
-  live: 'at work',
-  waiting: 'needs you',
-}
+export const chatListText: ChatListText = words.kit.home.chatList
 
 /** A chat, as its row is given it. */
 export interface ChatListItem {
@@ -129,7 +100,7 @@ export function ChatList({ chats, archived = [], open, onOpen, onNew, onPin, onA
             {archived.length > 0 && (
               <Disclosure className={s.archived} defaultOpen={archived.some((chat) => chat.id === open)}>
                 <DisclosureTrigger>
-                  <button type="button" className={s.archivedLine} aria-label={`${t.archived} ${archived.length}`}>
+                  <button type="button" className={s.archivedLine} aria-label={t.archivedCount(t.archived, archived.length)}>
                     {t.archived}
                     <span className={s.count}>{archived.length}</span>
                     <Caret />
@@ -157,9 +128,10 @@ function Row({ chat, current, t, ways }: { chat: ChatListItem; current: boolean;
   const pinned = chat.pinned === true
   const actions = onPin !== undefined || onArchive !== undefined
   const dot = chat.waiting === true || chat.live === true
-  const state = [pinned && t.pinned, chat.waiting === true && t.waiting, chat.live === true && t.live].filter(Boolean).join(', ')
+  const stands = [pinned && t.pinned, chat.waiting === true && t.waiting, chat.live === true && t.live]
+  const state = t.parts(stands.filter((one) => one !== false))
   // Read whole, as it is seen: its title, how it stands, and when, where no dot stands for it.
-  const said = [chat.title, state, !dot && chat.when].filter(Boolean).join(', ')
+  const said = t.parts([chat.title, state, dot ? '' : chat.when].filter((one) => one !== ''))
   const body = (
     <>
       <span className={s.glyph}>
@@ -168,7 +140,7 @@ function Row({ chat, current, t, ways }: { chat: ChatListItem; current: boolean;
       <span className={s.name} title={chat.title}>
         {chat.title}
       </span>
-      {state !== '' && <VisuallyHidden>, {state}</VisuallyHidden>}
+      {state !== '' && <VisuallyHidden>{t.after(state)}</VisuallyHidden>}
       <span className={s.end}>
         {chat.waiting === true ? <LiveDot signal /> : chat.live === true ? <LiveDot /> : <span className={s.when}>{chat.when}</span>}
       </span>

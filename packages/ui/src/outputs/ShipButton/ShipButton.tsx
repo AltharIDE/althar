@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { ShipFar, ShipStop, unreachable } from '../../foundations/vocabulary'
@@ -39,155 +41,11 @@ export interface ShipAbout {
   readonly theirs: boolean
 }
 
-export interface ShipButtonText {
-  ship: string
-  /** Each stop's name, as the route line and the dialog have it. */
-  stop: Record<ShipStop, string>
-  /** The route line's names, small under Ship. */
-  line: Record<ShipStop, string>
-  /** The route line read out: "review, then push, then ready". */
-  lineLabel: (stops: ReadonlyArray<string>) => string
-  more: string
-  reviewFirst: string
-  reviewOn: (about: ShipAbout) => string
-  reviewOff: (about: ShipAbout) => string
-  noReviewer: string
-  goesAsFarAs: string
-  far: Record<ShipFar, string>
-  farNote: (far: ShipFar, about: ShipAbout) => string
-  makeDefault: string
-  isDefault: (route: string) => string
-  insteadOf: (route: string) => string
-  /** A route by name: "Review and merge". */
-  routeName: (route: ShipRoute) => string
-  skipReview: string
-  skipReviewNote: (about: ShipAbout) => string
-  howItWorks: string
-  /** What this Ship will do, in a sentence: the hover's words. */
-  says: (route: ShipRoute, about: ShipAbout, readyAlready: boolean) => string
-  intro: string
-  /** How to change the route in the dialog, after its intro. */
-  introEdit: string
-  /** What a stop does on this route, in the dialog. */
-  guide: (stop: ShipStop, route: ShipRoute, about: ShipAbout, readyAlready: boolean) => string
-  /** The review's stop, in the dialog, where the task has no reviewer. */
-  guideNoReviewer: (about: ShipAbout) => string
-  skip: (stop: string) => string
-  bringBack: (stop: string) => string
-  pushAlways: string
-  off: string
-  gotIt: string
-  close: string
-  /** The dialog's own Ship, named for what this route does. */
-  shipAs: (route: ShipRoute, about: ShipAbout) => string
-  forThisShip: string
-}
+export type ShipButtonText = Words['kit']['outputs']['shipButton']
 
 const ORDER = [ShipStop.Review, ShipStop.Push, ShipStop.Ready, ShipStop.Merge] as const
 
-const sentence = (parts: ReadonlyArray<string>) =>
-  parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')}, then ${parts.at(-1) ?? ''}`
-
-export const shipButtonText: ShipButtonText = {
-  ship: 'Ship',
-  stop: { [ShipStop.Review]: 'Review', [ShipStop.Push]: 'Push', [ShipStop.Ready]: 'Ready', [ShipStop.Merge]: 'Merge' },
-  line: { [ShipStop.Review]: 'review', [ShipStop.Push]: 'push', [ShipStop.Ready]: 'ready', [ShipStop.Merge]: 'merge' },
-  lineLabel: (stops) => stops.join(', then '),
-  more: 'How far it goes',
-  reviewFirst: 'Review first',
-  reviewOn: (about) => `${about.reviewer ?? 'Its reviewer'} reads the ${about.commits} first`,
-  reviewOff: (about) => `The ${about.commits} go up as they are`,
-  noReviewer: 'This task has no reviewer',
-  goesAsFarAs: 'Goes as far as',
-  far: { [ShipFar.Push]: 'Push', [ShipFar.Ready]: 'Ready', [ShipFar.Merge]: 'Merged' },
-  farNote: (far, about) => {
-    switch (far) {
-      case ShipFar.Push:
-        return `Pushed to ${about.to}, still a draft.`
-      case ShipFar.Ready:
-        return about.theirs ? 'Marked ready for review: someone else merges it.' : 'Marked ready for review.'
-      case ShipFar.Merge:
-        return 'Merged once the checks main requires pass.'
-      default:
-        return unreachable(far)
-    }
-  },
-  makeDefault: 'Make this my default',
-  isDefault: (route) => `Your default: ${route}.`,
-  insteadOf: (route) => `Instead of ${route}.`,
-  routeName: ({ review, far }) => {
-    switch (far) {
-      case ShipFar.Push:
-        return review ? 'Review and push' : 'Push now'
-      case ShipFar.Ready:
-        return review ? 'Review and mark ready' : 'Push and mark ready'
-      case ShipFar.Merge:
-        return review ? 'Review and merge' : 'Push and merge'
-      default:
-        return unreachable(far)
-    }
-  },
-  skipReview: 'Skip the review',
-  skipReviewNote: (about) => `Stops the review. The ${about.commits} go up as they are.`,
-  howItWorks: 'How Ship works',
-  says: ({ review, far }, about, readyAlready) =>
-    `Ship ${sentence([
-      ...(review ? [`reviews the ${about.commits}`] : []),
-      review ? `pushes them to ${about.to}` : `pushes the ${about.commits} to ${about.to}`,
-      ...(far === ShipFar.Push || readyAlready ? [] : ['marks it ready for review']),
-      ...(far === ShipFar.Merge ? ['merges it once the checks main requires pass'] : []),
-    ])}.`,
-  intro: 'Ship takes your work toward main, one stop at a time, and stops wherever you’re needed.',
-  introEdit: 'Click a stop’s icon to skip it this time.',
-  guide: (stop, route, about, readyAlready) => {
-    switch (stop) {
-      case ShipStop.Review:
-        return route.review
-          ? `${about.reviewer ?? 'Its reviewer'} reads your ${about.commits}. If it finds something, the lead fixes it and it reads again.`
-          : 'Off for this Ship: the commits go up as they are.'
-      case ShipStop.Push:
-        return route.review
-          ? `Once the review passes, the commits go up to ${about.to}. Nothing goes up before.`
-          : `The commits go up to ${about.to} straight away.`
-      case ShipStop.Ready:
-        return readyAlready
-          ? 'The pull request is ready for review already.'
-          : route.far === ShipFar.Push
-            ? 'Off for this Ship: the pull request stays a draft, for you to mark ready later.'
-            : 'The pull request is marked ready, so people can review it and every check runs.'
-      case ShipStop.Merge:
-        return route.far === ShipFar.Merge
-          ? about.theirs
-            ? 'Merged into main once someone else approves it and the checks main requires pass.'
-            : 'Merged into main as soon as the checks main requires pass.'
-          : about.theirs
-            ? 'Off here: main needs someone else’s approval, so merging is up to them.'
-            : 'Off for this Ship: merging stays yours, one press when you’re ready.'
-      default:
-        return unreachable(stop)
-    }
-  },
-  guideNoReviewer: (about) => `This task has no reviewer, so the ${about.commits} go up as they are.`,
-  skip: (stop) => `Skip ${stop} this time`,
-  bringBack: (stop) => `Bring ${stop} back`,
-  pushAlways: 'Push always goes: it’s what Ship is for',
-  off: 'Off',
-  gotIt: 'Got it',
-  close: 'Close',
-  shipAs: ({ review, far }, about) => {
-    switch (far) {
-      case ShipFar.Push:
-        return review ? 'Review, then push' : `Push ${about.commits}`
-      case ShipFar.Ready:
-        return review ? 'Review, then mark ready' : 'Push and mark ready'
-      case ShipFar.Merge:
-        return review ? 'Review, then merge' : 'Push and merge'
-      default:
-        return unreachable(far)
-    }
-  },
-  forThisShip: 'For this Ship only.',
-}
+export const shipButtonText: ShipButtonText = words.kit.outputs.shipButton
 
 /** Whether a route takes a stop: Push always; Ready where it goes that far, or its pull request is ready already. */
 export const takes = (route: ShipRoute, stop: ShipStop, readyAlready = false): boolean => {

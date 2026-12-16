@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -73,58 +75,9 @@ export interface BehindWait {
   holders: readonly BehindHolder[]
 }
 
-export interface BehindText {
-  /** The popover's name. */
-  title: string
-  waiting: string
-  /** Its wait, while it is held back. */
-  held: string
-  /** Starts it now, though fewer may work for now. */
-  startAnyway: string
-  /** Under a task that holds a place only by what it left running: what that is, by name, or how many. */
-  keptBy: (names: readonly string[]) => string
-  stopKept: string
-  stopKeptLabel: (title: string) => string
-  front: string
-  /** The running part, with more than one. */
-  running: (n: number) => string
-  /** The running part, with nothing running and more than one failed. */
-  failed: (n: number) => string
-  /** The running part, with nothing running and one failed: Site tests exited 1. */
-  exitedOne: (name: string, code: number | null) => string
-  /** What finished well, folded. */
-  finished: (n: number) => string
-  show: string
-  hide: string
-  clearFinished: string
-  listening: string
-  /** The sources' part, with more than one. */
-  sources: (n: number) => string
-  stopListening: string
-  stopListeningLabel: (source: string) => string
-}
+export type BehindText = Words['kit']['composer']['behind']
 
-export const behindText: BehindText = {
-  title: 'Behind this task',
-  waiting: 'Waiting for a place',
-  held: 'Held back',
-  startAnyway: 'Start anyway',
-  keptBy: (names) => `${names.length === 1 ? names[0] : names.length} left running`,
-  stopKept: 'Stop',
-  stopKeptLabel: (title) => `Stop what ${title} left running`,
-  front: 'Move to the front of the line',
-  running: (n) => `${n} running`,
-  failed: (n) => `${n} failed`,
-  exitedOne: (name, code) => `${name} ${runningText.exited(code)}`,
-  finished: (n) => `${n} finished`,
-  show: 'Show',
-  hide: 'Hide what finished',
-  clearFinished: 'Clear them',
-  listening: 'Listening to',
-  sources: (n) => `${n} sources`,
-  stopListening: 'Stop',
-  stopListeningLabel: (source) => `Stop listening to ${source}`,
-}
+export const behindText: BehindText = words.kit.composer.behind
 
 export interface BehindProps {
   /** Why it waits, where it waits for a place. */
@@ -158,6 +111,8 @@ export interface BehindProps {
 /** An exit that went wrong, as far as it is known. */
 const bad = (p: RunningProcess) => p.exited !== undefined && p.exited !== null && p.exited !== 0
 const calledOf = (p: RunningProcess) => p.name ?? p.label ?? p.command
+/** A part there is something to say of. */
+const isSaid = (part: string | false | undefined): part is string => Boolean(part)
 
 export function Behind({
   wait = null,
@@ -227,10 +182,10 @@ export function Behind({
   const anyway = held === undefined ? undefined : onStartAnyway
   // The chip says it whole to a screen reader, however much of it the width shows.
   const said = [
-    wait !== null && [waitWords, held, wait.place].filter(Boolean).join(', '),
-    ran && [ranWords, one?.url, live.length > 0 && failed.length > 0 && t.failed(failed.length)].filter(Boolean).join(', '),
+    wait !== null && t.inARow([waitWords, held, wait.place].filter(isSaid)),
+    ran && t.inARow([ranWords, one?.url, live.length > 0 && failed.length > 0 && t.failed(failed.length)].filter(isSaid)),
     quiet && ranWords,
-    sources.length > 0 && `${t.listening} ${sourceWords}`,
+    sources.length > 0 && t.listeningTo(t.listening, sourceWords),
   ]
     .filter(Boolean)
     .join(' · ')

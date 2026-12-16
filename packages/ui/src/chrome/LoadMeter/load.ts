@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { MemoryPressure, unreachable } from '../../foundations/vocabulary'
 
@@ -50,6 +52,8 @@ export interface LoadGlance {
   /** Memory in use and all of it, formatted: 21.4 GB, 32 GB. */
   memoryUsed: string
   memoryTotal: string
+  /** Swap, where the computer has any: how much of it is in use, 0 to 1, and that and all of it, formatted. */
+  swap?: { share: number; used: string; total: string } | undefined
   /** Null where the system doesn't say. */
   pressure: MemoryPressure | null
   /** Althar's work, most CPU first; empty when none runs, null where it can't be known. */
@@ -111,13 +115,13 @@ export const fewerOf = ({ atOnce, configured, why }: Pick<LoadAgents, 'atOnce' |
   why !== null && atOnce < configured ? { atOnce, why } : null
 
 /** Until when fewer may work: “until memory frees up”. */
-export const freesUpWords = (why: AgentsWhy) => `until ${why === 'memory' ? 'memory' : 'the CPU'} frees up`
+export const freesUpWords = (why: AgentsWhy) => words.kit.chrome.load.freesUp(why)
 
 /** Fewer for now, and until when, as the peek and the slider say it: “1 at a time until memory frees up”. */
-export const fewerWords = (atOnce: number, why: AgentsWhy) => `${atOnce} at a time ${freesUpWords(why)}`
+export const fewerWords = (atOnce: number, why: AgentsWhy) => words.kit.chrome.load.fewer(atOnce, why)
 
 /** A task held back by it, as Up next and the task say it: “Held back until memory frees up”. */
-export const heldBackWords = (why: AgentsWhy) => `Held back ${freesUpWords(why)}`
+export const heldBackWords = (why: AgentsWhy) => words.kit.chrome.load.heldBack(why)
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 

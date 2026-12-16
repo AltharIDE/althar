@@ -1,5 +1,7 @@
 import { type ComponentType, type ReactNode, useId, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -61,37 +63,7 @@ export interface RepositoryTrustText {
   openWithout: string
 }
 
-export const repositoryTrustText: RepositoryTrustText = {
-  kicker: 'Agent settings',
-  what: (repository) => `${repository}’s agent settings run these on this computer as agents work.`,
-  loadsAnyway: (agents) => `${agents} can’t be started without them yet: it runs them either way.`,
-  trust: 'Trust these settings',
-  without: 'Run without them',
-  takeBack: 'Take back',
-  trusted: 'Trusted',
-  declined: 'Leads start without them',
-  undecided: 'Not decided: leads start without them',
-  changed: 'Changed since you trusted them: leads start without them',
-  review: 'Review',
-  reviewTitle: (repository) => `${repository}’s agent settings`,
-  reviewLine: 'Agents run these on this computer as they work.',
-  stepTitle: (project) => `Before ${project}’s agents start`,
-  answered: {
-    trusted: 'Trusted: its next session starts with them.',
-    without: 'Its leads start without them.',
-    loadsAnyway: (agents) => `Not trusted: ${agents} runs them all the same.`,
-  },
-  decidedLoadsAnyway: {
-    declined: (agents) => `Not trusted: ${agents} runs them either way`,
-    undecided: (agents) => `Not decided: ${agents} runs them either way`,
-    changed: (agents) => `Changed since you trusted them: ${agents} runs them either way`,
-  },
-  elsewhere: (repository) => `${repository}, as a task’s branch had them`,
-  elsewhereNot: (repository) => `${repository}, as a task’s branch had them, not trusted`,
-  unreadable: 'Althar couldn’t read what its repositories’ agent settings run. Until it can, its leads start without them.',
-  tryAgain: 'Try again',
-  openWithout: 'Open the project',
-}
+export const repositoryTrustText: RepositoryTrustText = words.kit.setup.repositoryTrust
 
 /** One thing a settings file runs: where in the file, when its agent runs it, and the command. */
 export interface TrustRun {

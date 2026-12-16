@@ -12,7 +12,7 @@ import {
   addTo,
   askDialog,
   askText,
-  HOME_SILENT,
+  homeSilent,
   homeSilentOn,
   ownSkillsIn,
   PRESSED_AGAIN,
@@ -153,11 +153,11 @@ describe('this computer’s servers, added to a home by main', () => {
 
   it('gives up on a connection to the home that never opens, within its limit or as its window goes', async () => {
     const never = () => new Promise<Electron.MessagePortMain>(() => {})
-    assert.deepStrictEqual(await addTo(never, [github], ['claude'], new AbortController().signal, { open: 50, each: 50 }), [HOME_SILENT])
+    assert.deepStrictEqual(await addTo(never, [github], ['claude'], new AbortController().signal, { open: 50, each: 50 }), [homeSilent()])
     const window = new AbortController()
     const asked = addTo(never, [github], ['claude'], window.signal, { open: 60_000, each: 60_000 })
     window.abort()
-    assert.deepStrictEqual(await asked, [HOME_SILENT])
+    assert.deepStrictEqual(await asked, [homeSilent()])
     // One that can't open says why, in its own words.
     const refused = () => Promise.reject(new Error('Reconnect to the home to open its preview.'))
     assert.deepStrictEqual(await addTo(refused, [github], ['claude'], new AbortController().signal), [

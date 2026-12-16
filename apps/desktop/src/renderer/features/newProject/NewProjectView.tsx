@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import type { RepositoryAgentSettings } from '@althar/contracts'
@@ -34,28 +35,9 @@ import type { NewProjectModel } from './useNewProject'
  */
 
 export const text = {
+  ...words.app.projects.newProjectView,
   /** The kit's words, with the home's name and this computer's keys. */
-  page: (home: string = device.this) => ({
-    found: `On ${home}`,
-    foundLike: (name: string) => `On ${home}, named like ${name}`,
-    more: (count: number) => `${count} more on ${home}`,
-    createKbd: modKey(keys.enter),
-    needsFolder: 'Choose where its code comes from first.',
-  }),
-  access: 'Open Privacy & Security',
-  chooseAnother: 'Choose another folder',
-  /** The repositories another computer's home found, to pick from. */
-  onHome: (home: string) => ({
-    label: `Repositories on ${home}`,
-    find: `Find a repository on ${home}`,
-    none: `None found where code is usually kept on ${home}.`,
-  }),
-  lookFailed: (home: string) => `Couldn’t look on ${home} just now.`,
-  lookAgain: 'Look again',
-  open: (name: string) => `Open ${name}`,
-  /** Create, where the folders chosen were a project removed from Althar: it comes back, whatever the tab named it. */
-  bringBack: (name: string) => `Bring back ${name}`,
-  signIn: 'Sign in',
+  page: (home: string = device.this) => words.app.projects.newProjectView.page(home, modKey(keys.enter)),
 }
 
 /** What stopped it, in words, with what puts it right where something does. */

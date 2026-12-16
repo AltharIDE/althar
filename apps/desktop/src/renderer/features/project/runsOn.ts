@@ -16,6 +16,7 @@ import {
   workerUnfitWords,
 } from '@althar/contracts'
 import type { LaunchPlace } from '@althar/ui/coordinator'
+import { words } from '@althar/words'
 
 /*
  * Where a plan runs (ADR-103), as its card offers it while it counts down or is held: the home, any free
@@ -28,66 +29,7 @@ import type { LaunchPlace } from '@althar/ui/coordinator'
 export const HOME = 'home'
 export const ANY = 'auto'
 
-const memoryOf = (mib: number) => (mib >= 1024 ? `${Math.round(mib / 1024)} GB` : `${mib} MB`)
-
-export const runsOnText = {
-  any: 'Any free worker',
-  noneFree: 'None free',
-  gone: 'Not connected',
-  /** With room for this task: how busy it is against its number, where it runs any, and what it has free. */
-  free: (worker: Pick<ProjectWorker, 'capacity' | 'load'>) =>
-    [
-      ...(worker.load === undefined || worker.load.running === 0 ? [] : [`${worker.load.running} of ${worker.load.atOnce} at work`]),
-      worker.capacity === undefined ? 'Free' : `${memoryOf(worker.capacity.freeMemoryMib)} free`,
-    ].join(' · '),
-  /** With no room now (at its number, or an older release's one task), it can still be picked: the task waits for it in Up next. */
-  queues: (worker: Pick<ProjectWorker, 'load'>) =>
-    worker.load === undefined
-      ? 'At work · this waits for it'
-      : `${worker.load.running} of ${worker.load.atOnce} at work · this waits for it`,
-  /** A worker's state, as Settings › Computers says it: At work, Full; and what it lacks for this task. */
-  unfit: (unfit: WorkerUnfit, agentName: (id: string) => string): string | undefined => {
-    switch (unfit.kind) {
-      case 'gone':
-        return runsOnText.gone
-      case 'busy':
-        return 'At work'
-      case 'full':
-        return 'Full'
-      case 'lead':
-        return undefined
-      case 'agent':
-        return `No ${agentName(unfit.agentId)}`
-      case 'signedOut':
-        return `${agentName(unfit.agentId)} signed out`
-      case 'unchecked':
-        return 'Not checked yet'
-      case 'agentStarts':
-        return unfit.problem === undefined ? `${agentName(unfit.agentId)} isn’t ready` : `${agentName(unfit.agentId)} couldn’t start`
-      case 'sandbox':
-        return 'Sandbox can’t start'
-      case 'disk':
-        return `Only ${(unfit.freeMib / 1024).toFixed(1)} GB free`
-      case 'git':
-        return 'No git'
-      case 'repositories':
-        return unfit.count === 0 ? 'No repository' : unfit.limit === 1 ? 'One repository' : `Up to ${unfit.limit} repositories`
-      case 'fetch':
-        return `Can’t fetch ${unfit.repository}`
-    }
-  },
-  note: (home: string) => `The setup and lead run on the worker, the review on ${home}.`,
-  /** The home, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
-  home: 'This home',
-  homeSaid: 'this home',
-  useHome: 'Use this home',
-  /** Before the home has said which workers this computer has: never read here, the read on its way or failed. */
-  reading: 'Reading this home’s workers…',
-  unread: 'Couldn’t read this home’s workers. Trying again.',
-  /** As last read, not yet confirmed by the home since this view showed: none taken until it is. */
-  checking: 'Checking…',
-  unconfirmed: 'Can’t check it now',
-}
+export const runsOnText = words.app.projects.runsOn
 
 export interface Placement {
   /** There is something to choose: the home has workers, and the task may run on one. */
@@ -142,7 +84,7 @@ export const placementOf = ({
     // The worker chosen isn't known yet: the home checks it again as it starts.
     if (listed === null && plan === undefined) return undefined
     if (plan !== undefined) return planUnfitWords(plan, said)
-    if (selected === ANY) return best === undefined ? automaticWorkerUnavailable : undefined
+    if (selected === ANY) return best === undefined ? automaticWorkerUnavailable() : undefined
     const unfit = workerUnfit(chosen, steps, repositories, true)
     if (unfit !== undefined) return workerUnfitWords(unfit, chosen === undefined ? workerNameOf(selected) : workerName(chosen))
     // Its agent there doesn't offer the lead's model: the picker offers what it does.

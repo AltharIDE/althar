@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { RepositoryTrustKept, repositoryTrustText, SettingGroup } from '@althar/ui/setup'
 
 import { HEADING } from './sections'
@@ -11,10 +12,7 @@ import { decidedOf, trustFileOf, useAgentSettings } from '../../shared/repositor
  * and a project with none has no part here.
  */
 
-export const text = {
-  title: 'Repositories’ agent settings',
-  note: 'Hooks, helpers and plugins a repository brings for its agents. A lead starts without them until you trust them as they are.',
-}
+export const text = words.app.settings.agentSettings
 
 export function AgentSettingsPart({ projectId }: { projectId: string }) {
   const model = useAgentSettings(projectId)

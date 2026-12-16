@@ -1,6 +1,8 @@
 import { createPortal } from 'react-dom'
 import { type ReactNode, type Ref, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -10,7 +12,6 @@ import { NoteForm } from '../../primitives/NoteForm/NoteForm'
 import { Problem } from '../../primitives/Problem/Problem'
 import { SidePanel, SidePanelTitle, sidePanelText, type SidePanelText } from '../../primitives/SidePanel/SidePanel'
 import { Skeleton } from '../../primitives/Skeleton/Skeleton'
-import { type CanvasKind, canvasKindWords } from './canvas'
 import { CanvasChip } from './CanvasChip'
 import s from './Canvas.module.css'
 
@@ -29,51 +30,9 @@ import s from './Canvas.module.css'
  * it was opened from.
  */
 
-export interface CanvasPanelText extends SidePanelText {
-  version: (n: number, of: number) => string
-  older: string
-  newer: string
-  latest: string
-  /** A newer version is out while an older one shows. */
-  newerOut: (n: number) => string
-  show: string
-  notLatest: string
-  comment: string
-  commentOn: (version: number) => string
-  commentOnWords: (words: string) => string
-  add: string
-  sent: (n: number) => string
-  answered: string
-  /** A comment's pin on a board, by its number. */
-  pin: (n: number) => string
-  onVersion: (n: number) => string
-  reload: string
-  kinds: Readonly<Record<CanvasKind, string>>
-  /** The canvas couldn't be read, before its words. */
-  failed: string
-}
+export type CanvasPanelText = SidePanelText & Words['kit']['thread']['canvasPanel']
 
-export const canvasPanelText: CanvasPanelText = {
-  ...sidePanelText,
-  version: (n, of) => (n === of ? `v${n}` : `v${n} of ${of}`),
-  older: 'Older version',
-  newer: 'Newer version',
-  latest: 'Latest',
-  newerOut: (n) => `v${n} is out`,
-  show: 'Show',
-  notLatest: 'Not the latest',
-  comment: 'Comment',
-  commentOn: (version) => `Comment on v${version}`,
-  commentOnWords: (words) => `Comment on “${words}”`,
-  add: 'Add to message',
-  sent: (n) => (n === 1 ? '1 comment' : `${n} comments`),
-  answered: 'Answered',
-  pin: (n) => `Pin ${n}`,
-  onVersion: (n) => `on v${n}`,
-  reload: 'Load again',
-  kinds: canvasKindWords,
-  failed: 'Althar couldn’t read this canvas.',
-}
+export const canvasPanelText: CanvasPanelText = { ...sidePanelText, ...words.kit.thread.canvasPanel }
 
 /** A comment the person sent on the canvas, as its list under the canvas shows it. */
 export interface CanvasPanelComment {
@@ -128,9 +87,10 @@ export interface CanvasPanelProps {
   actionsIn?: Element | null
   /**
    * Beside a conversation, never in its header: no head of its own, and what it is floats on it (its name, which opens the
-   * artifact itself, a comment on the whole of it, and its close), drawn here unless the canvas's own view draws it.
+   * artifact itself, a comment on the whole of it, and its close), drawn here unless the canvas's own view draws it. Over a
+   * file with a bar of its own (`apart`), it has a row above it, so it covers none of it.
    */
-  chip?: { readonly onOpen?: () => void; readonly drawnByView?: boolean }
+  chip?: { readonly onOpen?: () => void; readonly drawnByView?: boolean; readonly apart?: boolean }
   /** A comment in the list pressed: its pin shows on its part. */
   onCommentPick?: (id: string) => void
   onClose: () => void
@@ -289,6 +249,7 @@ export function CanvasPanel({
         {chip.drawnByView !== true && (
           <CanvasChip
             title={title}
+            {...(chip.apart === true ? { className: s.chipApart ?? '' } : {})}
             {...(chip.onOpen === undefined ? {} : { onOpen: chip.onOpen })}
             onClose={onClose}
             {...(onComment !== undefined && error === undefined

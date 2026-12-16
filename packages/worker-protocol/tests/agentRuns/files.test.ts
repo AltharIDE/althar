@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   makeWorkerFiles,
   MAX_WORKER_FILE_BYTES,
+  MAX_WORKER_FILE_PART,
   MAX_WORKER_LISTED_FILES,
   MAX_WORKER_REFS,
   validWorkerFilePath,
@@ -170,6 +171,88 @@ describe('a file the home reads', () => {
       'The worker did not list the folder.',
       'The worker did not say whether it wrote the file.',
     ])
+  })
+})
+
+describe('a part of a file the home reads', () => {
+  const answer = (exchange: ReturnType<typeof files>['exchange'], fileId: string, body: string, about: object = {}) => {
+    const file = { runId, fileId }
+    const data = Buffer.from(body)
+    const value = { file, size: data.length, sha256: digest(data), total: 5_000_000_000n, version: 'v1', ...about }
+    exchange.receive({ case: 'fileResult', value: create(AgentFileResultSchema, value) })
+    if (data.length > 0) exchange.receive({ case: 'fileChunk', value: create(AgentFileChunkSchema, { file, data }) })
+  }
+  const requests = (sent: ReturnType<typeof files>['sent']) =>
+    sent.flatMap((one) => (one.case === 'fileRequest' ? [[one.value.relativePath, one.value.part?.offset, one.value.part?.length]] : []))
+
+  it('comes back with how large the whole is and its version, however large, each in its turn', async () => {
+    const { exchange, sent, idOf, refused } = files()
+    const first = exchange.part(workspaceId, 'talk.mp4', 4_000_000_000, 5)
+    const second = exchange.part(workspaceId, 'talk.mp4', 0, MAX_WORKER_FILE_PART * 2)
+    await nextTurn()
+    const whole = exchange.read(workspaceId, 'notes.md')
+    expect(requests(sent)).toEqual([['talk.mp4', 4_000_000_000n, 5]])
+    answer(exchange, idOf('fileRequest'), 'later')
+    expect(await first).toEqual({ bytes: Buffer.from('later'), total: 5_000_000_000, version: 'v1' })
+    await nextTurn()
+    expect(requests(sent).at(-1)).toEqual(['talk.mp4', 0n, MAX_WORKER_FILE_PART])
+    answer(exchange, idOf('fileRequest'), 'start')
+    expect((await second)?.bytes.toString()).toBe('start')
+    // A file read whole waits the parts out.
+    await nextTurn()
+    expect(requests(sent).at(-1)).toEqual(['notes.md', undefined, undefined])
+    const after = exchange.part(workspaceId, 'talk.mp4', 0, 5)
+    await nextTurn()
+    expect(requests(sent)).toHaveLength(3)
+    answer(exchange, idOf('fileRequest'), 'notes')
+    expect((await whole).bytes.toString()).toBe('notes')
+    await nextTurn()
+    expect(requests(sent)).toHaveLength(4)
+    answer(exchange, idOf('fileRequest'), '')
+    expect((await after)?.bytes.length).toBe(0)
+    expect(refused).toEqual([])
+  })
+
+  it('is none where the worker has no such file, and fails where it can’t be asked', async () => {
+    const { exchange, idOf } = files()
+    expect(await exchange.part(workspaceId, '../a', 0, 5)).toBeNull()
+    const gone = exchange.part(workspaceId, 'gone.mp4', 0, 5)
+    await nextTurn()
+    exchange.receive({
+      case: 'fileResult',
+      value: create(AgentFileResultSchema, { file: { runId, fileId: idOf('fileRequest') }, unavailable: true }),
+    })
+    expect(await gone).toBeNull()
+    await expect(files({ owns: () => false }).exchange.part(workspaceId, 'a', 0, 5)).rejects.toThrow('This worker file is unavailable.')
+    const asked = exchange.part(workspaceId, 'a', 0, 5)
+    const waiting = exchange.part(workspaceId, 'a', 5, 5)
+    const ended = Promise.all([
+      expect(asked).rejects.toThrow('The worker went away.'),
+      expect(waiting).rejects.toThrow('The worker went away.'),
+    ])
+    await nextTurn()
+    exchange.close(new Error('The worker went away.'))
+    await ended
+  })
+
+  it('ends the stream where its header can’t be one of it', async () => {
+    for (const about of [{ total: 4n }, { total: 2n ** 60n }, { version: '' }, { version: 'v'.repeat(201) }, { size: 6 }]) {
+      const { exchange, idOf, refused } = files()
+      void exchange.part(workspaceId, 'a', 0, 5).catch(() => undefined)
+      await nextTurn()
+      exchange.receive({
+        case: 'fileResult',
+        value: create(AgentFileResultSchema, {
+          file: { runId, fileId: idOf('fileRequest') },
+          size: 5,
+          sha256: digest(new Uint8Array()),
+          total: 100n,
+          version: 'v1',
+          ...about,
+        }),
+      })
+      expect(refused, Object.keys(about)[0]).toEqual(['The worker sent an invalid file header.'])
+    }
   })
 })
 

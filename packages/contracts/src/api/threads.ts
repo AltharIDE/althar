@@ -68,6 +68,31 @@ export const PictureBytes = Schema.Struct({
 })
 export type PictureBytes = typeof PictureBytes.Type
 
+/** The most of a file `ReadFilePiece` gives at once: a page of a document's bytes, or a moment of a video's. */
+export const FILE_PIECE = 2 * 1024 * 1024
+
+/**
+ * Which of a thread's files `ReadFilePiece` reads, where it isn't the one at a path as it is now: that file as it was
+ * before the task changed it, or one sent with a message, by its copy's id (`AttachedFile`'s `id`).
+ */
+export const FileSide = Schema.Literals(['before', 'sent'])
+export type FileSide = typeof FileSide.Type
+
+/** A piece of a file's bytes, in base64, with how many the whole file has and which bytes they are (`version`), which changes as the file does. */
+export const FilePiece = Schema.Struct({
+  bytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  version: Schema.String,
+  bodyBase64: Schema.String.check(Schema.isMaxLength(Math.ceil(FILE_PIECE / 3) * 4)),
+})
+export type FilePiece = typeof FilePiece.Type
+
+/** Where a piece starts, and how long it is; `version`, given back, says the piece before it was of these bytes. */
+const piece = {
+  offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  length: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: FILE_PIECE })),
+  version: Schema.optional(Schema.String),
+}
+
 /** Images in the task's collection, independent of how its conversation is paged. */
 export const EvidenceGallery = Schema.Struct({
   revision: Schema.Number,
@@ -106,8 +131,12 @@ export const ShipRouteOf = Schema.Struct({
 })
 export type ShipRouteOf = typeof ShipRouteOf.Type
 
-/** A Ship under way: its route, as chosen or changed since, and the stop it is at. */
-export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop })
+/**
+ * A Ship under way: its route, as chosen or changed since, and the stop it is at. At its merge stop, `waiting` names the
+ * pull requests, by address, whose merge waits on their checks there, none while it hasn't found any yet; absent from an
+ * older home.
+ */
+export const ShipUnderWay = Schema.Struct({ route: ShipRoute, at: ShipStop, waiting: Schema.optional(Schema.Array(Schema.String)) })
 export type ShipUnderWay = typeof ShipUnderWay.Type
 
 /**
@@ -564,7 +593,18 @@ export const ThreadsApi = RpcGroup.make(
  * A picture a thread shows (a lead's report, show_pictures, a check's or review's shots, a canvas's picture), by its digest in
  * the home's artifact store: how a window on another computer and a phone draw what the home keeps, through the home's own
  * connection. Only what a window draws is given (PNG, JPEG, GIF, WebP), whole: a smaller copy is made where it is shown.
+ * With it, the bytes of the files the window's viewer draws, a piece at a time, so a long video or a large deck streams.
  */
 export const PictureApi = RpcGroup.make(
   call('ReadPicture', { digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) }, PictureBytes, { socket: true }),
+  /**
+   * A piece of a file a thread shows (a PDF, a spreadsheet, a video), as its viewer draws it, where the thread's agent
+   * works: in its task's folder as it is now, on its worker where it is open there, or the commit kept as its folder went;
+   * the coordinator's, on the default branch. By its whole path in a worktree, or as FindCode and a task's changes name it.
+   */
+  call('ReadFilePiece', { threadId: Schema.String, path: Schema.String, side: Schema.optional(FileSide), ...piece }, FilePiece, {
+    socket: true,
+  }),
+  /** A piece of a canvas version's entry, where it is a file a viewer draws rather than a page or a picture. */
+  call('ReadCanvasPiece', { canvasId: Schema.String, number: Schema.Int, ...piece }, FilePiece, { socket: true }),
 ).middleware(ClientAuthority)

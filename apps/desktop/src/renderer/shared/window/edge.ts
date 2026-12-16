@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { EdgeSpot, unreachable } from '@althar/ui/foundations'
 
 import type { EdgePlace } from '../../../main/edge/edge'
@@ -14,8 +15,8 @@ import type { EdgePlace } from '../../../main/edge/edge'
 export type { EdgePlace }
 
 export const edgePlaces: ReadonlyArray<{ readonly value: EdgePlace; readonly title: string; readonly note: string }> = [
-  { value: 'island', title: 'Round the notch', note: 'Point at it to open it.' },
-  { value: 'menu', title: 'In the menu bar', note: 'Click Althar’s mark to see what needs you and what runs.' },
+  { value: 'island', ...words.app.shared.edge.places.island },
+  { value: 'menu', ...words.app.shared.edge.places.menu },
 ]
 
 export const isEdgePlace = (value: string): value is EdgePlace => edgePlaces.some((place) => place.value === value)
@@ -48,42 +49,21 @@ export interface EdgeWords {
   readonly why?: string
 }
 
-const menuNote = 'Click Althar’s mark to open it.'
-
 export const edgeWords = (spot: EdgeSpot): EdgeWords => {
+  const spots = words.app.shared.edge.spots
   switch (spot) {
     case EdgeSpot.Island:
-      return { word: 'Round the notch', title: 'Round the notch', note: 'Point at it to open it.' }
+      return spots.island
     case EdgeSpot.MenuBesideNotch:
-      return { word: 'Menu bar', title: 'In the menu bar', note: menuNote }
+      return spots.menuBesideNotch
     case EdgeSpot.MenuBar:
-      return {
-        word: 'Menu bar',
-        title: 'In the menu bar',
-        note: menuNote,
-        why: 'This screen has no notch.',
-      }
+      return spots.menuBar
     case EdgeSpot.WindowsTray:
-      return {
-        word: 'System tray',
-        title: 'In the system tray',
-        note: 'Click Althar’s mark beside the clock to open it.',
-        why: 'Windows may tuck it under the ^. Drag it onto the taskbar to keep it in sight.',
-      }
+      return spots.windowsTray
     case EdgeSpot.LinuxTray:
-      // A desktop may take the mark and not show it, which nothing tells Althar: said, in case.
-      return {
-        word: 'System tray',
-        title: 'In the system tray',
-        note: menuNote,
-        why: 'Without a tray, Althar shows only in its window.',
-      }
+      return spots.linuxTray
     case EdgeSpot.WindowOnly:
-      return {
-        word: 'No tray',
-        title: 'Only in Althar’s window',
-        note: 'This desktop has no system tray.',
-      }
+      return spots.windowOnly
     default:
       return unreachable(spot)
   }

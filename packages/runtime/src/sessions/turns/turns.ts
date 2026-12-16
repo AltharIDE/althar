@@ -2,7 +2,7 @@ import type { PromptFile } from '@althar/provider-adapters'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
 import type { SessionEvent } from '@althar/provider-adapters'
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Option, Queue, type Schema, type Scope, Stream } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { acceptingOf } from '../input/admission'
@@ -243,8 +243,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     string,
     {
       at: number | null
-      under: Fiber.Fiber<void> | undefined
-      refreshing: boolean
+      under: Deferred.Deferred<void> | undefined
       moved: number
       reading: boolean
       made: CoordinatorFolder | undefined
@@ -255,21 +254,55 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const copiesState = (projectId: string) => {
     const known = copiesOf.get(projectId)
     if (known !== undefined) return known
-    const made = { at: null, under: undefined, refreshing: false, moved: 0, reading: false, made: undefined, told: null }
+    const made = { at: null, under: undefined, moved: 0, reading: false, made: undefined, told: null }
     copiesOf.set(projectId, made)
     return made
   }
 
   /** The coordinator's copies made fresh, and known to be so, unless the host moved as they were made: its fetch may be from before. */
-  const freshCopies = (projectId: string) =>
+  const makeCopies = (projectId: string) =>
     Effect.gen(function* () {
       const state = copiesState(projectId)
       const moved = state.moved
+      state.at = null
       const folder = yield* coordinatorFolder(projectId, signedIn)
-      state.at = state.moved === moved ? yield* Clock.currentTimeMillis : null
+      const now = yield* Clock.currentTimeMillis
+      state.at = state.moved === moved ? now : null
       state.made = folder
       return folder
     })
+
+  /** Reserve the copies before starting a refresh, and release whoever is waiting once it ends. */
+  const claimRefresh = (state: ReturnType<typeof copiesState>) => {
+    const done = Deferred.makeUnsafe<void>()
+    state.under = done
+    return Effect.sync(() => {
+      state.under = undefined
+      Deferred.doneUnsafe(done, Exit.void)
+    })
+  }
+
+  /** Joins any refresh underway. A turn or usage takeover can use what that refresh made if it still holds. */
+  const freshCopies = (projectId: string, reuse = true) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const state = copiesState(projectId)
+        let now: number
+        for (;;) {
+          now = yield* Clock.currentTimeMillis
+          if (state.under === undefined) break
+          yield* restore(Deferred.await(state.under))
+        }
+        if (reuse && state.made !== undefined && state.at !== null && now - state.at <= COPIES_FRESH) return state.made
+        const done = claimRefresh(state)
+        const build = Effect.gen(function* () {
+          let folder = yield* makeCopies(projectId)
+          while (state.at === null) folder = yield* makeCopies(projectId)
+          return folder
+        })
+        return yield* restore(build).pipe(Effect.ensuring(done))
+      }),
+    )
 
   /**
    * The coordinator's copies made fresh in the background, while no turn reads them: again where the host moved as they
@@ -279,20 +312,20 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     Effect.gen(function* () {
       const state = copiesState(projectId)
       const moved = state.moved
-      yield* freshCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
+      yield* makeCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
       if (state.moved !== moved && !state.reading) yield* refreshed(projectId)
     })
 
   /** Starts making the copies fresh in the background, by name; a turn that comes before it is over waits for it. */
   const refreshing = (projectId: string, name: string) =>
-    Effect.gen(function* () {
-      const state = copiesState(projectId)
-      state.refreshing = true
-      const done = Effect.sync(() => {
-        state.refreshing = false
-      })
-      state.under = yield* background.fork(name, Effect.ensuring(refreshed(projectId), done), sessionsScope)
-    })
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const state = copiesState(projectId)
+        if (state.under !== undefined) return Effect.void
+        const done = claimRefresh(state)
+        return Effect.asVoid(background.fork(name, Effect.ensuring(Effect.interruptible(refreshed(projectId)), done), sessionsScope))
+      }),
+    )
 
   /**
    * The project's code host moved, as Althar saw: a merge or a push it made or heard of. The coordinator's copies may be from
@@ -305,7 +338,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       state.moved += 1
       state.at = null
       const here = [...threads.values()].some((running) => running.thread.role === 'coordinator' && running.thread.projectId === projectId)
-      if (!here || state.reading || state.refreshing) return
+      if (!here || state.reading || state.under !== undefined) return
       yield* refreshing(projectId, 'Sessions.copiesMoved')
     })
 
@@ -314,12 +347,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     Effect.gen(function* () {
       const state = copiesState(projectId)
       state.reading = true
-      if (state.under !== undefined) yield* Fiber.await(state.under)
-      const now = yield* Clock.currentTimeMillis
-      if (state.at === null || now - state.at > COPIES_FRESH)
-        yield* freshCopies(projectId).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)),
-        )
+      yield* freshCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
       state.at = null
     })
 

@@ -88,11 +88,15 @@
   cursor: pointer;
   transition:
     background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .add:hover {
   background: var(--paper);
   color: var(--t-1);
+}
+.add:active {
+  transform: scale(var(--scale-press));
 }
 .addCircle {
   flex: none;
@@ -145,6 +149,7 @@
 .starterPlus {
   flex: none;
   color: var(--t-3);
+  transition: color var(--fast) var(--ease);
 }
 .add:hover .starterPlus {
   color: var(--t-1);
@@ -317,15 +322,15 @@
   background: var(--frost-well);
   color: var(--t-2);
   transition:
-    background var(--base) var(--ease),
-    color var(--base) var(--ease),
-    transform var(--base) var(--ease-fold);
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .role:hover .roleCircle {
   background: var(--frost-well-hover);
 }
 .role:active .roleCircle {
-  transform: scale(0.92);
+  transform: scale(var(--scale-press));
 }
 .roleOn,
 .role:hover .roleOn {
@@ -362,11 +367,16 @@
   color: var(--t-1);
   cursor: pointer;
   transition:
+    background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .pick:hover {
   box-shadow: inset 0 0 0 1px var(--line-3);
+}
+button.pick:active {
+  transform: scale(var(--scale-press));
 }
 .pickOut {
   background: transparent;

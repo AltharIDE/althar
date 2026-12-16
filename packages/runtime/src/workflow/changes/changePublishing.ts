@@ -69,6 +69,9 @@ import {
   gitWith,
   gitOutcome,
   currentBranch,
+  IN_TARGET,
+  inBranchOrItsRemote,
+  isUnder,
   namedRemotes,
   onHead,
   patchIdsOf,
@@ -157,6 +160,11 @@ export interface ChangePublishingDependencies {
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
   readonly news: (taskId: string) => Effect.Effect<undefined>
   readonly refusal: (taskId: string, remote: string, failed: GitFailed, host?: string) => Effect.Effect<never, PushRefused>
+  /** Takes the task's open pull requests out of their merge queue before Ship pushes to their branch (`ChangeHost.outOfQueue`). */
+  readonly outOfQueue: (
+    taskId: string,
+    only?: { readonly workspaceId?: string; readonly url?: string },
+  ) => Effect.Effect<void, unknown, Store>
   readonly reviewFor: (input: {
     readonly runId: string
     readonly workspaceId: string
@@ -797,11 +805,26 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const base = task.baseCommit ?? task.baseRef ?? own.defaultBranch
       // Nothing of its own to propose: not ahead of where it started, or wholly in the branch it goes into already (a branch
-      // that took main in without a commit of its own is behind it, not ahead of it).
+      // that took main in without a commit of its own is behind it, not ahead of it). In this Mac's own copy of that branch, or
+      // as the repository the pull request would open on has it now, fetched: the own copy may be behind what the lead took in,
+      // and a tip only named isn't here to walk; the host refuses a pull request with no commits of its own (DEV-328). Where it
+      // can't be fetched, as this repository's remote was last fetched, only where that repository is the one it opens on: a
+      // fork's copy of the branch isn't the upstream's.
       const headNow = task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD').pipe(Effect.orElseSucceed(() => '')))
-      const inTarget =
-        headNow !== '' && (yield* gitOutcome(task.path, 'merge-base', '--is-ancestor', headNow, `refs/heads/${target}`)).code === 0
-      if (inTarget || (yield* commitsAhead(task.path, base, headNow)) === 0) return { kind: 'nothing', left } as const
+      const inTarget = Effect.gen(function* () {
+        if (headNow === '') return false
+        if (yield* isUnder(task.path, headNow, `refs/heads/${target}`)) return true
+        const into = from === undefined ? pushTarget : yield* host.pushTarget(repository)
+        const tip = yield* fetchInto(task.path, into, target, `refs/althar/base/${target}`)
+        if (tip !== null) return yield* isUnder(task.path, headNow, tip)
+        return from === undefined && (yield* inBranchOrItsRemote(task.path, headNow, target))
+      }).pipe(Effect.orElseSucceed(() => false))
+      if ((yield* commitsAhead(task.path, base, headNow)) === 0) return { kind: 'nothing', left } as const
+      if (yield* inTarget) {
+        // Kept by branch, so Done reads this head as having nothing to merge (Changes.nothingBuilt); a commit after it has.
+        yield* gitOutcome(task.path, 'update-ref', `${IN_TARGET}${task.branch}`, headNow).pipe(Effect.ignore)
+        return { kind: 'nothing', left } as const
+      }
       const [sent] = yield* sql<{ head: string | null }>`
             SELECT head_commit AS head FROM repository_changes WHERE workspace_id = ${task.workspaceId} ORDER BY updated_at DESC LIMIT 1`
       const end = task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD'))
@@ -819,6 +842,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         ref: task.baseRef ?? own.defaultBranch,
         head,
       })
+      // Ship's push onto a branch whose pull request waits in its merge queue, which locks it: taken out first.
+      if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { workspaceId: task.workspaceId })
       yield* pushTaskTo(input.taskId, task.path, pushTarget, task.branch, head).pipe(
         Effect.catchTag('GitFailed', (failed) => refusedWith(input.taskId, failed, found.connectionId, own, task.branch)),
       )
@@ -1117,6 +1142,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       ])
       // Already there, nothing goes up; else only as a fast-forward, in a sentence where it isn't one.
       if (tip !== head) {
+        if (input.ships === true) yield* dependencies.outOfQueue(input.taskId, { url: snapshot.url })
         yield* withContributorGit(snapshot.maintainerEdit === true, pushTarget, (target) =>
           pushTaskTo(input.taskId, task.path, target, task.branch, head, undefined, onto),
         ).pipe(Effect.catchTag('GitFailed', (failed) => dependencies.refusal(input.taskId, nameOf(snapshot), failed)))

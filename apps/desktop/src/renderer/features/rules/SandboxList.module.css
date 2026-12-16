@@ -112,7 +112,7 @@
 
 /* just added, or typed and there already: it pops, and a ring round it fades */
 .token[data-lit] {
-  animation: pop 240ms var(--ease-out) both;
+  animation: pop var(--enter) var(--ease-out) both;
 }
 
 .token[data-lit]::after {
@@ -159,11 +159,13 @@
   cursor: pointer;
   transition:
     opacity var(--fast) var(--ease),
-    transform var(--fast) var(--ease-out);
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .remove:active {
-  transform: scale(0.88);
+  transform: scale(var(--scale-press));
 }
 
 .remove:focus-visible {

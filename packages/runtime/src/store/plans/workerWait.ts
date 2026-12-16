@@ -1,3 +1,4 @@
+import { WORKER_RECONNECT_ROUND_MS } from '@althar/worker-protocol'
 import { Data, Duration } from 'effect'
 
 import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
@@ -38,8 +39,8 @@ export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, wor
 
 /**
  * How a start waits for its worker: how often it looks again; how long it waits for one that isn't connected before it
- * says so (a worker reconnects within half a minute of losing its connection); and how long it waits before the thread
- * says what it waits for, so a worker free again within moments, as between two runs, isn't said at all.
+ * says so (`AWAY_ROUNDS`); and how long it waits before the thread says what it waits for, so a worker free again within
+ * moments, as between two runs, isn't said at all.
  */
 export interface WorkerWait {
   readonly every: Duration.Duration
@@ -47,7 +48,18 @@ export interface WorkerWait {
   readonly sayAfter: Duration.Duration
 }
 
-export const WORKER_WAIT: WorkerWait = { every: Duration.seconds(2), away: Duration.seconds(90), sayAfter: Duration.seconds(3) }
+/**
+ * How many of a worker's reconnect rounds a start waits for it, by its own timing: it tries its home again at least once
+ * each round, so up again after a restart, a slow server's reboot or an update's, it is back within one. Ten of them
+ * carry a reboot of a few minutes; a worker away for longer is off, or can't reach its home, and its lead says so.
+ */
+export const AWAY_ROUNDS = 10
+
+export const WORKER_WAIT: WorkerWait = {
+  every: Duration.seconds(2),
+  away: Duration.millis(AWAY_ROUNDS * WORKER_RECONNECT_ROUND_MS),
+  sayAfter: Duration.seconds(3),
+}
 
 /** The task that holds a worker, by the workspace its run holds: this one's own, or another's by its title. */
 export type WorkerHolder = { readonly own: true } | { readonly own: false; readonly title: string }

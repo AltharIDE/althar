@@ -14,6 +14,7 @@ import type {
 } from '@althar/contracts'
 import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
 import { headingOf, oneLine } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { type Handed, handedBy, type OutputSoFar, type PartHanded, type Ran, ranOf } from '../items/handed'
 import { isSending, locallyReading, messageMove } from '../items/items'
@@ -364,25 +365,8 @@ export const toolKindOf = (kind: string): ToolKind => {
  * or stopped, the plain verb ("Run"), which the kit marks as such. A command
  * that failed still ran: it says so, and the kit's red cross says how it went.
  */
-export const verbs: Readonly<Record<ToolKind, { readonly plain: string; readonly running: string; readonly done: string }>> = {
-  [ToolKind.Read]: { plain: 'Read', running: 'Reading', done: 'Read' },
-  [ToolKind.List]: { plain: 'List', running: 'Listing', done: 'Listed' },
-  [ToolKind.Search]: { plain: 'Search', running: 'Searching', done: 'Searched' },
-  [ToolKind.Edit]: { plain: 'Edit', running: 'Editing', done: 'Edited' },
-  [ToolKind.Create]: { plain: 'Create', running: 'Creating', done: 'Created' },
-  [ToolKind.Delete]: { plain: 'Delete', running: 'Deleting', done: 'Deleted' },
-  [ToolKind.Move]: { plain: 'Move', running: 'Moving', done: 'Moved' },
-  [ToolKind.Run]: { plain: 'Run', running: 'Running', done: 'Ran' },
-  [ToolKind.Think]: { plain: 'Plan', running: 'Planning', done: 'Planned' },
-  [ToolKind.Fetch]: { plain: 'Fetch', running: 'Fetching', done: 'Fetched' },
-  [ToolKind.Mcp]: { plain: 'Call', running: 'Calling', done: 'Called' },
-  [ToolKind.Agent]: { plain: 'Start', running: 'Starting', done: 'Started' },
-  [ToolKind.PullRequest]: { plain: 'Open', running: 'Opening', done: 'Opened' },
-  [ToolKind.Comment]: { plain: 'Reply on', running: 'Replying on', done: 'Replied on' },
-  [ToolKind.Push]: { plain: 'Push', running: 'Pushing', done: 'Pushed' },
-  [ToolKind.Skill]: { plain: 'Load skill', running: 'Loading skill', done: 'Loaded skill' },
-  [ToolKind.Other]: { plain: 'Use', running: 'Using', done: 'Used' },
-}
+export const verbs: Readonly<Record<ToolKind, { readonly plain: string; readonly running: string; readonly done: string }>> =
+  words.app.conversation.thread.verbs
 
 /** The verb for a tool call as it stands. */
 export const verbFor = (toolKind: ToolKind, state: ToolState): string => {
@@ -407,9 +391,9 @@ export const toolStateOf = (status: string, turnRunning: boolean, declined = fal
 /** Who refused a call and why, in a few words for its row. The person's own refusal needs none. */
 export const declinedWords = (by?: 'rules' | 'coordinator' | 'person', why?: string): string | undefined => {
   if (by !== 'rules' && by !== 'coordinator') return undefined
-  const who = by === 'rules' ? 'Althar’s rules' : 'The coordinator'
+  const who = by === 'rules' ? text.refusedByRules : text.refusedByCoordinator
   const reason = why?.replace(/`/g, '').replace(/\.$/, '').trim()
-  return reason ? `${who}: ${reason}` : who
+  return reason ? text.refusedWhy(who, reason) : who
 }
 
 /** What the lead is told of a command the person's Never rule refused, which Althar says under the call (runtime permissions/permissions.ts). */
@@ -477,7 +461,33 @@ export interface Streamed {
   readonly at: string
 }
 
-const noticeText = (content: NoticeContent) => (content.description === null ? content.title : `${content.title} ${content.description}`)
+/**
+ * A notice as the window says it. One the runtime marked with a key is the locale's sentence; the title and description
+ * it stored are the English, which is what shows for a key this window doesn't know, and for what an agent wrote.
+ */
+export const noticeWords = (content: {
+  readonly title: string
+  readonly description: string | null
+  readonly copy?: { readonly key: string; readonly with?: Readonly<Record<string, string>> }
+}): { readonly title: string; readonly description: string | null } => {
+  const host = content.copy?.with?.host
+  const notices = words.app.task.notices
+  switch (content.copy?.key) {
+    case 'endsOnBranch':
+      return { title: notices.endsOnBranch, description: null }
+    case 'endsOnBranchHost':
+      return host === undefined || host === ''
+        ? { title: content.title, description: content.description }
+        : { title: notices.endsOnBranchHost(host), description: notices.connectHost(host) }
+    default:
+      return { title: content.title, description: content.description }
+  }
+}
+
+const noticeText = (content: NoticeContent) => {
+  const shown = noticeWords(content)
+  return shown.description === null || shown.description === '' ? shown.title : `${shown.title} ${shown.description}`
+}
 
 const partOf = (
   item: Extract<
@@ -567,7 +577,7 @@ const partOf = (
               ? own.slice(0, ownSpace)
               : own
             : toolKind === ToolKind.Skill && skill?.reported === false
-              ? 'Read skill'
+              ? text.readSkillVerb
               : verbFor(toolKind, state),
         target:
           own !== undefined
@@ -575,7 +585,7 @@ const partOf = (
               ? own.slice(ownSpace + 1)
               : ''
             : toolKind === ToolKind.Skill && skill !== undefined
-              ? skill.names.join(', ')
+              ? text.skillNames(skill.names)
               : web !== undefined
                 ? web.action === 'search'
                   ? text.web(web.query)
@@ -752,7 +762,7 @@ export interface Doing {
 export const doingOf = (work: ReadonlyArray<Part>, writing: boolean): Doing | null => {
   if (writing) return null
   const step = work.findLast((part) => part.kind === 'tool' || part.kind === 'thought')
-  if (step?.kind === 'tool') return { tool: step.toolKind, text: `${verbs[step.toolKind].running} ${oneLine(step.target)}` }
+  if (step?.kind === 'tool') return { tool: step.toolKind, text: text.doing(verbs[step.toolKind].running, oneLine(step.target)) }
   return { tool: null, text: (step?.kind === 'thought' ? headingOf(step.text) : null) ?? text.thinking }
 }
 
@@ -796,11 +806,7 @@ export const foldArrival = (last: Block | undefined, next: Extract<Block, { kind
   return same ? { ...next, id: last.id, count: last.count + 1 } : next
 }
 
-export const text = {
-  thinking: 'Thinking',
-  /** A web search's row, while it runs or where it didn't go through: what it searched for. */
-  web: (query: string) => (query === '' ? 'the web' : `the web for “${query}”`),
-}
+export const text = words.app.conversation.thread
 
 /**
  * A turn's parts with each sub-agent's calls under it: a call made by a

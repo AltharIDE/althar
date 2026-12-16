@@ -211,5 +211,8 @@ export const threadsHandlers = ({
             return { mediaType: type, bodyBase64: Buffer.from(bytes).toString('base64') }
           }),
         ),
+      // The bytes of a file a viewer draws, a piece at a time, for the main process that streams it to the window.
+      ReadFilePiece: ({ threadId, path, side, ...asked }) => api(queries.filePiece(threadId, path, side, asked)),
+      ReadCanvasPiece: ({ canvasId, number, ...asked }) => api(queries.canvasPiece(canvasId, number, asked)),
     } satisfies Partial<ApiHandlers>
   })

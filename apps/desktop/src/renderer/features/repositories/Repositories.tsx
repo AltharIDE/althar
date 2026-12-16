@@ -5,6 +5,7 @@ import { ChangeTarget, HostReach } from '@althar/ui/foundations'
 import { Problem } from '@althar/ui/primitives'
 import { type MapHost, type MapRepository } from '@althar/ui/setup'
 import { ProjectRepositories } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import { device } from '../../shared/words/device'
 import { shortFolder } from '../../shared/words/folders'
@@ -29,14 +30,7 @@ import type { RepositoriesModel } from './useRepositories'
 /** Where a clone is, said of the home a window on another computer is on: on runner-1, not this Mac. */
 export const placeOf = (home: { readonly remote: boolean; readonly name: string }) => (home.remote ? home.name : device.this)
 
-export const text = {
-  /** Under the heading's ⓘ: what they are, and where tasks work, never in the person's own. */
-  note: (place: string, worktrees: string | null) =>
-    `Where each is on ${place}, and the host its work goes to. Tasks work in their own worktrees${
-      worktrees === null ? '' : `, in ${worktrees}`
-    }, never in yours.`,
-  map: (place: string) => ({ here: `On ${place}`, elsewhere: `Not on ${place}`, staysHere: `Its work stays on ${place}.` }),
-}
+export const text = words.app.connections.repositories
 
 const TARGETS = { upstream: ChangeTarget.Upstream, fork: ChangeTarget.Fork, upstream_branch: ChangeTarget.UpstreamBranch } as const
 

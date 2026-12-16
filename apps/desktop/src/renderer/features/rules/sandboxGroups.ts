@@ -12,9 +12,20 @@
  * adding one never moves the rest. Every entry is in exactly one group.
  */
 
+import { words } from '@althar/words'
+
 export interface Group {
   readonly name: string
   readonly items: ReadonlyArray<string>
+}
+
+/**
+ * A group's name as it shows. The groups are kept by their English names, which also sort and match them; a site's
+ * group named by its owner or its domain shows as it is.
+ */
+export const groupName = (name: string): string => {
+  const names: Readonly<Record<string, string>> = words.app.settings.sandboxGroups
+  return Object.hasOwn(names, name) ? names[name]! : name
 }
 
 /* ---- commands ----------------------------------------------------------------------------------------------------- */

@@ -261,6 +261,8 @@ export const WatchEvent = Schema.Union([
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
+  /** The agent on a thread said again what skills and commands it has: its composer reads them again (`ListAgentCommands`). */
+  Schema.Struct({ _tag: Schema.Literal('Commands'), threadId: Schema.String }),
   /** What the session on a thread has left running, whole each time it changes. */
   Schema.Struct({ _tag: Schema.Literal('Background'), threadId: Schema.String, background: Schema.Array(BackgroundCommand) }),
   /** What Althar runs of a project itself, whole each time it changes. */
@@ -354,6 +356,8 @@ export const Load = Schema.Struct({
   /** Memory in use and all of it. In use is as Activity Monitor counts it on a Mac: without what the system keeps as cache. */
   memoryUsed: Bytes,
   memoryTotal: Bytes,
+  /** Swap (Windows' page files) in use and all of it; absent where the computer has none or doesn't say, and from an older home. */
+  swap: Schema.optionalKey(Schema.Struct({ used: Bytes, total: Bytes })),
   /** Null where the system doesn't say: anywhere but a Mac. */
   pressure: Schema.NullOr(MemoryPressure),
   /** Althar's work, most CPU first; null where its processes can't be read, as on Windows. */

@@ -128,6 +128,10 @@ sequenceDiagram
     W->>H: branch_pushed (pushed, or git's words)
 ```
 
+## The home shows a file of a checkout a part at a time
+
+A viewer in the window reads a file of any size from where the task works. A worker that says so in its hello (`file_parts`) sends the part asked for (`AgentFileRequest.part`, 2 MB at most), with how large the whole file is and a version. The version changes as the file does, so a reader never joins two files into one. The parts a run is asked for wait their turn, one at a time. Where the worker has no such file it says so, and anything else fails the read: the home's older copy never stands in for it. An older worker sends the file whole, up to 16 MB, until the home has updated it.
+
 ## Execution leases
 
 Diagnostics and project commands still run on leases. A **lease** is a short permission to keep running. The worker renews it on the same authenticated connection. The home checks the worker, attempt and fence before granting more time. The worker measures the grant from when it sent the request, so time spent waiting on the network counts.
@@ -138,7 +142,7 @@ A renewable grant lasts up to two seconds at a time. The diagnostic has a three-
 
 The home's ledger is one SQLite file. An operator's command, such as `worker-cancel`, `worker-result` or `althar workers enroll`, opens it from its own process, and the ledger is busy while that command reads or writes. The home never waits for it on its event loop. A frame that finds the ledger busy waits, and the frames behind it wait too. The home stops reading the stream meanwhile and tries the frame again every 25 ms. A frame that finds the ledger busy for two seconds ends its stream as `UNAVAILABLE`, saying the home's worker ledger was busy, never that the worker sent something invalid.
 
-The worker doesn't read the status a stream ends with. It reconnects after a pause, from one second up to 30. A project run or diagnostic loses its grant and settles `unknown` on reconnect. A task's folder carries on, and the home takes it up again when the worker reconnects ([An agent run belongs to its worker](#an-agent-run-belongs-to-its-worker)).
+The worker doesn't read the status a stream ends with. It reconnects after a pause, from one second up to 30. A project run or diagnostic loses its grant and settles `unknown` on reconnect. A task's folder carries on, and the home takes it up again when the worker reconnects ([An agent run belongs to its worker](#an-agent-run-belongs-to-its-worker)). A run the worker comes back without, as after it restarted, sends home what the home asks of its folder as it is reconciled: each checkout's changes since the home last took it (`AgentRunReconcile.checkouts`), and a repository set's canvases (`canvases`), from a worker that says it does (`AgentWorkerHello.brings_home`). They land at home before the run's end is recorded, and so before the worker removes the folder; where any of it doesn't come whole or land, the end isn't recorded, the folder stays, and it is asked for again. Changes whose checkout at home moved on meanwhile are kept beside it, at `refs/althar/kept/<run>`. A lead's start waits for a worker that isn't connected for ten of those 30-second rounds (`WORKER_RECONNECT_ROUND_MS`), long enough for a slow reboot.
 
 ## Live diagnostic output
 

@@ -1,11 +1,17 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { CANVASES_FOLDER } from '@althar/contracts'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
 import { Effect } from 'effect'
-import { MAX_WORKER_FILE_BYTES, MAX_WORKER_LISTED_FILES, validWorkerFilePath } from '@althar/worker-protocol/agent-runs'
+import {
+  MAX_WORKER_FILE_BYTES,
+  MAX_WORKER_LISTED_FILES,
+  readBytes,
+  validWorkerFilePath,
+  type WorkerBytes,
+} from '@althar/worker-protocol/agent-runs'
 
 import { homeCopyFile } from '../../kit/files/homeCopyFile'
 
@@ -74,25 +80,94 @@ export const readHomeCanvases = async (folder: string) => {
   return files
 }
 
+const checkCanvas = (path: string, bytes: Uint8Array) => {
+  if (!path.startsWith(`${CANVASES_FOLDER}/`) || !validWorkerFilePath(path) || bytes.byteLength > MAX_WORKER_FILE_BYTES)
+    throw new Error(`The worker sent a canvas file the home won’t keep: ${path}.`)
+}
+
+/** Writes a canvas file in whole or not at all: beside it first, then in its place. */
+const writeCanvas = async (folder: string, path: string, bytes: Uint8Array) => {
+  const target = join(folder, path)
+  await mkdir(dirname(target), { recursive: true })
+  const aside = `${target}.${randomUUID()}.part`
+  await writeFile(aside, bytes, { flag: 'wx' })
+  await rename(aside, target).catch(async (error: unknown) => {
+    await Effect.runPromise(cleanUp(aside, 'a canvas file written aside'))
+    throw error
+  })
+}
+
+/** Each canvas file by its digest, by its path beneath the folder above its repositories (`.althar/canvases/…`). */
+export type CanvasDigests = Readonly<Record<string, string>>
+
+const digestOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * The home's canvases beneath `folder`, each by its digest, as the home and its worker agree on them now (as the task's
+ * folder opens there, and as a checkpoint mirrors them): what tells later which of the two changed one since.
+ */
+export const homeCanvasDigests = async (folder: string): Promise<CanvasDigests | undefined> => {
+  const paths = await homeCanvasFiles(folder).catch(() => undefined)
+  if (paths === undefined) return undefined
+  const digests: Record<string, string> = {}
+  for (const path of paths) {
+    const file = await homeCopyFile(folder, path)
+    if (file !== null) digests[path] = file.sha256
+  }
+  return digests
+}
+
+/** Where a canvas file the home keeps goes beside it, the worker's copy of it: `index.html` → `index.worker.html`. */
+export const besideCanvas = (path: string) => {
+  const name = path.lastIndexOf('/') + 1
+  const dot = path.lastIndexOf('.')
+  return dot > name ? `${path.slice(0, dot)}.worker${path.slice(dot)}` : `${path}.worker`
+}
+
+/**
+ * Brings home the canvases a worker kept through a while away, as it comes back without its run: its copy is from before
+ * then, and the home's may have moved on since (its lead went on elsewhere, the person drew one), so this adds and
+ * updates, and never removes. A canvas the worker didn't change since the two last agreed (`agreed`) stays as the home
+ * has it; one only the worker changed, or the home doesn't have, is taken; one both changed, or any that differs where
+ * there's no record of where they agreed, keeps the home's, the worker's beside it (`besideCanvas`). The paths of those
+ * it put beside. One file is read at a time, from where it was received.
+ */
+export const bringCanvases = async (folder: string, files: ReadonlyMap<string, WorkerBytes>, agreed: CanvasDigests | undefined) => {
+  const beside: string[] = []
+  for (const [path, received] of files) {
+    const bytes = readBytes(received)
+    checkCanvas(path, bytes)
+    if (!(await plainWay(folder, path))) throw new Error(`A link stands where a canvas’s folder goes: ${dirname(path)}.`)
+    const there = await homeCopyFile(folder, path)
+    const theirs = digestOf(bytes)
+    if (there?.sha256 === theirs) continue
+    const was = agreed?.[path]
+    // The worker didn't change it: what the home did since stands.
+    if (was !== undefined && was === theirs) continue
+    // Only the worker changed it, or the home has none: taken.
+    if (there === null || (agreed !== undefined && there.sha256 === was)) {
+      await writeCanvas(folder, path, bytes)
+      continue
+    }
+    const kept = besideCanvas(path)
+    if (!validWorkerFilePath(kept)) throw new Error(`The worker’s copy of a canvas has no room beside the home’s: ${path}.`)
+    await writeCanvas(folder, kept, bytes)
+    beside.push(kept)
+  }
+  return beside
+}
+
 /**
  * Makes the home's canvases beneath `folder` what the worker's are: each file written where it differs or isn't there,
  * each the worker no longer has removed; nothing outside `.althar/canvases`, and never through a link.
  */
 export const mirrorCanvases = async (folder: string, files: ReadonlyMap<string, Uint8Array>, whole = true) => {
   for (const [path, bytes] of files) {
-    if (!path.startsWith(`${CANVASES_FOLDER}/`) || !validWorkerFilePath(path) || bytes.byteLength > MAX_WORKER_FILE_BYTES)
-      throw new Error(`The worker sent a canvas file the home won’t keep: ${path}.`)
+    checkCanvas(path, bytes)
     if (!(await plainWay(folder, path))) throw new Error(`A link stands where a canvas’s folder goes: ${dirname(path)}.`)
     const there = await homeCopyFile(folder, path)
     if (there !== null && Buffer.from(there.bytes).equals(Buffer.from(bytes))) continue
-    const target = join(folder, path)
-    await mkdir(dirname(target), { recursive: true })
-    const aside = `${target}.${randomUUID()}.part`
-    await writeFile(aside, bytes, { flag: 'wx' })
-    await rename(aside, target).catch(async (error: unknown) => {
-      await Effect.runPromise(cleanUp(aside, 'a canvas file written aside'))
-      throw error
-    })
+    await writeCanvas(folder, path, bytes)
   }
   // Only where every file it listed came: one that didn't keeps the home's bytes, not removed as if gone there.
   if (!whole) return

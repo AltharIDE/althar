@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { HttpsHomeTarget, HomeId } from '@althar/contracts'
 import { httpsOrigin, sshArguments } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import type { RemoteHome, SshHomeTarget } from '../../homes/homes'
@@ -36,12 +37,12 @@ const file = Schema.Union([
   }),
   Schema.Struct({ version: Schema.Literal(2), homes: Schema.Array(home).check(Schema.isMaxLength(MAX_HOMES)) }),
 ])
-const unsafe = () => new Error('Saved home connections could not be read safely. Check this app profile’s permissions.')
+const unsafe = () => new Error(words.main.app.homeStore.unsafe)
 const controls = (value: string) => Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 
 export const homeName = (value: unknown): string => {
   if (typeof value !== 'string' || value.trim() === '' || value.trim().length > 120 || controls(value))
-    throw new Error('Give the home a name of at most 120 characters, without control characters.')
+    throw new Error(words.main.app.homeStore.name)
   return value.trim()
 }
 export const homeTarget = (value: unknown): SshHomeTarget => {
@@ -56,7 +57,7 @@ export const homeTarget = (value: unknown): SshHomeTarget => {
     sshArguments(parsed)
     return parsed
   } catch {
-    throw new Error('Use an SSH host or alias and absolute paths for optional connection settings.')
+    throw new Error(words.main.app.homeStore.target)
   }
 }
 export const savedHome = (value: unknown): RemoteHome => {
@@ -68,7 +69,7 @@ export const savedHome = (value: unknown): RemoteHome => {
   return parsed
 }
 
-export const forgottenHome = () => new Error('This saved home was forgotten. Check its host to connect again.')
+export const forgottenHome = () => new Error(words.main.app.homeStore.forgotten)
 const savedOf = (homes: ReadonlyArray<RemoteHome>, id: string): RemoteHome => {
   const found = homes.find((one) => one.id === id)
   if (found === undefined) throw forgottenHome()
@@ -139,14 +140,13 @@ export const homeStore = (profile: string) => {
     return next
   }
   const change = <A>(update: (homes: ReadonlyArray<RemoteHome>) => { homes: ReadonlyArray<RemoteHome>; result: A }): Promise<A> => {
-    if (queued >= 16) return Promise.reject(new Error('Home connection settings are busy. Try again.'))
+    if (queued >= 16) return Promise.reject(new Error(words.main.app.homeStore.busy))
     queued++
     const next = tail
       .then(async () => {
         const updated = update(await read())
         const contents = Buffer.from(JSON.stringify({ version: 2, homes: updated.homes }))
-        if (updated.homes.length > MAX_HOMES || contents.length > MAX_BYTES)
-          throw new Error('Forget an unused home before saving another connection.')
+        if (updated.homes.length > MAX_HOMES || contents.length > MAX_BYTES) throw new Error(words.main.app.homeStore.full)
         const temporary = join(profile, `homes-${randomUUID()}.tmp`)
         try {
           const handle = await fs.open(temporary, 'wx', 0o600)
@@ -209,7 +209,7 @@ export const homeStore = (profile: string) => {
       change((homes) => {
         const target = homeTarget(ssh)
         const found = savedOf(homes, id)
-        if (found.ssh === undefined) throw new Error('Use a new pairing code to change a secure connection.')
+        if (found.ssh === undefined) throw new Error(words.main.app.homeStore.newCode)
         const changed = { ...found, ssh: target }
         return { homes: homes.map((one) => (one.id === id ? changed : one)), result: changed }
       }),

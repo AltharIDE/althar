@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
 import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -11,15 +13,9 @@ import s from './OpenFailed.module.css'
  * never plays on as if still loading.
  */
 
-export interface OpenFailedText {
-  title: string
-  retry: string
-}
+export type OpenFailedText = Words['kit']['screens']['openFailed']
 
-export const openFailedText: OpenFailedText = {
-  title: 'Althar couldn’t open',
-  retry: 'Try again',
-}
+export const openFailedText: OpenFailedText = words.kit.screens.openFailed
 
 export interface OpenFailedProps {
   /** What went wrong, as it was said. */

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -87,94 +89,23 @@ export interface WorkerCodeView {
   waited?: WorkerReachView | undefined
 }
 
-export interface AddWorkerText {
-  title: (home: string) => string
-  note: string
-  /** The drawing's: the home, a line under it; the worker before it has a name or an address. */
-  homeLine: string
-  newWorker: string
-  noAddress: string
-  fromCode: string
-  overSsh: string
-  withCode: string
-  address: string
-  addressHint: string
-  add: string
-  cancel: string
-  close: string
-  steps: (home: string) => readonly string[]
-  /** Under its last step, while it waits, and while it finds out why. */
-  connecting: string
-  reaching: (home: string) => string
-  /** Under the steps, where it couldn't connect: it stays added. */
-  staysAdded: string
-  sent: (done: number, all: number) => string
-  downloading: (done: number, all: number) => string
-  checked: (version: string) => string
-  enrolled: (home: string) => string
-  started: string
-  firstTime: string
-  isThisKey: (name: string) => string
-  keyWhere: { before: string; command: (type: string | undefined) => string; after: string }
-  trust: string
-  again: string
-  stop: string
-  waiting: string
-  codeNote: (home: string) => string
-  making: string
-  checkAgain: string
-  checking: string
-  allow: string
+const said = words.kit.setup.addWorker
+
+/** The file of the type the machine offered: ed25519 where it has one, else ECDSA or RSA. */
+const keyCommand = (type: string | undefined) =>
+  `ssh-keygen -lf /etc/ssh/ssh_host_${type === 'ECDSA' ? 'ecdsa' : type === 'RSA' ? 'rsa' : 'ed25519'}_key.pub`
+
+/** Its words, and the machine's own command that prints its key, which is the same in every language. */
+export type AddWorkerText = Words['kit']['setup']['addWorker'] & {
+  keyWhere: { command: (type: string | undefined) => string }
 }
 
 export const addWorkerText: AddWorkerText = {
-  title: (home) => `Add a worker to ${home}`,
-  note: 'A Linux computer this home runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
-  homeLine: 'Keeps your projects',
-  newWorker: 'New worker',
-  noAddress: 'user@host',
-  fromCode: 'From a one-time code',
-  overSsh: 'Over SSH',
-  withCode: 'With a code',
-  address: 'SSH address',
-  addressHint: 'As you would type it after ssh: a name from your SSH config, or user@host.',
-  add: 'Add worker',
-  cancel: 'Cancel',
-  close: 'Close',
-  steps: (home) => [
-    'Reach the machine',
-    'Look it over',
-    'Install the worker',
-    `Enroll it with ${home}`,
-    'Start its service',
-    'Check it can run a task',
-    `Connect to ${home}`,
-  ],
-  connecting: 'Waiting for it to connect',
-  reaching: (home) => `Not connected yet: checking whether it reaches ${home}`,
-  staysAdded: 'It stays added, and connects by itself once it can.',
-  sent: (done, all) => `Sending from this computer · ${done} of ${all} MB`,
-  downloading: (done, all) => `Downloading · ${done} of ${all} MB`,
-  checked: (version) => `${version}, signature checked`,
-  enrolled: (home) => `Signed by ${home}`,
-  started: 'Starts with the machine, updates as it connects',
-  firstTime: 'First time on this machine',
-  isThisKey: (name) => `Is this ${name}’s key?`,
+  ...said,
   keyWhere: {
-    before: 'On the machine, ',
-    // The file of the type the machine offered: ed25519 where it has one, else ECDSA or RSA.
-    command: (type) => `ssh-keygen -lf /etc/ssh/ssh_host_${type === 'ECDSA' ? 'ecdsa' : type === 'RSA' ? 'rsa' : 'ed25519'}_key.pub`,
-    after: ' prints it.',
+    ...said.keyWhere,
+    command: keyCommand,
   },
-  trust: 'Trust and go on',
-  again: 'Try again',
-  stop: 'Stop',
-  waiting: 'Waiting for it to connect…',
-  codeNote: (home) => `Run this on the machine. It installs the worker and enrolls it with ${home}. The code works once.`,
-  making: 'Making a code…',
-  checkAgain: 'Check again',
-  checking: 'Checking…',
-  allow: 'Allow with sudo',
 }
 
 export interface AddWorkerDialogProps {
@@ -361,7 +292,7 @@ export function AddWorkerDialog({
             mono
             value={address}
             onChange={(event) => onAddress(event.target.value)}
-            placeholder="build@build-box"
+            placeholder={t.addressPlaceholder}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"

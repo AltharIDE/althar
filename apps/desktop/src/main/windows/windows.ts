@@ -12,6 +12,10 @@ import { outsideAddress, threadLinkAddress } from './externalLink'
 import { homePartition, remoteExternalUrl } from '../ipc/policy'
 import { canSetUp } from '../homes/setup'
 import { answer, hear, tell } from '../ipc/ipc'
+import { FILE_SCHEME, VIEWER_SCHEME } from '../files/fileAddress'
+import { heicToJpeg } from '../files/heic'
+import { type ReadPiece, serveFile } from '../files/serveFile'
+import { serveViewerCode } from '../files/viewerCode'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
 import { PAGE, windowOptions } from './windowOptions'
@@ -23,7 +27,8 @@ import { takePlace, windowPlaces } from './windowPlaces'
  * sandboxed, context-isolated, no Node, links opened in the person's browser
  * and nowhere to go itself. Each is dressed for the desktop it sits on
  * (desktopChrome.ts, ADR-098), on paper of the scheme's shade, with its own
- * buttons; draws the pictures agents hand back from main (main/places/pictures.ts); and
+ * buttons; draws the pictures and files agents hand back from main (main/places/pictures.ts,
+ * main/files/serveFile.ts); and
  * gets a port to its runtime as each page load parses (`connect`). Brought
  * forward from wherever the person is, on a thread where a notification or
  * the edge asks. A home the person goes to from a window takes that window's
@@ -43,6 +48,8 @@ export interface WindowsOptions {
   readonly register: (window: BrowserWindow, home: WindowHome) => void
   /** A picture a home keeps, by its digest. */
   readonly readPicture: (homeId: string, digest: string) => ReturnType<FetchPicture>
+  /** A piece of a file a thread shows, for the window's viewer: from a home, or from this computer's where `homeId` is null. */
+  readonly readFile: (homeId: string | null, ...asked: Parameters<ReadPiece>) => ReturnType<ReadPiece>
   /** Gives a window's page its port to its runtime, as it loads. */
   readonly connect: (window: BrowserWindow) => void
   /** Hides the pages a window showed beside its conversations: it closed, or its page went. */
@@ -145,6 +152,19 @@ export const startWindows = (options: WindowsOptions) => {
     ]
   }
 
+  /**
+   * Answers what a window draws by Althar's own addresses, in its session: the pictures its threads show, the files its
+   * viewer opens, each from its home, and the viewer's own code, from the bundle.
+   */
+  const serveIn = (protocol: Electron.Protocol, homeId: string | null, pictures: (request: Request) => Promise<Response>) => {
+    protocol.handle(PICTURE_SCHEME, pictures)
+    protocol.handle(
+      FILE_SCHEME,
+      serveFile((...asked) => options.readFile(homeId, ...asked), heicToJpeg()),
+    )
+    protocol.handle(VIEWER_SCHEME, serveViewerCode(join(here, '../renderer/assets')))
+  }
+
   /* The home sessions that serve pictures already: a scheme is handled once in a session. */
   const pictureSessions = new Set<string>()
 
@@ -157,8 +177,9 @@ export const startWindows = (options: WindowsOptions) => {
     if (partition === undefined || home.kind === 'local' || pictureSessions.has(partition)) return
     pictureSessions.add(partition)
     const homeId = home.home.homeId
-    window.webContents.session.protocol.handle(
-      PICTURE_SCHEME,
+    serveIn(
+      window.webContents.session.protocol,
+      homeId,
       servePicture(join(options.profile(), 'home-pictures', homeId), resize, (digest) => options.readPicture(homeId, digest)),
     )
   }
@@ -482,8 +503,8 @@ export const startWindows = (options: WindowsOptions) => {
     },
     /** Starts following the desktop the windows sit on, once the app is ready. */
     followDesktop: startDesktopLook,
-    /** Answers the pictures agents hand back, from the artifact store the runtime keeps in the profile, by digest. */
-    servePictures: () => protocol.handle(PICTURE_SCHEME, servePicture(join(options.profile(), 'artifacts'), resize)),
+    /** Answers this computer's windows' own addresses: pictures from the artifact store the runtime keeps in the profile, by digest, and files. */
+    serveHere: () => serveIn(protocol, null, servePicture(join(options.profile(), 'artifacts'), resize)),
   }
 }
 

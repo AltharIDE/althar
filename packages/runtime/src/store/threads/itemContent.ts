@@ -162,6 +162,11 @@ const Notice = Schema.Struct({
   severity: Text,
   title: Text,
   description: Words,
+  /**
+   * Which sentence this is, so a client says it in its own language. `key` names it; `with` is what the sentence places,
+   * such as a host's name. The title and description stay the English, for a client that doesn't know the key.
+   */
+  copy: kept(Kept({ key: Schema.String, with: kept(Schema.Record(Schema.String, Schema.String)) })),
   details: Text,
   links: kept(Each(Kept({ label: Schema.String, url: Schema.String, at: kept(Schema.Number) }))),
   logs: kept(Each(CheckLogShown)),
@@ -304,6 +309,8 @@ const Canvas = Schema.Struct({
   name: Text,
   title: Text,
   canvasKind: Text,
+  /** The file of it drawn first. */
+  entry: Text,
   version: Count,
   note: Words,
   action: Text,

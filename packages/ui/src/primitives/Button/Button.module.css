@@ -13,6 +13,7 @@
     background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
     color var(--fast) var(--ease),
+    opacity var(--fast) var(--ease),
     transform var(--press) var(--ease-out);
 }
 /* a label longer than the room it has is cut, never run out of the button */

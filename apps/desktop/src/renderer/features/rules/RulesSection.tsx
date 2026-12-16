@@ -14,6 +14,7 @@ import {
   SettingRow,
   SettingSwitch,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { PartPending, pendingText } from '../../shared/window/Pending'
 import { HEADING } from '../projectSettings/sections'
@@ -49,78 +50,20 @@ import type { RulesModel } from './useRules'
 
 const t = projectRulesText
 
+const w = words.app.settings.rules
+
 export const text = {
-  mayTitle: 'Agents may',
-  reachWeb: {
-    title: 'Reach the web',
-    /** The trade-off stays in sight. */
-    line: 'Pages could steer a lead into sending private code in a URL.',
-    more: 'Search and read websites without asking. Outside pull request reviews stay offline. From new sessions on.',
-  },
-  allowAll: {
-    title: 'Do anything without asking',
-    more: (project: string) => `${t.allowAll.note(project)} Your commands’ own rules hold too.`,
-    line: 'Only what can’t be undone asks',
-  },
-  wantsTitle: 'An agent wants to',
-  asksTitle: 'What still asks',
-  checked: `Each is checked as an agent asks, in every task of this project, from its next request on. ${t.fixed}`,
+  ...w,
+  allowAll: { ...w.allowAll, more: (project: string) => w.allowAll.more(t.allowAll.note(project)) },
+  checked: w.checked(t.fixed),
   /** What an agent may want to do, named as a person would. */
-  kinds: {
-    [RuleKind.DefaultBranch]: 'Push to the default branch',
-    [RuleKind.ForcePush]: 'Force push',
-    [RuleKind.ManyBranches]: 'Push every branch, tags, or a pattern',
-    [RuleKind.DeleteBranch]: 'Delete other branches',
-    [RuleKind.Deploy]: 'Deploy or publish',
-    [RuleKind.Outside]: 'Write outside the task’s folder',
-    [RuleKind.Speak]: 'Post for you',
-  } satisfies Record<(typeof KINDS)[number], string>,
+  kinds: w.kinds satisfies Record<(typeof KINDS)[number], string>,
   /** While everything is allowed, what still asks: what can't be undone, in three kinds. */
   asks: {
-    history: {
-      name: 'Rewrite or remove git history',
-      more: 'Pushing to the default branch, force pushes, pushing many branches or tags, and deleting other branches.',
-    },
-    publish: { name: 'Deploy or publish', more: `Catches ${t.kinds[RuleKind.Deploy].catches.join(', ')}.` },
-    speak: { name: 'Post for you', more: `Catches ${t.kinds[RuleKind.Speak].catches.join(', ')}.` },
+    history: w.asks.history,
+    publish: { name: w.asks.publish.name, more: w.asks.publish.more(t.kinds[RuleKind.Deploy].catches) },
+    speak: { name: w.asks.speak.name, more: w.asks.speak.more(t.kinds[RuleKind.Speak].catches) },
   } satisfies Record<AskKind, { name: string; more: string }>,
-  place: { ask: 'Ask me', allow: 'Go ahead', never: 'Never', rest: 'As anything else' },
-  rest: {
-    name: 'Anything else',
-    mode: {
-      [PermissionPolicy.Rules]: 'Go ahead',
-      [PermissionPolicy.Coordinator]: 'Coordinator decides',
-      [PermissionPolicy.Ask]: 'Ask me',
-    },
-  },
-  commands: {
-    title: 'Commands',
-    more: 'A command with a rule of its own, matched by how it starts (or the whole line, where it says so). Never and Ask me come before Go ahead.',
-    add: 'Add a command',
-    none: 'No command has a rule of its own.',
-    exact: 'The whole line',
-    remove: (pattern: string) => `Take out ${pattern}`,
-    composer: 'New command',
-  },
-  sandbox: {
-    title: 'Outside the sandbox',
-    more: 'Agents work in a sandbox: it keeps them to the task’s folder, and asks before anything leaves it. What’s here goes past it from the start, without asking; everything else meets the rules above.',
-    commands: {
-      name: 'Full access',
-      more: 'These commands run outside the sandbox, as if you ran them: with all of this Mac and the network. However they’re started, npx vite as vite.',
-    },
-    hosts: { name: 'Sites without asking', more: 'Agents reach these from the sandbox without asking. Any other site asks first.' },
-    /** While anything else asks, the sites ask too: they go in only while the rules let the rest through. */
-    held: (count: string) => `${count}, asking while anything else does`,
-    show: 'Show',
-  },
-  tally: {
-    title: 'Last 14 days',
-    asked: (allowed: number) => `asked you, ${allowed} allowed`,
-    refused: (around: number) => `refused, ${around} done another way`,
-    most: (kind: string, times: number) => `Most refused: ${kind.toLowerCase()}, ${times} ${times === 1 ? 'time' : 'times'}.`,
-  },
-  back: 'Rules',
   /** The task names are shown for: its key from the project's name. */
   example: (project: string) => {
     const letters = project
@@ -130,7 +73,7 @@ export const text = {
     return {
       key: `${letters.length < 2 ? 'PROJ' : letters}-128`,
       slug: 'fix-login',
-      title: 'Fix login',
+      title: w.exampleTitle,
     }
   },
 }
@@ -182,7 +125,7 @@ const tallyWords = (tally: ProjectRulesView['tally']) =>
             ...(one.asked > 0 ? [t.tally.asked(one.asked, one.allowed)] : []),
             ...(one.refused > 0 ? [t.tally.refused(one.refused, one.workedAround)] : []),
           ]
-          return said.length === 0 ? [] : [`${kindName(one.kind)}: ${said.join('; ')}.`]
+          return said.length === 0 ? [] : [text.tally.line(kindName(one.kind), said)]
         })
         .join(' ')
 
@@ -267,7 +210,7 @@ export function RulesSection({ model }: { model: RulesModel }) {
       </>
     )
 
-  const project = model.project ?? 'this project'
+  const project = model.project ?? text.thisProject
   const sum = (key: 'asked' | 'allowed' | 'refused' | 'workedAround') => rules.tally.reduce((n, one) => n + one[key], 0)
   const most = rules.tally.toSorted((a, b) => b.refused - a.refused)[0]
   // Sites go in only while the rules let the rest through: with everything allowed, or allowed as the rest.
@@ -322,13 +265,9 @@ export function RulesSection({ model }: { model: RulesModel }) {
                 </SettingRow>
               ))
             : KINDS.map((kind) => {
-                const words = t.kinds[kind]
+                const kit = t.kinds[kind]
                 return (
-                  <SettingRow
-                    key={kind}
-                    title={text.kinds[kind]}
-                    more={`${t.catches} ${words.catches.join(', ')}${words.except === undefined ? '' : `; ${words.except}`}.`}
-                  >
+                  <SettingRow key={kind} title={text.kinds[kind]} more={text.catches(t.catches, kit.catches, kit.except)}>
                     {() => (
                       <Select<RulePlace>
                         label={text.kinds[kind]}
@@ -433,7 +372,7 @@ export function RulesSection({ model }: { model: RulesModel }) {
                     }}
                     variant="quiet"
                     size="small"
-                    aria-label={`${text.sandbox.show} ${text.sandbox[list].name.toLowerCase()}`}
+                    aria-label={text.sandbox.showNamed(text.sandbox[list].name)}
                     {...(ids.describedBy === undefined ? {} : { 'aria-describedby': ids.describedBy })}
                     onClick={() => opening(list)}
                   >

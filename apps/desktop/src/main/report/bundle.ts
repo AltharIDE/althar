@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { type AgentFacts, reportedAgents, type RuntimeFacts, type TurnFacts } from './facts'
 
 /*
@@ -222,31 +224,24 @@ export const assemble = (gathered: Gathered, choices: ReportChoices) => {
 export type Assembled = ReturnType<typeof assemble>
 
 /** The report as a person reads it, for the file saved to send by mail. */
-/** Whether an agent is signed in, as the file saved for mail says it. */
-const SIGN_IN_WORDS: Readonly<Record<AgentFacts['signIn'], string>> = {
-  signed_in: 'signed in',
-  signed_out: 'signed out',
-  unknown: 'sign-in not known',
-  not_installed: 'not installed',
-}
-
 export const readable = (report: Assembled): string => {
   const { json } = report
   const lines = [
-    'What happened',
+    words.main.processes.report.whatHappened,
     '',
     json.text,
     '',
-    ...(json.email === null ? [] : [`Reply to: ${json.email}`, '']),
+    ...(json.email === null ? [] : [words.main.processes.report.replyTo(json.email), '']),
     `Althar ${json.app.version}, Electron ${json.app.electron}, ${json.app.os} (${json.app.arch})`,
-    `Screen: ${[json.context.screen, json.context.about, json.context.projectId, json.context.taskId, json.context.threadId].filter((part) => part !== null).join(', ')}`,
-    `Install: ${json.installId}`,
-    ...json.agents.map(
-      (agent) =>
-        `${agent.name}: ${agent.version ?? 'version unknown'}${agent.adapter === null ? '' : `, adapter ${agent.adapter}`}, ${SIGN_IN_WORDS[agent.signIn]}`,
+    words.main.processes.report.screen(
+      [json.context.screen, json.context.about, json.context.projectId, json.context.taskId, json.context.threadId].filter(
+        (part) => part !== null,
+      ),
     ),
-    `Migrations: ${json.migrations.count}${json.migrations.last === null ? '' : `, the last ${json.migrations.last}`}`,
-    ...(json.errors.length === 0 ? [] : ['', 'Last errors', '', ...json.errors]),
+    words.main.processes.report.install(json.installId),
+    ...json.agents.map((agent) => words.main.processes.report.agent(agent, agent.signIn)),
+    words.main.processes.report.migrations(json.migrations.count, json.migrations.last),
+    ...(json.errors.length === 0 ? [] : ['', words.main.processes.report.lastErrors, '', ...json.errors]),
   ]
   return `${lines.join('\n')}\n`
 }

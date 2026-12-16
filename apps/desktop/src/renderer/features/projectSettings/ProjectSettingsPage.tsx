@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { LAST_WITHOUT_INSTRUCTIONS } from '../../../homes/homes'
 import { canCall } from '../../data/client'
@@ -36,9 +37,11 @@ import type { ProjectSettingsModel } from './useProjectSettings'
  * where it was made. Connecting a code host or tracker opens over the page.
  */
 
+const w = words.app.settings.projectPage
+
 export const text = {
-  label: 'Project settings',
-  remove: 'Remove from Althar…',
+  label: w.label,
+  remove: w.remove,
 }
 
 /**
@@ -46,28 +49,12 @@ export const text = {
  * Where it is shown but can't be changed from here, it says so in one line of its own (HomeHolds).
  */
 export const unshown = {
-  general: { icon: 'gear', title: (home: string) => `This project’s name stays on ${home} for now`, line: farText('it') },
-  tasks: {
-    icon: 'work',
-    title: (home: string) => `How this project’s tasks go stays on ${home} for now`,
-    line: `${farText('it')} Its tasks there still go as it’s set.`,
-  },
-  rules: {
-    icon: 'lock',
-    title: (home: string) => `This project’s rules stay on ${home} for now`,
-    line: `${farText('them')} Its agents there still follow them.`,
-  },
-  running: { icon: 'play', title: (home: string) => `What this project runs stays on ${home} for now`, line: farText('it') },
-  instructions: {
-    icon: 'pencil',
-    title: (home: string) => `Your instructions for this project stay on ${home} for now`,
-    line: `${farText('them')} Its agents there still follow them.`,
-  },
-  notes: {
-    icon: 'quote',
-    title: (home: string) => `The coordinator’s notes stay on ${home} for now`,
-    line: `${farText('them')} The coordinator still goes by them.`,
-  },
+  general: { icon: 'gear', title: w.unshown.general, line: farText('it') },
+  tasks: { icon: 'work', title: w.unshown.tasks, line: w.unshown.tasksLine(farText('it')) },
+  rules: { icon: 'lock', title: w.unshown.rules, line: w.unshown.rulesLine(farText('them')) },
+  running: { icon: 'play', title: w.unshown.running, line: farText('it') },
+  instructions: { icon: 'pencil', title: w.unshown.instructions, line: w.unshown.instructionsLine(farText('them')) },
+  notes: { icon: 'quote', title: w.unshown.notes, line: w.unshown.notesLine(farText('them')) },
 } satisfies Record<string, Unshown>
 
 export interface ProjectSettingsPageProps {

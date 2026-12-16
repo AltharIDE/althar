@@ -141,7 +141,7 @@ const kept = (projectId: string, taskIds: ReadonlyArray<string>, cards: ReturnTy
   })
 
 /** `read`, while a transaction on the writer has renamed the task `Held` and not committed; it commits once `read` is done. */
-const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
+const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>, title = 'Held') =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const wrote = yield* Deferred.make<void>()
@@ -149,7 +149,7 @@ const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
     const holding = yield* Effect.forkChild(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`UPDATE tasks SET title = 'Held' WHERE id = ${taskId}`
+          yield* sql`UPDATE tasks SET title = ${title} WHERE id = ${taskId}`
           yield* Deferred.succeed(wrote, undefined)
           yield* Deferred.await(commit)
         }),
@@ -507,6 +507,19 @@ describe('a screen’s reads, through the API', () => {
             { kind: 'paired_device', deviceId },
             { homeId: instance.homeId, actorId: instance.personId, deviceId, role: 'paired_device' },
           )
+          // What the checkout needs is read behind the list, never on its way: the first list, the one read from nothing
+          // yet, answers while the writer is held too, with none, and a later one has it. Read before the lists below, so
+          // what each says of it is the same: the window's and the phone's run at once, and one that answered after the
+          // read behind them had landed would say what the other didn't. That hold writes what the task already says.
+          const first = yield* store(whileHeld(taskId, client.ListProjectWorkers({ projectId }), 'Before'))
+          assert.deepEqual(
+            first.map((one) => [one.workerId, one.offline === true, one.needs]),
+            [
+              ['worker-side', false, undefined],
+              ['worker-away', true, undefined],
+            ],
+          )
+          yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
           const [home, project, phoneHome, phoneProject] = yield* store(
             whileHeld(
               taskId,
@@ -540,10 +553,9 @@ describe('a screen’s reads, through the API', () => {
               ['worker-away', true],
             ],
           )
-          // What the checkout needs is read behind the list, never on its way: a later list says what the worker lacks.
-          const later = yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
+          // What the worker lacks of what the checkout needs.
           assert.deepEqual(
-            later[0]?.needs?.map((need) => [need.name, need.version]),
+            project[0]?.needs?.map((need) => [need.name, need.version]),
             [['node', '22']],
           )
         }),

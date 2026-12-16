@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -16,31 +18,9 @@ import s from './RelayWire.module.css'
 export type WireStage = 'off' | 'connecting' | 'on' | 'stopped' | 'copied'
 export type WireSize = 'card' | 'band' | 'mini'
 
-export interface RelayWireText {
-  relay: string
-  linking: string
-  displaced: string
-  endToEnd: string
-  anywhere: string
-  wifiOnly: string
-  linked: string
-  yourPhone: string
-  yourWorker: string
-  networkOnly: string
-}
+export type RelayWireText = Words['kit']['setup']['relayWire']
 
-export const relayWireText: RelayWireText = {
-  relay: 'Althar’s relay',
-  linking: 'linking',
-  displaced: 'displaced',
-  endToEnd: 'end to end',
-  anywhere: 'Anywhere',
-  wifiOnly: 'On its Wi-Fi only',
-  linked: 'Linked',
-  yourPhone: 'Your phone',
-  yourWorker: 'Your worker',
-  networkOnly: 'On its network only',
-}
+export const relayWireText: RelayWireText = words.kit.setup.relayWire
 
 export interface RelayWireProps {
   readonly stage: WireStage

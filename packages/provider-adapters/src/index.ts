@@ -11,6 +11,7 @@ export { serverOfCall, serverStatusOf, type ServerStatus } from './servers/serve
 export * from './failures/failures'
 export * from './servers/heldSkills'
 export * from './servers/ownTools'
+export { keeper, keeperFinds, type FileIdentity } from './processes/keeper'
 export * from './processes/process'
 export * from './registry/registry'
 export * from './registry/repositorySettings'

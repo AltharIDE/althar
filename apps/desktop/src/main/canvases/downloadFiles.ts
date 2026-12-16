@@ -11,6 +11,7 @@ import {
   readBoards,
 } from '@althar/contracts'
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
+import { words } from '@althar/words'
 
 import type { CanvasTarget } from './views'
 
@@ -24,7 +25,7 @@ export const safeName = (label: string): string => {
     .map((part) => (FORBIDDEN.test(part) ? '_' : part))
     .join('')
     .replace(/[. ]+$/, '')
-  return DEVICE.test(clean) ? `_${clean}` : clean || 'Untitled'
+  return DEVICE.test(clean) ? `_${clean}` : clean || words.main.app.canvases.untitled
 }
 
 /** Source paths must survive unchanged, including when saved on Windows. */
