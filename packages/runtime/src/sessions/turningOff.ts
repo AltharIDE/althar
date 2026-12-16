@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../agents/accounts/accounts'
 import { PlanUsage } from '../agents/accounts/planUsage'
@@ -20,10 +21,15 @@ export const turnAgentOff = (agentId: string, off: boolean) =>
 /**
  * Pausing an account, or resuming it, as Settings › Agents' menu and the coordinator's settings do. Nothing is stopped here: a
  * conversation on it moves on after its turn. The plan's view is told again, which wakes what waits on the account's reset to
- * go on another.
+ * go on another. Its live sessions are woken, so one that held a turn for lack of another account takes it up again resumed.
  */
 export const pauseAccount = (accountId: string, paused: boolean) =>
   Effect.gen(function* () {
     yield* (yield* Accounts).pause(accountId, paused)
     yield* (yield* PlanUsage).retell
+    const sql = yield* SqlClient.SqlClient
+    const sessions = yield* Sessions
+    const on = yield* sql<{ threadId: string }>`
+      SELECT DISTINCT thread_id FROM provider_sessions WHERE account_id = ${accountId} AND ended_at IS NULL`
+    yield* Effect.forEach(on, (one) => sessions.wake(one.threadId), { discard: true })
   })

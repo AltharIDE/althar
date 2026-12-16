@@ -19,6 +19,9 @@ export interface PausedMove {
   readonly agentId: string
   readonly accountId: string
   readonly model?: string
+  readonly effort?: string
+  /** It carries on as the lead it stood in for, if it did, and with the effort it had. */
+  readonly keepStandIn: true
   readonly said: string
 }
 
@@ -58,7 +61,10 @@ export const saySkipped = (
     })
   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a paused account was skipped', cause)))
 
-/** Where a live session on a paused account moves to; none where its account isn't paused, or no other is open. */
+/**
+ * Where a live session on a paused account moves to: none where its account isn't paused, and `held` where it is and no other
+ * account can take the session's model, so its turn is never sent to the one the person paused.
+ */
 const moveOf = (running: Running) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -67,7 +73,8 @@ const moveOf = (running: Running) =>
     const agentId = running.entry.definition.id
     const held = yield* accounts.get(running.account.id).pipe(Effect.catchTag('NotFound', () => Effect.succeed(undefined)))
     if (held === undefined || !held.paused) return undefined
-    const [now] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${running.sessionId}`
+    const [now] = yield* sql<{ model: string | null; effort: string | null }>`
+      SELECT model, effort FROM provider_sessions WHERE id = ${running.sessionId}`
     const model = now?.model ?? undefined
     const next = yield* limits
       .pick({
@@ -77,7 +84,7 @@ const moveOf = (running: Running) =>
         ...(model === undefined ? {} : { model }),
       })
       .pipe(Effect.catchTag('NotFound', () => Effect.succeed(undefined)))
-    if (next === undefined || next.id === held.id || next.paused) return undefined
+    if (next === undefined || next.id === held.id || next.paused) return 'held' as const
     const from = yield* limits.named(agentId, model ?? null, held.id)
     const to = yield* limits.named(agentId, model ?? null, next.id)
     const move: PausedMove = {
@@ -85,6 +92,8 @@ const moveOf = (running: Running) =>
       agentId,
       accountId: next.id,
       ...(model === undefined ? {} : { model }),
+      ...(now?.effort == null ? {} : { effort: now.effort }),
+      keepStandIn: true,
       said: `${from.agent} is paused, so ${to.agent} takes over.`,
     }
     return move
@@ -94,14 +103,14 @@ const moveOf = (running: Running) =>
  * A live session on a paused account, its turn over: what waits is handed, from its next turn, to the agent's next allowed
  * account on the same model, in a new session from a brief as when an account runs out (`move`, Sessions' switch). Where no
  * other account of the agent is open, nothing moves (its agent, with every account paused, is off, which Sessions' leaving
- * handles). The move to run, where there is one. `current`: whether this is still the thread's session, as a move that
+ * handles). The move to run, where there is one, or `held`: paused, and nowhere to go. `current`: whether this is still the thread's session, as a move that
  * failed leaves it ready for its next turn.
  */
 export const leavePaused = <A, E>(running: Running, move: (to: PausedMove) => Effect.Effect<A, E, Store>, current: () => boolean) =>
   moveOf(running).pipe(
     Effect.map((to) =>
-      to === undefined
-        ? undefined
+      to === undefined || to === 'held'
+        ? to
         : move(to).pipe(
             Effect.catchCause((cause) =>
               Effect.suspend(() => {
@@ -112,5 +121,6 @@ export const leavePaused = <A, E>(running: Running, move: (to: PausedMove) => Ef
             Effect.asVoid,
           ),
     ),
-    Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off a paused account', cause), undefined)),
+    // Unreadable: held, as paused is the safe side to be on.
+    Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off a paused account', cause), 'held' as const)),
   )

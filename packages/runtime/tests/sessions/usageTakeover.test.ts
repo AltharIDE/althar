@@ -9,7 +9,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { fakeAgentMain, holds, type FakeAgentOptions } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../../src/workflow/tasks/automations'
@@ -1183,6 +1183,10 @@ describe('an account the person paused', () => {
       yield* (yield* Sessions).send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId, body })
     })
   const paused = (all: ReadonlyArray<string>) => all.filter((line) => line.includes('is paused'))
+  const standsInOf = (sessionId: string) =>
+    Effect.gen(function* () {
+      return Option.getOrUndefined(yield* standInOf(sessionId, (yield* Limits).sameModel))
+    })
 
   const turnUnderWay = holds()
   it.live('lets the turn under way finish on it when paused during it, and gives what waits to the next account', () =>
@@ -1281,6 +1285,123 @@ describe('an account the person paused', () => {
       ),
     )
   })
+
+  it.live('sends no turn to a paused account while no other can run the model, and goes on once it is resumed', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      yield* task.start
+      yield* ready(task.projectId)
+      const before = (yield* delivered(task.threadId)).length
+      // The only other account is known not to offer the model: nothing can take the work, so it waits where it is.
+      yield* (yield* Models).gone(work.id, claude.id)
+      yield* pauseAccount(main!.id, true)
+      yield* say(task.threadId, 'Go on.')
+      yield* Effect.sleep('500 millis')
+      assert.lengthOf(yield* delivered(task.threadId), before)
+      assert.lengthOf(yield* sessionsOn(task.threadId), 1)
+      const [waiting] = yield* (yield* SqlClient.SqlClient)<{ count: number }>`
+        SELECT count(*) AS count FROM user_inputs WHERE thread_id = ${task.threadId} AND state = 'queued'`
+      assert.strictEqual(waiting?.count, 1)
+      // Resumed, it takes it up again on the same account.
+      yield* pauseAccount(main!.id, false)
+      const turns = yield* until(delivered(task.threadId), (rows) => rows.length > before)
+      assert.isTrue(turns.slice(before).every((turn) => turn.accountId === main!.id))
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  /** The first agent session started after `arm` waits to connect until `release`, as a slow start does. */
+  const connecting = (() => {
+    let release = () => {}
+    let armed = false
+    let waiting = false
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    return {
+      arm: () => {
+        armed = true
+      },
+      waiting: () => waiting,
+      release: () => release(),
+      hold: async () => {
+        if (!armed) return
+        armed = false
+        waiting = true
+        await gate
+      },
+    }
+  })()
+  it.live('moves a session whose account is paused while it connects, before its brief starts a turn on it', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      connecting.arm()
+      // Its start waits on the connection, so it goes on beside the test.
+      const started = yield* Effect.forkDetach(task.start)
+      // Chosen, and not yet connected: the pause lands between choosing the account and the first delivery.
+      yield* until(Effect.sync(connecting.waiting), (held) => held)
+      yield* pauseAccount(main!.id, true)
+      connecting.release()
+      yield* Fiber.join(started)
+      const turns = yield* until(delivered(task.threadId), (rows) => rows.length > 0)
+      assert.isTrue(turns.every((turn) => turn.accountId === work.id))
+      const on = yield* until(sessionsOn(task.threadId), (rows) => rows.length > 1)
+      assert.strictEqual(on.at(-1)?.accountId, work.id)
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { beforeNewSession: connecting.hold } }))),
+  )
+
+  it.live('keeps who a stand-in stands in for as it moves to the agent’s next account', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('codex')
+      const work = yield* another('codex', 'Work')
+      const task = yield* startTask()
+      yield* task.start
+      yield* until(agentsOn(task.threadId), (rows) => rows.some((row) => row.agentId === 'codex'))
+      yield* ready(task.projectId)
+      const sql = yield* SqlClient.SqlClient
+      const standIn = (agentId: string) =>
+        sql<{ id: string; effort: string | null }>`
+          SELECT id, effort FROM provider_sessions WHERE thread_id = ${task.threadId} AND agent_id = ${agentId}
+          ORDER BY started_at DESC, rowid DESC LIMIT 1`
+      const [old] = yield* standIn('codex')
+      const given = yield* standsInOf(old!.id)
+      assert.strictEqual(given?.agentId, 'claude-code')
+      yield* pauseAccount(main!.id, true)
+      yield* say(task.threadId, 'Go on.')
+      yield* until(delivered(task.threadId), (rows) => rows.some((row) => row.accountId === work.id && row.state === 'completed'))
+      const [fresh] = yield* standIn('codex')
+      assert.notStrictEqual(fresh?.id, old?.id)
+      assert.deepStrictEqual(yield* standsInOf(fresh!.id), given)
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } }, opencode: { models: [third] } })))
+  })
+
+  it.live('keeps the effort the person chose as it moves to the agent’s next account', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [main] = yield* accounts.of('claude-code')
+      const work = yield* another('claude-code', 'Work')
+      const task = yield* startTask()
+      yield* task.start
+      yield* ready(task.projectId)
+      yield* (yield* Sessions).chooseLead({ threadId: task.threadId, effort: 'high' })
+      const sql = yield* SqlClient.SqlClient
+      const efforts = sql<{ effort: string | null; accountId: string | null }>`
+        SELECT effort, account_id FROM provider_sessions WHERE thread_id = ${task.threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
+      // The choice is taken up by the next turn, on the account it runs on.
+      yield* say(task.threadId, 'Take it up.')
+      yield* until(delivered(task.threadId), (rows) => rows.filter((row) => row.state === 'completed').length > 1)
+      assert.deepStrictEqual((yield* efforts)[0], { effort: 'high', accountId: main!.id })
+      yield* pauseAccount(main!.id, true)
+      yield* say(task.threadId, 'Go on.')
+      yield* until(delivered(task.threadId), (rows) => rows.some((row) => row.accountId === work.id && row.state === 'completed'))
+      assert.deepStrictEqual((yield* efforts)[0], { effort: 'high', accountId: work.id })
+    }).pipe(Effect.provide(withAgents({}))),
+  )
 
   it.live('keeps one reviewer across rounds while the agent has an account paused', () =>
     Effect.gen(function* () {

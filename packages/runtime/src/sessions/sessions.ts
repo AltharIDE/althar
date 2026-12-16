@@ -2454,6 +2454,8 @@ export class Sessions extends Context.Service<
         /** As `startLocked`'s. */
         readonly stopsSince?: number
         readonly handedOn?: boolean
+        /** The session it takes over from stood in for a lead: the new one still does. */
+        readonly keepStandIn?: boolean
       }) =>
         exclusive(
           input.threadId,
@@ -2488,7 +2490,9 @@ export class Sessions extends Context.Service<
             const standsIn =
               input.about !== undefined && previous !== undefined
                 ? yield* standInFor(previous, thread.projectId, entry.definition.id, input.model, input.about, input.attemptId)
-                : undefined
+                : input.keepStandIn === true && previous !== undefined
+                  ? Option.getOrUndefined(yield* standInOf(previous.sessionId, limits.sameModel))
+                  : undefined
             // Starting a replacement can take arbitrarily long. Future input belongs to it from here, while the old turn may finish,
             // and so does a model or effort the person picks meanwhile. One picked as a delivery began this switch is its already.
             const holder = handing(

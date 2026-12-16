@@ -191,9 +191,10 @@ export interface SessionTurnsDependencies {
   readonly leaveOff: (running: Running) => Effect.Effect<boolean, never, Store>
   /**
    * Its account paused, with its agent's other accounts open: the move of its thread, from its next turn, to the next allowed
-   * one, the same model in a new session from a brief, saying both; none where it isn't paused or nothing else is open.
+   * one, the same model in a new session from a brief, saying both; none where it isn't paused, and `held` where it is and
+   * no other account can take its model: no turn goes to it, what waits stays queued.
    */
-  readonly leavePaused: (running: Running) => Effect.Effect<Effect.Effect<void, never, Store> | undefined, never, Store>
+  readonly leavePaused: (running: Running) => Effect.Effect<Effect.Effect<void, never, Store> | 'held' | undefined, never, Store>
   readonly takeOver: (
     previous: Running,
     next: { readonly agentId: string; readonly model?: string; readonly effort?: string },
@@ -445,6 +446,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         yield* endGoalRound(thread.threadId, availableGoal.revision, null)
       const goal = availableGoal !== null && availableGoal.rounds < availableGoal.roundLimit ? availableGoal : null
       const hasWork = () => (goal !== null ? Effect.succeed(true) : inputWaiting(thread.threadId))
+      // A brief alone starts its session's first turn (below): it counts as work for an account paused meanwhile.
+      const startsFromBrief =
+        running.brief !== undefined && running.brief.onlyForGoal !== true && running.waitsForWords !== true && thread.role !== 'coordinator'
       if (running.nextLead !== undefined && (briefing || (yield* hasWork()))) {
         const next = running.nextLead
         if (next.agentId !== running.entry.definition.id) {
@@ -480,7 +484,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       if (running.moved && running.handover === 'none' && (yield* hasWork())) {
         running.moved = false
         handing = dependencies.handOver(running, 'moved')
-      } else if (running.handover === 'none' && (yield* hasWork())) handing = yield* dependencies.leavePaused(running)
+      } else if (running.handover === 'none' && ((yield* hasWork()) || startsFromBrief)) {
+        const away = yield* dependencies.leavePaused(running)
+        if (away === 'held') return false
+        handing = away
+      }
       if (handing !== undefined) {
         running.handover = 'under_way'
         yield* Effect.forkIn(run(handing), sessionsScope)
