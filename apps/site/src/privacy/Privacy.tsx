@@ -15,10 +15,11 @@ import s from './Privacy.module.css'
  * (apps/desktop/src/main/diagnostics/usageData.ts, crashReports.ts, report/,
  * apps/relay/PROTOCOL.md section 10, and althar-mobile's src/ and modules/);
  * change this page when that changes, and when the phone app gains a library
- * that talks to anyone. The relay is off in released desktop builds
- * (apps/desktop/src/main/preferences/heldFeatureFlags.ts): before a release
- * turns it on, change what this page says of it, "Accounts: None" at the top
- * included.
+ * that talks to anyone. Althar's relay isn't running yet (its names,
+ * eu. and na.althar-relay.net, don't exist), and released desktop builds hold
+ * it off (apps/desktop/src/main/preferences/heldFeatureFlags.ts): before its
+ * first machine answers, for anyone, change what this page says of it, and
+ * before a desktop release turns it on, "Accounts: None" at the top too.
  */
 
 /** When this page last changed. */
@@ -51,7 +52,7 @@ const PARTS: Part[] = [
         <p>
           <a href="#phone">Althar for iPhone and Android</a> has no analytics or crash reports of ours. It connects to your own home, the
           computer or server that runs Althar for you. <a href="#relay">Our relay</a>, which can carry that connection without being able to
-          read it, is off in the Althar we release for computers. On Android, Google’s code reader sends Google some figures about itself.
+          read it, isn’t running yet. On Android, Google’s code reader sends Google some figures about itself.
         </p>
       </>
     ),
@@ -169,7 +170,7 @@ const PARTS: Part[] = [
       <>
         <p>
           The phone app, Althar for iPhone and Android, has no account and no analytics, crash reporting, advertising or tracking of ours.
-          With Althar as we release it for computers, we receive nothing from it, and no server of ours is between it and your home.
+          We receive nothing from it, and no server of ours is between it and your home today.
         </p>
         <p>
           It connects to the home you pair it with, at the address in that home’s pairing code: on your local network, a private network you
@@ -208,28 +209,33 @@ const PARTS: Part[] = [
   },
   {
     id: 'relay',
-    title: 'Our relay, off for now',
+    title: 'Our relay, not running yet',
     body: (
       <>
         <p>
           Althar’s relay is a server of ours that can carry the connection when your phone is away from your home’s network.{' '}
-          <strong>It’s off in the Althar we release for computers</strong>, and no setting there turns it on. A server running{' '}
-          <code>althar-host</code> uses it only if whoever runs that server sets it up, with a pass from us.
+          <strong>It isn’t running yet</strong>, so nothing goes through it. It’s also off in the Althar we release for computers, and no
+          setting there turns it on. A server running <code>althar-host</code> will use it only if whoever runs that server sets it up, with
+          a pass from us. We’ll change this page before it starts.
         </p>
         <p>
-          The phone has what it needs to use it, and does only for a home that has it on. It tries the home’s own address first. The
-          connection stays encrypted from the phone to the home, and the phone still accepts only that home’s key, so the relay can’t read
-          what passes or change it. Pairing never goes through it.
+          The phone is ready for it, and will use it only for a home that has it on, after trying the home’s own address. The connection
+          stays encrypted from the phone to the home, and the phone still accepts only that home’s key, so the relay can’t read what passes
+          or change it.
         </p>
-        <p>For a connection it carries, the relay sees:</p>
+        <p>
+          When you pair, the one-time token and the phone’s public key go straight to the home, never through the relay. The phone then
+          connects to the home for the first time, before it says Paired, and that connection can use the relay like any later one.
+        </p>
+        <p>For a connection it carries, the relay will see:</p>
         <ul className={s.ul}>
           <li>Which home it’s for, by the home’s id, and whether that home is connected</li>
           <li>The internet address the phone connects from</li>
           <li>When the connection opened and closed, and how much data passed</li>
         </ul>
         <p>
-          Its logs keep the home’s id and the amounts of data for 7 days, and the internet address only while we need it to stop abuse. It
-          doesn’t learn who you are, or what you or your agents write.
+          Its logs will keep the home’s id and the amounts of data for 7 days, and the internet address only while we need it to stop abuse.
+          It won’t learn who you are, or what you or your agents write.
         </p>
       </>
     ),
