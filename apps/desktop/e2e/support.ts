@@ -320,7 +320,7 @@ export const still = (page: Page, besides?: string) =>
  * A card's countdown to its plan's start, its ring and the bar along its foot, which ease down each second until the plan
  * starts by itself: drawn for the eye alone, as every card's own decoration is.
  */
-const COUNTDOWN = '[data-rhythm="card"] [aria-hidden="true"]'
+export const COUNTDOWN = '[data-rhythm="card"] [aria-hidden="true"]'
 
 /** Reveal the current node without waiting on one that a streamed update can replace while it settles. */
 export const reveal = async (page: Page, what: Locator) => {
@@ -492,8 +492,16 @@ export const planTask = (page: Page, title: string, lead = '[lead:finish]') => s
 /** Starts a task: asks the coordinator for it, and starts its plan at once rather than waiting out the countdown. */
 export const startTask = async (page: Page, title: string, lead = '[lead:finish]') => {
   await planTask(page, title, lead)
-  const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-  const start = plan.getByRole('button', { name: 'Start now', exact: true })
+  await startPlan(page, title)
+}
+
+/** The card of the plan for the task titled `title`. */
+export const planCard = (page: Page, title: string) =>
+  page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
+
+/** Presses Start now on the plan for the task titled `title`, once its card has come in. */
+export const startPlan = async (page: Page, title: string) => {
+  const start = planCard(page, title).getByRole('button', { name: 'Start now', exact: true })
   // Pressed once the card has come in and folded what it folds, as the person presses it. Pressed while the thread still
   // moves under it, Playwright finds the button unstable and retries, scrolling it to the middle of the view: the thread,
   // scrolled up from its bottom, rightly stops following it, and a reply said after is drawn nowhere (#453). Its countdown
