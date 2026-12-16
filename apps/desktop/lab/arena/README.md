@@ -17,7 +17,14 @@ Names are hidden until the pick in A and D, shown in B and C; H turns that round
 
 ## What is real
 
-The designs. Claude Opus 5.5 and GPT-6.2 Sol, both at high, each drew the gift page (`entries/opus`, `entries/sol`) and redid the booking page's part (`entries/booking`) from the same words, in a copy of its own, without seeing the other's. Their words about their work, in `said.ts`, are theirs. The times and line counts in C are those of the gift page's first version.
+The designs. Claude Opus 5.5 and GPT-6.2 Sol, both at high, each in a copy of its own:
+
+- drew the gift page from the same brief, then drew it again from the same note, neither seeing the other's (`entries/opus`, `entries/sol`: v1 in A and C, v2 in B);
+- redid the booking page's part from the same words, neither seeing the other's (`entries/booking`, D);
+- told that it was chosen, brought one idea of the other's into its own page (v3, B's last moment), this time with the other's to look at;
+- reviewed the other's first version (C's last moment).
+
+Their words about their work and each other's, in `said.ts`, are theirs. The times and line counts in C are those of the gift page's first version.
 
 ## What is made up
 

@@ -25,8 +25,9 @@ export const NOTES: Readonly<Record<Maker, Said>> = {
     v2Said:
       'You can now have it emailed to Priya on any day you pick over the next year, or choose to print it: one page that folds in half with your note inside. It sits just under your note, and the line above Pay says which you chose.',
     borrow: 'The other one had a card on an envelope that Priya gets to keep, and I miss it. Bring that in, your way.',
-    v3: 'x',
-    v3Said: 'x',
+    v3: 'Your note is now a keepsake card on an envelope',
+    v3Said:
+      'Your note is now a proper card for Priya to keep, with the unwrapped pot on it, lying on an envelope lined with the same paper as the present. You still write straight onto it, and it changes with the class you pick.',
     part: 'The date leads, pots show the places left',
     partSaid: 'Every fact weighed the same; now the date leads, and three clay pots on a shelf show the places left.',
     doing: 'The present is the page: each class is a badly disguised pot you wrap, tag and write a note for.',
