@@ -1,8 +1,8 @@
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createServer } from 'node:net'
 
 import { assert, describe, it } from '@effect/vitest'
+import { ownPort } from '@althar/testing'
 import { Agents } from '@althar/runtime'
 import { completeDevicePairing, createDeviceKey, decodePairingCode, openHttpsConnection, signDeviceMessage } from '@althar/transport-node'
 import { Deferred, Effect, Fiber, Layer, Schema } from 'effect'
@@ -49,18 +49,8 @@ const fixture = () => {
   return { root, options, certificate, key }
 }
 
-const freePort = Effect.promise(
-  () =>
-    new Promise<number>((resolve, reject) => {
-      const server = createServer()
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address()
-        if (address === null || typeof address === 'string') return server.close(() => reject(new Error('No fixture port')))
-        server.close((error) => (error == null ? resolve(address.port) : reject(error)))
-      })
-    }),
-)
+/** The home's port, named in its configuration before it starts: one the system never hands out by itself (`ownPort`). */
+const homePort = Effect.promise(() => ownPort())
 
 describe('opt-in HTTPS home configuration', () => {
   it.live('checks the administrator’s key file before saving HTTPS configuration', () =>
@@ -68,7 +58,7 @@ describe('opt-in HTTPS home configuration', () => {
       Effect.gen(function* () {
         const { root, options } = fixture()
         if (options.network === undefined) throw new Error('Missing HTTPS fixture')
-        const port = yield* freePort
+        const port = yield* homePort
         const origin = `https://localhost:${port}`
         const filename = join(root, 'approval-keys.json')
         const guarded = { ...options, network: { ...options.network, address: '127.0.0.1', port, origin, approvalKeys: filename } }
@@ -110,7 +100,7 @@ describe('opt-in HTTPS home configuration', () => {
       Effect.gen(function* () {
         const { root, options: original } = fixture()
         if (original.network === undefined) throw new Error('Missing fixture configuration')
-        const port = yield* freePort
+        const port = yield* homePort
         const options = { ...original, network: { ...original.network, port, origin: `https://127.0.0.1:${port}` } }
         const output: string[] = []
         const io = {
@@ -187,7 +177,7 @@ describe('opt-in HTTPS home configuration', () => {
       Effect.gen(function* () {
         const { root, options: original } = fixture()
         if (original.network === undefined) throw new Error('Missing fixture configuration')
-        const port = yield* freePort
+        const port = yield* homePort
         const options = { ...original, network: { ...original.network, port, origin: `https://127.0.0.1:${port}` } }
         const dependencies = {
           agents: Layer.succeed(Agents, Agents.from([])),

@@ -1,11 +1,11 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, realpathSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { Schema } from 'effect'
 import { ClientDeviceId, HomeId } from '@althar/contracts'
+import { ownPort } from '@althar/testing'
 import { budget } from '@althar/testing/budget'
 import { expect, test, type ElectronApplication } from '@playwright/test'
 
@@ -39,21 +39,6 @@ const repo = (root: string, name: string) => {
   )
   return path
 }
-const portNumber = () =>
-  new Promise<number>((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      if (address === null || typeof address === 'string') {
-        server.close()
-        reject(new Error('No port'))
-        return
-      }
-      server.close((error) => (error == null ? resolve(address.port) : reject(error)))
-    })
-  })
-
 // On a Mac the native keyring is the person's login keychain; with the test's temporary HOME macOS finds none and pops a
 // "Keychain Not Found" dialog. So it runs only where the workflow made a disposable keychain and named it in
 // ALTHAR_E2E_ISOLATED_KEYCHAIN (desktop.yml's native pairing job), never on CI=true alone.
@@ -96,7 +81,9 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
   execFileSync(process.execPath, [resolve('node_modules/vite-plus/bin/vp'), 'build', '--config', 'e2e/networkHost.config.ts'], {
     stdio: 'pipe',
   })
-  let port = await portNumber()
+  // Named before the host starts, as its pairing code carries it, and the same after a restart, as the paired desktop
+  // knows the home by it: one the system never hands out by itself, so nothing else takes it meanwhile (`ownPort`).
+  const port = await ownPort()
   const readySchema = Schema.Struct({ homeId: HomeId, hostDeviceId: ClientDeviceId, projectId: Schema.String, taskId: Schema.String })
   const start = async () => {
     let output = ''
@@ -123,35 +110,7 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
       throw error
     }
   }
-  /**
-   * The host on `port`, which was only free when it was picked: another process on a busy machine may take it before the
-   * host listens, and a host just stopped may not have let go of it yet. The host then says its home refused to listen
-   * (ConnectionRefused). Before anything is paired, another port will do; after, the home is known by this one, so the same
-   * port is tried again.
-   */
-  const startListening = async (paired: boolean) => {
-    let started: Awaited<ReturnType<typeof start>> | undefined
-    let fatal: unknown
-    // Tried again as the budget allows, as any wait is: with no time of its own.
-    await expect(async () => {
-      try {
-        started = await start()
-      } catch (error) {
-        // Anything but the host's refusal to listen is not a port that was taken: it fails at once.
-        if (!String(error).includes('ConnectionRefused')) {
-          fatal = error
-          return
-        }
-        progress(`Native pairing: the host could not listen on ${port} (${String(error).split('\n')[0]}), trying again`)
-        if (!paired) port = await portNumber()
-        throw error
-      }
-    }).toPass()
-    if (fatal !== undefined) throw fatal
-    if (started === undefined) throw new Error('The host fixture did not start')
-    return started
-  }
-  let host = await startListening(false)
+  let host = await start()
   progress('Native pairing: standalone host ready')
   const clientRoot = mkdtempSync(join(tmpdir(), 'althar-pairing-client-'))
   const clientEnvironment = {
@@ -273,7 +232,7 @@ test('pairs a desktop with a separate HTTPS home, reconnects after restart and l
     await host.closed
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()
     const before = host.ready
-    host = await startListening(true)
+    host = await start()
     expect(host.ready).toEqual(before)
     await remote.getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expect(remote.getByRole('button', { name: 'My VPS, connected. Computers', exact: true })).toBeVisible()
