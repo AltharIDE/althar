@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -68,6 +68,16 @@ describe('a document as pages', () => {
     await user.clear(pageNumber())
     await user.type(pageNumber(), '99{Enter}')
     await waitFor(() => expect(pageNumber()).toHaveValue('10'))
+  })
+
+  it('is typed over whole, where the page changes as the person is about to type', async () => {
+    const user = userEvent.setup()
+    const { scrollTo } = shown(ten)
+    await user.click(pageNumber())
+    scrollTo(2000)
+    await waitFor(() => expect(pageNumber()).toHaveValue('3'))
+    await user.keyboard('1')
+    expect(pageNumber()).toHaveValue('1')
   })
 
   it('zooms by steps about the same place, and back to the width', async () => {
@@ -196,6 +206,34 @@ describe('finding in a document', () => {
     expect(await within(bar).findByText('10 of 10')).toBeInTheDocument()
     await user.click(within(bar).getByRole('button', { name: 'Next match' }))
     expect(await within(bar).findByText('1 of 10')).toBeInTheDocument()
+  })
+
+  it('never pulls the person back to a match, or where a link leads, once they have gone elsewhere', async () => {
+    const target = later<{ index: number; top: number }>()
+    const link = { left: 0.1, top: 0.6, width: 0.2, height: 0.05, link: { kind: 'internal' as const, bookmark: 'b' } }
+    const { desk, pages } = shown({ ...ten, links: [[link]], find: () => target.promise })
+    const { user, bar } = await find('refunds')
+    expect(await within(bar).findByText('1 of 10')).toBeInTheDocument()
+    const goTo = async (page: string) => {
+      fireEvent.change(pageNumber(), { target: { value: page } })
+      await user.type(pageNumber(), '{Enter}')
+    }
+    // The page it still says it is on, as the step is on its way, is one to go to as any other.
+    for (const leave of [() => goTo('1'), () => goTo('5'), () => fireEvent.wheel(desk), () => fireEvent.pointerDown(desk)]) {
+      const held = later<ReturnType<typeof line>[]>()
+      pages.text.mockReturnValue(held.promise)
+      await user.click(within(bar).getByRole('button', { name: 'Next match' }))
+      await leave()
+      const at = desk.scrollTop
+      await act(async () => held.resolve([line('Refunds')]))
+      expect(desk.scrollTop).toBe(at)
+    }
+    await goTo('1')
+    fireEvent.click(await waitFor(() => document.querySelector('a[data-area]')!))
+    await goTo('3')
+    const at = desk.scrollTop
+    await act(async () => target.resolve({ index: 7, top: 0 }))
+    expect(desk.scrollTop).toBe(at)
   })
 
   it('says it is looking, and then that there is none', async () => {

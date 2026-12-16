@@ -167,9 +167,16 @@ export function PagesView({
   useEffect(() => {
     looked.current = { current, goTo }
   })
+  // Counts each move the person makes, so one that waits for where it goes is dropped once they have moved again.
+  const moves = useRef(0)
+  const moved = () => {
+    moves.current += 1
+  }
   const show = useCallback(
     async (match: Match) => {
+      const move = (moves.current += 1)
       const spans = await pages.text(match.page).catch(() => [])
+      if (moves.current !== move) return
       const box = desk.current
       looked.current.goTo(match.page, spans[match.from.span]?.top ?? 0, (box?.clientHeight ?? 0) / 3)
     },
@@ -179,6 +186,7 @@ export function PagesView({
     if (words.trim() === '') return undefined
     const stopped = new AbortController()
     const start = looked.current.current
+    const move = moves.current
     let shown = false
     const wait = setTimeout(() => {
       void import('@althar/documents').then(({ search }) =>
@@ -191,7 +199,7 @@ export function PagesView({
           const nearest = matches.find((one) => one.page >= start) ?? matches[0]
           if (!shown && nearest !== undefined) {
             shown = true
-            void show(nearest)
+            if (moves.current === move) void show(nearest)
           }
         }),
       )
@@ -229,9 +237,10 @@ export function PagesView({
   useEffect(() => {
     if (going === null) return undefined
     let gone = false
+    const move = (moves.current += 1)
     pages.find(going.bookmark).then(
       (target) => {
-        if (target !== null && !gone) looked.current.goTo(target.index, target.top, GAP)
+        if (target !== null && !gone && moves.current === move) looked.current.goTo(target.index, target.top, GAP)
       },
       () => {},
     )
@@ -246,7 +255,15 @@ export function PagesView({
         start={
           <>
             {before}
-            <PageNumber current={current} total={now.sizes.length} onGo={(page) => goTo(page, 0, GAP)} text={t} />
+            <PageNumber
+              current={current}
+              total={now.sizes.length}
+              onGo={(page) => {
+                moved()
+                goTo(page, 0, GAP)
+              }}
+              text={t}
+            />
           </>
         }
       >
@@ -267,7 +284,16 @@ export function PagesView({
           text={t}
         />
       </Bar>
-      <div ref={desk} className={s.desk} tabIndex={0} onScroll={onScroll} data-zoom={Math.round(scale * 100)}>
+      <div
+        ref={desk}
+        className={s.desk}
+        tabIndex={0}
+        onScroll={onScroll}
+        onWheel={moved}
+        onPointerDown={moved}
+        onKeyDown={moved}
+        data-zoom={Math.round(scale * 100)}
+      >
         <div className={s.column} style={{ height: tops.end, width: widest * scale + 2 * EDGE }}>
           {room.width > 0 &&
             now.sizes.slice(first, last + 1).map((size, offset) => {
@@ -341,14 +367,22 @@ function PageNumber({
   text: FileViewerText
 }) {
   const [typed, setTyped] = useState<string | null>(null)
-  const go = () => {
-    const page = Number(typed)
-    if (typed !== null && Number.isInteger(page) && page >= 1) onGo(Math.min(page, total) - 1)
+  const field = useRef<HTMLInputElement>(null)
+  // A number that changes under the person, as a move lands, stays selected: what they type takes its place, not its end.
+  const typing = typed !== null
+  useLayoutEffect(() => {
+    if (!typing && field.current !== null && field.current === document.activeElement) field.current.select()
+  }, [current, typing])
+  /** To the page the field says, the one it is on too: typed again, it is where the person wants to be. */
+  const go = (said: string) => {
+    const page = Number(said)
+    if (Number.isInteger(page) && page >= 1) onGo(Math.min(page, total) - 1)
     setTyped(null)
   }
   return (
     <span className={s.number}>
       <input
+        ref={field}
         value={typed ?? String(current + 1)}
         inputMode="numeric"
         aria-label={t.page}
@@ -357,7 +391,7 @@ function PageNumber({
         onBlur={() => setTyped(null)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
-            go()
+            go(event.currentTarget.value)
             event.currentTarget.select()
           } else if (event.key === 'Escape' && typed !== null) {
             event.preventDefault()
