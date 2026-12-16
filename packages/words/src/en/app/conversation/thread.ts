@@ -137,6 +137,64 @@ const threadBlocks = {
       .join('\n')}`,
 }
 
+/**
+ * What Althar did between two messages, as one quiet line (shared/thread/lines). Each thing is a few words that start with
+ * what happened, as they go one after another; `sentence` puts them together. `on` is what it was done to, each once: pull
+ * requests (#1571), tags, names. It is empty where a line doesn't say.
+ */
+const systemLines = {
+  /** The things a line says, in order, as one: "Queued #1571 and #1572, compacted the context". */
+  sentence: (did: ReadonlyArray<string>) => {
+    const said = list(did, 'unit')
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)}`
+  },
+  /** One thing on its own, with the one fact that goes with it: "Compacted the context · 412k → 38k tokens". */
+  noted: (did: string, note: string) => `${did} · ${note}`,
+  did: {
+    lost: (on: ReadonlyArray<string>) => (on.length === 0 ? 'lost the connection' : `lost the connection to ${list(on)}`),
+    retried: (on: ReadonlyArray<string>) => (on.length === 0 ? 'tried again' : `tried ${list(on)} again`),
+    reconnected: () => 'reconnected',
+    carriedOn: () => 'carried on',
+    restarted: () => 'carried on after a restart',
+    startedAgain: () => 'started again',
+    compacted: () => 'compacted the context',
+    compactingStopped: () => 'stopped compacting the context',
+    compactingFailed: () => 'couldn’t compact the context',
+    kept: (_on: ReadonlyArray<string>, times: number) => plural(times, { one: 'kept an errand', other: `kept ${number(times)} errands` }),
+    queued: (on: ReadonlyArray<string>) => `queued ${list(on)}`,
+    willMerge: (on: ReadonlyArray<string>) => `set ${list(on)} to merge`,
+    merged: (on: ReadonlyArray<string>) => `merged ${list(on)}`,
+    closed: (on: ReadonlyArray<string>) => `closed ${list(on)}`,
+    ready: (on: ReadonlyArray<string>) => `marked ${list(on)} ready for review`,
+    found: (on: ReadonlyArray<string>) => `found ${list(on)}`,
+    followed: (on: ReadonlyArray<string>) => `followed ${list(on)}`,
+    tagged: (on: ReadonlyArray<string>) => `pushed ${list(on)}`,
+    pushed: (on: ReadonlyArray<string>) => `pushed ${list(on)}`,
+    forcePushed: (on: ReadonlyArray<string>) => `force-pushed to ${list(on)}`,
+    shipped: (on: ReadonlyArray<string>) => `shipped to ${list(on)}`,
+    approvedRun: (on: ReadonlyArray<string>) => `approved the run on ${list(on)}`,
+    published: (on: ReadonlyArray<string>) => `published ${list(on)}`,
+    checksPassed: (on: ReadonlyArray<string>) => `checks passed on ${list(on)}`,
+    checksFailed: (on: ReadonlyArray<string>) => `checks failed on ${list(on)}`,
+    checksTaken: () => 'gave the failed checks to the lead',
+    checksFixed: () => 'pushed a fix for the checks',
+    conflicted: (on: ReadonlyArray<string>) => (on.length === 0 ? 'hit a conflict' : `hit a conflict on ${list(on)}`),
+    resolved: () => 'resolved the conflict',
+    model: (on: ReadonlyArray<string>) => `changed the model to ${list(on)}`,
+    effort: (on: ReadonlyArray<string>) => `changed the effort to ${list(on)}`,
+    setting: (on: ReadonlyArray<string>) => `changed ${list(on)}`,
+  },
+  /** What goes on now, at the line's end. */
+  compacting: 'Compacting the context',
+  /** Who did it on the code host: "ana merged PR #12." Null where the host doesn't say. */
+  arrived: {
+    merged: (who: string | null, where: string) => (who === null ? `Merged ${where}.` : `${who} merged ${where}.`),
+    closed: (who: string | null, where: string) => (who === null ? `Closed ${where}.` : `${who} closed ${where}.`),
+    ready: (who: string | null, where: string) =>
+      who === null ? `${where} is ready for review.` : `${who} marked ${where} ready for review.`,
+  },
+}
+
 /** A task's thread in rounds (shared/thread/rounds.ts). */
 const rounds = {
   /** What a stretch of work did, counted: each of these, then `counts` joins them. */
@@ -385,6 +443,7 @@ const questions = {
 export const thread = {
   thread: blocksOf,
   threadBlocks,
+  systemLines,
   rounds,
   turnTime,
   commandOutput,

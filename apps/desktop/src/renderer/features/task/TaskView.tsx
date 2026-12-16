@@ -107,6 +107,7 @@ import { useEdge, usePinnedMerges } from '../../shared/merges/pinnedMerges'
 import type { Streamed } from '../../shared/thread/thread'
 import { usePrinted } from '../../shared/items/useOutputs'
 import { useStreaming } from '../../shared/items/useStreamed'
+import { foldLines } from '../../shared/thread/lines/foldLines'
 import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
 import { useOwnApp, viewedIn } from '../../shared/files/ownApp'
@@ -498,7 +499,8 @@ function LiveRounds({
   const now = useNow(true, clockRuns ? SECOND : MINUTE)
   const rounds = useMemo(() => {
     const { session } = snapshot
-    return [
+    const held = snapshot.task.reconnects ?? null
+    const thread = [
       ...openingOf(snapshot),
       // The thread in rounds: each ask, its lead's acknowledgement, its work in one line, and its result, which ends it (ADR-042).
       ...roundsOf(
@@ -525,6 +527,8 @@ function LiveRounds({
         now,
       ),
     ]
+    // Held for the connection, its last line says what it waits for; what stops it on this computer is its card's to say.
+    return foldLines(thread, snapshot.items, held === null || held.local !== undefined ? null : reconnectsWords(held, clock))
   }, [snapshot, pending, printed, words, now])
   // What each document was last changed by, so one open beside the thread follows its edits: a round folded into its review's line too.
   const versionOf = useMemo(
