@@ -747,16 +747,23 @@ export class Automations extends Context.Service<
           )
         })
 
+      /** One that runs once, where it is still on (or paused, where that is let be) by the definition its time came by: inside a transaction. */
+      const stillOnce = (automationId: string, definition: number, states: ReadonlyArray<Row['state']> = ['on', 'paused']) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ projectId: ProjectId; state: Row['state']; definition: number }>`
+            SELECT project_id, state, definition FROM automations WHERE id = ${automationId}`
+          return row === undefined || !states.includes(row.state) || row.definition !== definition ? null : row
+        })
+
       /**
        * One that runs once is finished, its time having come: inside a transaction, and only while it is still on the
        * definition that time came by. Whether it was.
        */
       const finish = (automationId: string, definition: number) =>
         Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [row] = yield* sql<{ projectId: ProjectId; state: Row['state']; definition: number }>`
-            SELECT project_id, state, definition FROM automations WHERE id = ${automationId}`
-          if (row === undefined || (row.state !== 'on' && row.state !== 'paused') || row.definition !== definition) return false
+          const row = yield* stillOnce(automationId, definition)
+          if (row === null) return false
           const revision = yield* change('automations', automationId, {
             state: 'finished',
             pausedBy: null,
@@ -774,7 +781,10 @@ export class Automations extends Context.Service<
           return true
         })
 
-      /** Records an occurrence, unless its slot and subject have one already: the store refuses a second. Its id, or null. */
+      /**
+       * Records an occurrence, unless its slot and subject have one already: the store refuses a second; nor, for the one time
+       * of an automation that runs once, where it is no longer on the definition that time came by. Its id, or null.
+       */
       const record = (input: {
         readonly row: Row
         readonly cause: 'schedule' | 'now'
@@ -794,6 +804,9 @@ export class Automations extends Context.Service<
           const ended = input.state !== 'starting'
           return yield* sql.withTransaction(
             Effect.gen(function* () {
+              // The clock read its definition before the checks that came between; if the person has rescheduled, turned it
+              // off or deleted it since, its one time isn't this one's to take: nothing is recorded, nothing starts.
+              if (input.finishes === true && (yield* stillOnce(input.row.id, input.row.definition, ['on'])) === null) return null
               const [taken] = yield* sql<{ id: string }>`
                 SELECT id FROM automation_occurrences
                 WHERE automation_id = ${input.row.id} AND slot = ${input.slot} AND subject = ${input.subject?.key ?? ''}`
@@ -826,7 +839,8 @@ export class Automations extends Context.Service<
                 },
                 actorId: instance.systemId,
               })
-              if (input.finishes === true) yield* finish(input.row.id, input.row.definition)
+              // Its cards say it is finished in the same transaction, so a stop between the two leaves none of them stale.
+              if (input.finishes === true && (yield* finish(input.row.id, input.row.definition))) yield* refreshCards(input.row.id)
               return id
             }),
           )
@@ -1102,7 +1116,6 @@ export class Automations extends Context.Service<
             if (recorded === null) return
             if (stopped !== null) {
               yield* askAfterTwoSkips(row, definition, stopped.unable)
-              if (finishes) yield* refreshCards(row.id)
               return
             }
             yield* work(row, instead?.instead ?? definition, id, cause, at, due)
@@ -1294,7 +1307,12 @@ export class Automations extends Context.Service<
               SELECT 1 AS one FROM automation_occurrences WHERE automation_id = ${row.id} AND slot = ${slot} AND subject = ''`
             if (had !== undefined) {
               // Its one time is recorded already: it is done.
-              if (once && (yield* sql.withTransaction(finish(row.id, row.definition)))) yield* refreshCards(row.id)
+              if (once)
+                yield* sql.withTransaction(
+                  Effect.gen(function* () {
+                    if (yield* finish(row.id, row.definition)) yield* refreshCards(row.id)
+                  }),
+                )
               return coming
             }
             const late = at - (time + stagger) > Duration.toMillis(LATE)
@@ -1308,7 +1326,6 @@ export class Automations extends Context.Service<
                 reason: `Missed ${clockOf(time, zone)}.`,
                 finishes: once,
               })
-              if (once) yield* refreshCards(row.id)
               return coming
             }
             // Come while the computer slept: it waits for the computer to settle, then runs once.

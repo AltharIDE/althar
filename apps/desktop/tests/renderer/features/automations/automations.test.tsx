@@ -538,9 +538,12 @@ describe('an automation’s page', () => {
     await userEvent.clear(date)
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByText('Set a date first')).toBeTruthy()
-    await userEvent.type(date, '2026-09-29')
+    await userEvent.type(date, '2026-09-28')
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByText('That time has passed')).toBeTruthy()
+    // Today's earlier hour may still be to come where the home is, a zone behind: the home is the one to say.
+    await userEvent.clear(date)
+    await userEvent.type(date, '2026-09-29')
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByText('Set a time first')).toBeTruthy()
@@ -596,6 +599,23 @@ describe('an automation’s page', () => {
     expect(await screen.findByText(words.passed)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Try it once now' })).toBeTruthy()
+  })
+
+  it('whose time passed where the window is, but may not have where its home is: offers Turn on, and shows what the home says', async () => {
+    const once = definition({ schedule: { every: 'once', at: '2026-09-29T09:00' } })
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({ state: 'proposed', nextAt: null, definition: once, schedule: once.schedule }),
+      })),
+      turnOnAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Invalid', message: 'That time has passed. Pick one still to come.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    expect(screen.queryByText(words.passed)).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('That time has passed. Pick one still to come.')
   })
 
   it('on, its time just come: says nothing of it having passed, its run on the way', async () => {

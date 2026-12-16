@@ -89,7 +89,9 @@ describe('when an automation runs, in words', () => {
     expect(sameSchedule({ every: 'hour', minute: 0 }, once)).toBe(false)
     expect(nextSlot(once, NOON)).toEqual(new Date(2026, 9, 2, 9))
     expect(timePassed(once, NOON)).toBe(false)
-    expect(timePassed({ every: 'once', at: '2026-09-29T12:00' }, NOON)).toBe(true)
+    // Its time is the home's, in a zone this window doesn't know: only one gone by in every zone has passed.
+    expect(timePassed({ every: 'once', at: '2026-09-28T11:59' }, NOON)).toBe(true)
+    expect(timePassed({ every: 'once', at: '2026-09-29T11:00' }, NOON)).toBe(false)
     expect(timePassed({ every: 'week', days: [1], at: '09:00' }, NOON)).toBe(false)
   })
 

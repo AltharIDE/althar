@@ -119,6 +119,7 @@ import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
 import { upNextWords } from './upNextWords'
+import { askedSchedule, When, WHEN_CHANGE_INPUT, WHEN_INPUT, WHEN_REFUSED } from './when'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -353,14 +354,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* When an automation runs, as the coordinator says it: on days of the week at a time, every hour at a minute past, or once on a date at a time. */
-const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const When = Schema.Struct({
-  days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
-  at: Schema.optional(Schema.String),
-  every_hour_at: Schema.optional(Schema.Int),
-  once_on: Schema.optional(Schema.String),
-})
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
 const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
 const reviewRequested = {
@@ -2636,30 +2629,7 @@ export class Coordinator extends Context.Service<
 
       /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or once on a date at a time. */
       const scheduleOf = (when: typeof When.Type) =>
-        Effect.gen(function* () {
-          const at = /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? '')
-          // Once is a date and a time alone: with days or an hour beside it, it says nothing.
-          const once = when.days === undefined && when.every_hour_at === undefined ? { every: 'once', at: `${when.once_on}T${at}` } : null
-          const asked =
-            when.once_on !== undefined
-              ? once
-              : when.every_hour_at !== undefined
-                ? { every: 'hour', minute: when.every_hour_at }
-                : {
-                    every: 'week',
-                    days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                    at,
-                  }
-          return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
-            Effect.mapError(
-              () =>
-                new ToolRefused({
-                  message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day); as every_hour_at, the minutes past the hour; or, once only, as once_on, a date such as "2026-12-04", with at and nothing else.',
-                }),
-            ),
-          )
-        })
+        Schema.decodeUnknownEffect(Schedule)(askedSchedule(when)).pipe(Effect.mapError(() => new ToolRefused({ message: WHEN_REFUSED })))
 
       /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
       const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
@@ -3607,29 +3577,7 @@ export class Coordinator extends Context.Service<
             properties: {
               name: { type: 'string', maxLength: 60, description: 'A few words: “Morning review”.' },
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
-              when: {
-                type: 'object',
-                description: 'Days and a time; every hour at a minute past; or once, a date and a time. One kind only.',
-                properties: {
-                  days: {
-                    type: 'array',
-                    items: { type: 'string', enum: [...DAY_NAMES] },
-                    description: 'The days it runs; every day when left out.',
-                  },
-                  at: { type: 'string', description: 'The time it runs on those days, on a 24-hour clock: "09:00".' },
-                  every_hour_at: {
-                    type: 'integer',
-                    minimum: 0,
-                    maximum: 59,
-                    description: 'Instead of days and a time: every hour, at these minutes past.',
-                  },
-                  once_on: {
-                    type: 'string',
-                    description:
-                      'Instead of days: once only, on this date where the computer is, such as "2026-12-04", at the time in at. A time still to come.',
-                  },
-                },
-              },
+              when: WHEN_INPUT,
               lead: {
                 type: 'object',
                 properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
@@ -3661,15 +3609,7 @@ export class Coordinator extends Context.Service<
               automation: { type: 'string', description: 'Its id, as list_automations gives it, or its name.' },
               name: { type: 'string', maxLength: 60 },
               prompt: { type: 'string' },
-              when: {
-                type: 'object',
-                properties: {
-                  days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
-                  at: { type: 'string' },
-                  every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                  once_on: { type: 'string', description: 'Once only, on this date, such as "2026-12-04", with at.' },
-                },
-              },
+              when: WHEN_CHANGE_INPUT,
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },

@@ -220,6 +220,15 @@ function Pick({
   )
 }
 
+/** The zone furthest behind UTC, in ms: the last place a given clock time comes to. */
+const LATEST_ZONE = 12 * 60 * 60 * 1000
+
+/**
+ * Whether a date and a time have gone by wherever the home may be. A time is the home's, in its zone, which this window
+ * doesn't know: only one gone by even in the latest zone is refused here, and the rest the home says itself.
+ */
+const passedEverywhere = (date: string, at: string) => Date.parse(`${date}T${at}Z`) + LATEST_ZONE <= Date.now()
+
 /** A date and a time to run once, set in place under When: both, and Done, which takes only a time still to come. */
 function Once({
   start,
@@ -243,7 +252,7 @@ function Once({
     dateField.current?.focus()
   }, [])
   const done = () => {
-    const found = date === '' ? 'noDate' : at === '' ? 'noTime' : new Date(`${date}T${at}`) <= new Date() ? 'passed' : null
+    const found = date === '' ? 'noDate' : at === '' ? 'noTime' : passedEverywhere(date, at) ? 'passed' : null
     if (found === null) {
       onSet({ date, at })
       return
@@ -252,8 +261,8 @@ function Once({
     const field = found === 'noTime' ? timeField : dateField
     field.current?.focus()
   }
-  const now = new Date()
-  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  // The date where the day began last: a time is the home's, and the home may be a zone behind this window's.
+  const today = new Date(Date.now() - LATEST_ZONE).toISOString().slice(0, 10)
   return (
     <li
       className={s.another}

@@ -114,13 +114,21 @@ export const weeklyOf = (time: { readonly days: ReadonlyArray<number>; readonly 
 /** A date as a date field says it, 2026-12-04, where the computer is. */
 const dateOf = (at: Date) => [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
 
-/** A one-time schedule whose time has passed, where the computer is: it can't be turned on for then. */
+/** The zone furthest behind UTC, in ms: the last place a given clock time comes to. */
+const LATEST_ZONE = 12 * 60 * 60 * 1000
+
+/**
+ * A one-time schedule whose time has gone by wherever its home may be: it can't be turned on for then. Its time is the
+ * home's, in its zone, which this window doesn't know; one that has gone by only in some zones is left to the home to
+ * refuse, and its words are shown.
+ */
 export const timePassed = (schedule: HeardSchedule, now: Date = new Date()): boolean =>
-  schedule.every === 'once' && new Date(schedule.at) <= now
+  schedule.every === 'once' && Date.parse(`${schedule.at}:00Z`) + LATEST_ZONE <= now.getTime()
 
 /** A date and a time to start "Once…" from: the schedule's own while still to come, else tomorrow, at its time or 9:00. */
 export const onceOf = (schedule: Schedule, now: Date = new Date()): { readonly date: string; readonly at: string } => {
-  if (schedule.every === 'once' && !timePassed(schedule, now)) return { date: schedule.at.slice(0, 10), at: schedule.at.slice(11) }
+  // Where the computer is, a time gone by isn't a place to start from.
+  if (schedule.every === 'once' && new Date(schedule.at) > now) return { date: schedule.at.slice(0, 10), at: schedule.at.slice(11) }
   const tomorrow = new Date(now)
   tomorrow.setDate(tomorrow.getDate() + 1)
   const at = schedule.every === 'week' ? schedule.at : schedule.every === 'once' ? schedule.at.slice(11) : '09:00'

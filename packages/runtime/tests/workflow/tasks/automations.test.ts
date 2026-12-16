@@ -390,6 +390,86 @@ describe('automations', () => {
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
   })
 
+  it.live('don’t fire a one-time slot for a definition the person changed or removed while its run was being checked', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    const once = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'once', at } })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const limits = yield* Limits
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const rescheduled = yield* automations.make({ projectId, definition: once('2026-10-21T09:00'), on: true, actorId })
+      // Between the clock reading its definition and recording its time, the checks of a run look at its agent: the person
+      // acts then, once.
+      const real = limits.standing
+      let acts: Effect.Effect<unknown, unknown> | null = null
+      limits.standing = ((input) => {
+        const act = acts
+        acts = null
+        return Effect.flatMap(act ?? Effect.void, () => real(input))
+      }) as typeof limits.standing
+      acts = automations.change(rescheduled, once('2026-10-21T15:00'), actorId)
+      clock.set('2026-10-21T08:00:05Z')
+      yield* tick('Automations.clock')
+      yield* tick('Automations.clock')
+      assert.deepStrictEqual(yield* occurrencesOf(rescheduled), [])
+      assert.deepInclude(yield* automationRow(rescheduled), { state: 'on' })
+      // Its new time comes, and it runs then, once.
+      clock.set('2026-10-21T14:00:05Z')
+      const [ran] = yield* until(occurrencesOf(rescheduled), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude(ran, { slot: '2026-10-21T15:00' })
+      assert.deepInclude(yield* automationRow(rescheduled), { state: 'finished' })
+
+      // Removed in that moment, nothing of it starts.
+      clock.set('2026-10-22T06:59:00Z')
+      const removed = yield* automations.make({ projectId, definition: once('2026-10-22T09:00'), on: true, actorId })
+      acts = automations.remove(removed, actorId)
+      clock.set('2026-10-22T08:00:05Z')
+      yield* tick('Automations.clock')
+      yield* tick('Automations.clock')
+      limits.standing = real
+      assert.deepStrictEqual(yield* occurrencesOf(removed), [])
+      assert.deepInclude(yield* automationRow(removed), { state: 'deleted' })
+      const [tasks] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM tasks`
+      assert.strictEqual(tasks?.count, 1)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('have their cards say finished by the time its occurrence is recorded, and after a stop in between', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = Effect.map(
+        sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+        (rows) => rows.map((row) => JSON.parse(row.content) as AutomationCard),
+      )
+      const definition: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+      const automationId = yield* automations.propose({ projectId, threadId, definition, actorId })
+      yield* automations.turnOn(automationId, actorId)
+      assert.deepInclude((yield* cards)[0], { state: 'on' })
+      clock.set('2026-10-21T08:00:05Z')
+      yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      const [done] = yield* cards
+      assert.deepInclude(done, { state: 'paused', finished: true, nextAt: null })
+
+      // A stop after the occurrence was recorded, before the cards followed: the next look finds the card where it was.
+      yield* sql`UPDATE automations SET state = 'on' WHERE id = ${automationId}`
+      yield* sql`UPDATE thread_items SET content = json_remove(json_set(content, '$.state', 'on', '$.nextAt', '2026-10-21T08:00:00.000Z'), '$.finished')
+        WHERE thread_id = ${threadId} AND kind = 'automation'`
+      assert.deepInclude((yield* cards)[0], { state: 'on' })
+      assert.isUndefined((yield* cards)[0]?.finished)
+      clock.set('2026-10-21T08:05:00Z')
+      yield* until(cards, (all) => all[0]?.finished === true)
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+      assert.strictEqual((yield* occurrencesOf(automationId)).length, 1)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
   it.live('are finished by a skipped time too, saying why', () => {
     const clock = clockAt('2026-10-21T07:59:00Z')
     return Effect.gen(function* () {
