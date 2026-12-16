@@ -1,10 +1,24 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { inOrder } from '@althar/ui/lib'
 import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes/homes'
 import { device } from '../../shared/words/device'
-import { Board, CodeField, HostField, LaterProblem, MethodSwitch, NameField, Options, Routes, type Route, type View } from './Drawing'
+import {
+  Board,
+  CodeField,
+  HostField,
+  LaterProblem,
+  MethodSwitch,
+  NameField,
+  Options,
+  PAIR_COMMAND,
+  Routes,
+  type Route,
+  type View,
+} from './Drawing'
 import { type ExperimentalStore, useExperimental } from './experimental'
 import { InstallDone, installActions, InstallSteps, useSetup } from './SetUp'
 import { useFlow } from './useFlow'
@@ -44,8 +58,13 @@ export const targetOf = (host: string, options: Options): SshHomeTarget => ({
   ...(options.port.trim() === '' ? {} : { port: Number(options.port.trim()) }),
 })
 
-/** A check main cancelled because a newer one replaced it: no problem to show. */
-const cancelled = (said: string) => said === 'The home check was cancelled.'
+const text = words.app.connections.connectHome
+
+/** Prints a home's identity on its host: a command, not words. */
+const STATUS_COMMAND = 'althar-host status'
+
+/** A check main cancelled because a newer one replaced it: no problem to show. Main says it in the window's language. */
+const cancelled = (said: string) => said === words.main.app.homeProcess.cancelled
 
 /** The connection form's work: the host and its options, a check, and connecting under a name. */
 export const useConnect = (homes: HomesHost, onDone?: () => void, start?: { target?: string; options?: Options }) => {
@@ -169,10 +188,10 @@ export function OptionFields({ form, className }: { form: Connecting; className?
   )
   return (
     <div className={className ?? s.options}>
-      {row('port', 'Port', '22')}
-      {row('config', 'SSH config file', 'SSH’s own')}
-      {row('profile', 'Home’s profile on the host', 'Its default')}
-      {row('launcher', 'althar-host on the host', 'althar-host')}
+      {row('port', text.options.port, '22')}
+      {row('config', text.options.config, text.options.configHint)}
+      {row('profile', text.options.profile, text.options.profileHint)}
+      {row('launcher', text.options.launcher, 'althar-host')}
     </div>
   )
 }
@@ -221,10 +240,13 @@ export function ConnectHome({
   onClose,
   onHide = onClose,
   said,
+  accounts = false,
 }: {
   homes: HomesHost
   /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
   said?: ExperimentalStore | undefined
+  /** Whether the person's Althar account is on (its feature flag, off until accounts ship): only then is the relay said. */
+  accounts?: boolean
   /** The person's first home: it opens on what a home is. */
   first?: boolean
   onClose: () => void
@@ -234,6 +256,8 @@ export function ConnectHome({
   const finished = useRef(() => {})
   const experimental = useExperimental(said, c.experimental)
   const flow = useFlow(homes, () => finished.current())
+  // Said only while the person's Althar account is on (its feature flag), as the relay's other offers are.
+  const relayed = accounts && flow.pair.info?.relayed === true
   const install = useSetup(homes, flow)
   useEffect(() => {
     finished.current = () => {
@@ -294,8 +318,8 @@ export function ConnectHome({
     onClose()
   }
   const back = () => morph(() => setView(first ? 'intro' : 'form'))
-  const title = view === 'intro' ? 'Your first home' : view === 'setup' ? 'Set up a home' : 'Connect a home'
-  const how = view === 'intro' ? 'always on' : (view === 'setup' ? route === 'ssh' : flow.method === 'ssh') ? 'ssh' : 'https'
+  const title = text.title[view]
+  const how = view === 'intro' ? text.alwaysOn : (view === 'setup' ? route === 'ssh' : flow.method === 'ssh') ? 'ssh' : 'https'
   return (
     <Dialog
       title={title}
@@ -310,10 +334,14 @@ export function ConnectHome({
       actions={
         running ? (
           <>
-            {run?.secondary === 'Stop' ? <Button onClick={install.stop}>Stop</Button> : <Button onClick={cancel}>Cancel</Button>}
+            {run?.secondary === 'stop' ? (
+              <Button onClick={install.stop}>{text.stop}</Button>
+            ) : (
+              <Button onClick={cancel}>{text.cancel}</Button>
+            )}
             {run?.other === 'upload' && (
               <Button variant={run.primary === null ? 'signal' : undefined} onClick={install.send}>
-                Send it from here
+                {text.sendFromHere}
               </Button>
             )}
             {(run === null || run.primary !== null) && (
@@ -325,24 +353,24 @@ export function ConnectHome({
               >
                 {run === null
                   ? install.phase !== 'done'
-                    ? 'Set it up'
+                    ? text.setItUp
                     : flow.stage === 'refused' || install.stranger
-                      ? 'Try again'
-                      : 'Reading its identity…'
+                      ? text.tryAgain
+                      : text.readingIdentity
                   : run.primary}
               </Button>
             )}
           </>
         ) : view === 'form' ? (
           <>
-            <Button onClick={cancel}>Cancel</Button>
+            <Button onClick={cancel}>{text.cancel}</Button>
             {flow.action}
           </>
         ) : (
           <>
-            <Button onClick={onClose}>{view === 'intro' ? 'Not now' : 'Cancel'}</Button>
+            <Button onClick={onClose}>{view === 'intro' ? text.notNow : text.cancel}</Button>
             <Button type="submit" variant="signal">
-              {view === 'intro' ? 'Set one up' : route === 'ssh' ? 'Continue' : 'Paste its code'}
+              {view === 'intro' ? text.setOneUp : route === 'ssh' ? text.continue : text.pasteCode}
             </Button>
           </>
         )
@@ -353,11 +381,8 @@ export function ConnectHome({
         {experimental}
         {view === 'intro' && (
           <div className={c.intro}>
-            <h3 className={c.lede}>Work that keeps going while {device.this} sleeps</h3>
-            <p className={c.copy}>
-              A home is a computer that runs Althar for you, such as a server that stays on. Its tasks run there, and you open its projects
-              from here, each in a window of its own.
-            </p>
+            <h3 className={c.lede}>{text.lede(device.this)}</h3>
+            <p className={c.copy}>{text.intro}</p>
           </div>
         )}
         {view === 'setup' && <Routes route={route} installs={homes.setUp !== undefined} onRoute={(next) => morph(() => setRoute(next))} />}
@@ -378,24 +403,22 @@ export function ConnectHome({
                 readOnly={install.phase !== 'idle' && install.phase !== 'failed'}
                 focus={!first && !under && !switched}
                 problem={install.refused}
-                help={
-                  installs && install.phase === 'idle' ? 'Althar installs and starts althar-host there, where it isn’t yet.' : undefined
-                }
+                help={installs && install.phase === 'idle' ? text.installsThere : undefined}
               />
             ) : (
               <CodeField
                 flow={flow}
                 focus={!first && !switched}
-                help={
-                  <>
-                    On the home, <Code>althar-host pair</Code> prints one.{' '}
-                    {homes.setUp !== undefined && (
-                      <button type="button" className={c.link} onClick={() => morph(() => setView('setup'))}>
-                        Not set up yet?
+                help={inOrder(
+                  text.codeHelp<ReactNode>(
+                    <Code key="pair">{PAIR_COMMAND}</Code>,
+                    homes.setUp !== undefined && (
+                      <button key="setup" type="button" className={c.link} onClick={() => morph(() => setView('setup'))}>
+                        {text.notSetUp}
                       </button>
-                    )}
-                  </>
-                }
+                    ),
+                  ),
+                )}
               />
             )}
             {installing && <InstallSteps install={install} />}
@@ -409,16 +432,9 @@ export function ConnectHome({
                   <InstallDone install={install} />
                 ) : (
                   <p className={c.note}>
-                    {flow.method === 'ssh' ? (
-                      <>
-                        On the host, <Code>althar-host status</Code> prints the same identity. Connect only if it does.
-                      </>
-                    ) : (
-                      <>
-                        Tasks and conversations are available. Approvals need a trusted device.
-                        {flow.pair.info?.relayed === true && ' Away from its network, it’s reached through Althar’s relay.'}
-                      </>
-                    )}
+                    {flow.method === 'ssh'
+                      ? inOrder(text.sameIdentity<ReactNode>(<Code key="status">{STATUS_COMMAND}</Code>))
+                      : text.paired(relayed)}
                   </p>
                 )}
                 <NameField flow={flow} />

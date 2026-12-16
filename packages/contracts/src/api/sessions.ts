@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { ClientAuthority, command } from './rpc'
+import { call, ClientAuthority, command } from './rpc'
 import { AlwaysScope, FieldAnswer, UserMessageItem } from './shared'
 
 /**
@@ -20,8 +20,37 @@ export const UndoTurnResult = Schema.Struct({
 export type UndoTurnResult = typeof UndoTurnResult.Type
 
 /**
- * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn.
- * The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
+ * One of the skills or commands a conversation's agent has, as the composer's `/` lists it (DEV-276): the person's skill,
+ * a skill an MCP server offers (`server:skill`, as the agent names it), or a command of the agent's own. Never Althar's.
+ */
+export const AgentCommand = Schema.Struct({
+  /** What it is picked by, without the `/` or Codex's `$`. */
+  name: Schema.String,
+  /** How a message names it to this agent, as it is sent: `/name`, or `$name` for a skill of Codex's. */
+  said: Schema.String,
+  /** What it does, in a line, where it says. */
+  description: Schema.optional(Schema.String),
+  /** A skill, listed apart from the agent's own commands. */
+  skill: Schema.Boolean,
+})
+export type AgentCommand = typeof AgentCommand.Type
+
+/**
+ * What a conversation's agent has for the composer's `/`: what its session said, or, before it has, the skills found in
+ * the folders it reads. Read from what Althar holds, never asked of the agent.
+ */
+export const AgentCommands = Schema.Struct({
+  /** A session of that agent holds the thread: false, it hasn't started yet. */
+  started: Schema.Boolean,
+  /** Its session said them: false, they are the skills found in its folders, as it would read them. */
+  said: Schema.Boolean,
+  commands: Schema.Array(AgentCommand),
+})
+export type AgentCommands = typeof AgentCommands.Type
+
+/**
+ * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn,
+ * and the skills and commands its agent has. The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
  */
 export const SessionsApi = RpcGroup.make(
   command(
@@ -35,6 +64,11 @@ export const SessionsApi = RpcGroup.make(
    * place up next, that turn is let go instead: it leaves Up next, and its agent reads what it would have said with its next.
    */
   command('Interrupt', { threadId: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * The skills and commands the agent named has in a thread, for its composer's `/`: what the thread's session of it said,
+   * else the skills in the folders it reads. A `Commands` event says when its session says them again.
+   */
+  call('ListAgentCommands', { threadId: Schema.String, agentId: Schema.String }, AgentCommands, { socket: true }),
   /**
    * Tries the thread's last turn again, where it failed, as on the
    * connection: what the person said in it goes to its agent again (ADR-060).

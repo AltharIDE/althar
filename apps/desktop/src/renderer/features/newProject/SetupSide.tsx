@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ReactNode } from 'react'
 
 import type { Service } from '@althar/contracts'
@@ -32,43 +33,7 @@ import type { SetupActions, SetupModel } from './useSetup'
  * were, and back to them once it ends.
  */
 
-export const text = {
-  code: 'Where its code lives',
-  issues: 'Issues',
-  here: (home: string) => `Only on ${home}`,
-  hereNote: 'Finished work merges into main here',
-  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
-  thenNew: (thing: string) => `Then a new ${thing} there`,
-  none: 'None for now',
-  noneNote: 'Link a tracker any time in its settings',
-  orOthers: (names: readonly string[]) => (names.length === 0 ? '' : `Or ${names.join(', or ')}`),
-  team: 'Where on it',
-  readingTeams: 'Reading…',
-  tryAgain: 'Try again',
-  ownersFailed: (host: string) => `Where it can go on ${host} couldn’t be read.`,
-  back: 'Back',
-  into: (where: string) => `Into ${where}`,
-  chooseWhere: 'Choose where it goes',
-  change: 'Change',
-  cloneWhere: 'Where it’s cloned to',
-  folder: {
-    empty: 'Empty. Git starts in it on main, with a first commit.',
-    none: 'No git yet. It starts on main, with what’s in it as the first commit.',
-    unborn: 'Git, with no commits yet. What’s in it becomes the first, on its branch.',
-    ready: (remote: string | null) => (remote === null ? `Git, with no remote: finished work merges here.` : null),
-    project: (name: string) => `It’s ${name} already.`,
-    open: (name: string) => `Open ${name}`,
-  },
-  fresh: 'A new repository, on main',
-  nameFirst: 'Name it first',
-  chooseFresh: 'Choose where it goes…',
-  /** On another computer's home, where it goes is the home's usual place. */
-  freshOn: (home: string) => `Start it on ${home}`,
-  connect: 'Connect',
-  connectTracker: 'Connect a tracker',
-  add: 'Add a folder…',
-  remove: (name: string) => `Leave out ${name}`,
-}
+export const text = words.app.projects.setupSide
 
 /** A service's walk in, in place, with a way back to what was there before it. */
 export function ConnectInPlace({ service, onDone: ended }: { service: Service; onDone: () => void }) {
@@ -99,32 +64,37 @@ function FolderCard({
   onRemove,
   onOpen,
   several,
+  back,
 }: {
   folder: DraftFolder
   onRemove: () => void
   onOpen: (projectId: string) => void
   several: boolean
+  /** The project removed from Althar that Create brings back, whose folder this is. */
+  back: { readonly name: string } | null
 }) {
   const project = folder.project
-  const line: { tone: 'fine' | 'bad'; icon: 'branch' | 'lock' | 'folder'; said: ReactNode } | undefined =
-    project !== null
-      ? {
-          tone: 'bad',
-          icon: 'folder',
-          said: (
-            <>
-              {text.folder.project(project.name)}{' '}
-              <LinkButton onClick={() => onOpen(project.id)}>{text.folder.open(project.name)}</LinkButton>
-            </>
-          ),
-        }
-      : folder.git === 'none'
-        ? { tone: 'fine', icon: 'branch', said: folder.empty ? text.folder.empty : text.folder.none }
-        : folder.git === 'unborn'
-          ? { tone: 'fine', icon: 'branch', said: text.folder.unborn }
-          : !several && folder.remote === null
-            ? { tone: 'fine', icon: 'branch', said: text.folder.ready(null) }
-            : undefined
+  const line: { tone: 'fine' | 'bad'; icon: 'branch' | 'lock' | 'folder' | 'reload'; said: ReactNode } | undefined =
+    back !== null
+      ? { tone: 'fine', icon: 'reload', said: text.folder.back(back.name) }
+      : project !== null
+        ? {
+            tone: 'bad',
+            icon: 'folder',
+            said: (
+              <>
+                {text.folder.project(project.name)}{' '}
+                <LinkButton onClick={() => onOpen(project.id)}>{text.folder.open(project.name)}</LinkButton>
+              </>
+            ),
+          }
+        : folder.git === 'none'
+          ? { tone: 'fine', icon: 'branch', said: folder.empty ? text.folder.empty : text.folder.none }
+          : folder.git === 'unborn'
+            ? { tone: 'fine', icon: 'branch', said: text.folder.unborn }
+            : !several && folder.remote === null
+              ? { tone: 'fine', icon: 'branch', said: text.folder.ready(null) }
+              : undefined
   return (
     <SetupSource
       mark={<Icon name="folder" size={18} />}
@@ -132,7 +102,7 @@ function FolderCard({
       where={folder.where}
       {...(line === undefined ? {} : { line })}
       onChange={onRemove}
-      text={{ change: several ? 'Leave out' : 'Change' }}
+      text={{ change: several ? text.leaveOut : text.change }}
     />
   )
 }
@@ -246,7 +216,7 @@ export function SetupSide({
                 <>
                   <span>{text.into(going.where)}</span>
                   {onChooseCloneInto !== undefined && (
-                    <LinkButton onClick={onChooseCloneInto} aria-label={`${text.change}: ${text.cloneWhere}`}>
+                    <LinkButton onClick={onChooseCloneInto} aria-label={text.changeCloneWhere}>
                       {text.change}
                     </LinkButton>
                   )}
@@ -291,6 +261,7 @@ export function SetupSide({
               key={folder.path}
               folder={folder}
               several={folders.length > 1}
+              back={setup.back}
               onRemove={() => (folders.length > 1 ? onLeaveOut(folder.path) : onReplace(folder.path))}
               onOpen={onOpenProject}
             />
@@ -316,6 +287,8 @@ export function SetupSide({
 
   const home = setup.home
   const issues = setup.issues
+  // Where its code lives and its issues, as steps of their own: not for a project removed from Althar, which comes back as it was.
+  const rest = only === undefined && setup.back === null
   return (
     <fieldset className={s.fieldset} disabled={creating}>
       <div className={s.stack}>
@@ -325,11 +298,11 @@ export function SetupSide({
           hosts={setup.hosts}
           minHeight={height + 40}
           // A folder of the home's own, on another computer's.
-          {...(homeName === undefined ? {} : { text: { folderNote: `On ${homeName}` } })}
+          {...(homeName === undefined ? {} : { text: { folderNote: text.folderNote(homeName) } })}
         >
           {body}
         </SetupWays>
-        {only === undefined && home.kind !== 'none' && !(home.kind === 'picks' && home.connected.length + home.away.length === 0) && (
+        {rest && home.kind !== 'none' && !(home.kind === 'picks' && home.connected.length + home.away.length === 0) && (
           <SetupSection title={text.code} status={setup.statuses.home}>
             {home.kind === 'fixed' ? (
               <SetupFixed mark={home.brand === null ? <Icon name="download" size={14} /> : <BrandMark brand={home.brand} size={14} />}>
@@ -393,7 +366,7 @@ export function SetupSide({
             )}
           </SetupSection>
         )}
-        {only === undefined && (issues.host !== null || issues.trackers.length + issues.away.length > 0) && (
+        {rest && (issues.host !== null || issues.trackers.length + issues.away.length > 0) && (
           <SetupSection title={text.issues} status={setup.statuses.issues}>
             {setup.connecting !== null && issues.away.some((one) => one.service === setup.connecting) ? (
               <ConnectInPlace service={setup.connecting} onDone={setup.endConnect} />
@@ -405,7 +378,7 @@ export function SetupSide({
                     onChoose={() => setup.onIssues('host')}
                     mark={<BrandMark brand={issues.host.brand} size={16} />}
                     title={issues.host.name}
-                    note={`On ${issues.host.where}`}
+                    note={text.issuesOn(issues.host.where)}
                   />
                 )}
                 {issues.trackers.map((tracker) => (

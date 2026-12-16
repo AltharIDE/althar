@@ -246,6 +246,8 @@ const WORDED = new Set([
   'ImageRefused',
   'FileRefused',
   'NoteRefused',
+  'TableRefused',
+  'InstructionsRefused',
   'ChangeRefused',
   'ServerRefused',
   'UndoRefused',
@@ -256,6 +258,8 @@ const WORDED = new Set([
   'LaunchRefused',
   'PlacementRefused',
   'SkillRefused',
+  // New with codes: no client before them was ever sent it, and its words name the worker.
+  'NotHome',
 ])
 
 describe('a refusal', () => {

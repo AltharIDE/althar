@@ -19,6 +19,7 @@ import { listTools, repository, runtime } from '../../support/support'
 
 /** What a lead has that the coordinator doesn't: its own task and worktree's. */
 const OWN = [
+  'ask_helper',
   'change_issue',
   'draft_review',
   'fetch_from_remote',
@@ -108,7 +109,6 @@ const CALLS: Readonly<Record<string, ReadonlyArray<string>>> = {
   savePreset: ['SavePreset'],
   stopHelper: ['StopHelper'],
   answerQuestion: ['AnswerQuestion'],
-  replace: ['ReplacePullRequest'],
   postReview: ['PostReviewDraft'],
   postReviewsFromNow: ['SetAutomationPostsReviews', 'PostReviewDraft'],
   discardIssueDraft: ['DiscardIssueDraft'],

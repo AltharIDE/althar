@@ -109,14 +109,14 @@ test('allows everything on a task or a project, clearing what waits, and says so
     ).toBeVisible()
     await shoot(page, 'app-board-waiting.png')
 
-    // The project's switch, asked about more since the start: turned on again, what asks takes the sentences' place (ADR-097).
+    // The project's switch, asked about more since the start: turned on again, what still asks takes the rules' place (ADR-097).
     await openRules(page)
-    const allowAll = page.getByRole('switch', { name: 'Allow everything' })
+    const allowAll = page.getByRole('switch', { name: 'Do anything without asking' })
     await expect(allowAll).not.toBeChecked()
     await allowAll.click()
-    await expect(page.getByRole('heading', { name: 'What asks' })).toBeVisible()
-    await expect(allowAll).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Ask about more' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'What still asks' })).toBeVisible()
+    await expect(allowAll).toBeChecked()
+    await expect(page.getByRole('combobox', { name: 'Anything else', exact: true })).toHaveCount(0)
     await shoot(page, 'app-rules-allow-everything.png')
     await showPanes(page, { conversation: false, board: true })
 

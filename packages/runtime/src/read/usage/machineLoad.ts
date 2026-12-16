@@ -359,6 +359,7 @@ export class MachineLoad extends Context.Service<
           cpu,
           memoryUsed: reading.memory.used,
           memoryTotal: reading.memory.total,
+          ...(reading.swap == null ? {} : { swap: reading.swap }),
           pressure: reading.pressure,
           shares,
           althar,

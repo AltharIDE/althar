@@ -88,3 +88,30 @@
     animation: none;
   }
 }
+
+/* No phone yet: a tile to pair one, half the page wide, as a worker's */
+.empty {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.pair.pair {
+  grid-column: span 1;
+  min-height: 82px;
+}
+.pairWords {
+  display: grid;
+  gap: 3px;
+}
+.pairLine {
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t-3);
+  text-overflow: ellipsis;
+}
+@container (width < 640px) {
+  .pair.pair {
+    grid-column: 1 / -1;
+  }
+}

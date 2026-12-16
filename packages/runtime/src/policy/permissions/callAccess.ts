@@ -10,7 +10,9 @@ import { SqlClient, type SqlError } from 'effect/sql'
  * error, and a test checks each locator against the call's payload.
  *
  * Today's connections (the window, a paired device, a socket) act for the profile's one person and don't consult it.
- * It is what a member's connection is checked against once members connect (ADR-113's member role).
+ * It is what a member's connection is checked against once members connect (ADR-113's member role): members of an
+ * organization connect to its own home directly, and reach projects in Althar Cloud through its sync service, which
+ * checks their calls by the same rules.
  */
 
 export type ApiTag = RpcGroup.Rpcs<typeof Api>['_tag']
@@ -236,6 +238,10 @@ export const callAccess = {
   PickToolWay: personal,
   UndoToolSync: personal,
   SignInToolServer: personal,
+  // The person's instructions: a project's set is read by every lead in it, so it is the project's, as its notes are.
+  // Every project's set names no project, and a member is refused it, as a preset list with none named is.
+  GetInstructions: project('project.view'),
+  SetInstructions: project('notes.manage'),
   SetCoAuthor: personal,
   SetPostTeamReviews: personal,
   SetRunOutside: personal,
@@ -264,6 +270,7 @@ export const callAccess = {
   DropRunnable: project('project.manage'),
   OrderRunnables: project('project.manage'),
   GetProjectRules: project('project.view'),
+  GetProjectPulse: project('project.view'),
   SetProjectRules: project('rules.loosen'),
   GetSettingChanges: project('project.view'),
   GetVocabulary: project('project.view'),
@@ -362,6 +369,8 @@ export const callAccess = {
   ReadOutput: thread('project.view'),
   ReadBackgroundOutput: thread('project.view'),
   ReadDocument: thread('project.view'),
+  ReadTable: thread('project.view'),
+  CountTableRows: thread('project.view'),
   FindCode: thread('project.view'),
   ReadCode: thread('project.view'),
   OpenCode: thread('project.view'),
@@ -381,6 +390,7 @@ export const callAccess = {
   SetEffort: thread('tasks.steer'),
   SetAgent: thread('tasks.steer'),
   SetThreadGoal: thread('tasks.steer'),
+  ListAgentCommands: thread('project.view'),
   Interrupt: thread('tasks.steer'),
   TryAgain: thread('tasks.steer'),
   CompactContext: thread('tasks.steer'),
@@ -421,6 +431,9 @@ export const callAccess = {
   WorkToward: task('tasks.steer'),
   SkipReview: task('tasks.steer'),
   ShapeTask: task('tasks.steer'),
+  // A pin is the person's own, on a task they can see: it changes nothing anyone else reads.
+  PinTask: task('project.view'),
+  GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),
   FixAfterMerge: task('tasks.steer'),
@@ -453,6 +466,7 @@ export const callAccess = {
   Push: task('changes.ship'),
   PushBranch: task('changes.ship'),
   PushHere: task('changes.ship'),
+  PushFromWorker: task('changes.ship'),
   ReplacePullRequest: task('changes.ship'),
   ClosePullRequest: task('changes.ship'),
   Merge: task('changes.merge'),

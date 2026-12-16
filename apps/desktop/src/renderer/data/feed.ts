@@ -83,8 +83,11 @@ export const CONNECTIONS = new Set(['connection', 'project'])
 /** What changes the skills as listed: a skill installed, updated, rolled back, switched or removed, from any window. */
 export const SKILLS = new Set(['skill'])
 
-/** The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on. */
-const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker'])
+/**
+ * The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on;
+ * and the person's instructions, which only they change, from another window.
+ */
+const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker', 'instructions'])
 
 /** Changes elsewhere in a project that move what a card in its coordinator's thread shows: a task's card, and what moves its head. */
 export const CARDS = new Set(['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'workspace'])
@@ -131,6 +134,8 @@ const wholeReads = (cache: QueryClient, event: Changed): ReadonlyArray<Due> => [
   ...(PROJECTS.has(event.aggregateType) ? [{ key: keys.projects, offScreen: false }] : []),
   ...(HOME.has(event.aggregateType) ? [{ key: keys.home, offScreen: false }] : []),
   ...(event.projectId !== null && BOARD.has(event.aggregateType) ? [{ key: keys.board(event.projectId), offScreen: false }] : []),
+  // Its merged work by day, which a task merging changes, only while its settings show it.
+  ...(event.projectId !== null && event.aggregateType === 'card' ? [{ key: keys.pulse(event.projectId), offScreen: false }] : []),
   // The connections, which say where each project's code is: a connection, or a project's repositories, name or removal.
   ...(CONNECTIONS.has(event.aggregateType) ? [{ key: keys.connections, offScreen: true }] : []),
   // The skills each lead is given, as a window changes them: so every other window shows them too.

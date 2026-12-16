@@ -204,8 +204,36 @@ it is kept current with it. Null means the default branch.
 - **Local follows the same rules:** a Local task makes its branch from its
   target in the person's checkout, never over uncommitted changes.
 
-**A running task changes its target at any time,** from its folder's row
-or the lead's `work_toward`, between its lead's turns:
+**A task changes its target at any time, at any stage,** from its folder's
+row or `work_toward`, to any branch its repository's host has, whether this
+computer has fetched it or not: the branch is fetched by name into its
+remote-tracking ref, whatever the clone's own fetch takes, and one named
+whole (`refs/heads/origin/topic`) is that branch, never `topic`. The call
+reads nothing of the remote and answers at once: the ask is kept on the
+workspace with an id of its own (`workspaces.toward_asked`,
+`toward_asked_id`), a later ask taking its place, a plan's choice of target
+too, even one the task already works toward, and moved behind the call. The
+branch is fetched straight away, so a branch the host hasn't got is said at
+once, and the task moves once its lead's turn ends, never under a turn: a turn
+being handed to the lead counts as one, and the lead's next turn is held from
+starting until the move is done, as a move to a worker holds it. The lead's
+call made in its turn answers at once, the move following once the turn ends;
+made with no turn running, it waits on the move fifteen seconds at most. The
+thread says the rest. The move holds its checkouts as giving one
+back does, from reading the folder to its last git write. A restart takes a
+waiting ask up again, and a
+pull request still to open into the new branch (`toward_opening`, marked
+with the move). The task's thread says how it went, or why it stayed, in
+plain words. Only a folder as the task left it moves: on its branch, or
+detached where it started, never a checkout given back, and never over a
+file git ignores there that the new branch tracks. What its branch hasn't
+committed goes in a work-in-progress commit first, where its lead didn't
+ask, said in the same line.
+
+- **Not started yet,** drafted or planned, its worktree is made from the new
+  target.
+- **A copy with no branch yet,** a quick task's or a prototype's, moves to
+  the new target, detached there, what git ignores staying as it is.
 
 - **Nothing pushed yet,** its branch is rebased onto the new target. A
   conflict stops the rebase, names the files and hands it to the lead.
@@ -259,9 +287,38 @@ first lead in a repository works it out, and Althar replays it.
   setup to record from it.
 - **Secret files are copied** like any other file the setup names, because
   the person asked for it. The lead can read the checkout already.
+- **A teardown is recorded beside it** where the setup starts something
+  outside the folder that would outlive it, such as a Compose stack and its
+  volumes: `record_setup`'s `teardown`, the commands that undo it
+  (`docker compose down --volumes`). Althar offers none of its own, whatever
+  the folder holds; a teardown is only what a lead or the person recorded.
+  It runs in each task's folder just before the folder goes: its finished
+  folder removed, a change of it joined or dropped, or the task moved to the
+  person's checkout. It runs as the setup does (the repository's folder,
+  the person's login shell, outside any sandbox, as Althar's own process),
+  with the teardown recorded then, for two minutes at most, and never holds
+  the folder up: one that fails, runs out of time or can't start is logged
+  and said in the task's thread ("kestrel-api's teardown failed with exit
+  code 1, so what its setup started may still be running."), what it printed
+  folded under it, and the folder goes all the same. One that went through
+  says nothing. Never in a folder nothing set up (an aside's), another
+  tool's, or the person's checkout; on a worker it is kept with the worker's
+  setup but not run yet, as a run's folder there is its own. A teardown
+  that reaches past this computer (`terraform destroy`, `kubectl delete`, a
+  publish) is refused as it is recorded: those always ask
+  ([what agents may do](what-agents-may-do.md)).
+- **Each task's folder names its own Compose stack.** Everything Althar
+  starts for a task's worktree (its setup and teardown, its runs, its
+  agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
+  and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
+  one repository, and the person's own checkout, which Compose names after
+  its folder, never take each other's containers. A Local task, and a
+  worker's folder, which is named for its run, are left as they are.
 - **The person can see and change it** in the project's settings, under
-  Running: a tab per repository, its commands and the files copied, as
-  numbered lines typed in place. A change there replaces what the lead
+  Running, "Setup and teardown": a tab per repository, its commands, the
+  files copied and its teardown ("Teardown, as each task's folder goes",
+  "Nothing to undo." where there is none), as numbered lines typed in place.
+  A window that doesn't show the teardown leaves it as it is. A change there replaces what the lead
   recorded and is the person's: it is kept with no task id, and a lead's
   `record_setup` asks the person before replacing it, and never takes the
   lead's word that they agreed. Clearing it (after a confirm) keeps nothing, so the next lead records it again. Nothing has
@@ -751,3 +808,4 @@ in its editor's storage.
 - 19 Nov 2026: the status line along the foot, and terminals: picked from a prototype of five places for runs and a terminal (beside the conversation, along the foot, in the thread, a tab of its own, and three spin-offs of the foot).
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a home's window opens terminals on the home and sees its runs; only this computer's own window could, so the status line never showed there.
+- 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.

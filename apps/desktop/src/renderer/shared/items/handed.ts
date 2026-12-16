@@ -1,6 +1,7 @@
 import type { CommandOutput, FileMention, Picture } from '@althar/contracts'
 import { ToolKind, ToolState } from '@althar/ui/foundations'
 import { type ImageRef } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 
@@ -8,8 +9,10 @@ import { pictureUrl } from '../../../main/places/pictureAddress'
  * What a turn hands back, as the thread shows it beside its words (docs/
  * plans and the kit's "It hands back"): the pictures it made, as one set of
  * screenshots; the markdown documents it wrote or pointed at, each a card
- * that opens in the side panel; and other files it pointed at, each a card.
- * A command's output stays in its tool call. Files it changed in passing are
+ * that opens in the side panel; and other files it pointed at, each a card,
+ * a CSV or TSV in the task's folder with its first rows as a small table,
+ * which opens in the side panel as a table. A command's output stays in its
+ * tool call. Files it changed in passing are
  * the task's change, not something it handed back, so they make no card.
  *
  * Only what the person can open is a document: a markdown file written outside
@@ -69,30 +72,23 @@ export interface Handed {
 
 export const NOTHING_HANDED: Handed = { pictures: [], documents: [], files: [] }
 
-export const text = {
-  picture: (n: number) => `Image ${n}`,
-  size: (width: number, height: number) => `${width} × ${height}`,
-  unkept: {
-    too_large: 'Not kept: larger than 20 MB',
-    unsupported: 'Not kept: unsupported image',
-    unkept: 'Not kept',
-  } satisfies Record<NonNullable<Picture['unkept']>, string>,
-  kinds: { md: 'Markdown', markdown: 'Markdown', mdx: 'MDX', csv: 'CSV', json: 'JSON', txt: 'Text', pdf: 'PDF', html: 'HTML' } as Readonly<
-    Record<string, string>
-  >,
-  file: 'File',
-}
+export const text = words.app.conversation.handed
 
 /** A size in bytes, as people read it. */
 export const bytesText = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes < 1024) return text.bytes(bytes)
+  if (bytes < 1024 * 1024) return text.kilobytes(Math.round(bytes / 1024))
+  return text.megabytes(bytes / (1024 * 1024))
 }
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i
 
 export const isMarkdown = (path: string) => MARKDOWN.test(path)
+
+const TABLE = /\.(csv|tsv)$/i
+
+/** A CSV or TSV, which reads as a table (the runtime's `ReadTable`). */
+export const isTable = (path: string) => TABLE.test(path)
 
 const nameOf = (path: string) => path.split('/').findLast((part) => part !== '') ?? path
 

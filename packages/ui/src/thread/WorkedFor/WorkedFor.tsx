@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
@@ -7,13 +8,9 @@ import { Rhythm } from '../../lib/dom/rhythm'
 import { Disclosure, DisclosureTrigger, Fold, Unfold, type Disclosable } from '../../primitives/Fold/Fold'
 import s from './WorkedFor.module.css'
 
-export interface WorkedForText {
-  took: (duration: string) => string
-  /** While the turn runs: how long it has worked so far. */
-  working: (duration: string) => string
-}
+export type WorkedForText = Words['kit']['thread']['workedFor']
 
-export const workedForText: WorkedForText = { took: (d) => `Worked for ${d}`, working: (d) => `Working for ${d}` }
+export const workedForText: WorkedForText = words.kit.thread.workedFor
 
 export interface WorkedForProps extends Disclosable {
   /** How long the turn took, or has taken so far. */

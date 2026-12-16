@@ -30,6 +30,8 @@ import { fakeConnectors, HOST, hosted, runtime, until } from '../support/support
 const host = (
   options: {
     readonly autoMerge?: boolean
+    readonly rulesWait?: (number: number) => boolean
+    readonly hosting?: { readonly autoMergesAtHead: boolean }
     readonly product?: 'github' | 'bitbucket_dc'
     readonly waitsFor?: (method: string) => Effect.Effect<void>
     readonly conflictsOf?: (number: number) => boolean
@@ -242,8 +244,24 @@ describe('Merge when checks pass', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
-  it.live('turns the host’s auto-merge on where it has one held to a head, as GitLab’s', () => {
-    const { service, checks, number } = host({ autoMerge: true })
+  it.live('merges a press plainly at its head on GitHub, whose auto-merge stays on through a later push', () => {
+    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true })
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      assert.deepStrictEqual(
+        service.merged.map((one) => [one.number, one.how, one.head]),
+        [[number, 'merge', `head-${number}`]],
+      )
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('turns the host’s auto-merge on for a press where it is held to the head, as GitLab’s', () => {
+    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true, hosting: { autoMergesAtHead: true } })
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
       const task = yield* taskOf(working, number)
@@ -257,8 +275,27 @@ describe('Merge when checks pass', () => {
       )
     }).pipe(Effect.provide(layer(service)))
   })
-  it.live('pushed to or red once the host has it set to merge, it is taken out there first, then sent back', () => {
+  it.live('merges at once where GitHub’s auto-merge has nothing left to wait for, as gh pr merge --auto does', () => {
     const { service, checks, number } = host({ autoMerge: true })
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      assert.deepStrictEqual(
+        service.merged.map((one) => [one.number, one.how]),
+        [[number, 'merge']],
+      )
+      // Landed with that call: the errand is done, not waiting on auto-merge, and no agent was woken for it.
+      assert.strictEqual((yield* errandOf(task))?.state, 'done')
+      assert.deepStrictEqual(yield* newsSent, [])
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('pushed to or red once the host has it set to merge, it is taken out there first, then sent back', () => {
+    const { service, checks, number } = host({ autoMerge: true, rulesWait: () => true, hosting: { autoMergesAtHead: true } })
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
       const task = yield* taskOf(working, number)

@@ -1,5 +1,6 @@
 import type { AccountStatus, AgentStatus } from '@althar/contracts'
 import { type AccountEntry, Accounts, AccountSignIn } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { signInCautionOf, signInWordsOf, waysFrom } from '../../shared/models/agents'
 import { shortFolder } from '../../shared/words/folders'
@@ -93,8 +94,8 @@ export function AgentSignIn({
     <AccountSignIn
       agent={agent.name}
       text={{
-        folder: `A folder on ${home.name}`,
-        ...(agent.id === 'copilot-direct' ? { checking: () => 'Connecting to GitHub…' } : {}),
+        folder: words.app.settings.agentAccounts.folderOn(home.name),
+        ...(agent.id === 'copilot-direct' ? { checking: () => words.app.settings.agentAccounts.connectingGitHub } : {}),
       }}
       position={position}
       {...(account === undefined ? {} : { account })}

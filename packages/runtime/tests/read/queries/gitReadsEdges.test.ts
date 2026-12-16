@@ -104,6 +104,60 @@ describe('what a task’s screens read from git', () => {
   )
 })
 
+/**
+ * A repository whose main follows a remote that has moved on since this Mac's own main: the person's checkout is behind,
+ * as it is when they never pull, and a task starts from the remote's main, as Althar starts every task. Git's answer to
+ * "is it merged" is the default branch as the remote has it (T3 Code and Orca ask it so), not this Mac's copy of it.
+ */
+const behindItsRemote = () => {
+  const root = repository()
+  const bare = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+  git(bare, 'init', '-q', '--bare', '-b', 'main')
+  git(root, 'remote', 'add', 'origin', bare)
+  git(root, 'push', '-q', '-u', 'origin', 'main')
+  const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+  git(elsewhere, 'clone', '-q', bare, '.')
+  commit(elsewhere, 'later.ts', 'later\n')
+  git(elsewhere, 'push', '-q', 'origin', 'main')
+  return { root, elsewhere }
+}
+
+describe('a task in a repository whose main here is behind its remote', () => {
+  it.live('offers no merge here for a repository the task changed nothing in', () =>
+    Effect.gen(function* () {
+      const { root } = behindItsRemote()
+      const { threadId } = yield* taskIn(root)
+      const shown = yield* shownOf(threadId)
+      assert.deepStrictEqual([shown.here, shown.merged], [[], []])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('offers no merge here once its work is on the remote’s main, merged there', () =>
+    Effect.gen(function* () {
+      const { root, elsewhere } = behindItsRemote()
+      const { threadId, worktree } = yield* taskIn(root)
+      const head = commit(worktree, 'retry.ts', 'retry\n')
+      // Merged on the host (a pull request, or pushed from another computer), and fetched here as Althar's reads find it.
+      git(worktree, 'push', '-q', 'origin', `${head}:refs/heads/landed`)
+      git(elsewhere, 'pull', '-q', '--ff-only')
+      git(elsewhere, 'merge', '-q', '--no-edit', 'origin/landed')
+      git(elsewhere, 'push', '-q', 'origin', 'main')
+      git(root, 'fetch', '-q', 'origin')
+      const shown = yield* shownOf(threadId)
+      assert.deepStrictEqual([shown.here, shown.merged], [[], []])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('still offers it for work of its own the remote doesn’t have', () =>
+    Effect.gen(function* () {
+      const { root } = behindItsRemote()
+      const { threadId, worktree } = yield* taskIn(root)
+      commit(worktree, 'retry.ts', 'retry\n')
+      assert.deepStrictEqual((yield* shownOf(threadId)).here, ['main'])
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
 describe('where a task’s branch would be pushed', () => {
   it.live(
     'is nowhere Althar can tell in a repository of several remotes, none of them origin, that its default branch follows none of',

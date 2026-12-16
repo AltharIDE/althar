@@ -1,11 +1,13 @@
 import type { RelayReach } from '@althar/contracts'
 import type { RelayMissedView, RelayStage } from '@althar/ui/setup'
+import { datesIn, words } from '@althar/words'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
+import { useFeature } from '../window/features'
 
 /*
  * Reach this computer from anywhere, as the window shows it (Settings › Your account, the head of Computers, Pair a
@@ -15,6 +17,8 @@ import { useServices } from '../../data/Services'
  */
 
 export const RELAY = ['relay', 'reach'] as const
+
+const text = words.app.connections.relay
 
 /** How often it is read again: often while it connects, so On comes as it links. */
 const CONNECTING_EVERY = 1_500
@@ -32,7 +36,7 @@ export const stageOf = (reach: RelayReach): RelayStage => {
     case 'copied':
       return { kind: 'copied' }
     case 'stopped':
-      return { kind: 'stopped', problem: reach.problem ?? 'Althar’s relay refused this computer.' }
+      return { kind: 'stopped', problem: reach.problem ?? text.refused }
     default:
       return { kind: 'off' }
   }
@@ -41,9 +45,9 @@ export const stageOf = (reach: RelayReach): RelayStage => {
 /** When a phone missed the home, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
 export const missedWhen = (at: number, now: Date = new Date()): string => {
   const then = new Date(at)
-  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  if (then.toDateString() === now.toDateString()) return `today at ${time}`
-  return `on ${then.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`
+  const time = then.toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
+  if (then.toDateString() === now.toDateString()) return text.missedToday(time)
+  return text.missedOn(then.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' }), time)
 }
 
 export interface RelayView {
@@ -55,15 +59,18 @@ export function useRelay() {
   const { client } = useServices()
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
+  // Behind the person's Althar account's feature flag, off until accounts ship: off, nothing of it is read or shown.
+  const accountsOn = useFeature('accounts')
   const reach = useQuery({
     queryKey: RELAY,
     queryFn: () => client.getRelayReach(),
+    enabled: accountsOn,
     staleTime: 0,
     retry: false,
     refetchInterval: (query) => (query.state.data?.state === 'connecting' ? CONNECTING_EVERY : RESTING_EVERY),
   })
   // Signing in turns it on, and signing out stops it: read again as either happens, not at the next round.
-  const signedIn = useQuery(reads(client).cloudAccount()).data?.person != null
+  const signedIn = useQuery({ ...reads(client).cloudAccount(), enabled: accountsOn }).data?.person != null
   useEffect(() => {
     void queries.invalidateQueries({ queryKey: RELAY })
   }, [signedIn, queries])
@@ -94,7 +101,7 @@ export function useRelay() {
   })
   const data = reach.data
   const view: RelayView | null =
-    data === undefined || !data.switchable
+    !accountsOn || data === undefined || !data.switchable
       ? null
       : {
           stage: stageOf(data),

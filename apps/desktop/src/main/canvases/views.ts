@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { locale, words } from '@althar/words'
 import { type BrowserWindow, type NativeImage, type Session, session as sessions, WebContentsView, type WebContents } from 'electron'
 
 import { BOARDS_GROUND, canvasAddress, canvasAddressOf, canvasHost, CANVAS_SCHEME, canvasPartitionOf } from '@althar/contracts'
@@ -101,6 +102,13 @@ interface View {
 interface Chip {
   readonly title: string
   readonly comment: boolean
+}
+
+/** A chip as a page's chip script takes it: with its words, which that world has no locale to read. */
+const saidChip = (chip: Chip | null) => {
+  if (chip === null) return null
+  const said = words.main.processes.overlay.chip
+  return { ...chip, text: { comment: said.comment, close: said.close, open: said.open(chip.title) } }
 }
 
 /** The isolated world the ground runs in: neither the page's (0) nor Electron's for a preload (999). */
@@ -339,7 +347,8 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (script === undefined || boards === null || !live(one, load)) return
     const started = await run<GroundNews>(
       one,
-      `${script}\n;globalThis.__altharGround.start(${JSON.stringify(boards.pages)}, ${JSON.stringify(one.wanted)})`,
+      // The ground's world has no locale set: it is told which before its script reads a word (overlay/groundLocale.ts).
+      `globalThis.__altharLocale=${JSON.stringify(locale)};\n${script}\n;globalThis.__altharGround.start(${JSON.stringify(boards.pages)}, ${JSON.stringify(one.wanted)})`,
     ).catch(() => null)
     if (started === null || !live(one, load)) return
     if (one.pins.length > 0) void run(one, `globalThis.__altharGround.pins(${JSON.stringify(one.pins)})`).catch(() => undefined)
@@ -374,10 +383,10 @@ export const startCanvases = (options: CanvasesOptions) => {
     const { projectId, canvasId, version, manifest } = one.target
     const done: CanvasDownloaded =
       options.download === undefined
-        ? { kind: 'failed', why: 'Couldn’t download this board.' }
+        ? { kind: 'failed', why: words.main.app.canvases.boardFailed }
         : await options
             .download(one.window, { projectId, canvasId, version, manifest, ...board })
-            .catch(() => ({ kind: 'failed', why: 'Couldn’t download this board.' }) as const)
+            .catch(() => ({ kind: 'failed', why: words.main.app.canvases.boardFailed }) as const)
     if (!live(one, load)) return
     const why = done.kind === 'failed' ? done.why : null
     void run(
@@ -440,9 +449,10 @@ export const startCanvases = (options: CanvasesOptions) => {
   const pageChip = async (one: View, load: number) => {
     const script = options.chip?.()
     if (script === undefined || !live(one, load)) return
-    const shown = await run<{ readonly seq: number }>(one, `${script}\n;globalThis.__altharChip.show(${JSON.stringify(one.chip)})`).catch(
-      () => null,
-    )
+    const shown = await run<{ readonly seq: number }>(
+      one,
+      `${script}\n;globalThis.__altharChip.show(${JSON.stringify(saidChip(one.chip))})`,
+    ).catch(() => null)
     if (shown === null || !live(one, load) || one.chipHeard === load) return
     one.chipHeard = load
     let seq = shown.seq
@@ -456,7 +466,7 @@ export const startCanvases = (options: CanvasesOptions) => {
       for (const key of news.events) send(one, { kind: 'key', key })
       // Quiet a while: shown again, where the page took it away or covered it, as the window still asks for it.
       if (news.events.length === 0 && one.chip !== null)
-        void run(one, `globalThis.__altharChip?.show(${JSON.stringify(one.chip)})`).catch(() => undefined)
+        void run(one, `globalThis.__altharChip?.show(${JSON.stringify(saidChip(one.chip))})`).catch(() => undefined)
     }
   }
 

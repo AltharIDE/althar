@@ -139,7 +139,7 @@ export const CLAUDE_UNREAD: PlanAgent = {
   left: 0,
   limit: '',
   until: null,
-  unread: 'Not read since reset',
+  unread: 'Reset since last check',
   accounts: [
     {
       id: 'claude-personal',
@@ -264,8 +264,8 @@ export const CLAUDE_RESETS: PlanAgent = {
           left: 0,
           until: '14:00',
           resets: 'reset 14:00',
-          resetsTitle: 'Reset at 14:00 · not read since',
-          note: 'not read since',
+          resetsTitle: 'Reset at 14:00 · not checked since',
+          note: 'not checked since',
           unread: true,
         },
         { id: 'weekly', label: 'Week', left: 45, until: 'Fri 09:00', resets: 'in 1d 18h', resetsTitle: 'Resets Fri 09:00 · in 1d 18h' },

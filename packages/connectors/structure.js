@@ -24,7 +24,8 @@ export const structure = {
     { path: 'checks', purpose: 'What a connection can do, as its service says, and how a check asks' },
     {
       path: 'codeHosts',
-      purpose: 'What every code host shares: releases, bringing a branch up to date in a copy, and reviews where the host has its own',
+      purpose:
+        'What every code host shares: releases, bringing a branch up to date in a copy, reviews where the host has its own, and who a comment mentions or made a commit',
     },
     { path: 'codeHosts/github', purpose: 'GitHub and GitHub Enterprise Server, its releases and what it requires before a merge' },
     { path: 'codeHosts/gitlab', purpose: 'GitLab, its releases and merge rules' },

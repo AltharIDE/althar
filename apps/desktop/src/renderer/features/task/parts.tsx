@@ -11,6 +11,7 @@ import {
 import { type PartKind, PartLines, PartShots, type TaskPartModel, WorktreeBody } from '@althar/ui/chrome'
 import { device } from '@althar/ui/device'
 import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { MergeStanding } from '../../data/merges'
 import { outcomeOf } from '../../shared/tasks/outcome'
@@ -31,126 +32,10 @@ import { startedPart, type StartedEntry, type StartedReading } from './thread/St
  */
 
 export const partsText = {
-  worktree: 'Worktree',
-  /** A task on a worker: its files, as they are there, copied into a folder the person picks. */
-  copyWorker: `Copy to ${device.this}…`,
-  copyingWorker: 'Copying…',
-  local: 'Local',
-  /** Moving a running task between a worktree and Local (a task is a conversation plus parts). */
-  toLocal: 'Move to Local',
-  toWorktree: 'Move to a worktree',
-  switchIt: 'Switch it',
-  stayInWorktree: 'Stay in the worktree',
-  callOff: 'Call it off',
-  /** A helper its lead started, at work on one of its changes (ADR-087). */
-  helper: (name: string) => `Helper · ${name}`,
-  helperOn: (change: string | null, model: string) => `${change === null ? 'On the task’s change' : `On ${change}`}, ${model}`,
-  stopHelper: 'Stop',
-  /** The branch a running task works toward, changed (a task is a conversation plus parts). */
-  towardField: 'Another branch to work toward',
-  towardIt: 'Work toward it',
-  /**
-   * What working toward another branch does, said for this task as its runtime decides it: an open pull request it
-   * follows can't change its history, so its commits go to a fresh branch and a new pull request; without one, its
-   * branch is rebased onto it. A task with some repositories of each says both.
-   */
-  towardNote: (open: 'all' | 'none' | 'some') =>
-    open === 'all'
-      ? 'Its commits go to a new pull request into it.'
-      : open === 'none'
-        ? 'Its branch moves onto it.'
-        : 'With an open pull request, its commits go to a new one into it; without, its branch moves onto it.',
-  files: (n: number) => (n === 0 ? 'No changes' : `${n} ${n === 1 ? 'file' : 'files'} changed`),
-  branch: 'Branch',
-  where: 'Where',
-  from: 'From',
-  more: (n: number) => `${n} more`,
-  seeChanges: 'See the changes',
-  /** In the worktree's footer, the editor by its name, with the outside mark: VS Code ↗. */
-  openIn: (editor: string) => editor,
-  remove: 'Remove',
-  uncommitted: (n: number) => `${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} committed. They’d be lost.`,
-  removeAll: 'Its folder goes. Its branch stays.',
-  keep: 'Keep it',
-  checks: 'Checks',
-  title: 'Title',
-  into: 'Into',
-  /** Only the checks its host requires fail it; an optional one's failure is said after, quietly (#1117). */
-  checksSaid: (checks: NonNullable<ChangeSummary['checks']>, counted: CheckFailures) => {
-    const optional = counted.optional.length === 0 ? '' : `, ${counted.optional.length} optional failed`
-    return checks.outcome === 'none'
-      ? 'None'
-      : counted.failed > 0
-        ? `${checks.passed} pass, ${counted.failed} ${counted.failed === 1 ? 'fails' : 'fail'}${optional}`
-        : checks.running > 0
-          ? `${checks.running} running${optional}`
-          : `${checks.passed} pass${optional}`
-  },
+  ...words.app.task.parts,
+  copyWorker: words.app.task.parts.copyWorker(device.this),
   stands: (change: ChangeSummary, standing: MergeStanding | null = null, counted: CheckFailures = checkFailuresOf(change)) =>
-    change.state === 'merged' || standing === 'merged'
-      ? 'Merged'
-      : change.state === 'closed'
-        ? 'Closed'
-        : standing === 'merging'
-          ? 'Merging'
-          : standing === 'queued' || change.queued === true
-            ? 'In the merge queue'
-            : `${change.draft ? 'Draft' : 'Open'}${change.checks === null || change.checks.outcome === 'none' ? '' : counted.outcome === 'failed' ? ` · ${counted.failed} ${counted.failed === 1 ? 'check fails' : 'checks fail'}` : counted.outcome === 'running' ? ' · checks running' : ' · checks pass'}`,
-  merge: 'Merge',
-  /** Why a press of Merge when checks pass came back unmerged. */
-  notMerged: 'Not merged',
-  /** One of several changes, in its own row: where it stands without a pull request yet. */
-  noPullRequest: 'No pull request yet',
-  waitingForShip: 'Commits waiting for Ship',
-  stackedOn: 'Stacked on',
-  helperOnIt: 'Helper',
-  ship: 'Ship',
-  /** A change that waits for another of the task's to merge, without building on its code. */
-  waitsFor: (name: string) => `Waits for ${name} to merge`,
-  /** Merge on a change stacked on another's open pull request: the one below first. */
-  mergeThrough: (below: string, short: string) => `Merge ${below}, then ${short}`,
-  onHost: (host: string) => `On ${host}`,
-  seeCheck: 'See the check',
-  fixIt: 'Ask the lead to fix it',
-  fixAsk: (names: ReadonlyArray<string>, short: string) =>
-    `${names.join(', ')} ${names.length === 1 ? 'fails' : 'fail'} on ${short}. Fix it.`,
-  draft: 'Review draft',
-  findings: (n: number) => `${n} ${n === 1 ? 'finding' : 'findings'}, not posted`,
-  postIt: 'Post it',
-  postOn: (short: string) => `Post it on ${short}`,
-  issueStatus: 'Status',
-  inTracker: (tracker: string) => `In ${tracker}`,
-  running: 'Running',
-  runningOn: (worker: string) => `Running on ${worker}`,
-  open: 'Open',
-  stop: 'Stop',
-  answersAt: 'Address',
-  shots: (n: number) => `${n} ${n === 1 ? 'screenshot' : 'screenshots'}`,
-  inOutputs: 'See them in Outputs',
-  add: {
-    pr: { name: 'A pull request', about: 'Opened from its branch, or one that exists' },
-    worktree: { name: 'A worktree', about: 'A checkout of its own, to change code in' },
-    review: { name: 'A review', about: 'Of any pull request, by another model' },
-    issue: { name: 'An issue', about: 'For its lead to read' },
-    browser: { name: 'A browser', about: 'A page its lead can see and click' },
-    access: { name: 'Access', about: 'Something that asks, given for this task' },
-  },
-  openOne: 'Open one',
-  attachOne: 'One that exists',
-  openIt: 'Open it',
-  addIt: 'Add',
-  draftNote: (branch: string) => `From ${branch}, as a draft. The lead writes its description.`,
-  prField: 'Its link, or its number',
-  makeChange: 'Its lead makes it a change, with a worktree and a branch of its own.',
-  makeChangeAsk: 'Make this a change: a worktree and a branch of its own, reviewed, ending in a pull request.',
-  reviewField: 'The pull request: its link, or its number',
-  reviewAsk: (pr: string) => `Review ${pr} and draft what you find; don't post it.`,
-  issueField: 'Its key or link',
-  issueAsk: (issue: string) => `Add ${issue} to the issues this task comes from, with add_issue, and read it: it is part of this task.`,
-  pageField: 'Its address',
-  pageAsk: (url: string) => `Open ${url} in the browser and keep it open while you work.`,
-  accessNote: 'With everything allowed, only what can’t be undone asks. Ask for one in the conversation when you want it to go ahead.',
-  ask: 'Ask the lead',
+    words.app.task.parts.stands(change, standing, counted),
 }
 
 export interface PartsActions {
@@ -173,6 +58,8 @@ export interface PartsActions {
     readonly back: (change: ChangeSummary) => string | null
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
+    /** Its Ship goes as far as merged: it merges them itself, so Merge when checks pass isn't offered beside it. */
+    readonly shipMerges?: boolean
   }
   /** Posts a review as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
   readonly postReview: (draftId: string, revision?: number) => void
@@ -229,7 +116,7 @@ const baseOf = (ref: string | null) => (ref === null || ref === '' ? null : ref.
 export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyArray<TaskPartModel> => {
   const { task } = snapshot
   const t = partsText
-  const host = snapshot.host?.name ?? 'the host'
+  const host = snapshot.host?.name ?? t.theHost
   const parts: Array<TaskPartModel> = []
   if (task.worktree !== null) {
     const uncommitted = task.files.filter((file) => file.uncommitted).length
@@ -243,13 +130,16 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
         : move === undefined || dropMove === undefined
           ? []
           : moving === undefined
-            ? [
-                {
-                  label: task.local === true ? t.toWorktree : t.toLocal,
-                  onClick: () => move(task.local === true ? 'worktree' : 'checkout'),
-                  variant: 'quiet' as const,
-                },
-              ]
+            ? // On a worker, its folder there is its work: it comes to the home before it can work Local.
+              task.local !== true && task.workerId != null
+              ? []
+              : [
+                  {
+                    label: task.local === true ? t.toWorktree : t.toLocal,
+                    onClick: () => move(task.local === true ? 'worktree' : 'checkout'),
+                    variant: 'quiet' as const,
+                  },
+                ]
             : moving.seen === undefined
               ? [{ label: t.callOff, onClick: dropMove, variant: 'quiet' as const }]
               : [
@@ -382,6 +272,7 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
     const waitsGreen = green?.waiting(change) === true && change.state === 'open'
     const offersGreen =
       green !== undefined &&
+      green.shipMerges !== true &&
       !waitsGreen &&
       offersMergeWhenGreen(change, {
         merging: merge,
@@ -616,7 +507,7 @@ function PullRequestForm({ branch, act, done }: { branch: string | null; act: Pa
       )}
       {how === 'open' && act.openChange !== undefined ? (
         <>
-          <p className={s.note}>{t.draftNote(branch ?? 'its branch')}</p>
+          <p className={s.note}>{t.draftNote(branch ?? t.itsBranch)}</p>
           <div>
             <Button
               size="small"

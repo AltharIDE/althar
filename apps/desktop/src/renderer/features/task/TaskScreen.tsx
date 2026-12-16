@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { memo } from 'react'
 
+import { words } from '@althar/words'
+
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { settingsSearch } from '../project/search'
@@ -12,7 +14,7 @@ import { type Origin, useOrigin } from './origin'
 import { TaskView } from './TaskView'
 import { useTask } from './useTask'
 
-const text = { home: 'Home' }
+const text = words.app.task.screen
 
 /** What a project's address asks, to go back where a task was opened from. */
 const placeOf = (origin: Extract<Origin, { kind: 'project' }>) => ({
@@ -65,6 +67,9 @@ export const TaskScreen = memo(function TaskScreen({ threadId, drawnAhead = fals
       onSignIn={ways.signIn}
       onInstall={ways.agents}
       onConnections={ways.connections}
+      onOpenWorker={(workerId) =>
+        void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: workerId } })
+      }
       onOpenTask={(other) => void navigate({ to: '/threads/$threadId', params: { threadId: other } })}
       drawnAhead={drawnAhead}
     />

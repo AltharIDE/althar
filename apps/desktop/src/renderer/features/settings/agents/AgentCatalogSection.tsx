@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { AcpCatalog, AcpSavedConnection } from '@althar/contracts'
 import { AgentCatalog, type AcpConnectionDraft } from '@althar/ui/setup'
@@ -13,7 +13,16 @@ const key = keys.agentCatalog
 type Pending = { readonly value: AcpSavedConnection | null; readonly revision: number | null; readonly token: symbol }
 
 /** Changes stay visible until a read at their acknowledged revision arrives. Older reads cannot undo a press. */
-export function AgentCatalogSection({ start, active = true }: { start: StartModel; active?: boolean }) {
+export function AgentCatalogSection({
+  start,
+  active = true,
+  children,
+}: {
+  start: StartModel
+  active?: boolean
+  /** First in the section: the agents Althar runs that aren't on the home yet. */
+  children?: ReactNode
+}) {
   const { client, cache } = useServices()
   const newest = useRef<AcpCatalog | undefined>(undefined)
   const [pending, setPending] = useState<Readonly<Record<string, Pending>>>({})
@@ -122,6 +131,8 @@ export function AgentCatalogSection({ start, active = true }: { start: StartMode
       onGuide={(url) => {
         window.open(url, '_blank', 'noopener')
       }}
-    />
+    >
+      {children}
+    </AgentCatalog>
   )
 }

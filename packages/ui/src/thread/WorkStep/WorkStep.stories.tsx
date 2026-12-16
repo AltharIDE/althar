@@ -53,6 +53,23 @@ export const Done: Story = {
   ),
 }
 
+/**
+ * A lead's helpers (ADR-087), as the window draws them: one started, and one that ended and was asked more, each
+ * opening in place to its work.
+ */
+export const Helpers: Story = {
+  render: () => (
+    <>
+      <WorkStep stamp="Helper" action={{ label: 'See its work', onPress: fn() }}>
+        <strong>Migrations</strong>, on the task’s change, GPT-6.1
+      </WorkStep>
+      <WorkStep stamp="Helper" action={{ label: 'See its work', onPress: fn() }}>
+        <strong>Migrations</strong>, asked more, on the task’s change, GPT-6.1
+      </WorkStep>
+    </>
+  ),
+}
+
 /** A long one ends in an ellipsis, the whole on hover. */
 export const Long: Story = {
   args: {

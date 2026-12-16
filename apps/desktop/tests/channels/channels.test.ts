@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest'
  * two ends, main/ipc/ipc.ts and preload/ipc.ts; this holds that nothing goes
  * round them, that no other channel is used on either side, and that every
  * one named is used on both, each in its own direction: asked by the preload
- * and answered by main, said and heard, told and heard. It reads the calls
+ * and answered by main, read at once and answered at once, said and heard,
+ * told and heard. It reads the calls
  * in the code, never its comments, since a name only written down is no use.
  */
 
@@ -105,7 +106,7 @@ const named = (() => {
     expect(start).toBeGreaterThan(-1)
     return [...text.slice(start, end).matchAll(new RegExp(String.raw`^ {2}${NAME}:`, 'gm'))].map((match) => match[1]!)
   }
-  return { Asks: part('Asks'), Says: part('Says'), Tells: part('Tells') }
+  return { Asks: part('Asks'), Reads: part('Reads'), Says: part('Says'), Tells: part('Tells') }
 })()
 
 /** Each channel's name some code writes, as a string. */
@@ -140,7 +141,7 @@ describe('the channels between the window and the main process', () => {
   })
 
   it('are only those it names, on either side', () => {
-    const all = new Set([...named.Asks, ...named.Says, ...named.Tells])
+    const all = new Set([...named.Asks, ...named.Reads, ...named.Says, ...named.Tells])
     for (const path of [...main, ...preload])
       for (const channel of channelsIn(read(path))) expect(all, `${path}: ${channel}`).toContain(channel)
   })
@@ -148,17 +149,23 @@ describe('the channels between the window and the main process', () => {
   it('are each used on both sides, each in its own direction', () => {
     const bridge = preload.map(read).join('\n')
     const asked = calledIn(bridge, String.raw`\bask\(\s*${NAME}`)
+    const readAtOnce = calledIn(bridge, String.raw`\baskNow\(\s*${NAME}`)
     const said = calledIn(bridge, String.raw`\bsay\(\s*${NAME}`)
     const listened = calledIn(bridge, String.raw`\bhear\(\s*${NAME}`)
     const host = main.map(read).join('\n')
     // Computer use's own window answers through `handle` (computer/ipc.ts), and workers' setup tells every window through `tellWindows`.
     const answered = calledIn(host, String.raw`\b(?:answer|handle)\(\s*${NAME}`, String.raw`\banswerLocal\(\s*[\w.]+,\s*${NAME}`)
+    const answeredNow = calledIn(host, String.raw`\banswerNow\(\s*${NAME}`)
     const heard = calledIn(host, String.raw`\b(?:hear|hearOnce)\(\s*${NAME}`)
     const told = calledIn(host, String.raw`\btell\([^;'"\`]*?,\s*${NAME}`, String.raw`\btellWindows\(\s*${NAME}`)
     if (/\bhandPort\(/.test(host)) told.add('althar:port')
     for (const channel of named.Asks) {
       expect(asked, `the preload asks ${channel}`).toContain(channel)
       expect(answered, `main answers ${channel}`).toContain(channel)
+    }
+    for (const channel of named.Reads) {
+      expect(readAtOnce, `the preload reads ${channel}`).toContain(channel)
+      expect(answeredNow, `main answers ${channel} at once`).toContain(channel)
     }
     for (const channel of named.Says) {
       expect(said, `the preload says ${channel}`).toContain(channel)
@@ -172,6 +179,8 @@ describe('the channels between the window and the main process', () => {
     for (const [calls, part] of [
       [asked, named.Asks],
       [answered, named.Asks],
+      [readAtOnce, named.Reads],
+      [answeredNow, named.Reads],
       [said, named.Says],
       [heard, named.Says],
       [listened, named.Tells],

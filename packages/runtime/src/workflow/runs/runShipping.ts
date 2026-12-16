@@ -13,7 +13,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { ChangedSinceSeen, NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -48,6 +48,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
+import { homeFirst } from '../../workspace/workers/workerPush'
 import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
@@ -794,6 +795,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // What its lead did on its worker comes home first: what waits, its review and its push are all read from the home's
+        // copy, which nothing goes out of while its worker still has work it hasn't sent. A review added after reads only.
+        if (!reviewOnly) yield* provide(homeFirst(taskId))
         // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
         yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
@@ -1107,6 +1111,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const shipped = yield* Effect.exit(
         Effect.gen(function* () {
           if (reviewOnly || stays) return { went: [] as Effect.Success<ReturnType<typeof changes.shipToOpen>>, published: undefined }
+          // What its lead did on its worker since, fixing what the review found, comes home before anything goes up.
+          yield* provide(homeFirst(run.taskId))
           const accepted = yield* acceptedShip(run)
           if (accepted === undefined) return yield* new ToolRefused({ message: 'Ship has no accepted code boundary.' })
           const went = yield* changes.shipToOpen(run.taskId, only, accepted.heads)
@@ -1146,6 +1152,15 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (shipped._tag === 'Failure') {
         const error = Cause.findErrorOption(shipped.cause)
         const notConnected = Option.isSome(error) && error.value instanceof NotConnected
+        // A push refused on its way to a pull request open already: named, as nothing was being opened; one its merge queue
+        // held is tried again by taking it out first.
+        const refused = Option.isSome(error) && error.value instanceof PushRefused ? error.value : undefined
+        const into =
+          refused === undefined
+            ? []
+            : (yield* changes.ofTask(run.taskId).pipe(Effect.orElseSucceed(() => [])))
+                .filter((one) => one.state === 'open')
+                .map((one) => `${one.words.short} ${one.words.prefix}${one.number}`)
         return yield* stuck(
           run,
           { id: attemptId },
@@ -1159,6 +1174,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             agentId: null,
             round: 0,
             open: 0,
+            ...(into.length === 0 ? {} : { into: into.join(' and ') }),
+            ...(refused?.why === 'queued' ? { queued: true } : {}),
           },
         )
       }
@@ -1253,6 +1270,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       yield* touchCard(run.taskId)
     })
 
+  /** The pull requests its merge stop waits on their checks for, by address: kept on its run, for its card's one wait. */
+  const waitsOn = (run: RunRow, urls: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.waiting', json(${JSON.stringify(urls)})), revision = revision + 1 WHERE id = ${run.runId}`
+      yield* touchCard(run.taskId)
+    })
+
   /** Its route's ready stop: each open draft it sent to is marked ready for review. One its host won't mark is said. */
   const readyStop = (run: RunRow, urls: ReadonlyArray<string>) =>
     Effect.gen(function* () {
@@ -1301,8 +1326,13 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       for (const url of urls) {
         const one = yield* mergeOne(run, url, told)
         if (one === 'rerouted') return yield* notMergedNow(run)
-        if (one === 'waiting') waiting.push(url)
+        // Said as each is found to wait, so its card offers Don't merge while the rest are still read.
+        if (one === 'waiting') {
+          waiting.push(url)
+          yield* waitsOn(run, waiting)
+        }
       }
+      if (waiting.length === 0) yield* waitsOn(run, waiting)
       return waiting as ReadonlyArray<string>
     })
 
@@ -1444,6 +1474,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             }
             if (one === 'waiting') next.push(url)
           }
+          if (next.length !== left.length) yield* waitsOn(run, next)
           left = next
         }
         yield* shipOver(run, attempt, over)
@@ -1511,6 +1542,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     readonly url?: string
   }) =>
     Effect.gen(function* () {
+      // What its lead did on its worker comes home first: what waits is read from the home's copy, and goes up and merges.
+      yield* provide(homeFirst(input.taskId))
       const waits = (yield* changes.aheadOfOpen(input.taskId)).length > 0 || (yield* changes.holds(input.taskId)).length > 0
       // Review and merge is a Ship all the way: its review where it has one, then merged once its required checks pass.
       if (input.how === 'review' && waits)

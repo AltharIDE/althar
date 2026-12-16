@@ -29,10 +29,17 @@
   height: 24px;
   border-radius: 6px;
   color: var(--t-3);
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .github:hover {
   background: var(--pressed-paper);
   color: var(--t-1);
+}
+.github:active {
+  transform: scale(var(--scale-press));
 }
 .by {
   display: flex;

@@ -106,7 +106,7 @@ describe('the merge queue, in the task’s thread', () => {
   it('tells the lead, on a sendback, that bringing main in is update_branch or the queue, not the plan again', () => {
     assert.strictEqual(
       sendBackHint('main'),
-      "Where it only needs main brought in, call update_branch for it, or leave putting it back in the queue to the person: don't redo the plan's steps. A merge of main that settles no conflict goes up to the pull request as it is and starts no review.",
+      "Where it only needs main brought in, call update_branch for it: don't redo the plan's steps. It goes back in the queue only on the person's word: where they tell you to, merge_pull_request on their message puts it back, at the head you read. A merge of main that settles no conflict goes up to the pull request as it is and starts no review.",
     )
   })
 
@@ -290,11 +290,11 @@ describe('a merge queue send-back, and whose it is', () => {
   it('tells the person why nothing names it, and its lead, for its next turn, to change nothing for it', () => {
     assert.strictEqual(
       leftQueueUnclaimed('other', null, 'main'),
-      'Its lead wasn’t asked to fix anything: the host gave no reason. Put it back in the queue when you want, or ask its lead to look.',
+      'Its lead wasn’t asked to fix anything: the host gave no reason. Put it back in the queue when you want, or tell its lead to put it back or to look.',
     )
     assert.strictEqual(
       leftQueueUnclaimed('checks', detail([]), 'main'),
-      'Its lead wasn’t asked to fix anything: Althar couldn’t read which jobs failed. Put it back in the queue when you want, or ask its lead to look.',
+      'Its lead wasn’t asked to fix anything: Althar couldn’t read which jobs failed. Put it back in the queue when you want, or tell its lead to put it back or to look.',
     )
     assert.include(leftQueueUnclaimed('checks', detail(['test'], ['test']), 'main'), 'anything: test fails on main too.')
     assert.include(
@@ -304,5 +304,7 @@ describe('a merge queue send-back, and whose it is', () => {
     const note = leftQueueNoteForLead('PR #4', 'checks', detail(['test'], ['test']))
     assert.include(note, 'The merge queue took PR #4 out: its checks failed.')
     assert.include(note, 'change nothing for it unless they ask')
+    // Their word to put it back is the lead's to act on, never handed back to them.
+    assert.include(note, "Where they tell you to put it back in the queue, it's yours to do: merge_pull_request on their message")
   })
 })

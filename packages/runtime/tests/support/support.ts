@@ -377,6 +377,8 @@ export const runtime = (
     /** How long a change's checks may run before it is the person's; 45 minutes unless a test says. */
     readonly checksStuck?: Duration.Duration
     readonly checksTold?: Duration.Duration
+    /** How long a lead holds back from failed checks while another agent is at work on its pull request; 20 minutes unless a test says. */
+    readonly othersWait?: Duration.Duration
     /** How long a publish step that may pass waits before it is tried again; none at all unless a test says. */
     readonly publishAgain?: Duration.Duration
     /** How long a task is under way after its agent went or its lead's turn ended; none at all unless a test says. */
@@ -456,6 +458,8 @@ export const runtime = (
     readonly workers?: RuntimeOptions['workers']
     /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
     readonly release?: boolean
+    /** This computer as the person's own, which keeps a place for their chats with no project; none unless a test says. */
+    readonly ownComputer?: RuntimeOptions['ownComputer']
   } = {},
 ) =>
   Runtime.layer({
@@ -478,6 +482,7 @@ export const runtime = (
     checksAppear: more.checksAppear ?? Duration.zero,
     ...(more.checksStuck === undefined ? {} : { checksStuck: more.checksStuck }),
     ...(more.checksTold === undefined ? {} : { checksTold: more.checksTold }),
+    ...(more.othersWait === undefined ? {} : { othersWait: more.othersWait }),
     publishAgain: more.publishAgain ?? Duration.zero,
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
@@ -522,6 +527,7 @@ export const runtime = (
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
     ...(more.release === undefined ? {} : { release: more.release }),
+    ...(more.ownComputer === undefined ? {} : { ownComputer: more.ownComputer }),
   })
 
 /** A disk with half of its 1 TB free: room enough that no finished task's folder goes for want of space. */

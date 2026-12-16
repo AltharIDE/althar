@@ -1,7 +1,7 @@
 import { removeTreeSync } from '@althar/testing'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { agents, type SignInCheck } from '@althar/provider-adapters'
@@ -11,6 +11,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts, SignOutFailed } from '../../../src/agents/accounts/accounts'
+import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
 import { type AgentEntry, Agents, RuntimeConfig, type RuntimeOptions } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Limits } from '../../../src/agents/accounts/limits'
@@ -699,10 +700,13 @@ describe('accounts', () => {
       const [worker] = yield* sqlWorker<{
         id: string
       }>`SELECT id FROM provider_sessions WHERE thread_id = ${ran.threadId} AND account_id = ${work.id} ORDER BY started_at DESC LIMIT 1`
+      // And the Compose stack its task's folder names (kit/machine/machine.ts).
+      const [worktree] = yield* sqlWorker<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${ran.taskId}`
       assert.deepStrictEqual(Object.fromEntries(launched), {
         ALTHAR_WORKER: worker?.id ?? '',
         FAKE_HOME: workFolder,
         ALTHAR_WORK: `task:${ran.taskId}`,
+        [COMPOSE]: composeOf(dirname(worktree?.path ?? '')),
       })
       // The usual account is out until its reset; the agent isn't, while work can run.
       assert.isTrue((yield* limits.out('codex', project.projectId))._tag === 'None')

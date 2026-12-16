@@ -150,6 +150,35 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     )
   })
 
+  it('greys out a worker whose git can’t fetch the project’s repository, and says how to sign it in there', () => {
+    const problem = 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled'
+    const workers: ReadonlyArray<ProjectWorker> = [
+      checked({
+        access: [
+          { projectId: 'proj_1', repository: 'meridian/web', fetches: true },
+          {
+            projectId: 'proj_1',
+            repository: 'meridian/api',
+            host: 'GitHub',
+            fetches: false,
+            problem,
+            signIn: ['gh auth login', 'gh auth setup-git'],
+          },
+        ],
+      }),
+      checked({ workerId: id('b'), access: [{ projectId: 'proj_1', repository: 'meridian/api', fetches: true }] }),
+    ]
+    expect(hints(placementOf({ ...base, workers })).slice(2)).toEqual([
+      ['Linux worker aaaaaa', 'Can’t fetch meridian/api', true],
+      ['Linux worker bbbbbb', '12 GB free', false],
+    ])
+    expect(placementOf({ ...base, workers, selected: id('a') }).problem).toBe(
+      `Linux worker aaaaaa can’t fetch meridian/api from GitHub: ${problem}. Sign its git in there: run gh auth login, then gh auth setup-git.`,
+    )
+    // Any free worker takes the one that fetches.
+    expect(placementOf({ ...base, workers, selected: 'auto' }).problem).toBeUndefined()
+  })
+
   it('says a worker that hasn’t checked itself yet, and an agent that won’t start or wasn’t tried there', () => {
     const workers: ReadonlyArray<ProjectWorker> = [
       checked({ readiness: undefined }),
@@ -166,18 +195,14 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     ])
   })
 
-  it('says what a ready worker leaves to its lead, and nothing of what it installs itself', () => {
+  it('says nothing of what a ready worker leaves to its lead or installs itself', () => {
     const needs = [
       { name: 'bun', version: '1.3.5', why: 'bun.lock', installs: true },
       { name: 'cargo', why: 'Cargo.toml', installs: false },
     ]
-    expect(hints(placementOf({ ...base, workers: [checked({ needs })] }))[2]).toEqual([
-      'Linux worker aaaaaa',
-      '12 GB free · Needs cargo',
-      false,
-    ])
+    expect(hints(placementOf({ ...base, workers: [checked({ needs })] }))[2]).toEqual(['Linux worker aaaaaa', '12 GB free', false])
     expect(hints(placementOf({ ...base, workers: [checked({ needs: [needs[0]!] })] }))[2]?.[1]).toBe('12 GB free')
-    expect(hints(placementOf({ ...base, workers: [checked({ needs: [needs[1]!] })] }))[2]?.[1]).toBe('12 GB free · Needs cargo')
+    expect(hints(placementOf({ ...base, workers: [checked({ needs: [needs[1]!] })] }))[2]?.[1]).toBe('12 GB free')
   })
 
   it('takes a worker whose agent doesn’t offer the lead’s model, and says to pick one it has', () => {

@@ -107,18 +107,34 @@ export const Some: Story = {
 export const Narrowed: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.click(c.getByRole('radio', { name: 'Document' }))
+    const page = within(document.body)
+    await userEvent.click(c.getByRole('button', { name: 'All kinds' }))
+    await userEvent.click(await page.findByRole('menuitemradio', { name: /^Documents/ }))
     await expect(names(canvasElement)).toEqual(['Sign-in, three directions'])
     // No bare count beside the search: the rows say how many there are.
     await expect(c.queryByText('1 of 5')).toBeNull()
-    await userEvent.click(c.getByRole('radio', { name: 'All' }))
-    await userEvent.type(c.getByRole('searchbox', { name: 'Find an artifact' }), 'sign')
+    await userEvent.click(c.getByRole('button', { name: 'Documents' }))
+    await userEvent.click(await page.findByRole('menuitemradio', { name: /^All kinds/ }))
+    await userEvent.type(c.getByRole('combobox', { name: 'Find an artifact' }), 'sign')
     await userEvent.click(c.getByRole('button', { name: 'Name' }))
     await expect(c.getByRole('columnheader', { name: /Name/ })).toHaveAttribute('aria-sort', 'ascending')
     await expect(names(canvasElement)).toEqual(['Empty states, before and after', 'Sign-in page', 'Sign-in, three directions'])
-    await userEvent.clear(c.getByRole('searchbox', { name: 'Find an artifact' }))
-    await userEvent.type(c.getByRole('searchbox', { name: 'Find an artifact' }), 'invoice')
+    await userEvent.clear(c.getByRole('combobox', { name: 'Find an artifact' }))
+    await userEvent.type(c.getByRole('combobox', { name: 'Find an artifact' }), 'invoice')
     await expect(c.getByText('Nothing matches “invoice”.')).toBeInTheDocument()
+  },
+}
+
+/** As cards, found fuzzily: the best matches drop under the field, the letters typed marked, and Return opens the one lit. */
+export const Found: Story = {
+  args: { layout: 'cards' },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.type(c.getByRole('combobox', { name: 'Find an artifact' }), 'rft')
+    const found = c.getByRole('listbox', { name: 'Best matches' })
+    await expect(within(found).getAllByRole('option')[0]).toHaveTextContent('How the runtime fits together')
+    await userEvent.keyboard('{Enter}')
+    await expect(args.onOpen).toHaveBeenCalledWith(expect.objectContaining({ title: 'How the runtime fits together' }))
   },
 }
 

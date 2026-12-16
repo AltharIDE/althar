@@ -191,6 +191,18 @@ describe('a ready task, in a word', () => {
     expect(readyWordOf({ kind: 'review', reviewing })).toBe(kindWords.finished)
   })
 
+  it('says a change whose last work is still on its worker is not ready, but not a task with nothing to ship', () => {
+    const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home.'
+    expect(readyWordOf({ kind: 'change', notHome: away })).toBe(readyText.blocked)
+    // Ahead of what waits for Ship, which can't go until it has, and of nothing built, which it may yet bring.
+    expect(readyWordOf({ kind: 'change', notHome: away, held: { commits: 1 } })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'change', notHome: away, nothingBuilt: true })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'plain', notHome: away, held: { commits: 2 } })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'plain', notHome: away })).toBe(kindWords.finished)
+    expect(readyWordOf({ kind: 'review', notHome: away, reviewing: { posted: 'review-1', waiting: false } })).toBe(kindWords.finished)
+    expect(readyWordOf({ kind: 'change', notHome: null })).toBe(kindWords.ready)
+  })
+
   it('says when there is nothing to accept, or commits need a new pull request after one closed', () => {
     expect(readyWordOf({ nothingBuilt: true })).toBe(kindWords.nothingBuilt)
     expect(readyWordOf({ conflictUnsent: 'main' })).toBe(readyText.mergeConflict)

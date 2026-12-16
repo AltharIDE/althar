@@ -8,20 +8,16 @@ import { ProjectRepositories } from '../../../src/screens/ProjectRepositories/Pr
 /* A project's repositories on its settings page: the map, with only what the page gives it. */
 
 describe('a project’s repositories', () => {
-  it('offers no way to connect, open or leave one out where the page gives none, and says its worktrees aren’t made yet', () => {
-    render(
-      <ProjectRepositories
-        project="Kestrel"
-        repositories={MAP_KESTREL}
-        hosts={MAP_HOSTS}
-        onTargetChange={() => {}}
-        text={{ note: 'Where its tasks work.' }}
-      />,
-    )
+  it('offers no way to add, connect or open one where the page gives none', () => {
+    render(<ProjectRepositories repositories={MAP_KESTREL} hosts={MAP_HOSTS} note="Where its tasks work." />)
     expect(screen.getByText('Where its tasks work.')).toBeInTheDocument()
-    expect(screen.getByText('Tasks work in their own worktrees')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Connect GitLab' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^More for/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('says how one gets here where there are none, and nothing of cloning where the page can’t', () => {
+    render(<ProjectRepositories repositories={[]} hosts={[]} onAdd={() => {}} />)
+    expect(screen.getByText('None yet: add the folder its code is in, or drop it here')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clone' })).not.toBeInTheDocument()
   })
 })
 
@@ -40,14 +36,7 @@ describe('choosing one to clone, put away', () => {
     return <button type="button">Clone kestrel/mobile</button>
   }
   const page = (open: boolean) => (
-    <ProjectRepositories
-      project="Kestrel"
-      repositories={MAP_KESTREL}
-      hosts={MAP_HOSTS}
-      onTargetChange={() => {}}
-      onClone={() => {}}
-      cloning={open ? <Chooser /> : null}
-    />
+    <ProjectRepositories repositories={MAP_KESTREL} hosts={MAP_HOSTS} onClone={() => {}} cloning={open ? <Chooser /> : null} />
   )
 
   it('stops at once, leaving only a still picture of it to fold away, and starts afresh when opened again', () => {

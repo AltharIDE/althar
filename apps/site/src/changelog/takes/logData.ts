@@ -11,6 +11,7 @@ export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
+  | 'steady'
   | 'design'
   | 'home'
   | 'undo'
@@ -41,6 +42,15 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  // A quieter release: its headline is the polish, and it stands for no one line.
+  '0.12.0': [
+    {
+      title: 'Steadier and faster',
+      why: 'A release for what you meet every day. Tasks open and switch sooner, Needs you shows only what needs you, and checks, reviews and the merge queue go on where they used to stall, or say why they stopped.',
+      picture: 'steady',
+      covers: [],
+    },
+  ],
   // A launch: the headline is the release's own title, said once, and it stands for no one line.
   '0.11.0': [
     {

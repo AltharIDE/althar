@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import { keys, modKey } from '@althar/ui/foundations'
@@ -29,26 +30,9 @@ import type { NewProjectModel } from './useNewProject'
  */
 
 export const text = {
+  ...words.app.projects.newProjectView,
   /** The kit's words, with the home's name and this computer's keys. */
-  page: (home: string = device.this) => ({
-    found: `On ${home}`,
-    foundLike: (name: string) => `On ${home}, named like ${name}`,
-    more: (count: number) => `${count} more on ${home}`,
-    createKbd: modKey(keys.enter),
-    needsFolder: 'Choose where its code comes from first.',
-  }),
-  access: 'Open Privacy & Security',
-  chooseAnother: 'Choose another folder',
-  /** The repositories another computer's home found, to pick from. */
-  onHome: (home: string) => ({
-    label: `Repositories on ${home}`,
-    find: `Find a repository on ${home}`,
-    none: `None found where code is usually kept on ${home}.`,
-  }),
-  lookFailed: (home: string) => `Couldn’t look on ${home} just now.`,
-  lookAgain: 'Look again',
-  open: (name: string) => `Open ${name}`,
-  signIn: 'Sign in',
+  page: (home: string = device.this) => words.app.projects.newProjectView.page(home, modKey(keys.enter)),
 }
 
 /** What stopped it, in words, with what puts it right where something does. */
@@ -138,6 +122,8 @@ export function NewProjectView({
     )
   if (draft === null || setup === null) return null
   const go = elsewhere.go
+  // Create, where it brings back a project removed from Althar: said before it is pressed.
+  const back = setup.back === null ? null : text.bringBack(setup.back.name)
   // On another computer's home there's no picker and nothing dropped is there: its folders are those it found.
   const chooseFolder = () => void (home.remote ? undefined : model.choose())
   const pickedOnHome = draft.folders.flatMap((folder) => (folder.came === undefined && folder.found != null ? [folder.found] : []))
@@ -253,7 +239,7 @@ export function NewProjectView({
                 <ErrorLine error={draft.error} onAccess={() => void host.openFolderAccess()} onChoose={chooseFolder} onOpen={onOpen} />
               ),
             })}
-        text={text.page(home.name)}
+        text={back === null ? text.page(home.name) : { ...text.page(home.name), create: () => back, createUnnamed: back }}
       />
       {opening !== null && connections !== undefined && (
         <ConnectDialog model={connections} opening={opening} onClose={() => setOpening(null)} />

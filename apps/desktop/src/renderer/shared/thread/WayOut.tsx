@@ -1,4 +1,5 @@
 import { LinkButton, Problem } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import s from './ThreadBlocks.module.css'
 
@@ -12,11 +13,7 @@ import s from './ThreadBlocks.module.css'
  * agent's own words follow, quieter, only where they say more.
  */
 
-export const wayOutText = {
-  signIn: 'Sign in again',
-  compact: 'Compact',
-  tryAgain: 'Try again',
-}
+export const wayOutText = words.app.conversation.wayOut
 
 /* What an agent says when it is only signed out: Althar's line already says so. */
 const ONLY_SIGNED_OUT =
@@ -25,7 +22,7 @@ const ONLY_SIGNED_OUT =
 /** The agent's own words, where they say more than Althar's plain line for the failure. */
 export const saysMore = (failure: string | undefined, said: string | null | undefined, line?: string): said is string => {
   if (said === undefined || said === null || said.trim() === '') return false
-  const bare = (words: string) => words.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const bare = (one: string) => one.toLowerCase().replace(/[^a-z0-9]+/g, '')
   if (line !== undefined && bare(said) === bare(line)) return false
   return !((failure === 'auth_required' || failure === 'signed_out') && ONLY_SIGNED_OUT.test(said))
 }

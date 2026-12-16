@@ -8,6 +8,7 @@ import { useReadOnIntent } from './data/intent'
 import { useServices } from './data/Services'
 import { staysInPlace } from './features/project/asked'
 import { useOrigins } from './features/task/origin'
+import { FeatureFlagsMenu } from './features/featureFlags/FeatureFlagsMenu'
 import { KeptScreens } from './features/tabs/KeptScreens'
 import { TabsFrame } from './features/tabs/TabsFrame'
 
@@ -17,7 +18,8 @@ import { TabsFrame } from './features/tabs/TabsFrame'
  * home's, a project's or a task's route says which shows. A notification the person clicked
  * opens its thread, wherever the window was. One provider for every
  * tooltip in the window: the first waits, and the next, while the pointer
- * moves along a row of them, shows at once.
+ * moves along a row of them, shows at once. In a build from source, the
+ * Feature flags menu, by its shortcut.
  */
 function Root() {
   const { host } = useServices()
@@ -41,6 +43,8 @@ function Root() {
         <Outlet />
         <KeptScreens />
       </TabsFrame>
+      {/* A build from source's own: the feature flags, by ⌘⌥⇧F. */}
+      <FeatureFlagsMenu />
     </HoverCardProvider>
   )
 }

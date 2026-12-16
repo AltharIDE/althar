@@ -11,6 +11,7 @@ import { coordinatorFolderAt } from '../../../src/workspace/worktrees/coordinato
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
+import { shelve } from '../../../src/workspace/tasks/scratch'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
@@ -190,6 +191,40 @@ describe('install_dependencies, for the coordinator', () => {
 
 describe('run_project and stop_project, for a lead', () => {
   const withQueries = () => Queries.layer.pipe(Layer.provideMerge(runtime()))
+
+  it.live('makes an aside of start_task’s a task, set up, only as its own copy really runs; one put on Scratch stays there', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task, lead: other, coordinator } = yield* taskIn(served())
+      // Run only once its setup has: it fails to start without what the setup writes.
+      yield* (yield* Launches).keep({
+        projectId: project.projectId,
+        run: { command: 'test -f installed.txt && node serve.js', setup: 'echo yes > installed.txt' },
+        actorId: (yield* Instance).personId,
+      })
+      yield* callTool(coordinator, 'start_task', { title: 'Take screenshots', description: 'Look. [lead:wait]', lead: { agent: 'codex' } })
+      const [started] = yield* sql<{ id: string; threadId: string }>`
+        SELECT k.id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id WHERE k.title = 'Take screenshots'`
+      const lead: ToolAccess = { ...other, taskId: started?.id ?? '', threadId: started?.threadId ?? '' }
+      const shelf = (id: string) =>
+        Effect.map(sql<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${id}`, ([row]) => row?.shelf ?? null)
+      assert.strictEqual(yield* shelf(lead.taskId ?? ''), 'scratch')
+      // Nothing that doesn't run its own copy moves it.
+      for (const asked of [{ task: 'gone' }, { run: 'nothing' }, { task: task.taskId, branch: 'main' }])
+        yield* callTool(lead, 'run_project', asked)
+      assert.strictEqual(yield* shelf(lead.taskId ?? ''), 'scratch')
+      assert.match(yield* callTool(lead, 'run_project', {}), /^Running `test -f installed\.txt/)
+      assert.isNull(yield* shelf(lead.taskId ?? ''))
+      yield* until((yield* Launches).ofProject(project.projectId), (runs) => runs[0]?.url != null)
+      yield* callTool(lead, 'stop_project', {})
+
+      // A task put on Scratch on someone's word isn't moved by its lead's install or run.
+      yield* shelve(task.taskId, 'scratch', (yield* Instance).personId)
+      for (const tool of ['run_project', 'install_dependencies'])
+        assert.include(yield* callTool(other, tool, {}), 'an aside never installs', tool)
+      assert.strictEqual(yield* shelf(task.taskId), 'scratch')
+    }).pipe(Effect.provide(withQueries())),
+  )
 
   it.live('refuses stale task targets and stops only the named command before a blank selector stops the rest', () =>
     Effect.gen(function* () {

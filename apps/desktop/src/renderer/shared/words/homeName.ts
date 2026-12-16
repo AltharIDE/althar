@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect, useState } from 'react'
 
 import type { HomeState, HomesHost } from '../../../homes/homes'
@@ -50,6 +51,6 @@ export const useHomeName = (): { readonly remote: boolean; readonly name: string
   const state = useHomeState(host.homes)
   const remote = client.connection !== undefined
   if (!remote) return { remote, name: device.this, title: device.This }
-  const name = state !== null && state.current.kind !== 'local' ? state.current.home.name : 'this home'
-  return { remote, name, title: name === 'this home' ? 'This home' : name }
+  const name = state !== null && state.current.kind !== 'local' ? state.current.home.name : words.app.shared.homeName.thisHome
+  return { remote, name, title: name === words.app.shared.homeName.thisHome ? words.app.shared.homeName.thisHomeTitle : name }
 }

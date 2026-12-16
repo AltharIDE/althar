@@ -78,6 +78,13 @@ const readings: Record<string, FolderReading> = {
   grant_unborn: { kind: 'repository', name: 'fresh', repositories: [UNBORN], project: null },
   grant_files: { kind: 'folder', name: 'tidepool', repositories: [], project: null, empty: false, path: '/Users/me/code/tidepool' },
   grant_empty: { kind: 'folder', name: 'empty', repositories: [], project: null, empty: true, path: '/Users/me/code/empty' },
+  grant_kestrel: {
+    kind: 'repository',
+    name: 'kestrel',
+    repositories: [repo('/Users/me/code/kestrel', null)],
+    project: null,
+    removed: { id: 'p-removed', name: 'kestrel' },
+  },
   grant_halyard: {
     kind: 'repository',
     name: 'gateway',
@@ -327,6 +334,45 @@ describe('a new project from a folder', () => {
     expect(client.openProject).not.toHaveBeenCalled()
     await userEvent.click(screen.getAllByRole('button', { name: 'Open halyard' })[0]!)
     expect(onOpen).toHaveBeenCalledWith('p2')
+  })
+
+  it('says a removed project’s folder brings it back before Create, and brings it back as it was: nothing put on a host, its tracker its own', async () => {
+    const { client, drafts, onCreated } = opened(
+      { listConnections: vi.fn(async () => connected), openProject: vi.fn(async () => ({ ...project, id: 'p-removed' })) },
+      { pickFolders: vi.fn(async () => ['grant_kestrel']) },
+    )
+    await named('Payments')
+    await userEvent.click(way(/^A folder/))
+    await userEvent.click(screen.getByRole('button', { name: 'Choose a folder…' }))
+    // Said at its folder and on the button, before anything is done; nothing to choose of where its code lives or its issues.
+    expect(
+      await screen.findByText('kestrel was removed from Althar. It comes back as it was, with its own name, colour and settings.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Create Payments/ })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Where its code lives' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Issues' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Bring back kestrel/ }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('p-removed'))
+    expect(client.openProject).toHaveBeenCalledWith(expect.objectContaining({ grant: 'grant_kestrel', bringBack: true }))
+    // Its tab is the project's, and the next new project starts afresh; it keeps where its code is, and the tracker it had.
+    expect(drafts.get()?.made).toBe(true)
+    expect(client.publishRepository).not.toHaveBeenCalled()
+    expect(client.setProjectTracker).not.toHaveBeenCalled()
+  })
+
+  it('makes a new project of a removed project’s folder chosen beside another, as the page says', async () => {
+    const { client, draft, onCreated } = opened(
+      { openProject: vi.fn(async () => ({ ...project, id: draft.id })) },
+      { pickFolders: vi.fn(async () => ['grant_kestrel', 'grant_ops']) },
+    )
+    await named('Payments')
+    await userEvent.click(way(/^A folder/))
+    await userEvent.click(screen.getByRole('button', { name: 'Choose a folder…' }))
+    expect((await screen.findAllByText('ops')).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/was removed from Althar/)).toBeNull()
+    await create('Payments')
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(draft.id))
+    expect(client.openProject).toHaveBeenCalledWith(expect.not.objectContaining({ bringBack: true }))
   })
 
   it('says why a folder can’t be had, with what puts it right: Althar not let in, or one inside a repository', async () => {

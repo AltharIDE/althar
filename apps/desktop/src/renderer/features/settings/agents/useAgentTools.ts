@@ -138,8 +138,13 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
       shown(kind, name, null, (row) => ({ ...row, offIn: on ? row.offIn.filter((id) => id !== projectId) : [...row.offIn, projectId] }))
       after(client.setToolInProject({ kind, name, projectId, on }))
     },
+    // The switch turns at once; what it copied or took back shows once the runtime has it and the tools are read again.
+    setSync: (kind, on, takeBack) => {
+      const key = kind === 'server' ? 'serverSync' : 'skillSync'
+      cache.setQueryData<AgentTools>(keys.agentTools(null), (was) => (was === undefined ? was : { ...was, [key]: { ...was[key], on } }))
+      after(client.setToolSync({ kind, on, takeBack }))
+    },
     /* oxlint-disable althar/press-at-once -- Not instant yet: what each changes shows once the runtime has it and the tools are read again. */
-    setSync: (kind, on, takeBack) => after(client.setToolSync({ kind, on, takeBack })),
     keep: (kind, agent, name, out) => after(client.setToolKeptOut({ kind, agent, name, out })),
     pick: (kind, name, way) => after(client.pickToolWay({ kind, name, way })),
     undo: (id) => after(client.undoToolSync({ id })),

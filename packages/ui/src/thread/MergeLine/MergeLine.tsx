@@ -1,5 +1,8 @@
-import type { ReactNode } from 'react'
+import { type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -29,30 +32,9 @@ export interface MergeLineRow {
   reason?: string | undefined
 }
 
-export interface MergeLineText {
-  state: Record<MergeLineState, string>
-  /** The folded line, before the numbers. */
-  merged: string
-  /** Before the branch, where it isn't the default. */
-  into: string
-  /** Read after a link that opens a new tab. */
-  newTab: string
-}
+export type MergeLineText = Words['kit']['thread']['mergeLine']
 
-export const mergeLineText: MergeLineText = {
-  state: {
-    waiting: 'Waiting',
-    checks: 'Checks running',
-    queued: 'In the queue',
-    merging: 'Merging',
-    merged: 'Merged',
-    sent_back: 'Sent back',
-    conflict: 'Conflict',
-  },
-  merged: 'Merged',
-  into: 'Into',
-  newTab: '(opens in a new tab)',
-}
+export const mergeLineText: MergeLineText = words.kit.thread.mergeLine
 
 export type MergeLineProps = RootProps<
   'section',
@@ -96,39 +78,54 @@ function Mark({ state }: { state: MergeLineState }) {
 }
 
 /** The merge line of a branch: each pull request, in order, with where it stands; folded to one line once all have merged. */
-export function MergeLine({ rows, branch, label = 'Merge line', text, className, ...rest }: MergeLineProps) {
+export function MergeLine({ rows, branch, label, text, className, ...rest }: MergeLineProps) {
   const t = { ...mergeLineText, ...text, state: { ...mergeLineText.state, ...text?.state } }
   if (rows.length === 0) return null
   if (rows.every((row) => row.state === 'merged'))
     return (
-      <section aria-label={label} className={cx(s.folded, className)} data-rhythm={Rhythm.Card} {...rest}>
+      <section aria-label={label ?? t.label} className={cx(s.folded, className)} data-rhythm={Rhythm.Card} {...rest}>
         <span className={s.doneMark}>
           <Icon name="check" size={11} />
         </span>
         <span className={s.foldedText}>
-          {t.merged}{' '}
-          {rows.map((row, index) => (
-            <span key={row.number}>
-              {index > 0 && ', '}
-              <Pull href={row.url} t={t}>
-                #{row.number}
-              </Pull>
-            </span>
-          ))}
+          {inOrder(
+            t.merged(
+              rows.map((row, index) => (
+                <span key={row.number}>
+                  {index > 0 && t.separator}
+                  <Pull href={row.url} t={t}>
+                    #{row.number}
+                  </Pull>
+                </span>
+              )),
+            ),
+          )}
           {branch != null && (
             <span className={s.branch}>
               {' '}
-              {t.into} <span className={s.mono}>{branch}</span>
+              {inOrder(
+                t.into(
+                  <span key="branch" className={s.mono}>
+                    {branch}
+                  </span>,
+                ),
+              )}
             </span>
           )}
         </span>
       </section>
     )
   return (
-    <section aria-label={label} className={cx(s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
+    <section aria-label={label ?? t.label} className={cx(s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
       {branch != null && (
         <p className={s.head}>
-          {t.into} <span className={s.mono}>{branch}</span>
+          {inOrder(
+            t.into(
+              <span key="branch" className={s.mono}>
+                {branch}
+              </span>,
+            ),
+          )}
         </p>
       )}
       <ol className={s.rows}>

@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react'
+import { act, cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -8,7 +8,7 @@ import { useAccountSignIn } from '../../../../src/renderer/features/accounts/use
 import { leftOf, stepOf } from '../../../../src/renderer/shared/account/useCloudSignIn'
 import { StartView } from '../../../../src/renderer/features/start/StartView'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
-import { fakeClient, fakeHost } from '../../../fixtures'
+import { accountsOn, fakeClient, fakeHost, featuresHost } from '../../../fixtures'
 import { withServices } from '../../../render'
 import { meetTheDoor } from '../../../welcome'
 
@@ -42,7 +42,7 @@ describe('the door before the welcome', () => {
   it('meets a first run, goes on to the welcome with no account, and isn’t met again', async () => {
     meetTheDoor()
     const client = firstRun()
-    withServices(<Start />, client, fakeHost())
+    withServices(<Start />, client, fakeHost(accountsOn()))
     expect(await screen.findByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeTruthy()
     expect(screen.getByRole('list', { name: 'What an Althar account brings' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /^Use Althar on this Mac/ }))
@@ -51,7 +51,7 @@ describe('the door before the welcome', () => {
 
     // Shown again, the first screen is the welcome, never the door.
     cleanup()
-    withServices(<Start />, client, fakeHost())
+    withServices(<Start />, client, fakeHost(accountsOn()))
     expect(await screen.findByRole('list', { name: 'Steps' })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Welcome to Althar' })).toBeNull()
   })
@@ -60,7 +60,7 @@ describe('the door before the welcome', () => {
     meetTheDoor()
     const opened = vi.spyOn(window, 'open').mockReturnValue(null)
     const client = firstRun([CODE, CODE, { state: 'done', person: MARA }])
-    withServices(<Start />, client, fakeHost())
+    withServices(<Start />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: /^Sign in to Althar/ }))
     // At once, its cells held while the runtime asks the cloud.
     expect(screen.getByRole('heading', { name: 'Finish in your browser', level: 1 })).toBeTruthy()
@@ -78,7 +78,7 @@ describe('the door before the welcome', () => {
   it('stops the sign-in under way when the person goes on with no account', async () => {
     meetTheDoor()
     const client = firstRun([CODE])
-    withServices(<Start />, client, fakeHost())
+    withServices(<Start />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: /^Sign in to Althar/ }))
     expect(await screen.findByText('Code K X 4 2 7 Q')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -96,5 +96,21 @@ describe('a sign-in’s state, as the door draws it', () => {
     expect(stepOf({ state: 'stopped' }, null, 0)).toEqual({ kind: 'stopped' })
     // A newer home's state this window doesn't know: said, never drawn as something it isn't.
     expect(stepOf({ state: 'unknown' }, null, 0).kind).toBe('failed')
+  })
+
+  it('isn’t met while accounts are off, as a release has them: the first run starts at the welcome, asking nothing of the cloud', async () => {
+    meetTheDoor()
+    const client = firstRun()
+    const features = featuresHost({}, true)
+    withServices(<Start />, client, fakeHost({ features }))
+    expect(await screen.findByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Welcome to Althar' })).toBeNull()
+    expect(client.getCloudAccount).not.toHaveBeenCalled()
+    expect(client.startCloudSignIn).not.toHaveBeenCalled()
+    // Not passed, either: a first run with accounts on meets it. Turned on now, the welcome goes on as it is.
+    expect(window.localStorage.getItem('althar.door')).toBeNull()
+    await act(() => features.set?.('accounts', true))
+    expect(screen.getByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeTruthy()
+    expect(client.startCloudSignIn).not.toHaveBeenCalled()
   })
 })

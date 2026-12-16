@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { ClientIdentities } from '../../../src/api/clients/identities'
 import { type RelayStanding, RelayReaches } from '../../../src/api/clients/relayReach'
@@ -66,6 +66,38 @@ describe('reaching a home from anywhere', () => {
       assert.strictEqual((yield* reaches.newKey()).state, 'connecting')
       assert.deepStrictEqual(yield* reaches.set(false), { switchable: true, on: false, state: 'off' })
       assert.deepStrictEqual(told, [true, 'new-key', false])
+    }).pipe(Effect.provide(env)),
+  )
+
+  it.effect('asks again whether a switch may go once its turn comes, refusing one queued behind another as it went off', () =>
+    Effect.gen(function* () {
+      const reaches = yield* RelayReaches
+      const told: Array<boolean> = []
+      const first = yield* Deferred.make<void>()
+      let allowed = true
+      yield* reaches.switchable(
+        {
+          // The first switch waits at the host, as one writing what it keeps does.
+          set: (on) =>
+            Effect.andThen(
+              told.length === 0 ? Deferred.await(first) : Effect.void,
+              Effect.sync(() => void told.push(on)),
+            ),
+          newKey: Effect.void,
+        },
+        { on: false, state: 'off' },
+      )
+      const may = Effect.sync(() => allowed)
+      const one = yield* Effect.forkChild(reaches.set(true, may))
+      yield* Effect.yieldNow
+      const two = yield* Effect.forkChild(Effect.flip(reaches.set(false, may)))
+      yield* Effect.yieldNow
+      // Accounts go off while the second waits its turn.
+      allowed = false
+      yield* Deferred.succeed(first, undefined)
+      yield* Fiber.join(one)
+      assert.strictEqual((yield* Fiber.join(two)).reason, 'Forbidden')
+      assert.deepStrictEqual(told, [true])
     }).pipe(Effect.provide(env)),
   )
 

@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { Outcome, unreachable } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
@@ -34,22 +36,9 @@ const glyph = (outcome: Outcome): IconName => {
   }
 }
 
-export interface SettledRowText {
-  outcome: Record<Outcome, string>
-  task: (task: string) => string
-}
+export type SettledRowText = Words['kit']['board']['settledRow']
 
-export const settledRowText: SettledRowText = {
-  outcome: {
-    [Outcome.Merged]: 'Merged',
-    [Outcome.Done]: 'Done',
-    [Outcome.Answered]: 'Answered',
-    [Outcome.Artifact]: 'Artifact',
-    [Outcome.Knowledge]: 'Knowledge',
-    [Outcome.Abandoned]: 'Abandoned',
-  },
-  task: (task) => `Task ${task}`,
-}
+export const settledRowText: SettledRowText = words.kit.board.settledRow
 
 export type SettledRowProps = RootProps<
   'article',

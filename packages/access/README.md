@@ -1,6 +1,6 @@
 # @althar/access
 
-Who may do what in a shared project, and which setup reaches whom. Althar Cloud and every home that serves an organization run the same code here, so they give the same answer. It is pure: no I/O, no clock of its own (callers pass the time), and nothing about SQLite, Postgres or Electron.
+Who may do what in a shared project, and which setup reaches whom. Althar Cloud and every home that serves an organization run the same code here, so they give the same answer; for projects in the cloud, Althar Cloud's sync service applies the same list a home does. It is pure: no I/O, no clock of its own (callers pass the time), and nothing about SQLite, Postgres or Electron.
 
 The rules are Rust, in [`core/`](core) (the crate `althar-access`). Althar Cloud links the crate; the homes run it as WebAssembly, built from it and checked in here, through the TypeScript under `src/`, which keeps the types and names a home imports. So there is one copy of the rules, not two kept alike.
 
@@ -11,7 +11,7 @@ Its TypeScript is in five folders under `src/`, beside its entry, `index.ts`: `p
 | [permissions/catalog.ts](src/permissions/catalog.ts) | Every permission, by name, with its scope (organization, team or project) and whether it comes as `own` or `any`, changes repositories, or needs the person's own word |
 | [permissions/roles.ts](src/permissions/roles.ts) | The built-in roles: Owner, Admin, Member, Billing manager and Auditor on the organization; View, Contribute, Maintain and Admin on a project; what a team admin may do |
 | [permissions/authorize.ts](src/permissions/authorize.ts) | `authorize`: may this person or service account do this, here? Also what someone reaches on a project, which projects they can see, and whether they hold a seat |
-| [accessList/list.ts](src/accessList/list.ts) | The access list the cloud compiles for one home: teams, functions, people, service accounts, projects and grants |
+| [accessList/list.ts](src/accessList/list.ts) | The access list the cloud compiles for one home, which Althar Cloud's sync service applies too for projects in the cloud: teams, functions, people, service accounts, projects and grants |
 | [accessList/sign.ts](src/accessList/sign.ts) | Signing an access list with Ed25519, and the checks a home runs before keeping one |
 | [setup/setup.ts](src/setup/setup.ts) | Which presets, skills and MCP servers reach one person on one project, from the organization, its teams, the project and the person |
 | [teamwork/overlap.ts](src/teamwork/overlap.ts) | Which other tasks a plan or a running task runs into, by repository and path |

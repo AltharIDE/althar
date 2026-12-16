@@ -1,5 +1,8 @@
 import { type ReactNode, useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -26,58 +29,19 @@ export type { AutomationRunMark, AutomationTone } from './Marks'
  * one is asking the coordinator, or New automation: no form opens in the
  * list. With none yet, the tab says what they are for and offers a few to
  * start from, each opening a new one filled in, with New automation for a
- * blank one. Once all are paused, a band under the head says so with
- * Resume all, and every card is quiet.
+ * blank one. While there are too few to fill a row, the same starters fill
+ * out the rest of it beside the cards, dashed and quiet. Once all are paused,
+ * a band under the head says so with Resume all, and every card is quiet.
  */
 
-export interface AutomationsText {
-  title: string
-  new: string
-  more: string
-  pauseAll: string
-  resumeAll: string
-  /** Every automation is paused: the band's title, and what it means. */
-  allPaused: string
-  allPausedNote: string
-  /** Where they run, while Althar isn't opened at login. */
-  where: string
-  atLogin: string
-  /** Its group, with how many are in it. */
-  scheduled: string
-  /** None yet: what they are for. */
-  emptyTitle: string
-  /** The few to start from. */
-  starters: string
+export interface AutomationsText extends Omit<Words['kit']['screens']['automations'], 'empty'> {
   /** Beside New automation: what to say to the coordinator instead. */
   empty: (example: ReactNode) => ReactNode
-  example: string
-  /** Its last run's line, where it hasn't run. */
-  never: string
-  /** The marks' name. */
-  marks: (n: number) => string
-  /** A mark's words. */
-  mark: (at: string, words: string) => string
 }
 
-export const automationsText: AutomationsText = {
-  title: 'Automations',
-  new: 'New automation',
-  more: 'More',
-  pauseAll: 'Pause all automations',
-  resumeAll: 'Resume all',
-  allPaused: 'Every automation is paused',
-  allPausedNote: 'Runs under way finish.',
-  where: 'Only while Althar is open.',
-  atLogin: 'Open Althar at login',
-  scheduled: 'On a schedule',
-  emptyTitle: 'Nothing runs by itself yet',
-  starters: 'Start from one of these',
-  empty: (example) => <>or ask the coordinator, as in {example}</>,
-  example: '“every weekday at 9, review the new pull requests”',
-  never: 'Hasn’t run yet',
-  marks: (n) => (n === 1 ? 'Its last run' : `Its last ${n} runs`),
-  mark: (at, words) => `${at} · ${words}`,
-}
+const said = words.kit.screens.automations
+
+export const automationsText: AutomationsText = { ...said, empty: (example) => inOrder(said.empty(example)) }
 
 /** An automation as its card on the tab shows it. */
 export interface AutomationTile {
@@ -114,7 +78,7 @@ export type AutomationsProps = RootProps<
     onOpen: (id: string) => void
     /** Opens a new one as its own page: blank, or filled in from a starter. */
     onNew?: (starter?: string) => void
-    /** A few to start from, while there are none. */
+    /** A few to start from: while there are none, and beside the cards while they don't fill a row. */
     starters?: readonly AutomationStarter[]
     /** Every automation is paused. */
     allPaused?: boolean
@@ -191,6 +155,49 @@ function Paused({ onResume, t }: { onResume?: () => void; t: AutomationsText }) 
         </Button>
       )}
     </div>
+  )
+}
+
+/** A row's worth: the cards a row holds at its widest, and so how many make one whole. */
+const ROW = 3
+
+/**
+ * While the person's own don't fill a row, the starters fill out the rest of it, dashed and quiet beside the cards, each
+ * one press from a new one filled in. One already made from a starter, by its name, isn't offered again.
+ */
+function Ideas({
+  automations,
+  starters,
+  onNew,
+}: {
+  automations: readonly AutomationTile[]
+  starters: readonly AutomationStarter[]
+  onNew: (starter?: string) => void
+}) {
+  const room = ROW - automations.length
+  if (room <= 0) return null
+  const made = new Set(automations.map((one) => one.name))
+  return (
+    <>
+      {starters
+        .filter((one) => !made.has(one.name))
+        .slice(0, room)
+        .map((one) => (
+          <button key={one.id} type="button" className={s.idea} onClick={() => onNew(one.id)}>
+            <span className={s.ideaTop}>
+              <span className={s.ideaPlus} aria-hidden="true">
+                <Icon name="plus" size={12} />
+              </span>
+              <span className={s.ideaName}>{one.name}</span>
+            </span>
+            <span className={s.ideaWhen}>
+              <Icon name="clock" size={11} />
+              {one.when}
+            </span>
+            <span className={s.ideaPrompt}>{one.prompt}</span>
+          </button>
+        ))}
+    </>
   )
 }
 
@@ -315,6 +322,7 @@ export function Automations({
               {automations.map((one) => (
                 <Tile key={one.id} one={one} onOpen={onOpen} t={t} />
               ))}
+              {onNew !== undefined && <Ideas automations={automations} starters={starters} onNew={onNew} />}
             </div>
           </section>
         )}

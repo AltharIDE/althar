@@ -1,0 +1,41 @@
+/* over the picture's top corner, on a chip of paper so it reads on any picture; at rest out of sight */
+.save {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  color: var(--t-2);
+  opacity: 0;
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
+}
+/* as the pointer comes over what holds it, while it has keyboard focus, and while it is saving or says how that went */
+:hover > .save,
+.save:focus-visible,
+.save[data-state] {
+  opacity: 1;
+}
+/* its own ground stays solid under the pointer: the button's usual tint is see-through, and the picture would show in it */
+.save:hover:not(:disabled) {
+  background: var(--hover-paper);
+  color: var(--t-1);
+}
+.save:active:not(:disabled) {
+  background: var(--pressed-paper);
+}
+.save[data-state='failed'] {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+@media (hover: none) {
+  .save {
+    opacity: 1;
+  }
+}

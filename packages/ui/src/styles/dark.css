@@ -104,7 +104,7 @@
   --lift-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --lift-dialog: 0 0 0 0.5px rgba(255, 240, 215, 0.09), 0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 48px -20px rgba(0, 0, 0, 0.75);
   --scrim: rgba(0, 0, 0, 0.48);
-  --scrim-dark: rgba(0, 0, 0, 0.8);
+  --scrim-dark: rgb(8, 8, 9);
   --lift-2: 0 1px 2px rgba(0, 0, 0, 0.36), 0 4px 10px -6px rgba(0, 0, 0, 0.5);
   --lift-pop: 0 0 0 0.5px rgba(255, 240, 215, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 24px -12px var(--shadow);
   --traffic: #4c4841;

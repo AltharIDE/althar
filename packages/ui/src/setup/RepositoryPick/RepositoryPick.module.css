@@ -88,6 +88,10 @@
   background: var(--n-3);
   box-shadow: none;
 }
+.list li + li .repo:active,
+.repo:active {
+  background: var(--pressed-paper);
+}
 .repo:has(:focus-visible) {
   outline: 1.5px solid var(--signal);
   outline-offset: -1.5px;

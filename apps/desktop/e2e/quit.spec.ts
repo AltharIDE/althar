@@ -65,8 +65,10 @@ test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway 
   // Opened again, nothing waits on the person: Althar carries the task on from where it was stopped.
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
-    await expect(page.getByText('Nothing needs you')).toBeVisible()
-    await expect(page.getByText('1 task moving in 1 project.')).toBeVisible()
+    await expect(
+      page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
+    ).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
   } finally {
     await quitAnyway(electronApp, child)
   }
@@ -136,14 +138,18 @@ test('Keep working in the background closes the windows and leaves the lead work
     // Opened again, as from the dock, the lead is still at work: nothing was stopped.
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const again = await mainWindow(electronApp)
-    await expect(again.getByText('1 task moving in 1 project.')).toBeVisible()
+    await expect(
+      again.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
+    ).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
     // Reopening doesn't forget the choice: close again, then return to work with no extra Quit question.
     await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const reopened = await mainWindow(electronApp)
-    await expect(reopened.getByText('1 task moving in 1 project.')).toBeVisible()
+    await expect(
+      reopened.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
+    ).toBeVisible()
     await expect(reopened.getByRole('dialog')).toHaveCount(0)
   } finally {
     await quitAnyway(electronApp, child)

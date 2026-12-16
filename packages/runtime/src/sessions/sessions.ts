@@ -10,7 +10,7 @@ import type { Accepting } from './input/admission'
 import { syncIo } from '../agents/tools/agentTools'
 import { Artifacts } from '../store/artifacts/artifacts'
 import { Background } from '../kit/background/background'
-import { bringBackFor } from '../workspace/worktrees/bringBack'
+import { foldersBackFor } from '../workspace/worktrees/local'
 import { keepComments } from '../store/threads/canvasComments'
 import { touchTask } from '../store/threads/cards'
 import { coordinatorRow, forgetItems } from '../store/threads/chatView'
@@ -40,7 +40,6 @@ import { makeKeyedLock } from '../kit/background/keyedLock'
 import {
   type LeftRunning,
   QUIET_FOR,
-  type ShownLeftRunning,
   TRAILS_FOR,
   WAKE_FOR,
   addressOf,
@@ -56,7 +55,7 @@ import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/lim
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
-import { Live } from '../store/instance/live'
+import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
 import { Permissions } from '../policy/permissions/permissions'
@@ -82,6 +81,7 @@ import {
   IDLE_EVERY,
   PORTS_EVERY,
   type Running,
+  type RunningSummary,
   SERVING_EVERY,
   SERVING_TRIES,
   type Store,
@@ -97,8 +97,10 @@ import {
   passedOnOf,
   settleEffort,
   startIn,
+  summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
+import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
 import { type StandIn, isBack, standInOf } from './standIn'
@@ -329,8 +331,8 @@ export class Sessions extends Context.Service<
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
-    /** Stops the turn running, if there is one; the session waits for what comes next. */
-    interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
+    /** Stops the turn running, if there is one, saying who stops it; the session waits for what comes next. */
+    interrupt(threadId: string, by?: TurnStopper, background?: boolean): Effect.Effect<void, NoSession>
     /** Stops the thread's session, after ending its turn. */
     stop(threadId: string): Effect.Effect<void, NoSession>
     /** Stops a command the thread's session left running; it goes from the list. Nothing, where the session or the command is gone already. */
@@ -346,30 +348,7 @@ export class Sessions extends Context.Service<
      */
     quiet<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A | null, E, R>
     /** The session running on a thread, if there is one. */
-    running(threadId: string): Effect.Effect<
-      Option.Option<{
-        readonly sessionId: string
-        readonly agentId: string
-        readonly accountId: string
-        readonly turnRunning: boolean
-        /** When the turn running started, in milliseconds; null between turns. */
-        readonly turnStartedAt: number | null
-        /** When its last turn ended, in milliseconds; null before its first. */
-        readonly turnEndedAt: number | null
-        /** The agent's process, where it runs as one. */
-        readonly pid: number | null
-        /** How full its context is, in tokens, as the agent last said; null until it says. */
-        readonly context: { readonly used: number; readonly size: number } | null
-        /** It is being stopped: on its way out, not one to carry on with. */
-        readonly stopping: boolean
-        /** What it left running in the background. */
-        readonly background: ReadonlyArray<ShownLeftRunning>
-        /** Who leads from its next turn, where `changeLead` changed that. */
-        readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
-        /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
-        readonly usageOut?: { readonly agentId: string; readonly accountId: string; readonly until: string }
-      }>
-    >
+    running(threadId: string): Effect.Effect<Option.Option<RunningSummary>>
     /**
      * A switch or a fresh session taking the thread over, from its start until the new session holds the thread, even where
      * the one going out has already let it go: who leads its first turn, as the switch asked and as picked meanwhile. A
@@ -487,6 +466,14 @@ export class Sessions extends Context.Service<
      * folder, handed the work so far. Nothing where no session is: the next starts there anyway.
      */
     moved(threadId: string, lead?: { readonly model?: string; readonly effort?: string }): Effect.Effect<void>
+    /**
+     * Holds the thread's turns while its task moves between the home and a worker, so none starts in the folder the move
+     * brings home and closes: `turn` where one runs now (the move waits for it to end), `held` where it is held now, `none`
+     * where no session holds the thread. What is said meanwhile waits; `moveDone` lets it go where the task is then.
+     */
+    holdForMove(threadId: string): Effect.Effect<'turn' | 'held' | 'none'>
+    /** A move held for (`holdForMove`) is over, made or not: what waits is taken up, where the task is now. */
+    moveDone(threadId: string): Effect.Effect<void>
     /** The project's code host moved, as Althar saw: its coordinator's copies are fetched again (DEV-324). */
     hostMoved(projectId: string): Effect.Effect<void>
   }
@@ -607,6 +594,7 @@ export class Sessions extends Context.Service<
       // Sessions live in a scope of their own, closed only after the finalizer below has stopped each one and recorded it.
       const sessionsScope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const threads = new Map<string, Running>()
+      const threadMoves = makeThreadMoves(threads)
       // A flush that meets an idle retirement starts the last coordinator again once its lifecycle lock is free.
       const retired = new Set<string>()
       let wakeRetired: (threadId: string) => Effect.Effect<void> = () => Effect.void
@@ -953,7 +941,10 @@ export class Sessions extends Context.Service<
           if (abandoned !== undefined) return yield* new TaskRefused({ taskId: abandoned.taskId, why: 'abandoned' })
         })
 
-      const loadThread = (threadId: string, { restoreFolders = true }: { restoreFolders?: boolean } = {}) =>
+      const loadThread = (
+        threadId: string,
+        { restoreFolders = true, reuseCoordinatorCopies = false }: { restoreFolders?: boolean; reuseCoordinatorCopies?: boolean } = {},
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [kind] = yield* sql<{ kind: string; projectId: ProjectId; projectName: string }>`
@@ -964,9 +955,10 @@ export class Sessions extends Context.Service<
           // A helper works in the worktree of the change it was handed, not a reviewer's copy.
           const helped = kind?.kind === 'step' ? yield* helperThreadOf(threadId) : undefined
           if (helped !== undefined) return helped
-          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056).
+          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056); so
+          // does a Local task's, of a project brought back, whose checkout went back as the project was removed (DEV-108).
           if (restoreFolders && kind !== undefined && kind.kind !== 'coordinator') {
-            const back = yield* bringBackFor(threadId, instance.systemId)
+            const back = yield* foldersBackFor(threadId, instance.systemId)
             if (back !== null) yield* setups.begin(back)
           }
           if (kind?.kind === 'coordinator')
@@ -975,7 +967,7 @@ export class Sessions extends Context.Service<
               threadId,
               projectId: kind.projectId,
               projectName: kind.projectName,
-              folder: yield* freshCopies(kind.projectId),
+              folder: yield* freshCopies(kind.projectId, reuseCoordinatorCopies),
             } satisfies ThreadContext as ThreadContext
           // The task's repositories, each in its worktree here, the first first.
           const repositories = yield* sql<TaskRepository>`
@@ -1002,13 +994,8 @@ export class Sessions extends Context.Service<
                 return { ...repository, worktree, baseCommit: yield* reviewBaseOf(worktree, target, repository.baseCommit) }
               }),
             )
-            return {
-              role: 'reviewer',
-              threadId,
-              ...task,
-              repositories: copies,
-              cwd: startIn(copies),
-            } satisfies ThreadContext as ThreadContext
+            const copied = { role: 'reviewer' as const, threadId, ...task, repositories: copies, cwd: startIn(copies), leads: repositories }
+            return copied satisfies ThreadContext as ThreadContext
           }
           return {
             role: 'task',
@@ -2483,7 +2470,7 @@ export class Sessions extends Context.Service<
             const since = input.stopsSince ?? stopsOf(input.threadId)
             if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
             yield* notAbandoned(input.threadId)
-            const thread = yield* loadThread(input.threadId)
+            const thread = yield* loadThread(input.threadId, { reuseCoordinatorCopies: input.about === 'limit' })
             const entry = yield* (yield* Agents).get(input.agentId)
             const previous = threads.get(input.threadId)
             const from = previous?.entry.definition.name
@@ -3803,23 +3790,15 @@ export class Sessions extends Context.Service<
         switchAgent: (input) => run(switchAgent(input)),
         leaveAgent: (agentId) => run(leaveAgent(agentId)),
         hostMoved: (projectId) => run(hostMoved(projectId)),
-        moved: (threadId, lead) =>
-          Effect.sync(() => {
-            const running = threads.get(threadId)
-            if (running === undefined) return
-            running.moved = true
-            // A model picked for where it went is the fresh session's: a pick for its next turn here goes with it.
-            if (lead !== undefined) {
-              running.movedLead = lead
-              if (running.nextLead?.agentId === running.entry.definition.id) running.nextLead = undefined
-            }
-          }),
+        ...threadMoves,
         interrupt: (threadId, by, background = false) =>
           Effect.suspend(() => {
             const running = threads.get(threadId)
             if (running === undefined) return Effect.fail(new NoSession({ threadId }))
-            // The person's stop, of a turn running: its end says so in the thread.
-            if (by === 'person' && running.turnRunning) running.stoppedByPerson = true
+            // Who stops a turn running: its end says so, and the person's stop in the thread. The first stop's cancellation is
+            // the one the agent answers, so a stop asked while it is still answering it (the person's Stop after a stall's,
+            // or the other way about) never takes its cause.
+            if (by !== undefined && running.turnRunning && running.stoppedBy === undefined) running.stoppedBy = by
             // Asked to stop before the prompt has reached the agent, there is nothing to cancel yet: the agent would take
             // the stop for the turn before this one, or lose it, while its prompt goes on. Wait until it has the prompt.
             const sent = running.promptSent
@@ -3874,22 +3853,7 @@ export class Sessions extends Context.Service<
         running: (threadId) =>
           Effect.sync(() => {
             const running = threads.get(threadId)
-            return running === undefined
-              ? Option.none()
-              : Option.some({
-                  sessionId: running.sessionId,
-                  agentId: running.entry.definition.id,
-                  accountId: running.account.id,
-                  turnRunning: running.turnRunning,
-                  turnStartedAt: running.turnRunning ? running.turnStartedAt : null,
-                  turnEndedAt: running.turnEndedAt,
-                  pid: running.connection.process?.pid ?? null,
-                  context: running.context,
-                  stopping: running.stopping,
-                  background: [...running.background.values()].map(shownOf),
-                  ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
-                  ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
-                })
+            return running === undefined ? Option.none() : Option.some(summaryOf(running))
           }),
         handingOver: (threadId) =>
           Effect.sync(() => {

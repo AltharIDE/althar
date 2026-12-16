@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import type { Duplex } from 'node:stream'
 
 import {
@@ -32,7 +32,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
 import { endingLine, printedMore, readable, servingAt, uncoloured } from './leftRunning'
-import { RUN, WORK, workOf } from '../../kit/machine/machine'
+import { composeEnvOf, RUN, WORK, workOf } from '../../kit/machine/machine'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Live } from '../../store/instance/live'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -40,7 +40,7 @@ import { shortCommand } from '../../policy/rules/shellCommands'
 import { lineOf, type RunCommand, runOf, type Script, scriptsIn, setupIn } from '../../kit/machine/runCommand'
 import { endedHow, installedAsLocked, runSpec } from './runProcess'
 import { originsOf, shotOf, shotWords, VIEWPORT } from '../../store/artifacts/screenshots'
-import { ASIDE_BUILDS, onScratch } from '../tasks/scratch'
+import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { Setups } from './setups'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
@@ -279,6 +279,8 @@ export class Launches extends Context.Service<
       {
         readonly path: string
         readonly where: string
+        /** What its shell is told beside what it inherits: in a task's own worktree, the stack its folder names. */
+        readonly env?: Readonly<Record<string, string>>
         /** The task works on a worker: its terminal opens in its folder there, opened for it where nothing holds it. */
         readonly worker?: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>
       },
@@ -352,6 +354,57 @@ export class Launches extends Context.Service<
       const config = yield* RuntimeConfig
       const toolServer = yield* ToolServer
       const fetches = yield* Fetches
+      // How a task's folder opens on its worker for its branch to go up from there (ADR-103), as a command's would.
+      config.workers?.openingOn?.((worktree) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [task] = yield* sql<{ taskId: string; projectId: string }>`
+              SELECT w.task_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (task === undefined) return null
+            const workerId = yield* taskWorker(task.taskId)
+            if (workerId === null) return null
+            return yield* workerRunOpening({
+              setups,
+              platform: config.workers,
+              projectId: task.projectId,
+              taskId: task.taskId,
+              workerId,
+              toolPort: toolServer.port,
+              deviceId: instance.deviceId,
+            })
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            provide,
+          ),
+        ),
+      )
+      // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
+      config.workers?.setAsideOn?.((kept) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [lead] = yield* sql<{ threadId: string; projectId: string }>`
+              SELECT h.id AS thread_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
+              WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (lead === undefined) return
+            const name = workerCalled(config.workers, lead.projectId, kept.workerId)
+            const folder = kept.directory === '' ? 'task’s folder' : `task’s ${kept.directory} folder`
+            const had = `The ${folder} there had changes that never came here, as after a crash or a forced stop.`
+            yield* addItem({ projectId: lead.projectId as ProjectId, threadId: lead.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Work only ${name} had was set aside`,
+              description:
+                kept.came === true
+                  ? `${had} All of them are kept, here and there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} to bring them back.`
+                  : `${had} All of them are kept there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} on ${name} to bring them back. They couldn’t come here: ${kept.came.why}`,
+            })
+          }).pipe(Effect.ignore, provide),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()
@@ -655,7 +708,7 @@ export class Launches extends Context.Service<
                   Effect.gen(function* () {
                     const sql = yield* SqlClient.SqlClient
                     // An aside's copy is never set up, so nothing of the project runs from it: running it makes it a task (store/threads/cards.ts).
-                    if (input.taskId !== null && (yield* onScratch(input.taskId))) return yield* launchRefused({ why: 'aside' })
+                    if (input.taskId !== null && (yield* buildsAs(input.taskId)) === 'never') return yield* launchRefused({ why: 'aside' })
                     // A task's folder is set up before anything runs from it, however it came back: here, or as it opened, or before (ADR-056).
                     const workerId = input.taskId === null ? null : yield* taskWorker(input.taskId)
                     const platform = workerId === null ? process.platform : 'linux'
@@ -707,6 +760,11 @@ export class Launches extends Context.Service<
                     const folder = within(binding, at)
                     const run = runOfKept(chosen.kept, binding, at, platform)
                     if (run === null) return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name] })
+                    // An aside of start_task's that really runs is a task from here, its copy set up first.
+                    if (input.taskId !== null && (yield* buildsAs(input.taskId)) === 'becomes') {
+                      yield* becomeTask(input.taskId)
+                      if (workerId === null) yield* setups.ready(input.taskId)
+                    }
                     // Where it runs, in words: what the task is, or the branch its copy is of, which may be the one before Work toward moved.
                     const [task] =
                       input.taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${input.taskId}`
@@ -741,6 +799,50 @@ export class Launches extends Context.Service<
           }
           yield* cleanUp(copy, 'a copy of a branch a run ran from')
         })
+
+      /**
+       * What starts in a folder of a task's own worktree is told the Compose stack the task's folder names, as its setup,
+       * its agents and its teardown are (kit/machine/machine.ts); nothing in the person's checkout, Local, or another
+       * tool's folder.
+       */
+      const stackIn = (taskId: string | null, folder: string) =>
+        Effect.gen(function* () {
+          if (taskId === null) return {}
+          const sql = yield* SqlClient.SqlClient
+          const own = yield* sql<{ path: string }>`
+            SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
+              AND made_by IS NULL AND state = 'ready'`
+          const found = own.find(({ path }) => folder === path || folder.startsWith(path + sep))
+          return found === undefined ? {} : composeEnvOf(dirname(found.path))
+        })
+
+      /**
+       * A run on a worker that didn't start there, as its card says it in the thread it was asked for in: failed, with why as
+       * its last line, beside Run again, rather than said only once where the person pressed Run.
+       */
+      const refusedOnWorker = (
+        input: { readonly id: string; readonly projectId: string; readonly taskId: string | null; readonly threadId: string | null },
+        shown: { readonly kept: Kept; readonly where: string; readonly command: string },
+        error: unknown,
+      ) =>
+        input.threadId === null || !(error instanceof LaunchRefused) || !error.code.why.startsWith('worker')
+          ? Effect.void
+          : Effect.gen(function* () {
+              const at = yield* timestamp
+              yield* addItem({ projectId: input.projectId as ProjectId, threadId: input.threadId! }, 'run', {
+                launchId: input.id,
+                taskId: input.taskId,
+                branch: null,
+                ref: null,
+                runnableId: shown.kept.id,
+                name: shown.kept.name ?? shortCommand(shown.command),
+                where: shown.where,
+                command: shown.command,
+                url: null,
+                startedAt: at,
+                ended: { at, code: null, stopped: false, last: error.message },
+              })
+            }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not post a run’s card', cause)))
 
       /**
        * Starts a run in a folder, Althar's own process: recorded before it is
@@ -785,10 +887,15 @@ export class Launches extends Context.Service<
             const copy = input.copy
             const copyDirectory = copy === null || copy === folder ? directory : yield* Effect.tryPromise(() => stat(copy))
             const line = lineOf(run)
-            // Whose work it is, in its environment, so all it starts is counted as that work's however it runs (read/usage/machineLoad.ts).
+            // Whose work it is, in its environment, so all it starts is counted as that work's however it runs (read/usage/machineLoad.ts);
+            // in a task's own worktree, the stack its folder names; not in a copy of a branch.
             const spec = runSpec(
               line,
-              { [RUN]: id, [WORK]: workOf({ kind: 'run', projectId: input.projectId, taskId: input.taskId }) },
+              {
+                [RUN]: id,
+                [WORK]: workOf({ kind: 'run', projectId: input.projectId, taskId: input.taskId }),
+                ...(worker !== undefined || copy !== null ? {} : yield* stackIn(input.taskId, folder)),
+              },
               worker === undefined ? process.platform : 'linux',
             )
             // Recorded before it is spawned, so a crash in between leaves a trace to reconcile.
@@ -980,7 +1087,10 @@ export class Launches extends Context.Service<
                     }),
               ),
             )
-          }),
+          }).pipe(
+            // Refused on its worker: its card says why, failed, beside Run again.
+            Effect.tapError((error) => refusedOnWorker(input, { kept: input.kept, where: input.where, command: input.run.command }, error)),
+          ),
         )
 
       /**
@@ -1679,8 +1789,8 @@ export class Launches extends Context.Service<
           said(
             provide(
               Effect.gen(function* () {
-                // An aside's lead runs nothing, its own copy, a task's worktree or a branch's: each is set up to run (an install).
-                if (access.role === 'lead' && access.taskId !== null && (yield* onScratch(access.taskId)))
+                // The lead of an aside that never builds runs nothing, its own copy, a task's worktree or a branch's: each is set up to run (an install).
+                if (access.role === 'lead' && access.taskId !== null && (yield* buildsAs(access.taskId)) === 'never')
                   return yield* new ToolRefused({ message: ASIDE_BUILDS })
                 if ([asked.task, asked.branch, asked.pull_request].filter((one) => one !== undefined).length > 1)
                   return yield* new ToolRefused({ message: 'Give one of task, branch or pull_request.' })
@@ -1785,6 +1895,7 @@ export class Launches extends Context.Service<
         name: 'screenshot',
         roles: POOL,
         inHelper: true,
+        inChat: true,
         description: `Takes a screenshot of any HTTP or HTTPS web page, including a dev server or Storybook on localhost, and gives it back to you as a picture, at 1×. Althar draws it itself, headless, outside your sandbox, so use it rather than starting a browser yourself. The viewport is ${VIEWPORT.width}×${VIEWPORT.height} without width and height; full_page takes the whole page, as tall as it is; selector takes only the first element a CSS selector finds. It waits for the page to load, not for what it fetches after: for a page that fills in later, take it again. Each picture stays in your context, so take only what you need to see.`,
         input: {
           type: 'object',
@@ -1899,7 +2010,7 @@ export class Launches extends Context.Service<
               if (launch?.workerId != null && ofTask === null)
                 return yield* launchRefused({ why: 'worker_no_task', worker: workerNameOf(launch.workerId) })
               if (launch !== undefined && launch.workerId == null && existsSync(launch.folder))
-                return { path: launch.folder, where: launch.where }
+                return { path: launch.folder, where: launch.where, env: yield* stackIn(launch.taskId, launch.folder) }
               const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
               if (onWorker !== null && ofTask !== null) {
                 const places = yield* placesOf(projectId, ofTask, undefined)
@@ -1940,10 +2051,8 @@ export class Launches extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const [task] = taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${taskId}`
               // A finished task's folder that was removed opens in its repository's own folder, as its runs say (ADR-056).
-              return {
-                path: within(place.binding, existsSync(place.root) ? place.root : place.binding.repository),
-                where: task?.title ?? place.binding.name,
-              }
+              const path = within(place.binding, existsSync(place.root) ? place.root : place.binding.repository)
+              return { path, where: task?.title ?? place.binding.name, env: yield* stackIn(taskId, path) }
             }),
           ),
         processes: () =>

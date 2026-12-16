@@ -54,11 +54,11 @@ const projectAt = (section: string) => {
 
 describe('a window on another computer’s home', () => {
   it.each([
-    ['general', 'Name'],
+    ['general', 'Where it lives'],
     ['tasks', 'New tasks start in'],
     ['rules', 'Rules'],
     ['code', 'Repositories'],
-    ['running', 'What it runs'],
+    ['running', 'What Run starts'],
     ['notes', 'Notes'],
   ])('shows and changes the project’s %s on the home, as this computer’s window does', async (section, shown) => {
     projectAt(section)
@@ -66,6 +66,28 @@ describe('a window on another computer’s home', () => {
     await settled()
     expect(screen.queryByText(CANT)).toBeNull()
     expect(screen.queryByText(/stays? on runner-1 for now|Update runner-1/)).toBeNull()
+  })
+
+  it('shows the person’s instructions for the project on the home as they stand, held', async () => {
+    projectAt('instructions')
+    expect((await screen.findAllByText('For this project')).length).toBeGreaterThan(0)
+    expect(await screen.findByText(CANT)).toBeTruthy()
+  })
+
+  it('shows the person’s instructions for every project on the home as they stand, held', async () => {
+    const fake = onHomeWindow()
+    function Page() {
+      return <SettingsPage start={useStart({ recheck: true })} section="instructions" onSection={() => {}} />
+    }
+    render(
+      <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+        <Page />
+      </ServicesProvider>,
+    )
+    expect((await screen.findAllByText('For every project')).length).toBeGreaterThan(0)
+    expect(await screen.findByText(CANT)).toBeTruthy()
+    await settled()
+    expect(fake.client.getInstructions).toHaveBeenCalled()
   })
 
   it('changes the project’s rules on the home, loosening them too, as this computer’s window does', async () => {
@@ -78,7 +100,9 @@ describe('a window on another computer’s home', () => {
 
   it('names the home, not this Mac, where the project’s repositories are', async () => {
     projectAt('code')
-    expect(await screen.findByText('On runner-1')).toBeTruthy()
+    // The repositories here are listed as on the home, never on this Mac.
+    expect(await screen.findByRole('list', { name: 'On runner-1' })).toBeTruthy()
+    expect(screen.queryByRole('list', { name: /this Mac/ })).toBeNull()
     expect(screen.queryByText(/On this Mac/)).toBeNull()
   })
 
@@ -168,7 +192,8 @@ describe('a window on another computer’s home', () => {
         </ServicesProvider>,
       )
       const phones = await within(screen.getByRole('main')).findByRole('region', { name: 'Phones' })
-      expect(within(phones).queryByRole('button', { name: 'Pair a phone…' }) !== null).toBe(pairs)
+      // Where it may pair: a tile to pair one, as none is paired yet.
+      expect(within(phones).queryByRole('button', { name: /^Pair a phone/ }) !== null).toBe(pairs)
       if (pairs) await waitFor(() => expect(fake.client.listClientDevices).toHaveBeenCalled())
       else {
         expect(within(phones).getByText('Pair and remove devices from a window over SSH, or on the home itself.')).toBeTruthy()

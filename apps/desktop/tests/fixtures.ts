@@ -1,4 +1,5 @@
 import { isoAfter } from '@althar/testing'
+import { ALL_OFF, type FeatureFlag, type FeatureFlags } from '../src/main/preferences/featureFlags'
 import type {
   HostReach,
   HostRepository,
@@ -21,6 +22,7 @@ import type {
   HeardAutomationView,
   HomeSnapshot,
   InstalledSkill,
+  Instructions,
   Load,
   PlanUsage,
   Picture,
@@ -1130,6 +1132,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
   const starts = new Set<() => void>()
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
+    listAgentCommands: vi.fn(async () => ({ started: false, said: false, commands: [] })),
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
@@ -1195,6 +1198,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),
@@ -1206,7 +1221,10 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
+    getPins: vi.fn(async (): Promise<ReadonlyArray<string>> => []),
     getOlderSettled: vi.fn(async () => []),
+    // A project made in the spring, with nothing merged yet.
+    getProjectPulse: vi.fn(async () => ({ since: '2026-03-02T09:00:00.000Z', days: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [
@@ -1341,6 +1359,11 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
     getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
+    // The person's instructions: none, for every project and the project.
+    getInstructions: vi.fn(async ({ projectId }: { readonly projectId?: string } = {}): Promise<ReadonlyArray<Instructions>> => [
+      { scope: 'everywhere', body: '', changedAt: null },
+      ...(projectId === undefined ? [] : [{ scope: 'project' as const, body: '', changedAt: null }]),
+    ]),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({
       ...withChange(projectRules, change),
@@ -1454,6 +1477,32 @@ export const fakePagesHost = (overrides: Partial<PagesHost> = {}): PagesHost => 
   onClosed: () => () => {},
   ...overrides,
 })
+
+/** The feature flags as a host hands them, each off unless given: `set` only where it is a build from source's (`dev`). */
+export const featuresHost = (flags: Partial<FeatureFlags> = {}, dev = false): NonNullable<Host['features']> => {
+  let now: FeatureFlags = { ...ALL_OFF, ...flags }
+  const listeners = new Set<(flags: FeatureFlags) => void>()
+  return {
+    // Copied each time, as the preload's contextBridge hands it over.
+    now: () => ({ ...now }),
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    ...(dev
+      ? {
+          set: vi.fn(async (flag: FeatureFlag, on: boolean) => {
+            now = { ...now, [flag]: on }
+            for (const listener of listeners) listener(now)
+            return now
+          }),
+        }
+      : {}),
+  }
+}
+
+/** A host with the person's Althar account on, as a build from source with its feature flag on hands it. */
+export const accountsOn = (): Partial<Host> => ({ features: featuresHost({ accounts: true }) })
 
 export const fakeHost = (overrides: Partial<Host> = {}): Host => ({
   ...keptPreferences(),

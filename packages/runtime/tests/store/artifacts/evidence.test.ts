@@ -292,6 +292,16 @@ describe('the evidence a reviewer reads', () => {
       assert.strictEqual(run.at(-2), 'test 1999 ok')
       assert.strictEqual(run.at(-1), '(exit 1)')
       assert.strictEqual(readFileSync(join(folder, '3-log.txt'), 'utf8'), '$ tail -n 1 server.log\nlistening on 5173')
+      // A reviewer that may run on the task's worker, which can't open what is written here: each output in the brief itself,
+      // and a picture said to be on the home.
+      const away = yield* evidenceForReview(threadId, folder, true)
+      assert.include(
+        away,
+        `- screenshot: After: ${join(folder, '1-after-shot-.png')}, on the home (where you run on the task's worker, you can't open it)`,
+      )
+      assert.include(away, '- log: Server log (`tail -n 1 server.log`):\n\n```\n$ tail -n 1 server.log\nlistening on 5173\n```\n')
+      assert.include(away, 'test 1999 ok\n(exit 1)\n```')
+      assert.notInclude(away, join(folder, '2-test_run.txt'))
     }).pipe(Effect.provide(runtime())),
   )
 
