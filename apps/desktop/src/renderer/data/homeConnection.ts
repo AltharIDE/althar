@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { DomMessagePort } from '@althar/contracts'
 
 import type { HomeState } from '../../homes/homes'
@@ -12,7 +13,7 @@ import type { Host } from './Services'
 export const hostForHome = (host: Host, state: HomeState): Host => {
   if (state.current.kind === 'local') return host
   const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
-  const unavailable = () => Promise.reject(new Error('File transfers and local previews are not available on this connection.'))
+  const unavailable = () => Promise.reject(new Error(words.app.shared.homeConnection.unavailable))
   return {
     ...native,
     pickFolder: unavailable,
@@ -83,8 +84,8 @@ export const receiveHomeConnection = async (
         stop(
           new Error(
             state.current.kind !== 'local'
-              ? 'The home did not connect. Check its service and network connection.'
-              : 'The runtime didn’t start.',
+              ? words.app.shared.homeConnection.didNotConnect
+              : words.app.shared.homeConnection.runtimeDidNotStart,
           ),
         ),
       milliseconds,
@@ -96,16 +97,17 @@ export const receiveHomeConnection = async (
       off =
         host.homes?.onState((state) => {
           if (state.current.kind !== 'local' && state.connection === 'disconnected')
-            reject(new Error(state.problem ?? 'The home disconnected.'))
+            reject(new Error(state.problem ?? words.app.shared.homeConnection.disconnected))
         }) ?? (() => {})
     })
     state = (await Promise.race([host.homes?.state(), failed, stopped])) ?? state
-    if (state.current.kind !== 'local' && state.connection === 'disconnected') throw new Error(state.problem ?? 'The home disconnected.')
+    if (state.current.kind !== 'local' && state.connection === 'disconnected')
+      throw new Error(state.problem ?? words.app.shared.homeConnection.disconnected)
     if (state.current.kind !== 'local') deadline(60_000)
     const port = await Promise.race([given, failed, stopped])
     const home = (await Promise.race([host.homes?.state(), failed, stopped])) ?? state
     if (home.current.kind !== 'local' && (home.connection !== 'connected' || home.identity === undefined))
-      throw new Error('The home did not establish a verified connection.')
+      throw new Error(words.app.shared.homeConnection.unverified)
     opened = true
     return { port, home }
   } finally {

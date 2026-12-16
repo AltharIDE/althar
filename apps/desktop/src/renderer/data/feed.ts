@@ -134,6 +134,8 @@ const wholeReads = (cache: QueryClient, event: Changed): ReadonlyArray<Due> => [
   ...(PROJECTS.has(event.aggregateType) ? [{ key: keys.projects, offScreen: false }] : []),
   ...(HOME.has(event.aggregateType) ? [{ key: keys.home, offScreen: false }] : []),
   ...(event.projectId !== null && BOARD.has(event.aggregateType) ? [{ key: keys.board(event.projectId), offScreen: false }] : []),
+  // Its merged work by day, which a task merging changes, only while its settings show it.
+  ...(event.projectId !== null && event.aggregateType === 'card' ? [{ key: keys.pulse(event.projectId), offScreen: false }] : []),
   // The connections, which say where each project's code is: a connection, or a project's repositories, name or removal.
   ...(CONNECTIONS.has(event.aggregateType) ? [{ key: keys.connections, offScreen: true }] : []),
   // The skills each lead is given, as a window changes them: so every other window shows them too.

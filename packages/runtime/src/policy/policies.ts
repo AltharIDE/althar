@@ -333,12 +333,17 @@ export const startingRules = (defaults: NewProjectDefaults): ProjectRules => {
   return Object.keys(chosen).length === 0 ? FIRST : { ...FIRST, ...chosen, source: 'defaults' }
 }
 
-/** A new project's first rules, from what the person chose for new projects; later changes are the project's own. */
-export const seedRules = (projectId: ProjectId) =>
+/**
+ * A new project's first rules, from what the person chose for new projects; later changes are the project's own. This
+ * computer's place for chats with no project (`place`) has everything allowed, whatever they chose: its chats work on the
+ * computer as the person can, and what can't be undone, as deleting or moving away what isn't theirs, still asks.
+ */
+export const seedRules = (projectId: ProjectId, place?: 'computer') =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const defaults = yield* newProjectDefaultsOf
-    yield* insertRevision(projectId, 1, startingRules(defaults), instance.systemId)
+    const rules = startingRules(defaults)
+    yield* insertRevision(projectId, 1, place === 'computer' ? { ...rules, allowEverything: true } : rules, instance.systemId)
   })
 
 export class Policies extends Context.Service<

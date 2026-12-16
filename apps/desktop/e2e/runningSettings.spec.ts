@@ -10,12 +10,13 @@ import { launch, openFirstProject, projectSettings } from './support'
 
 /*
  * A project's Settings › Running with a long list, in a real window: dozens
- * of labs and prototypes added from package.json, the list searched and cut
- * to its first few, light and dark; Where its work goes goes to the Tasks
- * where that is set; and Ask the coordinator leaves Settings for the
- * coordinator's conversation, its request in the composer after what the
- * person had written there, unsent. The screenshots are this change's own
- * evidence (test-results/running-*.png).
+ * of labs and prototypes added from package.json, the list cut to its first
+ * few until all are asked for, light and dark; a repository's setup opened in
+ * place of the page, and back; Where its work goes goes to the Tasks where
+ * that is set; and Ask the coordinator leaves Settings for the coordinator's
+ * conversation, its request in the composer after what the person had
+ * written there, unsent. The screenshots are this change's own evidence
+ * (test-results/running-*.png).
  */
 
 const LABS = [
@@ -66,7 +67,7 @@ for (const theme of ['light', 'dark'] as const)
 
       // All of its scripts, added from Settings › Running.
       await projectSettings(page, 'Running')
-      await page.getByRole('button', { name: 'Add something to run' }).click()
+      await page.getByRole('main').getByRole('button', { name: 'Add', exact: true }).click()
       const add = page.getByRole('dialog', { name: 'Add something to run' })
       await add.getByRole('radio', { name: 'From package.json' }).click()
       const boxes = add.getByRole('checkbox')
@@ -75,28 +76,34 @@ for (const theme of ['light', 'dark'] as const)
       await add.getByRole('button', { name: /^Add/ }).click()
       await expect(add).toBeHidden()
 
-      // Its first few, with a search and Show all; light, then dark.
+      // Its first few, and the rest once asked for; light, then dark.
       const list = page.getByRole('main')
-      await expect(list.getByRole('button', { name: /^Show all \d+$/ })).toBeVisible()
-      await expect(list.getByRole('button', { name: /^Drag to move/ })).toHaveCount(8)
+      const runs = list.getByRole('list', { name: 'What Run starts' })
+      await expect(runs.getByRole('listitem')).toHaveCount(6)
       await page.mouse.move(1270, 850)
       await page.screenshot({ path: `test-results/running-long-${theme}.png`, scale: 'css', animations: 'disabled' })
-      await list.getByRole('searchbox').fill('handoff')
-      await expect(list.getByRole('button', { name: /^Drag to move/ })).toHaveCount(0)
+      await list.getByRole('button', { name: /^All \d+$/ }).click()
       await expect(list.getByText('npm run prototype:handoff')).toBeVisible()
-      await page.screenshot({ path: `test-results/running-search-${theme}.png`, scale: 'css', animations: 'disabled' })
-      await list.getByRole('searchbox').fill('')
+      expect(await runs.getByRole('listitem').count()).toBeGreaterThan(6)
+      await list.getByRole('button', { name: 'Fewer' }).click()
+      await expect(runs.getByRole('listitem')).toHaveCount(6)
+
+      // A repository's setup, opened in place of the page: a task's folder through its life; and back.
+      await list.getByRole('list', { name: 'Setup and teardown' }).getByRole('button').first().click()
+      await expect(list.getByText('The lead starts, and the task works')).toBeVisible()
+      await page.screenshot({ path: `test-results/running-setup-${theme}.png`, scale: 'css', animations: 'disabled' })
+      await list.getByRole('button', { name: 'Running', exact: true }).click()
 
       // Where its work goes: Change goes to the Tasks, where that is set.
       const where = list.getByText('Worktrees', { exact: true })
       await where.scrollIntoViewIfNeeded()
       await page.screenshot({ path: `test-results/running-where-${theme}.png`, scale: 'css', animations: 'disabled' })
-      await list.getByRole('button', { name: 'Change' }).click()
-      await expect(page.getByRole('region', { name: 'Where tasks start' })).toBeVisible()
+      await list.getByRole('button', { name: 'Change', exact: true }).click()
+      await expect(page.getByRole('region', { name: 'Start' })).toBeVisible()
 
       // Ask the coordinator: the conversation, at once, its request after what the person had written, unsent, the caret there.
       await projectSettings(page, 'Running')
-      await page.getByRole('button', { name: 'Add something to run' }).click()
+      await page.getByRole('main').getByRole('button', { name: 'Add', exact: true }).click()
       await add.getByRole('radio', { name: 'Ask the coordinator' }).click()
       await expect(add.getByRole('button', { name: 'Ask the coordinator' })).not.toHaveAttribute('aria-busy', 'true')
       await add.getByRole('button', { name: 'Ask the coordinator' }).click()

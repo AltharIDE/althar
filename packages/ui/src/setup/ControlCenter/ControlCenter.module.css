@@ -11,12 +11,12 @@
   backdrop-filter: var(--frost-blur);
   transform-origin: calc(100% - 24px) 0;
   transition: width var(--fold) var(--ease-fold);
-  animation: open var(--slow) var(--ease-fold);
+  animation: open var(--enter) var(--ease-out);
 }
 @keyframes open {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(-6px);
+    transform: scale(var(--scale-pop)) translateY(-6px);
   }
 }
 
@@ -530,7 +530,10 @@ button.toggleWords {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .panel,
+  /* nothing travels: it only fades in, as the kit's popovers do */
+  .panel {
+    animation-name: appear;
+  }
   .detail,
   .pictureImage,
   .bounce {
@@ -540,5 +543,10 @@ button.toggleWords {
   .fit,
   .linkPicture {
     transition: none;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
   }
 }

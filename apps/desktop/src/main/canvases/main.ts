@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { words } from '@althar/words'
 import { shell, type WebContents } from 'electron'
 
 import { outsideOf } from '../browser/addresses'
@@ -51,7 +52,7 @@ export const showCanvases = ({ here, profile, listening, mineLocal }: CanvasesHe
     // Drawn with the views' own sessions, once they're made.
     download: (window, request) =>
       canvases === undefined
-        ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
+        ? Promise.resolve({ kind: 'failed', why: words.main.app.canvases.boardFailed })
         : downloadBoard(artifacts, canvases)(window, request),
   })
   handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -113,29 +115,9 @@ export interface RuntimesText {
   tryAgain: string
 }
 
-export const runtimesText: RuntimesText = {
-  checking: 'Checking who it is signed in as…',
-  signingIn: (name) => `Finish signing in to ${name} in your browser`,
-  signedOut: 'Signed out',
-  waiting: (n) => (n === 1 ? '1 task waits for it' : `${n} tasks wait for it`),
-  outOfUsage: (resets) => `Out of usage until ${resets}`,
-  movesTo: (to) => `its work moves to ${to}`,
-  waits: 'its work waits for the reset',
-  missing: `Not installed on ${device.this}`,
-  noBuild: `No build for ${device.this}`,
-  outdated: (version, needs) => `Version ${version} · Althar needs ${needs} or later`,
-  signIn: 'Sign in',
-  cancel: 'Cancel',
-  check: 'Check again',
-  install: 'How to install',
-  update: 'How to update',
-  add: 'Connect another',
-  download: 'Download',
-  downloadNote: (name, size) => `${name}’s latest release, from GitHub, about ${size}.`,
-  pinnedNote: (name, size, { from, version }) => `${name} ${version}, from ${from}, about ${size}.`,
-  installing: (name, size) => `Downloading ${name}, about ${size}, and checking it…`,
-  tryAgain: 'Try again',
-}
+const said = words.kit.setup.runtimes
+
+export const runtimesText: RuntimesText = { ...said, missing: said.missing(device.this), noBuild: said.noBuild(device.this) }
 
 export interface RuntimesProps {
   /** What the list is, for a screen reader: Agents on this Mac. */

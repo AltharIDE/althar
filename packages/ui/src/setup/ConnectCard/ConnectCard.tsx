@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandChip, BrandMark } from '../../foundations/Marks/Marks'
@@ -26,17 +28,9 @@ import s from './ConnectCard.module.css'
  * own round it, so what it asks lines up with what is over and under it.
  */
 
-export interface ConnectCardText {
-  /** The pager, read out: Step 2 of 3. */
-  step: (at: number, of: number) => string
-  /** The tick on the mark, read out. */
-  connected: string
-}
+export type ConnectCardText = Words['kit']['setup']['connectCard']
 
-export const connectCardText: ConnectCardText = {
-  step: (at, of) => `Step ${at} of ${of}`,
-  connected: 'Connected',
-}
+export const connectCardText: ConnectCardText = words.kit.setup.connectCard
 
 export type ConnectCardProps = RootProps<
   'div',

@@ -324,6 +324,8 @@ message AgentWorkerCapability {
   // (AgentRunResume.helpers), each carries on from what the home last had of it. A worker of version 2 keeps its
   // commands and terminals so too.
   bool kept_helpers = 19;
+  // It reads a part of a file (AgentFileRequest.part), however large the whole is.
+  bool file_parts = 20;
 }
 
 message AgentHomeHello {
@@ -715,6 +717,13 @@ message AgentFileRequest {
   AgentFileRef file = 1;
   string workspace_id = 2;
   string relative_path = 3;
+  // Only this much of it; without one, all of it, where it is no larger than a whole file may be.
+  AgentFilePart part = 4;
+}
+
+message AgentFilePart {
+  uint64 offset = 1;
+  uint32 length = 2;
 }
 
 message AgentFileList {
@@ -752,8 +761,12 @@ message AgentFilePut {
 message AgentFileResult {
   AgentFileRef file = 1;
   bool unavailable = 2;
+  // How much of the file comes, and its SHA-256: all of it, or the part asked for.
   uint32 size = 3;
   bytes sha256 = 4;
+  // Of a part: how large the whole file is, and what tells its bytes now from those before or after a change to it.
+  uint64 total = 5;
+  string version = 6;
 }
 
 message AgentFileChunk {

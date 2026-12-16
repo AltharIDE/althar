@@ -1,5 +1,7 @@
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
@@ -67,24 +69,9 @@ export function PageEmpty({ children }: { children: ReactNode }) {
   )
 }
 
-export interface CommentBoxText {
-  /** The box's name, for assistive technology. */
-  label: (element: string) => string
-  placeholder: string
-  add: string
-  save: string
-  cancel: string
-  remove: string
-}
+export type CommentBoxText = Words['kit']['browser']['commentBox']
 
-export const commentBoxText: CommentBoxText = {
-  label: (element) => `Comment on ${element}`,
-  placeholder: 'What should change here?',
-  add: 'Comment',
-  save: 'Save',
-  cancel: 'Cancel',
-  remove: 'Remove',
-}
+export const commentBoxText: CommentBoxText = words.kit.browser.commentBox
 
 export interface CommentBoxProps {
   /** The element, where it is in the frame: outlined, with the box beside it. */

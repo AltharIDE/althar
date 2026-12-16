@@ -259,6 +259,7 @@ const hello = (
         folderRuns: newer.folderRuns === true,
         refPuts: newer.refPuts === true,
         keptHelpers: false,
+        fileParts: false,
       },
     ],
   },

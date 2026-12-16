@@ -57,7 +57,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Six Christmas app icons in Settings, until 15 January.',
+        text: 'Six knitted Christmas app icons in Settings, Jumper in red and in green among them, until 15 January.',
       },
       {
         kind: 'new',

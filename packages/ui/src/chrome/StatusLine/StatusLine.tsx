@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -47,42 +49,9 @@ export type StatusItem =
       readonly code?: number
     }
 
-export interface StatusLineText {
-  label: string
-  starting: string
-  finished: string
-  stopped: string
-  failed: (code: number | null | undefined) => string
-  newTerminal: string
-  close: (name: string) => string
-  stopRun: (name: string) => string
-  stopRunWhy: string
-  stop: string
-  closeTerminal: string
-  closeTerminalWhy: (busy: string) => string
-  keep: string
-  ended: (code: number) => string
-  /** Where it runs, on a worker: on Linux worker 3f9a2c. */
-  on: (where: string) => string
-}
+export type StatusLineText = Words['kit']['chrome']['statusLine']
 
-export const statusLineText: StatusLineText = {
-  label: 'Runs and terminals',
-  starting: 'Starting…',
-  finished: 'Finished',
-  stopped: 'Stopped',
-  failed: (code) => (code == null ? 'Failed' : `Exited ${code}`),
-  newTerminal: 'New terminal',
-  close: (name) => `Close ${name}`,
-  stopRun: (name) => `Stop ${name}?`,
-  stopRunWhy: 'It’s still running. Closing it stops it.',
-  stop: 'Stop',
-  closeTerminal: 'Close terminal',
-  closeTerminalWhy: (busy) => `${busy} is still running in it. Closing the terminal stops it.`,
-  keep: 'Keep',
-  ended: (code) => `Exited ${code}`,
-  on: (where) => `on ${where}`,
-}
+export const statusLineText: StatusLineText = words.kit.chrome.statusLine
 
 /** Closing it stops something still running: it asks first. */
 export const asksFirst = (item: StatusItem) =>

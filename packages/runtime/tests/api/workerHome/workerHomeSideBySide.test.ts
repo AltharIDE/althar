@@ -16,6 +16,7 @@ import type {
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
+import { AgentRequestFailed } from '@althar/provider-adapters'
 import { assert, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Fiber, Scope } from 'effect'
 
@@ -131,7 +132,13 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         if (failing.reads.has(path)) throw new Error('The worker did not return the requested file.')
         const text = rootFiles.get(path)
         if (text === undefined) throw new Error('The file is unavailable in this worker checkout.')
-        return { bytes: Buffer.from(text), sha256: '' }
+        return { bytes: Buffer.from(text), sha256: 'sha' }
+      },
+      readFilePart: async (path, offset, length) => {
+        if (failing.reads.has(path)) throw new Error('The worker did not return the requested file.')
+        const text = rootFiles.get(path)
+        if (text === undefined) return null
+        return { bytes: Buffer.from(text).subarray(offset, offset + length), total: Buffer.byteLength(text), version: 'part' }
       },
       listFiles: async (path) =>
         [...rootFiles.entries()]
@@ -1877,4 +1884,46 @@ it.live(
       yield* waitFor(() => worker.asked.stopped.length === 1)
       yield* service.revoke!(workerId)
     }),
+)
+
+it.live('gives a part of a file open on the worker, from one of an earlier release by its whole, and says where it can’t', () =>
+  Effect.gen(function* () {
+    const part = { offset: 3, length: 6 }
+    const opened = (without: ReadonlyArray<'readFile' | 'readFilePart'>) =>
+      Effect.gen(function* () {
+        const worker = newerWorker()
+        const { ledger } = ledgerOf()
+        const pool = {
+          ...worker.pool,
+          start: async (...args: Parameters<AgentWorkerPool['start']>) => {
+            const agent: Partial<WorkerAgentProcess> = { ...(await worker.pool.start(...args)) }
+            for (const name of without) delete agent[name]
+            return agent as WorkerAgentProcess
+          },
+        } satisfies AgentWorkerPool
+        const service = workerExecution(
+          () => pool,
+          () => ledger,
+        )
+        const worktree = repository()
+        yield* service.startCommand!(run(worktree, 'ws_' + 'd'.repeat(32), 'proc_' + 'e'.repeat(32)))
+        worker.rootFiles.set('talk.mp4', 'on the worker')
+        worker.failing.reads.add('lost.mp4')
+        return { read: (path: string) => service.readFilePart!({ workerId, projectId, worktree, path, ...part }), service }
+      })
+    const words = (found: { readonly bytes: Uint8Array; readonly total: number; readonly version: string } | null) =>
+      found === null ? null : [Buffer.from(found.bytes).toString(), found.total, found.version]
+    const now = yield* opened([])
+    assert.deepStrictEqual(words(yield* now.read('talk.mp4')), ['the wo', 13, 'part'])
+    assert.isNull(yield* now.read('gone.mp4'))
+    assert.instanceOf(yield* Effect.flip(now.read('lost.mp4')), AgentRequestFailed)
+    const earlier = yield* opened(['readFilePart'])
+    assert.deepStrictEqual(words(yield* earlier.read('talk.mp4')), ['the wo', 13, 'sha'])
+    const oldest = yield* opened(['readFilePart', 'readFile'])
+    assert.include((yield* Effect.flip(oldest.read('talk.mp4'))).message, 'Update this worker')
+    assert.include(
+      (yield* Effect.flip(now.service.readFilePart!({ workerId, projectId, worktree: repository(), path: 'x', ...part }))).message,
+      'nothing open on its worker',
+    )
+  }).pipe(Effect.scoped),
 )

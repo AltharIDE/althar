@@ -178,6 +178,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
           folderRuns: false,
           refPuts: false,
           keptHelpers: false,
+          fileParts: false,
           projectId,
           providerId: 'codex',
           workspaceSetup: false,

@@ -78,6 +78,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
       folderRuns: false,
       refPuts: false,
       keptHelpers: false,
+      fileParts: false,
     },
   ],
 })

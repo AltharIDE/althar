@@ -4,6 +4,9 @@
  * screen are the glossary's (lead, call, notes), never worker or session.
  */
 
+/** The slogan: the home page's headline, and what the footer says on every page, its last word the beat set in the italic. */
+export const SLOGAN = { title: 'The IDE for people with', beat: 'taste.' } as const
+
 /** The site's public origin. A build can serve it from another with SITE_URL (scripts/prerender.ts). */
 export const SITE = 'https://althar.ai'
 

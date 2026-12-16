@@ -40,7 +40,6 @@ import { makeKeyedLock } from '../kit/background/keyedLock'
 import {
   type LeftRunning,
   QUIET_FOR,
-  type ShownLeftRunning,
   TRAILS_FOR,
   WAKE_FOR,
   addressOf,
@@ -82,6 +81,7 @@ import {
   IDLE_EVERY,
   PORTS_EVERY,
   type Running,
+  type RunningSummary,
   SERVING_EVERY,
   SERVING_TRIES,
   type Store,
@@ -97,6 +97,7 @@ import {
   passedOnOf,
   settleEffort,
   startIn,
+  summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
 import { makeThreadMoves } from './turns/threadMoves'
@@ -347,30 +348,7 @@ export class Sessions extends Context.Service<
      */
     quiet<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A | null, E, R>
     /** The session running on a thread, if there is one. */
-    running(threadId: string): Effect.Effect<
-      Option.Option<{
-        readonly sessionId: string
-        readonly agentId: string
-        readonly accountId: string
-        readonly turnRunning: boolean
-        /** When the turn running started, in milliseconds; null between turns. */
-        readonly turnStartedAt: number | null
-        /** When its last turn ended, in milliseconds; null before its first. */
-        readonly turnEndedAt: number | null
-        /** The agent's process, where it runs as one. */
-        readonly pid: number | null
-        /** How full its context is, in tokens, as the agent last said; null until it says. */
-        readonly context: { readonly used: number; readonly size: number } | null
-        /** It is being stopped: on its way out, not one to carry on with. */
-        readonly stopping: boolean
-        /** What it left running in the background. */
-        readonly background: ReadonlyArray<ShownLeftRunning>
-        /** Who leads from its next turn, where `changeLead` changed that. */
-        readonly nextLead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
-        /** Its queued turn waits for its account's usage limit to reset: which agent and account, and until when. */
-        readonly usageOut?: { readonly agentId: string; readonly accountId: string; readonly until: string }
-      }>
-    >
+    running(threadId: string): Effect.Effect<Option.Option<RunningSummary>>
     /**
      * A switch or a fresh session taking the thread over, from its start until the new session holds the thread, even where
      * the one going out has already let it go: who leads its first turn, as the switch asked and as picked meanwhile. A
@@ -963,7 +941,10 @@ export class Sessions extends Context.Service<
           if (abandoned !== undefined) return yield* new TaskRefused({ taskId: abandoned.taskId, why: 'abandoned' })
         })
 
-      const loadThread = (threadId: string, { restoreFolders = true }: { restoreFolders?: boolean } = {}) =>
+      const loadThread = (
+        threadId: string,
+        { restoreFolders = true, reuseCoordinatorCopies = false }: { restoreFolders?: boolean; reuseCoordinatorCopies?: boolean } = {},
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [kind] = yield* sql<{ kind: string; projectId: ProjectId; projectName: string }>`
@@ -986,7 +967,7 @@ export class Sessions extends Context.Service<
               threadId,
               projectId: kind.projectId,
               projectName: kind.projectName,
-              folder: yield* freshCopies(kind.projectId),
+              folder: yield* freshCopies(kind.projectId, reuseCoordinatorCopies),
             } satisfies ThreadContext as ThreadContext
           // The task's repositories, each in its worktree here, the first first.
           const repositories = yield* sql<TaskRepository>`
@@ -2489,7 +2470,7 @@ export class Sessions extends Context.Service<
             const since = input.stopsSince ?? stopsOf(input.threadId)
             if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
             yield* notAbandoned(input.threadId)
-            const thread = yield* loadThread(input.threadId)
+            const thread = yield* loadThread(input.threadId, { reuseCoordinatorCopies: input.about === 'limit' })
             const entry = yield* (yield* Agents).get(input.agentId)
             const previous = threads.get(input.threadId)
             const from = previous?.entry.definition.name
@@ -3872,22 +3853,7 @@ export class Sessions extends Context.Service<
         running: (threadId) =>
           Effect.sync(() => {
             const running = threads.get(threadId)
-            return running === undefined
-              ? Option.none()
-              : Option.some({
-                  sessionId: running.sessionId,
-                  agentId: running.entry.definition.id,
-                  accountId: running.account.id,
-                  turnRunning: running.turnRunning,
-                  turnStartedAt: running.turnRunning ? running.turnStartedAt : null,
-                  turnEndedAt: running.turnEndedAt,
-                  pid: running.connection.process?.pid ?? null,
-                  context: running.context,
-                  stopping: running.stopping,
-                  background: [...running.background.values()].map(shownOf),
-                  ...(running.nextLead === undefined ? {} : { nextLead: running.nextLead }),
-                  ...(running.deliveryHeld === 'usage_limit' && running.usageOut !== undefined ? { usageOut: running.usageOut } : {}),
-                })
+            return running === undefined ? Option.none() : Option.some(summaryOf(running))
           }),
         handingOver: (threadId) =>
           Effect.sync(() => {

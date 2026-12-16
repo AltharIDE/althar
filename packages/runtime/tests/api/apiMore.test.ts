@@ -498,7 +498,7 @@ describe('a normal task assigned to a worker', () => {
             modelName: 'Codex',
             inCopy: true,
           }),
-          "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release that can’t send the task’s work here. Update it in Settings › Computers.",
+          "Althar couldn't copy the task’s change for the helper: Linux worker 777777 runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.",
         )
         assert.isEmpty(yield* helpers.working(task.id))
         const approval = awaiting.attention.find((attention) => attention.kind === 'permission') ?? assert.fail('The lead did not ask.')
@@ -1330,6 +1330,9 @@ describe('a normal task assigned to a worker', () => {
         const terminals: Array<{ cols: number; rows: number }> = []
         let homeSandboxProbes = 0
         let workerAvailable = true
+        // The worker's sends home wait until the test has looked at the home's copy: the task's publish, which follows its
+        // step at once, has its worker push first and the home take what it sent, and its edit is in the home's copy then.
+        const sendsHome = yield* Deferred.make<void>()
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
         let announcesPort = true
         const homeAgents = Layer.effect(
@@ -1370,11 +1373,14 @@ describe('a normal task assigned to a worker', () => {
               }),
             // The task's branch pushed from its checkout there, where its lead worked, with the worker's own sign-in.
             pushFrom: (input) =>
-              Effect.suspend(() => {
-                assert.deepStrictEqual([input.workerId, input.projectId, input.worktree], [workerId, expectedProject, placed[0]?.site])
-                if (!workerAvailable) return Effect.fail(new WorkerPushFailed({ why: 'away', said: 'Worker disconnected.' }))
-                return pushedFrom(workerPath, input)
-              }),
+              Effect.andThen(
+                Deferred.await(sendsHome),
+                Effect.suspend(() => {
+                  assert.deepStrictEqual([input.workerId, input.projectId, input.worktree], [workerId, expectedProject, placed[0]?.site])
+                  if (!workerAvailable) return Effect.fail(new WorkerPushFailed({ why: 'away', said: 'Worker disconnected.' }))
+                  return pushedFrom(workerPath, input)
+                }),
+              ),
             openTerminal: (terminal) =>
               Effect.gen(function* () {
                 assert.strictEqual(terminal.workerId, workerId)
@@ -1471,7 +1477,8 @@ describe('a normal task assigned to a worker', () => {
           workerId: 'auto',
           title: 'Work on the worker',
           description: '[lead:permission] [lead:edit] [lead:finish]',
-          end: 'ready',
+          // With no connected code host, finish without publishing. PrepareWorkerSnapshot asks for the work below.
+          end: null,
           steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
         })
         const permission = (thread: ThreadSnapshot) =>
@@ -1559,9 +1566,11 @@ describe('a normal task assigned to a worker', () => {
         const refused = yield* Effect.flip(socket.Answer({ ...decision, commandId: commandId() }))
         assert.strictEqual(refused.reason, 'PersonRequired')
         yield* client.Answer({ ...decision, commandId: commandId() })
-        const snapshot = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (view) =>
-          view.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        yield* until(client.GetBoard({ projectId: project.id }), (board) =>
+          board.tasks.some((one) => one.taskId === task.id && one.phase === 'ready'),
         )
+        const snapshot = yield* client.GetThread({ threadId: task.threadId, fresh: true })
+        assert.isTrue(snapshot.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'))
         assert.lengthOf(placed, 1)
         assert.strictEqual(homeSandboxProbes, 0)
         assert.strictEqual(snapshot.task.worktree, placed[0]?.site)
@@ -1571,6 +1580,7 @@ describe('a normal task assigned to a worker', () => {
         assert.isFalse(existsSync(join(placed[0]!.site, 'change.txt')))
         assert.isFalse(snapshot.task.files.some((file) => file.path === 'change.txt'))
         assert.isFalse(existsSync(join(placed[0]!.site, 'node_modules')))
+        yield* Deferred.succeed(sendsHome, undefined)
         const setup = snapshot.items.filter((item) => item.kind === 'setup')
         assert.lengthOf(setup, 1)
         assert.include(JSON.stringify(setup[0]?.content), 'Setup completed on the worker.')
@@ -1611,7 +1621,7 @@ describe('a normal task assigned to a worker', () => {
         // Not connected, it can't push: no copy of its work there is made of the home's behind it.
         const unavailable = yield* Effect.flip(client.PrepareWorkerSnapshot(requested))
         assert.strictEqual(unavailable.reason, 'WorkerUnavailable')
-        assert.include(unavailable.message, 'isn’t connected, so it can’t send the task’s work here now.')
+        assert.include(unavailable.message, 'isn’t connected, so the lead’s work there can’t be reached.')
         const homeCopy = yield* client.PrepareWorkerSnapshot({ ...requested, source: 'home_copy' })
         assert.strictEqual(homeCopy.source, 'home_copy')
         assert.strictEqual((yield* Effect.flip(client.PrepareWorkerSnapshot(requested))).reason, 'WorkerUnavailable')
@@ -1890,7 +1900,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
               pushFrom: () =>
                 pushFails
                   ? Effect.fail(
-                      new WorkerPushFailed({ why: 'away', said: 'runner-2 isn’t connected, so it can’t send the task’s work here now.' }),
+                      new WorkerPushFailed({ why: 'away', said: 'runner-2 isn’t connected, so the lead’s work there can’t be reached.' }),
                     )
                   : Effect.succeed('here' as const),
               closeFolder: (input) =>

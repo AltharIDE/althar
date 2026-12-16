@@ -53,7 +53,14 @@ import {
   type WorkerCheckout,
   type WorkerSetAside,
 } from './agentCheckout.ts'
-import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
+import {
+  makeWorkerFiles,
+  type WorkerFile,
+  type WorkerFilePart,
+  type WorkerListedFile,
+  type WorkerRef,
+  type WorkerRefsBundle,
+} from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
 import {
   makeManagedCommands,
@@ -73,11 +80,13 @@ import { receiveBrought, type BringingHome, type ReceivingBrought } from './agen
 
 export {
   MAX_WORKER_FILE_BYTES,
+  MAX_WORKER_FILE_PART,
   MAX_WORKER_LISTED_FILES,
   validWorkerFilePath,
   validWorkerPutPath,
   validWorkerRef,
   type WorkerFile,
+  type WorkerFilePart,
   type WorkerListedFile,
   type WorkerRef,
   type WorkerRefsBundle,
@@ -455,6 +464,8 @@ export interface WorkerAgentProcess {
   readonly stop: () => Promise<AgentRunExit>
   readonly ownsRun: () => boolean
   readonly readFile?: (relativePath: string, workspaceId?: string) => Promise<WorkerFile>
+  /** A part of a file of any size there, in turn with the parts asked for before it; null where it has no such file. */
+  readonly readFilePart?: (relativePath: string, offset: number, length: number, workspaceId?: string) => Promise<WorkerFilePart | null>
   /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
   readonly writeFile?: (relativePath: string, bytes: Uint8Array, workspaceId?: string) => Promise<void>
   /**
@@ -702,6 +713,7 @@ interface Run {
   readonly managed: ReturnType<typeof makeManagedCommands>
   readonly files: ReturnType<typeof makeWorkerFiles>
   readonly fileReads: boolean
+  readonly fileParts: boolean
   readonly fileWrites: boolean
   /** It lists folders, and reads and writes at a repository set's own folder. */
   readonly folderFiles: boolean
@@ -1566,6 +1578,7 @@ export const makeAgentWorkerPool = (
         managed,
         files,
         fileReads: capability?.fileReads === true,
+        fileParts: capability?.fileParts === true,
         fileWrites: capability?.fileWrites === true,
         folderFiles: capability?.folderFiles === true,
         refPuts: capability?.refPuts === true,
@@ -1739,6 +1752,14 @@ export const makeAgentWorkerPool = (
               readFile: (path: string, workspaceId = '') => {
                 if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
                 return current.files.read(workspaceId, path)
+              },
+            }
+          : {}),
+        ...(current.fileReads && current.fileParts
+          ? {
+              readFilePart: (path: string, offset: number, length: number, workspaceId = '') => {
+                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.part(workspaceId, path, offset, length)
               },
             }
           : {}),

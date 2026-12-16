@@ -5,7 +5,6 @@ import { drawHalftone, HALFTONE_RISE, HalftoneMark } from '../../../src/foundati
 import { DOTS } from '../../../src/foundations/HalftoneMark/halftone'
 import { COLUMN_COUNT, COLUMNS } from '../../../src/foundations/Light/columns'
 import { driftOf, Light, LIGHT, vary } from '../../../src/foundations/Light/Light'
-import { HomeRest } from '../../../src/home/HomeRest/HomeRest'
 
 /*
  * The light a screen rests over, and the mark printed over it: what they ask
@@ -203,15 +202,5 @@ describe('the halftone mark', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
     render(<HalftoneMark rise={false} />)
     expect(arcs).toHaveLength(DOTS.length + 1)
-  })
-})
-
-describe('the home at rest', () => {
-  it('names itself by its title, and leaves when told', () => {
-    const onLeft = vi.fn()
-    const { getByRole, rerender } = render(<HomeRest title="All quiet" note="Nothing needs you." onLeft={onLeft} />)
-    expect(getByRole('region', { name: 'All quiet' })).toBeInTheDocument()
-    rerender(<HomeRest title="All quiet" leaving onLeft={onLeft} />)
-    expect(onLeft).toHaveBeenCalledTimes(1)
   })
 })

@@ -354,6 +354,28 @@ Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agen
 - find_issues
 - list_models
 
+## A chat with no project, on the person’s own computer
+
+- screenshot
+- show_pictures
+- page_state
+- page_open
+- page_move
+- page_viewport
+- page_snapshot
+- page_screenshot
+- page_logs
+- page_click
+- page_hover
+- page_type
+- page_press
+- page_scroll
+- page_select
+- page_wait
+- page_evaluate
+- page_dialog
+- computer
+
 ## Each tool
 
 ### accept_task
@@ -857,7 +879,7 @@ Opens a version of a canvas (the latest where you give none) beside your convers
 
 ### canvas_publish
 
-Publishes a canvas from its files in your folder, .althar/canvases/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is canvas.json, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.
+Publishes a canvas from its files in your folder, .althar/canvases/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, a document or recording the person reads as it is (.pdf, .docx, .xlsx, .pptx, .ipynb, .csv, video, audio), or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is canvas.json, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.
 
 ```json
 {
@@ -7420,7 +7442,7 @@ Makes a task wait for other tasks, its blockers, or stop waiting for some: its p
 
 ### work_toward
 
-Points a running task at another branch to work toward, such as release/0.8.0, or back at its repository’s default with null, on the person’s word. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). It acts at once, with a line in the task’s thread.
+Points a task at another branch to work toward, such as release/0.8.0 (refs/heads/origin/topic for a branch named so on the host), or back at its repository’s default with null, on the person’s word, at whatever stage it is: drafted or planned, its worktree is made from it; a copy with no branch yet moves there. Nothing pushed yet, its branch is rebased onto the new one; a conflict stops the rebase, for its lead to finish. Pushed already, its own commits are cherry-picked onto a fresh branch from the new one, whose pull request opens into it, unless what waits for Ship holds it; the old pull request is left open for the person to close. Its review’s mark moves with its commits. change names one of its changes, where it has several (its first otherwise). Any branch the host has works, fetched or not. It answers at once: the branch is fetched behind it and the task moves once its lead’s turn ends, never under it, your own task too, with a line in its thread however that goes.
 
 ```json
 {

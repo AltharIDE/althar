@@ -382,6 +382,7 @@ entry reaches.
 | `.mmd` | Mermaid alone, with `securityLevel: 'strict'` and the window's theme | No |
 | `.svg` | As a picture (`<img>`), so its scripts never run | No |
 | `.png`, `.jpg`, `.gif`, `.webp` | As a picture, by its bytes, as ADR-020 tells | No |
+| A PDF, an Office file, a notebook, a CSV or TSV, `.avif`, `.heic`, a film or a sound (since 16 December 2026) | The window's viewer ([Files show as what they are](../desktop-app.md#files-show-as-what-they-are)). Its kind stays `picture` on the wire, for clients that know no other, and its entry's name tells them apart (`isFileEntry`) | No |
 | `.html` | The canvas view: a page of the canvas's own, sandboxed | Yes, in the view only |
 
 - **A group is a set of directions.** Canvases published with the same

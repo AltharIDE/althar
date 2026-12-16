@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import { ResizeHandle } from '../../primitives/ResizeHandle/ResizeHandle'
@@ -14,12 +15,9 @@ import s from './Workbench.module.css'
  * top of what was there, which stays under it, hidden, until Back.
  */
 
-export interface WorkbenchText {
-  /** Its edge's name. */
-  width: string
-}
+export type WorkbenchText = Words['kit']['thread']['workbench']
 
-export const workbenchText: WorkbenchText = { width: 'Width of the panel' }
+export const workbenchText: WorkbenchText = words.kit.thread.workbench
 
 export interface WorkbenchProps {
   /** What is open on it: a SidePanel, with what it was opened from under it, hidden. */

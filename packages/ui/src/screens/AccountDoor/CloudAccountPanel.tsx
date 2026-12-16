@@ -1,11 +1,14 @@
+import { type Words, words } from '@althar/words'
+
+import { device } from '../../foundations/device'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Button } from '../../primitives/Button/Button'
 import { Problem } from '../../primitives/Problem/Problem'
 import { SettingGroup } from '../../setup/Preferences/Preferences'
-import { accountDoorText, type AccountDoorStep, initialsOf } from './AccountDoor'
+import { type AccountDoorStep, initialsOf } from './AccountDoor'
 import s from './AccountDoor.module.css'
 import { CloudBenefits, type CloudBenefit } from './CloudBenefits'
-import { SignInCode, type SignInCodeText } from './SignInCode'
+import { SignInCode } from './SignInCode'
 
 /*
  * Settings › Your account: the same sign-in as the door's, for whoever used Althar on this computer first, in place.
@@ -13,32 +16,9 @@ import { SignInCode, type SignInCodeText } from './SignInCode'
  * signed in, it says who, with signing out at its end.
  */
 
-export interface CloudAccountPanelText {
-  signIn: string
-  signInNote: string
-  signInButton: string
-  finish: string
-  finishLine: string
-  stopped: string
-  tryAgain: string
-  signOut: string
-  stays: string
-  brings: string
-  code?: Partial<SignInCodeText>
-}
+export type CloudAccountPanelText = ReturnType<Words['kit']['screens']['cloudAccountPanel']>
 
-export const cloudAccountPanelText: CloudAccountPanelText = {
-  signIn: accountDoorText.signIn,
-  signInNote: 'Or make an account, free, in your browser.',
-  signInButton: 'Sign in',
-  finish: accountDoorText.finish,
-  finishLine: accountDoorText.finishLine,
-  stopped: accountDoorText.stoppedLine,
-  tryAgain: accountDoorText.tryAgain,
-  signOut: 'Sign out',
-  stays: accountDoorText.stays,
-  brings: 'What an account brings',
-}
+export const cloudAccountPanelText: CloudAccountPanelText = words.kit.screens.cloudAccountPanel(device.this)
 
 export interface CloudAccountPanelProps {
   /** Where it stands: `door` while nobody is signed in and no sign-in is under way. */

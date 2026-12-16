@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useCallback, useRef, useState } from 'react'
 
 import type { ProjectSummary } from '@althar/contracts'
@@ -113,7 +114,7 @@ export const useFirstProject = (): FirstProjectModel => {
           id: repository.path,
           name: alone ? reading.name : repository.name,
           where: shortFolder(repository.folder === null ? repository.path : `${repository.path}/${repository.folder}`),
-          facts: repository.commits === false ? 'no commits yet' : 'added',
+          facts: repository.commits === false ? words.app.projects.firstProject.noCommits : words.app.projects.firstProject.added,
           found: null,
           added: {
             grant,
@@ -130,7 +131,7 @@ export const useFirstProject = (): FirstProjectModel => {
             id: path,
             name: reading.name,
             where: shortFolder(path),
-            facts: reading.empty === true ? 'empty, git starts in it' : 'no git yet, git starts in it',
+            facts: reading.empty === true ? words.app.projects.firstProject.emptyFolder : words.app.projects.firstProject.noGit,
             found: null,
             added: { grant, path, alone: true, insideOf: null, lacks: 'git' },
           }
@@ -138,7 +139,7 @@ export const useFirstProject = (): FirstProjectModel => {
           setPicked((now) => (now.includes(path) ? now : [...now, path]))
           return
         }
-        if (more.length === 0) return setError(`There’s no git repository in ${reading.name}.`)
+        if (more.length === 0) return setError(words.app.projects.firstProject.noRepository(reading.name))
         setAdded((now) => [...more, ...now.filter((candidate) => !more.some((m) => m.id === candidate.id))])
         setPicked((now) => [...now, ...more.map((m) => m.id).filter((id) => !now.includes(id))])
       } catch (failure) {
@@ -154,7 +155,7 @@ export const useFirstProject = (): FirstProjectModel => {
     async (files: ReadonlyArray<File>) => {
       for (const file of files) {
         const grant = await host.grantDropped(file)
-        if (grant === null) setError(`${file.name} isn’t a folder on this computer.`)
+        if (grant === null) setError(words.app.projects.firstProject.notAFolder(file.name))
         else await addGranted(grant)
       }
     },
@@ -164,12 +165,12 @@ export const useFirstProject = (): FirstProjectModel => {
   const make = useCallback(async () => {
     if (busy.current) return null
     if (chosen.length === 0) {
-      setError('Tick a repository, or add a folder.')
+      setError(words.app.projects.firstProject.nothingTicked)
       return null
     }
     const [inside] = chosen.length > 1 ? chosen.flatMap(({ name, added }) => (added?.insideOf ? [{ name, of: added.insideOf }] : [])) : []
     if (inside !== undefined) {
-      setError(`${inside.name} is inside ${inside.of}. Add ${inside.of} instead.`)
+      setError(words.app.projects.firstProject.inside(inside.name, inside.of))
       return null
     }
     busy.current = true
@@ -181,10 +182,10 @@ export const useFirstProject = (): FirstProjectModel => {
         chosen.map(async (candidate) => {
           if (candidate.added !== null) return candidate.added
           const grant = candidate.found === null ? null : await host.grantFound(candidate.found)
-          if (grant === null) throw new Unopened(`Althar couldn’t open ${candidate.name}. Add it with Add a folder.`)
+          if (grant === null) throw new Unopened(words.app.projects.firstProject.unopened(candidate.name))
           const reading = await client.readFolder({ grant })
           const [root] = reading.kind === 'repository' ? reading.repositories : []
-          if (root === undefined) throw new Unopened(`${candidate.name} isn’t a git repository any more.`)
+          if (root === undefined) throw new Unopened(words.app.projects.firstProject.notARepository(candidate.name))
           return { grant, path: root.path, alone: true, insideOf: null, ...(root.commits === false ? { lacks: 'commit' as const } : {}) }
         }),
       )

@@ -259,7 +259,7 @@ export const queriesKit = Effect.gen(function* () {
     return held?.at ?? at
   })
 
-  const { forget, worktreesOf, gitOf, againstPullRequest, removedDiff } = worktreeFacts(instance)
+  const { forget, worktreesOf, gitOf, againstPullRequest, removedDiff, forkOf } = worktreeFacts(instance)
 
   const itemRows = (
     threadId: string,
@@ -599,6 +599,7 @@ export const queriesKit = Effect.gen(function* () {
     worktreesOf,
     gitOf,
     removedDiff,
+    forkOf,
     itemRows,
     linksOf,
     pullRequestsOf,

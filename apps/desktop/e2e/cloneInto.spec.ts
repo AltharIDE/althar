@@ -31,7 +31,7 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
     await openFirstProject(electronApp, page, kestrel)
     await projectSettings(page, 'Code and issues')
     const section = page.getByRole('region', { name: 'Repositories' })
-    await section.getByRole('button', { name: 'Clone a repository' }).click()
+    await section.getByRole('button', { name: 'Clone', exact: true }).click()
     const panel = page.getByRole('region', { name: 'Clone a repository' })
 
     // GitHub connected in place, in the panel; then its repositories are there.
@@ -55,7 +55,7 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
 
     // Cloned where the person keeps code, and joined: on this Mac beside kestrel.
     const here = section.getByRole('list', { name: /^On / })
-    await expect(here.getByRole('button', { name: 'More for api' })).toBeVisible()
+    await expect(here.getByRole('button', { name: /^api/ })).toBeVisible()
     await expect(here.getByText(/\/code\/api/)).toBeVisible()
     expect(existsSync(join(home, 'code', 'api', 'README.md'))).toBe(true)
     expect(git(join(home, 'code', 'api'), 'remote', 'get-url', 'origin')).toBe(api)

@@ -2,12 +2,14 @@ import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react'
 
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { EmptyState } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { canCall, homeLacksCall } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { type Behind, behindText, HomeBehind } from './HomeBehind'
 import s from './Homes.module.css'
+import { device } from '../../shared/words/device'
 import { useHomeName } from './useHomes'
 
 /*
@@ -25,14 +27,18 @@ import { useHomeName } from './useHomes'
  * window's, and the part is just itself.
  */
 
-export const holdsText = {
-  cantChange: (home: string) => `This window can’t change these on ${home} yet.`,
-}
+export const holdsText = words.app.connections.homeHolds
 
 /** Why a part isn't shown, before what still holds there: the same words wherever it is. */
-export const farText = (what: 'it' | 'them') => `A window on another computer can’t show ${what} yet.`
+export const farText = holdsText.far
 
 /** What a part is, said where the home doesn't show it: what isn't shown, and what still holds there. */
+/** Where what a home holds is, as a page says it: This Mac in this computer's own window, else the home's name. */
+export const useHomePlace = (): string => {
+  const { remote, name } = useHomeName()
+  return remote ? name : device.This
+}
+
 export interface Unshown {
   readonly icon: IconName
   readonly title: (home: string) => string

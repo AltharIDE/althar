@@ -34,6 +34,7 @@ const ON_WINDOWS = new Set([
   'packages/connectors',
   'packages/contracts',
   'packages/transport-node',
+  'packages/documents',
   'packages/domain',
   'packages/persistence-sqlite',
   'packages/provider-adapters',

@@ -121,6 +121,7 @@ describe('window requests for features the home cannot provide', () => {
       for (const request of [
         client.GetProjectTracker({ projectId: goneProject }),
         client.GetProjectRules({ projectId: goneProject }),
+        client.GetProjectPulse({ projectId: goneProject }),
         client.GetProjectNotes({ projectId: goneProject }),
         client.ListContainers({ connectionId: 'connection_gone' }),
         client.TrustBot({ ...command(), taskId: goneTask, login: 'helper[bot]' }),

@@ -222,14 +222,15 @@ export const JustTheList: Story = {
   },
 }
 
-/** None yet: what will be here, how one gets here, and Sign in, which starts the first, in place of the list and its Add an account. */
+/** None yet: what will be here, how one gets here, and Sign in, which starts the first, as the one module in place of the accounts and Add an account. */
 export const NoneYet: Story = {
   args: { accounts: [] },
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('heading', { level: 3, name: 'No accounts yet' })).toBeVisible()
+    await expect(c.getByRole('heading', { level: 3, name: 'Accounts' })).toBeVisible()
+    await expect(c.getByText('No accounts yet')).toBeVisible()
     await expect(c.getByText('Sign in to Codex, and its work runs on that account.')).toBeVisible()
-    await expect(c.queryByRole('list')).toBeNull()
+    await expect(c.getAllByRole('listitem')).toHaveLength(1)
     await expect(c.queryByRole('button', { name: 'Add an account' })).toBeNull()
     await userEvent.click(c.getByRole('button', { name: 'Sign in' }))
     await expect(args.onAdd).toHaveBeenCalled()
@@ -244,7 +245,7 @@ export const NoneYetNoWayIn: Story = {
   args: { accounts: [], onAdd: undefined },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('heading', { name: 'No accounts yet' })).toBeVisible()
+    await expect(c.getByText('No accounts yet')).toBeVisible()
     await expect(c.queryByRole('button')).toBeNull()
   },
 }

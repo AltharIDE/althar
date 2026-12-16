@@ -17,6 +17,7 @@ import {
   nextWay,
   type FoundCode,
   isMarkdown,
+  isWritten,
   lineToOpen,
   markOf,
   panelMode,
@@ -27,6 +28,9 @@ import { openOnHome, text as openInText, useEditorList } from './OpenIn'
 import { ago } from '../words/time'
 import { usePreferences } from '../window/usePreferences'
 import { CODE_FRESH, codeKeys, foundRead, placeRead, useImagesFollow } from './finds'
+import { filePanelText, FileViewer, isShownFormat } from '@althar/ui/files'
+import { useOwnApp, viewedIn } from '../files/ownApp'
+import { showsFile, viewedFile } from '../files/shown'
 import { pictureOf } from './FilePicture'
 
 /*
@@ -129,7 +133,15 @@ export const useChangedFile = (
   path: string,
   on: boolean,
   again = '',
-): { readonly lines: readonly DiffLine[]; readonly whole: boolean } | null | undefined => {
+):
+  | {
+      readonly lines: readonly DiffLine[]
+      readonly whole: boolean
+      /** Where the file was before the change, for one that was there; null for one it added. */
+      readonly before: string | null
+    }
+  | null
+  | undefined => {
   const { client } = useServices()
   const read = useQuery({
     queryKey: [...codeKeys.change(taskId ?? '', path), again],
@@ -139,6 +151,7 @@ export const useChangedFile = (
       return {
         lines: diff.lines.map((line) => ({ ...line, kind: KINDS[line.kind] }) as DiffLine),
         whole: diff.whole === true && !diff.truncated,
+        before: diff.file.status === 'added' ? null : (diff.file.from ?? diff.file.path),
       }
     },
     enabled: on && taskId !== null && path !== '',
@@ -253,6 +266,8 @@ function CodePanelOf({
   open,
   threadId,
   taskId,
+  away,
+  version,
   width,
   onGo,
   onBack,
@@ -261,6 +276,9 @@ function CodePanelOf({
   open: CodeOpen
   threadId: string
   taskId: string | null
+  away: boolean
+  /** What the file was last changed by, as far as the thread says: a new one reads it again where it shows as what it is. */
+  version: string
   /** The workbench's: narrow, the head keeps its room for the file's name. */
   width: number
   onGo: (name: string) => void
@@ -272,8 +290,14 @@ function CodePanelOf({
   const [kept, setKept] = useState<{ readonly key: string; readonly mode: CodeMode } | null>(null)
   const mode = kept !== null && kept.key === codeKey(found) ? kept.mode : panelMode(found)
   const read = useCodeRead(threadId, found, mode, true)
-  // What the task changed, for Change, for a markdown file's Changes, which marks it on the page, and for its Source, the diff.
-  const change = useCodeChange(taskId, found, mode === 'change' || mode === 'source')
+  const shows = found.kind === 'file' && showsFile(found.path)
+  // What the task changed, for Change, for a markdown file's Changes, which marks it on the page, and for its Source, the diff;
+  // and for a file shown as what it is, to show it as it was too.
+  const change = useCodeChange(
+    taskId,
+    found,
+    mode === 'change' || mode === 'source' || (shows && found.kind === 'file' && found.changed !== null),
+  )
   const place = useQuery(placeRead(client, threadId)).data
   const { main, open: inEditor } = useCodeEditors(threadId)
   // Where it is among the thread's names, as the thread is drawn: they are drawn before what they open.
@@ -281,8 +305,9 @@ function CodePanelOf({
   const at = placeAmong(names, open)
   const nav = at < 0 ? null : { at: at + 1, of: names.length }
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    // M: through a markdown file's ways, as a page, with what the task changed marked, and as its source.
-    if (event.key === 'm' && !event.metaKey && !event.ctrlKey && !event.altKey && isMarkdown(found)) {
+    // M: through a markdown file's ways, as a page, with what the task changed marked, and as its source; and through a
+    // drawing's, a table's or a notebook's, as it looks and as its source.
+    if (event.key === 'm' && !event.metaKey && !event.ctrlKey && !event.altKey && (isMarkdown(found) || isWritten(found))) {
       event.preventDefault()
       setKept({
         key: codeKey(found),
@@ -297,6 +322,8 @@ function CodePanelOf({
     event.preventDefault()
     inEditor(main.id, found)
   }
+  const inApp = useOwnApp(threadId, away)
+  const ownApp = found.kind === 'file' ? inApp?.opens(found.path) : undefined
   return (
     <CodePanel
       found={found}
@@ -306,7 +333,31 @@ function CodePanelOf({
       {...(read === undefined ? {} : { read })}
       {...(change === undefined ? {} : { change: change === null ? null : change.lines, changeWhole: change?.whole ?? false })}
       markdown={{ image: pictureOf(threadId) }}
-      actions={<OpenCodeIn found={found} threadId={threadId} compact={width < 400} />}
+      {...(found.kind !== 'file' || !shows
+        ? {}
+        : {
+            viewer: (
+              <FileViewer
+                file={viewedFile({ threadId, path: found.path, version })}
+                {...(found.changed === null || change == null || change.before === null
+                  ? {}
+                  : { before: viewedFile({ threadId, path: change.before, side: 'before' }) })}
+                {...viewedIn(inApp, found.path)}
+              />
+            ),
+          })}
+      actions={
+        // A PDF opens in the app its kind has; a drawing or a table is text too, and opens in an editor.
+        found.kind === 'file' && isShownFormat(found.path) ? (
+          ownApp === undefined ? null : (
+            <Button size="small" onClick={ownApp}>
+              {filePanelText.openApp}
+            </Button>
+          )
+        ) : (
+          <OpenCodeIn found={found} threadId={threadId} compact={width < 400} />
+        )
+      }
       {...(nav === null ? {} : { nav: { ...nav, onStep: (by: -1 | 1) => stepFrom(open, by) } })}
       onGo={onGo}
       {...(onBack === undefined ? {} : { onBack })}
@@ -321,7 +372,7 @@ export interface CodeHost {
   /** What the kit's parts are given: none until the thread is known. */
   readonly shell: CodeShell | undefined
   /** The panel for the file open, at the workbench's width, or null. */
-  readonly panel: (width: number) => ReactNode
+  readonly panel: (width: number, version?: string) => ReactNode
 }
 
 /**
@@ -333,6 +384,7 @@ export interface CodeHost {
 export const useCodeHost = ({
   threadId,
   taskId,
+  away = false,
   open,
   onOpen,
   onClose,
@@ -340,6 +392,8 @@ export const useCodeHost = ({
 }: {
   readonly threadId: string | null
   readonly taskId: string | null
+  /** Its files are on a worker, where no app here opens them. */
+  readonly away?: boolean
   readonly open: CodeOpen | null
   readonly onOpen: (found: FoundCode, from: HTMLElement | null) => void
   readonly onClose: () => void
@@ -414,13 +468,15 @@ export const useCodeHost = ({
 
   return {
     shell,
-    panel: (width) =>
+    panel: (width, version = '') =>
       threadId === null || open === null ? null : (
         <CodePanelOf
           key={codeKey(open.found)}
           open={open}
           threadId={threadId}
           taskId={taskId}
+          away={away}
+          version={version}
           width={width}
           // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: where the name is defined, which the read finds.
           onGo={(name) => go(name, open.onTop)}

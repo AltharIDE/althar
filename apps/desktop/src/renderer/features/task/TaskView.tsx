@@ -15,13 +15,25 @@ import {
   runCommandOf,
 } from '../../shared/composer/composerCommands'
 import { useNavigate } from '@tanstack/react-router'
-import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import {
   codeWords,
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ChangeSummary,
   type ProjectWorker,
   type Service,
   type TaskAction,
@@ -53,6 +65,8 @@ import { Delivery, DiffLineKind, commandDown, keys, modKey, TaskStatus, taskStat
 import { ChangeView, type FileView } from '@althar/ui/outputs'
 import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
 import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
+import { FileViewer } from '@althar/ui/files'
+import { words } from '@althar/words'
 
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
 import { text as boardText } from '../board/BoardView'
@@ -83,6 +97,7 @@ import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/tasks/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
 import { useWhenGreen } from '../../data/whenGreen'
+import { mergeWaitOf, shipCalledOff, shipNow } from './outputs/mergeWait'
 import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/words/time'
 import { shortFolder } from '../../shared/words/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/items/handed'
@@ -94,6 +109,8 @@ import { usePrinted } from '../../shared/items/useOutputs'
 import { useStreaming } from '../../shared/items/useStreamed'
 import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
+import { useOwnApp, viewedIn } from '../../shared/files/ownApp'
+import { showsFile, viewedFile } from '../../shared/files/shown'
 import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/thread/ThreadHost'
 import { type Outgoing, takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
@@ -179,71 +196,18 @@ const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 export type Face = 'talk' | 'out' | 'graph'
 
 export const text = {
-  thread: 'Thread',
-  /** Dictation carried once the person leaves the task: whose it is, and putting another thread's here. */
-  carriedTo: (task: string) => `To the lead · ${task}`,
-  carriedSend: 'Send to the lead',
-  carriedTake: 'Move it to this task',
-  /** The sentence under a review's header: what its lead can reach. */
-  reach: 'What this review’s lead can reach',
-  noLead: 'No lead yet',
-  lead: 'Lead',
-  placeholderBusy: 'Add to the queue, or interrupt the lead',
-  placeholderBusySteer: 'Steer the lead, or add to the queue',
-  /** Whose usage the composer's ring says, under the context. */
-  usageHeading: 'This task',
-  placeholder: (lead: string) => (lead === '' ? 'Tell the lead something' : `Tell ${lead} something`),
-  needsAgent: 'No agent is signed in. Sign one in from Settings.',
-  /** Another agent's model, picked: nothing happens until the person says something. */
-  handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
+  ...words.app.task.view,
+  needsYou: taskStatusText[TaskStatus.Yours],
   /** A goal command where this window's home takes no goal from it, as an older one on another computer: where they're set. */
   goalsElsewhere: codeWords({ _tag: 'Forbidden', why: 'goals' }) ?? '',
-  /** A conflict with its default branch Althar didn't ask its lead to resolve, and why; the button asks it anyway (ADR-030). */
-  conflictUnsent: (why: string) => `Conflicts with its default branch. ${why}`,
-  resolveNow: 'Resolve now',
-  /** Althar couldn't look for a conflict here, whatever its host says, and why; the button looks again, fetching anew. */
-  conflictUnchecked: (why: string) => `Couldn’t check for a conflict with its default branch. ${why}`,
-  lookAgain: 'Look again',
-  keep: (from: string) => `Keep ${from}`,
-  /** What the lead is asked when merging its branch here conflicts: in each repository, the branch it merges into and where. */
-  resolve: (conflicts: ReadonlyArray<{ readonly name: string | null; readonly branch: string; readonly files: string }>) => {
-    const [only] = conflicts
-    if (conflicts.length === 1 && only !== undefined && only.name === null)
-      return `${only.branch} has moved on, and merging this task's branch into it conflicts in ${only.files}. Bring the branch up to date: merge ${only.branch} into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
-    const where = conflicts.map((one) => `in ${one.name ?? 'the repository'}, ${one.branch} conflicts in ${one.files}`).join('; ')
-    return `The default branches have moved on, and merging this task's branches into them conflicts: ${where}. Bring each branch up to date: merge its default branch into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
-  },
-  working: 'Working',
-  needsYou: taskStatusText[TaskStatus.Yours],
-  waiting: 'Waiting',
-  /** A review of someone else's pull request, drafted: the person's to post. */
-  drafted: 'Review drafted',
-  /** Drafted by the coordinator, its plan not proposed yet: it is off the board until it is. */
-  planning: 'Being planned',
-  /** A task that isn't a change, its lead done: the person settles it, or keeps it for later. */
-  finished: 'Finished',
-  kept: 'Kept for later',
-  /** Its folder coming back from its branch, and set up again, before its lead goes on (ADR-056). */
-  returning: 'Bringing its folder back',
-  /** What the composer suggests to a task that finished and isn't a change, in grey: Tab takes it, Enter sends it to its lead. */
-  suggest: 'Mark this as done',
-  reply: 'Reply',
   /** Issues its lead drafted wait for the person to file. */
   issues: kindWords.issues,
   /** Changes its lead proposed to its issue wait for the person to apply. */
   issueChanges: kindWords.issueChanges,
-  fileAll: (count: number) => `File all ${count}`,
   done: taskStatusText[TaskStatus.Done],
-  abandoned: 'Abandoned',
-  idle: 'Idle',
-  faces: { talk: 'Conversation', out: 'Outputs', graph: 'Graph' } satisfies Record<Face, string>,
   facesKbd: { talk: 'c', out: 'o', graph: 'g' } satisfies Record<Face, string>,
   /** Puts the task's page beside its conversation, and takes it away. */
   pageKbd: 'p',
-  dismiss: 'Dismiss',
-  tryAgain: 'Try again',
-  files: (count: number) => (count === 1 ? '1 file' : `${count} files`),
-  reviewDiff: 'Review the changes',
   diffKey: modKey('D'),
 }
 
@@ -258,6 +222,8 @@ export const statusOf = (
   agentName: (id: string) => string = (id) => id,
   /** The computer whose agents it waits for, by the window's name for it: This Mac, or the home's. */
   where: string = device.This,
+  /** Whether its pull request waits to merge, as the card shows it from a press on (outputs/mergeWait); else as read. */
+  mergeWaits: (change: ChangeSummary) => boolean = (change) => change.whenGreen?.state === 'waiting',
 ): { readonly status: TaskStatus; readonly state: string; readonly why?: string } => {
   const { waits, queued, phase, step } = snapshot.task
   // Its plan waits for other tasks: when it starts, as its row in Up next says it (tasks wait for their blockers).
@@ -271,11 +237,20 @@ export const statusOf = (
   if (status === TaskStatus.Running && snapshot.task.externalWait !== undefined)
     return { status, state: text.waiting, why: externalWaitWords(snapshot.task.externalWait, clock) }
   // A round of work after its plan is its lead following up, as the person asked (ADR-034).
-  const shipAt = snapshot.task.shipping?.at
+  // A Ship called off at its merge stop merges nothing: it is said as the change it leaves behind, not as merging.
+  const shipping = snapshot.task.shipping ?? null
+  const shipAt = shipCalledOff(shipping) ? null : shipping?.at
+  // Its one merge wait, however it was asked for, in the same words: Ship's at its merge stop, or the merge line's.
+  const lineWaits =
+    shown?.state === 'open' && shown.queued !== true && mergeWaits(shown) && (step === 'checks_running' || step === 'merging')
   const doing =
     step === 'implement' && snapshot.task.followUp === true
       ? stepText.followingUp
-      : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
+      : lineWaits
+        ? stepText.shipAt.merge
+        : shipCalledOff(shipping)
+          ? undefined
+          : stepNow(step, shipAt === 'ready' || shipAt === 'merge' ? shipAt : null)
   switch (status) {
     case TaskStatus.Yours: {
       if (snapshot.attention.length > 0) return { status, state: text.needsYou }
@@ -340,6 +315,8 @@ export const statusOf = (
       if (snapshot.task.folder === 'returning') return { status, state: text.returning }
       // On a step: what it does there, a review while its lead waits included.
       if (doing !== undefined) return { status, state: doing }
+      // Its Ship's merge called off, it stands as its pull request does, open and ready, while the Ship ends.
+      if (shipCalledOff(shipping)) return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
       // Drafted by the coordinator, or its plan counting down or held: being planned.
       if (phase === 'drafting' || phase === 'planned' || phase === 'held') return { status, state: text.planning }
       // Its lead's session kept, with no turn running: idle; else at work, between agents, or on its way, as the board says.
@@ -484,6 +461,22 @@ const KeptDocumentPanel = memo(DocumentPanel)
  * changes, a word streamed, or a tick: each second while the task's clock runs
  * (`ticking`), else each minute, for how long ago each was said.
  */
+/**
+ * The line saying a task's worker is away, put aside, by task: the outage it was put aside for, by since when its worker was
+ * away, kept while the window is open, so leaving the task and coming back doesn't bring it back, while the next outage,
+ * once its worker was back between, says itself again.
+ */
+const awayDismissedOf = new Map<string, string>()
+const awayListeners = new Set<() => void>()
+const onAwayDismissed = (listener: () => void) => {
+  awayListeners.add(listener)
+  return () => void awayListeners.delete(listener)
+}
+const dismissAway = (taskId: string, since: string) => {
+  awayDismissedOf.set(taskId, since)
+  for (const listener of awayListeners) listener()
+}
+
 function LiveRounds({
   snapshot,
   pending,
@@ -592,6 +585,8 @@ export function TaskView({
       readonly opened: string | null
       readonly onCanvas: (canvasId: string, version: number | null, follow: boolean) => void
     }
+    /** A chat of the person's own on no project, open on the home: its lead speaks as itself, as an artifact's chat's does. */
+    readonly own?: boolean
   }
   /**
    * Drawn ahead, hidden, as the person reached for it (`KeptStore.prepare`), and not shown yet: once shown, what it opens on
@@ -602,6 +597,8 @@ export function TaskView({
   // The computer its agents run on, by the window's name for it: This Mac, or the home's.
   const { title: home } = useHomeName()
   const artifact = aside?.artifact
+  // A chat on no project is only ever a chat: its place has no board, no change and nothing to run.
+  const own = aside?.own === true
   // What the person writes to the lead, kept by the task while they are elsewhere, as are its images and what they dictate.
   const kept = artifact?.draft ?? draftKey.task(model.snapshot?.threadId ?? '')
   // The words themselves are its composer's to show (DraftComposer): a word typed doesn't draw the task again.
@@ -645,7 +642,22 @@ export function TaskView({
   const setsGoals = goalsSet(client)
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
-  const composing = useComposer(kept, images, who, model)
+  // A stopped task picks up with its last lead, on its model, while that agent can lead (or before the agents are read); else the agent that last spoke; else the first; with every one signed out, none.
+  const lastLead = model.snapshot?.task.lead ?? null
+  const last = model.snapshot?.items.findLast((item) => item.agentId !== null)?.agentId
+  const resume = model.agents.find((agent) => agent.id === last) ?? model.agents[0]
+  const canLead = (agentId: string) => !model.agentsKnown || model.agents.some((agent) => agent.id === agentId)
+  const chosen: Choice | null =
+    who.picked ??
+    (lastLead !== null && canLead(lastLead.agentId)
+      ? { agentId: lastLead.agentId, model: lastLead.model, effort: null }
+      : resume === undefined
+        ? null
+        : { agentId: resume.id, model: null, effort: null })
+  // The agent what the person says goes to: one picked to take over, else the lead on it, else the one it would start.
+  const onThread = model.snapshot?.session ?? null
+  const receiving = who.waiting?.agentId ?? (onThread?.held ? onThread.agentId : undefined) ?? chosen?.agentId ?? null
+  const composing = useComposer(kept, images, who, model, { threadId, session: onThread, agentId: receiving })
   // Its thread, where words its lead said, selected, can be quoted into the composer.
   const said = useRef<HTMLElement>(null)
   // Where its code host is connected, opened beside its outputs once its branch is pushed.
@@ -741,7 +753,11 @@ export function TaskView({
   // What the thread's parts open: a picture in the lightbox, a document or a file the lead names, or a page, beside the thread.
   const host = useThreadHost(
     true,
-    { threadId: model.snapshot?.threadId ?? null, taskId: model.snapshot?.task.id ?? null },
+    {
+      threadId: model.snapshot?.threadId ?? null,
+      taskId: model.snapshot?.task.id ?? null,
+      away: model.snapshot?.task.workerId != null,
+    },
     taskId === undefined
       ? null
       : {
@@ -756,21 +772,33 @@ export function TaskView({
         },
     conversation,
   )
+  // A file it changed that isn't text opens in the app its kind has.
+  const inApp = useOwnApp(model.snapshot?.threadId ?? null, model.snapshot?.task.workerId != null)
   // A canvas its lead publishes or opens beside the conversation opens on the workbench as it arrives (ADR-104); an artifact's
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
   useCanvasArrivals(model.snapshot?.items, openCanvas)
-  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed.
+  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed; and a Ship waiting at its
+  // merge stop is the same one wait, with the same Don't merge (outputs/mergeWait).
   const green = useWhenGreen()
   const greenTask = model.snapshot?.task.id ?? ''
+  const shipping = model.snapshot?.task.shipping
+  const { shipPressed, shipRerouted, routeShip } = model
+  const greenChanges = model.snapshot?.task.changes
   const whenGreen = useMemo(
-    () => ({
-      waiting: green.waiting,
-      back: green.back,
-      onPress: (url: string, head: string) => green.press(greenTask, url, head),
-      onLeave: (url: string) => green.leave(greenTask, url),
-    }),
-    [green, greenTask],
+    () =>
+      mergeWaitOf(
+        {
+          waiting: green.waiting,
+          back: green.back,
+          onPress: (url: string, head: string) => green.press(greenTask, url, head),
+          onLeave: (url: string) => green.leave(greenTask, url),
+        },
+        shipNow({ shipping }, shipPressed, shipRerouted),
+        greenChanges ?? [],
+        (route) => void routeShip(route),
+      ),
+    [green, greenTask, shipping, shipPressed, shipRerouted, greenChanges, routeShip],
   )
   const shell = useMemo(
     () =>
@@ -934,6 +962,8 @@ export function TaskView({
   // What its pull request says while the task is open shows on the pill over the composer for a moment.
   const heard = useHeard(model.snapshot?.items ?? null)
   const snapshot = model.snapshot
+  // Its worker away, the line saying so put aside for that outage: it comes back for the next.
+  const awayDismissed = useSyncExternalStore(onAwayDismissed, () => (snapshot === null ? undefined : awayDismissedOf.get(snapshot.task.id)))
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
@@ -987,7 +1017,12 @@ export function TaskView({
         : snapshot.task.lead === null
           ? noLead
           : named(snapshot.task.lead.agentId, snapshot.task.lead.model, snapshot.task.lead.account)
-  const { status, state, why } = statusOf(snapshot, agentName, home)
+  // Its Ship's route as just changed here (Don't merge, say), before a read has it.
+  const headed =
+    model.shipRerouted === null || snapshot.task.shipping === undefined
+      ? snapshot
+      : { ...snapshot, task: { ...snapshot.task, shipping: { ...snapshot.task.shipping, route: model.shipRerouted } } }
+  const { status, state, why } = statusOf(headed, agentName, home, whenGreen.waiting)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false
@@ -1009,21 +1044,13 @@ export function TaskView({
       : null
   // A file the lead wrote or pointed at opens in the person's editor, as its changes do.
   const openFile = editor === undefined || snapshot.task.workerId != null ? undefined : (path: string) => editors.open(editor.id, { path })
+  // What may last have rewritten a file it changed without naming it: the last command that ended.
+  const ranLast = changes.open
+    ? (snapshot.items.findLast((item) => item.kind === 'tool_call' && item.content.output !== null)?.id ?? '')
+    : ''
   // The document open beside the thread, as the editor opens it: by its whole path inside the task's folder.
   const docSource = host.doc?.source ?? host.doc?.path
   const docInEditor = docSource === undefined ? null : editorPath(docSource, snapshot.task.worktree)
-  // A stopped task picks up with its last lead, on its model, while that agent can lead (or before the agents are read); else the agent that last spoke; else the first; with every one signed out, none.
-  const lastLead = snapshot.task.lead
-  const last = snapshot.items.findLast((item) => item.agentId !== null)?.agentId
-  const resume = model.agents.find((agent) => agent.id === last) ?? model.agents[0]
-  const canLead = (agentId: string) => !model.agentsKnown || model.agents.some((agent) => agent.id === agentId)
-  const chosen: Choice | null =
-    who.picked ??
-    (lastLead !== null && canLead(lastLead.agentId)
-      ? { agentId: lastLead.agentId, model: lastLead.model, effort: null }
-      : resume === undefined
-        ? null
-        : { agentId: resume.id, model: null, effort: null })
   // Its lead changed from its next turn, by the picker, the team dialog or a tool: the picker shows who leads it then, and so does the header.
   const pending: Choice | null = session === null || !session.held ? null : upcomingOn(session)
   // What the person just picked, shown until the runtime has it (or has refused it): at once, before anything is asked of the agent.
@@ -1031,8 +1058,7 @@ export function TaskView({
   const standIn = session?.held === true && waiting === null && moving === null && pending === null ? (session.standsIn ?? null) : null
   const choice = who.leading ?? chosen
 
-  // The agent what the person says goes to: one picked to take over, else the lead on it, else the one it would start; and whether it takes images.
-  const receiving = waiting?.agentId ?? (session?.held ? session.agentId : undefined) ?? chosen?.agentId ?? null
+  // The agent it goes to, and whether it takes images.
   const receiver = { name: agentName(receiving), takes: takesImages(models, receiving) }
   // With no lead working, what the person says starts the one picked, as its first turn; with another agent picked, that one takes over with it.
   const deliver = (body: string, now: boolean, outgoing?: Outgoing) => {
@@ -1061,7 +1087,7 @@ export function TaskView({
     }
     const attached = images.props(receiver)
     if (attached.images.length > 0 || attached.files.length > 0 || comments.length > 0) {
-      setGoalNote('Send attachments in a message alongside the goal.')
+      setGoalNote(text.attachmentsWithGoal)
       setDraft((current) => (current === '' ? body : current))
       return true
     }
@@ -1402,10 +1428,11 @@ export function TaskView({
             }
           : {})}
         // A prototype, a chat or a quick task made a change in one move: a reviewer on, and its pull request ending.
-        {...(snapshot.task.toChange === true ? { onMakeChange: () => void model.makeChange() } : {})}
+        {...(snapshot.task.toChange === true && !own ? { onMakeChange: () => void model.makeChange() } : {})}
         // Its parts kept as a preset, named for it; and a chat moved between Scratch and the board, either way.
         onSavePreset={() => void model.savePreset(snapshot.task.title.slice(0, 40))}
         {...(snapshot.task.phase !== 'settled' &&
+        !own &&
         (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
           ? {
               shelf: {
@@ -1455,13 +1482,20 @@ export function TaskView({
     </>
   )
 
-  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and what asks again.
+  // Its lead's work on its worker that hasn't come home: said once, first, as what keeps Althar from looking for a conflict
+  // too. Its worker away, it comes home by itself once it's back, so there is nothing to try: it can be put aside.
+  const notHome = snapshot.task.notHome ?? null
+  const awaySince = notHome === null ? undefined : snapshot.task.notHomeAwaySince
+  const away = awaySince !== undefined
+  const notHomeShown = notHome !== null && !(away && awayDismissed === awaySince)
+  // A conflict that is the person's (its lead couldn't resolve it, or wasn't asked), or one Althar couldn't look for: why, and
+  // what asks again. Not looked for as its work isn't home: that alone is said.
   const conflict =
     snapshot.task.handedBack != null
       ? { words: snapshot.task.handedBack, act: text.resolveNow }
       : snapshot.task.conflictUnsent != null
         ? { words: text.conflictUnsent(snapshot.task.conflictUnsent), act: text.resolveNow }
-        : snapshot.task.conflictUnchecked != null
+        : snapshot.task.conflictUnchecked != null && notHome === null
           ? { words: text.conflictUnchecked(snapshot.task.conflictUnchecked), act: text.lookAgain }
           : null
 
@@ -1478,24 +1512,26 @@ export function TaskView({
   // What a slash in the composer offers: what this task can do now, each as its own press does it.
   const shelfMove =
     snapshot.task.phase !== 'settled' &&
+    !own &&
     (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
     setsGoals && goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
-    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, who.choose),
+    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.leadNoun, model.agents, choice, who.choose),
     compactCommandOf(session, () => void model.compact()),
-    interruptCommandOf(busy, text.lead.toLowerCase(), () => void model.interrupt()),
+    interruptCommandOf(busy, text.leadNoun, () => void model.interrupt()),
     held !== undefined &&
       pressOf('ship', commandText.ship.does(reviewed), 'up', () => void model.ship(), commandText.ship.commits(held.commits)),
     settleable && done && pressOf('done', commandText.done.does, 'check', () => void model.markDone()),
     keeps && pressOf('keep', commandText.keep.does, 'pin', () => void model.keep()),
-    snapshot.task.toChange === true && pressOf('change', commandText.change.does, 'pr', () => void model.makeChange()),
+    snapshot.task.toChange === true && !own && pressOf('change', commandText.change.does, 'pr', () => void model.makeChange()),
     shelfMove &&
       (snapshot.task.scratch === true
         ? pressOf('board', commandText.board.does, 'board', () => void model.shelve(null))
         : pressOf('scratch', commandText.scratch.does, 'boards', () => void model.shelve('scratch'))),
     snapshot.task.worktree !== null &&
       snapshot.task.review == null &&
+      !own &&
       runCommandOf(snapshot.task.runnables, (runnableId) => void model.runProject(runnableId)),
     renameCommandOf((title) => void model.rename(title)),
   )
@@ -1505,6 +1541,7 @@ export function TaskView({
       <DraftComposer
         draft={kept}
         commands={commands}
+        picks={composing.picks}
         onCommand={setCommanding}
         // What a task that finished and isn't a change is likely told next, for Tab to take; its lead marks it done (settle_task). A
         // review's draft is posted by the person, on it, so nothing is suggested there.
@@ -1522,7 +1559,7 @@ export function TaskView({
           model.error !== null ||
           goalNote !== null ||
           conflict !== null ||
-          snapshot.task.notHome != null ||
+          notHomeShown ||
           line !== null ||
           aside?.notice != null ||
           turnUndo.notice !== null ||
@@ -1552,13 +1589,17 @@ export function TaskView({
                   {conflict.words} <LinkButton onClick={() => void model.resolveConflictsNow()}>{conflict.act}</LinkButton>
                 </div>
               )}
-              {/* Its worker's last push of its branch failed: why, in the host's words, until one goes. */}
-              {snapshot.task.notHome != null && (
+              {/* Its lead's work on its worker hasn't come home: why, until it has; Try again where trying can help. */}
+              {notHomeShown && (
                 <div>
-                  {snapshot.task.notHome}{' '}
-                  <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
-                    {text.tryAgain}
-                  </LinkButton>
+                  {notHome}{' '}
+                  {away ? (
+                    <LinkButton onClick={() => dismissAway(snapshot.task.id, awaySince)}>{text.dismiss}</LinkButton>
+                  ) : (
+                    <LinkButton disabled={model.doing === doing.pushFromWorker} onClick={() => void model.pushFromWorker()}>
+                      {text.tryAgain}
+                    </LinkButton>
+                  )}
                 </div>
               )}
               {line !== null && <div>{line}</div>}
@@ -1915,7 +1956,7 @@ export function TaskView({
             >
               <BackCrumb
                 to={backTo ?? snapshot.project.name}
-                kbd="esc"
+                kbd={text.backKey}
                 title={snapshot.task.title}
                 shown={typedTitle}
                 titleLevel={1}
@@ -2000,7 +2041,6 @@ export function TaskView({
                   ship={model}
                   onPush={(head, url) => void model.push(head, url)}
                   refused={model.refused}
-                  onReplace={(head, replaces, url) => void model.replace(head, replaces, url)}
                   // Bringing a pull request's commits in is the lead's: Althar fetches them, and the note says how to merge them.
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>
@@ -2055,6 +2095,7 @@ export function TaskView({
                 return (
                   <ConversationFace
                     host={host}
+                    versionOf={versionOf}
                     className={s.face}
                     composer={composer}
                     // An aside sits under the conversation bar, which shades the thread scrolled beneath it.
@@ -2080,8 +2121,9 @@ export function TaskView({
                       <ThreadShellProvider value={shell}>
                         <ThreadWaysContext.Provider value={ways}>
                           <TaskThread
-                            // An aside is the coordinator's, as its conversation is; an artifact's chat speaks as itself.
-                            {...(embedded && artifact === undefined ? { signed: coordinatorSigned } : {})}
+                            // An aside is the coordinator's, as its conversation is; an artifact's chat, and a chat on no
+                            // project, speak as themselves.
+                            {...(embedded && artifact === undefined && aside?.own !== true ? { signed: coordinatorSigned } : {})}
                             rounds={blocks}
                             gallery={{
                               reportId:
@@ -2368,6 +2410,25 @@ export function TaskView({
               }}
               // A markdown file's pictures are read where the task works; a file it links to that isn't in the change opens in the editor.
               markdown={{ image: pictureOf(snapshot.threadId), ...(openFile === undefined ? {} : { open: openFile }) }}
+              // A picture, a PDF, a workbook: as it was before the task, and as it is now.
+              viewer={(file) =>
+                showsFile(file.path) ? (
+                  <FileViewer
+                    key={file.path}
+                    file={
+                      file.status === 'deleted'
+                        ? null
+                        : viewedFile({ threadId: snapshot.threadId, path: file.path, version: `${file.add}:${file.del}:${ranLast}` })
+                    }
+                    before={
+                      file.status === 'added' || file.untouched === true
+                        ? null
+                        : viewedFile({ threadId: snapshot.threadId, path: file.from ?? file.path, side: 'before' })
+                    }
+                    {...(file.status === 'deleted' ? {} : viewedIn(inApp, file.path))}
+                  />
+                ) : null
+              }
               // An editor opens the task's folder there, at the file and its first change.
               actions={
                 <OpenIn

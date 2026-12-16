@@ -423,6 +423,20 @@ export const say = async (page: Page, words: string) => {
 }
 
 /**
+ * Opens an aside beside the coordinator's conversation, as the person does: from the pill floating over it, whose menu lists
+ * every conversation; one open already is left as it is.
+ */
+export const openAside = async (page: Page, title: string | RegExp) => {
+  const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
+  const named = typeof title === 'string' ? new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) : title
+  const pill = pills.getByRole('tab', { selected: true })
+  if (named.test((await pill.textContent()) ?? '')) return
+  await pill.click()
+  await page.getByRole('option', { name: named }).click()
+  await expect(pills.getByRole('tab', { name: title, selected: true })).toBeVisible()
+}
+
+/**
  * Moves a chat the coordinator started at once off Scratch and onto the board, as the person does (a task is a
  * conversation plus parts, "Asides"): beside the conversation, from its pill over it, then Make it a task; the board alone,
  * from the chip heading Up next, its row, then More for this task, and back.
@@ -431,7 +445,7 @@ export const toBoard = async (page: Page, title: string) => {
   const work = page.getByRole('region', { name: 'The project’s work' })
   const asides = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
   if ((await asides.count()) > 0) {
-    await asides.getByRole('tab', { name: title }).click()
+    await openAside(page, title)
     await page.getByRole('button', { name: 'Make it a task' }).click()
     // It opens as the task it is now.
     await page.getByRole('button', { name: /^Back to / }).click()
@@ -536,20 +550,20 @@ export const backToWork = (page: Page) => showPanes(page, { conversation: true, 
 
 /**
  * Has the project ask about more than what can't be undone, as it did before
- * allowing everything was the default (ADR-097): from its Rules' What asks;
+ * allowing everything was the default (ADR-097): its Rules' Do anything without asking, switched off;
  * then back to the conversation.
  */
 export const askAboutMore = async (page: Page) => {
   await projectSettings(page, 'Rules')
-  await page.getByRole('button', { name: 'Ask about more' }).click()
-  await page.getByRole('listitem', { name: 'The rest' }).waitFor()
+  await page.getByRole('switch', { name: 'Do anything without asking' }).click()
+  await page.getByRole('combobox', { name: 'Anything else', exact: true }).waitFor()
   await backToWork(page)
 }
 
 /** Leaves what the lead commits for the person's Push, as before it went up on its own (ADR-072); then back to the conversation. */
 export const pushByHand = async (page: Page) => {
   await projectSettings(page, 'Tasks')
-  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits automatically' })
+  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits as it works' })
   await pushes.click()
   await expect(pushes).not.toBeChecked()
   await backToWork(page)

@@ -151,6 +151,49 @@ step to step, with a track of its steps along its head (`features/start`).
 
 Its scenes are demo data, not the person's own.
 
+## The home
+
+The home is where the person asks first: a composer in its middle, what
+needs them under it, and at its side the projects and their chats with no
+project (`features/home`, the kit's `Home`). Of six directions prototyped
+on one branch (a stream, a desk, a quiet room, a centred composer among
+them), the person kept the centred composer and its ideas.
+
+- **Ideas over the composer.** While the composer is empty, a line over it
+  says "Ask Althar to …" and one idea, and every so often, never often, the
+  idea morphs into the next, letter by letter, from a large pool: one of
+  the computer itself with no project (its own words for the system it
+  runs on, This Mac or This PC), one of a project's code with one. Pressing
+  an idea puts it in the composer to go on with. Nothing to press swaps
+  them (`Ideas`, `features/home/ideas.ts`).
+- **Where it goes, then who answers.** The composer's lower row picks the
+  place (`PlacePick`): No project, a chat on this computer, or a project,
+  to its coordinator, with the model picker beside it for a chat. The
+  last place used is picked again. A home that isn't the person's own
+  computer offers only the projects.
+- **Asked of a project,** the words go to its coordinator as its own
+  composer would send them, and the person is taken to its conversation,
+  where they show at once and the coordinator starts on them.
+- **Asked of no project,** a chat starts, open in the middle at once with
+  the person's words, its lead getting ready behind them
+  ([tasks](tasks.md#chats-with-no-project)).
+- **The chats at the side** (`ChatList`): pinned first, then the latest;
+  a live dot while one's lead works, a violet one while it waits on the
+  person; archived ones folded under them. Pin and Archive are on each
+  row's hover and on the chat open's bar, and show at once.
+- **A chat open** takes the middle by the address (`/?chat=`), so the Home
+  tab keeps it, under its bar (`ChatBar`), on the conversation's edges:
+  the way back home, its title, which renames it in place as a task's
+  does, then Pin and its options (Rename, Make it a task in a project,
+  Archive). Back is the crumb, Escape from the chat, or the Home tab
+  pressed on the home. Its composer takes the focus as it opens. A chat
+  reached another way (a thread link, a notification, ⌘K, a call in Needs
+  you) opens there too, a link opened in a window that holds none of it
+  once its thread is read.
+- **With no project,** the person's chats keep the home: once there is a
+  chat, open or archived, the window opens on the home rather than the
+  welcome, so removing the last project takes none of them away.
+
 ## A thread reads in rounds
 
 A task's thread reads as what was asked, what the lead did, and its handoff.
@@ -336,10 +379,57 @@ peeks at the lines; pressing it opens the whole file beside the conversation;
   plainly on its card ("This file stops reading as a table at line 1,204.")
   and in the panel over its source, which the card still opens to; a source
   past 8 MB can't be shown as written either, and says so. Nothing in it is
-  edited, sorted or filtered, and a spreadsheet (`.xlsx`) is a file like any
-  other. The words are the glossary's: rows, not records or lines; its first
+  edited, sorted or filtered. Anywhere else one opens (a message's file, the
+  Changes view, an artifact), the viewer below shows it as the same table; a
+  spreadsheet (`.xlsx`) opens there too. The words are the glossary's: rows, not records or lines; its first
   row is its head; Table and Source, as a markdown file's switch says Rendered
   and Source.
+
+### Files show as what they are
+
+A PDF, a Word, Excel or PowerPoint file (`.docx`, `.xlsx`, `.pptx`), a
+notebook (`.ipynb`), a picture (SVG, AVIF and HEIC too), a film or a sound
+opens in Althar, to look at. The person reads what a task made without
+leaving it, and without the app that made it. One viewer (`@althar/ui/files`,
+`FileViewer`) shows them wherever one opens: a file an agent hands back, one
+sent with a message, the Changes view, an artifact. Which files it shows is one
+table (`lib/files/formats.ts`); any other keeps its plain card, which opens it
+in its own app.
+
+- **Only to look at.** Nothing is edited, and nothing in a file runs: not a
+  macro, a PDF's script or a notebook's cell, whose outputs are those saved in
+  it. Open in its app is on the bar where the file is on this computer, and says
+  so where nothing opened. An SVG has none: its app is a browser, which would
+  run the scripts in it, so its card opens the editor.
+- **What each shows.** Pages and slides scroll, zoom and go by number, their
+  words found and copied, a slide's notes under it. A workbook has a tab for
+  each sheet, its cells selected, copied and found. A film or a sound plays from
+  anywhere in it. A locked PDF asks for its password; a locked Office file says
+  only its own app can.
+- **Before and after.** In the Changes view, a file the task changed shows as it
+  is, with Before a press away; one it added or deleted has the one. A file that
+  is text too (an SVG, a CSV, a notebook) has its diff as well, M going between
+  them as it does for a markdown file.
+- **Opening one contacts nobody.** The window's policy holds for what reads a
+  file too, faces ship with the app, and a picture or a style a file names on
+  the web isn't fetched ([how](../../packages/documents/ARCHITECTURE.md#principles)).
+- **Off the window's thread, loaded when first needed.** Each kind's library
+  loads as the first file of it opens, in a worker that goes with the file.
+  Limits are what a library can hold (256 MB for Word and Excel, 512 MB for
+  PowerPoint, 2 GB or 25,000 pages for a PDF), and one passed says so and offers
+  the file's own app.
+- **Wherever the work is.** The home reads a file's bytes 2 MB at a time
+  (`ReadFilePiece`), from the task's folder, from git as it was before the
+  change (to 64 MB), or from the worker the task runs on, which sends only the
+  part asked for. While the task's folder is open on its worker, what the home
+  has of the file is never shown in its place: one that can't be read says so.
+  A worker from before this sends a file whole, to 16 MB, until it is updated.
+- **PDF.js for PDF, BetterOffice for Office**, both Apache-2.0, pinned and
+  behind `@althar/documents`, so either can be swapped. They add 46.5 MB
+  installed and 21.3 MB to the download, and nothing to starting Althar ([what
+  was measured](../research/showing-files.md)). HEIC is read by macOS' own
+  converter: the libraries for it are LGPL-3.0. On Windows and Linux a HEIC
+  photo opens in its own app.
 
 ### The workbench
 
@@ -930,3 +1020,5 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
+- 11 Dec 2026: the home asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back home, the chat's title and its options ([The home](#the-home)).
+- 16 Dec 2026: PDF, Word, Excel and PowerPoint files, notebooks, film, sound, and SVG, AVIF and HEIC pictures show in Althar, the same wherever one opens, with before and after in Changes; a CSV or TSV shows as a table in those places too, and a spreadsheet is no longer a file like any other ([Files show as what they are](#files-show-as-what-they-are)).

@@ -98,7 +98,9 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
     const sheet = await traySheet(electronApp)
     await sheet.getByRole('button', { name: 'Open Althar' }).click()
     const again = await mainWindow(electronApp)
-    await expect(again.getByText('1 task moving in 1 project.')).toBeVisible()
+    await expect(
+      again.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
+    ).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
     await still(again)
     await again.screenshot({ path: 'test-results/in-tray-reopened.png', scale: 'css' })

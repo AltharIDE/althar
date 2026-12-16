@@ -122,13 +122,15 @@
   box-shadow:
     0 0 0 1px var(--line-2),
     var(--lift-2);
-  transition: filter var(--fast) var(--ease);
+  transition:
+    filter var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .opens:hover .shot {
   filter: brightness(0.97);
 }
 .opens:active .shot {
-  transform: translateY(1px);
+  transform: scale(var(--scale-press));
 }
 .caption {
   font-size: 11.5px;

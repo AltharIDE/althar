@@ -1,15 +1,19 @@
 import type {
+  AgentCommands,
   BoardSnapshot,
   CodeFound,
   CodePlace,
   CodeText,
   CoordinatorSnapshot,
   DocumentText,
+  FilePiece,
+  FileSide,
   HomeSnapshot,
   HomeWorkers,
   LineComment,
   OutputText,
   ProjectList,
+  ProjectPulse,
   ProjectWorker,
   TablePage,
   TablePlace,
@@ -21,12 +25,14 @@ import type {
   ThreadItem,
   ThreadSnapshot,
 } from '@althar/contracts'
+import type { AgentRequestFailed } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import type { CodeRoots } from '../../workspace/worktrees/code'
 import { Coordinator } from '../../coordinator/coordinator'
 import type { FileDiff } from '../../workspace/worktrees/diffs'
+import type { PieceAsked } from '../../workspace/worktrees/fileBytes'
 import type { DocumentRefused, NotFound, TableRefused } from '../../kit/errors/errors'
 import type { KeptLineComment } from '../../connections/codeHosts/lineComments'
 import { boardReads } from './board'
@@ -34,10 +40,12 @@ import { cardReads } from './cards'
 import { watchCards } from './cardWatcher'
 import { codeReads } from './code'
 import { type ThreadChange, feedReads } from './feed'
+import { fileReads } from './files'
 import { homeReads, type Waiting } from './home'
 import { itemReads } from './items'
 import { queriesKit, type Store } from './kit'
 import { linkReads } from './links'
+import { projectSettingsReads } from './projectSettings'
 import { taskReads } from './tasks'
 import { threadReads } from './thread'
 import { workerReads } from './workers'
@@ -78,6 +86,8 @@ export class Queries extends Context.Service<
       page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
     ): Effect.Effect<ThreadSnapshot, SqlError.SqlError | NotFound>
     item(threadId: string, itemId: string): Effect.Effect<ThreadItem, SqlError.SqlError | NotFound>
+    /** The skills and commands an agent has in a thread, for its composer's `/`: as its session said, else as found in its folders. */
+    agentCommands(threadId: string, agentId: string): Effect.Effect<AgentCommands, SqlError.SqlError>
     /** One item as a window reads it, by id: null for one the thread keeps for Althar and never shows. */
     shown(threadId: string, itemId: string): Effect.Effect<ThreadItem | null, SqlError.SqlError | NotFound>
     /** What a command in a thread printed, as kept when it ended. */
@@ -109,6 +119,15 @@ export class Queries extends Context.Service<
     /** A file there, as findCode named it: as it is now, or at a commit its default branch was at when a message was said. */
     readCode(threadId: string, path: string, commit?: string, line?: number): Effect.Effect<CodeText, SqlError.SqlError | NotFound>
     readCodeImage(threadId: string, path: string): Effect.Effect<CodeText, SqlError.SqlError | NotFound>
+    /** A piece of a file a thread shows, as its viewer draws it: where its agent works, as it is now or was before the task, or one sent with a message. */
+    filePiece(
+      threadId: string,
+      path: string,
+      side: FileSide | undefined,
+      asked: PieceAsked,
+    ): Effect.Effect<FilePiece, SqlError.SqlError | NotFound | DocumentRefused | AgentRequestFailed>
+    /** A piece of a canvas version's entry, from the artifact store. */
+    canvasPiece(canvasId: string, number: number, asked: PieceAsked): Effect.Effect<FilePiece, SqlError.SqlError | NotFound>
     /** A task's card, as its board shows it: where it stands and what it makes. */
     card(taskId: string): Effect.Effect<TaskCard, unknown>
     /** A project's board: its tasks, by card, and the calls that wait on the person. */
@@ -122,8 +141,14 @@ export class Queries extends Context.Service<
      * its card out, and the calls that wait. What the Dock's badge and the notifications go by; it works no card out.
      */
     readonly waiting: Effect.Effect<Waiting, unknown>
+    /** This device's place for the person's chats with no project, by its id; null where the home keeps none (home.ts). */
+    readonly computerPlace: Effect.Effect<string | null, SqlError.SqlError>
+    /** The tasks a person pinned in a project, latest first: theirs alone (home.ts). */
+    pins(actorId: string, projectId: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
     /** The projects a link names, newest first: the one whose id it is, else each with the repository it names (links.ts). */
     projectsNamed(named: string): Effect.Effect<ReadonlyArray<string>, SqlError.SqlError>
+    /** A project's pulse, as the head of its settings shows it: when it was made, and its tasks merged each day of the last 26 weeks. */
+    pulse(projectId: string): Effect.Effect<ProjectPulse, SqlError.SqlError | NotFound>
     /** The project's coordinator thread, with the newest `limit` items before `before`. */
     coordinator(
       projectId: string,
@@ -149,15 +174,18 @@ export class Queries extends Context.Service<
       // The coordinator's list_tasks and read_task say how each task's pull request stands, from the same reads as the card.
       yield* (yield* Coordinator).reading((taskId) => kit.run(kit.pullRequestsOf(taskId)).pipe(Effect.orElseSucceed(() => undefined)))
 
+      const code = codeReads(kit)
       return Queries.of({
         ...taskReads(kit),
         ...threadReads(kit, cards),
         ...itemReads(kit, cards),
-        ...codeReads(kit),
+        ...code,
+        ...fileReads(kit, code.codeRoots),
         card: cards.card,
         ...boardReads(kit, cards),
         ...homeReads(kit, cards),
         ...linkReads(kit),
+        ...projectSettingsReads(kit),
         ...feedReads(kit),
         ...(yield* workerReads(kit)),
       })

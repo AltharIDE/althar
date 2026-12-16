@@ -9,6 +9,7 @@ import {
   type ComputerState,
   isComputerId,
 } from '@althar/runtime/computerBridge'
+import { words } from '@althar/words'
 
 import type { NativeAction, NativeApp, NativeFrame, NativeWindow } from '../../computer/protocol'
 import type { ComputerWorker } from './worker'
@@ -165,7 +166,7 @@ export const computerSessions = (options: {
     clearTimeout(waiting.timer)
     waiting.settle(outcome)
   }
-  const stop = (taskId: string, reason = 'Computer use stopped.') => {
+  const stop = (taskId: string, reason = words.main.processes.computer.stopped) => {
     const session = sessions.get(taskId)
     if (session === undefined) return false
     sessions.delete(taskId)
@@ -191,11 +192,11 @@ export const computerSessions = (options: {
   }
   const ended = (owner: ComputerOwner) => {
     const active = sessions.get(owner.taskId)
-    if (active !== undefined && sameTurn(owner, active.owner)) stop(owner.taskId, 'The task’s turn ended.')
+    if (active !== undefined && sameTurn(owner, active.owner)) stop(owner.taskId, words.main.processes.computer.turnEnded)
   }
   const renew = (session: Session, ms = IDLE) => {
     clearTimeout(session.timer)
-    session.timer = setTimeout(() => stop(session.owner.taskId, 'Computer access expired.'), ms)
+    session.timer = setTimeout(() => stop(session.owner.taskId, words.main.processes.computer.expired), ms)
   }
   const pause = (taskId: string) => {
     const session = sessions.get(taskId)
@@ -207,7 +208,7 @@ export const computerSessions = (options: {
     stopWorker(session)
     session.preview = undefined
     session.frame = undefined
-    session.action = 'You have control.'
+    session.action = words.main.processes.computer.youHaveControl
     renew(session)
     changed(session)
     return true
@@ -216,7 +217,7 @@ export const computerSessions = (options: {
     const session = sessions.get(taskId)
     if (session === undefined || !session.paused || session.busy || closing.size > 0) return false
     session.paused = false
-    session.action = 'Computer use resumed. The task will observe again.'
+    session.action = words.main.processes.computer.resumed
     renew(session)
     changed(session)
     return true
@@ -262,7 +263,7 @@ export const computerSessions = (options: {
     )
 
   const request = async (session: Session, call: Extract<ComputerCall, { op: 'request' }>, still: () => boolean): Promise<ComputerDone> => {
-    session.action = 'Finding apps and windows…'
+    session.action = words.main.processes.computer.finding
     changed(session)
     const inventory = await session.worker.run({ op: 'inventory' })
     if (!still()) return error('Computer use stopped before the request could be shown.')
@@ -270,15 +271,15 @@ export const computerSessions = (options: {
     // Asked once a turn: allowed, it only finds what opened since.
     if (session.allowed) {
       take(session, inventory.value)
-      session.action = 'Waiting for the task’s next action.'
+      session.action = words.main.processes.computer.waitingForTask
       changed(session)
       return summary(session)
     }
     const access = await new Promise<ComputerDone>((resolve) => {
       const id = randomUUID()
-      const timer = setTimeout(() => stop(session.owner.taskId, 'Computer access was not approved in time.'), ASK_FOR)
+      const timer = setTimeout(() => stop(session.owner.taskId, words.main.processes.computer.notApprovedInTime), ASK_FOR)
       session.pending = { id, reason: call.reason, found: inventory.value, timer, settle: resolve }
-      session.action = 'Waiting for you to approve computer use.'
+      session.action = words.main.processes.computer.waitingForYou
       changed(session)
     })
     return access
@@ -291,13 +292,13 @@ export const computerSessions = (options: {
     if (session === undefined || waiting === undefined || waiting.id !== decision.requestId) return false
     if (!decision.allow) {
       settle(session, error('The person declined computer access.'))
-      return stop(taskId, 'Computer access declined.')
+      return stop(taskId, words.main.processes.computer.declined)
     }
     // Yes takes in the whole computer for the turn: every app and window, foreground input, and the display where it may be shared.
     session.allowed = true
     take(session, waiting.found)
     settle(session, summary(session))
-    session.action = 'Computer access approved.'
+    session.action = words.main.processes.computer.approved
     changed(session)
     return true
   }
@@ -350,10 +351,12 @@ export const computerSessions = (options: {
     const generation = active.generation
     const still = () => !signal.aborted && sessions.get(owner.taskId) === active && active.generation === generation
     const cancel = () => {
-      if (still() || sessions.get(owner.taskId) === active) stop(owner.taskId, 'The agent cancelled computer use.')
+      if (still() || sessions.get(owner.taskId) === active) stop(owner.taskId, words.main.processes.computer.agentCancelled)
     }
     signal.addEventListener('abort', cancel, { once: true })
     renew(active)
+    // Set where the call says it is opening or using something, which is taken back once it ends.
+    let doing: string | undefined
     try {
       if (command.op === 'request') return await request(active, command, still)
       if (command.op === 'launch') {
@@ -362,7 +365,8 @@ export const computerSessions = (options: {
         const app = appNamed(active, command.app)
         if (typeof app === 'string') return error(app)
         if (displayElsewhere(active)) return using('the primary display')
-        active.action = `Opening ${app.name}…`
+        doing = words.main.processes.computer.opening(app.name)
+        active.action = doing
         changed(active)
         const launched = await active.worker.run({ op: 'launch', app }).catch((cause: unknown) => {
           const like = near(active, command.app).filter((one) => plain(one) !== plain(app.name))
@@ -381,7 +385,7 @@ export const computerSessions = (options: {
           active.windows.set(id, window)
           opened.push({ id, app: window.app, title: window.title })
         }
-        active.action = `Opened ${app.name}.`
+        active.action = words.main.processes.computer.opened(app.name)
         changed(active)
         if (opened.length > 0) return done(`Opened ${app.name}. Its windows: ${JSON.stringify(opened)}. Observe one next.`)
         if (elsewhere !== undefined) return using(elsewhere)
@@ -404,7 +408,6 @@ export const computerSessions = (options: {
         if (displayElsewhere(active)) return using('the primary display')
         active.held.set(target.pid, target.app)
       }
-      const name = target === 'desktop' ? 'the primary display' : target.app
       if (command.op === 'observe' || command.op === 'evidence') {
         const observed = await active.worker.run({
           op: 'observe',
@@ -412,7 +415,8 @@ export const computerSessions = (options: {
           screenshot: true,
         })
         if (!still() || observed.kind !== 'observed') return error('Computer use stopped before the observation could be returned.')
-        active.action = `Observed ${name}.`
+        active.action =
+          target === 'desktop' ? words.main.processes.computer.observedDisplay : words.main.processes.computer.observed(target.app)
         if (target === 'desktop') active.frame = observed.frame
         active.preview = observed.picture === undefined ? undefined : { target: command.target, picture: observed.picture }
         changed(active)
@@ -438,7 +442,11 @@ export const computerSessions = (options: {
         return error('Another task is using computer input. Wait before taking the foreground.')
       if (inForeground) foreground = active
       if (target === 'desktop') active.display = true
-      active.action = `Using ${name}${inForeground ? ' in the foreground' : ''}.`
+      doing =
+        target === 'desktop'
+          ? words.main.processes.computer.usingDisplay(inForeground)
+          : words.main.processes.computer.using(target.app, inForeground)
+      active.action = doing
       changed(active)
       const acted = await active.worker.run({ op: 'act', target, action: command, foreground: inForeground })
       if (!still() || acted.kind !== 'acted') return error('Computer use was interrupted. Observe the app before retrying.')
@@ -450,8 +458,8 @@ export const computerSessions = (options: {
       active.busy = false
       signal.removeEventListener('abort', cancel)
       // What it was doing, once it is done or failed: a launch that failed leaves no "Opening…" behind.
-      if (still() && (active.action.startsWith('Using ') || active.action.startsWith('Opening '))) {
-        active.action = 'Waiting for the task’s next action.'
+      if (still() && doing !== undefined && active.action === doing) {
+        active.action = words.main.processes.computer.waitingForTask
         changed(active)
       }
     }

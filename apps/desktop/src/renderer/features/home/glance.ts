@@ -75,6 +75,7 @@ export const homeGlanceOf = (
     answered = [],
     merging = new Set(),
     mergedHere = new Set(),
+    places = new Map(),
     agentName,
     modelName,
   }: {
@@ -84,6 +85,11 @@ export const homeGlanceOf = (
     readonly merging?: ReadonlySet<string>
     /** Tasks merged from their lines here: each stays its line, where it was, while it merges, its Merge answering the press. */
     readonly mergedHere?: ReadonlySet<string>
+    /**
+     * Places that aren't projects, by id, as their calls are listed among the projects': where the person's chats with no
+     * project go (`useChatPlace`). A chat's call waits on them as an aside's does; the chat itself never does.
+     */
+    readonly places?: ReadonlyMap<string, ProjectRef>
     readonly agentName: (id: string | null) => string
     readonly modelName: (agentId: string, model: string | null) => string
   },
@@ -100,7 +106,7 @@ export const homeGlanceOf = (
   const carded = new Set(calls.map((call) => call.threadId))
   // A project not known yet has none of its work shown, nor counted as in progress.
   const working = all.filter((task) => refs.has(task.projectId) && !carded.has(task.threadId) && !kept.has(task.taskId))
-  const needs = needsOf({ calls: standing, answered, issues, abandoned, ready, refs, agentName, modelName })
+  const needs = needsOf({ calls: standing, answered, issues, abandoned, ready, refs: new Map([...refs, ...places]), agentName, modelName })
   const waitsStill = (need: Need) => need.answer === undefined && (need.ready === undefined || !kept.has(need.ready.task.taskId))
   return {
     calls,

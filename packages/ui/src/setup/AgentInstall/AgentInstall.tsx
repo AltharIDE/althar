@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { BrandChip } from '../../foundations/Marks/Marks'
 import type { Brand } from '../../foundations/brands/brands'
@@ -5,6 +7,7 @@ import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Problem } from '../../primitives/Problem/Problem'
 import type { PinnedDownload } from '../Runtimes/Runtimes'
+import { useInSettingsPage } from '../SettingParts/inSettingsPage'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -35,18 +38,12 @@ export interface AgentInstallText {
   check: string
 }
 
+const said = words.kit.setup.agentInstall
+
 export const agentInstallText: AgentInstallText = {
-  missing: (name) => `${name} isn’t on ${device.this}`,
-  can: (name, size) => `${name}’s latest release, from GitHub, about ${size}.`,
-  canPinned: (name, size, { from, version }) => `${name} ${version}, from ${from}, about ${size}.`,
-  cannot: (name) => `Install ${name} with its own installer, then come back here.`,
-  noBuild: (name) => `There’s no build of ${name} for ${device.this}, so it can’t run here.`,
-  notHere: (name) => `Althar can’t download ${name} from this window.`,
-  download: (name) => `Download ${name}`,
-  downloading: (name, size) => `Downloading ${name}, about ${size}, and checking it…`,
-  tryAgain: 'Try again',
-  yourself: 'Install it yourself',
-  check: 'Check again',
+  ...said,
+  missing: (name) => said.missing(name, device.this),
+  noBuild: (name) => said.noBuild(name, device.this),
 }
 
 /** Where a download stands: not started, under way, or stopped with a reason. */
@@ -95,6 +92,8 @@ export function AgentInstall({
   ...rest
 }: AgentInstallProps) {
   const t = { ...agentInstallText, ...text }
+  // On a settings page, on a panel of its own as every section's rows are, rather than loose on the canvas.
+  const page = useInSettingsPage()
   const can = size !== undefined && onInstall !== undefined
   // Looking again leads where there is nothing to download, and follows the download where there is.
   const check = onCheck && (
@@ -103,7 +102,7 @@ export function AgentInstall({
     </Button>
   )
   return (
-    <section aria-label={t.missing(name)} className={cx(s.install, className)} {...rest}>
+    <section aria-label={t.missing(name)} className={cx(s.install, page && s.panel, className)} {...rest}>
       <BrandChip {...(brand === undefined ? {} : { brand })} size={44} className={s.chip} />
       <div className={s.words}>
         <h3 className={s.title}>{t.missing(name)}</h3>

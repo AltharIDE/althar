@@ -270,6 +270,7 @@ export const callAccess = {
   DropRunnable: project('project.manage'),
   OrderRunnables: project('project.manage'),
   GetProjectRules: project('project.view'),
+  GetProjectPulse: project('project.view'),
   SetProjectRules: project('rules.loosen'),
   GetSettingChanges: project('project.view'),
   GetVocabulary: project('project.view'),
@@ -377,6 +378,8 @@ export const callAccess = {
   ShowEarlier: thread('project.view'),
   GetCanvas: on('canvas')('project.view'),
   ReadPicture: on('picture')('project.view'),
+  ReadFilePiece: thread('project.view'),
+  ReadCanvasPiece: on('canvas')('project.view'),
   ReadCanvasText: on('canvas')('project.view'),
 
   // Talking to agents and steering tasks: one's own, or with Maintain anyone's.
@@ -389,6 +392,7 @@ export const callAccess = {
   SetEffort: thread('tasks.steer'),
   SetAgent: thread('tasks.steer'),
   SetThreadGoal: thread('tasks.steer'),
+  ListAgentCommands: thread('project.view'),
   Interrupt: thread('tasks.steer'),
   TryAgain: thread('tasks.steer'),
   CompactContext: thread('tasks.steer'),
@@ -429,6 +433,9 @@ export const callAccess = {
   WorkToward: task('tasks.steer'),
   SkipReview: task('tasks.steer'),
   ShapeTask: task('tasks.steer'),
+  // A pin is the person's own, on a task they can see: it changes nothing anyone else reads.
+  PinTask: task('project.view'),
+  GetPins: project('project.view'),
   DeclineReview: task('tasks.steer'),
   SetReviewAfterMerge: task('tasks.steer'),
   FixAfterMerge: task('tasks.steer'),

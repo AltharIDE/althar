@@ -12,7 +12,7 @@ export const structure = {
     {
       path: 'startup',
       purpose:
-        "What main, the preload and the window share of starting: the local startup steps, and V8's compiled code kept between launches",
+        "What main, the preload and the window share of starting: the local startup steps, and V8's compiled code kept between launches; and the language main chose, as the runtime's process reads it",
     },
     {
       path: 'homes',
@@ -35,6 +35,10 @@ export const structure = {
     { path: 'main/runtimeProcess', purpose: "The runtime's utility process: started and restarted, its attention, a store it can't serve" },
     { path: 'main/diagnostics', purpose: 'This launch as its logs tell it, the thread running late, crash reports and usage data' },
     { path: 'main/places', purpose: 'Where Althar keeps things, and the folders, files and pictures the window is handed' },
+    {
+      path: 'main/files',
+      purpose: "The files a thread shows, streamed to the window's viewer, and the viewer's own code, which it runs apart",
+    },
     {
       path: 'main/system',
       purpose: "What only main can reach of the system: the app's icon, the clipboard, sounds, dictation, the keychain",
