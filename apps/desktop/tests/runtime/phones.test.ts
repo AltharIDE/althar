@@ -309,51 +309,73 @@ describe('This Mac letting phones in', () => {
     })
   }
 
-  it('codes carry the authority only beside a certificate it signed, as at .local after a name that wasn’t', async () => {
+  it('signs a .local certificate into 2049 by the authority an earlier name made, and codes carry it only beside one it signed', async () => {
     const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
     const away = await Effect.runPromise(tlsFor(profile, 'fedora.home.arpa'))
-    expect(decodePairingCode(codeOf(away)).tlsAuthority).toBeDefined()
     const home = await Effect.runPromise(tlsFor(profile, 'studio-mac.local'))
-    // Kept, for when the name goes back, but no root of the .local certificate, which signs itself.
     expect(home.authority).toEqual(away.authority)
-    expect(served(home).authority).toBeUndefined()
+    const certificate = new X509Certificate(home.certificate)
+    expect(certificate.verify(new X509Certificate(away.authority?.certificate ?? '').publicKey)).toBe(true)
+    // As long as a .local home's always was, naming the earlier name too.
+    expect(endOf(home) - startOf(home)).toBeGreaterThan(825 * DAY)
+    expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
     const code = decodePairingCode(codeOf(home))
-    expect(code.tlsAuthority).toBeUndefined()
+    expect(code.tlsAuthority).toBe(decodePairingCode(codeOf(away)).tlsAuthority)
     expect(code.tlsKeyPin).toBe(tlsPublicKeyPin(away.certificate))
-    // Back at a name that isn't .local, the same authority signs again, and codes carry it.
-    const back = await Effect.runPromise(tlsFor(profile, 'fedora.home.arpa'))
-    expect(back.authority).toEqual(away.authority)
-    expect(decodePairingCode(codeOf(back)).tlsAuthority).toBe(decodePairingCode(codeOf(away)).tlsAuthority)
+    // A self-signed one kept beside an authority (as an earlier build made it) is served, and its codes made, without it.
+    const own = issueCertificate({
+      name: 'Althar on studio-mac.local',
+      publicKey: certificate.publicKey.export({ type: 'spki', format: 'der' }),
+      use: { kind: 'server', hosts: ['studio-mac.local', 'localhost'] },
+      selfKey: home.key,
+      now: Date.now(),
+    })
+    const kept: KeptTls = { ...home, certificate: own }
+    expect(served(kept).authority).toBeUndefined()
+    expect(decodePairingCode(codeOf(kept)).tlsAuthority).toBeUndefined()
   })
 
-  effect.live('still verifies, for a client paired at its old name, through the relay after the home is renamed', () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
-        const first = yield* tlsFor(profile, 'fedora.home.arpa')
-        const paired = decodePairingCode(codeOf(first))
-        const renamed = yield* tlsFor(profile, 'office.home.arpa')
-        expect(renamed.names).toEqual(['fedora.home.arpa'])
-        const certificate = new X509Certificate(renamed.certificate)
-        expect(certificate.checkHost('office.home.arpa')).toBe('office.home.arpa')
-        expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
-        // The home serves the renamed one; the client dials a relay's name and checks the name it was paired at.
-        const server = createServer({ cert: renamed.certificate, key: renamed.key, minVersion: 'TLSv1.2' }, (_request, response) => {
-          response.writeHead(200, { 'content-type': 'application/json' })
-          response.end('{"ok":true}')
-        })
-        yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)))
-        yield* Effect.addFinalizer(() => Effect.sync(() => void server.close()))
-        const address = server.address()
-        if (address === null || typeof address === 'string') throw new Error('No port')
-        const relayed = 'https://h1234.relay.example'
-        const route = { host: '127.0.0.1', port: address.port }
-        const agent = yield* homeHttpsAgent(relayed, paired, { ...route, homeName: 'fedora.home.arpa' })
-        expect(yield* httpsJson(relayed, '/v1/info', agent)).toEqual({ ok: true })
-        // A name the home was never made for is still turned away.
-        const stranger = yield* homeHttpsAgent(relayed, paired, { ...route, homeName: 'elsewhere.home.arpa' })
-        yield* Effect.flip(httpsJson(relayed, '/v1/info', stranger))
-      }),
-    ),
-  )
+  /** A home serving a kept certificate on this computer, reached through a relay's name as a client paired by `code` would. */
+  const serving = (kept: KeptTls) =>
+    Effect.gen(function* () {
+      const server = createServer({ cert: kept.certificate, key: kept.key, minVersion: 'TLSv1.2' }, (_request, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end('{"ok":true}')
+      })
+      yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve)))
+      yield* Effect.addFinalizer(() => Effect.sync(() => void server.close()))
+      const address = server.address()
+      if (address === null || typeof address === 'string') throw new Error('No port')
+      const relayed = 'https://h1234.relay.example'
+      // Checked for `homeName`, the host it was paired at.
+      return (code: Parameters<typeof homeHttpsAgent>[1], homeName: string) =>
+        Effect.flatMap(homeHttpsAgent(relayed, code, { host: '127.0.0.1', port: address.port, homeName }), (agent) =>
+          httpsJson(relayed, '/v1/info', agent),
+        )
+    })
+
+  for (const next of ['office.home.arpa', 'studio-mac.local'])
+    effect.live(`still verifies, for a client paired at its old name, through the relay after the home is renamed ${next}`, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const profile = mkdtempSync(join(tmpdir(), 'althar-phones-'))
+          const first = yield* tlsFor(profile, 'fedora.home.arpa')
+          const paired = decodePairingCode(codeOf(first))
+          const renamed = yield* tlsFor(profile, next)
+          expect(renamed.names).toEqual(['fedora.home.arpa'])
+          const certificate = new X509Certificate(renamed.certificate)
+          expect(certificate.checkHost(next)).toBe(next)
+          expect(certificate.checkHost('fedora.home.arpa')).toBe('fedora.home.arpa')
+          const reaches = yield* serving(renamed)
+          expect(yield* reaches(paired, 'fedora.home.arpa')).toEqual({ ok: true })
+          // A client paired at the new name now, and one that trusts its certificate by its bytes, as one released before does.
+          const fresh = decodePairingCode(codeOf(renamed))
+          expect(yield* reaches(fresh, next)).toEqual({ ok: true })
+          const byBytes = { tlsKeyPin: fresh.tlsKeyPin, tlsCertificate: fresh.tlsCertificate }
+          expect(yield* reaches(byBytes, next)).toEqual({ ok: true })
+          // A name the home was never made for is still turned away.
+          yield* Effect.flip(reaches(paired, 'elsewhere.home.arpa'))
+        }),
+      ),
+    )
 })

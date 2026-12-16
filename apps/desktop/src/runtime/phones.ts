@@ -132,7 +132,8 @@ const signedBy = (certificate: X509Certificate, authority: KeptTls['authority'])
  * Whether the kept certificate is made again: for another name, once it ends within `RENEW_WITHIN`, or, at a name that
  * isn't .local, where it lasts longer than iOS lets one there or isn't the kept authority's.
  *
- * At a .local name it is self-signed and lasts into 2049, as it always has: iOS asks nothing of its length there, and a
+ * At a .local name it lasts into 2049, as it always has, self-signed, or the authority's where an earlier name made
+ * one: iOS asks nothing of its length there, and a
  * client released before the home's authority trusts the certificate it paired with by its bytes, so one made again
  * would turn it away. The authority's short-lived certificates go where iOS needs them, any other name, where a
  * certificate into 2049 never reached an iPhone; .local follows once every client in use takes the authority.
@@ -194,7 +195,12 @@ export const tlsFor = (profile: string, name: string) =>
       .filter((one) => one !== name && !localOnly(one))
       .slice(0, NAMES_KEPT)
     if (localOnly(name)) {
-      const made = selfSignedCertificate(title, [name, 'localhost'], now, was?.key)
+      // Into 2049 at .local, as ever. A home that has had an authority, at a name before, has it sign this one too, still
+      // naming those names: a client paired at one, reaching it through the relay, still trusts it.
+      const made =
+        was?.authority === undefined
+          ? selfSignedCertificate(title, [name, 'localhost'], now, was?.key)
+          : authoritySignedCertificate(title, [name, ...earlier, 'localhost'], now, was.authority, was.key, 'long')
       const next: KeptTls = { name, ...made, ...withAuthority(was?.authority), ...withNames(earlier) }
       yield* keepTls(profile, next)
       return next

@@ -238,6 +238,8 @@ export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>
 /**
  * A new P-256 key, or the one kept, and a server certificate for it naming the home's host names, signed by the home's
  * authority and lasting `SERVER_CERTIFICATE_DAYS`: made again from the same key, by the same authority, before it ends.
+ * Or into 2049 where it is `long`, as at a .local name, where iOS asks nothing of its length and a client released
+ * before trusts it by its bytes.
  */
 export const authoritySignedCertificate = (
   name: string,
@@ -245,6 +247,7 @@ export const authoritySignedCertificate = (
   now: number,
   authority: SelfSigned,
   keptKey?: string,
+  lasting: 'short' | 'long' = 'short',
 ): SelfSigned => {
   const { key, publicKey } = keyOf(keptKey)
   return {
@@ -254,7 +257,7 @@ export const authoritySignedCertificate = (
       use: { kind: 'server', hosts },
       issuer: authority,
       now,
-      until: serverCertificateEnd(now),
+      ...(lasting === 'short' ? { until: serverCertificateEnd(now) } : {}),
     }),
     key,
   }
