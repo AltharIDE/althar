@@ -1,4 +1,5 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { chord, keys, modKey } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
@@ -6,14 +7,37 @@ import { IconButton } from '../../primitives/IconButton/IconButton'
 import type { FileViewerText } from '../text'
 import s from './Bar.module.css'
 
-/** The viewer's bar: where the person is in the file at its start, and how it shows at its end. */
-export function Bar({ start, children }: { start?: ReactNode; children?: ReactNode }) {
+/** The place in the viewer's bar for what is shown: null until it is there, undefined where a view stands alone. */
+const Place = createContext<HTMLElement | null | undefined>(undefined)
+
+/**
+ * The viewer's one bar, over whatever it shows: there before a file opens and as it is read again, so a press on what it
+ * holds itself (`first`), or the focus there, isn't lost as that changes. With nothing in it, it takes no room.
+ */
+export function Barred({ first, children }: { first?: ReactNode; children: ReactNode }) {
+  const [place, setPlace] = useState<HTMLElement | null>(null)
   return (
-    <div className={s.bar}>
+    <>
+      <div className={s.bar}>
+        {first}
+        <div ref={setPlace} className={s.place} />
+      </div>
+      <Place value={place}>{children}</Place>
+    </>
+  )
+}
+
+/** What a view puts in the viewer's bar: where the person is in the file at its start, and how it shows at its end. */
+export function Bar({ start, children }: { start?: ReactNode; children?: ReactNode }) {
+  const place = useContext(Place)
+  const parts = (
+    <>
       <span className={s.start}>{start}</span>
       <span className={s.end}>{children}</span>
-    </div>
+    </>
   )
+  if (place === undefined) return <div className={s.bar}>{parts}</div>
+  return place === null ? null : createPortal(parts, place)
 }
 
 /** The steps a zoom goes by, as a reader's own are. */

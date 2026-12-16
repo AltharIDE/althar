@@ -172,7 +172,7 @@ describe("a PDF's links", () => {
 })
 
 describe('a locked PDF', () => {
-  const locked = pdf([{ lines: ['For her eyes'], link: 'https://example.com/secret' }], 'sesame')
+  const locked = pdf([{ lines: ['For her eyes'], link: 'https://example.com/secret' }], { locked: true })
 
   it('asks for its password, and says where the one given is wrong', async () => {
     const { serve, running } = app()

@@ -30,17 +30,7 @@ const CARRIED: MarkdownFile = {
 }
 
 /** A notebook as it was saved: its words, its code, and what each cell last printed. Nothing in it runs. */
-export function NotebookView({
-  notebook,
-  onLink,
-  before,
-  text: t,
-}: {
-  notebook: Notebook
-  onLink: (url: string) => void
-  before?: ReactNode
-  text: FileViewerText
-}) {
+export function NotebookView({ notebook, onLink, text: t }: { notebook: Notebook; onLink: (url: string) => void; text: FileViewerText }) {
   const [drawn, setDrawn] = useState(AT_ONCE)
   const end = useRef<HTMLDivElement>(null)
   const more = drawn < notebook.cells.length
@@ -55,7 +45,6 @@ export function NotebookView({
   const path = `cell.${EXTENSIONS[notebook.language] ?? 'txt'}`
   return (
     <>
-      {before !== undefined && <Bar start={before} />}
       <div className={s.notebook} tabIndex={0}>
         {notebook.cells.length === 0 && <p className={s.empty}>{t.empty}</p>}
         {notebook.cells.slice(0, drawn).map((cell, index) => (

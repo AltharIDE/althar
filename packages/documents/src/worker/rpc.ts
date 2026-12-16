@@ -198,12 +198,13 @@ export function serveWorker<M extends Methods>(handlers: {
 
       if (!request) break
 
-      const handler = handlers[request.method]
+      // Its own methods alone: a name every object has isn't one.
+      const handler = Object.hasOwn(handlers, request.method) ? handlers[request.method] : undefined
       const controller = new AbortController()
 
       state.current = { id: request.id, controller }
 
-      if (!handler) {
+      if (typeof handler !== 'function') {
         reply({
           id: request.id,
           ok: false,

@@ -11,6 +11,7 @@ import { type Opened, useOpened } from '../opened'
 import type { Place } from '../Pages/PagesView'
 import { type Readers, readers as real, type Trouble, type ViewedSource } from '../readers'
 import { type FileViewerText, fileViewerText } from '../text'
+import { Bar, Barred } from './Bar'
 import s from './FileViewer.module.css'
 
 /*
@@ -88,18 +89,19 @@ export function FileViewer({
           {t.unopened}
         </Problem>
       )}
-      <Shown
-        // Another file, or its other version, starts afresh; a newer version of this one takes its place.
-        key={`${shown.name} ${both ? version : ''}`}
-        file={shown}
-        format={format}
-        place={place}
-        before={choice}
-        onOpen={onOpen}
-        onLink={onLink}
-        readers={readers}
-        text={t}
-      />
+      <Barred first={choice}>
+        <Shown
+          // Another file, or its other version, starts afresh; a newer version of this one takes its place.
+          key={`${shown.name} ${shown === file ? 'after' : 'before'}`}
+          file={shown}
+          format={format}
+          place={place}
+          onOpen={onOpen}
+          onLink={onLink}
+          readers={readers}
+          text={t}
+        />
+      </Barred>
     </div>
   )
 }
@@ -108,7 +110,6 @@ interface ShownProps {
   file: ViewedFile
   format: FileFormat
   place: RefObject<Place>
-  before: ReactNode
   onOpen: (() => void) | undefined
   onLink: (url: string) => void
   readers: Readers
@@ -152,10 +153,10 @@ function Paged({ format, ...props }: ShownProps & { format: 'pdf' | 'word' | 'sl
     close,
   )
   if (format === 'pdf' && (opened.trouble === 'password' || opened.trouble === 'wrong-password'))
-    return <Locked wrong={opened.trouble === 'wrong-password'} before={props.before} onPassword={setPassword} text={t} />
+    return <Locked wrong={opened.trouble === 'wrong-password'} onPassword={setPassword} text={t} />
   return (
     <Waited opened={opened} format={format} {...props}>
-      {(pages) => <PagesView pages={pages} place={props.place} onLink={props.onLink} before={props.before} text={t} />}
+      {(pages) => <PagesView pages={pages} place={props.place} onLink={props.onLink} text={t} />}
     </Waited>
   )
 }
@@ -165,7 +166,7 @@ function Sheet(props: ShownProps) {
   const opened = useOpened(keyOf(file), (signal, onProgress) => readers.sheet(file, signal, onProgress), close)
   return (
     <Waited opened={opened} {...props}>
-      {(workbook) => <SheetView workbook={workbook} onLink={props.onLink} before={props.before} text={t} />}
+      {(workbook) => <SheetView workbook={workbook} onLink={props.onLink} text={t} />}
     </Waited>
   )
 }
@@ -175,7 +176,7 @@ function Cells(props: ShownProps) {
   const opened = useOpened(keyOf(file), (signal, onProgress) => readers.notebook(file, signal, onProgress), nothing)
   return (
     <Waited opened={opened} {...props}>
-      {(notebook) => <NotebookView notebook={notebook} onLink={props.onLink} before={props.before} text={t} />}
+      {(notebook) => <NotebookView notebook={notebook} onLink={props.onLink} text={t} />}
     </Waited>
   )
 }
@@ -185,7 +186,7 @@ function Rows(props: ShownProps) {
   const opened = useOpened(keyOf(file), (signal, onProgress) => readers.table(file, file.name, signal, onProgress), close)
   return (
     <Waited opened={opened} {...props}>
-      {(table) => <RowsView table={table} name={file.name} before={props.before} text={t} />}
+      {(table) => <RowsView table={table} name={file.name} text={t} />}
     </Waited>
   )
 }
@@ -193,23 +194,23 @@ function Rows(props: ShownProps) {
 const nothing = () => {}
 
 /** A picture, a film or a sound: the browser reads it by its address. */
-function Media({ file, format, before, onOpen, text: t }: ShownProps & { format: 'picture' | 'photo' | 'video' | 'audio' }) {
+function Media({ file, format, onOpen, text: t }: ShownProps & { format: 'picture' | 'photo' | 'video' | 'audio' }) {
   const [failed, setFailed] = useState<string | null>(null)
   const key = keyOf(file)
   const onFailed = useCallback(() => setFailed(key), [key])
   const playing = format === 'video' || format === 'audio'
   if (failed === key)
     return (
-      <Failed before={before} onRetry={() => setFailed(null)} onOpen={onOpen} text={t}>
+      <Failed onRetry={() => setFailed(null)} onOpen={onOpen} text={t}>
         {playing ? t.unplayable : t.trouble.damaged}
       </Failed>
     )
   return (
-    <Suspense fallback={<Waiting before={before} format={format} text={t} progress={null} />}>
+    <Suspense fallback={<Waiting format={format} text={t} progress={null} />}>
       {playing ? (
-        <PlayerView key={key} kind={format} url={file.url} name={file.name} onFailed={onFailed} before={before} />
+        <PlayerView key={key} kind={format} url={file.url} name={file.name} onFailed={onFailed} />
       ) : (
-        <PictureView key={key} url={file.url} name={file.name} onFailed={onFailed} before={before} text={t} />
+        <PictureView key={key} url={file.url} name={file.name} onFailed={onFailed} text={t} />
       )}
     </Suspense>
   )
@@ -219,43 +220,27 @@ function Media({ file, format, before, onOpen, text: t }: ShownProps & { format:
 function Waited<T>({
   opened,
   format,
-  before,
   onOpen,
   text: t,
   children,
-}: Pick<ShownProps, 'format' | 'before' | 'onOpen' | 'text'> & { opened: Opened<T>; children: (value: T) => ReactNode }) {
+}: Pick<ShownProps, 'format' | 'onOpen' | 'text'> & { opened: Opened<T>; children: (value: T) => ReactNode }) {
   if (opened.trouble !== null)
     return (
-      <Failed
-        before={before}
-        onRetry={opened.trouble === 'too-large' || opened.trouble === 'password' ? undefined : opened.retry}
-        onOpen={onOpen}
-        text={t}
-      >
+      <Failed onRetry={opened.trouble === 'too-large' || opened.trouble === 'password' ? undefined : opened.retry} onOpen={onOpen} text={t}>
         {said(opened.trouble, format, t)}
       </Failed>
     )
-  const waiting = <Waiting before={before} format={format} text={t} progress={opened.progress} />
+  const waiting = <Waiting format={format} text={t} progress={opened.progress} />
   return opened.value === null ? waiting : <Suspense fallback={waiting}>{children(opened.value)}</Suspense>
 }
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`
 
 /** Its place while it opens: shown once that takes longer than a glance, in the shape of what is coming. */
-function Waiting({
-  before,
-  format,
-  progress,
-  text: t,
-}: {
-  before: ReactNode
-  format: FileFormat
-  progress: Opened<unknown>['progress']
-  text: FileViewerText
-}) {
+function Waiting({ format, progress, text: t }: { format: FileFormat; progress: Opened<unknown>['progress']; text: FileViewerText }) {
   return (
     <>
-      <div className={s.bar}>{before}</div>
+      <Bar />
       <div className={s.waiting} data-format={format} role="status" aria-label={t.opening}>
         <span className={s.shape}>
           <Skeleton width="46%" height={14} />
@@ -274,13 +259,11 @@ function Waiting({
 }
 
 function Failed({
-  before,
   onRetry,
   onOpen,
   text: t,
   children,
 }: {
-  before: ReactNode
   onRetry: (() => void) | undefined
   onOpen: (() => void) | undefined
   text: FileViewerText
@@ -288,7 +271,6 @@ function Failed({
 }) {
   return (
     <>
-      {before !== undefined && <div className={s.bar}>{before}</div>}
       <div className={s.failed}>
         <Problem>{children}</Problem>
         <span className={s.actions}>
@@ -309,17 +291,7 @@ function Failed({
 }
 
 /** A locked PDF asks for its password, which is kept no longer than it is open. */
-function Locked({
-  wrong,
-  before,
-  onPassword,
-  text: t,
-}: {
-  wrong: boolean
-  before: ReactNode
-  onPassword: (password: string) => void
-  text: FileViewerText
-}) {
+function Locked({ wrong, onPassword, text: t }: { wrong: boolean; onPassword: (password: string) => void; text: FileViewerText }) {
   const [typed, setTyped] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const id = useId()
@@ -332,7 +304,6 @@ function Locked({
   }
   return (
     <>
-      {before !== undefined && <div className={s.bar}>{before}</div>}
       <form className={s.failed} onSubmit={submit}>
         {wrong ? <Problem id={id}>{t.trouble['wrong-password']}</Problem> : <p id={id}>{t.trouble.password}</p>}
         <span className={s.actions}>

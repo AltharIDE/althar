@@ -218,6 +218,35 @@ describe('the viewer', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   })
 
+  it('keeps the choice itself in place as what it is over loads, changes or is chosen', async () => {
+    const opening = later<Pages>()
+    const before = { name: 'a.pdf', url: 'althar-file://old' }
+    const readers = fakeReaders({ pdf: (source) => (source.url.includes('old') ? opening.promise : Promise.resolve(pagesOf('This year'))) })
+    const { rerender } = render(<FileViewer file={file('a.pdf')} before={before} readers={readers} />)
+    const choice = screen.getByRole('radio', { name: 'Before' })
+    await screen.findByText('This year')
+    expect(screen.getByRole('radio', { name: 'Before' })).toBe(choice)
+    rerender(<FileViewer file={file('a.pdf', '2')} before={before} readers={readers} />)
+    await userEvent.click(choice)
+    expect(choice).toBeChecked()
+    expect(choice).toHaveFocus()
+    opening.resolve(pagesOf('Last year'))
+    await screen.findByText('Last year')
+    expect(screen.getByRole('radio', { name: 'Before' })).toBe(choice)
+    expect(choice).toHaveFocus()
+  })
+
+  it('reads a file once where what it was before is known only later', async () => {
+    const pdf = vi.fn(() => Promise.resolve(pagesOf('This year')))
+    const readers = fakeReaders({ pdf })
+    const { rerender } = render(<FileViewer file={file('a.pdf')} readers={readers} />)
+    await screen.findByText('This year')
+    rerender(<FileViewer file={file('a.pdf')} before={{ name: 'a.pdf', url: 'althar-file://old' }} readers={readers} />)
+    expect(screen.getByRole('radio', { name: 'After' })).toBeChecked()
+    expect(screen.getByText('This year')).toBeInTheDocument()
+    expect(pdf).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the choice of version over every kind, and where one can’t be read', async () => {
     const before = (name: string) => ({ name, url: 'althar-file://old' })
     const readers = fakeReaders({ notebook: () => Promise.resolve({ language: 'r', cells: [] }) })

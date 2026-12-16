@@ -6,19 +6,7 @@ import type { FileViewerText } from '../text'
 import s from './Media.module.css'
 
 /** A picture, whole in the room there is at first, and nearer as the person zooms. An SVG is a picture too: nothing in it runs. */
-export function PictureView({
-  url,
-  name,
-  onFailed,
-  before,
-  text: t,
-}: {
-  url: string
-  name: string
-  onFailed: () => void
-  before?: ReactNode
-  text: FileViewerText
-}) {
+export function PictureView({ url, name, onFailed, text: t }: { url: string; name: string; onFailed: () => void; text: FileViewerText }) {
   const box = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ width: 0, height: 0 })
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
@@ -36,14 +24,7 @@ export function PictureView({
   const scale = zoom ?? Math.max(0.01, fit)
   return (
     <>
-      <Bar
-        start={
-          <>
-            {before}
-            {size !== null && <span className={s.size}>{`${size.width} × ${size.height}`}</span>}
-          </>
-        }
-      >
+      <Bar start={size !== null && <span className={s.size}>{`${size.width} × ${size.height}`}</span>}>
         <Zoom scale={scale} onZoom={setZoom} onFit={() => setZoom(null)} fitted={zoom === null} text={t} />
       </Bar>
       <div ref={box} className={s.room} tabIndex={0}>

@@ -175,6 +175,9 @@ describe('what a cell gave', () => {
   it('is its words where its page is only a script, which never runs', () => {
     const chart = '<style>a{}</style><div id="c"></div><script>draw("#c", "a<b")</script>'
     expect(result({ 'text/html': chart, 'text/plain': 'Chart(...)' })).toEqual([{ kind: 'text', text: 'Chart(...)', stream: 'result' }])
+    // One that says something of its own too shows that.
+    const said = `${chart}<p>Sales by month</p>`
+    expect(result({ 'text/html': said, 'text/plain': 'Chart(...)' })).toEqual([{ kind: 'html', html: said }])
   })
 
   it('says an error with what it was and where', () => {

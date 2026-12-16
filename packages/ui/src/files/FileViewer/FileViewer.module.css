@@ -11,15 +11,6 @@
   flex: none;
   margin: 10px 14px;
 }
-/* the bar's place, before there is anything to put in it */
-.bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  height: 36px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--line);
-}
 .waiting {
   flex: 1;
   display: flex;

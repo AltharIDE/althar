@@ -69,7 +69,6 @@ export function PagesView({
   pages,
   place,
   onLink,
-  before,
   text: t,
 }: {
   pages: Pages
@@ -77,7 +76,6 @@ export function PagesView({
   place: RefObject<Place>
   onLink: (url: string) => void
   /** First in its bar: which version is shown, where there are two. */
-  before?: ReactNode
   text: FileViewerText
 }) {
   const now = useSyncExternalStore(pages.onChange, pages.now, pages.now)
@@ -254,7 +252,6 @@ export function PagesView({
       <Bar
         start={
           <>
-            {before}
             <PageNumber
               current={current}
               total={now.sizes.length}

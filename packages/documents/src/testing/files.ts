@@ -485,9 +485,6 @@ export interface PdfPage {
   readonly font?: string
 }
 
-/** What a locked PDF's password is filled up with. */
-const FILL = Buffer.from('28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a', 'hex')
-
 const md5 = (...parts: ReadonlyArray<Uint8Array>) => createHash('md5').update(Buffer.concat(parts)).digest()
 
 const rc4 = (key: Uint8Array, data: Uint8Array) => {
@@ -510,25 +507,30 @@ const rc4 = (key: Uint8Array, data: Uint8Array) => {
   )
 }
 
-/** Locks a PDF as its first format did: what each object of it says, locked, and what it says of its lock. */
-const lockOf = (password: string) => {
-  const filled = Buffer.concat([Buffer.from(password, 'latin1'), FILL]).subarray(0, 32)
-  const id = Buffer.from('althar-test-file')
-  const owner = rc4(md5(filled).subarray(0, 5), filled)
-  const key = md5(filled, owner, Buffer.from([0xfc, 0xff, 0xff, 0xff]), id).subarray(0, 5)
-  return {
-    said: `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${owner.toString('hex')}> /U <${rc4(key, FILL).toString('hex')}> >>`,
-    id: `[<${id.toString('hex')}> <${id.toString('hex')}>]`,
-    of: (object: number, text: string) =>
-      rc4(md5(key, Buffer.from([object & 0xff, object >> 8, 0, 0, 0])).subarray(0, 10), Buffer.from(text, 'latin1')),
-  }
+/**
+ * The lock of a PDF opened by `sesame`, as its first format made one: its key, and what the file says of it, as that
+ * password gives them for this id.
+ */
+const SESAME = {
+  key: Buffer.from('af8a055a56', 'hex'),
+  owner: 'a7eeafaf9614be37787a6029de2461e9e2473b2b79fe59b9662c2cc2f506dd96',
+  user: 'e61a6e3c9f6ab08f7c18510768f04c792aaf5ebcce04573a7ab2dbbc8f12ba5d',
+  id: Buffer.from('althar-test-file').toString('hex'),
 }
 
-/** A PDF of these pages, letter size, in Helvetica, opened by a password where it is given one. */
-export const pdf = (pages: ReadonlyArray<PdfPage>, password?: string): Uint8Array<ArrayBuffer> => {
+/** A PDF's lock: what it says of itself, and what an object of the file says, locked. */
+const LOCK = {
+  said: `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${SESAME.owner}> /U <${SESAME.user}> >>`,
+  id: `[<${SESAME.id}> <${SESAME.id}>]`,
+  of: (object: number, text: string) =>
+    rc4(md5(SESAME.key, Buffer.from([object & 0xff, object >> 8, 0, 0, 0])).subarray(0, 10), Buffer.from(text, 'latin1')),
+}
+
+/** A PDF of these pages, letter size, in Helvetica, opened by the password `sesame` where it is `locked`. */
+export const pdf = (pages: ReadonlyArray<PdfPage>, { locked = false }: { readonly locked?: boolean } = {}): Uint8Array<ArrayBuffer> => {
   const objects: Array<string> = []
   const pageAt = (index: number) => 4 + index * 3
-  const lock = password === undefined ? undefined : lockOf(password)
+  const lock = locked ? LOCK : undefined
   const wordsIn = (object: number, text: string) => (lock === undefined ? `(${text})` : `<${lock.of(object, text).toString('hex')}>`)
   const named = pages.flatMap(({ name }, index) => (name === undefined ? [] : [`/${name} [${pageAt(index)} 0 R /XYZ 0 396 null]`]))
   objects[1] = `<< /Type /Catalog /Pages 2 0 R${named.length === 0 ? '' : ` /Dests << ${named.join(' ')} >>`} >>`

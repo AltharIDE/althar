@@ -172,8 +172,10 @@ describe('a call that fails', () => {
 
   it('fails by name where the worker has no such method, and goes on with the next', async () => {
     const { worker } = workerOf(() => serveWorker<Pick<Echo, 'measure'>>({ measure: (bytes) => bytes.byteLength }))
-    const client = createWorkerClient<Echo>(worker)
+    const client = createWorkerClient<Echo & { readonly toString: Method<null, string> }>(worker)
     await expect(client.call('say', 'hello')).rejects.toThrow('Unknown method say')
+    // Nor is one that every object has a method of the worker's.
+    await expect(client.call('toString', null)).rejects.toThrow('Unknown method toString')
     expect(await client.call('measure', new ArrayBuffer(3))).toBe(3)
   })
 })

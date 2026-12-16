@@ -36,6 +36,7 @@ const part = { workerId: 'wrk_1', projectId: 'proj_1', worktree: '/w/kestrel', p
 it.effect('asks the worker for the part of a file wanted, and fails where no worker is the home’s', () =>
   Effect.scoped(
     Effect.gen(function* () {
+      asked.length = 0
       const profile = mkdtempSync(join(tmpdir(), 'althar-desktop-files-'))
       const paths = { profile, worktrees: join(profile, 'worktrees') }
       // None yet: nothing is open on a worker, so the runtime reads the home's own.

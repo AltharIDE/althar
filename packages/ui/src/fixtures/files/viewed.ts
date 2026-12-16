@@ -7,12 +7,15 @@ import type { Readers, Trouble } from '../../files/readers'
  * no library behind it. The app's own samples are real files (packages/documents/src/testing).
  */
 
+/** The line that is a link. */
+const TERMS = 'The terms are on example.com.'
+
 const LINES: ReadonlyArray<ReadonlyArray<string>> = [
   [
     'Refund limits',
     'Partners share one refund budget of 500 a minute.',
     'Past it, a refund waits for the next minute and is tried again.',
-    'The terms are on example.com.',
+    TERMS,
   ],
   ['Who decides', 'A partner’s own limit stands where it is lower.', 'Changes to a limit take effect at once.'],
   ['What a partner sees', 'A refund that waits says so, with when it will be tried.', 'Nothing is lost: each is tried until it is done.'],
@@ -27,7 +30,7 @@ const spanOf = (page: ReadonlyArray<string>, index: number, size: PageSize): Tex
   transform: 'none',
   dir: 'ltr',
   after: 'br',
-  ...(page[index]?.includes('example.com') === true ? { link: { kind: 'external', url: 'https://example.com/terms' } } : {}),
+  ...(page[index] === TERMS ? { link: { kind: 'external', url: 'https://example.com/terms' } } : {}),
 })
 
 const pagesOf = (size: PageSize, notes?: string): Pages => {

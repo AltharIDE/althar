@@ -16,7 +16,7 @@ const HELD = 150_000
 const near = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight
 
 /** A CSV or TSV as a table, its next rows read as the person nears the end of those there. */
-export function RowsView({ table, name, before, text: t }: { table: OpenTable; name: string; before?: ReactNode; text: FileViewerText }) {
+export function RowsView({ table, name, text: t }: { table: OpenTable; name: string; text: FileViewerText }) {
   const [rows, setRows] = useState<ReadonlyArray<ReadonlyArray<string>>>([])
   const box = useRef<HTMLDivElement>(null)
   const most = Math.min(table.total, Math.max(PAGE, Math.floor(HELD / Math.max(1, table.head.length))))
@@ -44,14 +44,7 @@ export function RowsView({ table, name, before, text: t }: { table: OpenTable; n
   const laid = useMemo(() => columnsOf(table.head, rows.slice(0, LAID_OUT_BY)), [table, rows])
   return (
     <>
-      <Bar
-        start={
-          <>
-            {before}
-            <span className={s.count}>{t.rows(table.total)}</span>
-          </>
-        }
-      />
+      <Bar start={<span className={s.count}>{t.rows(table.total)}</span>} />
       {table.head.length === 0 ? (
         <p className={s.empty}>{t.empty}</p>
       ) : (

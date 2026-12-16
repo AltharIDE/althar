@@ -60,6 +60,10 @@ export const plain = (text: string): string =>
 
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
 
+/** Whether HTML says anything outside its tags, its scripts and its styles. It is only asked: what shows is cleaned as it is drawn. */
+const says = (html: string): boolean =>
+  html.split(/<(?:script|style)\b[\s\S]*?<\/(?:script|style)\b[^>]*>/i).some((part) => /(?:^|>)[^<]*[^<\s]/.test(part))
+
 /** The richest form a result was kept in that shows without running anything. */
 const resultOf = (data: Json): NotebookOutput | null => {
   const alt = words(data['text/plain'])
@@ -71,13 +75,7 @@ const resultOf = (data: Json): NotebookOutput | null => {
   if (svg !== '') return { kind: 'picture', url: `data:image/svg+xml,${encodeURIComponent(svg)}`, alt }
   const html = words(data['text/html'])
   // A chart that is only a script has nothing to show without running it: its words stand for it.
-  if (
-    html
-      .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<[^>]*>/g, '')
-      .trim() !== ''
-  )
-    return { kind: 'html', html }
+  if (says(html)) return { kind: 'html', html }
   const markdown = words(data['text/markdown'])
   if (markdown !== '') return { kind: 'markdown', text: markdown }
   const latex = words(data['text/latex'])

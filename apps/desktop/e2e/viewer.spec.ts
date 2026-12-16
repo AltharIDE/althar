@@ -55,7 +55,7 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
 
     const made: Record<string, string | Uint8Array> = {
       'report.pdf': pdf([{ lines: ['Refund report', 'See the terms'], link: 2 }, { lines: ['The terms', 'A refund waits its turn'] }]),
-      'locked.pdf': pdf([{ lines: ['Only for Ada'] }], 'sesame'),
+      'locked.pdf': pdf([{ lines: ['Only for Ada'] }], { locked: true }),
       'letter.docx': docx([{ text: 'Dear partner', heading: true }, 'Refunds share one budget.']),
       'refunds.xlsx': xlsx({
         Refunds: [

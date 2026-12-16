@@ -1,6 +1,7 @@
 import { resolveObjectURL } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createCanvas } from '@napi-rs/canvas'
 import { expect, onTestFinished, vi } from 'vite-plus/test'
 
@@ -38,13 +39,25 @@ const CODE: ReadonlyArray<readonly [RegExp, (scope: WorkerScope) => unknown]> = 
   [/pdf\.renderer/, () => undefined],
 ]
 
-const startCode = async (address: string, scope: WorkerScope) => {
+const loadCode = async (address: string, scope: WorkerScope) => {
   const said = await resolveObjectURL(address)?.text()
   const [, code = ''] = /^import "(.*)"$/.exec(said ?? '') ?? []
   const start = CODE.find(([name]) => name.test(code))?.[1]
   if (start === undefined) throw new Error(`No such worker: ${said}`)
   vi.resetModules()
   await start(scope)
+}
+
+let loading: Promise<unknown> = Promise.resolve()
+
+/**
+ * Loads one worker's code after another's, across tests too: two on their way at once would share one reading of it, which
+ * answers for the first alone, as where a test stops a worker that is still loading and the next starts its own.
+ */
+const startCode = (address: string, scope: WorkerScope): Promise<void> => {
+  const started = loading.then(() => loadCode(address, scope))
+  loading = started.catch(() => undefined)
+  return started
 }
 
 /**
@@ -70,8 +83,11 @@ export const app = (starts: () => void = () => {}) => {
     const file = files.get(pathname)
     if (file !== undefined) return file(request)
     // What the app ships beside its code, at the addresses Vite gave it.
-    const path = pathname.startsWith('/@fs/') ? pathname.slice(4) : join(PACKAGE, pathname)
-    return readFile(decodeURIComponent(path)).then(
+    const path = pathname.startsWith('/@fs/')
+      ? // As an address of a file: on Windows it starts with its drive.
+        fileURLToPath(`file://${pathname.slice(4)}`)
+      : join(PACKAGE, decodeURIComponent(pathname))
+    return readFile(path).then(
       (bytes) => new Response(bytes),
       () => new Response(null, { status: 404 }),
     )

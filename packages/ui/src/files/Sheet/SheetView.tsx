@@ -20,17 +20,7 @@ interface Shown {
 const SEARCH_PAUSE = 200
 
 /** A workbook: a tab for each sheet under its grid, and the cell the person is on, whole, in its bar. */
-export function SheetView({
-  workbook,
-  onLink,
-  before,
-  text: t,
-}: {
-  workbook: Workbook
-  onLink: (url: string) => void
-  before?: ReactNode
-  text: FileViewerText
-}) {
+export function SheetView({ workbook, onLink, text: t }: { workbook: Workbook; onLink: (url: string) => void; text: FileViewerText }) {
   const root = useRef<HTMLDivElement>(null)
   const space = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -172,7 +162,6 @@ export function SheetView({
       <Bar
         start={
           <>
-            {before}
             <span className={s.name} aria-label={t.cell}>
               {cell?.name ?? ''}
             </span>
