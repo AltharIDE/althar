@@ -39,7 +39,9 @@ test('a task’s one merge, refused on the first of two: back with the person, t
   }
   const refuses = join(home, 'refuses')
   writeFileSync(refuses, 'At least one approving review is required')
+  const atWork = join(home, 'lead-goes-on')
   const { electronApp, page } = await launch(home, {
+    ALTHAR_FAKE_AGENT_HELD: JSON.stringify({ '[lead:slowly]': atWork }),
     ALTHAR_FAKE_REMOTE_API: remotes.api ?? '',
     ALTHAR_FAKE_REMOTE_WEB: remotes.web ?? '',
     ALTHAR_FAKE_CHECKS: JSON.stringify([{ name: 'test', state: 'passed' }]),
@@ -83,10 +85,18 @@ test('a task’s one merge, refused on the first of two: back with the person, t
 
     // "Merge it": its lead asks for the one merge, and GitHub refuses the first.
     await toConversation(page)
+    // Both its messages wait while its lead is at work, and go to it in one turn: a merge is taken only on one of that turn's.
+    await say(page, 'Where does it stand? [lead:slowly]')
+    const turnOf = (words: string) =>
+      kept(`SELECT d.id || ' ' || d.state FROM user_inputs u JOIN turn_delivery_inputs i ON i.user_input_id = u.id
+        JOIN turn_deliveries d ON d.id = i.delivery_id WHERE u.body LIKE '${words}%'`)
+    await expect.poll(() => turnOf('Where does it stand')).toMatch(/ delivered$/)
     await say(page, 'Merge it once it’s green.')
-    const message = () => kept(`SELECT id FROM user_inputs WHERE body LIKE 'Merge it once%' LIMIT 1`)
+    const message = () => kept(`SELECT id FROM user_inputs WHERE body LIKE 'Merge it once%'`)
     await expect.poll(message).not.toBe('')
     await say(page, `[lead:call merge_pull_request {"message":"${message()}"}]`)
+    await expect.poll(() => kept(`SELECT count(*) FROM user_inputs WHERE body LIKE '[lead:call merge_pull_request%'`)).toBe('1')
+    writeFileSync(atWork, '')
     const merges = () =>
       kept(`SELECT group_concat(step_key || ' ' || state, ', ') FROM (SELECT step_key, state FROM errand_steps ORDER BY position)`)
     await expect.poll(merges).toBe('merge waiting, merge-2 waiting')
