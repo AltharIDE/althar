@@ -138,7 +138,10 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await expect(drawing.getByText('200 × 100')).toBeVisible()
 
     const chime = await view('chime.wav')
-    await expect.poll(() => chime.locator('audio').evaluate((one: HTMLAudioElement) => one.duration)).toBeGreaterThan(0)
+    const sound = chime.locator('audio')
+    await expect.poll(() => sound.evaluate((one: HTMLAudioElement) => one.duration)).toBeGreaterThan(0)
+    await sound.evaluate((one: HTMLAudioElement) => one.play())
+    await expect.poll(() => sound.evaluate((one: HTMLAudioElement) => one.currentTime)).toBeGreaterThan(0)
 
     const broken = await view('broken.docx')
     await expect(broken.getByRole('button', { name: 'Try again' })).toBeVisible()
@@ -152,11 +155,17 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     const form = page.locator('form').filter({ has: page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }) })
     const brief = join(home, 'brief.pdf')
     writeFileSync(brief, pdf([{ lines: ['The brief'] }]))
-    await form.locator('input[type="file"]').setInputFiles(brief)
-    await expect(page.getByRole('list', { name: '1 attachment to send' })).toBeVisible()
+    const mark = join(home, 'mark.svg')
+    writeFileSync(mark, svg('#2f7d4f'))
+    await form.locator('input[type="file"]').setInputFiles([brief, mark])
+    await expect(page.getByRole('list', { name: '2 attachments to send' })).toBeVisible()
     await say(page, 'What does this say?')
     await page.getByRole('button', { name: 'Open brief.pdf' }).click()
     await expect(panel('brief.pdf').getByText('The brief')).toBeAttached()
+    // Its address says what it is, or the browser wouldn't draw it.
+    await page.getByRole('button', { name: 'Open mark.svg' }).click()
+    const drawn = panel('mark.svg').getByRole('img', { name: 'mark.svg' })
+    await expect.poll(() => drawn.evaluate((one: HTMLImageElement) => one.naturalWidth)).toBeGreaterThan(0)
 
     // Changed by the task, it shows as it was before and as it is after.
     writeFileSync(join(path, 'form.pdf'), pdf([{ lines: ['The new form'] }]))
@@ -164,8 +173,15 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     git(path, 'add', 'form.pdf', 'logo.svg')
     git(path, 'commit', '-qm', 'A new form and logo')
     await say(page, 'Thanks')
-    await page.keyboard.press('ControlOrMeta+d')
     const changes = page.getByRole('dialog', { name: 'Changes' })
+    // The keys open nothing until the window has heard what the task changed.
+    await expect
+      .poll(async () => {
+        await page.keyboard.press('ControlOrMeta+d')
+        await still(page)
+        return changes.isVisible()
+      })
+      .toBe(true)
     await changes.getByRole('button', { name: /form\.pdf/ }).click()
     await expect(changes.getByText('The new form')).toBeAttached()
     await changes.getByRole('radio', { name: 'Before' }).click()

@@ -71,8 +71,12 @@ export const rangeOf = (header: string | null, size: number): { readonly from: n
   return from > to ? 'none' : { from, to }
 }
 
-/** Where a range starts, before the file's size is known. */
-const startOf = (header: string | null) => Number(/^bytes=(\d+)-/.exec(header ?? '')?.[1] ?? 0)
+/** The first piece a range needs, before the file's size is known: no more than it asks for. */
+const firstOf = (header: string | null) => {
+  const [, from = '0', to = ''] = /^bytes=(\d+)-(\d*)$/.exec(header ?? '') ?? []
+  const offset = Number(from)
+  return { offset, length: to === '' ? FILE_PIECE : Math.min(FILE_PIECE, Math.max(1, Number(to) - offset + 1)) }
+}
 
 /** A file whole, from its pieces: each of the same bytes as the first. */
 const whole = async (read: ReadPiece, file: FileNamed, first: FilePiece, signal: AbortSignal) => {
@@ -99,8 +103,8 @@ export const serveFile =
     const stopped = new AbortController()
     const signal = AbortSignal.any([request.signal, stopped.signal])
     try {
-      const start = asked.jpeg ? 0 : startOf(header)
-      const first = await read(file, { offset: start, length: FILE_PIECE }, signal)
+      const wanted = firstOf(asked.jpeg ? null : header)
+      const first = await read(file, wanted, signal)
       if (asked.jpeg) {
         if (first.bytes > PHOTO_BYTES) return refusal(413)
         const jpeg = await toJpeg(await whole(read, file, first, signal))
@@ -111,7 +115,7 @@ export const serveFile =
       const { from, to } = range ?? { from: 0, to: first.bytes - 1 }
       let at = from
       // A range from the file's end starts elsewhere than was read to learn its size.
-      let held = from === start ? Buffer.from(first.bodyBase64, 'base64') : null
+      let held = from === wanted.offset ? Buffer.from(first.bodyBase64, 'base64') : null
       const after = async (offset: number, length: number) => {
         const next = await read(file, { offset, length, version: first.version }, signal)
         if (next.version !== first.version) throw new Error('The file changed as it was read.')
@@ -140,7 +144,7 @@ export const serveFile =
         status: range === null ? 200 : 206,
         headers: {
           ...HEADERS,
-          'content-type': typeOf(file.path),
+          'content-type': typeOf(asked.name),
           'content-length': String(to - from + 1),
           'accept-ranges': 'bytes',
           ...(range === null ? {} : { 'content-range': `bytes ${from}-${to}/${first.bytes}` }),

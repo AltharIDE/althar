@@ -37,6 +37,7 @@ describe('a file’s address', () => {
     for (const path of ['docs/report.pdf', '/Users/me/a b/rapport é.docx', 'what?#100%.xlsx', 'a/../b.pdf']) {
       expect(fileAsked(fileUrl({ threadId: THREAD, path }))).toEqual({
         file: { kind: 'thread', threadId: THREAD, path, side: null },
+        name: path,
         jpeg: false,
       })
       expect(fileAsked(fileUrl({ threadId: THREAD, path, side: 'before', version: 'turn 2' }))?.file).toMatchObject({
@@ -116,6 +117,21 @@ describe('serving a file', () => {
       expect(response.headers.get('content-type'), path).toBe('application/octet-stream')
       expect(response.headers.get('content-security-policy')).toContain('sandbox')
     }
+  })
+
+  it('gives a sent file, whose path is an id, the type its name says', async () => {
+    const serve = serveFile(home(new Uint8Array(3)).read, async () => null)
+    const typed = async (name: string) =>
+      (await serve(get(fileUrl({ threadId: THREAD, path: 'input_1:1', side: 'sent', name })))).headers.get('content-type')
+    expect(await typed('logo & mark.svg')).toBe('image/svg+xml')
+    expect(await typed('talk.mov')).toBe('video/mp4')
+    expect(await typed('page.html')).toBe('application/octet-stream')
+  })
+
+  it('asks its home for no more than the range wanted', async () => {
+    const { read, asked } = home(LONG)
+    await bytesOf(await serveFile(read, async () => null)(get(fileUrl({ threadId: THREAD, path: 'a.pdf' }), 'bytes=10-19')))
+    expect(asked.map(({ offset, length }) => [offset, length])).toEqual([[10, 10]])
   })
 
   it('stops a file that changes as it is read, rather than give half of each', async () => {

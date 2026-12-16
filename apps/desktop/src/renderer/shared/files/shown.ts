@@ -20,12 +20,23 @@ export const shownAs = (path: string): FileFormat | null => {
 /** Whether the window shows a file as what it is. */
 export const showsFile = (path: string) => shownAs(path) !== null
 
+/** Whether a file is handed on to the app its kind has: never a drawing, whose app is a browser, which runs the scripts in one. */
+export const hasOwnApp = (path: string) => formatOf(path) !== null && !/\.svg$/i.test(path)
+
 const isPhoto = (path: string) => formatOf(path) === 'photo'
 
 /** A thread's file for the viewer: `name` where its path doesn't say it, as one sent with a message. */
 export const viewedFile = ({ name, ...asked }: Omit<FileAsked, 'jpeg'> & { readonly name?: string }): ViewedFile => {
   const called = name ?? nameOf(asked.path)
-  return { name: called, url: fileUrl({ ...asked, ...(isPhoto(called) ? { jpeg: true } : {}) }) }
+  return {
+    name: called,
+    url: fileUrl({
+      ...asked,
+      ...(isPhoto(called) ? { jpeg: true } : {}),
+      // A path that is an id says nothing of what the file is: its name does.
+      ...(nameOf(asked.path) === called ? {} : { name: called }),
+    }),
+  }
 }
 
 /** An artifact's kind as the window draws it: a file its viewer shows apart from a picture, which the contract calls both. */
