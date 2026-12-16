@@ -180,6 +180,20 @@ describe('what a cell gave', () => {
     expect(result({ 'text/html': said, 'text/plain': 'Chart(...)' })).toEqual([{ kind: 'html', html: said }])
   })
 
+  it('takes a script or a style to its own closing tag, whatever it holds', () => {
+    for (const html of [
+      '<script>add("<style>a{}</style>"); draw()</script>',
+      '<style>a::after { content: "</script>" } b{}</style>',
+      '<script>draw()</SCRIPT >',
+      '<div></div><script>draw("#c")',
+    ])
+      expect(result({ 'text/html': html, 'text/plain': 'Chart(...)' }), html).toEqual([
+        { kind: 'text', text: 'Chart(...)', stream: 'result' },
+      ])
+    const said = '<script>add("</style>")</script>Sales by month<style>a{}</style>'
+    expect(result({ 'text/html': said, 'text/plain': 'Chart(...)' })).toEqual([{ kind: 'html', html: said }])
+  })
+
   it('says an error with what it was and where', () => {
     const error = { output_type: 'error', ename: 'ValueError', evalue: 'no', traceback: ['\u001B[0;31mValueError\u001B[0m', 'line 2'] }
     expect(ran(error)).toEqual([{ kind: 'error', name: 'ValueError', message: 'no', trace: 'ValueError\nline 2' }])

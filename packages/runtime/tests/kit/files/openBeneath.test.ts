@@ -11,43 +11,67 @@ import { anchorOf, openBeneath } from '../../../src/kit/files/openBeneath'
 import { diskPiece } from '../../../src/workspace/worktrees/fileBytes'
 
 /*
- * A file opened beneath a folder others change as it is read: what happens to its path between the walk before it is
- * opened, the opening and the walk after never opens another file in its place.
+ * A file opened beneath a folder others change as it is read: whatever takes the place of the folder, of one on the way
+ * or of the file, between any two looks at the disk, a file outside it is never opened.
  */
 
-const during = vi.hoisted(() => ({ resolved: () => {}, before: () => {}, after: () => {} }))
+/** Asked before every look at the disk by a path, so a test changes what is there between any two. */
+const disk = vi.hoisted(() => ({ asked: (_look: string) => {}, held: true }))
 vi.mock('node:fs/promises', async (actual) => {
   const real = await actual<typeof import('node:fs/promises')>()
+  const asking = <Look>(name: string, look: Look) =>
+    (async (...given: ReadonlyArray<unknown>) => {
+      disk.asked(name)
+      // A system, or a volume, with no way to what is in a folder by the folder held open.
+      if (!disk.held && /^\/(?:proc|\.vol)\//.test(String(given[0]))) throw new Error('ENOENT')
+      return await (look as (...given: ReadonlyArray<unknown>) => Promise<unknown>)(...given)
+    }) as Look
   return {
     ...real,
-    realpath: async (path: string) => {
-      const found = await real.realpath(path)
-      during.resolved()
-      return found
-    },
-    open: async (...args: Parameters<typeof real.open>) => {
-      during.before()
-      const file = await real.open(...args)
-      during.after()
-      return file
-    },
+    lstat: asking('lstat', real.lstat),
+    stat: asking('stat', real.stat),
+    realpath: asking('realpath', real.realpath),
+    open: asking('open', real.open),
   }
 })
 
 beforeEach(() => {
-  during.resolved = () => {}
-  during.before = () => {}
-  during.after = () => {}
+  disk.asked = () => {}
+  disk.held = true
 })
 
+/** A folder, and another outside it laid out the same, so only which folder it is tells them apart. */
 const folders = () => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'althar-beneath-')))
-  const root = join(top, 'in')
-  const outside = join(top, 'out')
-  for (const folder of [join(root, 'docs'), outside]) mkdirSync(folder, { recursive: true })
-  writeFileSync(join(root, 'docs', 'a.pdf'), 'inside')
-  writeFileSync(join(outside, 'a.pdf'), 'secret')
+  const [root, outside] = [join(top, 'in'), join(top, 'out')]
+  for (const [folder, text] of [
+    [root, 'inside'],
+    [outside, 'secret'],
+  ] as const) {
+    mkdirSync(join(folder, 'docs'), { recursive: true })
+    writeFileSync(join(folder, 'docs', 'a.pdf'), text)
+  }
   return { root, outside }
+}
+
+type How = 'link' | 'folder'
+
+/** Puts what is at `outside`, or a link to it, where `place` is, or back as it was. */
+const swap = (place: string, outside: string, how: How) => {
+  let out = false
+  return (to: boolean) => {
+    if (to === out) return
+    out = to
+    if (to) {
+      renameSync(place, `${place}-kept`)
+      if (how === 'link') symlinkSync(outside, place)
+      else renameSync(outside, place)
+    } else {
+      if (how === 'link') rmSync(place)
+      else renameSync(place, outside)
+      renameSync(`${place}-kept`, place)
+    }
+  }
 }
 
 const words = async (root: string) => {
@@ -59,90 +83,102 @@ const words = async (root: string) => {
   return text
 }
 
+const readers: ReadonlyArray<readonly [string, (root: string) => Promise<string | null>]> = [
+  ['openBeneath', words],
+  ['homeCopyFile', async (root) => (await homeCopyFile(root, 'docs/a.pdf'))?.bytes.toString() ?? null],
+  [
+    'diskPiece',
+    (root) =>
+      Effect.runPromise(
+        diskPiece(join(root, 'docs', 'a.pdf'), [root], { offset: 0, length: 10 }).pipe(
+          Effect.map((piece) => Buffer.from(piece.bodyBase64, 'base64').toString()),
+          Effect.orElseSucceed(() => null),
+        ),
+      ),
+  ],
+]
+
 describe('a file opened beneath a folder', () => {
   it('is the one at its path, through no link', async () => {
     const { root, outside } = folders()
     expect(await words(root)).toBe('inside')
     rmSync(join(root, 'docs'), { recursive: true })
-    symlinkSync(outside, join(root, 'docs'))
+    symlinkSync(join(outside, 'docs'), join(root, 'docs'))
     expect(await words(root)).toBeNull()
   })
 
-  it('is none where its folder becomes a link out as it is opened, put back after or not', async () => {
-    for (const back of [false, true]) {
-      const { root, outside } = folders()
-      const docs = join(root, 'docs')
-      during.before = () => {
-        renameSync(docs, `${docs}-kept`)
-        symlinkSync(outside, docs)
-      }
-      during.after = () => {
-        if (!back) return
-        rmSync(docs)
-        renameSync(`${docs}-kept`, docs)
-      }
-      expect(await words(root)).toBeNull()
-    }
-  })
-
-  it('is none where it becomes a link itself, or is gone once opened', async () => {
+  it('is none where a link stands in its own place, or a folder, or nothing', async () => {
     const { root, outside } = folders()
     const path = join(root, 'docs', 'a.pdf')
-    during.before = () => {
-      rmSync(path)
-      symlinkSync(join(outside, 'a.pdf'), path)
-    }
+    rmSync(path)
     expect(await words(root)).toBeNull()
-    const other = folders()
-    during.before = () => {}
-    during.after = () => rmSync(join(other.root, 'docs', 'a.pdf'))
-    expect(await words(other.root)).toBeNull()
+    symlinkSync(join(outside, 'docs', 'a.pdf'), path)
+    expect(await words(root)).toBeNull()
+    rmSync(path)
+    mkdirSync(path)
+    expect(await words(root)).toBeNull()
   })
 
-  /** Puts another folder, or a link to it, where the root was. */
-  const replaced = (root: string, outside: string, how: 'link' | 'folder') => {
-    renameSync(root, `${root}-kept`)
-    if (how === 'link') symlinkSync(outside, root)
-    else renameSync(outside, root)
-  }
-  /** Outside laid out as the root is, so only the root itself tells them apart. */
-  const alike = () => {
-    const { root, outside } = folders()
-    mkdirSync(join(outside, 'docs'))
-    writeFileSync(join(outside, 'docs', 'a.pdf'), 'secret')
-    return { root, outside }
-  }
-  const readers: ReadonlyArray<readonly [string, (root: string) => Promise<unknown>]> = [
-    ['openBeneath', words],
-    ['homeCopyFile', async (root) => (await homeCopyFile(root, 'docs/a.pdf'))?.bytes.toString() ?? null],
-    [
-      'diskPiece',
-      (root) =>
-        Effect.runPromise(
-          diskPiece(join(root, 'docs', 'a.pdf'), [root], { offset: 0, length: 10 }).pipe(
-            Effect.map((piece) => Buffer.from(piece.bodyBase64, 'base64').toString()),
-            Effect.orElseSucceed(() => null),
-          ),
-        ),
-    ],
-  ]
+  it('is none by a way that isn’t one of names', async () => {
+    const { root } = folders()
+    const anchor = await anchorOf(root)
+    for (const pieces of [[], ['..', 'out', 'docs', 'a.pdf'], ['docs', '.', 'a.pdf'], ['docs', '', 'a.pdf'], ['../out/docs', 'a.pdf']])
+      expect(anchor === null ? anchor : await openBeneath(anchor, pieces), pieces.join(' ')).toBeNull()
+  })
 
-  it.each(readers)('is none where the folder itself is replaced, at any moment (%s)', async (_, read) => {
-    expect(await read(alike().root)).toBe('inside')
+  // Node has nothing on Windows that opens a file from a folder held open.
+  it.skipIf(process.platform === 'win32').each(
+    // A folder moved to `docs` is inside from then on, so only a link there leads out.
+    readers.flatMap(([name, read]) =>
+      (
+        [
+          ['link', '.'],
+          ['folder', '.'],
+          ['link', 'docs'],
+        ] as const
+      ).map(([how, place]) => [name, how, place, read] as const),
+    ),
+  )(
+    'is never one outside, whenever what it is in is swapped and put back as it is found (%s, a %s at %s)',
+    async (_name, how, place, read) => {
+      const { root, outside } = folders()
+      let looks = 0
+      disk.asked = () => void (looks += 1)
+      expect(await read(root)).toBe('inside')
+      const outsides: Array<string> = []
+      // Every way to have it swapped or not at each look at the disk, but the first, which says which folder is asked for.
+      for (let way = 2; way < 2 ** looks; way += 2) {
+        const put = swap(join(root, place), join(outside, place), how)
+        let look = 0
+        disk.asked = () => put(((way >> look++) & 1) === 1)
+        const found = await read(root)
+        disk.asked = () => {}
+        put(false)
+        if (found !== null && found !== 'inside') outsides.push(way.toString(2))
+      }
+      expect(outsides).toEqual([])
+    },
+  )
+
+  it.each(readers)('is none where the folder is another from any look on, with no way to it but its path (%s)', async (_name, read) => {
+    disk.held = false
+    const looks: Array<string> = []
+    const first = folders()
+    disk.asked = (look) => void looks.push(look)
+    expect(await read(first.root)).toBe('inside')
     for (const how of ['link', 'folder'] as const)
-      for (const when of ['resolved', 'before', 'after'] as const) {
-        const { root, outside } = alike()
-        during[when] = () => {
-          during[when] = () => {}
-          replaced(root, outside, how)
-        }
-        expect(await read(root), `${how}, ${when}`).toBeNull()
+      for (let at = 1; at < looks.length; at += 1) {
+        const { root, outside } = folders()
+        const put = swap(root, outside, how)
+        let look = 0
+        disk.asked = () => void (look++ === at && put(true))
+        expect(await read(root), `${how}, before ${looks[at]} ${at}`).toBeNull()
       }
   })
 
-  it.each(readers)('is none where the folder was a link already (%s)', async (_, read) => {
-    const { root, outside } = alike()
-    replaced(root, outside, 'link')
+  it.each(readers)('is none where the folder was a link already (%s)', async (_name, read) => {
+    const { root, outside } = folders()
+    swap(root, outside, 'link')(true)
     expect(await read(root)).toBeNull()
   })
 })

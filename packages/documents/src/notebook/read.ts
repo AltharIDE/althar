@@ -60,9 +60,11 @@ export const plain = (text: string): string =>
 
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const
 
+/** A script or a style, to its own closing tag, as the other's in it is only its text, or to the end where it has none. */
+const UNSAID = /<script\b[\s\S]*?(?:<\/script\b[^>]*>|$)|<style\b[\s\S]*?(?:<\/style\b[^>]*>|$)/i
+
 /** Whether HTML says anything outside its tags, its scripts and its styles. It is only asked: what shows is cleaned as it is drawn. */
-const says = (html: string): boolean =>
-  html.split(/<(?:script|style)\b[\s\S]*?<\/(?:script|style)\b[^>]*>/i).some((part) => /(?:^|>)[^<]*[^<\s]/.test(part))
+const says = (html: string): boolean => html.split(UNSAID).some((part) => /(?:^|>)[^<]*[^<\s]/.test(part))
 
 /** The richest form a result was kept in that shows without running anything. */
 const resultOf = (data: Json): NotebookOutput | null => {
