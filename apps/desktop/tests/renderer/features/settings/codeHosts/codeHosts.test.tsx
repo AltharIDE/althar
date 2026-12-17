@@ -13,7 +13,7 @@ import { withServices } from '../../../../render'
 
 /*
  * Settings › Code hosts and trackers: each connection a module, saying who Althar is there or that it is signed out,
- * its Sign in again at its end and Disconnect on hover; another server or folder added from the section's head;
+ * its Sign in again at its end and Disconnect on hover; another server or workspace added from the section's head;
  * each walk in opened in place of the page, and back as it ends. Connecting itself, step by step, is the walk's
  * (tests/renderer/features/connections/outside.test.tsx).
  */
@@ -76,7 +76,7 @@ describe('code hosts and trackers', () => {
     expect(await hosts.findByText('Connected as you')).toBeTruthy()
   })
 
-  it('adds a server beside a connected host from the section’s head, and a folder beside Linear’s', async () => {
+  it('adds a server beside a connected host from the section’s head, and a workspace beside Linear’s', async () => {
     const { client } = fakeClient({ listConnections: listing([githubConnection, linear('conn5', 'althar'), linear('conn6', 'FNT')]) })
     withServices(<Settings />, client)
     const trackers = await region('Trackers')
@@ -86,9 +86,9 @@ describe('code hosts and trackers', () => {
     // Each disconnects on its own, its Disconnect named for it.
     await userEvent.click(trackers.getByRole('button', { name: 'Disconnect FNT' }))
     await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
-    // Another folder is the first one's walk in again, not a server's.
+    // Another workspace is the first one's walk in again, not a server's.
     expect(trackers.queryByRole('button', { name: 'Add a server…' })).toBeNull()
-    await userEvent.click(trackers.getByRole('button', { name: 'Add a folder…' }))
+    await userEvent.click(trackers.getByRole('button', { name: 'Add a workspace…' }))
     expect(await screen.findByRole('heading', { name: 'Linear', level: 2 })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Back to code hosts and trackers' }))
     // A host that runs on companies' own servers takes another, by its address.
