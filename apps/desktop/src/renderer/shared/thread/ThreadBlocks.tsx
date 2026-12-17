@@ -30,7 +30,6 @@ import {
   You,
   McpAct,
   McpServer,
-  Compacted,
   Interrupted,
   SubAgents,
   useThreadShell,
@@ -55,6 +54,7 @@ import { sentAttachments } from '../items/images'
 import { useModelNames } from '../models/modelNames'
 import { FailedTurn } from './WayOut'
 import { serverBrand } from '../calls/mcpServers'
+import { Lines } from './lines/Lines'
 import { linkedWords } from './noteLinks'
 import { keyOf, pastedIn } from './pasted'
 import { RuleReceipt } from './RuleReceipt'
@@ -236,12 +236,36 @@ function SubAgentView({ part, threadId }: { part: Extract<Part, { kind: 'tool' }
   )
 }
 
-/** The agent compacting its context: a line across the thread, with the summary it kept behind Show summary. */
-function CompactedView({ block }: { block: Extract<Block, { kind: 'compacted' }> }) {
+/**
+ * A line of Althar's that stands on its own, the same in every thread: what needs the person, what went wrong, and what
+ * `foldLines` doesn't know.
+ */
+export function NoticeLine({
+  notice,
+  children,
+}: {
+  notice: Pick<Extract<Block, { kind: 'divider' }>, 'id' | 'text' | 'tone' | 'links' | 'details' | 'logs'>
+  /** In place of its words. */
+  children?: ReactNode
+}) {
   return (
-    <Compacted data-item={block.id} {...(block.summary === null ? {} : { summary: <Markdown source={block.summary} /> })}>
-      {text.compaction.line(block.status, block.span, block.error)}
-    </Compacted>
+    <AltharLine
+      data-item={notice.id}
+      tone={notice.tone}
+      {...(notice.details === undefined ? {} : { details: notice.details })}
+      {...(notice.logs === undefined
+        ? {}
+        : {
+            logs: notice.logs.map((log) => ({
+              name: log.name,
+              url: log.url,
+              lines: log.log === null ? null : logLines(log.log),
+              missing: log.missing,
+            })),
+          })}
+    >
+      {children ?? linkedWords(notice.text, notice.links)}
+    </AltharLine>
   )
 }
 
@@ -764,13 +788,21 @@ export function ThreadBlocks({
           />
         )
       case 'divider':
-        return (
-          <ThreadDivider key={block.id} icon="agents" {...(block.details === undefined ? {} : { details: block.details })}>
-            {linkedWords(block.text, block.links)}
-          </ThreadDivider>
-        )
+        return <NoticeLine key={block.id} notice={block} />
+      case 'lines':
+        return <Lines key={block.id} block={block} />
       case 'compacted':
-        return <CompactedView key={block.id} block={block} />
+        // Gone as it should, it is among the lines between messages (foldLines); one that failed stands.
+        return (
+          <NoticeLine
+            key={block.id}
+            notice={{
+              id: block.id,
+              text: text.compaction.line(block.status, block.span, block.error),
+              tone: block.status === 'failed' ? 'warning' : 'info',
+            }}
+          />
+        )
       case 'interrupted':
         return <Interrupted key={block.id} />
       case 'offer':
