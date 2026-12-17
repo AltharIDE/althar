@@ -2100,7 +2100,7 @@ describe('a task moving between the workspace and its workers (ADR-103)', () => 
         failing = `fatal: unable to access 'https://x-access-token:${token}@github.com/acme/app.git/': The requested URL returned error: 403`
         const why = () => Effect.map(Effect.flip(move('workspace')), (error) => error.message)
         const kept = yield* why()
-        assert.match(kept, /^runner-2 has work that hasn’t come home yet, so the task stays there with it: /u)
+        assert.match(kept, /^runner-2 has work that hasn’t come back yet, so the task stays there with it: /u)
         assert.include(kept, 'returned error: 403')
         assert.notInclude(kept, token)
         const before = lines.length
@@ -2122,7 +2122,7 @@ describe('a task moving between the workspace and its workers (ADR-103)', () => 
         // Dropped while it was asked, and moved from its branch as it was last pushed as the person said: it goes, its folder
         // there closed from its last push, as off a worker that isn't connected.
         closes.length = 0
-        assert.strictEqual((yield* move('home', { fromLastTurn: true })).kind, 'placed')
+        assert.strictEqual((yield* move('workspace', { fromLastTurn: true })).kind, 'placed')
         assert.deepStrictEqual(closes, [{ fromLastCheckpoint: true }])
         assert.strictEqual(yield* workerOf, null)
         drops = false
@@ -2149,7 +2149,7 @@ describe('a task moving between the workspace and its workers (ADR-103)', () => 
         assigned = false
         failing = 'Connection reset by peer.'
         const asked = pushes
-        assert.match(yield* why(), /^runner-2 has work that hasn’t come home yet/u)
+        assert.match(yield* why(), /^runner-2 has work that hasn’t come back yet/u)
         assert.strictEqual(pushes, asked + 1)
         // Once it can, back it comes.
         failing = undefined
