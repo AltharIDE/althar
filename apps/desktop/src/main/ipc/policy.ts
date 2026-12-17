@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { WindowWorkspace } from '../../workspaces/workspaces'
 
 export const workspacePartition = (workspace: WindowWorkspace): string | undefined => {
@@ -22,8 +24,7 @@ export const workspaceWindowAllows = (permission: string, asked: PermissionAsked
     (asked.mediaTypes !== undefined
       ? asked.mediaTypes.length > 0 && asked.mediaTypes.every((type) => type === 'audio')
       : asked.mediaType === 'audio'))
-export const localServicesUnavailable =
-  'This connection cannot use files, previews or credentials on this computer. Use a local window for them.'
+export const localServicesUnavailable = (): string => words.main.app.windows.localServicesUnavailable
 
 /** A remote localhost URL names the host, never the desktop. Preview forwarding is a separate capability. */
 export const remoteExternalUrl = (text: string): string | null => {

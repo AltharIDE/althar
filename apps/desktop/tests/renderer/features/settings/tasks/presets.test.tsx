@@ -89,10 +89,12 @@ describe('presets in Settings', () => {
   })
 
   it('resets a tuned built-in one at once, model-free, and no older list brings its tuning back while reads overlap', async () => {
+    // As a workspace sends it now: its lead's model by the name people know, for the window to say what it holds.
     const tuned: Preset = {
       ...builtIn,
       tuned: true,
       about: 'a worktree, reviewed before it ships, a draft pull request, led by GPT-5',
+      leadName: 'GPT-5',
       parts: { ...builtIn.parts, lead: 'codex/gpt-5' },
       asBuilt: { parts: builtIn.parts, about: builtIn.about },
     }
@@ -104,8 +106,9 @@ describe('presets in Settings', () => {
     const { client } = fakeClient({ listPresets, resetPreset })
     withServices(<PresetsSection agents={agents} />, client)
     expect(await screen.findByText('Tuned')).toBeTruthy()
+    expect(screen.getByText(tuned.about)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
-    // The built-in, naming no model, in the frame it is pressed.
+    // The built-in, naming no model, in the frame it is pressed: the name its tuning came with goes with it.
     expect(screen.queryByText('Tuned')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull()
     expect(screen.getByText(builtIn.about)).toBeTruthy()

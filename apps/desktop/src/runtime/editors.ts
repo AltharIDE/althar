@@ -5,6 +5,7 @@ import { dirname, posix } from 'node:path'
 
 import { locate } from '@althar/provider-adapters'
 import { Effect } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * The editors on this computer that a task's files open in: found, opened
@@ -51,8 +52,8 @@ export const fileManagerOf = (platform: NodeJS.Platform) =>
   platform === 'darwin'
     ? ({ id: 'finder', name: 'Finder' } as const)
     : platform === 'win32'
-      ? ({ id: 'explorer', name: 'File Explorer' } as const)
-      : ({ id: 'files', name: 'Files' } as const)
+      ? ({ id: 'explorer', name: said().fileManagers.windows } as const)
+      : ({ id: 'files', name: said().fileManagers.linux } as const)
 
 const MANAGERS = new Set(['finder', 'explorer', 'files'])
 
@@ -68,6 +69,20 @@ export interface OutToDevice {
   /** A path as the device sees it: document-portal paths differ, everything else is the same on both sides. */
   readonly path: (path: string) => string
 }
+
+/** The app the system opens a file of its kind with: not an editor offered, but how the viewer hands a file on. */
+export const OWN_APP = 'app'
+
+/**
+ * What opens in an app of its own: documents, pictures, films and sounds alone, since opening another may run it. An SVG
+ * isn't among them: its app is a browser, which runs the scripts in one.
+ */
+const OWN_APP_OPENS =
+  /\.(?:pdf|docx|xlsx|pptx|ipynb|csv|tsv|png|jpe?g|gif|webp|avif|bmp|ico|heic|heif|mp4|m4v|mov|webm|mp3|m4a|wav|ogg|flac)$/i
+
+/** Opens a file with the app its kind has on this computer. */
+const openWithOwnApp = (platform: NodeJS.Platform, file: string) =>
+  platform === 'darwin' ? run('open', [file]) : platform === 'win32' ? start('explorer.exe', [file], platform) : run('xdg-open', [file])
 
 /** Where Finder is, for its picture. */
 const FINDER_APP = '/System/Library/CoreServices/Finder.app'
@@ -182,6 +197,10 @@ export const openInEditor = (
   out?: OutToDevice,
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
+    if (editor === OWN_APP) {
+      if (file === null || !OWN_APP_OPENS.test(file)) return false
+      return yield* out === undefined ? openWithOwnApp(platform, file) : out.start('xdg-open', [out.path(file)])
+    }
     if (MANAGERS.has(editor))
       return yield* out === undefined
         ? reveal(platform, folder, file)

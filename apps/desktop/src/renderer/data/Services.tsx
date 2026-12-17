@@ -235,6 +235,10 @@ export interface Host {
   readonly platform: string
   /** This app's version: on another computer's workspace, its runtime says the workspace's own, not this. */
   readonly appVersion?: string
+  /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
+  readonly language?: () => string
+  /** The languages the person can choose, by tag, as main offers them; the locales there are without. */
+  readonly languages?: () => ReadonlyArray<string>
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
   /** Work on main that isn't released yet, each off until it is (`main/preferences/featureFlags`); absent, all off. */
@@ -249,6 +253,10 @@ export interface Host {
   readonly maximized: () => Promise<boolean>
   /** Calls `listener` as the window is maximized or restored, until the returned function is called. */
   readonly onMaximized: (listener: (maximized: boolean) => void) => () => void
+  /** Whether the window is in full screen now; absent where the host can't say, as on an edge page. */
+  readonly fullScreen?: () => Promise<boolean>
+  /** Calls `listener` as the window enters or leaves full screen, until the returned function is called. */
+  readonly onFullScreen?: (listener: (full: boolean) => void) => () => void
   /** Asks the person for a folder, for a project or an agent's account; its grant, or null when they cancel. */
   readonly pickFolder: (purpose?: 'project' | 'account') => Promise<string | null>
   /** Asks the person for folders for a new project, several at once; a grant for each, none when they cancel. */

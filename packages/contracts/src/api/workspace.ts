@@ -87,6 +87,12 @@ export const Machine = Schema.Struct({
   disk: Schema.NullOr(Schema.Struct({ free: Schema.Number, size: Schema.Number })),
   /** git's version (2.43.0), or null where it isn't installed. */
   git: Schema.NullOr(Schema.String),
+  /**
+   * Where the person's chats with no project go on this computer: a place of the computer's own, which the list of projects
+   * leaves out, by its id, and the computer's name as the person knows it. Absent where the workspace isn't the person's own
+   * computer, as a shared or cloud workspace isn't, whose host a chat would otherwise have the run of; and from an older workspace.
+   */
+  chats: Schema.optional(Schema.Struct({ projectId: Schema.String, computer: Schema.String })),
 })
 export type Machine = typeof Machine.Type
 
@@ -315,6 +321,8 @@ const PresenceEvent = Schema.Struct({
 
 /** How full the context of the agent on a thread is, as it last said. */
 const ContextEvent = Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields })
+/** The agent on a thread said again what skills and commands it has: its composer reads them again (`ListAgentCommands`). */
+const CommandsEvent = Schema.Struct({ _tag: Schema.Literal('Commands'), threadId: Schema.String })
 /** What the session on a thread has left running, whole each time it changes. */
 const BackgroundEvent = Schema.Struct({
   _tag: Schema.Literal('Background'),
@@ -358,6 +366,7 @@ const OutputEvent = Schema.Struct({
 export const LiveLaneEvent = Schema.Union([
   StreamingEvent,
   ContextEvent,
+  CommandsEvent,
   BackgroundEvent,
   LaunchesEvent,
   TerminalsEvent,
@@ -380,6 +389,7 @@ export const WatchEvent = Schema.Union([
   StreamingEvent,
   SnapshotRequiredEvent,
   ContextEvent,
+  CommandsEvent,
   BackgroundEvent,
   LaunchesEvent,
   TerminalsEvent,
@@ -462,6 +472,8 @@ export const Load = Schema.Struct({
   /** Memory in use and all of it. In use is as Activity Monitor counts it on a Mac: without what the system keeps as cache. */
   memoryUsed: Bytes,
   memoryTotal: Bytes,
+  /** Swap (Windows' page files) in use and all of it; absent where the computer has none or doesn't say, and from an older workspace. */
+  swap: Schema.optionalKey(Schema.Struct({ used: Bytes, total: Bytes })),
   /** Null where the system doesn't say: anywhere but a Mac. */
   pressure: Schema.NullOr(MemoryPressure),
   /** Althar's work, most CPU first; null where its processes can't be read, as on Windows. */

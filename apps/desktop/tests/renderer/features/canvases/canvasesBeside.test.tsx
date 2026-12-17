@@ -14,6 +14,7 @@ import {
 import { Room } from '@althar/ui/foundations'
 import { DocPanel, ThreadShellProvider } from '@althar/ui/thread'
 
+import { canvasFileUrl } from '../../../../src/main/files/fileAddress'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { useBoard } from '../../../../src/renderer/features/board/useBoard'
 import { useConnections } from '../../../../src/renderer/features/connections/useConnections'
@@ -281,6 +282,34 @@ describe('a canvas arriving in a conversation', () => {
     view.rerender(at([...opened, canvasItem('published', 3, false)]))
     view.rerender(at([...opened, canvasItem('published', 3, false)]))
     expect(screen.getByText(`Canvas: ${CANVAS} at 2`)).toBeTruthy()
+  })
+})
+
+describe('a canvas that is a file', () => {
+  it('shows in the viewer every file opens in, read as no text, with its name in a row above the file’s bar', async () => {
+    const clip = { kind: 'picture', entry: 'demo/clip.mp4' } as const
+    const { client } = canvasClient({
+      getCanvas: vi.fn(async () => ({ ...held, summary: summary(CANVAS, 'sign-in-flow', version(3, clip)), versions: [version(3, clip)] })),
+    })
+    const view = withServices(<Conversation items={[]} />, client)
+    view.rerender(
+      <ServicesProvider value={servicesFor(client)}>
+        <Conversation items={[canvasItem('published', 3)]} />
+      </ServicesProvider>,
+    )
+    const panel = await panelOf('Sign-in flow, take 3')
+    const film = await within(panel).findByLabelText('clip.mp4')
+    expect(film.tagName).toBe('VIDEO')
+    expect(film.getAttribute('src')).toBe(canvasFileUrl(CANVAS, 3, 'demo/clip.mp4'))
+    expect(client.readCanvasText).not.toHaveBeenCalled()
+  })
+
+  it('is called a file among the project’s artifacts, with no picture of it', () => {
+    const row = rowOf(summary(CANVAS, 'plan', version(1, { kind: 'picture', entry: 'plan.pdf' })))
+    expect([row.kind, row.picture]).toEqual(['file', null])
+    const drawn = rowOf(summary(CANVAS, 'plan', version(1, { kind: 'picture', entry: 'plan.png' })))
+    expect(drawn.kind).toBe('picture')
+    expect(drawn.picture).not.toBeNull()
   })
 })
 
@@ -1068,8 +1097,8 @@ describe('the project’s Artifacts view', () => {
     expect(within(cards).getByLabelText('2 open comments')).toBeTruthy()
     expect(within(await within(cards).findByRole('button', { name: /^Mood board/ })).getByText('Drawing the first version')).toBeTruthy()
 
-    // Filter keeps those saved to a repository, with no bare count beside the search.
-    await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    // View, its trigger saying the cards' order, filters them to those saved to a repository, with no bare count beside the search.
+    await userEvent.click(screen.getByRole('button', { name: 'Updated' }))
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Saved to a repository' }))
     await userEvent.keyboard('{Escape}')
     expect(within(cards).queryByRole('button', { name: /^Sign-in flow/ })).toBeNull()

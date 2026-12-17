@@ -51,7 +51,7 @@ export type Change = typeof Change.Type
 /**
  * What a change being made now is caused by: the actor making it, and the command it answers, where one is. Set where a
  * command is answered (the runtime's API, around each command's handler); a change made under it names both, beside it
- * (0122). A fact's own actor and command come first; a change made with none set, Althar's own work, names nobody.
+ * (0124). A fact's own actor and command come first; a change made with none set, Althar's own work, names nobody.
  * What a fiber the command started writes once it has answered (an agent's turn it sent, say) is that work's own, not
  * the command's: its handler closes it (`open`) as it answers.
  */
@@ -131,7 +131,7 @@ export class Ledger extends Context.Service<
        * one a reader meets before that row is worked out as it reads it. Its
        * place in its log, its project's or, where it is of none, the workspace's
        * own, the one after the log's last, is taken in the same statement, by
-       * the trigger that keeps them (0121).
+       * the trigger that keeps them (0123).
        */
       const feed = (change: ChangeInput, changedAt: string, by?: ChangeCause) =>
         Effect.gen(function* () {

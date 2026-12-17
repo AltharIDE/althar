@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 import type { DeviceKey } from '@althar/transport-node'
 import { HttpsWorkspaceTarget } from '@althar/contracts'
@@ -12,7 +13,7 @@ export interface WorkspaceProcess {
   kill(): boolean
 }
 export type ForkWorkspaceProcess = () => WorkspaceProcess
-const closedProblem = 'The workspace connection closed. Check the host and reconnect.'
+const closedProblem = () => words.main.app.workspaceProcess.closed
 
 /**
  * A workspace as it is dialed: through Althar's relay too, by the relay names kept with it, only where `relayed`, the person's
@@ -72,7 +73,7 @@ export const connectWorkspaceProcess = (
   }
   child.on('exit', () => {
     ended = true
-    disconnected(closedProblem)
+    disconnected(closedProblem())
     finish()
   })
   child.on('message', (message) => {
@@ -83,7 +84,7 @@ export const connectWorkspaceProcess = (
       try {
         events.connected(message.identity)
       } catch {
-        disconnected('The workspace returned an unexpected identity or authority.')
+        disconnected(words.main.app.workspaceProcess.unexpectedIdentity)
         try {
           child.postMessage({ type: 'disconnect' })
         } catch {
@@ -93,7 +94,7 @@ export const connectWorkspaceProcess = (
     }
     if (message.type === 'disconnected')
       disconnected(
-        'problem' in message && typeof message.problem === 'string' && message.problem.length <= 1024 ? message.problem : closedProblem,
+        'problem' in message && typeof message.problem === 'string' && message.problem.length <= 1024 ? message.problem : closedProblem(),
       )
   })
   child.postMessage({ type: 'connect', workspace, ...(key === undefined ? {} : { key }) }, [port])
@@ -123,14 +124,14 @@ const requestWorkspaceProcess = <A>(
 ): Promise<A> =>
   new Promise((resolve, reject) => {
     if (signal.aborted) {
-      reject(new Error('The workspace check was cancelled.'))
+      reject(new Error(words.main.app.workspaceProcess.cancelled))
       return
     }
     const child = fork()
     let finished = false
     let force: ReturnType<typeof setTimeout> | undefined
-    const deadline = setTimeout(() => cancel('The host did not answer its check. Check its SSH configuration and service.'), 45_000)
-    const finish = (status?: A, problem = 'The host did not answer its check. Check its SSH configuration and service.') => {
+    const deadline = setTimeout(() => cancel(words.main.app.workspaceProcess.noAnswer), 45_000)
+    const finish = (status?: A, problem = words.main.app.workspaceProcess.noAnswer) => {
       if (finished) return
       finished = true
       clearTimeout(deadline)
@@ -148,7 +149,7 @@ const requestWorkspaceProcess = <A>(
       force = setTimeout(() => child.kill(), 12_000)
       finish(undefined, problem)
     }
-    const abort = () => cancel('The workspace check was cancelled.')
+    const abort = () => cancel(words.main.app.workspaceProcess.cancelled)
     signal.addEventListener('abort', abort, { once: true })
     child.on('exit', () => {
       clearTimeout(force)
@@ -160,7 +161,7 @@ const requestWorkspaceProcess = <A>(
         const value = read({ ...message })
         if (value !== undefined) finish(value)
       } catch {
-        cancel('The workspace returned invalid connection information.')
+        cancel(words.main.app.workspaceProcess.invalid)
       }
       if (message.type === 'disconnected')
         finish(
@@ -171,7 +172,7 @@ const requestWorkspaceProcess = <A>(
     try {
       child.postMessage(request)
     } catch {
-      cancel('The host check could not start.')
+      cancel(words.main.app.workspaceProcess.couldNotStart)
     }
   })
 

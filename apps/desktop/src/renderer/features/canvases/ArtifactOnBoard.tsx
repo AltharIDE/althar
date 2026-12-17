@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type ReactNode, useSyncExternalStore } from 'react'
 
 import type { BoardCall, BoardTask, CardObject } from '@althar/contracts'
@@ -20,18 +21,7 @@ import { useArtifact } from './ArtifactInThread'
  * artifact in its room, never its chat as a task.
  */
 
-export const artifactOnBoardText = {
-  drawing: 'Drawing',
-  drawingNext: (version: number) => `Drawing v${version}`,
-  asks: 'Asks you',
-  /** What a permission that can't be undone says after its action. */
-  cantUndo: 'Can’t be undone',
-  /** A permission to run a command, whose command is long or is all it said: the board never prints it. */
-  wantsToRun: 'Wants to run a command',
-  /** Any other ask whose own words are long. */
-  wantsAllowed: 'Wants to be allowed something',
-  failed: (why: string) => `Your answer didn’t go: ${why}`,
-}
+export const artifactOnBoardText = words.app.projects.artifactOnBoard
 
 /* Answers that couldn't go, by their call: the tile says so as it comes back to Needs you. */
 const failed = new Map<string, string>()
@@ -66,7 +56,7 @@ type ArtifactAskCard = Omit<BoardCardProps, 'onOpen' | 'current' | 'text'>
  * it wants to run one; else what it said, where that is short. The command is in its chat, where it is decided.
  */
 export const askedIn = (call: BoardCall): string => {
-  if (call.irreversible !== undefined) return `${call.irreversible.verb}. ${artifactOnBoardText.cantUndo}.`
+  if (call.irreversible !== undefined) return artifactOnBoardText.irreversible(call.irreversible.verb)
   if (call.command !== null) return artifactOnBoardText.wantsToRun
   const said = call.title.trim()
   return said === '' || said.includes('\n') || said.length > 60 ? artifactOnBoardText.wantsAllowed : said

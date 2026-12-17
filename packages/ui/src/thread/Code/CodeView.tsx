@@ -1,5 +1,8 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
+import { isShownFormat } from '../../lib/files/formats'
 import { Icon } from '../../foundations/Icon/Icon'
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -23,6 +26,7 @@ import {
   type FoundCode,
   type FoundFile,
   isMarkdown,
+  isWritten,
   linesOf,
   markOf,
   nameOf,
@@ -40,109 +44,9 @@ import s from './Code.module.css'
  * lines, and the ways out of Althar to it: the editor, its path.
  */
 
-export interface CodeViewText {
-  lines?: Partial<CodeLinesText>
-  /** The task's folder, as the peek says where it read it. */
-  task: string
-  now: string
-  said: (ago: string) => string
-  inTask: string
-  changedHere: string
-  byName: string
-  show: string
-  whenSaid: string
-  whenSaidTip: string
-  nowLabel: string
-  nowTip: string
-  file: string
-  change: string
-  changeTip: string
-  rewritten: string
-  seeNow: string
-  gone: string
-  asThey: string
-  moved: (then: number, now: number) => string
-  past: (line: number, name: string, lines: number) => string
-  cut: (name: string, size: string, from: number, to: number, total: number) => string
-  missingTitle: string
-  missing: (where: string) => string
-  missingWhere: { task: string; default: (branch: string) => string }
-  near: string
-  severalTitle: (n: number, name: string) => string
-  several: string
-  binaryTitle: string
-  binary: (size: string) => string
-  largeTitle: string
-  large: (size: string) => string
-  unreadable: string
-  unchanged: string
-  rendered: string
-  renderedTip: string
-  /** A markdown file the task changed, as a page with what it changed marked. */
-  changes: string
-  changesTip: string
-  source: string
-  /** The key through a markdown file's ways: as a page, with its change marked, and its source. */
-  showKey: string
-  copy: string
-  beside: string
-  inEditor: (editor: string) => string
-  orClick: string
-  before: string
-  next: string
-  at: (at: number, of: number) => string
-  back: string
-}
+export type CodeViewText = Words['kit']['thread']['codeView'] & { lines?: Partial<CodeLinesText> }
 
-export const codeViewText: CodeViewText = {
-  task: 'this task',
-  now: 'now',
-  said: (ago) => `as it was when said, ${ago}`,
-  inTask: 'in the task’s folder',
-  changedHere: 'changed here',
-  byName: 'found by its name',
-  show: 'Show',
-  whenSaid: 'When said',
-  whenSaidTip: 'As it was when it was said',
-  nowLabel: 'Now',
-  nowTip: 'As it is now',
-  file: 'File',
-  change: 'Change',
-  changeTip: 'What the task changed in it',
-  rewritten: 'Rewritten since; shown as they were',
-  seeNow: 'See it now',
-  gone: 'Those lines were rewritten since',
-  asThey: 'As they were',
-  moved: (then, now) => `Line ${then} then is line ${now} now`,
-  past: (line, name, lines) => `Line ${line} is past the end: ${name} has ${lines} lines`,
-  cut: (_name, _size, from, to, total) => `Lines ${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()}`,
-  missingTitle: 'There’s no such file',
-  missing: (where) => `Nothing is at this path ${where}.`,
-  missingWhere: { task: 'in the task’s folder', default: (branch) => `on ${branch}` },
-  near: 'Files of nearly that name:',
-  severalTitle: (n, name) => `${n} files are called ${name}`,
-  several: 'Pick one:',
-  binaryTitle: 'Not text',
-  binary: (size) => `It is ${size}.`,
-  largeTitle: 'Too large to show',
-  large: (size) => `It is ${size}. Open it in your editor.`,
-  unreadable: 'Couldn’t read this file.',
-  unchanged: 'The task didn’t change this file.',
-  rendered: 'Rendered',
-  renderedTip: 'As a page',
-  changes: 'Changes',
-  changesTip: 'As a page, with what the task changed marked',
-  source: 'Source',
-  showKey: 'm',
-  copy: 'Copy path',
-  beside: 'Open beside',
-  inEditor: (editor) => `Open in ${editor}`,
-  orClick: 'Or ⌘-click its name',
-  before: 'The reference before',
-  next: 'The next reference',
-  at: (at, of) => `${at} of ${of}`,
-  back: 'Back to the document',
-}
+export const codeViewText: CodeViewText = words.kit.thread.codeView
 
 /* ——— Its title ——— */
 
@@ -183,7 +87,8 @@ export function CodeTitle({ found, folder = false }: { found: FoundCode; folder?
 
 /** The ways to see a file: when said and now, where it changed since; the file and what the task changed in it. */
 export const modesOf = (found: FoundCode, t: CodeViewText = codeViewText): ReadonlyArray<SegmentedOption<CodeMode>> => {
-  if (found.kind !== 'file' || found.content !== 'text') return []
+  // A PDF is one thing to look at, though git may take it for text.
+  if (found.kind !== 'file' || found.content !== 'text' || isShownFormat(found.path)) return []
   const modes: SegmentedOption<CodeMode>[] = []
   if (found.since !== null) {
     modes.push({ value: 'then', label: t.whenSaid, tooltip: { label: t.whenSaidTip } })
@@ -225,6 +130,16 @@ export const modesOf = (found: FoundCode, t: CodeViewText = codeViewText): Reado
               ? { ...mode, label: t.source, tooltip: { label: diff ? t.changeTip : t.source, ...kbd } }
               : mode,
           )),
+    ]
+  }
+  // A drawing, a table or a notebook is what it shows first, then its source, as it is, as it was, and what changed in it.
+  if (isWritten(found)) {
+    const kbd = { kbd: t.showKey }
+    return [
+      { value: 'rendered', label: t.rendered, tooltip: { label: t.shownTip, ...kbd } },
+      ...(modes.length === 0 ? [{ value: 'now' as const, label: t.source }] : modes).map((mode) =>
+        mode.value === 'now' ? { ...mode, label: t.source, tooltip: { label: t.source, ...kbd } } : mode,
+      ),
     ]
   }
   return modes.length > 1 ? modes : []
@@ -390,6 +305,7 @@ function Body({
   changeWhole = false,
   around,
   markdown,
+  viewer,
   onGo,
   t,
 }: {
@@ -402,6 +318,7 @@ function Body({
   changeWhole?: boolean
   around?: number
   markdown?: CodeMarkdown | undefined
+  viewer?: ReactNode
   onGo: (path: string) => void
   t: CodeViewText
 }) {
@@ -429,6 +346,7 @@ function Body({
         <Choices paths={found.paths} suffix={linesOf(found.line, found.end)} onGo={onGo} />
       </div>
     )
+  if (viewer !== undefined && (!isWritten(found) || mode === 'rendered')) return <div className={s.viewer}>{viewer}</div>
   if (found.content !== 'text')
     return (
       <div className={s.say}>
@@ -481,7 +399,7 @@ function Body({
         <Problem as="div">{t.unreadable}</Problem>
       </div>
     )
-  if (mode === 'rendered' || mode === 'change') return page(read.text)
+  if ((mode === 'rendered' && isMarkdown(found)) || mode === 'change') return page(read.text)
   return (
     <CodeLines
       key={`${found.path}\u0000${mode}`}
@@ -591,6 +509,11 @@ export interface CodePanelProps {
   compact?: boolean
   /** What a markdown file shown as a page needs of the host. */
   markdown?: CodeMarkdown
+  /**
+   * The file as the host shows it (`@althar/ui/files`), for a kind it shows: a PDF, a picture, a workbook. It stands
+   * where one that isn't text says so, and for a drawing, a table or a notebook, beside its source.
+   */
+  viewer?: ReactNode
   text?: Partial<CodeViewText>
   className?: string
 }
@@ -612,6 +535,7 @@ export function CodePanel({
   onKeyDown,
   compact = false,
   markdown,
+  viewer,
   text,
   className,
 }: CodePanelProps) {
@@ -649,6 +573,7 @@ export function CodePanel({
           change={change}
           changeWhole={changeWhole}
           markdown={markdown}
+          viewer={viewer}
           onGo={onGo}
           t={t}
         />

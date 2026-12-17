@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 
 import { type AppSettings, type FinishedFolder, type FolderWait, refusedAs } from '@althar/contracts'
 import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { canCall, messageOf } from '../../../data/client'
 import { usePress } from '../../../data/press'
@@ -45,12 +46,7 @@ export interface TaskFoldersModel {
   readonly error: string | null
 }
 
-export const text = {
-  failed: 'That couldn’t be done. Try again.',
-  someFailed: (n: number) =>
-    n === 1 ? 'One folder couldn’t be removed: something has it open.' : `${n} folders couldn’t be removed: something has them open.`,
-  waitFailed: 'That choice couldn’t be kept.',
-}
+export const text = words.app.settings.taskFolders
 
 const rowOf = (folder: FinishedFolder, now: Date): FolderRow => ({
   id: folder.taskId,

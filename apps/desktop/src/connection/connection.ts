@@ -1,3 +1,4 @@
+import { setLocale, words } from '@althar/words'
 import { Schema } from 'effect'
 import { ClientPublicKey } from '@althar/contracts'
 import { emitterPort } from '@althar/contracts'
@@ -14,6 +15,9 @@ import { Cause, Effect, Exit, Logger } from 'effect'
 
 import { bridgeWorkspace, sshRuntime, type ConnectionPort } from './bridge'
 import { workspaceTarget, savedWorkspace } from '../main/workspaces/store'
+
+/* What this process tells the window is in the language main chose. */
+setLocale(process.env.ALTHAR_LOCALE_IN_USE ?? 'en')
 
 interface ParentEvent {
   readonly data: unknown
@@ -77,7 +81,7 @@ parent.on('message', ({ data, ports }) => {
           process.exit(0)
         }
         const error = Cause.squash(result.cause)
-        problem = error instanceof TransportError ? error.message : 'The host did not answer its status check.'
+        problem = error instanceof TransportError ? error.message : words.main.processes.connection.noStatus
         parent.postMessage({ type: 'disconnected', problem })
         process.exit(0)
       }
@@ -96,13 +100,10 @@ parent.on('message', ({ data, ports }) => {
       )
       if (Exit.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
         const error = Cause.squash(result.cause)
-        problem = error instanceof TransportError ? error.message : 'The workspace connection closed. Check the host and reconnect.'
+        problem = error instanceof TransportError ? error.message : words.main.processes.connection.closed
       }
     } catch (error) {
-      problem =
-        error instanceof TransportError
-          ? error.message
-          : 'This saved workspace connection is invalid. Check its settings and connect again.'
+      problem = error instanceof TransportError ? error.message : words.main.processes.connection.invalid
     }
     parent.postMessage({ type: 'disconnected', ...(problem === undefined ? {} : { problem }) })
     process.exit(0)

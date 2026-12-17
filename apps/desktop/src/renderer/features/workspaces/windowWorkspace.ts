@@ -1,4 +1,5 @@
 import { socketCanCall } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -45,4 +46,4 @@ export const useWindowWorkspace = (): WindowWorkspaceName => {
   return { name: text.thisWorkspace, standalone: true, ...may }
 }
 
-const text = { thisWorkspace: 'This workspace' }
+const text = words.app.connections.windowWorkspace

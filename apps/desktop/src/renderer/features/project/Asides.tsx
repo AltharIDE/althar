@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 
@@ -5,8 +6,9 @@ import type { Edit, KeptObject } from '@althar/client-store'
 import type { BoardSnapshot, BoardTask, CardObject, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
+import { MOTION } from '@althar/ui/lib'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
-import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
+import { type Aside, AsideMoves, AsidePill } from '@althar/ui/thread'
 
 import { type Client, messageOf, newCommandId, newTaskId } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -14,16 +16,16 @@ import { settledCard } from '../../data/synced'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
 import { mergeItems, sending, unsent } from '../../shared/items/items'
+import { asideTitle } from '../../shared/tasks/asideTitle'
 import { coordinatorSigned } from '../../shared/thread/signed'
 import { ago } from '../../shared/words/time'
-import { TaskView } from '../task/TaskView'
-import { useTask } from '../task/useTask'
+import { TaskAside } from '../task/TaskAside'
 import s from './Asides.module.css'
 
 /*
  * Asides (docs/decisions/tasks.md, "Asides"): the project's chats, the tasks
- * on Scratch, as pills over the coordinator's conversation, each with an ×
- * that clears it. One open shows its own conversation in the coordinator's
+ * on Scratch, a pill's menu away over the coordinator's conversation, the
+ * open one with an × that clears it. One open shows its own conversation in the coordinator's
  * place, with the composer every task has, its runs over it and its move to
  * the board (Make it a task). Clearing one and making one a task show at
  * once, held over the board in the window's store until what they caused
@@ -39,20 +41,7 @@ import s from './Asides.module.css'
  * its card on the board. The coordinator's conversation keeps a line of either.
  */
 
-export const asidesText = {
-  newPlaceholder: 'Ask on the side',
-  quotePlaceholder: 'Ask about this, on the side',
-  dropQuote: 'Drop the quote',
-  quoting: 'Quoting the coordinator',
-  asked: (when: string) => `Asked ${when}`,
-  clearFailed: (title: string, why: string) => `Couldn’t clear ${title}. ${why}`,
-  stillOpen: 'Something of it is still open.',
-  taskFailed: (title: string, why: string) => `Couldn’t make ${title} a task. ${why}`,
-  startFailed: (why: string) => `Couldn’t start the aside. ${why}`,
-  dismiss: 'Dismiss',
-  /** Whose pick the new aside's picker is: its lead's, as in an aside's own composer. */
-  lead: 'Lead',
-}
+export const asidesText = words.app.projects.asides
 
 /**
  * An aside the person moved, before the board says so: cleared, made a task, or, cleared before it began while it waits for its
@@ -106,7 +95,7 @@ export function useAsideMoves(board: BoardSnapshot | null) {
       return next
     })
   const moveOne = async (move: 'clear' | 'task', task: Moved, refused?: () => void) => {
-    const title = task.title === '' ? 'the aside' : `“${task.title}”`
+    const title = asidesText.named(task.title)
     const say = (why: string) => setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, why))
     // Cleared before it began, waiting for its checkout, it is held on the board: shown so from the press.
     const shown: Move = move === 'clear' && waitsToStart(task, board) ? 'hold' : move
@@ -240,17 +229,6 @@ export const asidesOf = (
           },
         ]
   return { recent: [...ahead, ...recent.filter((one) => one.id !== first)], older: shown.filter(old).map(asideOf) }
-}
-
-/** The longest a task's title may be (the runtime's TITLE_LENGTH). */
-const TITLE = 60
-
-/** A title for an aside from the person's words: their first line, cut at a word to fit a task's title. */
-export const asideTitle = (words: string) => {
-  const line = words.trim().split('\n')[0]?.trim() ?? ''
-  if (line.length <= TITLE) return line
-  const cut = line.slice(0, TITLE - 1)
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), TITLE / 2)).trimEnd()}…`
 }
 
 /** The person's words to start an aside with, under what they quoted of the coordinator, quoted as a composer quotes it. */
@@ -498,8 +476,8 @@ export const passagesOf = (
   return found
 }
 
-/** The heading over the coordinator's conversation, flying an aside that left for the board to its card there. */
-export function AsidesBar({
+/** The pill floating over the coordinator's conversation, flying an aside that left for the board to its card there. */
+export function AsidesPill({
   scratch,
   open,
   first,
@@ -561,7 +539,7 @@ export function AsidesBar({
     return { ...one, ...(at === '' ? {} : { ago: at }), ...(words === undefined ? {} : { words }) }
   }
   return (
-    <AsideTabs
+    <AsidePill
       ref={strip}
       className={s.bar}
       mark={coordinatorSigned.mark}
@@ -582,9 +560,9 @@ export function AsidesBar({
 }
 
 /**
- * An aside that left Scratch for the board by itself flies from where the bar shows it
- * (the heading, or its word among the latest) to its card there, or to the
- * Board tab with the board closed; one cleared just goes.
+ * An aside that left Scratch for the board by itself while open flies from its
+ * pill to its card there, or to the Board tab with the board closed; one
+ * cleared just goes.
  */
 function useFlights(
   strip: RefObject<HTMLDivElement | null>,
@@ -592,7 +570,8 @@ function useFlights(
   board: ReadonlyArray<BoardTask>,
   moving?: ReadonlySet<string>,
 ) {
-  // Where each pill was, last drawn, and the pill: once it leaves, it is gone from the page, and only then copied to fly.
+  // Where each pill was, last drawn, and a copy of it as it was: the pill itself is drawn again for the coordinator as the
+  // aside leaves, so the copy is what flies.
   const rects = useRef(new Map<string, { rect: DOMRect; node: HTMLElement }>())
   const was = useRef<ReadonlySet<string>>(new Set(scratch.map((task) => task.taskId)))
   useLayoutEffect(() => {
@@ -602,13 +581,13 @@ function useFlights(
       const left = board.find((task) => task.taskId === id)
       const from = rects.current.get(id)
       if (left === undefined || left.scratch === true || left.phase === 'settled' || from === undefined) continue
-      fly(from.node.cloneNode(true) as HTMLElement, from.rect, id)
+      fly(from.node, from.rect, id)
     }
     was.current = ids
     rects.current = new Map(
       [...(strip.current?.querySelectorAll<HTMLElement>('[data-aside]') ?? [])].map((node) => [
         node.dataset.aside ?? '',
-        { rect: node.getBoundingClientRect(), node },
+        { rect: node.getBoundingClientRect(), node: node.cloneNode(true) as HTMLElement },
       ]),
     )
   })
@@ -619,7 +598,9 @@ const fly = (ghost: HTMLElement, from: DOMRect, taskId: string) => {
   // Its card, once the board has drawn it; with the board closed, the tab that opens it.
   const target = () =>
     document.querySelector<HTMLElement>(`[data-move="${CSS.escape(taskId)}"]`) ??
-    [...document.querySelectorAll<HTMLElement>('[role="radio"], [role="tab"]')].find((one) => one.textContent?.trim() === 'Board') ??
+    [...document.querySelectorAll<HTMLElement>('[role="radio"], [role="tab"]')].find(
+      (one) => one.textContent?.trim() === words.kit.chrome.roomSwitch.room.board,
+    ) ??
     null
   requestAnimationFrame(() => {
     const to = target()
@@ -636,7 +617,7 @@ const fly = (ghost: HTMLElement, from: DOMRect, taskId: string) => {
         { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 50}px) scale(1.05)`, opacity: 1, offset: 0.5 },
         { transform: `translate(${dx}px, ${dy}px) scale(0.9)`, opacity: 0.4 },
       ],
-      { duration: 700, easing: 'cubic-bezier(0.5, 0, 0.2, 1)' },
+      MOTION.move,
     )
     void flight.finished.then(() => {
       ghost.remove()
@@ -668,28 +649,26 @@ export function AsideConversation({
   /** Why the person's last move on an aside failed, over the composer; null for none. */
   failed: ReactNode
 }) {
-  const model = useTask(threadId)
-  const task = model.snapshot?.task
-  // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
-  const first = model.snapshot?.items.find((item) => item.kind === 'user_message')
-  const asked = task?.request ?? (first?.kind === 'user_message' ? first.content.text : null)
-  const quoted = asked?.startsWith('> ') === true
-  const askedAt = first?.createdAt ?? task?.startedAt ?? null
   return (
-    <TaskView
-      model={model}
+    <TaskAside
+      threadId={threadId}
       onBack={onBack}
       onOpenTask={onOpenTask}
-      aside={{
-        bar:
-          task === undefined || task.scratch !== true || task.phase === 'settled' || !movable ? null : (
-            <AsideMoves
-              onMakeTask={() => onMakeTask(task.id)}
-              {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
-            />
-          ),
-        notice: failed,
+      bar={(snapshot) => {
+        const { task } = snapshot
+        // What the person first asked, as its request or, started with +, its first message: when, and whether it quotes the coordinator.
+        const first = snapshot.items.find((item) => item.kind === 'user_message')
+        const asked = task.request ?? (first?.kind === 'user_message' ? first.content.text : null)
+        const quoted = asked?.startsWith('> ') === true
+        const askedAt = first?.createdAt ?? task.startedAt ?? null
+        return task.scratch !== true || task.phase === 'settled' || !movable ? null : (
+          <AsideMoves
+            onMakeTask={() => onMakeTask(task.id)}
+            {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
+          />
+        )
       }}
+      notice={failed}
     />
   )
 }

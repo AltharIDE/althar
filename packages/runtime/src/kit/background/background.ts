@@ -3,7 +3,7 @@ import { Cause, Context, Deferred, type Duration, Effect, Exit, type Fiber, Laye
 
 /**
  * Background work is Althar's own, whatever started it: a loop a command began, or a round it handed on, names no one
- * as the maker of what it changes (0122), so an agent's work on a turn a message started isn't the person's.
+ * as the maker of what it changes (0124), so an agent's work on a turn a message started isn't the person's.
  */
 const ownWork = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, ChangeCause, null)
 

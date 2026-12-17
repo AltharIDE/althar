@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -12,11 +14,7 @@ import s from './Canvas.module.css'
  * own view, beside their other controls; the window draws it over the rest.
  */
 
-export const canvasChipText = {
-  open: (title: string) => `Open ${title}`,
-  comment: 'Comment',
-  close: 'Close',
-}
+export const canvasChipText = words.kit.thread.canvasChip
 
 export interface CanvasChipProps {
   title: string

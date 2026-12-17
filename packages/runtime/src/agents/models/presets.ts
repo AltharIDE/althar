@@ -1,4 +1,5 @@
 import { Ids, newId, type ActorId, type ProjectId } from '@althar/domain'
+import { BUILT_IN_PRESETS } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Ledger } from '@althar/persistence-sqlite'
@@ -65,35 +66,35 @@ export interface Preset {
 export const BUILT_IN: ReadonlyArray<Preset> = [
   {
     id: 'builtin:chat',
-    name: 'Chat',
+    name: BUILT_IN_PRESETS['builtin:chat'].name,
     builtin: true,
     projectId: null,
     parts: { folder: 'copy', checked: 'none', end: 'none', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:change',
-    name: 'Change',
+    name: BUILT_IN_PRESETS['builtin:change'].name,
     builtin: true,
     projectId: null,
     parts: { folder: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:small-change',
-    name: 'Small change',
+    name: BUILT_IN_PRESETS['builtin:small-change'].name,
     builtin: true,
     projectId: null,
     parts: { folder: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
   },
   {
     id: 'builtin:review',
-    name: 'Review a PR',
+    name: BUILT_IN_PRESETS['builtin:review'].name,
     builtin: true,
     projectId: null,
     parts: { folder: 'copy', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '', reviews: true },
   },
   {
     id: 'builtin:prototype',
-    name: 'Prototype',
+    name: BUILT_IN_PRESETS['builtin:prototype'].name,
     builtin: true,
     projectId: null,
     parts: {
@@ -356,7 +357,7 @@ export const presetOfPlan = (
   presets: ReadonlyArray<Preset>,
   plan: { readonly recorded?: string | undefined; readonly small: boolean; readonly parts: PresetParts },
 ) => {
-  if (plan.small) return 'Small change'
+  if (plan.small) return BUILT_IN_PRESETS['builtin:small-change'].name
   const recorded = plan.recorded?.trim().toLowerCase()
   const named = recorded === undefined ? undefined : presets.find((one) => one.name.toLowerCase() === recorded)
   if (named !== undefined && named.id !== 'builtin:small-change' && shaped(named.parts, plan.parts)) return named.name
@@ -603,6 +604,12 @@ const whoOf = (named: string, models?: Omit<PresetModels, 'named' | 'reviewerFor
   const pick = pickOf(named)
   return models?.nameOf(pick) ?? (pick.model === null ? `${pick.agentId}’s own model` : (pick.model.split('/').at(-1) ?? pick.model))
 }
+
+/** The models a preset's lead and reviewer are on, as people know them, where its parts name them: for the app to say it in its words. */
+export const presetNames = (parts: PresetParts, models?: Omit<PresetModels, 'named' | 'reviewerFor'>) => ({
+  ...(parts.lead == null ? {} : { leadName: whoOf(parts.lead, models) }),
+  ...(parts.reviewer == null || parts.checked === 'none' ? {} : { reviewerName: whoOf(parts.reviewer, models) }),
+})
 
 /**
  * What a preset holds, in words: where it works, how it's checked, how it ends, and who leads, its model as people know it

@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./delimited": "./src/tables/delimited.ts",
     "./testing": "./src/testing/index.ts",
     "./conformance": "./src/conformance/index.ts"
   },
@@ -19,6 +20,7 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
+    "@althar/words": "workspace:*",
     "effect": "4.1.7"
   },
   "devDependencies": {

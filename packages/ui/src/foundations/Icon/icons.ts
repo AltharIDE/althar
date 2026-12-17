@@ -9,6 +9,7 @@ import {
   Bell,
   Book,
   ChatBubble,
+  ChatLines,
   ChatPlusIn,
   Check,
   Clock,
@@ -64,6 +65,7 @@ import {
   Pause,
   PauseSolid,
   Pin,
+  PinSlash,
   Play,
   PlaySolid,
   Plus,
@@ -90,6 +92,8 @@ import {
   WarningCircle,
   WifiOff,
   Xmark,
+  ZoomIn,
+  ZoomOut,
 } from 'iconoir-react'
 import { type ComponentType, createElement, type SVGProps } from 'react'
 
@@ -141,8 +145,12 @@ export const ICONS = {
   plus: Plus,
   branch: GitBranch,
   pin: Pin,
+  /** Takes a pin off: what was pinned goes back among the rest. */
+  unpin: PinSlash,
   mic: Microphone,
   search: Search,
+  zoomIn: ZoomIn,
+  zoomOut: ZoomOut,
   /** Stop, as on a media control. */
   square: Square,
   pencil: EditPencil,
@@ -236,6 +244,10 @@ export const ICONS = {
   reload: Refresh,
   /** Points at something on a page, to comment on it for the lead. */
   comment: ChatPlusIn,
+  /** A chat: a conversation with Althar on no project. */
+  chat: ChatLines,
+  /** Puts something away where it is kept but no longer listed with the rest: a chat gone quiet. */
+  archive: Archive,
   /** A page's own session, kept apart from Althar's and the person's browser's. */
   session: ShieldCheck,
   /** The size a page is laid out at. */

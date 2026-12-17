@@ -110,7 +110,7 @@ export const watchCards = (
       })
     /**
      * A card said changed, named as caused by the last command that moved it in this round's part of the feed, after the
-     * last round's and up to where this one read it to, where one did (0122): the person's press, which their client lets
+     * last round's and up to where this one read it to, where one did (0124): the person's press, which their client lets
      * go of on it. One past there, read meanwhile by a window's read ahead of the watcher, may not be in the card this
      * round read, so it is the next round's to name. Else Althar's own, as the watcher's work is.
      */

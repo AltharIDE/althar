@@ -788,6 +788,22 @@ describe('a project’s canvases', () => {
     ),
   )
 
+  it.live('are a file the person reads as it is, a PDF or a workbook, named by it so the window shows it in its viewer', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        draw(first.folder, 'plan', { 'plan.pdf': '%PDF-1.7' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'plan' }), 'Published plan v1')
+        const items = canvasItems((yield* setup.client.GetThread({ threadId: first.access.threadId })).items)
+        assert.deepStrictEqual(
+          items.map((one) => [one.canvasKind, one.entry]),
+          [['picture', 'plan.pdf']],
+        )
+      }),
+    ),
+  )
+
   it.live('open beside the conversation, and leave the list archived, until they are published again', () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { DomMessagePort } from '@althar/contracts'
 
 import type { WorkspaceState } from '../../workspaces/workspaces'
@@ -12,7 +13,7 @@ import type { Host } from './Services'
 export const hostForWorkspace = (host: Host, state: WorkspaceState): Host => {
   if (state.current.kind === 'local') return host
   const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
-  const unavailable = () => Promise.reject(new Error('File transfers and local previews are not available on this connection.'))
+  const unavailable = () => Promise.reject(new Error(words.app.shared.workspaceConnection.unavailable))
   return {
     ...native,
     pickFolder: unavailable,
@@ -83,8 +84,8 @@ export const receiveWorkspaceConnection = async (
         stop(
           new Error(
             state.current.kind !== 'local'
-              ? 'The workspace did not connect. Check its service and network connection.'
-              : 'The runtime didn’t start.',
+              ? words.app.shared.workspaceConnection.didNotConnect
+              : words.app.shared.workspaceConnection.runtimeDidNotStart,
           ),
         ),
       milliseconds,
@@ -96,17 +97,17 @@ export const receiveWorkspaceConnection = async (
       off =
         host.workspaces?.onState((state) => {
           if (state.current.kind !== 'local' && state.connection === 'disconnected')
-            reject(new Error(state.problem ?? 'The workspace disconnected.'))
+            reject(new Error(state.problem ?? words.app.shared.workspaceConnection.disconnected))
         }) ?? (() => {})
     })
     state = (await Promise.race([host.workspaces?.state(), failed, stopped])) ?? state
     if (state.current.kind !== 'local' && state.connection === 'disconnected')
-      throw new Error(state.problem ?? 'The workspace disconnected.')
+      throw new Error(state.problem ?? words.app.shared.workspaceConnection.disconnected)
     if (state.current.kind !== 'local') deadline(60_000)
     const port = await Promise.race([given, failed, stopped])
     const workspace = (await Promise.race([host.workspaces?.state(), failed, stopped])) ?? state
     if (workspace.current.kind !== 'local' && (workspace.connection !== 'connected' || workspace.identity === undefined))
-      throw new Error('The workspace did not establish a verified connection.')
+      throw new Error(words.app.shared.workspaceConnection.unverified)
     opened = true
     return { port, workspace }
   } finally {

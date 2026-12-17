@@ -1,5 +1,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 
+import { words } from '@althar/words'
+
 /*
  * The althar-host release a new workspace is set up from: found where the host's own updater finds it (this repository's
  * GitHub releases, tagged host-v…), and authenticated here, before anything of it reaches the server, against a release
@@ -50,11 +52,7 @@ export interface HostRelease {
 
 export class ReleaseProblem extends Error {
   constructor(readonly code: 'NoRelease' | 'ReleaseRejected') {
-    super(
-      code === 'NoRelease'
-        ? 'No althar-host release is published to set a workspace up from.'
-        : 'The althar-host release failed its check.',
-    )
+    super(code === 'NoRelease' ? words.main.app.release.none : words.main.app.release.rejected)
   }
 }
 const rejected = () => new ReleaseProblem('ReleaseRejected')

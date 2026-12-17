@@ -35,7 +35,7 @@ import { BY_RECORD, type CardRow, itemsMoved, ownCard, projectObject, taskCard }
  * as new as it and may show more.
  *
  * A thread's items kept by a client that no longer followed them catch up by what changed since (`since`): the
- * thread's own changes, found by the thread (0123), and the changes to its project's records that items stand for
+ * thread's own changes, found by the thread (0125), and the changes to its project's records that items stand for
  * wherever they are (a card, a call, a draft, a call answered), each looked up as the feed looks up a watch's
  * (`itemsMoved`), and each item they moved made again. Past a bound, or where what moved can't be told (its
  * conversation's version moved, the feed's history isn't filled that far back), it reads the newest page instead.

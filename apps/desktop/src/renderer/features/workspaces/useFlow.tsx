@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { WorkspacesHost, PairingInfo } from '../../../workspaces/workspaces'
 import { useConnect } from './ConnectWorkspace'
@@ -9,6 +10,8 @@ import { workspaceProblem, nameFrom } from './useWorkspaces'
  * What Connect a workspace asks, under one model: the SSH form (useConnect) and a pairing code, and where the connection
  * stands as one word (Stage) the drawing draws.
  */
+
+const text = words.app.connections.flow
 
 export type Method = 'pair' | 'ssh'
 export type Stage = 'empty' | 'draft' | 'checking' | 'refused' | 'found' | 'connecting' | 'connected'
@@ -130,15 +133,15 @@ export const useFlow = (workspaces: WorkspacesHost, onDone: () => void, start: M
   const label =
     method === 'pair'
       ? stage === 'connecting' || stage === 'connected'
-        ? 'Pairing…'
-        : 'Pair and open'
+        ? text.pairing
+        : text.pair
       : stage === 'connecting' || stage === 'connected'
-        ? 'Connecting…'
+        ? text.connecting
         : stage === 'checking'
-          ? 'Checking…'
+          ? text.checking
           : stage === 'found'
-            ? 'Connect'
-            : 'Check host'
+            ? text.connect
+            : text.check
   const signal = method === 'pair' || stage === 'found' || stage === 'connecting' || stage === 'connected'
   return {
     method,

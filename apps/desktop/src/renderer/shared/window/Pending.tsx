@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Skeleton } from '@althar/ui/primitives'
 import { ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 
@@ -10,11 +11,7 @@ import s from './Pending.module.css'
  * as nothing there. Its words are for those who can't see it.
  */
 
-export const pendingText = {
-  thread: 'Reading the conversation',
-  home: 'Reading what waits and what runs',
-  page: 'Reading',
-}
+export const pendingText = words.app.shared.pending
 
 /** A place with a thread: a task's, or a project's coordinator. */
 export function ThreadPending() {

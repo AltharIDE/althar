@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { PlanStep, WorkerPlanRequirements, WorksIn } from '../api/shared'
 import type { ProjectWorker, ToolNeed } from '../api/workers'
 
@@ -14,7 +16,7 @@ export const workerRepositoryLimit = (worker: ProjectWorker | undefined, steps: 
 
 /** A worker as the window names it: by its system and the end of its id, Linux worker 3f9a2c. Linux where it hasn't said. */
 export const workerNameOf = (workerId: string, platform?: NonNullable<ProjectWorker['capacity']>['platform']) =>
-  (platform === 'macos' ? 'Mac worker' : platform === 'windows' ? 'Windows worker' : 'Linux worker') + ' ' + workerId.slice(-6)
+  words.errors.work.workerName[platform === 'macos' ? 'mac' : platform === 'windows' ? 'windows' : 'linux'](workerId.slice(-6))
 
 /** A worker as the window names it: as the person added it, where they did; else by its system and the end of its id. */
 export const workerName = (worker: Pick<ProjectWorker, 'workerId' | 'capacity' | 'name'>) =>
@@ -78,15 +80,8 @@ const withoutTrailingStops = (said: string): string => {
 }
 
 /** Why a worker can't fetch a repository from its code host, in sentences: what git said there, and how to sign it in. */
-export const cantFetchWords = (name: string, { repository, host, problem, signIn }: RepositoryFetch): string => {
-  const where = host === undefined ? repository : `${repository} from ${host}`
-  const said = withoutTrailingStops(problem)
-  const fix =
-    signIn === undefined || signIn.length === 0
-      ? 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.'
-      : `Sign its git in there: run ${signIn.join(', then ')}.`
-  return `${name} can’t fetch ${where}${said === '' ? '.' : `: ${said}.`} ${fix}`
-}
+export const cantFetchWords = (name: string, { repository, host, problem, signIn }: RepositoryFetch): string =>
+  words.errors.work.cantFetch(name, { repository, host, said: withoutTrailingStops(problem), signIn })
 
 /** The first of a worker's project's repositories its check found it can't fetch, where there is one. */
 export const fetchUnfit = (worker: Pick<ProjectWorker, 'access'>): WorkerUnfit | undefined => {
@@ -190,7 +185,7 @@ export const workerModelUnfit = (worker: ProjectWorker | undefined, steps: Reado
 }
 
 /** Where a worker's agent doesn't offer the lead's model there, in a sentence, by the worker's name and the model's. */
-export const workerModelWords = (name: string, model: string) => `${name} doesn’t offer ${model}. Pick a model it has.`
+export const workerModelWords = (name: string, model: string) => words.errors.work.workerModel(name, model)
 
 /** What a worker lacks for a task, in a line: Installs Bun 1.3.5 first; Needs cargo (Cargo.toml): its lead sets it up. */
 export const workerNeedsWords = (needs: ReadonlyArray<ToolNeed> | undefined): string | undefined => {
@@ -198,80 +193,67 @@ export const workerNeedsWords = (needs: ReadonlyArray<ToolNeed> | undefined): st
   const named = (need: ToolNeed) => `${TOOL_NAMES[need.name] ?? need.name}${need.version === undefined ? '' : ` ${need.version}`}`
   const installs = needs.filter((need) => need.installs)
   const lead = needs.filter((need) => !need.installs)
-  return [
-    ...(installs.length === 0 ? [] : [`Installs ${installs.map(named).join(', ')} first`]),
-    ...(lead.length === 0 ? [] : [`Needs ${lead.map((need) => `${named(need)} (${need.why})`).join(', ')}: its lead sets it up`]),
-  ].join('; ')
+  const said = words.errors.work.needs
+  return said.both([
+    ...(installs.length === 0 ? [] : [said.installs(installs.map(named))]),
+    ...(lead.length === 0 ? [] : [said.lead(lead.map((need) => ({ tool: named(need), why: need.why })))]),
+  ])
 }
 
 const TOOL_NAMES: Readonly<Record<string, string>> = { bun: 'Bun', node: 'Node', python3: 'Python', ruby: 'Ruby', java: 'Java', go: 'Go' }
 
-const chooseLead = 'Choose a lead to run it on a worker.'
-
-/** How many repositories a worker takes, said where a task has more, or none. */
-const repositoriesWords = (who: string, { count, limit }: { readonly count: number; readonly limit: number }) =>
-  count === 0
-    ? `${who} needs a repository to work in.`
-    : limit === 1
-      ? `${who} takes one repository at a time.`
-      : `${who} takes up to ${limit} repositories at a time.`
-
 export const workerRepositoryProblem = (count: number, maximum = repositoryLimit): string | undefined => {
   const unfit = repositoriesUnfit(count, maximum)
-  return unfit === undefined ? undefined : repositoriesWords('A worker', unfit)
+  return unfit === undefined ? undefined : words.errors.work.repositories(undefined, unfit.count, unfit.limit)
 }
 
 /** Why no worker can take it, in a sentence: an answer the runtime gives, and the line the window shows. */
-export const planUnfitWords = (unfit: PlanUnfit, workspace = 'the workspace'): string => {
+export const planUnfitWords = (unfit: PlanUnfit, workspace: string = words.errors.work.theWorkspace): string => {
+  const said = words.errors.work.planUnfit
   switch (unfit.kind) {
     case 'unknown':
-      return 'Update the workspace to run this task on a worker.'
+      return said.unknown
     case 'workspace':
-      return `This task runs on ${workspace}.`
+      return said.workspace(workspace)
     case 'review':
-      return `Reviews of pull requests run on ${workspace}.`
+      return said.review(workspace)
     case 'local':
-      return 'Choose Worktree to run it on a worker.'
+      return said.local
     case 'repositories':
-      return repositoriesWords('A worker', unfit)
+      return words.errors.work.repositories(undefined, unfit.count, unfit.limit)
     case 'lead':
-      return chooseLead
+      return said.lead
   }
 }
 
 /** Why this worker can't take it, in a sentence, by its name. */
 export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
+  const said = words.errors.work.workerUnfit
   switch (unfit.kind) {
     case 'gone':
-      return `${name} isn’t connected to this project now.`
+      return said.gone(name)
     case 'busy':
-      return `${name} has no room for another task now.`
+      return said.busy(name)
     case 'full':
-      return `${name} is out of disk space or memory.`
+      return said.full(name)
     case 'lead':
-      return chooseLead
+      return said.lead
     case 'agent':
-      // Pinned: the words clients released before codes say it in (`PINNED_SENTENCES`).
-      return `${name} doesn’t have the lead’s agent.`
-    // As a refusal's code says it (`placementRefused`): where it's put right, and the agent's own words where it said why.
+      return said.agent(name)
     case 'signedOut':
-      return `The lead’s agent isn’t signed in on ${name}. Sign it in from its sheet in Settings › Computers.`
+      return said.signedOut(name)
     case 'unchecked':
-      return `${name} hasn’t checked it can run a task yet. A worker checks itself as it starts, and an older one updates itself within the hour.`
+      return said.unchecked(name)
     case 'agentStarts':
-      return unfit.problem === undefined
-        ? `${name} hasn’t started the lead’s agent once yet: it does as the agent signs in there.`
-        : `The lead’s agent couldn’t start on ${name}: ${unfit.problem}`
+      return said.agentStarts(name, unfit.problem)
     case 'sandbox':
-      return unfit.problem === 'NoUserNamespaces'
-        ? `${name} can’t start its agents’ sandbox until its administrator allows it once: Settings › Computers has the command.`
-        : `${name} can’t start its agents’ sandbox. Settings › Computers says what it found.`
+      return said.sandbox(name, unfit.problem)
     case 'disk':
-      return `${name} has only ${(unfit.freeMib / 1024).toFixed(1)} GB free, too little for a task.`
+      return said.disk(name, unfit.freeMib / 1024)
     case 'git':
-      return `${name} has no git, which a task’s checkout needs.`
+      return said.git(name)
     case 'repositories':
-      return repositoriesWords(name, unfit)
+      return words.errors.work.repositories(name, unfit.count, unfit.limit)
     case 'fetch':
       return cantFetchWords(name, unfit)
   }
@@ -293,7 +275,7 @@ export const workerProblem = (
   chosen = false,
 ): string | undefined => {
   const unfit = workerUnfit(worker, steps, repositories, chosen)
-  return unfit === undefined ? undefined : workerUnfitWords(unfit, worker === undefined ? 'That worker' : workerName(worker))
+  return unfit === undefined ? undefined : workerUnfitWords(unfit, worker === undefined ? words.errors.work.thatWorker : workerName(worker))
 }
 
 /** Prefer a current resource report, then spare memory, disk and CPU. A stable ID breaks ties. */
@@ -315,4 +297,5 @@ export const automaticWorker = (
       )
     })[0]
 
-export const automaticWorkerUnavailable = 'No worker is free for this task now.'
+/** Said under Run on, where the person asked for any free worker and none is. */
+export const automaticWorkerUnavailable = () => words.errors.work.noWorkerFree

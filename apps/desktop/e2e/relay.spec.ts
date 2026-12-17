@@ -101,7 +101,10 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
 
     // Off, this computer still pairs a phone on its own network, and the line under it offers the relay again.
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
-    await main.getByRole('region', { name: 'Phones' }).getByRole('button', { name: 'Pair a phone…' }).click()
+    await main
+      .getByRole('region', { name: 'Phones' })
+      .getByRole('button', { name: /^Pair a phone/ })
+      .click()
     dialog = page.getByRole('dialog', { name: PAIR })
     await dialog.getByRole('button', { name: 'Let phones in' }).click()
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()

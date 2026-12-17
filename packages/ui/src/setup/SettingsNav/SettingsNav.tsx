@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
@@ -43,11 +45,9 @@ export interface SettingsNavAction {
   danger?: boolean
 }
 
-export interface SettingsNavText {
-  yours: string
-}
+export type SettingsNavText = Words['kit']['setup']['settingsNav']
 
-export const settingsNavText: SettingsNavText = { yours: 'needs you' }
+export const settingsNavText: SettingsNavText = words.kit.setup.settingsNav
 
 export interface SettingsNavProps<V extends string> {
   /** What the list is, for a screen reader: Settings. */

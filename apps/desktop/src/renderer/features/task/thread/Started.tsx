@@ -4,6 +4,7 @@ import type { AgentStatus, BoardSnapshot, BoardTask, ThreadSnapshot } from '@alt
 import { type TaskPartModel } from '@althar/ui/chrome'
 import { TaskStatus } from '@althar/ui/foundations'
 import { StartedTask } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { useStoredBoard } from '../../../data/boards'
 import { useModelNames } from '../../../shared/models/modelNames'
@@ -111,9 +112,7 @@ export function StartedOf({ threadId, title, reading }: { threadId: string; titl
   )
 }
 
-export const startedPartText = {
-  name: 'Tasks it started',
-}
+export const startedPartText = words.app.task.started
 
 /**
  * The tasks its lead started, as one of its parts: what they stand at, in a few words, and each as the chip its thread
@@ -127,7 +126,7 @@ export const startedPart = (tasks: ReadonlyArray<StartedEntry>, reading: Started
     id: 'started',
     icon: 'agents',
     name: startedPartText.name,
-    detail: [...new Set(stands.map((one) => one.word))].join(', '),
+    detail: startedPartText.stands([...new Set(stands.map((one) => one.word))]),
     ...(stands.some((one) => one.tone === TaskStatus.Yours)
       ? { tone: 'you' as const }
       : stands.some((one) => one.tone === TaskStatus.Running)

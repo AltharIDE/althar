@@ -1182,6 +1182,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
   const logs = storeWorkspaceOf(() => client)
   const client: Client = callsOnDemand({
     listProjectWorkers: vi.fn(async () => []),
+    listAgentCommands: vi.fn(async () => ({ started: false, said: false, commands: [] })),
     status: vi.fn(async () => status),
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     openProject: vi.fn(async () => project),
@@ -1264,7 +1265,10 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getArtifactsPlace: vi.fn(async () => ({ home: null, guess: null })),
     listRepositoryFolders: vi.fn(async () => ({ folders: [], truncated: false })),
     getBoard: vi.fn(async () => ({ cursor: 1, tasks: [], calls: [], settledTotal: 0 })),
+    getPins: vi.fn(async (): Promise<ReadonlyArray<string>> => []),
     getOlderSettled: vi.fn(async () => ({ tasks: [] })),
+    // A project made in the spring, with nothing merged yet.
+    getProjectPulse: vi.fn(async () => ({ since: '2026-03-02T09:00:00.000Z', days: [] })),
     getHome: vi.fn(async () => home()),
     mergeNote: vi.fn(async () => 'Merge them.'),
     listEditors: vi.fn(async () => [

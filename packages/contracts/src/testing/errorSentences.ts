@@ -36,6 +36,7 @@ const TASK = {
   folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
   no_lead: 'The task has no lead to change.',
   pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
+  no_board: 'A chat with no project has no board to go on.',
 } as const
 
 const SHIP = {
@@ -482,6 +483,10 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
   {
     code: { _tag: 'PushRefused', why: 'maintainer_edits_disabled', remote: 'origin/main' },
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
+  },
+  {
+    code: { _tag: 'PushRefused', why: 'queued', remote: 'PR #1533' },
+    said: 'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.',
   },
   {
     code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
@@ -1186,18 +1191,18 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   ...byWhy(
     {
       unsent: 'hermes-box hasn’t sent the task’s last work back yet. Try again in a moment.',
-      kept: 'hermes-box isn’t connected, so it can’t send the task’s work here now. Try again once it’s back.',
-      old: 'hermes-box runs an older release that can’t send the task’s work here. Update it in Settings › Computers.',
+      kept: 'hermes-box isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.',
+      old: 'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
       sign_in:
         'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. Sign in there (gh auth login, then gh auth setup-git), then try again.',
-      push: 'hermes-box couldn’t send the task’s work here.',
+      push: 'Couldn’t get the lead’s work from hermes-box.',
     },
     (why) => ({ _tag: 'NotInWorkspace', why, name: 'hermes-box' }),
   ),
   // What git said there, in the host's own words, said after it.
   {
     code: { _tag: 'NotInWorkspace', why: 'push', name: 'hermes-box', said: '! [rejected] HEAD -> task (fetch first)' },
-    said: 'hermes-box couldn’t send the task’s work here. ! [rejected] HEAD -> task (fetch first).',
+    said: 'Couldn’t get the lead’s work from hermes-box. ! [rejected] HEAD -> task (fetch first).',
   },
   {
     code: {

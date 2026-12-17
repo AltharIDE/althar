@@ -92,6 +92,11 @@ export interface HostConfig {
   readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
   readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
   readonly computerEnded?: (owner: ComputerOwner) => void
+  /**
+   * This computer is the person's own, theirs alone, so its home keeps a place for their chats with no project, which work
+   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud workspace.
+   */
+  readonly ownComputer?: { readonly name: string }
 }
 
 /**
@@ -248,8 +253,11 @@ export interface SessionsConfig {
    * step goes to the same model on another agent: every 30 seconds for 6 minutes unless a test says otherwise.
    */
   readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
-  /** How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says otherwise. */
-  readonly workerWait?: WorkerWait
+  /**
+   * How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says
+   * otherwise: what it doesn't say, as it is.
+   */
+  readonly workerWait?: Partial<WorkerWait>
   /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
   readonly stopGrace?: Duration.Duration
   /** When a turn counts as stalled, and how much work goes on before the person is asked (`sessions/stalls/stalls.ts`). */

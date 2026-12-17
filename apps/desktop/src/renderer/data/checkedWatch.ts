@@ -1,8 +1,8 @@
+import { words } from '@althar/words'
 import { ApiError, FeedPositions, type FeedPosition } from '@althar/contracts'
 import { Schema } from 'effect'
 
-const snapshotRequired = () =>
-  new ApiError({ reason: 'SnapshotRequired', message: 'This workspace’s history changed. Read a fresh snapshot before continuing.' })
+const snapshotRequired = () => new ApiError({ reason: 'SnapshotRequired', message: words.app.shared.checkedWatch.historyChanged })
 
 /** Whether a place can be one of a log's: none before its first change, and a change's checkpoint at every other. */
 const placed = (position: FeedPosition) => (position.sequence === 0) === (position.checkpoint === null)
@@ -10,7 +10,7 @@ const placed = (position: FeedPosition) => (position.sequence === 0) === (positi
 /** Why places a read says aren't the window's to watch from: another workspace's, or one that can't be a log's. */
 const refusal = (positions: FeedPositions, workspaceId: string): ApiError | undefined =>
   positions.workspaceId !== workspaceId
-    ? new ApiError({ reason: 'HomeMismatch', message: 'This snapshot belongs to another workspace.' })
+    ? new ApiError({ reason: 'HomeMismatch', message: words.app.shared.checkedWatch.anotherWorkspace })
     : positions.logs.every(placed)
       ? undefined
       : snapshotRequired()

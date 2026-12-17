@@ -2,12 +2,14 @@ import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react'
 
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { EmptyState } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { LAST_WITHOUT_PROJECT_SETTINGS } from '../../../workspaces/workspaces'
 import { canCall, workspaceLacksCall } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { type Behind, behindText, WorkspaceBehind } from './WorkspaceBehind'
 import s from './Workspaces.module.css'
+import { device } from '../../shared/words/device'
 import { useWorkspaceName } from './useWorkspaces'
 
 /*
@@ -25,14 +27,18 @@ import { useWorkspaceName } from './useWorkspaces'
  * window's, and the part is just itself.
  */
 
-export const holdsText = {
-  cantChange: (workspace: string) => `This window can’t change these on ${workspace} yet.`,
-}
+export const holdsText = words.app.connections.workspaceHolds
 
 /** Why a part isn't shown, before what still holds there: the same words wherever it is. */
-export const farText = (what: 'it' | 'them') => `A window on another computer can’t show ${what} yet.`
+export const farText = holdsText.far
 
 /** What a part is, said where the workspace doesn't show it: what isn't shown, and what still holds there. */
+/** Where what a workspace holds is, as a page says it: This Mac in this computer's own window, else the workspace's name. */
+export const useHomePlace = (): string => {
+  const { remote, name } = useWorkspaceName()
+  return remote ? name : device.This
+}
+
 export interface Unshown {
   readonly icon: IconName
   readonly title: (workspace: string) => string

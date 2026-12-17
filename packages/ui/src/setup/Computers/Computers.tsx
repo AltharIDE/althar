@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { LoadReadings } from '../../chrome/LoadMeter/LoadPeek'
 import type { LoadAgents, LoadGlance, WorkerState } from '../../chrome/LoadMeter/load'
 import type { Brand } from '../../foundations/brands/brands'
@@ -17,9 +19,11 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ControlDetail } from '../ControlCenter/ControlCenter'
 import cc from '../ControlCenter/ControlCenter.module.css'
-import { AgentsAtOnce, type AgentsAtOnceText, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
+import { AgentsAtOnce, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
 import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
+import { SetupBoard } from '../SetupWalk/SetupBoard'
+import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
@@ -155,256 +159,30 @@ export interface ComputerWorkers {
 /** The workspace, opened out: as a worker's id would open one. */
 export const HOME = 'workspace'
 
-export interface ComputersText {
-  computers: string
-  workspace: string
-  /** Under the workspace's name: what a workspace is. */
-  workspaceLine: string
-  /** Over a worker opened out, as Home is over the workspace. */
-  worker: string
-  workers: string
-  cloud: string
-  add: string
-  /** Under Add a worker, while there are none. */
-  addLine: string
-  reading: string
-  state: Record<WorkerState, string>
-  /** In place of Offline, for one that has never connected to this workspace. */
-  never: string
-  /** Under where a worker stands: how busy it is against its number, or what is off. */
-  stateLine: (worker: ComputerWorker) => string
-  /** Over the tasks at work on it, opened out. */
-  atWork: string
-  /** Its Agents at once, as the workspace's is, said of it. */
-  atOnce: (name: string) => Partial<AgentsAtOnceText>
-  /** In place of its Agents at once, for an older release. */
-  oneAtATime: string
-  memoryFree: string
-  diskFree: string
-  unknown: string
-  facts: {
-    computer: string
-    agents: string
-    projects: string
-    id: string
-    memory: string
-    workers: string
-    ready: string
-    codeHost: string
-  }
-  /** A repository it can't fetch, from where; what signs its git in there; and that it checks again by itself. */
-  cantFetch: (repository: string, host: string | undefined) => string
-  signInGit: string
-  signInGitAnyHow: string
-  fetchChecksItself: string
-  checkAgain: string
-  checkingAgain: string
-  noAgents: string
-  noProjects: string
-  /** Over the projects to pick, while none is. */
-  pickProjects: string
-  signedIn: string
-  notSignedIn: string
-  agentCouldNotStart: string
-  agentUnavailable: string
-  providerSignIn: (names: readonly string[]) => string
-  signInOnWorker: string
-  signIn: string
-  /** For a signed-in agent that couldn't start: its sign-in again, on the worker. */
-  signInAgain: string
-  signInHere: string
-  /** Where this window can't run a worker's check: that it runs again by itself, then the line that runs it now there. */
-  checksItself: string
-  signInSteps: {
-    code: (page: string) => string
-    copyCode: string
-    openPage: string
-    browser: string
-    paste: string
-    pasteHint: string
-    send: string
-    cancel: string
-    starting: string
-    /** The agent's own program, downloading to the worker first: how far, in whole percent. */
-    getting: string
-    /** Its sign-in in a terminal here, by the line that runs it on the worker. */
-    terminal: string
-    check: string
-    checking: string
-    notYet: string
-  }
-  /** How many of the workspace's workers are connected. */
-  connected: (connected: number, all: number) => string
-  noWorkers: string
-  remove: (name: string) => string
-  removeLater: string
-  /** Under Remove, for one gone offline during a task. */
-  removeStranded: string
-  /** Where this connection can't take workers out, as a window on a device paired over the network can't: who can. */
-  removeElsewhere: (workspace: string) => string
-  removeTitle: (name: string) => string
-  removeNote: (workspace: string) => string
-  /** For a worker its workspace set up: it takes itself off its computer. */
-  removeOff: (workspace: string) => string
-  /** For one of those offline now: when it does, and the line that does it there now. */
-  removeOffline: (workspace: string) => string
-  removeConfirm: string
-  cancel: string
-  addTitle: (workspace: string) => string
-  addNote: string
-  steps: { listen: string; enroll: string; agents: string; start: string }
-  /** On a workspace in this app: its own command line. */
-  commands: { listen: string; enroll: string; agents: string; start: string }
-  /** On a Linux workspace of its own: what differs, run there with althar-host. */
-  hostSteps: { listen: string; enroll: string }
-  hostCommands: { listen: string; enroll: string }
-  addWaiting: string
-  done: string
+/** On a workspace in this app: its own command line. */
+const COMMANDS = {
+  listen: 'althar workers configure --address <private-ip> --ca home-ca.pem --certificate workspace.pem --key workspace.key',
+  enroll: 'althar workers enroll --certificate worker.pem --project <project-id>',
+  agents:
+    "umask 077; mkdir -p ~/althar-worker/workspaces && printf '%s\\n%s\\t%s\\t%s\\n' ~/althar-worker/workspaces <project-id> codex </path/to/acp-adapter> > ~/althar-worker/agents.conf",
+  start:
+    './althar-worker https://<workspace-name>:6770 <workspace-id> <worker-id> ca.pem client.pem client.key ~/althar-worker/journal --agent-config ~/althar-worker/agents.conf --watch',
 }
 
-export const computersText: ComputersText = {
-  computers: 'Computers',
-  workspace: 'Workspace',
-  workspaceLine: 'Keeps your projects',
-  worker: 'Worker',
-  workers: 'Workers',
-  cloud: 'Cloud',
-  add: 'Add a worker',
-  addLine: 'A Linux computer this workspace runs tasks on',
-  reading: 'Reading…',
-  state: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline' },
-  never: 'Never connected',
-  stateLine: (worker) => {
-    const most = worker.atOnce?.count ?? 1
-    switch (worker.state) {
-      case 'working':
-        return `${Math.max(1, worker.tasks.length)} of ${most} at work`
-      case 'free':
-        return most === 1 ? 'Takes 1 task at a time' : `Takes ${most} tasks at once`
-      case 'unready': {
-        // Its check found what stops a task there: its sandbox, said on its Ready line; or each agent signed in there,
-        // none of which could start, by name, each with why on its row.
-        const failed = worker.agents.filter((agent) => agent.signedIn === true && agent.started === false).map((agent) => agent.name)
-        if (worker.unready === undefined && failed.length > 0) return `${new Intl.ListFormat(undefined).format(failed)} couldn’t start`
-        // Or a repository of its projects its git can't fetch.
-        const [refused, ...others] = worker.cantFetch ?? []
-        if (worker.unready === undefined && refused !== undefined)
-          return others.length === 0 ? `Can’t fetch ${refused.repository}` : `Can’t fetch ${others.length + 1} repositories`
-        return 'Can’t take a task yet'
-      }
-      case 'full':
-        return 'Out of memory or disk space'
-      case 'offline': {
-        const [held] = worker.tasks
-        return worker.stranded === true && held !== undefined ? `Went offline during ${held.title}` : 'Not connected to this workspace'
-      }
-    }
-  },
-  atWork: 'At work there',
-  atOnce: (name) => ({
-    note: (n, { count, memory, cores }) => {
-      if (n === count) return `Default for its ${memory} GB and ${cores} cores`
-      if (n <= count) return 'Below its default'
-      if (n <= count + 2) return 'Its tests may slow down'
-      return 'May run it hot'
-    },
-    mark: ({ count }) => `${count} · ${name}`,
-    value: (n, { count }) => (n === count ? `${n}, ${name}’s default` : String(n)),
-  }),
-  oneAtATime: 'Its release runs one task at a time. Update it to run several side by side.',
-  memoryFree: 'Memory free',
-  diskFree: 'Disk free',
-  unknown: 'Not reported yet',
-  facts: {
-    computer: 'Computer',
-    agents: 'Agents',
-    projects: 'Projects',
-    id: 'Worker ID',
-    memory: 'Memory',
-    workers: 'Workers',
-    ready: 'Ready',
-    codeHost: 'Code host',
-  },
-  cantFetch: (repository, host) => (host === undefined ? `Can’t fetch ${repository}` : `Can’t fetch ${repository} from ${host}`),
-  signInGit: 'Sign its git in there:',
-  signInGitAnyHow: 'Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
-  fetchChecksItself: 'It checks again by itself within a minute.',
-  checkAgain: 'Check again',
-  checkingAgain: 'Checking…',
-  noAgents: 'None it has said',
-  noProjects: 'None yet',
-  pickProjects: 'Pick the projects it works on. It takes no tasks until one is picked.',
-  signedIn: 'Signed in',
-  notSignedIn: 'Not signed in on this worker',
-  agentCouldNotStart: 'Couldn’t start',
-  agentUnavailable: 'Unavailable on this worker',
-  providerSignIn: (names) => 'Connect ' + new Intl.ListFormat(undefined).format(names) + ' on this worker to use those models here.',
-  signInOnWorker: 'Sign in on this worker',
-  signIn: 'Sign in',
-  signInAgain: 'Sign in again',
-  signInHere: 'Sign in on the worker itself: this window can’t reach it over SSH.',
-  checksItself: 'It checks again by itself within 15 minutes. To check now, run this on it:',
-  signInSteps: {
-    code: (page) => `Enter this code at ${page}`,
-    copyCode: 'Copy code',
-    openPage: 'Open the page',
-    browser: 'Approve it in your browser. Where the page shows a code, paste it here.',
-    paste: 'Code from the page',
-    pasteHint: 'Paste the code the page shows',
-    send: 'Continue',
-    cancel: 'Cancel',
-    starting: 'Starting its sign-in…',
-    getting: 'Downloading to the worker',
-    terminal: 'Run this in a terminal, sign in there, then check.',
-    check: 'Check',
-    checking: 'Checking…',
-    notYet: 'Not signed in yet',
-  },
-  connected: (connected, all) => `${connected} of ${all} connected`,
-  noWorkers: 'None',
-  remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once no task has anything open there.',
-  removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
-  removeElsewhere: (workspace) =>
-    `From a paired device, this window can’t remove workers. A window on ${workspace} itself, or over SSH, can.`,
-  removeTitle: (name) => `Remove ${name}?`,
-  removeNote: (workspace) => `It gets no more tasks from ${workspace}, and its key isn’t accepted again. To bring it back, add it again.`,
-  removeOff: (workspace) =>
-    `It gets no more tasks from ${workspace}, and takes itself off its computer: its service, its checkouts and its releases. Its agents stay signed in there. To bring it back, add it again.`,
-  removeOffline: (workspace) => `It’s offline, so it does that once it next reaches ${workspace}. To do it now, run this on it:`,
-  removeConfirm: 'Remove',
-  cancel: 'Cancel',
-  addTitle: (workspace) => `Add a worker to ${workspace}`,
-  addNote:
-    'A worker is a Linux computer this workspace runs tasks on, several side by side. This workspace takes workers by its own certificates: set one up with Althar’s command line.',
-  steps: {
-    listen: 'Let this workspace take workers, then restart Althar.',
-    enroll: 'Enroll the worker’s certificate for each project it may work on.',
-    agents: 'On the worker, sign in to the agent, install its ACP adapter, and say which project it works on.',
-    start:
-      'Start the worker at a name the workspace’s certificate covers, with the workspace and worker IDs enrolling printed, and leave it running.',
-  },
-  commands: {
-    listen: 'althar workers configure --address <private-ip> --ca home-ca.pem --certificate workspace.pem --key workspace.key',
-    enroll: 'althar workers enroll --certificate worker.pem --project <project-id>',
-    agents:
-      "umask 077; mkdir -p ~/althar-worker/workspaces && printf '%s\\n%s\\t%s\\t%s\\n' ~/althar-worker/workspaces <project-id> codex </path/to/acp-adapter> > ~/althar-worker/agents.conf",
-    start:
-      './althar-worker https://<workspace-name>:6770 <workspace-id> <worker-id> ca.pem client.pem client.key ~/althar-worker/journal --agent-config ~/althar-worker/agents.conf --watch',
-  },
-  hostSteps: {
-    listen: 'On the workspace, let it take workers at a private address they reach, then restart it.',
-    enroll: 'On the workspace, enroll the worker’s certificate for each project it may work on, then read the workspace’s ID.',
-  },
-  hostCommands: {
-    listen:
-      'althar-host configure-workers --listen-address <private-ip> --worker-ca ca.pem --tls-certificate workspace.pem --tls-key workspace.key && systemctl --user restart althar-host.service',
-    enroll:
-      'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
-  },
-  addWaiting: 'It shows here once it connects.',
-  done: 'Done',
+/** On a Linux workspace of its own: what differs, run there with althar-host. */
+const HOST_COMMANDS = {
+  listen:
+    'althar-host configure-workers --listen-address <private-ip> --worker-ca ca.pem --tls-certificate workspace.pem --tls-key workspace.key && systemctl --user restart althar-host.service',
+  enroll: 'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
 }
+
+/** Its words, and the lines it gives to run, which are the same in every language. */
+export type ComputersText = Words['kit']['setup']['computers'] & {
+  commands: typeof COMMANDS
+  hostCommands: typeof HOST_COMMANDS
+}
+
+export const computersText: ComputersText = { ...words.kit.setup.computers, commands: COMMANDS, hostCommands: HOST_COMMANDS }
 
 /** Out of reach, out of room, or not ready for a task: said in the danger colour. */
 const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
@@ -744,7 +522,7 @@ function WorkspaceSheet({
               </SheetFact>
             </div>
           </div>
-          {settings !== undefined && settings !== null && <div className={cx(tt.sheet, s.settings)}>{settings}</div>}
+          {settings !== undefined && settings !== null && <div className={s.settings}>{settings}</div>}
         </div>
       </ControlDetail>
     </div>
@@ -948,7 +726,7 @@ function WorkerSheet({
                 ) : worker.projects.length === 0 ? (
                   t.noProjects
                 ) : (
-                  worker.projects.join(', ')
+                  t.projectNames(worker.projects)
                 )}
               </SheetFact>
               <SheetFact label={t.facts.id}>
@@ -1135,7 +913,7 @@ function Agents({
                   <span className={s.making}>
                     <Spinner size="small" />
                     {t.signInSteps.getting}
-                    <span className={s.percent}>{`${signing.step.percent}%`}</span>
+                    <span className={s.percent}>{t.signInSteps.percent(signing.step.percent)}</span>
                   </span>
                 )}
                 {signing.step.kind === 'terminal' && (
@@ -1233,22 +1011,6 @@ function Agents({
   )
 }
 
-/** A step of adding a worker: what to do, and the line to run for it, to copy. */
-function Step({ n, words, command }: { n: number; words: string; command: string }) {
-  return (
-    <li className={s.step}>
-      <span className={s.stepWords}>
-        <span className={s.stepN}>{n}</span>
-        {words}
-      </span>
-      <span className={s.command}>
-        <Code className={s.commandLine}>{command}</Code>
-        <CopyButton value={command} ghost />
-      </span>
-    </li>
-  )
-}
-
 export interface AddWorkerByHandDialogProps {
   /** The workspace it joins, by name. */
   workspace: string
@@ -1281,14 +1043,23 @@ export function AddWorkerByHandDialog({ workspace, enabled, standalone = false, 
       description={t.addNote}
       onClose={onClose}
       actions={<Button onClick={onClose}>{t.done}</Button>}
-      width={560}
+      width={660}
+      tall
     >
-      <ol className={s.steps}>
-        {steps.map((step, i) => (
-          <Step key={step.command} n={i + 1} words={step.words} command={step.command} />
-        ))}
-      </ol>
-      <span className={s.waiting}>{t.addWaiting}</span>
+      <div className={s.adding}>
+        <SetupBoard
+          stage="empty"
+          how="https"
+          here={{ icon: 'house', name: workspace, where: t.workspaceLine }}
+          there={{ icon: 'worker', name: t.addNew, unnamed: true, where: t.addByHand, nowhere: true, found: false }}
+        />
+        <SetupSteps
+          label={t.addTitle(workspace)}
+          numbered
+          steps={steps.map((step) => ({ label: step.words, state: 'later', children: <SetupCommand command={step.command} /> }))}
+        />
+        <span className={s.addressHint}>{t.addWaiting}</span>
+      </div>
     </Dialog>
   )
 }

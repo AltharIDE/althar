@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import {
   API_VERSION,
   codedError,
@@ -222,8 +223,7 @@ export type RunRef =
  * What went wrong with a call, in words a view can show: the window's own words for its code, else what its home
  * said (`errorWords`).
  */
-export const messageOf = (error: unknown): string =>
-  error instanceof ApiError ? errorWords(error) : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
+export const messageOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : words.app.shared.client.noAnswer)
 
 /** A new command id, as the contract has them. */
 export const newCommandId = (): string => `cmd_${globalThis.crypto.randomUUID().replaceAll('-', '')}`
@@ -369,7 +369,7 @@ export const connect = async (
         connection.identity.actorId !== expected.actorId ||
         connection.identity.deviceId !== expected.deviceId
       )
-        throw new ApiError({ reason: 'AuthenticationFailed', message: 'This connection changed its expected workspace or authority.' })
+        throw new ApiError({ reason: 'AuthenticationFailed', message: words.app.shared.client.changedWorkspace })
       checkedPositions(connection.positions, expected.workspaceId)
     }
   } catch (error) {
@@ -495,10 +495,10 @@ export const receivePort = (
   new Promise((resolve, reject) => {
     const aborted = () => {
       target.removeEventListener('message', onMessage)
-      reject(new Error('The connection was cancelled.'))
+      reject(new Error(words.app.shared.client.cancelled))
     }
     if (signal?.aborted === true) {
-      reject(new Error('The connection was cancelled.'))
+      reject(new Error(words.app.shared.client.cancelled))
       return
     }
     const onMessage = (event: MessageEvent) => {

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 
 /*
@@ -39,19 +40,19 @@ export const appMenu = (platform: NodeJS.Platform, dev: boolean, workspaces?: ()
     ? null
     : [
         {
-          label: 'File',
+          label: words.main.app.menu.file,
           submenu: [
             ...(workspaces === undefined
               ? []
               : [
-                  { id: 'workspaces', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: workspaces },
+                  { id: 'workspaces', label: words.main.app.menu.computers, accelerator: 'CommandOrControl+Shift+H', click: workspaces },
                   { type: 'separator' as const },
                 ]),
             { role: 'quit' },
           ],
         },
         {
-          label: 'Edit',
+          label: words.main.app.menu.edit,
           submenu: [
             { role: 'undo' },
             { role: 'redo' },
@@ -63,7 +64,7 @@ export const appMenu = (platform: NodeJS.Platform, dev: boolean, workspaces?: ()
           ],
         },
         {
-          label: 'View',
+          label: words.main.app.menu.view,
           submenu: [
             { role: 'resetZoom' },
             { role: 'zoomIn' },

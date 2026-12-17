@@ -1,3 +1,6 @@
+// The language first: what the app and the kit read as their modules load is in it.
+import './shared/window/language'
+
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import '@althar/ui/styles.css'

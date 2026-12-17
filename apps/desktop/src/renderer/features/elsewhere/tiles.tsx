@@ -1,6 +1,7 @@
 import type { Elsewhere, ElsewhereConversation, ElsewhereSetup, ElsewhereWorktree, OtherTool } from '@althar/contracts'
 import { Brand, Icon } from '@althar/ui/foundations'
 import { type OtherToolItem, type OtherToolTile } from '@althar/ui/setup'
+import { words as allWords } from '@althar/words'
 
 import { shortFolder } from '../../shared/words/folders'
 import { ago } from '../../shared/words/time'
@@ -11,48 +12,7 @@ import { ago } from '../../shared/words/time'
  * an agent, its conversations. What came in already isn't offered again.
  */
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-
-export const words = {
-  heading: 'Already under way',
-  line: 'What other tools left in its folders. Nothing there changes.',
-  /** A new project's foot: what making it brings in too. */
-  andThen: (go: string) => `Then ${go.charAt(0).toLowerCase()}${go.slice(1)}.`,
-  names: {
-    conductor: 'Conductor',
-    orca: 'Orca',
-    t_three_code: 'T3 Code',
-    paradev: 'Paradev',
-    cursor: 'Cursor',
-    codex: 'Codex',
-    claude_code: 'Claude Code',
-    hand: 'By hand',
-  } satisfies Record<OtherTool, string>,
-  worktrees: 'Worktrees',
-  setup: 'Setup',
-  conversations: 'Conversations',
-  worktreeCount: (n: number) => plural(n, 'worktree'),
-  conversationCount: (n: number) => plural(n, 'conversation'),
-  uncommitted: (n: number) => `${plural(n, 'file')} not committed`,
-  unpushed: (n: number) => `${n} not pushed`,
-  detached: 'detached',
-  archived: 'Archived there',
-  setupOf: (tool: string) => `${tool}’s setup`,
-  prompts: (n: number) => plural(n, 'prompt'),
-  ranIn: (name: string) => `in ${name}`,
-  last: (when: string) => `Last worked on ${when}`,
-  /** What the main button brings in, counted. */
-  bring: (worktrees: number, setups: number, conversations: number) => {
-    const parts = [
-      worktrees === 0 ? null : plural(worktrees, 'worktree'),
-      setups === 0 ? null : plural(setups, 'setup'),
-      conversations === 0 ? null : plural(conversations, 'conversation'),
-    ].filter((one) => one !== null)
-    if (parts.length === 0) return null
-    const said = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
-    return `Bring in ${said}`
-  },
-}
+export const words = allWords.app.connections.elsewhere
 
 const BRANDS: Partial<Record<OtherTool, Brand>> = {
   conductor: Brand.Conductor,

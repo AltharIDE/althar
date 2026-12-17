@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { ConnectorFailed } from '@althar/connectors'
@@ -20,6 +21,8 @@ import { words } from '../../../src/store/words/words'
 import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
+import { Queries } from '../../../src/read/queries/queries'
 import { taskShown } from '../../../src/store/artifacts/evidence'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
@@ -301,7 +304,10 @@ describe('a task that ends in a pull request', () => {
       assert.isNull(ready?.change)
       assert.lengthOf(github.changes, 0)
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
-      assert.strictEqual(published?.content.summary, 'The branch has no commits to propose, so nothing was pushed.')
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
@@ -334,7 +340,198 @@ describe('a task that ends in a pull request', () => {
       assert.isNull(ready?.change)
       assert.lengthOf(github.changes, 0)
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
-      assert.strictEqual(published?.content.summary, 'The branch has no commits to propose, so nothing was pushed.')
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  /**
+   * A change whose lead did ops work and committed nothing, its branch only taking in main as the host has it, past this Mac's
+   * own main, which the person hasn't pulled (DEV-328): the task's lead finishes once main moved on, and its branch takes that in.
+   */
+  const tookInMain = (working: string, bare: string, how: 'fetched' | 'by-address' | 'moved-again') =>
+    Effect.gen(function* () {
+      const projectId = yield* ask(
+        working,
+        'Set up the server. [coordinator:plan-no-review] [coordinator:plan] [lead:wait-for-person] [lead:finish]',
+      )
+      const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
+      // Main moves on on the host, by a commit this Mac's own main doesn't have.
+      const tree = git(working, 'rev-parse', 'HEAD^{tree}')
+      const moved = git(
+        working,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@althar.test',
+        'commit-tree',
+        tree,
+        '-p',
+        'HEAD',
+        '-m',
+        'Move on',
+      )
+      git(working, 'push', '-q', bare, `${moved}:refs/heads/main`)
+      const fetched = how === 'fetched'
+      if (fetched) {
+        // Fetched here into origin/main, as the lead's own fetch does. The task started from origin/main, as one does where the
+        // remote answers: the test's host is a fake address, so it started from main here, and is said to have started there.
+        git(working, 'update-ref', 'refs/remotes/origin/main', moved)
+        yield* sql`UPDATE folders SET base_ref = 'origin/main' WHERE task_id = ${waiting?.taskId ?? ''}`
+      } else git(working, 'update-ref', 'refs/althar-test/moved', moved)
+      git(worktree?.path ?? '', 'merge', '-q', '--ff-only', fetched ? 'refs/remotes/origin/main' : 'refs/althar-test/moved')
+      assert.notStrictEqual(git(working, 'rev-parse', 'refs/heads/main'), moved)
+      if (how === 'moved-again') {
+        // Main moves on once more on the host after the lead took it in: a commit nothing here has, only its id from the host.
+        const again = git(
+          bare,
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@althar.test',
+          'commit-tree',
+          tree,
+          '-p',
+          moved,
+          '-m',
+          'Again',
+        )
+        git(bare, 'update-ref', 'refs/heads/main', again)
+        assert.throws(() => git(working, 'cat-file', '-e', `${again}^{commit}`))
+      }
+      yield* (yield* Sessions).send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: waiting?.threadId ?? '' }),
+        threadId: waiting?.threadId ?? '',
+        body: 'Go on.',
+        sender: { kind: 'window' },
+      })
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
+      return { projectId, ready, published }
+    })
+
+  it.live('opens no pull request for a branch that only took in main as its remote has it, and offers Done, which settles it', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const { projectId, ready, published } = yield* tookInMain(working, bare, 'fetched')
+      // No pull request asked of the host, no stuck step: the thread says there was nothing to publish, and the card offers Done.
+      assert.lengthOf(github.changes, 0)
+      assert.isNull(ready?.change)
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+      const taskId = ready?.taskId ?? ''
+      const board = Effect.map(Effect.orDie((yield* Queries).board(projectId)), ({ tasks }) => tasks.find((one) => one.taskId === taskId))
+      const card = yield* board
+      assert.deepInclude(card, { phase: 'ready', nothingBuilt: true })
+      // Its card's Done settles it.
+      assert.isTrue(
+        yield* (yield* Tasks).markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId }), taskId, clear: true }),
+      )
+      assert.strictEqual((yield* board)?.state, 'done')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('opens no pull request for a branch that took in main as only the host has it, never fetched into origin/main', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      // The lead fetched main by its address alone: neither main here nor origin/main has it, but the host's main does.
+      const { projectId, ready, published } = yield* tookInMain(working, bare, 'by-address')
+      assert.lengthOf(github.changes, 0)
+      assert.isNull(ready?.change)
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+      // Done reads the head publishing found in main: the card offers it, but a commit after that head is work again.
+      const taskId = ready?.taskId ?? ''
+      const changes = yield* Changes
+      const board = Effect.map(Effect.orDie((yield* Queries).board(projectId)), ({ tasks }) => tasks.find((one) => one.taskId === taskId))
+      assert.deepInclude(yield* board, { phase: 'ready', nothingBuilt: true })
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      const path = worktree?.path ?? ''
+      git(path, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '--allow-empty', '-m', 'Later')
+      assert.isFalse(yield* changes.nothingBuilt(taskId))
+      git(path, 'reset', '-q', '--hard', 'HEAD~1')
+      assert.isTrue(yield* changes.nothingBuilt(taskId))
+      // Its card's Done settles it.
+      assert.isTrue(
+        yield* (yield* Tasks).markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId }), taskId, clear: true }),
+      )
+      assert.strictEqual((yield* board)?.state, 'done')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('opens no pull request for a branch whose main moved on again on the host after the lead took it in', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      // The host's main is past what the lead took in, by a commit this repository hasn't: fetched to see the head is in it.
+      const { ready, published } = yield* tookInMain(working, bare, 'moved-again')
+      assert.lengthOf(github.changes, 0)
+      assert.isNull(ready?.change)
+      assert.strictEqual(
+        published?.content.summary,
+        'Nothing to publish: no commits past the branch it goes into, so no pull request opened.',
+      )
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('opens its pull request upstream though the fork’s main, which main here follows, has its commit already', () => {
+    const { working, bare } = hosted(['you', 'api'])
+    git(working, 'remote', 'add', 'upstream', `${HOST}/meridian/api.git`)
+    // The repository it came from, behind the fork: the fork's main has the task's commit, the upstream's hasn't.
+    const upstream = mkdtempSync(join(tmpdir(), 'althar-upstream-'))
+    git(tmpdir(), 'clone', '-q', '--bare', '--', working, upstream)
+    const github = makeFakeService({ pushUrl: (path) => (path.join('/') === 'meridian/api' ? upstream : bare) })
+    github.addRepository(['you', 'api'])
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const [repository] = yield* projects.repositories(project.projectId)
+      yield* projects.setRepository({ projectId: project.projectId, repositoryId: repository?.id ?? '', changeTarget: 'upstream' })
+      const projectId = yield* ask(
+        working,
+        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:wait-for-person] [lead:finish]',
+      )
+      const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
+      const path = worktree?.path ?? ''
+      writeFileSync(join(path, 'retry.txt'), 'retry\n')
+      git(path, 'add', 'retry.txt')
+      git(path, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '-m', 'Add a retry')
+      // The fork's main has it, and main here follows the fork's, as fetched.
+      const head = git(path, 'rev-parse', 'HEAD')
+      git(path, 'push', '-q', bare, `${head}:refs/heads/main`)
+      git(working, 'update-ref', 'refs/remotes/origin/main', head)
+      git(working, 'branch', '-q', '--set-upstream-to=origin/main', 'main')
+      yield* (yield* Sessions).send({
+        envelope: yield* Runtime.envelope('thread.send', { threadId: waiting?.threadId ?? '' }),
+        threadId: waiting?.threadId ?? '',
+        body: 'Go on.',
+        sender: { kind: 'window' },
+      })
+      // The upstream's main hasn't it, so there is something to publish there: the fork's main is no evidence.
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      assert.strictEqual(ready?.change?.url, 'https://github.com/meridian/api/pull/1')
+      assert.lengthOf(github.changes, 1)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

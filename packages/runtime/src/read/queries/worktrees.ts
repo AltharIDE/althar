@@ -10,7 +10,8 @@ import { changedBetween, type ChangedFile, changedFiles, fileDiff } from '../../
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
-import { commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
+import { commitsAhead, commitsOf, git, gitOutcome, IN_TARGET, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
+import { madeOnto, sameWorkOn } from '../../kit/git/sameContent'
 import { reachedRemote } from '../../kit/git/sshHosts'
 import { toolCallMoves } from '../../store/tools/toolMoves'
 import type { InstanceInfo } from '../../store/instance/instance'
@@ -161,13 +162,18 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       if (code === 1) return Effect.succeed(started)
       if (code !== 0) return unclear(cwd, args, code)
       if (stdout === started) return Effect.succeed(stdout)
-      return Effect.map(
-        Effect.all([
+      return Effect.gen(function* () {
+        const [before, on] = yield* Effect.all([
           gitOutcome(cwd, 'merge-base', '--is-ancestor', stdout, started),
           gitOutcome(cwd, 'merge-base', '--is-ancestor', started, head),
-        ]),
-        ([before, on]) => (before.code === 0 && on.code === 0 ? started : stdout),
-      )
+        ])
+        if (before.code !== 0) return stdout
+        if (on.code === 0) return started
+        // Started on a squash-merge's commit, its head still on the history that commit replaced: counted from the commit
+        // there that holds what it started from, so only what came after shows, as its pull request has it.
+        const same = yield* sameWorkOn(cwd, started, head, [base])
+        return same?.from ?? stdout
+      })
     })
   }
 
@@ -320,10 +326,16 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             if (!inPlace && worktree.state === 'cleaned')
               return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
             const branch = `refs/heads/${worktree.defaultBranch}`
-            const [[head = null, base = null, tip = null, started = null], index] = inPlace
+            const [[head = null, base = null, tip = null, started = null, inTarget = null], index] = inPlace
               ? yield* Effect.all(
                   [
-                    commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                    commitsOf(worktree.path, [
+                      'HEAD',
+                      worktree.baseRef ?? '',
+                      branch,
+                      worktree.baseCommit ?? '',
+                      `${IN_TARGET}${worktree.branch}`,
+                    ]),
                     indexStamp(worktree.path),
                   ],
                   { concurrency: 'unbounded' },
@@ -341,7 +353,15 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             const [changed, landed] = yield* Effect.all(
               [
                 wants.changed && head !== null && worktree.baseCommit !== null
-                  ? changedIn(owner, { head, base, index }, worktree.baseCommit, lead?.calls ?? '', wants.fresh === true)
+                  ? // A head publishing found wholly in the branch it goes into, as its host had it, changed nothing of its own: what
+                    // it took in of that branch past its base isn't its change (DEV-328), as Changes.nothingBuilt reads it.
+                    changedIn(
+                      owner,
+                      { head, base: inTarget === head ? head : base, index },
+                      worktree.baseCommit,
+                      lead?.calls ?? '',
+                      wants.fresh === true,
+                    )
                   : Effect.succeed(nothingChanged),
                 merges && head !== null && tip !== null && worktree.root !== null
                   ? mergedKept
@@ -514,6 +534,10 @@ export const worktreeFacts = (instance: InstanceInfo) => {
               if (yield* inHistory(owner.path, counted, localHead))
                 return { localHead, unpushed: yield* commitsAhead(owner.path, counted, localHead), diverged: null }
             const others = [tip].filter((commit): commit is string => commit !== null)
+            // The same work on another history, as a branch left on what a squash-merge replaced holds it: only what it
+            // adds is the person's to push, as a push makes it again on the pull request's head (`Changes.push`).
+            const onto = yield* madeOnto(owner.path, from, localHead, others)
+            if (onto !== null) return { localHead, unpushed: onto.after.length, diverged: null }
             return {
               localHead,
               unpushed: 0,
@@ -528,5 +552,5 @@ export const worktreeFacts = (instance: InstanceInfo) => {
         .pipe(Effect.orElseSucceed(() => none))
     })
 
-  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff }
+  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff, forkOf }
 }

@@ -4,6 +4,7 @@ import type { AccountSignInState, AccountStatus, AgentStatus, FoundAccount } fro
 import { signInHost } from '@althar/contracts'
 import { SignInWay } from '@althar/ui/foundations'
 import { type AccountSignInStep, accountsText } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -62,7 +63,7 @@ export interface AccountSignInModel {
 }
 
 /** A new account's name until the person gives it one. */
-export const newName = (n: number) => `Account ${n}`
+export const newName = (n: number) => words.app.settings.accountSignIn.newName(n)
 
 /** How often a sign-in Althar runs is asked how it stands. */
 const POLL = 1_000
@@ -90,7 +91,7 @@ const paidWords = (pays: 'plan' | 'key') => (pays === 'plan' ? accountsText.plan
  */
 const naming = (account: AccountStatus): AccountSignInStep => {
   const placed = (account.providers ?? []).flatMap((provider) =>
-    provider.pays === undefined ? [] : [`${provider.name} ${paidWords(provider.pays)}`],
+    provider.pays === undefined ? [] : [words.app.settings.accountSignIn.providerPaid(provider.name, paidWords(provider.pays))],
   )
   return {
     kind: 'named',
@@ -112,7 +113,8 @@ const opening: AccountSignInStep = { kind: 'terminal', line: '', opened: true }
 const pageOf = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /** How long a code still works, as the person reads it. */
-const lastsOf = (expiresAt: string, now = Date.now()) => `${Math.max(1, Math.round((new Date(expiresAt).getTime() - now) / 60_000))} min`
+const lastsOf = (expiresAt: string, now = Date.now()) =>
+  words.app.settings.accountSignIn.minutes(Math.max(1, Math.round((new Date(expiresAt).getTime() - now) / 60_000)))
 
 export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
   const { client, host } = useServices()
@@ -367,7 +369,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       if (host === null) {
         setFlow({
           ...flow,
-          step: { kind: 'choose', enterprise: input, error: 'Enter your GitHub Enterprise hostname, such as company.ghe.com.' },
+          step: { kind: 'choose', enterprise: input, error: words.app.settings.accountSignIn.enterpriseHost },
         })
         return
       }

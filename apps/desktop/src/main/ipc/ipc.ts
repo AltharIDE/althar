@@ -26,7 +26,7 @@ export const answer = <C extends keyof Asks>(channel: C, handler: Answering<C>) 
  */
 export const answerLocal = <C extends keyof Asks>(onThisComputer: (id: number) => boolean, channel: C, handler: Answering<C>) =>
   answer(channel, (event, ...args) => {
-    if (!onThisComputer(event.sender.id)) throw new Error(localServicesUnavailable)
+    if (!onThisComputer(event.sender.id)) throw new Error(localServicesUnavailable())
     return handler(event, ...args)
   })
 

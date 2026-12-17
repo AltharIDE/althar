@@ -11,6 +11,7 @@ import { reads } from '../../data/reads'
 import { useStoredBoard } from '../../data/boards'
 import { useServices } from '../../data/Services'
 import type { ArtifactContent } from '../../shared/thread/thread'
+import { artifactKind } from '../../shared/files/shown'
 import { ago } from '../../shared/words/time'
 import { askToOpen } from './opening'
 
@@ -59,7 +60,7 @@ export const useArtifact = (projectId: string, taskId: string, given?: BoardTask
     // A version's picture, once kept, never changes; one not kept yet is asked for again as it comes back.
     staleTime: (query: { state: { data: unknown } }) => (query.state.data === null ? 0 : Number.POSITIVE_INFINITY),
   })
-  const picture = latest?.kind === 'picture' ? pictureUrl(latest.entrySha256, true) : (kept.data ?? null)
+  const picture = latest !== undefined && artifactKind(latest) === 'picture' ? pictureUrl(latest.entrySha256, true) : (kept.data ?? null)
   const open = () => {
     // Drawing its first version, it opens by its chat's task; once drawn, as its canvas.
     askToOpen(projectId, summary?.id ?? taskId)
@@ -75,7 +76,8 @@ export function ArtifactInThread({ id, artifact }: { id: string; artifact: Artif
   const beside =
     summary === undefined || latest === undefined || shell.openCanvas === undefined
       ? undefined
-      : () => shell.openCanvas?.({ canvasId: summary.id, name: summary.name, title: latest.title, kind: latest.kind, version: null })
+      : () =>
+          shell.openCanvas?.({ canvasId: summary.id, name: summary.name, title: latest.title, kind: artifactKind(latest), version: null })
   const folded = newest !== undefined && newest !== id
   // The item posted as it started stood for its first version: folded, it says that one, with the later below.
   const shownVersion = folded ? (artifact.version ?? 1) : (latest?.number ?? null)
@@ -89,7 +91,7 @@ export function ArtifactInThread({ id, artifact }: { id: string; artifact: Artif
         version={shownVersion}
         drawing={drawing}
         asks={asks}
-        {...(latest === undefined ? {} : { when: ago(latest.at), kind: latest.kind, note: latest.note })}
+        {...(latest === undefined ? {} : { when: ago(latest.at), kind: artifactKind(latest), note: latest.note })}
         picture={picture}
         {...(artifact.version === null || folded ? {} : { arrived: artifact.version })}
         {...(folded && latest !== undefined ? { folded: { latest: latest.number } } : {})}

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -144,7 +145,10 @@ export function FinderView({
     if (place === undefined) return all
     return all
       .filter((one) => one.kind === 'task' || one.id.startsWith('project:'))
-      .map((one) => ({ ...one, acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: 'Place it here' })) }))
+      .map((one) => ({
+        ...one,
+        acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: words.app.projects.finderView.placeHere })),
+      }))
   }, [entries, actionRead.data, place, host.dictation, remote, takes])
   const editors = useEditorList()
   const { preferences } = usePreferences()
@@ -225,7 +229,7 @@ export function FinderView({
         await navigate({ to: '/settings/$section', params: { section: isSection(go.section) ? go.section : 'agents' } })
         return
       case 'ask':
-        if (go.project === '') throw new Error('Open a project to ask its coordinator.')
+        if (go.project === '') throw new Error(words.app.projects.finderView.noProject)
         setDraftText(draftKey.coordinator(go.project), (was) => (was === '' ? go.text : `${was}\n\n${go.text}`))
         await navigate({ to: '/projects/$projectId', params: { projectId: go.project }, search: { room: Room.Talk } })
         return
@@ -248,7 +252,7 @@ export function FinderView({
           return
         }
         if (!(await openCodeIn({ client, host }, { threadId: go.threadId, path: go.path, editor: editor.id })))
-          throw new Error('The file could not be opened. Check your editor in Settings.')
+          throw new Error(words.app.projects.finderView.notOpened)
         return
       }
       case 'command':
@@ -276,7 +280,7 @@ export function FinderView({
       status={
         catalog.isError || files.isError || error !== null ? (
           <p role="status">
-            {error ?? (catalog.isError ? 'Search could not refresh.' : 'File names could not be read.')}{' '}
+            {error ?? (catalog.isError ? words.app.projects.finderView.notRefreshed : words.app.projects.finderView.filesUnread)}{' '}
             <button
               type="button"
               onClick={() => {
@@ -285,11 +289,11 @@ export function FinderView({
                 void files.refetch()
               }}
             >
-              Try again
+              {words.app.projects.finderView.tryAgain}
             </button>
           </p>
         ) : readsDocuments && (catalog.isPending || catalog.data?.indexing === true) ? (
-          <p role="status">{catalog.isPending ? 'Reading your projects…' : 'Indexing conversation history…'}</p>
+          <p role="status">{catalog.isPending ? words.app.projects.finderView.reading : words.app.projects.finderView.indexing}</p>
         ) : undefined
       }
     />

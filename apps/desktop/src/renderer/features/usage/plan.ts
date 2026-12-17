@@ -2,6 +2,7 @@ import type { AccountUsage, ModelRoom as Room, PlanUsage, UsageWindow } from '@a
 import type { PlanAccount, PlanAgent, PlanWindow } from '@althar/ui/chrome'
 import type { ModelRoom } from '@althar/ui/composer'
 import type { ModelInfo } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { brandOf } from '../../shared/models/agents'
 import { choiceOf } from '../../shared/models/models'
@@ -21,31 +22,7 @@ import { ago, clock, timeLeft } from '../../shared/words/time'
  * while it shows, rather than show it with the use it had before.
  */
 
-export const text = {
-  fiveHours: '5 hours',
-  week: 'Week',
-  month: 'Month',
-  /** A model's own window: Opus week. */
-  named: (label: string, kind: string) => `${label} ${kind.toLowerCase()}`,
-  limitOf: { five_hour: 'five-hour', weekly: 'weekly', monthly: 'monthly', other: '' },
-  read: (age: string) => `Last read ${age}`,
-  /** An agent all of whose accounts read are signed out: no work starts on it. */
-  signedOut: 'Signed out',
-  /** An agent every window read of which has reset since: how much is used no one has said yet. */
-  unread: 'Reset since last check',
-  /** A plan signed in and able to run, whose usage nothing reads (OpenCode Go without a Console sign-in). */
-  connected: 'Connected',
-  /** Hover on it: when the window resets, and the time left. */
-  resetsAt: (at: string, left: string | null) => (left === null ? `Resets ${at}` : `Resets ${at} · ${left}`),
-  /** Where a bar would be, for a window that has reset since it was read and not been read again. */
-  notRead: 'not checked since',
-  /** The end of such a row: when it reset, short; and in full on hover. */
-  resetAt: (at: string) => `reset ${at}`,
-  resetAtFull: (at: string) => `Reset at ${at} · not checked since`,
-  /** The provider gave no reset time for the window. */
-  noReset: 'no reset time',
-  noResetFull: 'The provider gave no reset time for this window.',
-}
+export const text = words.app.settings.plan
 
 /** The providers within an agent that are a plan of their own, as the registry has them: a model through one is on it. */
 const PLAN_PROVIDERS: Readonly<Record<string, ReadonlyArray<string>>> = { opencode: ['opencode-go'] }
@@ -88,8 +65,7 @@ export const windowName = (window: Pick<UsageWindow, 'kind' | 'label'>): string 
 }
 
 /** A window as a sentence names it: five-hour limit, weekly Opus limit. */
-export const limitWords = (window: Pick<UsageWindow, 'kind' | 'label'>): string =>
-  [text.limitOf[window.kind], window.label ?? '', 'limit'].filter((word) => word !== '').join(' ')
+export const limitWords = (window: Pick<UsageWindow, 'kind' | 'label'>): string => text.limit(text.limitOf[window.kind], window.label ?? '')
 
 /** The window an account runs out of first: the plan's own, where it has any, before a model's or extra usage. */
 const tightest = (account: AccountUsage): UsageWindow | undefined => {

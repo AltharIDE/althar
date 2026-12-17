@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
@@ -38,7 +39,8 @@ import {
 const TRACKER_SERVICES: ReadonlyArray<Service> = ['linear', 'jira', 'trello', 'clickup']
 
 /** A code host's own issues, where Althar takes them: GitHub's and GitLab's. Bitbucket's are rarely where a team keeps them. */
-const issuesOf = (product: Product | null) => (product === 'github' ? 'GitHub Issues' : product === 'gitlab' ? 'GitLab issues' : null)
+const issuesOf = (product: Product | null) =>
+  product === 'github' ? words.app.projects.setup.githubIssues : product === 'gitlab' ? words.app.projects.setup.gitlabIssues : null
 
 /** How the setup reads, for the page: each part, what is chosen, and what Create does. */
 export interface SetupModel {
@@ -108,10 +110,6 @@ export interface SetupActions {
   readonly onContainer: (id: string) => void
 }
 
-/** "a, b and c". */
-const andOf = (names: ReadonlyArray<string>) =>
-  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
-
 const ready = (list: ConnectionList | null, wanted: (service: Service) => boolean) =>
   (list?.connections ?? []).filter((connection) => connection.state === 'ready' && wanted(serviceOfProduct(connection.product)))
 
@@ -144,11 +142,11 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
   // Folders chosen, or being read, start it on A folder; otherwise Clone.
   const way: SetupWay =
     draft.way ?? (draft.folders.some((folder) => folder.came === undefined) || draft.reading.length > 0 ? 'folder' : 'clone')
-  const words = draft.name
+  const named = draft.name
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length >= 3)
-  const { codeHosts, hosts, repositories, failed, limited, widened, pasted, retry, cloneOf } = useHostRepositories(list, draft.query, words)
+  const { codeHosts, hosts, repositories, failed, limited, widened, pasted, retry, cloneOf } = useHostRepositories(list, draft.query, named)
   const slug = repositoryFolder(draft.name.trim())
 
   // Where a clone goes unless the person chooses: read once a window, as where people keep code changes seldom.
@@ -250,15 +248,19 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
   const home: SetupModel['home'] = (() => {
     if (way === 'clone') {
       const [clone] = draft.clones
-      if (clone === undefined) return { kind: 'fixed', brand: null, said: 'On the host it’s cloned from.' }
+      if (clone === undefined) return { kind: 'fixed', brand: null, said: words.app.projects.setup.onClonedHost }
       // Several, on one host, at each of theirs; on several hosts, each at its own.
       const oneHost = draft.clones.every((one) => one.hostName === clone.hostName)
       return {
         kind: 'fixed',
         brand: clone.product === null || !oneHost ? null : productBrand(clone.product),
         said: oneHost
-          ? `On ${clone.hostName}, at ${andOf(draft.clones.map((one) => one.remote))}. Tasks open ${changesOn(clone.product)} there.`
-          : `At ${andOf(draft.clones.map((one) => `${one.remote} on ${one.hostName}`))}.`,
+          ? words.app.projects.setup.onHost(
+              clone.hostName,
+              draft.clones.map((one) => one.remote),
+              changesOn(clone.product),
+            )
+          : words.app.projects.setup.atHosts(draft.clones.map((one) => ({ remote: one.remote, host: one.hostName }))),
       }
     }
     if (local)
@@ -290,37 +292,39 @@ export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList |
     return {
       kind: 'fixed',
       brand: codeProduct?.product == null ? null : productBrand(codeProduct.product),
-      said: remote === null ? `At ${only.remote}.` : `On ${remote.host}, at ${remote.path}.`,
+      said: remote === null ? words.app.projects.setup.at(only.remote) : words.app.projects.setup.onRemote(remote.host, remote.path),
     }
   })()
 
   const status = (state: Draft['steps']['source']): SetupStatus => state
   const doing = (() => {
     if (!draft.creating) return null
+    const setupText = words.app.projects.setup
     if (draft.steps.source === 'doing') {
-      if (way === 'clone' && next !== undefined) return `Cloning ${next.remote}…`
-      if (way === 'new') return 'Making its repository…'
-      return mine.some((folder) => folder.git === 'none') ? 'Starting git…' : 'Reading its folders…'
+      if (way === 'clone' && next !== undefined) return setupText.cloning(next.remote)
+      if (way === 'new') return setupText.makingRepository
+      return mine.some((folder) => folder.git === 'none') ? setupText.startingGit : setupText.readingFolders
     }
     if (draft.steps.home === 'doing' && plan.publish !== null)
-      return `Making ${plan.publish.owner?.id ?? '…'}/${plan.publish.name} on ${codeHosts.find((one) => one.id === plan.publish?.connectionId)?.name ?? 'its host'}…`
-    if (draft.steps.home === 'idle' && plan.publish?.owner === null) return 'Reading where it can go…'
-    return back === null ? `Opening ${draft.name.trim()}…` : `Bringing back ${back.name}…`
+      return setupText.publishing(
+        `${plan.publish.owner?.id ?? '…'}/${plan.publish.name}`,
+        codeHosts.find((one) => one.id === plan.publish?.connectionId)?.name,
+      )
+    if (draft.steps.home === 'idle' && plan.publish?.owner === null) return setupText.readingOwners
+    return back === null ? setupText.opening(draft.name.trim()) : setupText.bringingBack(back.name)
   })()
   const said = (() => {
-    const parts: Array<string> = []
+    const things: Array<Parameters<typeof words.app.projects.setup.create>[0][number]> = []
     const toClone = way === 'clone' ? draft.clones.filter((clone) => clonedOf(clone.id) === undefined) : []
-    if (toClone.length > 0) parts.push(`clones ${andOf(toClone.map((clone) => clone.remote))}`)
-    if (way === 'folder' && mine.some((folder) => folder.git === 'none')) parts.push('starts git in it')
-    if (way === 'folder' && mine.some((folder) => folder.git === 'unborn')) parts.push('makes its first commit')
-    if (way === 'new' && draft.fresh !== null) parts.push('makes a new repository')
+    if (toClone.length > 0) things.push({ kind: 'clones', remotes: toClone.map((clone) => clone.remote) })
+    if (way === 'folder' && mine.some((folder) => folder.git === 'none')) things.push({ kind: 'startsGit' })
+    if (way === 'folder' && mine.some((folder) => folder.git === 'unborn')) things.push({ kind: 'firstCommit' })
+    if (way === 'new' && draft.fresh !== null) things.push({ kind: 'newRepository' })
     if (plan.publish !== null) {
-      const on = codeHosts.find((one) => one.id === plan.publish?.connectionId)?.name ?? 'its host'
-      parts.push(`puts it on ${on}`)
+      things.push(words.app.projects.setup.putsOn(codeHosts.find((one) => one.id === plan.publish?.connectionId)?.name))
     }
-    if (parts.length === 0) return null
-    const line = parts.length === 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
-    return `Create ${line}.${local && plan.publish === null ? ` Its code stays on ${here.name}.` : ''}`
+    if (things.length === 0) return null
+    return words.app.projects.setup.create(things, local && plan.publish === null ? here.name : null)
   })()
 
   return {

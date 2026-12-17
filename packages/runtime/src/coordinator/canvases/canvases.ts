@@ -495,6 +495,7 @@ export class Canvases extends Context.Service<
           name: canvas.name,
           title: version.title,
           canvasKind: version.kind,
+          entry: version.entry,
           version: version.number,
           note: version.note,
           action,
@@ -624,7 +625,7 @@ export class Canvases extends Context.Service<
           const kind = canvasKindOf(entry)
           if (kind === null)
             return yield* refuse(
-              `${entry} can’t be drawn: a canvas starts from a .md, .mmd, .svg, .png, .jpg, .gif, .webp or .html file, or from ${BOARDS_ENTRY} for boards.`,
+              `${entry} can’t be drawn: a canvas starts from a .md, .mmd, .svg, .html or picture file, from a .pdf, .docx, .xlsx, .pptx, .ipynb, .csv, video or audio file, or from ${BOARDS_ENTRY} for boards.`,
             )
           if (kind === 'boards') {
             const words = read.files.find((file) => file.path === entry)
@@ -954,7 +955,7 @@ export class Canvases extends Context.Service<
           ...canvas,
           name: 'canvas_publish',
           roles: POOL,
-          description: `Publishes a canvas from its files in your folder, ${CANVASES_FOLDER}/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is ${BOARDS_ENTRY}, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.`,
+          description: `Publishes a canvas from its files in your folder, ${CANVASES_FOLDER}/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, a document or recording the person reads as it is (.pdf, .docx, .xlsx, .pptx, .ipynb, .csv, video, audio), or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is ${BOARDS_ENTRY}, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.`,
           input: {
             type: 'object',
             properties: {

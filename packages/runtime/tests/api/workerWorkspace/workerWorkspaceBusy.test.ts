@@ -212,6 +212,7 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  bringsHome: false,
   // Side by side: a second stream of it beside the first.
   sideBySide: true,
   detachedRuns: [],
@@ -252,6 +253,7 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
       folderRuns: false,
       refPuts: false,
       keptHelpers: false,
+      fileParts: false,
     },
   ],
 })

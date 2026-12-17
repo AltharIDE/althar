@@ -12,7 +12,7 @@ import {
   addTo,
   askDialog,
   askText,
-  WORKSPACE_SILENT,
+  workspaceSilent,
   workspaceSilentOn,
   ownSkillsIn,
   PRESSED_AGAIN,
@@ -154,12 +154,12 @@ describe('this computer’s servers, added to a workspace by main', () => {
   it('gives up on a connection to the workspace that never opens, within its limit or as its window goes', async () => {
     const never = () => new Promise<Electron.MessagePortMain>(() => {})
     assert.deepStrictEqual(await addTo(never, [github], ['claude'], new AbortController().signal, { open: 50, each: 50 }), [
-      WORKSPACE_SILENT,
+      workspaceSilent(),
     ])
     const window = new AbortController()
     const asked = addTo(never, [github], ['claude'], window.signal, { open: 60_000, each: 60_000 })
     window.abort()
-    assert.deepStrictEqual(await asked, [WORKSPACE_SILENT])
+    assert.deepStrictEqual(await asked, [workspaceSilent()])
     // One that can't open says why, in its own words.
     const refused = () => Promise.reject(new Error('Reconnect to the workspace to open its preview.'))
     assert.deepStrictEqual(await addTo(refused, [github], ['claude'], new AbortController().signal), [

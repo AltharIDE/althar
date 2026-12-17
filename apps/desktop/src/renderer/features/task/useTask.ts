@@ -22,6 +22,7 @@ import {
   refusalOf,
   touches,
 } from '@althar/contracts'
+import { words } from '@althar/words'
 
 import { goalsSetBy, messageOf, newCommandId, type StuckAnswer } from '../../data/client'
 import {
@@ -103,14 +104,7 @@ const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
 const seenAt = (revision: number | undefined) => (revision === undefined ? {} : { revision })
 
 /** What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed. */
-export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => {
-  const named = titles.map((title) => `“${title}”`)
-  const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
-  const rest = others ? '; the rest were' : ''
-  return named.length === 1
-    ? `${listed} changed since you looked, so it wasn’t filed${rest}. Look at it again, then file it.`
-    : `${listed} changed since you looked, so they weren’t filed${rest}. Look at them again, then file them.`
-}
+export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => words.app.task.useTask.changed(titles, others)
 
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
@@ -124,8 +118,8 @@ export interface ToClose {
 
 /** What closing them said, where it didn't all go through. */
 export const closeText = {
-  stillOpen: (name: string, why: string) => `${name} is still open. ${why}`,
-  branchKept: (name: string, why: string) => `${name} is closed, but its branch stays on its host. ${why}`,
+  stillOpen: words.app.task.useTask.stillOpen,
+  branchKept: words.app.task.useTask.branchKept,
 }
 
 /** More of what went wrong than its sentence: a failed push's reason, for its way out, and all git said. */
@@ -339,13 +333,6 @@ export interface TaskModel {
   ) => Promise<void>
   /** Pushes the task's branch to its pull request, up to the commit the person saw: the one at `url`, in a task of several. */
   readonly push: (head: string, url?: string) => Promise<void>
-  /**
-   * Replaces the commits on the task's pull request with its branch, up to
-   * the commit the person saw, once it was rewritten since it was pushed:
-   * a force push they confirmed, only while the pull request is still at
-   * `replaces`.
-   */
-  readonly replace: (head: string, replaces: string, url: string) => Promise<void>
   /** What to tell the lead so its branch takes the pull request's commits in by merging, fetched to it first; null where that failed, having said why. */
   readonly mergeNote: (url: string) => Promise<string | null>
   /** Stops listening to the task's pull request at this address. */
@@ -411,6 +398,9 @@ export const useTask = (threadId: string): TaskModel => {
   const read = reads(client)
   // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
   const [hostSaid, setHostSaid] = useState<string | null>(null)
+  // A press refused as its lead's work on its worker hasn't come back: its card says why from the read that follows, and
+  // stops saying it once the work is workspace, so the refusal isn't said again beside it, nor kept once it's past.
+  const [notInWorkspaceSaid, setNotInWorkspaceSaid] = useState<string | null>(null)
   // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
   const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
@@ -471,11 +461,13 @@ export const useTask = (threadId: string): TaskModel => {
     pickStarts: true,
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
+      if (refusedAs(failure, 'NotInWorkspace')) setNotInWorkspaceSaid(messageOf(failure))
       if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
-  const { snapshot, error } = conversation
+  const { snapshot } = conversation
+  const error = conversation.error !== null && conversation.error === notInWorkspaceSaid ? null : conversation.error
   const { newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
@@ -749,8 +741,19 @@ export const useTask = (threadId: string): TaskModel => {
         setting: 'resolveConflicts',
         show: (task) => ({ ...task, resolveConflicts: { ...task.resolveConflicts, task: on } }),
       }),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    resolveConflictsNow: () => onTask((taskId) => client.resolveConflictsNow({ taskId })),
+    // Resolve now and Look again: why it waits goes at once, as asking its lead or looking again leaves it; back, with why,
+    // where Althar still can't look or ask.
+    resolveConflictsNow: () =>
+      onTask(
+        (taskId) => client.resolveConflictsNow({ taskId }),
+        presses.act,
+        (task) => ({
+          ...task,
+          handedBack: null,
+          conflictUnsent: null,
+          conflictUnchecked: null,
+        }),
+      ),
     setAllowEverything: (on) =>
       onTask((taskId) => client.setTaskAllowEverything({ taskId, allowEverything: on }), presses.act, {
         setting: 'allowEverything',
@@ -1073,12 +1076,6 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         doing.push(url ?? ''),
-      ),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    replace: (head, replaces, url) =>
-      act(
-        async () => (snapshot === null ? undefined : client.replacePullRequest({ taskId: snapshot.task.id, head, replaces, url })),
-        doing.replace(url),
       ),
     // oxlint-disable-next-line althar/press-at-once -- A read: what the note says is what the fetch finds; the card is busy from the press.
     mergeNote: async (url) => {

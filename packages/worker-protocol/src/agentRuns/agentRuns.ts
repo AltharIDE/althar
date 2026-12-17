@@ -53,7 +53,14 @@ import {
   type WorkerCheckout,
   type WorkerSetAside,
 } from './agentCheckout.ts'
-import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
+import {
+  makeWorkerFiles,
+  type WorkerFile,
+  type WorkerFilePart,
+  type WorkerListedFile,
+  type WorkerRef,
+  type WorkerRefsBundle,
+} from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
 import {
   makeManagedCommands,
@@ -68,21 +75,25 @@ import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
 import { AWAY, HELPER_GONE, KEPT_RUN_GONE, keptProcessOf, makeKeptRun, settleKeptRun, type KeptRun } from './agentKept.ts'
-import { framesInOrder, LEDGER_BUSY, recordWhenFree } from './ledgerFrames.ts'
+import { framesInOrder, LEDGER_BUSY, askedWhenFree, recordWhenFree } from './ledgerFrames.ts'
+import { receiveBrought, type BringingBack, type ReceivingBrought } from './agentBrought.ts'
 
 export {
   MAX_WORKER_FILE_BYTES,
+  MAX_WORKER_FILE_PART,
   MAX_WORKER_LISTED_FILES,
   validWorkerFilePath,
   validWorkerPutPath,
   validWorkerRef,
   type WorkerFile,
+  type WorkerFilePart,
   type WorkerListedFile,
   type WorkerRef,
   type WorkerRefsBundle,
 } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
 export { HELPER_GONE, KEPT_RUN_GONE } from './agentKept.ts'
+export { type BringingBack, type WorkerBrought, type WorkerCheckoutAsked, type WorkerCheckoutBrought } from './agentBrought.ts'
 export {
   OLDER_WORKER_COMMANDS,
   type WorkerManagedCommand,
@@ -92,6 +103,11 @@ export {
 } from './agentManaged.ts'
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'
 
+/** What a stream says as it ends because a run it reconciled didn't all come back: its worker keeps its folder, and is asked again. */
+export const BROUGHT_SHORT =
+  'Not all of the task’s last changes came back: they stay on the worker, and are asked for again as it reconnects.'
+/** How long after a reconcile ends without its run's end recorded the worker's other streams are offered it again. */
+const RECONCILE_AGAIN_MS = 5_000
 export const MAX_AGENT_CHUNK = 2_048
 /**
  * How long a worker's connection may go without a heartbeat before its workspace ends every stream on it. Its runs go on
@@ -292,6 +308,11 @@ export interface AgentKeptRuns {
   readonly taken: (workerId: string, run: AgentRunAssignment, process: WorkerAgentProcess) => void
   /** One it wanted that couldn't be taken up: it ended meanwhile, or its stream was lost before it was. */
   readonly lost: (workerId: string, runId: string) => void
+  /**
+   * What of a run it reconciles the workspace brings back before the worker lets its folder go, where it kept what it last
+   * took of it, once it has read where its own copy stands: none where it kept nothing of it, or all of it is workspace.
+   */
+  readonly bringBack?: (workerId: string, runId: string) => Promise<BringingBack | undefined> | BringingBack | undefined
 }
 
 export interface WorkerSetupCommands {
@@ -443,6 +464,8 @@ export interface WorkerAgentProcess {
   readonly stop: () => Promise<AgentRunExit>
   readonly ownsRun: () => boolean
   readonly readFile?: (relativePath: string, folderId?: string) => Promise<WorkerFile>
+  /** A part of a file of any size there, in turn with the parts asked for before it; null where it has no such file. */
+  readonly readFilePart?: (relativePath: string, offset: number, length: number, folderId?: string) => Promise<WorkerFilePart | null>
   /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
   readonly writeFile?: (relativePath: string, bytes: Uint8Array, folderId?: string) => Promise<void>
   /**
@@ -484,11 +507,13 @@ export interface WorkerCapacity {
   readonly freeDiskMib: number
   /** All the memory its runs may use, free or not; none from an older worker, which doesn't say. */
   readonly totalMemoryMib?: number
+  /** How busy its CPUs were since its last report, 0 to 100; none from an older worker, or before it has a reading. */
+  readonly cpuPercent?: number
 }
 
 const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity | undefined => {
   if (reported === undefined) return undefined
-  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib } = reported
+  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib, cpuPercent } = reported
   if (
     (platform !== 'linux' && platform !== 'macos' && platform !== 'windows') ||
     (architecture !== 'x64' && architecture !== 'arm64') ||
@@ -496,7 +521,15 @@ const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity |
     cpuCores > 65_535
   )
     return undefined
-  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}) }
+  return {
+    platform,
+    architecture,
+    cpuCores,
+    freeMemoryMib,
+    freeDiskMib,
+    ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}),
+    ...(cpuPercent === undefined ? {} : { cpuPercent: Math.min(100, cpuPercent) }),
+  }
 }
 
 export interface AvailableAgentWorker {
@@ -598,8 +631,11 @@ interface Slot {
   readonly remove: () => boolean
   /** Ends its stream, as its worker goes. */
   readonly end: (error: Error) => void
-  /** Reconciles a run its worker may still be at: it stops it, and says how it ended. Only while it waits for work. */
-  readonly reconcile: (run: AgentRunAssignment) => void
+  /**
+   * Reconciles a run its worker may still be at: it stops it, sends back what the workspace asks of its folder, and says how
+   * it ended. Only while it waits for work.
+   */
+  readonly reconcile: (run: AgentRunAssignment, bringing?: Promise<BringingBack | undefined> | BringingBack) => void
   /** Takes up a run its worker kept going, as `AgentKeptRuns` wants it. Only while it waits for work. */
   readonly takeUp: (run: AgentRunAssignment, wanted: { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> }) => void
   /** Takes up again a run the workspace kept through its last stream ending, its helpers with it. Only while it waits for work. */
@@ -677,6 +713,7 @@ interface Run {
   readonly managed: ReturnType<typeof makeManagedCommands>
   readonly files: ReturnType<typeof makeWorkerFiles>
   readonly fileReads: boolean
+  readonly fileParts: boolean
   readonly fileWrites: boolean
   /** It lists folders, and reads and writes at a repository set's own folder. */
   readonly folderFiles: boolean
@@ -878,6 +915,11 @@ export const makeAgentWorkerPool = (
   }
   const keepsMore = new Set<string>()
   /**
+   * Runs a worker of version 2 was asked to take up and no longer holds, as after it restarted, though it keeps their
+   * folder, so their end isn't confirmed: reconciled on its next stream, what their folder holds brought back first.
+   */
+  const unheld = new Set<string>()
+  /**
    * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
    * and the workspace wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
    */
@@ -890,6 +932,11 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
+      if (unheld.delete(owed.runId)) {
+        waiting.reconcile(owed, kept?.bringBack?.(workerId, owed.runId))
+        theirs.add(owed.runId)
+        continue
+      }
       // From version 2 a worker's runs are its own, and its hello names those it kept as it said it: one its stream let go
       // of just after isn't named, and may be kept all the same. Each is asked for as one named is, and the worker says
       // whether it has it, taking it up or saying how it ended (apps/worker's resume_run); only an older worker's hello is
@@ -906,11 +953,13 @@ export const makeAgentWorkerPool = (
         }
         if (keepsMore.has(workerId)) continue
         loseKeptRun(held, new Error(KEPT_RUN_GONE))
+        const bringing = kept?.bringBack?.(workerId, owed.runId)
         lose(workerId, owed.runId)
-        waiting.reconcile(owed)
+        waiting.reconcile(owed, bringing)
         theirs.add(owed.runId)
         continue
       }
+      let losing = false
       // With nothing here to take it up, one not named is reconciled.
       if (keptThere.has(owed.runId) || (asked && kept !== undefined)) {
         if (kept === undefined) continue
@@ -926,9 +975,12 @@ export const makeAgentWorkerPool = (
         if (keepsMore.has(workerId)) continue
         // Not before the workspace can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
         if (kept?.wants(workerId, owed) === 'wait') continue
-        lose(workerId, owed.runId)
+        losing = true
       }
-      waiting.reconcile(owed)
+      // What its folder there holds since the workspace's last checkpoint comes back before it goes, where the workspace kept that.
+      const bringing = kept?.bringBack?.(workerId, owed.runId)
+      if (losing) lose(workerId, owed.runId)
+      waiting.reconcile(owed, bringing)
       theirs.add(owed.runId)
     }
   }
@@ -1071,6 +1123,12 @@ export const makeAgentWorkerPool = (
     let reserveBeforeTransfer = false
     let run: Run | undefined
     let recovering: AgentRunAssignment | undefined
+    /** What of the run it reconciles comes back on this stream, before its end is recorded. */
+    let bringing: ReceivingBrought | undefined
+    /** The worker said how the run it reconciles ended: recorded once what it sent has landed. */
+    let reconciled = false
+    /** The reconcile was sent, once the workspace knew what of the run to ask for. */
+    let reconciling = false
     /** A run the worker kept going that this stream takes up: its process goes to `kept` once the worker says so. */
     let resuming: AgentRunAssignment | undefined
     // Asked to update on this stream, and not yet said how it went: no run starts on its worker meanwhile.
@@ -1080,6 +1138,8 @@ export const makeAgentWorkerPool = (
     /** Its worker's answers to the task folders it was told to keep on this stream, by id, until it answers. */
     const keeps = new Map<string, Deferred<ReadonlyArray<WorkerTaskFolder>>>()
     let sideBySide = false
+    /** It sends what a reconcile asks of its run's folder: one that doesn't is asked for nothing. */
+    let bringsHome = false
     let closed = false
     let sequence = 0
     /**
@@ -1142,6 +1202,14 @@ export const makeAgentWorkerPool = (
         // rather than at its next stream or retry, which may never come.
         const freed = slot.workerId
         queueMicrotask(() => dispatch(freed))
+      }
+      // What it sent of a run it reconciles, before it said how that ended, stays on the worker.
+      void bringing?.end(false).catch(() => undefined)
+      // A run it reconciled whose end it didn't record is the worker's still: its other streams, already said hello, are
+      // offered it again in a while, as a new one would be.
+      if (recovering !== undefined && slot !== undefined) {
+        const again = slot.workerId
+        setTimeout(() => offerOwed(again), RECONCILE_AGAIN_MS).unref()
       }
       const keptRun = run?.kept
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
@@ -1514,6 +1582,7 @@ export const makeAgentWorkerPool = (
         managed,
         files,
         fileReads: capability?.fileReads === true,
+        fileParts: capability?.fileParts === true,
         fileWrites: capability?.fileWrites === true,
         folderFiles: capability?.folderFiles === true,
         refPuts: capability?.refPuts === true,
@@ -1690,6 +1759,14 @@ export const makeAgentWorkerPool = (
               },
             }
           : {}),
+        ...(current.fileReads && current.fileParts
+          ? {
+              readFilePart: (path: string, offset: number, length: number, folderId = '') => {
+                if (!owns(folderId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.part(folderId, path, offset, length)
+              },
+            }
+          : {}),
         ...(current.refPuts
           ? {
               bringRefs: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, folderId = '') => {
@@ -1838,6 +1915,7 @@ export const makeAgentWorkerPool = (
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent capabilities.')
           sideBySide = payload.value.sideBySide
+          bringsHome = payload.value.bringsHome
           const others = streamsOf(workerId)
           // An older release has one stream; one that runs tasks side by side opens one beside each at work.
           if (others.length > 0 && !(sideBySide && others.every((one) => one.sideBySide)))
@@ -1911,9 +1989,44 @@ export const makeAgentWorkerPool = (
               release(error)
               call.end()
             },
-            reconcile: (owed) => {
+            reconcile: (owed, home) => {
               recovering = owed
-              sendControl({ case: 'reconcile', value: create(AgentRunReconcileSchema, { runId: owed.runId, workspaceId: owed.folderId }) })
+              // Sent once the workspace knows what of the run to ask for, from where its own copy stands; its worker waits meanwhile.
+              const ask = (given: BringingBack | undefined) => {
+                if (closed || recovering !== owed) {
+                  void given?.take({ kind: 'short', why: 'The worker’s connection ended before the task’s last changes there came back.' })
+                  return
+                }
+                const nothing = given === undefined || (given.asked.length === 0 && given.canvases !== true)
+                // A worker of a release that sends none, or one whose project no longer grants it the run: asked for nothing,
+                // its end recorded as it says it, and the workspace's copy is from its last checkpoint.
+                const withheld = !nothing && slot !== undefined && !ledger.permitsRun(slot.workerId, owed.runId)
+                if (!nothing && (!bringsHome || withheld))
+                  void given.take({ kind: withheld ? 'withdrawn' : 'older' }).catch(() => undefined)
+                bringing =
+                  nothing || !bringsHome || withheld
+                    ? undefined
+                    : receiveBrought(owed.runId, given, () => slot !== undefined && ledger.permitsRun(slot.workerId, owed.runId))
+                reconciling = true
+                sendControl({
+                  case: 'reconcile',
+                  value: create(AgentRunReconcileSchema, {
+                    runId: owed.runId,
+                    workspaceId: owed.folderId,
+                    projectId: owed.projectId,
+                    checkouts: bringing?.checkouts ?? [],
+                    ...(bringing?.canvases === undefined ? {} : { canvases: bringing.canvases }),
+                  }),
+                })
+              }
+              // Known at once, as where the workspace kept nothing of it: asked at once.
+              if (!(home instanceof Promise)) return ask(home)
+              void home.then(ask, () =>
+                fail(
+                  status.UNAVAILABLE,
+                  'The workspace couldn’t read what it has of the task’s folder: it asks again as the worker comes back.',
+                ),
+              )
             },
             takeUp: (owed, wanted) => {
               resuming = owed
@@ -2148,16 +2261,79 @@ export const makeAgentWorkerPool = (
           return
         }
         if (recovering !== undefined) {
-          if (payload.case !== 'exit' || payload.value.runId !== recovering.runId || !validOutcome(payload.value))
+          // What it asked of the run's folder, as the worker sends it before it says how the run ended.
+          if (
+            !reconciled &&
+            bringing !== undefined &&
+            (payload.case === 'snapshot' ||
+              payload.case === 'patch' ||
+              payload.case === 'commits' ||
+              payload.case === 'indexPatch' ||
+              payload.case === 'fileListing' ||
+              payload.case === 'fileResult' ||
+              payload.case === 'fileChunk')
+          ) {
+            // Its project no longer grants it the run: nothing more of it lands, though its stop is still taken.
+            const taken = frames.before(() => ledger.permitsRun(workerId, recovering?.runId ?? ''))
+              ? bringing.frame(payload)
+              : bringing.withdraw()
+            if (taken === 'invalid')
+              return fail(status.INVALID_ARGUMENT, 'The worker sent changes of its run the workspace didn’t ask for.')
+            if (taken !== undefined) {
+              // Its disk is slower than the worker: the worker waits for it.
+              call.pause()
+              void taken.then(() => {
+                if (!closed) call.resume()
+              })
+            }
+            return
+          }
+          if (
+            !reconciling ||
+            reconciled ||
+            payload.case !== 'exit' ||
+            payload.value.runId !== recovering.runId ||
+            !validOutcome(payload.value)
+          )
             return fail(status.PERMISSION_DENIED, 'The worker has not reconciled its previous agent run.')
           if (payload.value.outcome === AgentRunOutcome.UNCONFIRMED)
             return fail(status.FAILED_PRECONDITION, 'The previous agent run has not stopped.')
           const exit = payload.value
-          if (!frames.before(() => ledger.finish(workerId, exit)))
-            return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
-          recovering = undefined
-          lost()
-          call.end()
+          const recorded = () => {
+            recovering = undefined
+            lost()
+            call.end()
+          }
+          // Nothing asked of it, or its project no longer grants the worker the run: its stop is recorded, nothing landing.
+          if (bringing === undefined || !frames.before(() => ledger.permitsRun(workerId, exit.runId))) {
+            bringing?.withdraw()
+            if (!frames.before(() => ledger.finish(workerId, exit)))
+              return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
+            return recorded()
+          }
+          // What came lands first: the worker lets the folder go once the end is recorded, its heartbeats going meanwhile. Where
+          // not all of it came, or landed, the end isn't recorded: the stream ends, the folder stays, and it is asked again.
+          reconciled = true
+          const landing = bringing
+          void landing
+            .end(true)
+            .catch(() => false)
+            .then((home) => {
+              if (closed) return undefined
+              if (!home) {
+                fail(status.UNAVAILABLE, BROUGHT_SHORT)
+                return undefined
+              }
+              return askedWhenFree(() => ledger.finish(workerId, exit), busy)
+            })
+            .then(
+              (finished) => {
+                if (closed || finished === undefined) return
+                if (!finished) return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
+                recorded()
+              },
+              () => fail(status.UNAVAILABLE, LEDGER_BUSY),
+            )
           return
         }
         const current = run
@@ -2432,6 +2608,9 @@ export const makeAgentWorkerPool = (
           call.end()
           return
         }
+        // Asked to take up one it no longer holds, its folder kept: reconciled on its next stream (`unheld`).
+        if (speaks >= 2 && exit.outcome === AgentRunOutcome.UNCONFIRMED && current.resumed && current.phase === 'starting')
+          unheld.add(exit.runId)
         if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)

@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { ReactNode } from 'react'
 
 import type { Service } from '@althar/contracts'
@@ -32,44 +33,7 @@ import type { SetupActions, SetupModel } from './useSetup'
  * were, and back to them once it ends.
  */
 
-export const text = {
-  code: 'Where its code lives',
-  issues: 'Issues',
-  here: (home: string) => `Only on ${home}`,
-  hereNote: 'Finished work merges into main here',
-  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
-  thenNew: (thing: string) => `Then a new ${thing} there`,
-  none: 'None for now',
-  noneNote: 'Link a tracker any time in its settings',
-  orOthers: (names: readonly string[]) => (names.length === 0 ? '' : `Or ${names.join(', or ')}`),
-  team: 'Where on it',
-  readingTeams: 'Reading…',
-  tryAgain: 'Try again',
-  ownersFailed: (host: string) => `Where it can go on ${host} couldn’t be read.`,
-  back: 'Back',
-  into: (where: string) => `Into ${where}`,
-  chooseWhere: 'Choose where it goes',
-  change: 'Change',
-  cloneWhere: 'Where it’s cloned to',
-  folder: {
-    empty: 'Empty. Git starts in it on main, with a first commit.',
-    none: 'No git yet. It starts on main, with what’s in it as the first commit.',
-    unborn: 'Git, with no commits yet. What’s in it becomes the first, on its branch.',
-    ready: (remote: string | null) => (remote === null ? `Git, with no remote: finished work merges here.` : null),
-    project: (name: string) => `It’s ${name} already.`,
-    back: (name: string) => `${name} was removed from Althar. It comes back as it was, with its own name, colour and settings.`,
-    open: (name: string) => `Open ${name}`,
-  },
-  fresh: 'A new repository, on main',
-  nameFirst: 'Name it first',
-  chooseFresh: 'Choose where it goes…',
-  /** On another computer's workspace, where it goes is the workspace's usual place. */
-  freshOn: (home: string) => `Start it on ${home}`,
-  connect: 'Connect',
-  connectTracker: 'Connect a tracker',
-  add: 'Add a folder…',
-  remove: (name: string) => `Leave out ${name}`,
-}
+export const text = words.app.projects.setupSide
 
 /** A service's walk in, in place, with a way back to what was there before it. */
 export function ConnectInPlace({ service, onDone: ended }: { service: Service; onDone: () => void }) {
@@ -138,7 +102,7 @@ function FolderCard({
       where={folder.where}
       {...(line === undefined ? {} : { line })}
       onChange={onRemove}
-      text={{ change: several ? 'Leave out' : 'Change' }}
+      text={{ change: several ? text.leaveOut : text.change }}
     />
   )
 }
@@ -252,7 +216,7 @@ export function SetupSide({
                 <>
                   <span>{text.into(going.where)}</span>
                   {onChooseCloneInto !== undefined && (
-                    <LinkButton onClick={onChooseCloneInto} aria-label={`${text.change}: ${text.cloneWhere}`}>
+                    <LinkButton onClick={onChooseCloneInto} aria-label={text.changeCloneWhere}>
                       {text.change}
                     </LinkButton>
                   )}
@@ -334,7 +298,7 @@ export function SetupSide({
           hosts={setup.hosts}
           minHeight={height + 40}
           // A folder of the workspace's own, on another computer's.
-          {...(workspaceName === undefined ? {} : { text: { folderNote: `On ${workspaceName}` } })}
+          {...(workspaceName === undefined ? {} : { text: { folderNote: text.folderNote(workspaceName) } })}
         >
           {body}
         </SetupWays>
@@ -414,7 +378,7 @@ export function SetupSide({
                     onChoose={() => setup.onIssues('host')}
                     mark={<BrandMark brand={issues.host.brand} size={16} />}
                     title={issues.host.name}
-                    note={`On ${issues.host.where}`}
+                    note={text.issuesOn(issues.host.where)}
                   />
                 )}
                 {issues.trackers.map((tracker) => (

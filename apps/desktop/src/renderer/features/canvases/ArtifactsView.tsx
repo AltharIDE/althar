@@ -8,6 +8,7 @@ import { pictureUrl } from '../../../main/places/pictureAddress'
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
+import { artifactKind } from '../../shared/files/shown'
 import { ago } from '../../shared/words/time'
 import { ArtifactRoom, byOf, type OpenArtifact } from './ArtifactRoom'
 import { onAsked, takeAsked } from './opening'
@@ -32,7 +33,7 @@ export const rowOf = (canvas: CanvasSummary, now = new Date()): ArtifactRow => (
   id: canvas.id,
   name: canvas.name,
   title: canvas.latest.title,
-  kind: canvas.latest.kind,
+  kind: artifactKind(canvas.latest),
   version: canvas.latest.number,
   by: byOf(canvas),
   when: ago(canvas.latest.at, now),
@@ -40,7 +41,7 @@ export const rowOf = (canvas: CanvasSummary, now = new Date()): ArtifactRow => (
   openComments: canvas.openComments,
   fresh: isNew(canvas),
   // A picture is its own picture; the rest show a drawing of their kind until a picture of them as drawn is kept.
-  picture: canvas.latest.kind === 'picture' ? pictureUrl(canvas.latest.entrySha256, true) : null,
+  picture: artifactKind(canvas.latest) === 'picture' ? pictureUrl(canvas.latest.entrySha256, true) : null,
   saved:
     canvas.saved === undefined || canvas.saved === null
       ? null

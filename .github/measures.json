@@ -18,7 +18,7 @@
     },
     "runtime-json-extract": {
       "what": "json_extract in packages/runtime/src, in any case: a read of a JSON column's inside, which no index or schema checks. Counted in code and comments alike.",
-      "baseline": 319
+      "baseline": 318
     },
     "runtime-code-host-names": {
       "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen. Lint refuses these and more (`althar/no-host-names`, lint/hosts.js); the one left is a skill's source in the store, which names no host (agentTools.ts).",
@@ -30,10 +30,10 @@
     },
     "runtime-live-sleeps": {
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
-      "baseline": 179,
+      "baseline": 178,
       "detail": {
-        "it.live": 3588,
-        "it.effect": 715
+        "it.live": 3680,
+        "it.effect": 730
       }
     },
     "runtime-node-attempt-writers": {
@@ -82,11 +82,11 @@
     },
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",
-      "baseline": 214
+      "baseline": 213
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 139
+      "baseline": 137
     },
     "desktop-kinds-decided-by-hand": {
       "what": "Decisions by a change's kind written out in the window, apps/desktop/src/renderer, tests and stories apart: a change's `aggregateType` compared with ===, !==, == or !=, looked for among others (a set's has, a list's includes or indexOf) or switched on. What a change touches is the contract's one rule (`touches`, and `collectionsTouched` for the store's collections), which the window's feed and screens ask, so a kind added there moves every client (docs/plans/sync.md, 2.5). Those left decide what no place says: a thread's items, the store's, apart from the rest of its changes (useConversation.ts), a conversation rewritten under its coordinator (useProject.ts), a task's own card (useTask.ts) and what the finder searches (FinderView.tsx). Rough: a kind compared through a variable named otherwise isn't seen.",

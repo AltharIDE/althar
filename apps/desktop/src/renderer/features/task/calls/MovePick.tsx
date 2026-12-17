@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
 import { MoveTaskDialog } from '@althar/ui/chrome'
+import { words } from '@althar/words'
 
 import { ModelChoice } from '../../../shared/models/ModelChoice'
 import type { Choice, PickOn } from '../../../shared/models/models'
@@ -37,7 +38,7 @@ export function MovePick({ place, model, agents, start, worker, projectId, onMov
       onClose={onClose}
       picker={
         <ModelChoice
-          owner="Lead"
+          owner={words.app.task.movePick.owner}
           agents={agents.filter((agent) => agent.id === start.agentId)}
           value={pick}
           onChange={setPick}

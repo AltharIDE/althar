@@ -1,3 +1,4 @@
+import { inEnglish } from '@althar/words'
 import { SchemaAST } from 'effect'
 
 import { ApiError } from '../api/shared'
@@ -179,7 +180,8 @@ const byWords = (name: ErrorCode['_tag'], message: string): { readonly why?: str
   for (const [pattern, why] of SAID[name] ?? []) if (pattern.test(message)) return { why }
   const told = unnamed(message)
   for (const { why, code } of shapesOf(name) ?? []) {
-    const said = codeWords(code)
+    // A workspace says its message in English, whatever language this client is in.
+    const said = inEnglish(() => codeWords(code))
     if (said === undefined || said === '') continue
     // Undo's words are followed by the files it names.
     if (said === message || unnamed(said) === told || (name === 'UndoRefused' && message.startsWith(`${said} `)))

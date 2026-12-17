@@ -19,10 +19,11 @@ const change = (aggregateType: string, more: Partial<Touching> = {}): Touching =
 const kinds = (places: ReadonlyArray<Place>) => places.map((one) => one.place).sort()
 
 describe('touches', () => {
-  it('moves a card where it shows: the workspace, the projects, its board, its coordinator and its artifacts', () => {
+  it('moves a card where it shows: the workspace, the projects, its board, its coordinator, its pulse and its artifacts', () => {
     const places = touches(change('card'))
-    assert.deepStrictEqual(kinds(places), ['artifacts', 'board', 'coordinator', 'home', 'projects'])
+    assert.deepStrictEqual(kinds(places), ['artifacts', 'board', 'coordinator', 'home', 'projects', 'pulse'])
     assert.isTrue(places.some((one) => one.place === 'board' && one.projectId === 'prj_1'))
+    assert.isTrue(places.some((one) => one.place === 'pulse' && one.projectId === 'prj_1'))
     assert.isTrue(places.some((one) => one.place === 'coordinator' && one.projectId === 'prj_1'))
   })
 

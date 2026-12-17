@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { HoverCard } from '../../primitives/HoverCard/HoverCard'
@@ -22,23 +24,9 @@ export interface DifferingProject {
   value: string
 }
 
-export interface DiffersLineText {
-  /** One project and its value: fnt: Off. */
-  differs: (name: string, value: string) => string
-  /** The first projects by name, and how many more: fnt, althar and 6 more. */
-  many: (names: readonly string[], more: number) => string
-  use: string
-  using: string
-  retry: string
-}
+export type DiffersLineText = Words['kit']['setup']['differsLine']
 
-export const differsLineText: DiffersLineText = {
-  differs: (name, value) => `${name}: ${value}`,
-  many: (names, more) => `${names.join(', ')} and ${more} more`,
-  use: 'Use this in every project',
-  using: 'Using it in every project…',
-  retry: 'Try again',
-}
+export const differsLineText: DiffersLineText = words.kit.setup.differsLine
 
 /** Most projects named with their values on the line; past that, the first two by name and a count. */
 const NAMED = 3

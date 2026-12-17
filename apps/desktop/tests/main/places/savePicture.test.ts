@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,6 +8,19 @@ import { pictureFileName, savePicture } from '../../../src/main/places/savePictu
 
 const downloads = mkdtempSync(join(tmpdir(), 'althar-save-picture-'))
 const showSaveDialog = vi.fn()
+/** Where each write went: the picture's own name never, only aside. */
+const writtenTo = vi.hoisted(() => [] as Array<unknown>)
+
+vi.mock('node:fs/promises', async (actual) => {
+  const real = await actual<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    writeFile: (async (to: unknown, ...rest: Array<unknown>) => {
+      writtenTo.push(to)
+      return (real.writeFile as (...args: Array<unknown>) => Promise<void>)(to, ...rest)
+    }) as typeof real.writeFile,
+  }
+})
 
 vi.mock('electron', () => ({
   app: { getPath: () => downloads },
@@ -58,6 +71,19 @@ describe('savePicture', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(showSaveDialog.mock.calls[0]?.[0]).toMatchObject({ defaultPath: join(downloads, 'Primary display.png') })
     expect(new Uint8Array(readFileSync(path))).toEqual(PNG)
+  })
+
+  it('moves the picture in whole: the name chosen never holds part of it, and nothing is left aside', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-save-picture-whole-'))
+    const path = join(folder, 'whole.png')
+    writeFileSync(path, 'what was there')
+    showSaveDialog.mockResolvedValue({ canceled: false, filePath: path })
+    writtenTo.length = 0
+    expect(await savePicture(window(PNG).contents, ADDRESS, 'Board')).toEqual({ kind: 'saved' })
+    expect(writtenTo).toHaveLength(1)
+    expect(writtenTo).not.toContain(path)
+    expect(new Uint8Array(readFileSync(path))).toEqual(PNG)
+    expect(readdirSync(folder)).toEqual(['whole.png'])
   })
 
   it('writes nothing where the person cancels', async () => {

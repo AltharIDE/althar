@@ -1,3 +1,4 @@
+import { datesIn, words } from '@althar/words'
 import { useCallback, useState, useSyncExternalStore } from 'react'
 
 /*
@@ -29,7 +30,7 @@ const dayAndMonth = (at: Date) => {
   const said = daysSaid.get(day)
   if (said !== undefined) return said
   if (daysSaid.size >= DAYS_KEPT) daysSaid.clear()
-  const saying = (dayMonth ??= new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })).format(at)
+  const saying = (dayMonth ??= new Intl.DateTimeFormat(datesIn, { day: 'numeric', month: 'short' })).format(at)
   daysSaid.set(day, saying)
   return saying
 }
@@ -40,11 +41,11 @@ export const ago = (iso: string, now: Date = new Date()): string => {
   if (Number.isNaN(at)) return ''
   const then = new Date(at)
   const seconds = Math.max(0, Math.round((now.getTime() - at) / 1000))
-  if (seconds < 45) return 'just now'
+  if (seconds < 45) return words.app.shared.time.justNow
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 60) return words.app.shared.time.minutesAgo(minutes)
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return words.app.shared.time.hoursAgo(hours)
   return dayAndMonth(then)
 }
 
@@ -52,12 +53,12 @@ export const ago = (iso: string, now: Date = new Date()): string => {
 export const clock = (iso: string, now: Date = new Date()): string => {
   if (!known(iso)) return ''
   const at = new Date(iso)
-  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = at.toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
   if (at.toDateString() === now.toDateString()) return time
   // A weekday names a coming day; a past one would read as the next such day, so it gets its date.
   const ahead = at.getTime() - now.getTime()
   const soon = ahead >= 0 && ahead < 6 * 24 * 60 * 60 * 1000
-  return `${at.toLocaleDateString(undefined, soon ? { weekday: 'short' } : { day: 'numeric', month: 'short' })} ${time}`
+  return words.app.shared.time.dayAt(at.toLocaleDateString(datesIn, soon ? { weekday: 'short' } : { day: 'numeric', month: 'short' }), time)
 }
 
 /**
@@ -69,13 +70,13 @@ export const timeLeft = (iso: string, now: Date = new Date()): string | null => 
   const ms = new Date(iso).getTime() - now.getTime()
   if (ms <= 0) return null
   const minutes = Math.ceil(ms / 60_000)
-  if (minutes < 60) return `in ${minutes}m`
+  if (minutes < 60) return words.app.shared.time.inMinutes(minutes)
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
-  if (hours < 24) return rest === 0 ? `in ${hours}h` : `in ${hours}h ${rest}m`
+  if (hours < 24) return words.app.shared.time.inHours(hours, rest)
   const days = Math.floor(hours / 24)
   const more = hours % 24
-  return more === 0 ? `in ${days}d` : `in ${days}d ${more}h`
+  return words.app.shared.time.inDays(days, more)
 }
 
 /** How long something took, from two instants: "12s", "3m 5s", "1h 4m". */
@@ -85,10 +86,10 @@ export const took = (from: string, to: string): string => tookBetween(Date.parse
 export const tookBetween = (from: number, to: number): string => {
   if (Number.isNaN(from) || Number.isNaN(to)) return ''
   const seconds = Math.max(0, Math.round((to - from) / 1000))
-  if (seconds < 60) return `${seconds}s`
+  if (seconds < 60) return words.app.shared.time.seconds(seconds)
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  if (minutes < 60) return words.app.shared.time.minutesSeconds(minutes, seconds % 60)
+  return words.app.shared.time.hoursMinutes(Math.floor(minutes / 60), minutes % 60)
 }
 
 /** How long something has run, as a board's card says it: "40s", "6m", "1h 4m", "6d 3h". */
@@ -96,10 +97,10 @@ export const running = (from: string, now: string): string => {
   if (!known(from, now)) return ''
   const minutes = Math.floor(Math.max(0, new Date(now).getTime() - new Date(from).getTime()) / 60_000)
   if (minutes < 1) return took(from, now)
-  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60) return words.app.shared.time.minutes(minutes)
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ${minutes % 60}m`
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`
+  if (hours < 24) return words.app.shared.time.hoursMinutes(hours, minutes % 60)
+  return words.app.shared.time.daysHours(Math.floor(hours / 24), hours % 24)
 }
 
 /**
@@ -108,7 +109,7 @@ export const running = (from: string, now: string): string => {
  */
 export const runningCalmly = (from: string, now: string): string => {
   if (!known(from, now)) return ''
-  return new Date(now).getTime() - new Date(from).getTime() < 60_000 ? 'just now' : running(from, now)
+  return new Date(now).getTime() - new Date(from).getTime() < 60_000 ? words.app.shared.time.justNow : running(from, now)
 }
 
 /** The paces the time is read at: each second, for how long something has worked; each minute, for how long ago it was. */

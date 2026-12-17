@@ -93,6 +93,8 @@
     "packages/ui/tests/home/OtherHomes/OtherHomes.test.tsx": "packages/ui/tests/home/OtherWorkspaces/OtherWorkspaces.test.tsx",
     "packages/ui/tests/screens/HomeWelcome/HomeWelcome.test.tsx": "packages/ui/tests/screens/WorkspaceWelcome/WorkspaceWelcome.test.tsx",
     "packages/ui/tests/screens/HomeWelcome/homeWelcomeMorph.test.ts": "packages/ui/tests/screens/WorkspaceWelcome/workspaceWelcomeMorph.test.ts",
-    "packages/ui/tests/screens/HomeWelcome/homeWelcomeWords.test.ts": "packages/ui/tests/screens/WorkspaceWelcome/workspaceWelcomeWords.test.ts"
+    "packages/ui/tests/screens/HomeWelcome/homeWelcomeWords.test.ts": "packages/ui/tests/screens/WorkspaceWelcome/workspaceWelcomeWords.test.ts",
+    "packages/words/src/en/app/connections/homes.ts": "packages/words/src/en/app/connections/workspaces.ts",
+    "packages/words/src/en/kit/screens/homeWelcome.ts": "packages/words/src/en/kit/screens/workspaceWelcome.ts"
   }
 }

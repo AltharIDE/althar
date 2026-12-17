@@ -325,6 +325,9 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           severity: severity === 'error' || severity === 'warning' ? severity : 'info',
           title,
           description: description === '' ? null : description,
+          ...(content.copy?.key === undefined
+            ? {}
+            : { copy: { key: content.copy.key, ...(content.copy.with === undefined ? {} : { with: content.copy.with }) } }),
           ...(isRole(role) ? { role } : {}),
           ...(role === 'compacted' ? compactionOf(content.compaction) : {}),
           ...(failure === undefined || failure === '' ? {} : { failure }),
@@ -405,6 +408,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             canvasKind === 'boards'
               ? canvasKind
               : 'html',
+          ...(content.entry == null ? {} : { entry: content.entry }),
           version: content.version ?? 1,
           note: note === '' ? null : note,
           action: content.action === 'opened' ? 'opened' : 'published',

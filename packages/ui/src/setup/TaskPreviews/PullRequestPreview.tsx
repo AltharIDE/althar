@@ -1,3 +1,6 @@
+import { type Words, words } from '@althar/words'
+
+import { inOrder } from '../../lib/dom/inOrder'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -47,33 +50,9 @@ export interface PullRequestPreviewSample {
   facts: SealFacts
 }
 
-export interface PullRequestPreviewText {
-  /** What it is, for a screen reader. */
-  pullRequest: string
-  branch: string
-  draft: string
-  open: string
-  /** The words before the branch it goes into: balazs wants to merge 3 commits into. */
-  wants: (author: string, commits: number) => string
-  from: string
-  pushed: (when: string) => string
-  compare: string
-  screenshots: string
-  status: Record<PreviewIssueStatus, string>
-}
+export type PullRequestPreviewText = Words['kit']['setup']['pullRequestPreview']
 
-export const pullRequestPreviewText: PullRequestPreviewText = {
-  pullRequest: 'A pull request as GitHub shows it',
-  branch: 'A branch as GitHub shows it',
-  draft: 'Draft',
-  open: 'Open',
-  wants: (author, commits) => `${author} wants to merge ${commits} ${commits === 1 ? 'commit' : 'commits'} into`,
-  from: 'from',
-  pushed: (when) => `had recent pushes ${when}`,
-  compare: 'Compare & pull request',
-  screenshots: 'Screenshots from the task',
-  status: { todo: 'Todo', progress: 'In Progress', review: 'In Review' },
-}
+export const pullRequestPreviewText: PullRequestPreviewText = words.kit.setup.pullRequestPreview
 
 export interface PullRequestPreviewProps {
   /** What a finished task does: opens a draft, opens one for review, or pushes its branch only. */
@@ -135,9 +114,7 @@ export function PullRequestPreview({ end, screenshots, issues, seal, sample, tex
     return (
       <figure className={cx(s.pushed, className)} aria-label={t.branch}>
         <Icon name="branch" size={14} />
-        <span className={s.pushedWords}>
-          <code className={s.ref}>{sample.branch}</code> {t.pushed(sample.pushed)}
-        </span>
+        <span className={s.pushedWords}>{inOrder(t.pushed(<code className={s.ref}>{sample.branch}</code>, sample.pushed))}</span>
         <span inert aria-hidden="true">
           <Button size="small" tabIndex={-1}>
             {t.compare}
@@ -162,8 +139,14 @@ export function PullRequestPreview({ end, screenshots, issues, seal, sample, tex
     >
       <div className={s.body}>
         <span className={s.refs}>
-          {t.wants(sample.author, sample.commits)} <code className={s.ref}>{sample.base}</code> {t.from}{' '}
-          <code className={s.ref}>{sample.branch}</code>
+          {inOrder(
+            t.wants(
+              sample.author,
+              sample.commits,
+              <code className={s.ref}>{sample.base}</code>,
+              <code className={s.ref}>{sample.branch}</code>,
+            ),
+          )}
         </span>
         <p className={s.text}>
           {seal && <ReviewSealGlyph className={s.sealIn} facts={sample.facts} size={58} />}

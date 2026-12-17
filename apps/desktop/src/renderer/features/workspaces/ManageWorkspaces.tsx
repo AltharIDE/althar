@@ -1,7 +1,8 @@
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { Icon, ProjectMark } from '@althar/ui/foundations'
-import { ListMotion } from '@althar/ui/lib'
+import { inOrder, ListMotion } from '@althar/ui/lib'
 import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { WorkspaceProjects, WorkspaceState, WorkspacesHost, WorkspacesOverview, RemoteWorkspace } from '../../../workspaces/workspaces'
 import { kitInk } from '../../shared/words/inks'
@@ -22,6 +23,8 @@ import s from './ManageWorkspaces.module.css'
  * connection, Forget) is in its ⋯ menu, and acts in place; Forget at once,
  * with Undo, which main holds for a little while.
  */
+
+const text = words.app.connections.manageWorkspaces
 
 /** How long Undo stays after Forget. Main holds the workspace a while longer. */
 const UNDO_FOR = 8_000
@@ -189,7 +192,7 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
   }
   return (
     <Dialog
-      title="Workspaces"
+      title={text.title}
       width={600}
       tall
       onClose={onClose}
@@ -198,7 +201,7 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
         event.preventDefault()
         setEditing(null)
       }}
-      actions={<Button onClick={onClose}>Done</Button>}
+      actions={<Button onClick={onClose}>{text.done}</Button>}
     >
       {experimental}
       <ListMotion within={list} enter="grow">
@@ -209,12 +212,12 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
                 <Icon name="computer" size={15} />
               </span>
               <span className={s.words}>
-                <span className={s.name}>This computer</span>
+                <span className={s.name}>{text.thisComputer}</span>
               </span>
               {ownKey === 'local' && (
                 <span className={s.status}>
                   <LiveDot />
-                  This window
+                  {text.thisWindow}
                 </span>
               )}
             </div>
@@ -250,7 +253,7 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
               <span className={s.glyph}>
                 <Icon name="plus" size={15} />
               </span>
-              Connect a workspace
+              {text.connect}
             </button>
           </li>
         </ul>
@@ -258,9 +261,9 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
       {saved.problem !== null && <Problem size="small">{saved.problem}</Problem>}
       {saved.last !== null && (
         <output className={s.undo}>
-          <span className={s.undoWords}>Forgot {saved.last.workspace.name}.</span>
+          <span className={s.undoWords}>{text.forgot(saved.last.workspace.name)}</span>
           <Button size="small" variant="quiet" onClick={saved.undo}>
-            Undo
+            {text.undo}
           </Button>
         </output>
       )}
@@ -269,21 +272,16 @@ export function ManageWorkspaces({ workspaces, overview, here, onClose, onConnec
 }
 
 /** Setting up a security key for a workspace: in its menu, and the line under it while the browser has it. */
-export const keyText = {
-  setUp: 'Set up a security key…',
-  opening: 'Opening your browser…',
-  opened: 'Finish setting up the key in your browser.',
-  again: 'Try again',
-}
+export const keyText = text.key
 
 /** Where a workspace stands, in a word or two: this window, its window and how it is connected, or when it was last opened. */
 const statusOf = (workspace: RemoteWorkspace, live: Liveness, here: WorkspaceState | null, overview: WorkspacesOverview | null) => {
-  if (live === 'down') return 'Disconnected'
-  if (live === 'connecting') return 'Connecting…'
+  if (live === 'down') return text.disconnected
+  if (live === 'connecting') return text.connecting
   if (live === 'live')
     return here !== null && here.current.kind !== 'local' && here.current.workspace.workspaceId === workspace.workspaceId
-      ? 'This window'
-      : 'Open'
+      ? text.thisWindow
+      : text.isOpen
   return openedAgo(overview?.opened[workspace.id])
 }
 
@@ -351,7 +349,7 @@ function Workspace({
             </span>
           )}
           <span className={s.host} title={workspace.ssh?.target ?? workspace.https?.origin ?? ''} role={copied ? 'status' : undefined}>
-            {copied ? 'Identity copied' : (workspace.ssh?.target ?? workspace.https?.origin ?? '')}
+            {copied ? text.identityCopied : (workspace.ssh?.target ?? workspace.https?.origin ?? '')}
           </span>
         </span>
         <span className={s.status} data-down={live === 'down' || undefined}>
@@ -363,23 +361,23 @@ function Workspace({
         <Menu
           label={workspace.name}
           align="end"
-          trigger={<IconButton icon="more" label={`${workspace.name}, more`} size="small" className={s.more} />}
+          trigger={<IconButton icon="more" label={text.more(workspace.name)} size="small" className={s.more} />}
         >
           {!own && (
             <MenuItem icon="external" onSelect={(pick) => (pick.apart ? onOpenApart() : onOpen())}>
-              Open
+              {text.open}
             </MenuItem>
           )}
           {!own && (
             <MenuItem icon="tab" onSelect={onOpenApart}>
-              Open in a new window
+              {text.openNewWindow}
             </MenuItem>
           )}
           <MenuItem icon="pencil" onSelect={() => onEdit('name')}>
-            Rename
+            {text.rename}
           </MenuItem>
           <MenuItem icon="plug" onSelect={() => onEdit('connection')}>
-            Edit connection
+            {text.editConnection}
           </MenuItem>
           {setUpKey !== undefined && (
             <MenuItem icon="lock" disabled={keySetup?.state === 'opening'} onSelect={setUpKey}>
@@ -393,11 +391,11 @@ function Workspace({
               void navigator.clipboard?.writeText(workspace.workspaceId).catch(() => setCopied(false))
             }}
           >
-            Copy identity
+            {text.copyIdentity}
           </MenuItem>
           <MenuSeparator />
           <MenuItem icon="remove" tone="danger" onSelect={onForget}>
-            Forget
+            {text.forget}
           </MenuItem>
         </Menu>
       </div>
@@ -454,7 +452,7 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
       className={s.nameField}
       value={value}
       maxLength={120}
-      aria-label="Name"
+      aria-label={text.name}
       data-own-escape
       spellCheck={false}
       // oxlint-disable-next-line jsx-a11y/no-autofocus -- Rename was pressed to type the name; the field takes the keys.
@@ -477,12 +475,6 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
   )
 }
 
-/** What a project is doing, in a few words; known only while a window on its workspace is connected. */
-const doing = (working: number, yours: number) => {
-  if (yours > 0) return working > 0 ? `${working} running, needs you` : 'Needs you'
-  return working > 0 ? `${working} running` : 'Nothing running'
-}
-
 /**
  * The projects on a workspace, each a press from being opened there, and New
  * project after them, opening its window on it; with none, a press opens its
@@ -503,12 +495,17 @@ function Shelf({
   onWelcome: () => void
   onNew: () => void
 }) {
-  if (projects === undefined)
-    return <p className={s.empty}>{local ? 'Its projects show here once a window on it opens.' : 'Open it to see its projects here.'}</p>
+  if (projects === undefined) return <p className={s.empty}>{local ? text.unreadLocal : text.unread}</p>
   if (projects.list.length === 0)
     return (
       <p className={s.empty}>
-        No projects yet. <LinkButton onClick={onWelcome}>New project</LinkButton>
+        {inOrder(
+          text.noProjects<ReactNode>(
+            <LinkButton key="new" onClick={onWelcome}>
+              {text.newProject}
+            </LinkButton>,
+          ),
+        )}
       </p>
     )
   const alive = live && projects.live
@@ -527,7 +524,7 @@ function Shelf({
               className={s.mark}
             />
             <span className={s.projectName}>{project.name}</span>
-            {alive && <span className={s.doing}>{doing(project.working, project.yours)}</span>}
+            {alive && <span className={s.doing}>{text.doing(project.working, project.yours)}</span>}
           </button>
         </li>
       ))}
@@ -536,7 +533,7 @@ function Shelf({
           <span className={s.addMark} aria-hidden="true">
             <Icon name="plus" size={14} />
           </span>
-          <span className={s.projectName}>New project</span>
+          <span className={s.projectName}>{text.newProject}</span>
         </button>
       </li>
     </ul>
@@ -548,14 +545,14 @@ function Connection({ workspace, workspaces, onDone }: { workspace: RemoteWorksp
   if (workspace.ssh === undefined)
     return (
       <div className={s.edit}>
-        <p>To change this secure connection, pair a new connection with a code from the host.</p>
+        <p>{text.repair}</p>
         <Identity workspaceId={workspace.workspaceId} />
         <div className={s.done}>
           <Button size="small" variant="quiet" onClick={onDone}>
-            Close
+            {text.close}
           </Button>
           <Button size="small" onClick={() => workspacesUi.set({ dialog: 'connect' })}>
-            Pair a new connection…
+            {text.pairNew}
           </Button>
         </div>
       </div>
@@ -579,7 +576,7 @@ function SshConnection({
       {!edit.dirty && !edit.checking && (
         <span className={s.done}>
           <Button size="small" variant="quiet" onClick={onDone}>
-            Close
+            {text.close}
           </Button>
         </span>
       )}

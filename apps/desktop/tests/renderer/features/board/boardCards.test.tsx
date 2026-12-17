@@ -90,6 +90,32 @@ const show = (lanes: ReturnType<typeof lanesOf>, more: Partial<Parameters<typeof
 const cardOf = (title: string) => within(screen.getByRole('button', { name: title }).closest('article') as HTMLElement)
 
 describe('a running change’s card', () => {
+  it('says its merge once while it merges: its status, and no line under its title, nor the checks that passed', () => {
+    const merging = (taskId: string, title: string, step: 'merging' | 'merge_queue', summary: ChangeSummary['checks']) =>
+      task({
+        taskId,
+        threadId: `th-${taskId}`,
+        title,
+        phase: 'running',
+        step,
+        errands: ['Merges once checks pass'],
+        change: change({ checks: summary }),
+      })
+    show(
+      lanesOf(
+        board([
+          merging('m1', 'Goes in', 'merging', checks(3, 0)),
+          merging('m2', 'Queued', 'merge_queue', checks(3, 0)),
+          merging('m3', 'One failed as it merges', 'merging', checks(2, 1)),
+        ]),
+      ),
+    )
+    expect(cardOf('Goes in').getByText('Merging')).toBeTruthy()
+    for (const title of ['Goes in', 'Queued']) expect(cardOf(title).queryByText(/checks? pass/)).toBeNull()
+    // A check that failed is news still.
+    expect(cardOf('One failed as it merges').getByText('1 check failed')).toBeTruthy()
+  })
+
   it('says how its checks stand: one or all passed, one or more failed, nothing where none ran', () => {
     const running = (taskId: string, title: string, summary: ChangeSummary['checks']) =>
       task({ taskId, threadId: `th-${taskId}`, title, phase: 'running', step: 'implement', change: change({ checks: summary }) })
@@ -910,14 +936,15 @@ describe('a card of a change whose last work is still on its worker', () => {
   const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back. Ship and Merge wait for it.'
   const passed = change({ draft: false, checks: { outcome: 'passed', passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] } })
 
-  it('says it isn’t ready to accept, and why, with nothing to press until the work comes back', () => {
+  // #1380's card carried its worker's whole line under its pull request: why is the task's to say, once.
+  it('says it isn’t ready to accept, with nothing to press until the work comes back, and leaves why to the task', () => {
     const { unmount } = render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed }))} />)
     expect(screen.getByText('Ready to accept')).toBeTruthy()
     expect(screen.getByText('Accept and merge')).toBeTruthy()
     unmount()
     render(<BoardCard {...readyCardOf(task({ phase: 'ready', change: passed, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
-    expect(screen.getByText(away)).toBeTruthy()
+    expect(screen.queryByText(away)).toBeNull()
     expect(screen.queryByText('Accept and merge')).toBeNull()
   })
 
@@ -928,7 +955,7 @@ describe('a card of a change whose last work is still on its worker', () => {
     ships.unmount()
     const waits = render(<BoardCard {...readyCardOf(task({ ...held, notInWorkspace: away }))} />)
     expect(screen.getByText('Not ready to accept')).toBeTruthy()
-    expect(screen.getByText(away)).toBeTruthy()
+    expect(screen.queryByText(away)).toBeNull()
     expect(screen.queryByText('Ship')).toBeNull()
     waits.unmount()
     render(<BoardCard {...readyCardOf(task({ phase: 'ready', kind: 'plain', notInWorkspace: away }))} />)

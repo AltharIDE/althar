@@ -122,13 +122,28 @@ describe('who leads a conversation', () => {
 
 describe('what a conversation’s composer gives back', () => {
   const DRAFT = 'thread:th-composer'
-  const composing = (said: (words: string) => Promise<boolean>) => {
+  const composing = (
+    said: (words: string) => Promise<boolean>,
+    client: Client = fakeClient().client,
+    session: SessionSummary | null = held,
+    agentId: string | null = session?.agentId ?? null,
+  ) => {
     const handOver = vi.fn(async () => true)
-    const view = renderHook(() => {
-      const images = useAttachments(DRAFT, fakeHost())
-      const lead = useLead(held, async () => true)
-      return useComposer(DRAFT, images, lead, { takeBack: () => true, sendQueuedNow: () => undefined, handOver })
-    })
+    const services = servicesFor(client)
+    const view = renderHook(
+      () => {
+        const images = useAttachments(DRAFT, fakeHost())
+        const lead = useLead(session, async () => true)
+        return useComposer(
+          DRAFT,
+          images,
+          lead,
+          { takeBack: () => true, sendQueuedNow: () => undefined, handOver },
+          { threadId: 'th-composer', session, agentId },
+        )
+      },
+      { wrapper: ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider> },
+    )
     const send = (now = false) =>
       act(async () =>
         view.result.current.submit(draftOf(DRAFT).text, now, {
@@ -164,6 +179,45 @@ describe('what a conversation’s composer gives back', () => {
     const back = draftOf(DRAFT)
     expect(back.files).toEqual([expect.objectContaining({ name: 'notes.txt' })])
     expect(back.dictated).toBe(true)
+  })
+
+  it('lists the skills and commands its agent has, and sends each picked as the agent names it, giving it back as written', async () => {
+    const listAgentCommands = vi.fn(async () => ({
+      started: true,
+      said: true,
+      commands: [
+        { name: 'review', said: '$review', description: 'Review the change', skill: true },
+        { name: 'init', said: '/init', skill: false },
+      ],
+    }))
+    const said = vi.fn(async (_words: string) => false)
+    const codexHeld = { ...held, agentId: 'codex', agentName: 'Codex' }
+    const { result, send } = composing(said, fakeClient({ listAgentCommands }).client, codexHeld)
+    await waitFor(() =>
+      expect(result.current.picks[0]?.picks.map((one) => `${one.group}: ${one.name}`)).toEqual([
+        'Skills: review',
+        'Codex’s commands: init',
+      ]),
+    )
+    expect(listAgentCommands).toHaveBeenCalledWith({ threadId: 'th-composer', agentId: 'codex' })
+    expect(result.current.picks[0]?.note).toBeUndefined()
+    act(() => setDraftText(DRAFT, '/review the change, then /init and/or /reviewer'))
+    await send()
+    expect(said).toHaveBeenCalledWith('$review the change, then /init and/or /reviewer')
+    await waitFor(() => expect(draftOf(DRAFT).text).toBe('/review the change, then /init and/or /reviewer'))
+  })
+
+  it('says its agent hasn’t started yet where the skills listed are those found in its folders', async () => {
+    const listAgentCommands = vi.fn(async () => ({
+      started: false,
+      said: false,
+      commands: [{ name: 'review', said: '/review', skill: true }],
+    }))
+    // No session on the thread: a new conversation, or one whose agent stopped. The picker's agent is asked for all the same.
+    const { result } = composing(async () => true, fakeClient({ listAgentCommands }).client, null, 'claude-code')
+    await waitFor(() => expect(result.current.picks[0]?.note).toBe('Claude Code hasn’t started yet. These are the skills in your folders.'))
+    expect(listAgentCommands).toHaveBeenCalledWith({ threadId: 'th-composer', agentId: 'claude-code' })
+    expect(result.current.picks[0]?.picks.map((one) => one.name)).toEqual(['review'])
   })
 
   it('leaves the composer empty once Althar has it', async () => {

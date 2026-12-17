@@ -1,8 +1,11 @@
 import { Dialog } from 'radix-ui'
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useControlled } from '../../lib/dom/controlled'
+import { useModalExit } from '../../lib/motion/leaveBehind'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import type { ImageRef, PictureSaved } from '../Shell/Shell'
@@ -10,12 +13,9 @@ import s from './Lightbox.module.css'
 import { recordingPoster } from './poster'
 import { savable, type SavePictureText, savePictureText, savingLooks, useSaving } from './SavePicture'
 
-export interface ImageViewText {
-  /** Said in the picture's place when it couldn't be shown. */
-  failed: string
-}
+export type ImageViewText = Words['kit']['thread']['imageView']
 
-export const imageViewText: ImageViewText = { failed: 'Couldn’t show this image' }
+export const imageViewText: ImageViewText = words.kit.thread.imageView
 
 export interface ImageViewProps {
   image: ImageRef
@@ -135,35 +135,9 @@ function Unshown({ image, className, text }: { image: ImageRef; className: strin
   )
 }
 
-export interface LightboxText {
-  play: string
-  pause: string
-  open: string
-  close: string
-  closeKey: string
-  previous: string
-  next: string
-  /** Where this one is among the set: 2 of 5. */
-  position: (n: number, of: number) => string
-  /** Announced as another one shows. */
-  moved: (name: string, n: number, of: number) => string
-  image: Partial<ImageViewText>
-  save: Partial<SavePictureText>
-}
+export type LightboxText = Words['kit']['thread']['lightbox'] & { image: Partial<ImageViewText>; save: Partial<SavePictureText> }
 
-export const lightboxText: LightboxText = {
-  play: 'Play recording',
-  pause: 'Pause recording',
-  open: 'Open in viewer',
-  close: 'Close',
-  closeKey: 'esc',
-  previous: 'Previous image',
-  next: 'Next image',
-  position: (n, of) => `${n} of ${of}`,
-  moved: (name, n, of) => `${name}, ${n} of ${of}`,
-  image: {},
-  save: {},
-}
+export const lightboxText: LightboxText = { ...words.kit.thread.lightbox, image: {}, save: {} }
 
 export interface LightboxProps {
   /** The images it can show: one, or the set it was opened from, such as a turn's screenshots. */
@@ -179,6 +153,25 @@ export interface LightboxProps {
   /** Saves the one showing, its full-size original, where the person chooses. Without it, there is no such button. */
   onSave?: (image: ImageRef) => Promise<PictureSaved>
   text?: Partial<LightboxText>
+}
+
+/**
+ * Tells the figure how tall its caption is, so the picture takes the height it
+ * leaves. Set on the element itself, a frame later: the picture's width follows,
+ * and the caption's with it, which the observer mustn't answer within one.
+ */
+const roomForCaption = (caption: HTMLElement) => {
+  if (typeof ResizeObserver === 'undefined') return undefined
+  let frame = 0
+  const watch = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => caption.parentElement?.style.setProperty('--caption', `${caption.offsetHeight}px`))
+  })
+  watch.observe(caption)
+  return () => {
+    cancelAnimationFrame(frame)
+    watch.disconnect()
+  }
 }
 
 /**
@@ -245,6 +238,8 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
     else return
     e.preventDefault()
   }
+  // As it unmounts it fades, quicker than it came.
+  const { scrim, box } = useModalExit(() => [{ opacity: 1 }, { opacity: 0 }], image !== undefined)
   if (image === undefined) return null
   return (
     <Dialog.Root
@@ -254,8 +249,10 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className={s.overlay} />
+        <Dialog.Overlay ref={scrim} className={s.overlay} data-fade="" />
         <Dialog.Content
+          ref={box}
+          data-fade=""
           className={cx('ch-root', s.dialog)}
           aria-describedby={undefined}
           onKeyDown={onKeyDown}
@@ -283,10 +280,17 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
                 onSize={(width, height) => setMeasured({ src: image.src, width, height })}
               />
             </div>
-            <figcaption className={s.caption}>
-              <Dialog.Title className={s.name}>{image.label ?? image.name}</Dialog.Title>
-              {image.meta && <span className={s.meta}>{image.meta}</span>}
-              {several && <span className={s.position}>{t.position(shown + 1, count)}</span>}
+            <figcaption ref={roomForCaption} className={s.caption}>
+              <div className={s.words}>
+                {/* cut after three lines, so the whole of it is on hover */}
+                <Dialog.Title className={s.name} title={image.label ?? image.name}>
+                  {image.label ?? image.name}
+                </Dialog.Title>
+                <div className={s.facts}>
+                  {image.meta && <span className={s.meta}>{image.meta}</span>}
+                  {several && <span className={s.position}>{t.position(shown + 1, count)}</span>}
+                </div>
+              </div>
               <span className={s.actions}>
                 {image.animated && (
                   <ActionButton

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
 import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
+import { locale, words } from '@althar/words'
 import { Effect, Option, Schema } from 'effect'
 import {
   app,
@@ -97,12 +98,13 @@ export const startWorkspaceConnections = ({
   const children = new Map<Electron.UtilityProcess, Promise<void>>()
   let processes = 0
   const fork = () => {
-    if (processes >= 24) throw new Error('Several workspace connections are closing. Try again shortly.')
+    if (processes >= 24) throw new Error(words.main.app.workspaceConnections.severalClosing)
     const child = utilityProcess.fork(entry, [], {
       serviceName: 'Althar workspace connection',
       stdio: 'pipe',
       env: {
         ...sshEnvironment(process.env),
+        ALTHAR_LOCALE_IN_USE: locale,
         ...(process.env.FLATPAK_ID === undefined ? {} : { FLATPAK_ID: process.env.FLATPAK_ID }),
         ...(sshTools() === undefined ? {} : { ALTHAR_SSH_TOOLS: sshTools() }),
       },
@@ -134,7 +136,7 @@ export const startWorkspaceConnections = ({
   let keyChanges: Promise<unknown> = Promise.resolve()
   let queuedKeyChanges = 0
   const changingKey = <A>(change: () => Promise<A>): Promise<A> => {
-    if (queuedKeyChanges >= 16) return Promise.reject(new Error('Workspace connections are busy. Try again shortly.'))
+    if (queuedKeyChanges >= 16) return Promise.reject(new Error(words.main.app.workspaceConnections.busy))
     queuedKeyChanges++
     const next = keyChanges.then(change).finally(() => {
       queuedKeyChanges--
@@ -162,9 +164,9 @@ export const startWorkspaceConnections = ({
     store,
     pair: async (value, name, signal) => {
       const code = decodePairingCode(value.trim())
-      if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
+      if (code.expiresAt <= Date.now()) throw new Error(words.main.app.workspaceConnections.codeExpired)
       const used = (await controller.wanted()).ids
-      if (signal.aborted) throw new Error('Pairing was cancelled.')
+      if (signal.aborted) throw new Error(words.main.app.workspaceConnections.pairingCancelled)
       const pending = await credentials.pending(
         createHash('sha256')
           .update(JSON.stringify(['althar.client.pairing', code.workspaceId, code.tlsKeyPin, code.token]))
@@ -172,7 +174,13 @@ export const startWorkspaceConnections = ({
         code.expiresAt,
         used,
       )
-      const target = await pairWorkspaceProcess(fork, value.trim(), pending.key, hostname().slice(0, 120) || 'Althar desktop', signal)
+      const target = await pairWorkspaceProcess(
+        fork,
+        value.trim(),
+        pending.key,
+        hostname().slice(0, 120) || words.main.app.workspaceConnections.computerName,
+        signal,
+      )
       return savedWorkspace({ id: pending.id, name, workspaceId: code.workspaceId, https: target })
     },
     inspect: (target, signal) => inspectWorkspaceProcess(fork, target, signal),
@@ -211,16 +219,16 @@ export const startWorkspaceConnections = ({
   })
   answer('althar:workspaces-pairing-info', (event, value: unknown) => {
     owner(event)
-    if (typeof value !== 'string') throw new Error('Paste a pairing code from the host.')
+    if (typeof value !== 'string') throw new Error(words.main.app.workspaceConnections.pasteCode)
     const code = decodePairingCode(value.trim())
-    if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
+    if (code.expiresAt <= Date.now()) throw new Error(words.main.app.workspaceConnections.codeExpired)
     return { origin: code.origin, workspaceId: code.workspaceId, expiresAt: code.expiresAt, relayed: (code.relays?.length ?? 0) > 0 }
   })
   answer('althar:workspaces-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
   const currentHttpsWorkspace = (caller: number) => {
     const state = controller.state(caller)
     if (state.current.kind !== 'https' || state.connection !== 'connected' || state.current.workspace.https === undefined)
-      throw new Error('Open the workspace through its paired HTTPS connection first.')
+      throw new Error(words.main.app.workspaceConnections.openPaired)
     return { workspace: state.current.workspace, target: state.current.workspace.https }
   }
   const withApprovalPage = async (
@@ -232,13 +240,14 @@ export const startWorkspaceConnections = ({
     ) => Promise<{ url: string; wait?: Effect.Effect<void, unknown> }>,
   ) => {
     const { workspace, target } = currentHttpsWorkspace(caller)
-    if (approvals.has(caller)) throw new Error('Finish the security-key confirmation already open in your browser.')
+    if (approvals.has(caller)) throw new Error(words.main.app.workspaceConnections.confirmationOpen)
     const abort = new AbortController()
     approvals.set(caller, abort)
     try {
       const key = await credentials.load(workspace.id)
       const { url, wait } = await prepare(key, target, abort.signal)
-      if (abort.signal.aborted || currentHttpsWorkspace(caller).target !== target) throw new Error('This workspace connection changed.')
+      if (abort.signal.aborted || currentHttpsWorkspace(caller).target !== target)
+        throw new Error(words.main.app.workspaceConnections.connectionChanged)
       await shell.openExternal(url)
       if (wait !== undefined) await Effect.runPromise(wait, { signal: abort.signal })
     } finally {
@@ -284,7 +293,7 @@ export const startWorkspaceConnections = ({
   answer('althar:workspaces-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
   answer('althar:workspaces-forget', (event, id: unknown) => {
     const caller = owner(event)
-    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved workspace to forget.')
+    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error(words.main.app.workspaceConnections.chooseForget)
     return changingKey(async () => {
       const workspace = (await store.list()).find((one) => one.id === id)
       await controller.forget(caller, id)
@@ -307,7 +316,7 @@ export const startWorkspaceConnections = ({
   })
   answer('althar:workspaces-restore', (event, id: unknown) => {
     const caller = owner(event)
-    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved workspace to restore.')
+    if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error(words.main.app.workspaceConnections.chooseRestore)
     return changingKey(async () => {
       const held = forgottenKeys.get(id)
       if (held !== undefined) await held.restore()
@@ -336,13 +345,13 @@ export const startWorkspaceConnections = ({
   })
   answer('althar:workspaces-set-up', (event, target: unknown) => {
     owner(event)
-    if (!canSetUp()) throw new Error('Set the workspace up by hand, then connect to it over SSH or with a pairing code.')
+    if (!canSetUp()) throw new Error(words.main.app.workspaceConnections.setUpByHand)
     setups.start(workspaceTarget(target))
   })
   answer('althar:workspaces-setup-act', (event, action: unknown) => {
     owner(event)
     if (action !== 'trust' && action !== 'stop' && action !== 'resume' && action !== 'upload' && action !== 'dismiss')
-      throw new Error('Choose what to do with the setup.')
+      throw new Error(words.main.app.workspaceConnections.chooseSetupAction)
     void setups.act(action).catch(() => undefined)
   })
   // A window's workspace, over SSH, updated by its own updater; the window reconnects once it answers.
@@ -358,8 +367,7 @@ export const startWorkspaceConnections = ({
   })
   const sshWorkspace = (event: IpcMainInvokeEvent) => {
     const { current } = controller.state(owner(event))
-    if (current.kind !== 'ssh' || current.workspace.ssh === undefined)
-      throw new Error('Only a workspace reached over SSH updates from its window.')
+    if (current.kind !== 'ssh' || current.workspace.ssh === undefined) throw new Error(words.main.app.workspaceConnections.onlySsh)
     return current.workspace
   }
   answer('althar:workspaces-update', (event, accept: unknown) =>
@@ -383,7 +391,7 @@ export const startWorkspaceConnections = ({
       return { newest: await news.newest }
     } catch (error) {
       log(`The newest host release couldn’t be found: ${error instanceof Error ? error.message : String(error)}`)
-      throw new Error('Couldn’t find out the newest host release.')
+      throw new Error(words.main.app.workspaceConnections.releaseUnknown)
     }
   })
   answer('althar:workspaces-cancel', (event) => controller.cancel(owner(event)))
@@ -448,9 +456,7 @@ export const startWorkspaceConnections = ({
         controller.disconnected(
           id,
           generation,
-          workspace.https === undefined
-            ? undefined
-            : 'The connection could not start. Unlock the system keyring or pair this workspace again.',
+          workspace.https === undefined ? undefined : words.main.app.workspaceConnections.couldNotStart,
         )
       }
     })
@@ -459,11 +465,11 @@ export const startWorkspaceConnections = ({
   const previewPort = async (owner: number, signal: AbortSignal): Promise<Electron.MessagePortMain> => {
     const { current, connection, identity } = controller.state(owner)
     if (current.kind === 'local' || connection !== 'connected' || identity === undefined)
-      throw new Error('Reconnect to the workspace to open its preview.')
+      throw new Error(words.main.app.workspaceConnections.reconnectForPreview)
     const { workspace } = current
     const key = workspace.https === undefined ? undefined : await credentials.load(workspace.id)
     signal.throwIfAborted()
-    if (controller.state(owner).identity !== identity) throw new Error('The workspace connection changed.')
+    if (controller.state(owner).identity !== identity) throw new Error(words.main.app.workspaceConnections.workspaceChanged)
     const { port1, port2 } = new MessageChannelMain()
     return new Promise((resolve, reject) => {
       try {
@@ -479,7 +485,7 @@ export const startWorkspaceConnections = ({
                 reported.deviceId !== identity.deviceId ||
                 reported.role !== identity.role
               )
-                throw new Error('The preview opened on a different workspace connection.')
+                throw new Error(words.main.app.workspaceConnections.previewElsewhere)
               resolve(port2)
             },
             disconnected: (problem) => {
@@ -652,6 +658,8 @@ export const startWorkspaceConnections = ({
     previewPort,
     /** A picture the workspace keeps, by its digest: what main serves a window on the workspace (pictures.ts). */
     readPicture: pictures.read,
+    /** A piece of a file one of the workspace's threads shows, for the window's viewer. */
+    readPiece: pictures.piece,
     stopAll: async () => {
       controller.stopping()
       pictures.stop()

@@ -68,6 +68,8 @@ export type Place =
   | { readonly place: 'devices' }
   /** Finished tasks' folders. */
   | { readonly place: 'folders' }
+  /** A project's merged work by day, which its settings show. */
+  | { readonly place: 'pulse'; readonly projectId: string }
 
 /** What moves a project's board: a task's card, and the project itself. */
 const BOARD = new Set(['card', 'project'])
@@ -120,6 +122,8 @@ export const touches = (change: Touching): ReadonlyArray<Place> => {
   if (threadId !== null) of({ place: 'thread', threadId })
   if (projectId !== null) {
     if (BOARD.has(kind)) of({ place: 'board', projectId })
+    // Its merged work by day, which a task merging changes.
+    if (kind === 'card') of({ place: 'pulse', projectId })
     if (REPOSITORIES.has(kind)) of({ place: 'repositories', projectId })
     if (kind === 'project') of({ place: 'tracker', projectId })
     if (kind === 'policy') of({ place: 'rules', projectId })

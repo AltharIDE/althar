@@ -7,6 +7,7 @@ import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { type RelayKey, relayKey, type RelayLinkEvent } from '@althar/transport-node'
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's workspace
@@ -69,14 +70,6 @@ const KEY = 'relay-key.json'
 const RETRY_FIRST = Duration.seconds(5)
 const RETRY_MOST = Duration.minutes(5)
 const PAUSED_AGAIN = Duration.hours(1)
-
-const CLOUD_UNREACHED = 'Althar couldn’t reach Althar Cloud for this computer’s pass. It keeps trying.'
-const RELAY_UNREACHED = 'Althar’s relay can’t be reached from this network. It keeps trying.'
-const REFUSED = 'Althar Cloud refused this computer’s pass. Turn it off and on again, or sign in again.'
-const ANOTHER_ACCOUNT = 'This computer’s relay belongs to another Althar account. Sign in with that account to use it here.'
-const TOO_MANY_COMPUTERS = 'Your account reaches 20 computers from anywhere already. Turn it off on one you don’t use, then try again.'
-const TOO_MANY_KEYS = 'This account made too many new relay keys today. Try again tomorrow.'
-const KEYS_PAUSED = 'New relay keys are paused for a while at Althar Cloud. It keeps trying, and goes on by itself.'
 
 /** What is kept of the relay: whether the person wants it (unsaid: on, as signing in turns it on), and whether it ever linked. */
 interface Kept {
@@ -164,12 +157,12 @@ const refusedAs = ({ reason, status }: { readonly reason: string | null; readonl
   if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
     return { on: true, state: 'signed_out', why: 'lapsed' }
   if (reason === 'home_removed' || reason === 'unknown_actor') return { on: true, state: 'signed_out', why: 'removed' }
-  if (reason === 'too_many_computers') return { on: true, state: 'stopped', problem: TOO_MANY_COMPUTERS }
-  if (reason === 'too_many_key_changes') return { on: true, state: 'stopped', problem: TOO_MANY_KEYS }
-  if (reason === 'not_found') return { on: true, state: 'stopped', problem: ANOTHER_ACCOUNT }
-  return { on: true, state: 'stopped', problem: REFUSED }
+  if (reason === 'too_many_computers') return { on: true, state: 'stopped', problem: said().relay.tooManyComputers }
+  if (reason === 'too_many_key_changes') return { on: true, state: 'stopped', problem: said().relay.tooManyKeys }
+  if (reason === 'not_found') return { on: true, state: 'stopped', problem: said().relay.anotherAccount }
+  return { on: true, state: 'stopped', problem: said().relay.refused }
 }
-const STOPPED: Standing = { on: true, state: 'stopped', problem: REFUSED }
+const refusedStanding = (): Standing => ({ on: true, state: 'stopped', problem: said().relay.refused })
 
 /** How a link's event leaves the relay standing, where it changes it. */
 export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null => {
@@ -181,7 +174,7 @@ export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null =>
     case 'draining':
       return { on: true, state: 'connecting' }
     case 'unreachable':
-      return { on: true, state: 'connecting', problem: RELAY_UNREACHED }
+      return { on: true, state: 'connecting', problem: said().relay.relayUnreached }
     case 'displaced':
       return 'copied'
     default:
@@ -257,9 +250,9 @@ export const relayIn = (
               key = yield* relayKeyFor(profile, true)
               continue
             }
-            return meant === 'register' || meant === 'fresh' ? STOPPED : meant
+            return meant === 'register' || meant === 'fresh' ? refusedStanding() : meant
           }
-          return STOPPED
+          return refusedStanding()
         })
         if (kept.registered !== key.publicKey) {
           const registered = yield* register
@@ -276,9 +269,9 @@ export const relayIn = (
             if (registered !== true) return registered
             continue
           }
-          return meant === 'register' || meant === 'fresh' ? STOPPED : meant
+          return meant === 'register' || meant === 'fresh' ? refusedStanding() : meant
         }
-        return STOPPED
+        return refusedStanding()
       })
 
     /** Gets a pass and links, trying again while the cloud can't be reached; stands as it goes. */
@@ -292,7 +285,11 @@ export const relayIn = (
         while (got === undefined) {
           const answer = yield* passFor(made)
           if (answer === 'retry' || answer === 'paused') {
-            yield* stand({ on: true, state: 'connecting', problem: answer === 'paused' ? KEYS_PAUSED : CLOUD_UNREACHED })
+            yield* stand({
+              on: true,
+              state: 'connecting',
+              problem: answer === 'paused' ? said().relay.keysPaused : said().relay.cloudUnreached,
+            })
             // Paused new keys clear as revoked passes age out, over days: asked again each hour, not each few minutes.
             yield* Effect.sleep(answer === 'paused' ? PAUSED_AGAIN : wait)
             wait = Duration.min(Duration.times(wait, 2), RETRY_MOST)

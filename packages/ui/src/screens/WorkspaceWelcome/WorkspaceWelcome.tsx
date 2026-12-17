@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { type Words, words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { device } from '../../foundations/device'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
@@ -112,187 +114,9 @@ export const olderLine = (t: Pick<WorkspaceWelcomeText, 'older' | 'unreleased'>,
 /** A way a new project's code comes in: `here`, one of this computer's projects, cloned on the workspace. */
 export type WorkspaceDoor = 'clone' | 'here' | 'folder' | 'fresh'
 
-export interface WorkspaceWelcomeText {
-  label: string
-  pages: { workspace: string; ready: string; projects: string }
-  track: string
-  /** Read out as a page comes up. */
-  page: (at: number, of: number, title: string) => string
-  skip: string
-  skipLabel: string
-  back: string
-  next: string
-  open: string
-  thisIs: (name: string) => string
-  workspaceLine: string
-  cores: string
-  memory: string
-  free: string
-  gb: string
-  of: (size: string) => string
-  unknown: string
-  readyTitle: (name: string) => string
-  readyLine: (name: string) => string
-  readyLabel: (name: string) => string
-  checking: string
-  signedOut: string
-  /** Its sign-in, started in Settings. */
-  signIn: string
-  signInLabel: (agent: string, workspace: string) => string
-  /** A code host it isn't connected to, and its press. */
-  notConnected: string
-  connect: string
-  connectLabel: (host: string, workspace: string) => string
-  missing: string
-  copy: string
-  copyLabel: (name: string) => string
-  copied: string
-  guide: string
-  welcomeTo: string
-  arrivalLine: (name: string) => string
-  doors: string
-  clone: { title: string; line: string }
-  /** This computer's projects, each cloned on the workspace from where its code is. */
-  here: { title: string; line: (name: string) => string }
-  folder: { title: (name: string) => string; line: (found: number | 'failed' | null, name: string) => string }
-  fresh: { title: string; line: (name: string) => string }
-  older: (name: string) => string
-  /** Over a newer release's update, for a workspace whose agents and code hosts can't be set up from here yet. */
-  behind: (name: string) => string
-  /** Where no published release makes projects from a window yet. */
-  unreleased: { arrival: (name: string) => string; title: string; line: (name: string) => string }
-  /** While the newest release is looked for. */
-  looking: string
-  updateLabel: (name: string) => string
-  update: {
-    /** What the update brings, over what pressing it does. */
-    title: string
-    line: (name: string) => string
-    press: (name: string) => string
-    running: (name: string) => string
-    steps: { getting: string; restarting: (name: string) => string; reconnecting: string }
-    /** Tasks running on the workspace, which its restart stops. */
-    busy: (count: number, name: string) => string
-    /** Asked before an update that stops them. */
-    stop: (count: number) => string
-    stopLine: (name: string) => string
-    anyway: string
-    /** Asked before a release that moves the workspace's data to a new format. */
-    moves: {
-      title: (name: string, to: string) => string
-      line: (name: string, from: string, busy: number) => string
-      press: string
-    }
-    cancel: string
-    failed: (name: string) => string
-    tryAgain: string
-    reconnect: string
-    /** Where the window can't run it: updated there, then looked at again. */
-    there: (name: string) => string
-    thereLine: string
-    checkAgain: string
-    /** Opens the command, run on the workspace by hand: where the window tried and couldn't, and where it can't. */
-    byHand: (name: string) => string
-    how: string
-  }
-  /** Under the update command, where the window can't be sure it's how the workspace was installed. */
-  updateUnsure: (name: string, installed: 'custom' | 'unknown') => string
-  copyUpdate: string
-}
+export type WorkspaceWelcomeText = ReturnType<Words['kit']['screens']['workspaceWelcome']>
 
-export const workspaceWelcomeText: WorkspaceWelcomeText = {
-  label: 'Welcome',
-  pages: { workspace: 'The workspace', ready: 'What it has', projects: 'Projects' },
-  track: 'Pages',
-  page: (at, of, title) => `Page ${at} of ${of}: ${title}`,
-  skip: 'Skip',
-  skipLabel: 'Skip the tour',
-  back: 'Back',
-  next: 'Next',
-  open: 'Continue',
-  thisIs: (name) => `This is ${name}`,
-  workspaceLine: `Tasks you start in this window run on it, and keep going with ${device.this} closed.`,
-  cores: 'Cores',
-  memory: 'Memory',
-  free: 'Free',
-  gb: 'GB',
-  of: (size) => `GB of ${size}`,
-  unknown: '–',
-  readyTitle: (name) => `What ${name} has`,
-  readyLine: (name) => `Its agents sign in on ${name} itself, as in a terminal there. Nothing comes over from ${device.this}.`,
-  readyLabel: (name) => `On ${name}`,
-  checking: 'Checking…',
-  signedOut: 'Signed out',
-  signIn: 'Sign in',
-  signInLabel: (agent, workspace) => `Sign ${agent} in on ${workspace}`,
-  notConnected: 'Not connected',
-  connect: 'Connect',
-  connectLabel: (host, workspace) => `Connect ${host} on ${workspace}`,
-  missing: 'Not installed',
-  copy: 'Copy',
-  copyLabel: (name) => `Copy ${name}’s sign-in command`,
-  copied: 'Copied',
-  guide: 'How to install',
-  welcomeTo: 'Welcome to',
-  arrivalLine: (name) => `Bring it a project. Its tasks run on ${name}, and keep going with ${device.this} asleep.`,
-  doors: 'Ways in',
-  clone: { title: 'Clone a repository', line: 'From GitHub, GitLab or any address' },
-  here: { title: `From ${device.this}`, line: (name) => `One of its projects, cloned on ${name}` },
-  folder: {
-    title: (name) => `A folder on ${name}`,
-    line: (found, name) =>
-      found === null
-        ? 'Looking…'
-        : found === 'failed'
-          ? `Couldn’t look on ${name} just now`
-          : found === 1
-            ? `1 repository found on ${name}`
-            : `${found} repositories found on ${name}`,
-  },
-  fresh: { title: 'Start empty', line: (name) => `A new repository, made on ${name}` },
-  older: (name) => `${name} runs an older Althar. Once it’s updated, you can bring it projects from here.`,
-  behind: (name) => `Update ${name} to sign its agents in and connect GitHub or GitLab from here.`,
-  unreleased: {
-    arrival: (name) => `${name} runs an Althar host from before projects could be made from here.`,
-    title: 'No newer release yet',
-    line: (name) => `The next Althar host release brings it. Once it’s out, update ${name} here.`,
-  },
-  looking: 'Looking for the newest release',
-  updateLabel: (name) => `Updating ${name}`,
-  update: {
-    title: 'The newest Althar',
-    line: (name) => `${name} restarts once, in a minute or two.`,
-    press: (name) => `Update ${name}`,
-    running: (name) => `Updating ${name}`,
-    steps: { getting: 'Getting the new release', restarting: (name) => `Restarting ${name}`, reconnecting: 'Reconnecting' },
-    busy: (count, name) => `${count === 1 ? '1 task is' : `${count} tasks are`} running on ${name}. They stop while it restarts.`,
-    stop: (count) => (count === 1 ? 'Stop the running task?' : `Stop ${count} running tasks?`),
-    stopLine: (name) => `${name} restarts to update, and its running tasks stop with it.`,
-    anyway: 'Update anyway',
-    moves: {
-      title: (name, to) => `Update ${name} to ${to}?`,
-      line: (name, from, busy) =>
-        busy === 0
-          ? `Its data moves to a new format, with a snapshot kept. ${name} can’t go back to ${from} after.`
-          : `Its data moves to a new format, with a snapshot kept. ${busy === 1 ? 'Its running task stops' : `Its ${busy} tasks stop`}, and it can’t go back to ${from}.`,
-      press: 'Update',
-    },
-    cancel: 'Cancel',
-    failed: (name) => `Couldn’t update ${name}`,
-    tryAgain: 'Try again',
-    reconnect: 'Reconnect',
-    there: (name) => `Update it on ${name}`,
-    thereLine: 'Then check again here.',
-    checkAgain: 'Check again',
-    byHand: (name) => `Update it on ${name} yourself`,
-    how: 'How to update it',
-  },
-  updateUnsure: (name, installed) =>
-    installed === 'custom'
-      ? `That’s the launcher this window connects with. If it runs ${name} from a source checkout, pull and rebuild there instead.`
-      : `That’s for a workspace Althar installed. If you set ${name} up another way, update it that way.`,
-  copyUpdate: 'Copy the update command',
-}
+export const workspaceWelcomeText: WorkspaceWelcomeText = words.kit.screens.workspaceWelcome(device.this)
 
 export interface WorkspaceWelcomeProps {
   /** The workspace, by its name: runner-1. */
@@ -366,9 +190,9 @@ const theirs = (target: EventTarget | null) =>
   target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]') !== null
 
 const gigabytes = (bytes: number, base: number) => Math.round(bytes / base ** 3)
-const sizeOf = (bytes: number) => {
+const sizeOf = (bytes: number, t: WorkspaceWelcomeText) => {
   const gb = gigabytes(bytes, 1000)
-  return gb >= 1000 ? `${(gb / 1000).toFixed(gb >= 10_000 ? 0 : 1).replace(/\.0$/, '')} TB` : String(gb)
+  return gb >= 1000 ? t.terabytes((gb / 1000).toFixed(gb >= 10_000 ? 0 : 1).replace(/\.0$/, '')) : String(gb)
 }
 
 /**
@@ -631,7 +455,7 @@ export function WorkspaceWelcome({
       </main>
     )
 
-  const title = page === 0 ? t.thisIs(name) : page === 1 ? t.readyTitle(name) : `${t.welcomeTo} ${name}`
+  const title = page === 0 ? t.thisIs(name) : page === 1 ? t.readyTitle(name) : t.welcomeWorkspace(name)
   return (
     <main ref={stage} className={cx(s.stage, s.touring, className)} data-morph-root aria-labelledby={titleId}>
       <div className={s.light} aria-hidden="true">
@@ -756,7 +580,7 @@ function WorkspaceFacts({
     {
       what: t.free,
       value: machine?.disk == null ? t.unknown : String(gigabytes(machine.disk.free, 1000)),
-      ...(machine?.disk == null ? {} : { unit: t.of(sizeOf(machine.disk.size)) }),
+      ...(machine?.disk == null ? {} : { unit: t.of(sizeOf(machine.disk.size, t)) }),
     },
   ]
   const agents = (needs ?? []).filter((one) => one.state === 'ready' && one.brand !== undefined)
@@ -789,6 +613,7 @@ function WorkspaceFacts({
         </dl>
         <p className={s.tools}>
           {machine !== null && <span>{machine.system}</span>}
+          {/* oxlint-disable-next-line althar/worded -- git, by its own name, and its version */}
           {git != null && <span>git {git}</span>}
           {agents.map((one) => (
             <span key={one.id} data-ready>
@@ -990,7 +815,7 @@ function Arrival({
           id={titleId}
           tabIndex={-1}
           className={cx(s.display, s.arrivalTitle)}
-          aria-label={`${t.welcomeTo} ${name}`}
+          aria-label={t.welcomeWorkspace(name)}
           data-morph="title"
           data-morph-at="center"
         >

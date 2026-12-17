@@ -33,6 +33,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  bringsHome: false,
   sideBySide: false,
   detachedRuns: [],
   // A worker of version 1: each stream a connection of its own.
@@ -71,6 +72,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
     folderRuns: false,
     refPuts: false,
     keptHelpers: false,
+    fileParts: false,
   })),
 })
 

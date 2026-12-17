@@ -205,7 +205,7 @@ export const queriesKit = Effect.gen(function* () {
   const projectMovedAt = new Map<string, number>()
   /**
    * The commands that moved each task, or a project's own calls, by the task's or the project's id, in the order they
-   * did, with who sent each (0122): what the watcher's `card` names as its cause, so a client holding the press lets go
+   * did, with who sent each (0124): what the watcher's `card` names as its cause, so a client holding the press lets go
    * on the card it moved. Each is kept until a round of the watcher that read the feed past it has said its card.
    */
   const causedBy = new Map<string, Array<{ readonly cursor: number; readonly actorId: string; readonly commandId: string }>>()
@@ -279,7 +279,7 @@ export const queriesKit = Effect.gen(function* () {
     return held?.at ?? at
   })
 
-  const { forget, worktreesOf, gitOf, againstPullRequest, removedDiff } = worktreeFacts(instance)
+  const { forget, worktreesOf, gitOf, againstPullRequest, removedDiff, forkOf } = worktreeFacts(instance)
 
   const itemRows = (
     threadId: string,
@@ -392,7 +392,7 @@ export const queriesKit = Effect.gen(function* () {
         partOf: number
       }>`
         SELECT id, kind, product, ref, key, url, snapshot, listening, connection_id, part_of FROM external_links WHERE task_id = ${taskId}
-        ORDER BY created_at`
+        ORDER BY created_at, rowid`
       const issueRows = links.filter((link) => link.kind === 'issue')
       const issueRow = issueRows[0]
       const summaryOf = (issueRow: (typeof links)[number]): IssueSummary | null => {
@@ -499,7 +499,7 @@ export const queriesKit = Effect.gen(function* () {
                   LIMIT 1`
                     const held = pushing?.get(change.url)
                     const pictures = screenshots.get(change.url)
-                    const green = yield* whenGreenOf(change.url)
+                    const green = yield* whenGreenOf(change.url, taskId, `${change.prefix}${change.number}`)
                     const shown = {
                       ...change,
                       ...(held === undefined ? {} : { pushing: held }),
@@ -620,6 +620,7 @@ export const queriesKit = Effect.gen(function* () {
     worktreesOf,
     gitOf,
     removedDiff,
+    forkOf,
     itemRows,
     linksOf,
     pullRequestsOf,

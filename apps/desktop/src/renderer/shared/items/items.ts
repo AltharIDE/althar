@@ -1,5 +1,6 @@
 import type { AttachedFile, ConversationView, LineComment, Picture, ThreadItem } from '@althar/contracts'
 import { notifyManager } from '@tanstack/react-query'
+import { words } from '@althar/words'
 
 import { text as imagesText } from './images'
 import type { Streamed } from '../thread/thread'
@@ -8,7 +9,10 @@ import type { Streamed } from '../thread/thread'
 
 /** What went with a queued message, in words: "2 images", "1 file", "1 image, 2 files". */
 const attachedText = (images: number, files: number) =>
-  [...(images === 0 ? [] : [imagesText.attached(images)]), ...(files === 0 ? [] : [files === 1 ? '1 file' : `${files} files`])].join(', ')
+  words.app.conversation.items.attached([
+    ...(images === 0 ? [] : [imagesText.attached(images)]),
+    ...(files === 0 ? [] : [words.app.conversation.items.attachedFiles(files)]),
+  ])
 
 /** The ids the window gives what the person sent until the store's copy arrives. */
 const SENDING = 'sending:'

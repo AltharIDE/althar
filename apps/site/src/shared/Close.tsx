@@ -7,9 +7,6 @@ import { OS_NAME, OsMark } from './OsMark'
 import { BRAND, CLOSE } from '../content/home'
 import s from './Close.module.css'
 
-/** Where the shifts list lives. */
-const SHIFTS = '/shifts'
-
 /**
  * The download and the repository, as both developer pages end. The download
  * is the latest release's installer for the system the page is read on
@@ -114,7 +111,7 @@ export function Close() {
             <Logo size={20} className={s.logo} />
             {BRAND}
           </a>
-          <a href={SHIFTS}>Shifts</a>
+          <a href="/docs">Docs</a>
           <a href="/thesis">Thesis</a>
           <a href="/wallpaper">Wallpaper</a>
           <a href={LINKS.repo}>GitHub</a>

@@ -42,7 +42,8 @@ export const homeReads = (
 ) => {
   /**
    * Every project not archived, newest first: its work, its rules for accounts, and how much waits on the person in it.
-   * Or only `only`, as the feed sends a project that moved (objects.ts).
+   * Or only `only`, as the feed sends a project that moved (objects.ts). This computer's place for chats with no project is
+   * none of the person's projects, so it isn't one of them (`computerPlace`).
    */
   const projectsOf = (only: string | null) =>
     Effect.gen(function* () {
@@ -76,7 +77,7 @@ export const homeReads = (
         coalesce((SELECT json_extract(r.rules, '$.accounts.rotate') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1), ${NEW_PROJECT_DEFAULTS.rotateAccounts ? 1 : 0}) AS rotate_accounts,
         (SELECT json_extract(r.rules, '$.accounts.only') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1) AS only_accounts,
         (SELECT t.id FROM threads t WHERE t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}) AS coordinator_thread_id
-      FROM projects p WHERE p.archived_at IS NULL ${only === null ? sql`` : sql`AND p.id = ${only}`}
+      FROM projects p WHERE p.archived_at IS NULL AND p.kind = 'repository' ${only === null ? sql`` : sql`AND p.id = ${only}`}
       ORDER BY p.created_at DESC, p.id DESC`
       // What waits on the person in each, as its board counts it, from the cards the watcher keeps: none is worked out here.
       const { tasks, calls } = yield* waiting
@@ -214,11 +215,30 @@ export const homeReads = (
       })),
     } satisfies Waiting
   })
+  /** This device's place for the person's chats with no project, by its id: null on a home that keeps none. */
+  const computerPlace = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [place] = yield* sql<{ id: string }>`
+      SELECT id FROM projects WHERE kind = 'computer' AND device_id = ${instance.deviceId} AND archived_at IS NULL`
+    return place?.id ?? null
+  })
+
+  /** The tasks one person pinned in a project, latest first: theirs alone, never the task's. */
+  const pins = (actorId: string, projectId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql<{ taskId: string }>`
+        SELECT task_id FROM pins WHERE actor_id = ${actorId} AND project_id = ${projectId} ORDER BY pinned_at DESC, rowid DESC`
+      return rows.map((row) => row.taskId)
+    })
+
   const homes = sharing<Effect.Success<ReturnType<typeof home>>, Effect.Error<ReturnType<typeof home>>>()
 
   return {
     projects: run(onReaders(projects)),
     projectListed: (projectId: string) => run(onReaders(projectListed(projectId))),
+    computerPlace: run(onReaders(computerPlace)),
+    pins: (actorId, projectId) => run(onReaders(pins(actorId, projectId))),
     home: (since, deviceId, cached = false) =>
       run(onReaders(homes(`${since ?? ''} ${deviceId ?? ''} ${cached}`, home(since, deviceId, cached)))),
     // Read by Nudges as the feed grows, not by a screen: like the feed, it has nothing new until a write commits.

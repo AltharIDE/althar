@@ -584,6 +584,11 @@ command in a new console whose window is created hidden. The console programs
 the command starts share that console, even those that don't ask to be hidden,
 so none opens a window; a command started with no console at all
 (`CREATE_NO_WINDOW`) would have each of them open one.
+The keeper also tells whether a file Althar has opened is the one beneath a
+folder it is allowed in (`beneath`), walking there from the folder held open and
+through no link: agents change those folders as Althar reads them, and Node
+opens nothing from a held folder on Windows
+(`packages/runtime/src/kit/files/openBeneath.ts`).
 
 Cancellation is layered:
 
@@ -671,6 +676,7 @@ apps/
   site/
 packages/
   contracts/              # versioned client/runtime schemas
+  documents/              # reads files for the viewer, each engine in a worker
   domain/                 # entities, commands, policies, projections
   runtime/                # composition root, the workflow, Althar's tools
   persistence-sqlite/

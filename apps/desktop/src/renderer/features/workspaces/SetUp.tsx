@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { WORKSPACES_DOCS } from '../../shared/window/links'
 import { device } from '../../shared/words/device'
+import { inOrder } from '@althar/ui/lib'
 import { Icon } from '@althar/ui/foundations'
-import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Problem, Spinner } from '@althar/ui/primitives'
+import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Spinner } from '@althar/ui/primitives'
+import { SetupFailed, SetupHostKey, type SetupStepState, SetupSteps } from '@althar/ui/setup'
 import { Snippet } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
 import { SETUP_STEPS, type WorkspaceSetup, type WorkspacesHost, type SetupAction } from '../../../workspaces/workspaces'
 import { optionsOf, targetOf } from './ConnectWorkspace'
@@ -34,137 +37,137 @@ export interface Trouble {
   readonly other?: 'upload'
 }
 
-const LABELS = ['Reach the server', 'Look it over', 'Get althar-host', 'Make it a workspace', 'Start its service', 'Read its identity']
+const text = words.app.connections.setUp
 const JOURNAL = 'journalctl --user -u althar-host.service -n 60'
+const SSH_CONFIG = '~/.ssh/config'
+const PRINT_HOST_KEY = 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
 
 /** What stopped a setup, in words: what happened, what to do, and the command that does it. */
 export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
   const target = setup.target.target
   const host = hostOf(target)
   const port = setup.target.port === undefined ? '' : ` -p ${setup.target.port}`
+  const { troubles } = text
   switch (code) {
     case 'AuthFailed':
       return {
-        title: `The server turned down ${device.this}’s SSH keys.`,
-        body: (
-          <>
-            Add your key to it from a terminal here, then try again. Althar doesn’t use passwords; your SSH agent and{' '}
-            <Code>~/.ssh/config</Code> are used as they are.
-          </>
-        ),
+        title: troubles.authFailed.title(device.this),
+        body: inOrder(troubles.authFailed.body<ReactNode>(<Code key="config">{SSH_CONFIG}</Code>)),
         command: `ssh-copy-id${port} ${target}`,
         retry: true,
       }
     case 'Unreachable':
-    case 'Dropped':
+    case 'Dropped': {
+      const said = code === 'Dropped' ? troubles.dropped : troubles.unreachable
       return {
-        title: code === 'Dropped' ? `The connection to ${host} keeps dropping.` : `Althar couldn’t reach ${host} over SSH.`,
-        body:
-          code === 'Dropped'
-            ? 'What the server has done stays there, and Try again picks up from it.'
-            : 'Check the address, and that this logs in from a terminal here.',
+        title: said.title(host),
+        body: said.body,
         command: `ssh${port} ${target}`,
         retry: true,
       }
+    }
     case 'HostKeyChanged':
       return {
-        title: `${host}’s SSH key isn’t the one ${device.this} knows.`,
-        body: 'The server may have been rebuilt, or something is in the way. Check its key with your provider before you remove the old one.',
+        title: troubles.keyChanged.title(host, device.this),
+        body: troubles.keyChanged.body,
         command: `ssh-keygen -R ${host}`,
         retry: true,
       }
     case 'KeyScanFailed':
       return {
-        title: `Althar couldn’t read ${host}’s SSH key.`,
-        body: 'Log in once from a terminal here, which asks you to trust it, then try again.',
+        title: troubles.keyScan.title(host),
+        body: troubles.keyScan.body,
         command: `ssh${port} ${target}`,
         retry: true,
       }
     case 'UnsupportedOS':
     case 'UnsupportedArchitecture':
       return {
-        title: `${host} isn’t a 64-bit Linux server.`,
-        body: 'A workspace runs on 64-bit Linux, on Intel or Arm, with systemd.',
+        title: troubles.unsupported.title(host),
+        body: troubles.unsupported.body,
         retry: false,
       }
     case 'NoSystemd':
       return {
-        title: 'This server can’t keep a workspace running: it has no systemd.',
-        body: 'Usually a container. A workspace needs a Linux machine or VM with systemd, so it keeps running when you log out and comes back after a restart.',
+        title: troubles.noSystemd.title,
+        body: troubles.noSystemd.body,
         retry: false,
       }
     case 'NoUserManager':
       return {
-        title: 'This login has no systemd user session.',
-        body: 'A workspace runs as a user service. Log in as a regular user rather than through su or a container shell, then try again.',
+        title: troubles.noUserManager.title,
+        body: troubles.noUserManager.body,
         retry: true,
       }
     case 'NotEnoughDisk':
     case 'DiskUnavailable':
       return {
-        title: `${host} doesn’t have room for althar-host.`,
-        body: 'It needs about 500 MB free in your home folder there.',
+        title: troubles.disk.title(host),
+        body: troubles.disk.body,
         command: 'df -h ~',
         retry: true,
       }
     case 'NoRelease':
       return {
-        title: 'There’s no althar-host release to install yet.',
+        title: troubles.noRelease.title,
         body: (
           <>
-            <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
-              Set it up on the server by hand
-            </a>
-            , then connect to it here, over SSH or with a pairing code.
+            {inOrder(
+              troubles.noRelease.body<ReactNode>(
+                <a key="byHand" className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
+                  {troubles.noRelease.byHand}
+                </a>,
+              ),
+            )}
           </>
         ),
         retry: false,
       }
     case 'CannotDownload':
       return {
-        title: `${host} can’t download althar-host.`,
-        body: `Althar can send it from ${device.this} instead. It’s checked against Althar’s signature on the server either way.`,
+        title: troubles.cannotDownload.title(host),
+        body: troubles.cannotDownload.body(device.this),
         retry: true,
         other: 'upload',
       }
     case 'UploadFailed':
       return {
-        title: `althar-host couldn’t be sent from ${device.this}.`,
-        body: `Check ${device.this}’s connection, then try again.`,
+        title: troubles.uploadFailed.title(device.this),
+        body: troubles.uploadFailed.body(device.this),
         retry: true,
       }
     case 'SignatureMismatch':
     case 'ReleaseExtractionFailed':
     case 'ReleaseRejected':
       return {
-        title: 'The althar-host release didn’t check out against Althar’s signature.',
-        body: 'Nothing of it ran. Try again in a while; a release being published may be half there.',
+        title: troubles.badRelease.title,
+        body: troubles.badRelease.body,
         retry: true,
       }
     case 'KnownHostsUnwritable':
       return {
-        title: `Althar couldn’t keep ${host}’s key with your known hosts.`,
-        body: 'What it ran says why. Log in once from a terminal here, which asks you to trust it, then try again.',
+        title: troubles.knownHosts.title(host),
+        body: troubles.knownHosts.body,
         command: `ssh${port} ${target}`,
         retry: true,
       }
     case 'IdentityMismatch':
       return {
-        title: `${host} didn’t say which workspace it set up.`,
-        body: 'The server’s log says why. Try again picks up where it stopped.',
+        title: troubles.identity.title(host),
+        body: troubles.identity.body,
         command: JOURNAL,
         retry: true,
       }
     case 'LockHeld':
       return {
-        title: `Another setup is running on ${host}.`,
-        body: 'Try again in a moment to follow it.',
+        title: troubles.lockHeld.title(host),
+        body: troubles.lockHeld.body,
         retry: true,
       }
     case 'AccountConflict':
       return {
-        title: `${host} already has a user called althar that Althar didn’t make.`,
-        body: 'Log in as that user, or as another regular user, instead of root.',
+        title: troubles.accountConflict.title(host),
+        body: troubles.accountConflict.body,
         retry: false,
       }
     case 'DedicatedUserRequired':
@@ -174,17 +177,14 @@ export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
     case 'InvalidPublicKey':
     case 'NoPublicKey':
       return {
-        title: `Althar couldn’t make ${host} a user of its own, althar.`,
-        body:
-          code === 'NoPublicKey' || code === 'InvalidPublicKey'
-            ? 'It couldn’t tell which of your SSH keys logged you in. Load it into your SSH agent, or log in as a regular user.'
-            : 'Log in as a regular user instead of root, or make the user althar yourself.',
+        title: troubles.account.title(host),
+        body: code === 'NoPublicKey' || code === 'InvalidPublicKey' ? troubles.account.noKey : troubles.account.body,
         retry: true,
       }
     default:
       return {
-        title: `Setting up ${host} stopped at ${LABELS[setup.at]?.toLowerCase() ?? 'a step'}.`,
-        body: 'What it ran says why, and the server’s log has more. Try again picks up where it stopped.',
+        title: troubles.other.title(host, setup.at),
+        body: troubles.other.body,
         command: JOURNAL,
         retry: true,
       }
@@ -192,7 +192,7 @@ export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
 }
 
 type Phase = 'idle' | WorkspaceSetup['phase']
-type StepState = 'later' | 'now' | 'done' | 'failed'
+type StepState = SetupStepState
 
 /**
  * The setup as the dialog draws it: main's, shown as pressed at once (a press predicts what main does next, until main
@@ -320,14 +320,14 @@ export function InstallSteps({ install }: { install: Install }) {
     const facts = install.setup?.facts
     if (index === 0 && state === 'done') return install.target
     if (index === 1 && state === 'done' && facts !== undefined)
-      return `Linux · ${facts.arch} · systemd · ${Math.round(facts.freeKiB / 1_048_576)} GB free${install.own ? ' · made the user althar for it' : ''}`
-    if (index === 2 && state === 'now' && install.phase === 'reconnecting')
-      return 'Connection dropped. Reconnecting; it goes on there meanwhile'
-    if (index === 2 && state === 'now' && mb > 0)
-      return `${install.upload ? `Sending from ${device.this}` : 'Downloading'} · ${Math.round(install.progress * mb)} of ${mb} MB`
-    if (index === 2 && state === 'done' && install.version !== undefined)
-      return `${install.version}, signature checked${install.upload ? ', sent from here' : ''}`
-    if (index === 4 && state === 'done') return 'Starts with the server, restarts if it stops'
+      return text.facts(facts.arch, Math.round(facts.freeKiB / 1_048_576), install.own)
+    if (index === 2 && state === 'now' && install.phase === 'reconnecting') return text.dropped
+    if (index === 2 && state === 'now' && mb > 0) {
+      const done = Math.round(install.progress * mb)
+      return install.upload ? text.sending(device.this, done, mb) : text.downloading(done, mb)
+    }
+    if (index === 2 && state === 'done' && install.version !== undefined) return text.checked(install.version, install.upload)
+    if (index === 4 && state === 'done') return text.starts
     return null
   }
   return (
@@ -335,73 +335,54 @@ export function InstallSteps({ install }: { install: Install }) {
       {install.phase === 'stopped' && (
         <p className={s.resumeNote}>
           <Icon name="info" size={12} />
-          Setting up {install.host} stopped partway. Nothing’s lost: it picks up where it got to.
+          {text.stoppedPartway(install.host)}
         </p>
       )}
-      <ol className={s.steps} aria-live="polite" aria-label={`Setting up ${install.target}`}>
-        {SETUP_STEPS.map((step, index) => {
+      <SetupSteps
+        label={text.settingUp(install.target)}
+        steps={SETUP_STEPS.map((_step, index) => {
           const state = install.stepState(index)
-          const said = detail(index, state)
-          return (
-            <li key={step} data-state={state}>
-              <span className={s.tick}>
-                {state === 'done' ? (
-                  <Icon name="check" size={10} />
-                ) : state === 'failed' ? (
-                  <Icon name="close" size={10} />
-                ) : state === 'now' && install.phase === 'trust' ? (
-                  <Icon name="lock" size={10} />
-                ) : state === 'now' ? (
-                  <Spinner size="small" />
-                ) : null}
-              </span>
-              <span className={s.stepWords}>
-                <span className={s.stepLabel}>{LABELS[index]}</span>
-                {said !== null && <span className={s.stepDetail}>{said}</span>}
-                {index === 2 && state === 'now' && mb > 0 && (
-                  <span className={s.bar} data-paused={install.phase === 'reconnecting' || undefined}>
-                    <span style={{ transform: `scaleX(${install.progress})` }} />
-                  </span>
-                )}
+          return {
+            label: text.steps[index],
+            state,
+            asks: install.phase === 'trust',
+            detail: detail(index, state),
+            progress:
+              index === 2 && state === 'now' && mb > 0
+                ? { fraction: install.progress, paused: install.phase === 'reconnecting' }
+                : undefined,
+            children: (
+              <>
                 {state === 'now' && install.phase === 'trust' && install.hostKey !== undefined && (
-                  <AskCard icon="lock" kicker="First time on this server" what={`Is this ${install.host}’s key?`} className={s.ask}>
-                    <span className={s.fingerprint}>
-                      <code>{install.hostKey.fingerprint}</code>
-                      <CopyButton value={install.hostKey.fingerprint} ghost />
-                    </span>
-                    <span className={s.note}>
-                      On the server, <Code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</Code> prints it. Your provider’s console shows
-                      it too.
-                    </span>
-                  </AskCard>
+                  <SetupHostKey kicker={text.firstTime} what={text.isKey(install.host)} fingerprint={install.hostKey.fingerprint}>
+                    {inOrder(text.printsKey<ReactNode>(<Code key="keygen">{PRINT_HOST_KEY}</Code>))}
+                  </SetupHostKey>
                 )}
                 {state === 'failed' && install.problem !== null && <Failed problem={install.problem} />}
                 {index === 5 && state === 'failed' && install.problem === null && install.phase === 'done' && install.stranger && (
                   <Failed
                     problem={{
-                      title: `${install.target} reaches another workspace than the one Althar set up.`,
-                      body: 'Its SSH config may send it elsewhere. Check where it logs in, then read its identity again.',
+                      title: text.stranger.title(install.target),
+                      body: text.stranger.body,
                       command: `ssh -G ${install.target} | grep -E '^(user|hostname|port) '`,
                       retry: true,
                     }}
                   />
                 )}
                 {index === 5 && state === 'failed' && install.problem === null && install.phase === 'done' && !install.stranger && (
-                  <Problem as="span" size="small">
-                    Set up, but its identity couldn’t be read yet.
-                  </Problem>
+                  <SetupFailed title={text.identityUnread} />
                 )}
-              </span>
-            </li>
-          )
+              </>
+            ),
+          }
         })}
-      </ol>
+      />
       {install.warning !== undefined && install.at >= 4 && <LeftToDo command={install.warning} />}
       {install.log.length > 0 && (
         <Disclosure>
           <DisclosureTrigger>
             <button type="button" className={s.more}>
-              What it ran <Caret />
+              {text.ran} <Caret />
             </button>
           </DisclosureTrigger>
           <Fold bleed={false}>
@@ -418,27 +399,16 @@ export function InstallSteps({ install }: { install: Install }) {
   )
 }
 
-/** Where a step failed, under it: the kit's Problem, what to do, and the command that does it. */
+/** Where a step failed, under it: what happened, what to do, and the command that does it. */
 function Failed({ problem }: { problem: Trouble }) {
-  return (
-    <span className={s.failed}>
-      <Problem as="span" size="small">
-        {problem.title}
-      </Problem>
-      <span className={s.note}>{problem.body}</span>
-      {problem.command !== undefined && <Snippet cmd={problem.command} />}
-    </span>
-  )
+  return <SetupFailed title={problem.title} body={problem.body} command={problem.command} />
 }
 
 /** What's still to do on the server once it runs: offered, not waited on, so a quiet ask in ink. */
 function LeftToDo({ command }: { command: string }) {
   return (
-    <AskCard icon="info" kicker="One thing on the server" what="It stops when you log out of the server." quiet>
-      <span className={s.note}>
-        To keep it running after logout and start it after a restart, run this on the server once. It needs sudo, which Althar won’t ask
-        for.
-      </span>
+    <AskCard icon="info" kicker={text.logout.kicker} what={text.logout.what} quiet>
+      <span className={s.note}>{text.logout.note}</span>
       <Snippet cmd={command} />
     </AskCard>
   )
@@ -448,14 +418,18 @@ function LeftToDo({ command }: { command: string }) {
 export function installActions(install: Install) {
   switch (install.phase) {
     case 'trust':
-      return { primary: 'Trust and continue', secondary: 'Cancel' as const }
+      return { primary: text.trust, secondary: 'cancel' as const }
     case 'failed':
-      return { primary: install.problem?.retry === true ? 'Try again' : null, other: install.problem?.other, secondary: 'Cancel' as const }
+      return {
+        primary: install.problem?.retry === true ? text.tryAgain : null,
+        other: install.problem?.other,
+        secondary: 'cancel' as const,
+      }
     case 'stopped':
-      return { primary: 'Resume', secondary: 'Cancel' as const }
+      return { primary: text.resume, secondary: 'cancel' as const }
     case 'running':
     case 'reconnecting':
-      return { primary: 'Setting up…', busy: true, secondary: 'Stop' as const }
+      return { primary: text.inProgress, busy: true, secondary: 'stop' as const }
     default:
       return null
   }
@@ -469,9 +443,7 @@ export function InstallDone({ install }: { install: Install }) {
         <span className={s.doneTick}>
           <Icon name="check" size={10} />
         </span>
-        althar-host{install.version === undefined ? '' : ` ${install.version}`} is running on {install.host}
-        {install.own && ' as althar'}
-        {install.warning === undefined ? ', and starts with it.' : '.'}
+        {text.running(install.version, install.host, install.own, install.warning === undefined)}
       </p>
       {install.warning !== undefined && <LeftToDo command={install.warning} />}
     </div>
@@ -488,18 +460,18 @@ export function SetupChip({ setup, onShow }: { setup: WorkspaceSetup; onShow: ()
     setup.progress === undefined || setup.progress.total === 0 ? null : Math.round((100 * setup.progress.bytes) / setup.progress.total)
   const [icon, said, tone] =
     setup.phase === 'done'
-      ? (['check', 'Ready to connect', 'quiet'] as const)
+      ? (['check', text.chip.ready, 'quiet'] as const)
       : setup.phase === 'failed'
-        ? (['problem', 'Setup stopped', 'down'] as const)
+        ? (['problem', text.chip.stopped, 'down'] as const)
         : setup.phase === 'trust'
-          ? (['answer', 'Needs you', 'ask'] as const)
+          ? (['answer', text.chip.needsYou, 'ask'] as const)
           : setup.phase === 'stopped'
-            ? (['pause', 'Paused', 'quiet'] as const)
+            ? (['pause', text.chip.paused, 'quiet'] as const)
             : setup.phase === 'reconnecting'
-              ? (['spin', 'Reconnecting…', 'quiet'] as const)
+              ? (['spin', text.chip.reconnecting, 'quiet'] as const)
               : setup.at === 2 && percent !== null
-                ? (['spin', `Getting althar-host · ${percent}%`, 'quiet'] as const)
-                : (['spin', `${LABELS[setup.at] ?? ''}…`, 'quiet'] as const)
+                ? (['spin', text.chip.getting(percent), 'quiet'] as const)
+                : (['spin', text.chip.at(setup.at), 'quiet'] as const)
   return (
     <button
       type="button"
@@ -507,7 +479,7 @@ export function SetupChip({ setup, onShow }: { setup: WorkspaceSetup; onShow: ()
       data-down={tone === 'down' || undefined}
       data-ask={tone === 'ask' || undefined}
       title={setup.target.target}
-      aria-label={`Setting up ${host}: ${said}. Show it`}
+      aria-label={text.chip.label(host, said)}
       onClick={onShow}
     >
       {icon === 'spin' ? <Spinner size="small" /> : <Icon name={icon} size={13} className={tone === 'ask' ? s.askIcon : undefined} />}

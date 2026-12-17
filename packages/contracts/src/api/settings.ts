@@ -32,8 +32,27 @@ export const Preset = Schema.Struct({
   tuned: Schema.optional(Schema.Boolean),
   /** On a tuned one, the built-in as it is, naming no model: what Reset takes it back to, shown at once. */
   asBuilt: Schema.optional(Schema.Struct({ parts: PresetParts, about: Schema.String })),
+  /**
+   * The model its lead and its reviewer are on, as people know it (Claude Opus 5.5), where its parts name one: so the app
+   * says what it holds in its own language rather than `about`, which is the workspace's. Absent from an older workspace.
+   */
+  leadName: Schema.optional(Schema.String),
+  reviewerName: Schema.optional(Schema.String),
 })
 export type Preset = typeof Preset.Type
+
+/**
+ * Althar's built-in presets, by id: the name each is known by to agents and the runtime, in English, which is also what a
+ * plan records and a preset is applied by; and the key of the name the app says it by (`words.app.settings.presets.builtIns`).
+ */
+export const BUILT_IN_PRESETS = {
+  'builtin:chat': { name: 'Chat', words: 'chat' },
+  'builtin:change': { name: 'Change', words: 'change' },
+  'builtin:small-change': { name: 'Small change', words: 'smallChange' },
+  'builtin:review': { name: 'Review a PR', words: 'review' },
+  'builtin:prototype': { name: 'Prototype', words: 'prototype' },
+} as const
+export type BuiltInPresetId = keyof typeof BUILT_IN_PRESETS
 
 /** The most agents at work at once the person can set, as Althar is built for (docs/architecture/07). */
 export const MOST_AT_ONCE = 16

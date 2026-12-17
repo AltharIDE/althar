@@ -43,6 +43,12 @@
 .field input::placeholder {
   color: var(--t-3);
 }
+/* what picking does, for whoever wonders: quiet at the field's end */
+.info {
+  flex: none;
+  margin: -4px -6px -4px 0;
+  color: var(--t-4);
+}
 .results {
   flex: 1;
   min-height: 0;

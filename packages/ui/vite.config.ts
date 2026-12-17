@@ -1,3 +1,4 @@
+import { documents } from '@althar/documents/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
@@ -5,7 +6,7 @@ import { testing } from '@althar/testing/vitest'
 /* One config for the workbench (vp dev), the tests, and Storybook, which
    reads it for plugins and CSS modules. */
 export default defineConfig(({ mode }) => ({
-  plugins: [react()],
+  plugins: [react(), documents()],
   css: {
     modules: {
       localsConvention: 'camelCaseOnly',

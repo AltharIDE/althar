@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import {
   type Blocker,
   type ChangeStanding as Standing,
@@ -51,56 +52,7 @@ export const offersMergeWhenGreen = (
  * their own (ADR-072), the card says why Althar held them.
  */
 
-export const standingText = {
-  commits: (n: number) => (n === 1 ? '1 commit' : `${n} commits`),
-  parted: (short: string) => `Branch and ${short} have parted`,
-  unpushed: (n: number, short: string) => `${standingText.commits(n)} not on the ${short}`,
-  going: (n: number, short: string) => `${standingText.commits(n)} going up to the ${short}`,
-  /** Commits to push that bring the branch up to date with the one the pull request conflicts with: pushing them clears the conflict. */
-  pushResolves: (target: string | null) => `The push should resolve the conflict${target === null ? '' : ` with ${target}`}`,
-  conflict: (target: string | null) => (target === null ? 'Has a merge conflict' : `Conflicts with ${target}`),
-  failed: (failing: ReadonlyArray<string>, failed: number) =>
-    failing.length === 1 ? `${failing[0]} failed` : failed === 1 ? '1 check failed' : `${failed} checks failed`,
-  running: (passed: number, total: number) => `Checks running, ${passed} of ${total} passed`,
-  cancelled: (cancelled: ReadonlyArray<string>) =>
-    cancelled.length === 1 ? `${cancelled[0]} cancelled` : `${cancelled.length} checks cancelled`,
-  passed: (n: number) => (n === 1 ? '1 check passed' : `All ${n} checks passed`),
-  /** Checks its host doesn't require that failed or were cancelled: nothing in the way, so no red (#1117). */
-  optional: (names: ReadonlyArray<string>) =>
-    names.length === 1 ? `Optional ${names[0]} failed` : `${names.length} optional checks failed`,
-  passedRequired: (n: number) => (n === 1 ? '1 required check passed' : `All ${n} required checks passed`),
-  /** Its host takes the required ones as met, though some were skipped or said nothing rather than passed. */
-  metRequired: (n: number) => (n === 1 ? 'Required check met' : `All ${n} required checks met`),
-  /** Some skipped, or said nothing: not all passed, though none is in the way. */
-  soFar: (passed: number, total: number) => `${passed} of ${total} checks passed`,
-  none: 'No checks ran',
-  next: {
-    merge: 'Accept and merge',
-    push: (n: number) => (n === 1 ? 'Push 1 commit' : `Push ${n} commits`),
-    resolve: 'Ask the lead to resolve it',
-    fix: 'Ask the lead to fix it',
-  },
-  /** While a next thing done from where it is shown is under way. */
-  doing: {
-    merge: 'Merging',
-    push: (n: number) => (n === 1 ? 'Pushing 1 commit' : `Pushing ${n} commits`),
-  },
-  /** After one failed: what happened, and the button that tries it again. */
-  nextFailed: {
-    merge: (why: string) => `Merge failed: ${why}`,
-    push: (why: string) => `Push failed: ${why}`,
-    ship: (why: string) => `Ship failed: ${why}`,
-    fix_after_merge: (why: string) => `Fix it failed: ${why}`,
-    again: 'Try again',
-  },
-  /** What a screen reader hears of the button for a next thing, naming the pull request it acts on. */
-  label: {
-    merge: (where: string) => `Accept and merge ${where}`,
-    push: (n: number, where: string) => `${n === 1 ? 'Push 1 commit' : `Push ${n} commits`} to ${where}`,
-    mergeAgain: (where: string) => `Try merging ${where} again`,
-    pushAgain: (n: number, where: string) => `Try pushing ${n === 1 ? '1 commit' : `${n} commits`} to ${where} again`,
-  },
-}
+export const standingText = words.app.shared.standing
 
 /** A thing in the way, as a fact says it: its words, its glyph and its tone. */
 export interface Said {
@@ -249,34 +201,11 @@ export const nextWords = (next: Next): string => {
  * say it: how many commits, and Ship, which reviews them where the plan has a
  * reviewer before the work ships, and then sends them up.
  */
-export const shipText = {
-  word: kindWords.notShipped,
-  commits: (n: number) => `${standingText.commits(n)} not shipped`,
-  ship: 'Ship',
-  shipping: 'Shipping',
-  failed: (why: string) => `Ship failed: ${why}`,
-  label: (n: number) => `Ship ${standingText.commits(n)}`,
-  /** What Ship does, on hover: its review reads them first, where the plan has a reviewer, and then they go up. */
-  hint: (n: number, reviewed: boolean) =>
-    reviewed ? `Its review reads ${standingText.commits(n)} first, then they go up` : `${standingText.commits(n)} go up`,
-  again: (n: number) => `Try shipping ${standingText.commits(n)} again`,
-}
+export const shipText = { ...words.app.shared.ship, word: kindWords.notShipped }
 
 /**
  * A review after a merge, in the same task (a task is a conversation plus
  * parts): what it found waits on the person, for the change that merged, as
  * its card, its header and Needs you say it, with Fix it and Leave it.
  */
-export const afterMergeText = {
-  word: foundWords,
-  /** Under the word, which already says what it found: which merge it was about. */
-  after: (words: string) => `After ${words} merged`,
-  sentence: (n: number, words: string) => `Review found ${n} after ${words} merged`,
-  fix: 'Fix it',
-  fixing: 'Fixing',
-  /** What Fix it does, on hover. */
-  fixHint: (words: string) => `The lead fixes them, and its fix goes up as a new pull request after ${words}`,
-  leave: 'Leave it',
-  leaving: 'Leaving',
-  leaveHint: 'Close the findings: they stay in the thread',
-}
+export const afterMergeText = { ...words.app.shared.afterMerge, word: foundWords }

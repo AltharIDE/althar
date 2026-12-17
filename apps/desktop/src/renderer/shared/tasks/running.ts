@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type BackgroundCommand, type Launch, workerNameOf, workerPreviewTarget } from '@althar/contracts'
 import type { RunningProcess } from '@althar/ui/composer'
 import type { RunCardProps } from '@althar/ui/thread'
@@ -12,7 +13,7 @@ import { ago, running } from '../words/time'
  */
 
 /** A run on a worker from an older workspace, which doesn't say where it answers there: its link says this. */
-export const PREVIEW = 'preview'
+export const PREVIEW = words.app.shared.running.preview
 
 /**
  * Where one answers, as the pill says it: the address without its scheme or a bare trailing slash. A run on a worker

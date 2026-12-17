@@ -22,7 +22,7 @@ export interface ThreadChange {
   /** A task's rename this change is, by its recorded event: the title, and whether an agent gave it (1) or the person (0). */
   readonly renamedTo: string | null
   readonly renamedByAgent: number | null
-  /** Who made it and the command that caused it, where anyone did (0122); null for Althar's own work. */
+  /** Who made it and the command that caused it, where anyone did (0124); null for Althar's own work. */
   readonly actorId: string | null
   readonly commandId: string | null
 }

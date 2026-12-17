@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { API_VERSION, ClientDeviceId, ClientIdentity, WorkspaceId, workspaceVersionWords, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import type {
@@ -61,13 +62,13 @@ export interface WorkspaceControllerOptions {
   readonly glances?: WorkspaceGlances
   readonly now?: () => number
 }
-const notAvailable = () => new Error('This workspace check expired or belongs to another window. Check the host again.')
-const notRestorable = () => new Error('This workspace can’t be put back now. Check its host to connect again.')
+const notAvailable = () => new Error(words.main.app.workspaces.checkExpired)
+const notRestorable = () => new Error(words.main.app.workspaces.notRestorable)
 const savedId = /^remote_[0-9a-f]{32}$/
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'string' || value.length > 128 || !/^[A-Za-z0-9_-]+$/.test(value))
-    throw new Error('Choose a project on the workspace.')
+    throw new Error(words.main.app.workspaces.chooseProject)
   return value
 }
 /** How a window's connection ranks where several are open on one workspace: the best of them is how the workspace stands. */
@@ -88,7 +89,7 @@ export const workspaceController = ({
 }: WorkspaceControllerOptions) => {
   let accepting = true
   const available = () => {
-    if (!accepting) throw new Error('Althar is closing its workspace connections.')
+    if (!accepting) throw new Error(words.main.app.workspaces.closing)
   }
   const windows = new Map<number, WindowState>()
   const checks = new Map<string, Pending>()
@@ -127,7 +128,7 @@ export const workspaceController = ({
     return pending
   }
   const savedOf = (id: unknown) => {
-    if (typeof id !== 'string' || !savedId.test(id)) throw new Error('Choose a saved workspace.')
+    if (typeof id !== 'string' || !savedId.test(id)) throw new Error(words.main.app.workspaces.chooseSaved)
     return id
   }
   const opening = (workspace: RemoteWorkspace) => {
@@ -184,8 +185,8 @@ export const workspaceController = ({
       available()
       const label = workspaceName(name)
       if (pair === undefined || typeof code !== 'string' || code.length > PAIRING_CODE_MAX_LENGTH || !windows.has(owner))
-        throw new Error('Use a pairing code from the host in an open Althar window.')
-      if (activeInspections.size >= 8) throw new Error('Several workspaces are being connected. Try again shortly.')
+        throw new Error(words.main.app.workspaces.usePairingCode)
+      if (activeInspections.size >= 8) throw new Error(words.main.app.workspaces.severalPairing)
       cancelCheck(owner)
       const page = windows.get(owner)?.page
       const stop = new AbortController()
@@ -207,9 +208,9 @@ export const workspaceController = ({
     },
     inspect: async (owner: number, value: unknown): Promise<CheckedWorkspace> => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.workspaces.windowGone)
       for (const [id, check] of checks) if (check.expires <= now()) checks.delete(id)
-      if (activeInspections.size >= 8) throw new Error('Several hosts are being checked. Try again shortly.')
+      if (activeInspections.size >= 8) throw new Error(words.main.app.workspaces.severalChecking)
       cancelCheck(owner)
       const target = workspaceTarget(value)
       const stop = new AbortController()
@@ -265,7 +266,7 @@ export const workspaceController = ({
     /** A workspace, from a window: in its place, or `apart` in a window of its own. */
     open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown, apart?: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.workspaces.windowGone)
       const projectId = projectIdOf(project)
       const page = windows.get(owner)?.page
       if (id === 'local') {
@@ -273,7 +274,7 @@ export const workspaceController = ({
         return
       }
       const workspace = (await store.list()).find((one) => one.id === id)
-      if (workspace === undefined) throw new Error('This saved workspace was forgotten. Check its host to connect again.')
+      if (workspace === undefined) throw new Error(words.main.app.workspaces.forgotten)
       if (accepting && windows.get(owner)?.page === page) {
         opening(workspace)
         open({ kind: workspace.https === undefined ? 'ssh' : 'https', workspace }, projectId, fresh === true, owner, apart === true)
@@ -281,7 +282,7 @@ export const workspaceController = ({
     },
     rename: async (owner: number, id: unknown, name: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.workspaces.windowGone)
       const renamed = await store.rename(savedOf(id), workspaceName(name))
       resaved(renamed)
       overviewChanged()
@@ -292,14 +293,15 @@ export const workspaceController = ({
       const saved = savedOf(id)
       const pending = checkOf(owner, checkId)
       const workspace = (await store.list()).find((one) => one.id === saved)
-      if (workspace === undefined) throw new Error('This saved workspace was forgotten. Check its host to connect again.')
-      if (pending.status.workspaceId !== workspace.workspaceId) throw new Error(`${pending.target.target} has a different workspace.`)
+      if (workspace === undefined) throw new Error(words.main.app.workspaces.forgotten)
+      if (pending.status.workspaceId !== workspace.workspaceId)
+        throw new Error(words.main.app.workspaces.otherWorkspace(pending.target.target))
       resaved(await store.change(saved, pending.target))
       overviewChanged()
     },
     forget: async (owner: number, id: unknown) => {
       available()
-      if (!windows.has(owner) || typeof id !== 'string' || !savedId.test(id)) throw new Error('Choose a saved workspace to forget.')
+      if (!windows.has(owner) || typeof id !== 'string' || !savedId.test(id)) throw new Error(words.main.app.workspaces.chooseForget)
       const workspaces = await store.list()
       const index = workspaces.findIndex((one) => one.id === id)
       await store.forget(id)
@@ -309,7 +311,7 @@ export const workspaceController = ({
     /** Undo: a workspace this app forgot a moment ago, back where it was, as main held it. */
     restore: async (owner: number, id: unknown) => {
       available()
-      if (!windows.has(owner)) throw new Error('This window is no longer open.')
+      if (!windows.has(owner)) throw new Error(words.main.app.workspaces.windowGone)
       restorable()
       const held = typeof id === 'string' ? forgotten.get(id) : undefined
       if (held === undefined) throw notRestorable()
@@ -341,13 +343,13 @@ export const workspaceController = ({
         identity.role !== 'socket' ||
         (previous.state.current.workspace.https !== undefined && identity.deviceId !== previous.state.current.workspace.https.deviceId)
       )
-        throw new Error('The workspace returned an unexpected identity or authority.')
+        throw new Error(words.main.app.workspaces.unexpectedIdentity)
       update(owner, { current: previous.state.current, connection: 'connected', identity }, generation)
       if (previous.state.connection === 'connecting')
         usage({ name: 'home_connection', properties: { transport: previous.state.current.kind, outcome: 'connected' } })
       return true
     },
-    disconnected: (owner: number, generation: number, problem = 'The workspace disconnected. Reconnect to see its latest state.') => {
+    disconnected: (owner: number, generation: number, problem = words.main.app.workspaces.disconnected) => {
       const previous = windows.get(owner)
       if (previous === undefined || previous.generation !== generation || previous.state.current.kind === 'local') return
       update(owner, { current: previous.state.current, connection: 'disconnected', problem }, generation)

@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { Logo } from '../../foundations/Logo/Logo'
 import { cx } from '../../lib/dom/cx'
@@ -56,30 +58,9 @@ export interface UpdateRow {
   readonly who: string
 }
 
-export interface UpdatesText {
-  heading: string
-  check: string
-  checking: string
-  hide: string
-  cancel: string
-  /** The glyph's name: what's under it. */
-  label: (who: readonly string[]) => string
-  /** With none left: where they still are. */
-  still: (where: string) => string
-}
+export type UpdatesText = Words['kit']['chrome']['updates']
 
-const list = (all: readonly string[]) =>
-  all.length <= 1 ? (all[0] ?? '') : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1] ?? ''}`
-
-export const updatesText: UpdatesText = {
-  heading: 'Updates',
-  check: 'Check for updates',
-  checking: 'Checking…',
-  hide: 'Hide until its next release',
-  cancel: 'Cancel',
-  label: (who) => `Updates: ${list(who)}`,
-  still: (where) => `Still in ${where}`,
-}
+export const updatesText: UpdatesText = words.kit.chrome.updates
 
 const urgency: Record<UpdateTone, number> = { asking: 0, failed: 1, running: 2, offer: 3, quiet: 4, done: 5 }
 
@@ -112,11 +93,7 @@ function End({ end, t }: { end: UpdateEnd; t: UpdatesText }) {
     case 'steps':
       return <StepTrack steps={trackOf(end.steps, end.at)} className={s.track} />
     case 'count':
-      return (
-        <span className={s.count}>
-          {end.done} of {end.of}
-        </span>
-      )
+      return <span className={s.count}>{t.count(end.done, end.of)}</span>
     case 'spinner':
       return <Spinner size="small" />
     case 'copy':

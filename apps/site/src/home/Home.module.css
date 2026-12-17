@@ -1,4 +1,4 @@
-/* The page's paper, and the measure its first screen and its story share: 1272px of content between the gutters. */
+/* The page's paper, and the measure its first screen and its sections share: 1272px of content between the gutters. */
 
 .page {
   --wrap: 1272px;
@@ -6,13 +6,28 @@
   /* Headings in Instrument Sans; their second beat in Instrument Serif's italic. */
   --head: 'Instrument Sans Variable', 'Inter Variable', system-ui, sans-serif;
   --beat: 'Instrument Serif', Georgia, serif;
+  /* A section's heading, and the two that show the product off (design, the phone) a size up. */
+  --title: clamp(34px, 4vw, 58px);
+  --display: clamp(44px, 5.4vw, 78px);
   background: var(--n-2);
 }
 @media (max-width: 900px) { .page { --gut: 22px; } }
 
-/* The site's nav and its room, on a phone only: wider, the page's own bar stands in for it. */
-.narrow { display: none; }
-@media (max-width: 900px) { .narrow { display: contents; } }
+/* What the sections under the first screen share: the measure, a section's room, its heading and its line. */
+.main { position: relative; background: var(--n-2); color: var(--t-1); }
+.wrap { position: relative; width: 100%; max-width: calc(var(--wrap) + 2 * var(--gut)); margin: 0 auto; padding: 0 var(--gut); }
+.title { font-family: var(--head); font-size: var(--title); font-weight: 600; line-height: 1.02; letter-spacing: -0.04em; color: var(--t-1); text-wrap: balance; }
+/* A title's second beat, in the italic serif, in cobalt. */
+.title b { font-family: var(--beat); font-size: 1.1em; font-style: italic; font-weight: 400; letter-spacing: -0.01em; color: var(--cobalt); }
+.lead { max-width: 34em; font-size: 20px; line-height: 1.5; letter-spacing: -0.01em; color: var(--t-2); text-wrap: pretty; }
+/* A heading on the left, its line on the right, their feet on one line. */
+.head { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 64px; align-items: end; }
+/* A screen's frame in the gallery. */
+.frame { overflow: hidden; border-radius: 22px; background: #fff; }
+.frame img { display: block; width: 100%; height: auto; }
+@media (max-width: 900px) {
+  .head { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+}
 
 /*
  * Pinch-zoomed in (lib/zoom.ts): no animation runs and no layer is kept, so

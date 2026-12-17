@@ -1,6 +1,7 @@
 import { TitleBar } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Problem } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { WorkspacesHost, RemoteWorkspace } from '../../../workspaces/workspaces'
 import type { Host } from '../../data/Services'
@@ -8,6 +9,8 @@ import { useHostChrome } from '../../shared/window/useWindowChrome'
 import { Chip } from './WorkspaceConnections'
 import { Working } from './ConnectWorkspace'
 import s from './Workspaces.module.css'
+
+const text = words.app.connections.workspaceOpening
 
 /*
  * A workspace's window before it first connects: the workspace's name and host, and
@@ -38,14 +41,14 @@ export function WorkspaceOpening({
         <span className={s.target}>{workspace.ssh?.target ?? workspace.https?.origin ?? ''}</span>
         <div className={s.openingState}>
           {problem === null ? (
-            <Working>{workspace.https === undefined ? 'Connecting over SSH…' : 'Connecting securely…'}</Working>
+            <Working>{workspace.https === undefined ? text.overSsh : text.securely}</Working>
           ) : (
             <>
               <Problem size="small">{problem}</Problem>
               <span className={s.openingActions}>
-                <Button onClick={() => host.window('back')}>Go back</Button>
+                <Button onClick={() => host.window('back')}>{text.goBack}</Button>
                 <Button variant="signal" onClick={() => void workspaces.reconnect().catch(() => undefined)}>
-                  Try again
+                  {text.tryAgain}
                 </Button>
               </span>
             </>

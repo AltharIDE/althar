@@ -61,7 +61,10 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
     await expect(main.getByRole('region', { name: 'Phones' })).toBeVisible()
     await expect(page.getByText(/from anywhere/i)).toHaveCount(0)
     await shoot(page, 'flags-02-computers-off')
-    await main.getByRole('region', { name: 'Phones' }).getByRole('button', { name: 'Pair a phone…' }).click()
+    await main
+      .getByRole('region', { name: 'Phones' })
+      .getByRole('button', { name: /^Pair a phone/ })
+      .click()
     const pair = page.getByRole('dialog', { name: /^Pair a phone with / })
     await expect(pair).toBeVisible()
     await expect(pair.getByText(/relay|from anywhere|away from its Wi-Fi/i)).toHaveCount(0)

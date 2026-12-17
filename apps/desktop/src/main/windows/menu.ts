@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 
 import { appMenu } from './windowOptions'
@@ -10,10 +11,11 @@ import { appMenu } from './windowOptions'
  * is in.
  */
 
-// A Mac's menus are in title case; elsewhere, as the window's words are.
 export const menuText = {
-  checkForUpdates: 'Check for Updates…',
-  report: (mac: boolean) => (mac ? 'Report a Problem…' : 'Report a problem…'),
+  get checkForUpdates() {
+    return words.main.app.menu.checkForUpdates
+  },
+  report: (mac: boolean) => words.main.app.menu.report(mac),
 }
 
 export const setAppMenu = ({
@@ -55,7 +57,7 @@ export const setAppMenu = ({
       : {
           role: 'fileMenu',
           submenu: [
-            { id: 'workspaces', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: workspaces },
+            { id: 'workspaces', label: words.main.app.menu.computers, accelerator: 'CommandOrControl+Shift+H', click: workspaces },
             { type: 'separator' },
             { role: 'close' },
           ],

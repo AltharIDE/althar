@@ -148,6 +148,9 @@ const placeReads = (cache: QueryClient, place: Place): ReadonlyArray<Due> => {
     // Finished tasks' folders, which go and come back with their worktrees and with tasks settling (ADR-056).
     case 'folders':
       return [{ key: keys.folders, offScreen: false }]
+    // Its merged work by day, only while its settings show it.
+    case 'pulse':
+      return [{ key: keys.pulse(place.projectId), offScreen: false }]
     // A board's cards are the store's; a thread's head is the screen's to read again (`threadReads`); the pickers, the
     // presets and the devices are read where they show.
     case 'board':

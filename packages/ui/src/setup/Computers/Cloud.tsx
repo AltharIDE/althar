@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { percent } from '../../chrome/LoadMeter/load'
 import loadPeek from '../../chrome/LoadMeter/LoadPeek.module.css'
 import type { Brand } from '../../foundations/brands/brands'
@@ -67,66 +69,18 @@ export interface CloudUse {
   month: CloudMonth
 }
 
-export interface CloudText {
-  cloud: string
-  computers: string
-  takes: (auto: boolean) => string
-  thisMonth: string
-  spent: string
-  hours: string
-  tasks: string
-  runningNow: string
-  nothingRunning: string
-  daily: string
-  today: string
-  resets: (month: CloudMonth) => string
-  whenItRuns: string
-  autoTitle: string
-  /** Under the switch, as it stands: what happens to a task that would wait. */
-  autoNote: (on: boolean) => string
-  limitTitle: string
-  limitNote: string
-  noLimit: string
-  leave: string
-  more: (n: number) => string
-  reached: string
-  pace: (dollars: string) => string
-  limitBy: (day: number, month: string) => string
-}
+export type CloudText = Words['kit']['setup']['cloud']
 
-export const dollars = (n: number) => `$${n % 1 === 0 ? n : n.toFixed(2)}`
+export const dollars = (n: number) => words.kit.setup.cloud.dollars(String(n % 1 === 0 ? n : n.toFixed(2)))
 
-export const cloudText: CloudText = {
-  cloud: 'Althar Cloud',
-  computers: 'Computers',
-  takes: (auto) => (auto ? 'Runs tasks that would wait' : 'Runs the tasks you send there'),
-  thisMonth: 'This month',
-  spent: 'Spent',
-  hours: 'Hours',
-  tasks: 'Tasks',
-  runningNow: 'Running now',
-  nothingRunning: 'Nothing running',
-  daily: 'Each day',
-  today: 'Today',
-  resets: (month) => `Starts again on ${month.next}`,
-  whenItRuns: 'When it runs',
-  autoTitle: 'Run tasks here when they would wait',
-  autoNote: (on) => (on ? 'A task that would wait for a computer starts here instead.' : 'A task runs here only when you send it.'),
-  limitTitle: 'Monthly limit',
-  limitNote: 'At the limit nothing new starts here; what runs finishes.',
-  noLimit: 'No limit',
-  leave: 'Stop using Althar Cloud',
-  more: (n) => `and ${n} more`,
-  reached: 'At the limit: tasks wait for a worker',
-  pace: (amount) => `On pace for ${amount}`,
-  limitBy: (day, month) => `At this pace, the limit by ${day} ${month}`,
-}
+export const cloudText: CloudText = words.kit.setup.cloud
 
 /** At its limit: nothing new starts there; what runs finishes. */
 export const reachedOf = (use: CloudUse) => use.limit !== null && use.spent >= use.limit
 
 /** The month's spend in words: against the limit, where it has one. */
-const spendOf = (use: CloudUse) => (use.limit === null ? dollars(use.spent) : `${dollars(use.spent)} of ${dollars(use.limit)}`)
+const spendOf = (use: CloudUse, t: CloudText) =>
+  use.limit === null ? dollars(use.spent) : t.spentOf(dollars(use.spent), dollars(use.limit))
 
 /** Under the spend: the limit reached, else where the month ends at this pace, or the day it reaches the limit. */
 const outlookOf = (use: CloudUse, t: CloudText) => {
@@ -144,7 +98,7 @@ function SpendReading({ use, name, t }: { use: CloudUse; name: string; t: CloudT
   return (
     <div className={loadPeek.row}>
       <span className={loadPeek.name}>{name}</span>
-      <span className={loadPeek.figure}>{spendOf(use)}</span>
+      <span className={loadPeek.figure}>{spendOf(use, t)}</span>
       {use.limit !== null && (
         <span className={loadPeek.bar} aria-hidden="true">
           <i className={loadPeek.rest} style={{ width: `${percent(clamp(use.spent / use.limit))}%` }} />
@@ -219,7 +173,7 @@ function Daily({ use, t }: { use: CloudUse; t: CloudText }) {
   const most = Math.max(0.01, ...use.daily)
   const { month } = use
   return (
-    <figure className={s.daily} aria-label={`${t.daily}: ${spendOf(use)}`}>
+    <figure className={s.daily} aria-label={t.dailyLabel(t.daily, spendOf(use, t))}>
       <span className={s.days} style={{ gridTemplateColumns: `repeat(${month.days}, minmax(0, 1fr))` }} aria-hidden="true">
         {Array.from({ length: month.days }, (_, i) => {
           const spent = use.daily[i]
@@ -270,7 +224,7 @@ export function CloudPage({ use, onBack, onAuto, onLimit, onLeave, text }: Cloud
       <SettingGroup className={s.group} title={t.thisMonth} note={`${t.resets(use.month)} · ${use.rate}`}>
         <span className={s.pageUse}>
           <span className={s.stats4}>
-            <Stat name={t.spent} figure={spendOf(use)}>
+            <Stat name={t.spent} figure={spendOf(use, t)}>
               {use.limit !== null && (
                 <span className={loadPeek.bar} aria-hidden="true">
                   <i className={loadPeek.rest} style={{ width: `${percent(clamp(use.spent / use.limit))}%` }} />
@@ -278,7 +232,7 @@ export function CloudPage({ use, onBack, onAuto, onLimit, onLeave, text }: Cloud
               )}
               <span className={cx(s.statNote, reachedOf(use) && s.reached)}>{outlookOf(use, t)}</span>
             </Stat>
-            <Stat name={t.hours} figure={`${use.hours} h`} />
+            <Stat name={t.hours} figure={t.hoursFigure(use.hours)} />
             <Stat name={t.tasks} figure={String(use.tasks)} />
             <Stat name={t.runningNow} figure={String(use.running.length)} />
           </span>

@@ -2300,6 +2300,13 @@ describe('editors, through the API', () => {
           file: null,
         })
         assert.isNull(yield* client.PlaceOfCode({ threadId: task.threadId, path: '../x.ts' }))
+        // A file a turn hands back is named by its whole path: the same place, and never one out of the folder.
+        assert.deepStrictEqual(yield* client.PlaceOfCode({ threadId: task.threadId, path: join(worktree, 'src', 'retry.ts') }), {
+          folder: worktree,
+          file: join(worktree, 'src', 'retry.ts'),
+        })
+        for (const path of [join(folder, 'README.md'), `${worktree}/../x.ts`, `${worktree}-other/x.ts`])
+          assert.isNull(yield* client.PlaceOfCode({ threadId: task.threadId, path }))
 
         // The coordinator's, on the default branch: what the task wrote isn't there, and opens in the person's own checkout.
         const { threadId } = yield* client.GetCoordinator({ projectId: project.id })

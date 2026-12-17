@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import * as acp from '@agentclientprotocol/sdk'
@@ -239,6 +239,11 @@ export const scenarios = {
    * (`chosen=allow_once,allow_once`).
    */
   runEach: 'run each ',
+  /**
+   * Followed by files of its folder apart by `; `, `points at plan.pdf; numbers.xlsx`: hands each back as a link in what it
+   * says, as an agent points at what it made.
+   */
+  pointsAt: 'points at ',
 } as const
 
 /** A 480 × 300 PNG of a page, as a screenshot tool hands it back. */
@@ -289,6 +294,7 @@ const fileEditOptions: Array<acp.PermissionOption> = [
 export const codexLikeMeanings = {
   rejectAndContinue: ['decline'],
   rejectAndStop: ['cancel'],
+  carryOn: 'decline',
   allowScopes: { allow_once: 'once' as const },
 }
 
@@ -1107,6 +1113,30 @@ const playTurn = async (
         script.answered.push({ role, call: act.call, answer, refused })
         if (refused !== (act.refused === true))
           script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
+      } else if ('run' in act) {
+        const toolCall = {
+          toolCallId: `codex-command-${++asked}`,
+          title: act.run,
+          kind: 'execute' as const,
+          rawInput: { command: act.run },
+        }
+        await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+        const chosen = await aloud.ask(toolCall, [
+          { optionId: 'allow_once', name: 'Yes, proceed', kind: 'allow_once' },
+          {
+            optionId: 'accept_execpolicy_amendment',
+            name: `Yes, and don't ask again for commands that start with \`${act.run}\``,
+            kind: 'allow_always',
+          },
+          { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
+        ])
+        const allowed = chosen.startsWith('allow') || chosen.startsWith('accept')
+        await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: allowed ? 'completed' : 'failed' })
+        script.answered.push({ role, call: act.run, answer: chosen, refused: !allowed })
+        if (allowed === (act.refused === true))
+          script.wrong.push(`The ${role}'s \`${act.run}\` was ${allowed ? 'allowed, not refused' : `refused: ${chosen}`}`)
+        // Its cancel aborts its turn, as Codex's does; withdrawn, the turn was cancelled. Declined, it carries on.
+        if (chosen === 'cancel' || chosen === 'cancelled' || chosen === 'withdrawn') return { stopReason: 'cancelled' }
       } else if ('serve' in act) await aloud.serve()
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
@@ -1340,6 +1370,14 @@ const playRole = async (
           }
         }
         if (text.includes('[lead:canvas-list]')) return await told('canvas_list', {})
+        // Asked for a file of its folder (`[lead:canvas-file plan.pdf]`), it publishes that file as it is.
+        const given = /\[lead:canvas-file ([^\]]+)\]/.exec(text)?.[1]
+        if (given !== undefined) {
+          const name = given.replace(/\.\w+$/, '')
+          mkdirSync(join(session.cwd, '.althar', 'canvases', name), { recursive: true })
+          writeFileSync(join(session.cwd, '.althar', 'canvases', name, given), readFileSync(join(session.cwd, given)))
+          return await told('canvas_publish', { name })
+        }
         // Asked for boards (`[lead:canvas-boards]`), it lays out a canvas of boards: two pages of designs side by side, each
         // board a page of the canvas at its own size, sharing one stylesheet.
         if (text.includes('[lead:canvas-boards]')) {
@@ -2564,7 +2602,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           ? scenarios.runEach
           : text.startsWith(scenarios.run)
             ? scenarios.commandChoices
-            : text
+            : text.startsWith(scenarios.pointsAt)
+              ? scenarios.pointsAt
+              : text
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -3038,6 +3078,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           })
           await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: SCREENSHOT_PNG, mimeType: 'image/png' } })
           await say('\n\n| Endpoint | Budget |\n| --- | --: |\n| charges | 600 |\n| refunds | shared |\n')
+          return ended()
+        }
+        case scenarios.pointsAt: {
+          await say('Here they are. ')
+          for (const name of text.slice(scenarios.pointsAt.length).split('; ')) {
+            const file = join(session.cwd, name)
+            await update({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'resource_link', uri: pathToFileURL(file).href, name, size: statSync(file).size },
+            })
+          }
           return ended()
         }
         case scenarios.streams: {

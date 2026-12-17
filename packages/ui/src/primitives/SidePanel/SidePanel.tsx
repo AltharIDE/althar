@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../Heading/Heading'
@@ -15,14 +17,9 @@ import s from './SidePanel.module.css'
  * head.
  */
 
-export interface SidePanelText {
-  close: string
-  /** The key that closes it, shown in Close's tooltip. */
-  closeKey: string
-  back: string
-}
+export type SidePanelText = Words['kit']['primitives']['sidePanel']
 
-export const sidePanelText: SidePanelText = { close: 'Close the panel', closeKey: 'esc', back: 'Back' }
+export const sidePanelText: SidePanelText = words.kit.primitives.sidePanel
 
 export type SidePanelProps = RootProps<
   'aside',

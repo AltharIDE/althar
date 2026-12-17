@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -50,17 +52,9 @@ export interface WorkerReachView {
   note?: string | undefined
 }
 
-export interface WorkerReachText {
-  checkAgain: string
-  checking: string
-  tried: string
-}
+export type WorkerReachText = Words['kit']['setup']['workerReach']
 
-export const workerReachText: WorkerReachText = {
-  checkAgain: 'Check again',
-  checking: 'Checking…',
-  tried: 'What it tried',
-}
+export const workerReachText: WorkerReachText = words.kit.setup.workerReach
 
 /** The line that does a way, to copy. */
 function Line({ value }: { value: string }) {

@@ -4,7 +4,17 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { MOST_AT_ONCE } from '@althar/contracts'
 import { fewerOf } from '@althar/ui/chrome'
 import { Button, Problem } from '@althar/ui/primitives'
-import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
+import {
+  AddWorkerByHandDialog,
+  AddWorkerDialog,
+  AgentsAtOnce,
+  Computers,
+  PairPhoneTile,
+  PhoneList,
+  SettingGroup,
+  SettingList,
+} from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { reads } from '../../../data/reads'
 import { useServices } from '../../../data/Services'
@@ -248,7 +258,7 @@ export function ComputersSection({
             })}
         workspaceSettings={
           atOnce === null && folders === undefined ? null : (
-            <WorkspaceSettings inset>
+            <WorkspaceSettings>
               {atOnce !== null && (
                 <SettingList>
                   <AgentsAtOnce
@@ -271,13 +281,13 @@ export function ComputersSection({
         slots={SLOTS}
       />
       <SettingGroup
-        title="Phones"
+        title={words.app.settings.computers.phones}
         headingLevel={2}
-        {...(here.canPair
+        {...(here.canPair && phones.devices !== null && phones.devices.length > 0
           ? {
               action: (
                 <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
-                  Pair a phone…
+                  {words.app.settings.computers.pairPhone}
                 </Button>
               ),
             }
@@ -286,7 +296,7 @@ export function ComputersSection({
         {!here.canPair ? (
           <p className={s.quiet}>{text.phonesElsewhere}</p>
         ) : phones.devices === null ? null : phones.devices.length === 0 ? (
-          <p className={s.quiet}>No phones paired with {here.name} yet.</p>
+          <PairPhoneTile onClick={() => setPairing(true)} />
         ) : (
           <PhoneList
             workspace={here.name}

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { ClientPublicKey, PairingTokenHash } from '@althar/contracts'
 import { createDeviceKey, type DeviceKey } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { Effect, Schema } from 'effect'
 
 const Id = Schema.String.check(Schema.isPattern(/^remote_[0-9a-f]{32}$/))
@@ -21,8 +22,7 @@ const Key = Schema.Struct({
   publicKey: ClientPublicKey,
   privateKey: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{64}$/)),
 })
-const unavailable = () =>
-  new Error('Saved connection keys could not be opened safely. Unlock the system keyring or pair the workspace again.')
+const unavailable = () => new Error(words.main.app.credentials.unsafe)
 export type ProtectCredential = (sealing: boolean, value: string) => Promise<string>
 
 /** OS-encrypted connection keys, separate from public workspace settings. No plaintext fallback. */
@@ -116,7 +116,7 @@ export const connectionCredentials = (profile: string, protect: ProtectCredentia
     }
   }
   const serialized = <A>(operation: () => Promise<A>): Promise<A> => {
-    if (queued >= 16) return Promise.reject(new Error('Connection keys are busy. Try again shortly.'))
+    if (queued >= 16) return Promise.reject(new Error(words.main.app.credentials.busy))
     queued++
     const next = tail.then(operation).finally(() => {
       queued--
@@ -131,7 +131,7 @@ export const connectionCredentials = (profile: string, protect: ProtectCredentia
         const records = (await read()).filter((key) => key.expiresAt > now() || used.has(key.id))
         const previous = records.find((key) => key.pairingHash === pairingHash)
         if (previous !== undefined) return { id: previous.id, key: await unlock(previous) }
-        if (records.length >= 64) throw new Error('Forget an unused workspace before pairing another.')
+        if (records.length >= 64) throw new Error(words.main.app.credentials.full)
         const id = `remote_${randomUUID().replaceAll('-', '')}`
         const key = await Effect.runPromise(createDeviceKey)
         const sealed = await protect(true, JSON.stringify({ id, pairingHash, ...key }))

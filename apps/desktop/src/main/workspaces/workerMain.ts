@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { WorkerGrant } from '@althar/contracts'
 import { sshEnvironment } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 import { BrowserWindow, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 
@@ -95,12 +96,11 @@ export const startWorkerSetups = ({
   /** Its own window, on a workspace whose workers it may reach over SSH. */
   const operator = (event: IpcMainInvokeEvent) => {
     owner(event)
-    if (!reachesOwnWorkspace(event.sender.id))
-      throw new Error('A window on a workspace paired over the network can’t reach its workers over SSH.')
+    if (!reachesOwnWorkspace(event.sender.id)) throw new Error(words.main.app.workers.pairedWorkspace)
   }
   const address = (value: unknown) => {
     if (typeof value !== 'string' || value.length > 270 || !/^[A-Za-z0-9_.@:[\]-]+$/u.test(value))
-      throw new Error('Give the worker’s SSH address.')
+      throw new Error(words.main.app.workers.giveAddress)
     return value
   }
   /** Where the workspace asks workers to reach it, as a window passes them on: `host:port` each, a few, nothing else. */
@@ -114,7 +114,7 @@ export const startWorkerSetups = ({
       const found = await able(fresh === true)
       return found.kind === 'ready' ? { kind: 'ready', version: found.version, base: found.base } : { kind: 'none', newest: found.newest }
     } catch {
-      throw new Error('Couldn’t find out whether a release can add a worker.')
+      throw new Error(words.main.app.workers.releaseUnknown)
     }
   })
   answer('althar:workers-setup', (event) => {
@@ -123,7 +123,7 @@ export const startWorkerSetups = ({
   })
   answer('althar:workers-set-up', (event, target: unknown, here: unknown) => {
     operator(event)
-    if (!canSetUp()) throw new Error('This Althar can’t reach your SSH keys: add the worker with a code instead.')
+    if (!canSetUp()) throw new Error(words.main.app.workers.noSshKeys)
     setups.start(workspaceTarget(target), here === true)
   })
   answer('althar:workers-setup-act', (event, action: unknown) => {
@@ -147,7 +147,7 @@ export const startWorkerSetups = ({
       kind !== 'sandbox' &&
       kind !== 'reach'
     )
-      throw new Error('Choose what to do with the worker.')
+      throw new Error(words.main.app.workers.chooseAction)
     return setups.act({ kind } satisfies WorkerSetupAction)
   })
   answer('althar:workers-agents', (event, at: unknown) => {
@@ -160,12 +160,12 @@ export const startWorkerSetups = ({
   })
   answer('althar:workers-reach', (event, at: unknown, workerId: unknown, given: unknown) => {
     operator(event)
-    if (typeof workerId !== 'string' || !/^wrk_[a-f0-9]{32}$/u.test(workerId)) throw new Error('Choose one of the workspace’s workers.')
+    if (typeof workerId !== 'string' || !/^wrk_[a-f0-9]{32}$/u.test(workerId)) throw new Error(words.main.app.workers.chooseWorker)
     return setups.reach(address(at), workerId, homeAddressesOf(given))
   })
   answer('althar:workers-sign-in', (event, at: unknown, agent: unknown, way: unknown) => {
     operator(event)
-    if (typeof agent !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(agent)) throw new Error('Choose one of the worker’s agents.')
+    if (typeof agent !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(agent)) throw new Error(words.main.app.workers.chooseAgent)
     return setups.signIn(address(at), agent, way === 'device' ? 'device' : 'browser')
   })
   answer('althar:workers-sign-in-act', (event, action: unknown) => {

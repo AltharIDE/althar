@@ -1,3 +1,6 @@
+// The language first: what the app and the kit read as their modules load is in it.
+import './shared/window/language'
+
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import '@althar/ui/styles.css'
@@ -7,9 +10,11 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { serveWorkersAt } from '@althar/documents/start'
 import { ApiError, errorWords, refusedAs } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
+import { viewerCodeUrl } from '../main/files/fileAddress'
 import { hostForWorkspace, receiveWorkspaceConnection } from './data/workspaceConnection'
 import { WorkspaceConnections } from './features/workspaces/WorkspaceConnections'
 import { WorkspaceOpening } from './features/workspaces/WorkspaceOpening'
@@ -41,6 +46,9 @@ import { keepWindowErrors } from './shared/window/windowErrors'
 
 // Light or dark, before anything draws.
 followScheme()
+
+// The viewer's workers, from where the app serves their code: one started from a file would escape the page's policy.
+serveWorkersAt(viewerCodeUrl)
 
 // What the page doesn't handle goes to the app's log, and so does what made it slow.
 keepWindowErrors(window.althar)

@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 
+import { words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
@@ -49,6 +51,8 @@ export interface PairPhoneProps {
   readonly onPairAnother: () => void
 }
 
+const said = words.kit.setup.pairPhone
+
 const CONFIGURE =
   'althar-host configure-network --origin https://<this-host>:6769 --listen-address 0.0.0.0 --tls-certificate <certificate.pem> --tls-key <key.pem>'
 
@@ -83,15 +87,10 @@ export function Qr({ text, size, className }: { text: string; size: number; clas
       return null
     }
   }, [text])
-  if (path === null)
-    return (
-      <span className={cx(s.tooLong, className)}>
-        This workspace’s code is too long for a QR. Paste it in Althar on your phone instead.
-      </span>
-    )
+  if (path === null) return <span className={cx(s.tooLong, className)}>{said.tooLong}</span>
   return (
     <svg className={cx(s.qr, className)} width={size} height={size} viewBox={`0 0 ${path.n} ${path.n}`} shapeRendering="crispEdges">
-      <title>Pairing code</title>
+      <title>{said.qr}</title>
       <path d={path.d} />
     </svg>
   )
@@ -131,25 +130,21 @@ function Closed({
       <div className={s.side}>
         {state.switchable ? (
           <>
-            <span className={s.lead}>Let phones in to {workspace}</span>
-            <span className={s.note}>
-              Phones on the same Wi-Fi reach it while this Mac is awake. Each one pairs with a code from here before it can open anything.
-            </span>
+            <span className={s.lead}>{said.letIn(workspace)}</span>
+            <span className={s.note}>{said.letInNote}</span>
             {state.problem !== undefined && <span className={s.problem}>{state.problem}</span>}
             <span className={s.actions}>
               <Button variant="ink" busy={state.letting === true} onClick={onLetIn}>
-                Let phones in
+                {said.letInPress}
               </Button>
-              {onShutOut !== undefined && <LinkButton onClick={onShutOut}>Stop letting phones in</LinkButton>}
+              {onShutOut !== undefined && <LinkButton onClick={onShutOut}>{said.shutOut}</LinkButton>}
             </span>
             {shutProblem !== undefined && <span className={s.problem}>{shutProblem}</span>}
           </>
         ) : (
           <>
-            <span className={s.lead}>{workspace} doesn’t take phones yet</span>
-            <span className={s.note}>
-              A phone reaches a workspace over HTTPS. Run this on it, restart its host, and the code shows here.
-            </span>
+            <span className={s.lead}>{said.closed(workspace)}</span>
+            <span className={s.note}>{said.closedNote}</span>
             <span className={s.command}>
               <Code className={s.commandLine}>{CONFIGURE}</Code>
               <CopyButton value={CONFIGURE} ghost />
@@ -192,11 +187,11 @@ export function PairPhone({
       <div className={s.pairing} data-layout={layout}>
         <div className={s.tile} data-empty="" />
         <div className={s.side}>
-          <span className={s.lead}>No code this time</span>
+          <span className={s.lead}>{said.failed}</span>
           <span className={s.problem}>{state.problem}</span>
           {state.again !== false && (
             <span className={s.actions}>
-              <Button onClick={onNewCode}>Try again</Button>
+              <Button onClick={onNewCode}>{said.tryAgain}</Button>
             </span>
           )}
         </div>
@@ -209,11 +204,11 @@ export function PairPhone({
           {seed !== null && <WorkspacePrint seed={seed} size={layout === 'wide' ? 148 : 132} lit />}
         </div>
         <div className={s.side}>
-          <output className={s.lead}>{state.device} is paired</output>
-          <span className={s.note}>It opens {workspace} now, with its projects and tasks.</span>
+          <output className={s.lead}>{said.paired(state.device)}</output>
+          <span className={s.note}>{said.opens(workspace)}</span>
           <span className={s.actions}>
-            <Button onClick={onDone}>Done</Button>
-            <LinkButton onClick={onPairAnother}>Pair another phone</LinkButton>
+            <Button onClick={onDone}>{said.done}</Button>
+            <LinkButton onClick={onPairAnother}>{said.another}</LinkButton>
           </span>
         </div>
       </div>,
@@ -227,21 +222,21 @@ export function PairPhone({
           {state.kind !== 'making' && <Qr text={state.link} size={size} />}
           {expired && (
             <span className={s.again}>
-              <Button onClick={onNewCode}>New code</Button>
+              <Button onClick={onNewCode}>{said.newCode}</Button>
             </span>
           )}
         </div>
         <span className={s.under}>
           {expired ? (
-            <span className={s.waiting}>This code ran out</span>
+            <span className={s.waiting}>{said.ranOut}</span>
           ) : (
             <>
               <span className={s.waiting}>
                 <i className={s.beat} aria-hidden="true" />
-                Waiting for your phone
+                {said.waiting}
               </span>
               {state.kind === 'waiting' && (
-                <span className={s.left} aria-label={`${minutesLeft(state.left)} left`}>
+                <span className={s.left} aria-label={said.left(minutesLeft(state.left))}>
                   {minutesLeft(state.left)}
                 </span>
               )}
@@ -251,21 +246,21 @@ export function PairPhone({
       </div>
       <div className={s.side}>
         <span className={s.leadPair}>
-          <span className={s.lead}>Scan it with your phone’s camera</span>
-          <span className={s.note}>It opens Althar on your phone.</span>
+          <span className={s.lead}>{said.scan}</span>
+          <span className={s.note}>{said.scanNote}</span>
         </span>
         {seed !== null && (
           <span className={s.check}>
             <WorkspacePrint seed={seed} size={52} />
             <span className={s.checkWords}>
-              <span>Your phone shows this print</span>
+              <span>{said.print}</span>
               <span className={s.words}>{wordsOf(seed)}</span>
             </span>
           </span>
         )}
         {code !== null && (
           <>
-            <span className={s.or}>Or paste the code in Althar on your phone</span>
+            <span className={s.or}>{said.paste}</span>
             <span className={s.command} data-off={expired || undefined}>
               <Code className={s.commandLine}>{code}</Code>
               <CopyButton value={code} ghost disabled={expired} />
@@ -278,7 +273,7 @@ export function PairPhone({
             {onShutOut !== undefined && (
               <>
                 {' '}
-                <LinkButton onClick={onShutOut}>Stop letting phones in</LinkButton>
+                <LinkButton onClick={onShutOut}>{said.shutOut}</LinkButton>
               </>
             )}
           </span>

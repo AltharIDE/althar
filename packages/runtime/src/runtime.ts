@@ -72,6 +72,7 @@ import { CloudAccount } from './connections/cloudAccount'
 import { Secrets } from './connections/secrets'
 import { Sessions } from './sessions/sessions'
 import { LeftBehind } from './workflow/tasks/leftBehind'
+import { computerChats } from './workflow/tasks/computerChats'
 import { Setups } from './workspace/launches/setups'
 import { shippedSkillsLayer } from './agents/tools/skills'
 import { Limits } from './agents/accounts/limits'
@@ -302,6 +303,8 @@ export const layer = (options: RuntimeLayerOptions) => {
         fillFeedHistory,
         // The skills an older Althar shipped come out of the person's store on the first start after it stopped.
         startupLayer('skills', shippedSkillsLayer),
+        // The person's chats with no project, where this computer is theirs alone (workflow/tasks/computerChats.ts).
+        startupLayer('computer', computerChats(options.database)),
       ).pipe(Layer.provideMerge(automating)),
     ),
     Layer.tap((services) => {

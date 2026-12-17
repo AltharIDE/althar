@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type Launch, workerNameOf } from '@althar/contracts'
 import { RunMark, type RunPhase, RunWords, StatusDrawer, type StatusItem, StatusLine } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
@@ -25,23 +26,10 @@ import s from './Foot.module.css'
  * it; Ctrl+Shift+` always opens a new one, as in an editor.
  */
 
-export const text = {
-  label: 'Runs and terminals',
-  drawer: 'Runs and terminals drawer',
-  lower: 'Lower',
-  open: (address: string) => `Open ${address}`,
-  /** A run on a worker answers through the workspace, at no address of its own to name. */
-  openPreview: 'Open its preview',
-  terminalHere: 'Open a terminal where it ran',
-  help: 'Help me fix it',
-  stop: 'Stop',
-  again: 'Run again',
-  newTerminal: 'New terminal',
-  newTerminalHere: 'New terminal here',
-}
+export const text = words.app.projects.foot
 
 /** The key that opens a terminal, as the window draws it. */
-export const TERMINAL_KEY = 'Ctrl `'
+export const TERMINAL_KEY = text.terminalKey
 
 /** How long a run that answers nowhere (an app's window) is taken as starting, then as running. */
 const STARTING_FOR = 10_000
@@ -201,7 +189,7 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
                 icon="chevronD"
                 size="small"
                 label={text.lower}
-                kbd="Esc"
+                kbd={text.lowerKey}
                 tooltip="above"
                 tooltipAlign="end"
                 onClick={store.lower}

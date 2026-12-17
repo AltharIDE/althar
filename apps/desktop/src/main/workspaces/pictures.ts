@@ -1,23 +1,35 @@
-import { clientProtocol, emitterPort, PictureApi, untraced, refusedAs } from '@althar/contracts'
+import { clientProtocol, emitterPort, type FilePiece, type FileSide, PictureApi, untraced, refusedAs } from '@althar/contracts'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient, type RpcClientError } from 'effect/rpc'
 
 /*
- * The pictures a thread shows on a workspace (a lead's report, show_pictures, a
- * check's or review's shots, a canvas's picture) are kept in the workspace's
- * artifact store, not this computer's. A window paired with the workspace draws
- * them by the same address as a local one (althar-picture://shot/<digest>),
- * which main answers in that workspace's session: from what it fetched before,
- * else through a connection of its own to the workspace (`ReadPicture`), opened
- * when a picture is first wanted and kept while a window is on the workspace.
- * Nothing reaches the window but the picture, and nothing but a picture is
- * asked for.
+ * What the main process reads of a workspace for its windows, over a connection
+ * of its own: the pictures a thread shows (a lead's report, show_pictures, a
+ * check's or review's shots, a canvas's picture), which are kept in the
+ * workspace's artifact store, not this computer's, and the bytes of the files its
+ * viewer draws. A window draws them by the same address whatever workspace it is
+ * on (althar-picture://shot/<digest>, althar-file://thread/…), which main
+ * answers in that workspace's session: from what it fetched before, else through
+ * the connection (`ReadPicture`, `ReadFilePiece`), opened when one is first
+ * wanted and kept while a window is on the workspace. Nothing reaches the window
+ * but the bytes it asked for.
  */
 
 type PictureClient = RpcClient.FromGroup<typeof PictureApi, RpcClientError.RpcClientError>
 
 /** Opens a port to the workspace's API, as a connected window of it would: null where no window is connected to it. */
 export type WorkspacePort = (workspaceId: string, signal: AbortSignal) => Promise<Electron.MessagePortMain>
+
+/** A file the viewer draws, as its address names it: one a thread shows, or a canvas version's entry. */
+export type FileNamed =
+  | { readonly kind: 'thread'; readonly threadId: string; readonly path: string; readonly side: FileSide | null }
+  | { readonly kind: 'canvas'; readonly canvasId: string; readonly number: number; readonly path: string }
+
+export interface PieceWanted {
+  readonly offset: number
+  readonly length: number
+  readonly version?: string
+}
 
 interface Open {
   readonly client: Promise<PictureClient>
@@ -59,18 +71,25 @@ export const homePictures = (port: WorkspacePort) => {
     return made
   }
 
-  const ask = async (workspaceId: string, digest: string, again: boolean): Promise<Buffer | null> => {
+  /** Asks the workspace, over its connection; a connection that went (the workspace restarted, the network moved) is opened once more. */
+  const ask = async <A, E>(
+    workspaceId: string,
+    call: (client: PictureClient) => Effect.Effect<A, E>,
+    signal?: AbortSignal,
+    again = true,
+  ): Promise<A> => {
     const one = clientOf(workspaceId)
     try {
       const client = await one.client
-      const read = await Effect.runPromise(client.ReadPicture({ digest }), { signal: one.controller.signal })
-      return Buffer.from(read.bodyBase64, 'base64')
+      return await Effect.runPromise(call(client), {
+        signal: signal === undefined ? one.controller.signal : AbortSignal.any([signal, one.controller.signal]),
+      })
     } catch (error) {
-      // The workspace has no such picture: nothing to try again.
-      if (refusedAs(error, 'NotFound')) return null
-      // A connection that went (the workspace restarted, the network moved) is opened once more.
+      // What the workspace said is its answer: nothing to try again.
+      if (signal?.aborted === true || refusedAs(error, 'NotFound') || refusedAs(error, 'DocumentRefused')) throw error
       close(workspaceId, one)
-      return again ? ask(workspaceId, digest, false) : null
+      if (!again) throw error
+      return ask(workspaceId, call, signal, false)
     }
   }
 
@@ -80,10 +99,28 @@ export const homePictures = (port: WorkspacePort) => {
       const key = `${workspaceId} ${digest}`
       const going = fetching.get(key)
       if (going !== undefined) return going
-      const read = ask(workspaceId, digest, true).finally(() => fetching.delete(key))
+      const read = ask(workspaceId, (client) => client.ReadPicture({ digest }))
+        .then((picture) => Buffer.from(picture.bodyBase64, 'base64'))
+        .catch(() => null)
+        .finally(() => fetching.delete(key))
       fetching.set(key, read)
       return read
     },
+    /** A piece of a file's bytes from the workspace; failing with the workspace's own error where it has none to give. */
+    piece: (workspaceId: string, file: FileNamed, wanted: PieceWanted, signal?: AbortSignal): Promise<FilePiece> =>
+      ask(
+        workspaceId,
+        (client) =>
+          file.kind === 'canvas'
+            ? client.ReadCanvasPiece({ canvasId: file.canvasId, number: file.number, ...wanted })
+            : client.ReadFilePiece({
+                threadId: file.threadId,
+                path: file.path,
+                ...(file.side === null ? {} : { side: file.side }),
+                ...wanted,
+              }),
+        signal,
+      ),
     /** Closes the workspace's picture connection, as its last window closes. */
     forget: (workspaceId: string) => close(workspaceId),
     stop: () => {

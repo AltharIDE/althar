@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect, useState } from 'react'
 
 import type { WorkspaceState, WorkspacesHost } from '../../../workspaces/workspaces'
@@ -51,6 +52,11 @@ export const useWorkspaceName = (): { readonly remote: boolean; readonly name: s
   const state = useWorkspaceState(host.workspaces)
   const remote = client.connection !== undefined
   if (!remote) return { remote, name: device.this, title: device.This }
-  const name = state !== null && state.current.kind !== 'local' ? state.current.workspace.name : 'this workspace'
-  return { remote, name, title: name === 'this workspace' ? 'This workspace' : name }
+  const name =
+    state !== null && state.current.kind !== 'local' ? state.current.workspace.name : words.app.shared.workspaceName.thisWorkspace
+  return {
+    remote,
+    name,
+    title: name === words.app.shared.workspaceName.thisWorkspace ? words.app.shared.workspaceName.thisWorkspaceTitle : name,
+  }
 }

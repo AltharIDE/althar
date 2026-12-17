@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { documents } from '@althar/documents/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite-plus'
 
@@ -20,7 +21,8 @@ const OURS = /[\\/](?:packages[\\/]ui[\\/]src|apps[\\/]desktop[\\/]src[\\/]rende
 export default defineConfig(({ mode }) => ({
   root: 'src/renderer',
   base: './',
-  plugins: [react()],
+  // What shows a PDF or an Office file isn't in it, but its files are named on the way: under the window's names, not twice.
+  plugins: [react(), documents()],
   // The window's build puts what both pages share from public/ there already.
   publicDir: false,
   css: {

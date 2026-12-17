@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -14,21 +16,9 @@ import s from './TaskPreviews.module.css'
  * can be pressed, and a screen reader reads its words.
  */
 
-export interface RoundsPreviewText {
-  /** What it is, for a screen reader. */
-  label: string
-  title: string
-  upTo: (rounds: ReviewRounds) => string
-  out: Record<RoundsOut, string>
-}
+export type RoundsPreviewText = Words['kit']['setup']['roundsPreview']
 
-export const roundsPreviewText: RoundsPreviewText = {
-  label: 'Rounds of review',
-  title: 'Review',
-  // A review, and the one check of its fixes that may follow it: a fix is never reviewed again in whole.
-  upTo: (n) => (n === 1 ? 'one review' : n === 2 ? 'a review, and one check of its fixes' : `up to ${n} rounds`),
-  out: { settled: 'Goes on, once every finding is settled', ask: 'Asks you' },
-}
+export const roundsPreviewText: RoundsPreviewText = words.kit.setup.roundsPreview
 
 export type RoundsPreviewProps = RootProps<
   'figure',

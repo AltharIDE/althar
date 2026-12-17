@@ -6,6 +6,7 @@ import type { WorkerExecutionPlatform } from '@althar/runtime'
 import type { listenWorkers, WorkerWorkspacePaths, WorkerListener } from '@althar/runtime/workerWorkspace'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { Effect, Scope } from 'effect'
+import { said } from '../startup/language'
 
 /*
  * This Mac's workspace and its workers (ADR-103). A profile that keeps a worker configuration listens for them from the
@@ -14,6 +15,23 @@ import { Effect, Scope } from 'effect'
  */
 
 type Workspace = typeof import('@althar/runtime/workerWorkspace')
+
+/**
+ * What the runtime asks of its workers, each member passed on to the transport once that is loaded: all of them, so one
+ * added to the platform and forgotten here doesn't compile. `kept` goes to the listener; the others named here aren't
+ * passed on yet.
+ */
+type Delegating = Pick<WorkerExecutionPlatform, 'kept' | NotPassedOn> & Required<Omit<WorkerExecutionPlatform, 'kept' | NotPassedOn>>
+type NotPassedOn =
+  | 'release'
+  | 'fetchesFrom'
+  | 'ownedOn'
+  | 'openingOn'
+  | 'setAsideOn'
+  | 'pushBranch'
+  | 'checkRepository'
+  | 'bar'
+  | 'openReviewer'
 
 export const workersForProfile = (
   paths: WorkerWorkspacePaths,
@@ -43,7 +61,7 @@ export const workersForProfile = (
     let workspaceId: string | undefined
     const load = Effect.tryPromise({
       try: async () => (workspace ??= await import('@althar/runtime/workerWorkspace')),
-      catch: () => 'Could not load the workspace’s worker transport.',
+      catch: () => said().workers.transportNotLoaded,
     })
     /** The workspace's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
     let toolPort: number | undefined
@@ -63,7 +81,7 @@ export const workersForProfile = (
         () =>
           Effect.gen(function* () {
             if (listener !== undefined) return listener
-            if (workspaceId === undefined) return yield* Effect.fail('The workspace isn’t ready yet. Try again in a moment.')
+            if (workspaceId === undefined) return yield* Effect.fail(said().workers.notReady)
             const opening = yield* loaded.openWorkers(paths, workspaceId, connectionChanged).pipe(
               Scope.provide(scope),
               Effect.mapError((error) => error.message),
@@ -83,9 +101,9 @@ export const workersForProfile = (
     }
     const loaded = exists ? yield* load.pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), undefined))) : undefined
     // Each call goes to the worker transport once it is loaded; until then the workspace takes no workers, and adding one loads it.
-    const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This workspace has no workers yet.' })
-    const unloaded = () => new AgentRequestFailed({ method: 'folder', failure: 'transient', message: 'This workspace has no workers yet.' })
-    const delegating: WorkerExecutionPlatform = {
+    const notYet = (command: string) => new AgentStartFailed({ command, reason: said().workers.noneYet })
+    const unloaded = () => new AgentRequestFailed({ method: 'folder', failure: 'transient', message: said().workers.noneYet })
+    const delegating: Delegating = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
       relayNames: (names) => {
         atRelay = names
@@ -96,12 +114,10 @@ export const workersForProfile = (
       addresses: () => execution?.addresses?.() ?? null,
       // Not loaded: the profile keeps no worker configuration, so the workspace adds them itself.
       adds: () => execution?.adds?.() ?? true,
-      revoke: (workerId) =>
-        execution?.revoke === undefined ? Effect.fail('This workspace takes no workers.') : execution.revoke(workerId),
-      update: (workerId) =>
-        execution?.update === undefined ? Effect.fail('This workspace takes no workers.') : execution.update(workerId),
+      revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail(said().workers.takesNone) : execution.revoke(workerId)),
+      update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
       cancelUpdate: (workerId) =>
-        execution?.cancelUpdate === undefined ? Effect.fail('This workspace takes no workers.') : execution.cancelUpdate(workerId),
+        execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
       admin: {
         add: (input) => Effect.flatMap(load, (loading) => platform(loading).admin!.add(input)),
         code: (name) => Effect.flatMap(load, (loading) => platform(loading).admin!.code(name)),
@@ -111,6 +127,7 @@ export const workersForProfile = (
       openHelper: (input) => (execution?.openHelper === undefined ? Effect.fail(notYet(input.providerId)) : execution.openHelper(input)),
       startCommand: (input) => (execution?.startCommand === undefined ? Effect.fail(notYet(input.command)) : execution.startCommand(input)),
       readFile: (input) => (execution?.readFile === undefined ? Effect.fail(unloaded()) : execution.readFile(input)),
+      readFilePart: (input) => (execution?.readFilePart === undefined ? Effect.fail(unloaded()) : execution.readFilePart(input)),
       // Not loaded, nothing of any task is on a worker: the workspace's copy is all of it.
       pushFrom: (input) => (execution?.pushFrom === undefined ? Effect.succeed('here' as const) : execution.pushFrom(input)),
       bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),

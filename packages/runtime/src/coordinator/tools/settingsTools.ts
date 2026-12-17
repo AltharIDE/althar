@@ -1721,6 +1721,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   lastSound: 'window: kept in the window on this computer',
   appearance: 'window: kept in the window on this computer',
   accent: 'window: kept in the window on this computer',
+  language: 'window: kept in the window on this computer',
   editor: 'window: kept in the window on this computer',
   browserLinks: 'window: kept in the window on this computer',
   browserCookies: 'window: kept in the window on this computer',

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Caret, Disclosure, DisclosureTrigger, Field, Fold, Problem } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import type { CheckedWorkspace, WorkspacesHost, SshRemoteWorkspace, SshWorkspaceTarget } from '../../../workspaces/workspaces'
 import { Identity, type Options, OptionFields, optionsOf, Refusal, targetOf, useConnect, Working } from './ConnectWorkspace'
@@ -12,6 +13,8 @@ import s from './Workspaces.module.css'
  * where it still has the same workspace. A host with another workspace isn't this one
  * any more: it can be saved beside it instead, without opening it.
  */
+
+const text = words.app.connections.editConnection
 
 const sameTarget = (a: SshWorkspaceTarget, b: SshWorkspaceTarget) =>
   a.target === b.target && a.profile === b.profile && a.launcher === b.launcher && a.configFile === b.configFile && a.port === b.port
@@ -101,7 +104,7 @@ export function ConnectionFields({ edit, workspace }: { edit: Editing; workspace
   return (
     <div className={s.connection}>
       <label className={s.field} htmlFor={`${id}-host`}>
-        <span>SSH host</span>
+        <span>{text.sshHost}</span>
         <Field
           id={`${id}-host`}
           // oxlint-disable-next-line jsx-a11y/no-autofocus -- Edit connection was pressed to change the host; its field takes the keys.
@@ -129,14 +132,14 @@ export function ConnectionFields({ edit, workspace }: { edit: Editing; workspace
       <Disclosure defaultOpen={anyOption}>
         <DisclosureTrigger>
           <button type="button" className={s.more}>
-            Connection options <Caret />
+            {text.options} <Caret />
           </button>
         </DisclosureTrigger>
         <Fold bleed={false}>
           <OptionFields form={edit.form} />
         </Fold>
       </Disclosure>
-      {edit.checking && <Working>{`Checking ${hostOf(host)}…`}</Working>}
+      {edit.checking && <Working>{text.checking(hostOf(host))}</Working>}
       {form.phase === 'refused' && form.problem !== null && <Refusal problem={form.problem} />}
       {edit.problem !== null && <Refusal problem={edit.problem} />}
       {edit.other !== null && (
@@ -144,39 +147,39 @@ export function ConnectionFields({ edit, workspace }: { edit: Editing; workspace
           size="small"
           action={
             <Button size="small" onClick={edit.saveNew}>
-              Save as a new workspace
+              {text.saveNew}
             </Button>
           }
         >
-          {`${host} has a different workspace. ${workspace.name} stays on ${workspace.ssh.target}.`}
+          {text.different(host, workspace.name, workspace.ssh.target)}
         </Problem>
       )}
       {edit.savedNew !== null && (
         <output className={s.kept}>
           <Icon name="check" size={13} />
-          {`Saved ${edit.savedNew} as a new workspace.`}
+          {text.savedNew(edit.savedNew)}
         </output>
       )}
       {edit.same && !edit.dirty && (
         <output className={s.kept}>
           <Icon name="check" size={13} />
-          Same workspace as before
+          {text.same}
         </output>
       )}
       {edit.dirty && !edit.checking && (
         <span className={s.editActions}>
           <Button size="small" variant="quiet" onClick={edit.reset}>
-            Cancel
+            {text.cancel}
           </Button>
           {edit.other === null && (
             <Button size="small" variant="signal" onClick={edit.save}>
-              Check and save
+              {text.save}
             </Button>
           )}
         </span>
       )}
       <div className={s.identityRow}>
-        <span className={s.label}>Identity</span>
+        <span className={s.label}>{text.identity}</span>
         <Identity workspaceId={workspace.workspaceId} />
       </div>
     </div>

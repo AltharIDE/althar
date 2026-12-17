@@ -374,7 +374,15 @@ export const workspaceHandlers = ({ identity, api, positioned, personHome, curso
             agents: statuses,
           }),
         ),
-      GetMachine: () => api(machineFacts(personHome)),
+      // The facts of the computer, and where the person's chats with no project go on it, where it is theirs alone and keeps one.
+      GetMachine: () =>
+        api(
+          Effect.zipWith(machineFacts(personHome), queries.computerPlace, (machine, place) =>
+            config.ownComputer === undefined || place === null
+              ? machine
+              : { ...machine, chats: { projectId: place, computer: config.ownComputer.name } },
+          ),
+        ),
       GetHome: ({ since, cached }) => api(positioned(queries.home(since, identity.deviceId, cached))),
       LeftHome: () =>
         api(

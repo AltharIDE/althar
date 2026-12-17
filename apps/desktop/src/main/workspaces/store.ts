@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { HttpsWorkspaceTarget, WorkspaceId } from '@althar/contracts'
 import { httpsOrigin, sshArguments } from '@althar/transport-node'
+import { words } from '@althar/words'
 import { Schema } from 'effect'
 
 import type { RemoteWorkspace, SshWorkspaceTarget } from '../../workspaces/workspaces'
@@ -42,12 +43,12 @@ const file = Schema.Union([
     Schema.encodeKeys({ workspaces: 'homes' }),
   ),
 ])
-const unsafe = () => new Error('Saved workspace connections could not be read safely. Check this app profile’s permissions.')
+const unsafe = () => new Error(words.main.app.workspaceStore.unsafe)
 const controls = (value: string) => Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 
 export const workspaceName = (value: unknown): string => {
   if (typeof value !== 'string' || value.trim() === '' || value.trim().length > 120 || controls(value))
-    throw new Error('Give the workspace a name of at most 120 characters, without control characters.')
+    throw new Error(words.main.app.workspaceStore.name)
   return value.trim()
 }
 export const workspaceTarget = (value: unknown): SshWorkspaceTarget => {
@@ -62,7 +63,7 @@ export const workspaceTarget = (value: unknown): SshWorkspaceTarget => {
     sshArguments(parsed)
     return parsed
   } catch {
-    throw new Error('Use an SSH host or alias and absolute paths for optional connection settings.')
+    throw new Error(words.main.app.workspaceStore.target)
   }
 }
 export const savedWorkspace = (value: unknown): RemoteWorkspace => {
@@ -74,7 +75,7 @@ export const savedWorkspace = (value: unknown): RemoteWorkspace => {
   return parsed
 }
 
-export const forgottenWorkspace = () => new Error('This saved workspace was forgotten. Check its host to connect again.')
+export const forgottenWorkspace = () => new Error(words.main.app.workspaceStore.forgotten)
 const savedOf = (workspaces: ReadonlyArray<RemoteWorkspace>, id: string): RemoteWorkspace => {
   const found = workspaces.find((one) => one.id === id)
   if (found === undefined) throw forgottenWorkspace()
@@ -147,14 +148,13 @@ export const workspaceStore = (profile: string) => {
   const change = <A>(
     update: (workspaces: ReadonlyArray<RemoteWorkspace>) => { workspaces: ReadonlyArray<RemoteWorkspace>; result: A },
   ): Promise<A> => {
-    if (queued >= 16) return Promise.reject(new Error('Workspace connection settings are busy. Try again.'))
+    if (queued >= 16) return Promise.reject(new Error(words.main.app.workspaceStore.busy))
     queued++
     const next = tail
       .then(async () => {
         const updated = update(await read())
         const contents = Buffer.from(JSON.stringify(Schema.encodeSync(file)({ version: 2, workspaces: updated.workspaces })))
-        if (updated.workspaces.length > MAX_WORKSPACES || contents.length > MAX_BYTES)
-          throw new Error('Forget an unused workspace before saving another connection.')
+        if (updated.workspaces.length > MAX_WORKSPACES || contents.length > MAX_BYTES) throw new Error(words.main.app.workspaceStore.full)
         const temporary = join(profile, `workspaces-${randomUUID()}.tmp`)
         try {
           const handle = await fs.open(temporary, 'wx', 0o600)
@@ -217,7 +217,7 @@ export const workspaceStore = (profile: string) => {
       change((workspaces) => {
         const target = workspaceTarget(ssh)
         const found = savedOf(workspaces, id)
-        if (found.ssh === undefined) throw new Error('Use a new pairing code to change a secure connection.')
+        if (found.ssh === undefined) throw new Error(words.main.app.workspaceStore.newCode)
         const changed = { ...found, ssh: target }
         return { workspaces: workspaces.map((one) => (one.id === id ? changed : one)), result: changed }
       }),

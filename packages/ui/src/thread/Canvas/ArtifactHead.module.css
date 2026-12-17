@@ -19,10 +19,16 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .name:hover,
 .name[aria-expanded='true'] {
   background: var(--sunk);
+}
+.name:active {
+  transform: scale(var(--scale-press));
 }
 .name:focus-visible {
   outline: 1.5px solid var(--signal);

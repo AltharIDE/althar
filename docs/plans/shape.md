@@ -180,7 +180,7 @@ people's agents at once. 0.7 measures a runtime at a team's size.
   log is its sequence and checkpoint. `SnapshotRequired` is per log too.
 - **Locally, the logs stay in one file.** `change_log` keeps the store's one
   order, and each change gains its place in its log, in a table beside it
-  (migration 0121). One file stays one backup.
+  (migration 0123). One file stays one backup.
 - **It is the expensive decision to reverse.** Moving, serving and copying a
   project apart all depend on it, so it comes first (1.1).
 
@@ -427,7 +427,7 @@ This is the phase that is expensive to reverse.
   update (`ApiVersionMismatch`): 1.1 is API version 2, as a watch from one
   cursor can't go on in many logs.
 - The phone ships with the home, so the two move together.
-- A profile gains its places per log in one migration (0121).
+- A profile gains its places per log in one migration (0123).
 - Nothing else moves.
 
 ### Phase 2: the store on every client (M to L)
@@ -509,7 +509,7 @@ Decided on 8 December 2026.
   limit, so 1.2 comes before any Rust writer, and 0.7 is measured again
   after it.
 - **1.1 is built.** Each change goes on one log: its project's, or the
-  home's own for a change with no project (migration 0121). `WatchFrom`
+  home's own for a change with no project (migration 0123). `WatchFrom`
   resumes from a place in each, as the reads a client watches from give
   them, and one log is read again on its own (API version 2).
 - **1.3 is built.** What is streaming and who is looking where are the live

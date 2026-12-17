@@ -16,6 +16,12 @@ export const AttentionEvent = Schema.Union([
     title: Schema.String,
     body: Schema.String,
     threadId: Schema.String,
+    /**
+     * Which sentence the body is (`NudgeCopy`), so the app says it in its own language; `with` is each fact it places, as
+     * text: a task's title, a count, a question. Absent from a workspace older than it, and any key or fact the app doesn't
+     * know: then it says `body`, as the workspace wrote it.
+     */
+    copy: Schema.optional(Schema.Struct({ key: Schema.String, with: Schema.optional(Schema.Record(Schema.String, Schema.String)) })),
   }),
   Schema.Struct({ _tag: Schema.Literal('Waiting'), count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
   Schema.Struct({ _tag: Schema.Literal('Working'), working: Schema.Boolean }),

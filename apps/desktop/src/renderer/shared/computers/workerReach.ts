@@ -1,5 +1,6 @@
 import type { WorkspaceWorker } from '@althar/contracts'
 import type { WorkerReachTried, WorkerReachView, WorkerReachWay } from '@althar/ui/setup'
+import { words as allWords } from '@althar/words'
 
 import type { WorkerReach, WorkerReachFound, WorkerReachResult } from '../../../workspaces/workers'
 import { clock } from '../words/time'
@@ -13,6 +14,8 @@ import { clock } from '../words/time'
  * asked, the workspace's own addresses and the ways a computer reaches it. The same words for Computers, the last step of
  * adding one over SSH, and the code way.
  */
+
+const text = allWords.app.connections.workerReach
 
 /** Installs Tailscale on a Linux computer and signs it in: Tailscale's own script, then its sign-in link. */
 export const TAILSCALE = 'curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up'
@@ -51,35 +54,35 @@ const networkOf = (host: string) => `${host.split('.').slice(0, 3).join('.')}.x`
 /** What an address of the workspace is, as the person knows it. */
 export const viaOf = (host: string) =>
   onTailscale(host) || host.endsWith('.ts.net')
-    ? 'Tailscale'
+    ? text.via.tailscale
     : local(host)
-      ? 'Local network'
+      ? text.via.local
       : host.includes(':')
-        ? 'IPv6'
+        ? text.via.ipv6
         : host.endsWith('.local') || !host.includes('.')
-          ? 'Its name'
-          : 'Internet'
+          ? text.via.name
+          : text.via.internet
 
 /** What came back from one of them, in a few words. */
 const saidOf = (result: WorkerReachResult, host: string, name: string, own: WorkerReach['own']) => {
   switch (result) {
     case 'answered':
-      return 'Answered'
+      return text.said.answered
     case 'no-answer':
-      return 'No answer'
+      return text.said.noAnswer
     case 'refused':
-      return 'Refused'
+      return text.said.refused
     case 'no-route':
       // An address on Tailscale is out of reach from a computer that isn't on it.
-      return onTailscale(host) && !own.tailscale ? `${name} isn’t on Tailscale` : 'No way there'
+      return onTailscale(host) && !own.tailscale ? text.said.noTailscale(name) : text.said.noRoute
     case 'no-name':
-      return 'Name not found'
+      return text.said.noName
     case 'not-home':
-      return 'Something else answers'
+      return text.said.notInWorkspace
     case 'rejected':
-      return `Refused ${name}`
+      return text.said.rejected(name)
     case 'failed':
-      return 'Couldn’t try'
+      return text.said.failed
   }
 }
 
@@ -97,20 +100,17 @@ const homeOf = (addresses: ReadonlyArray<string>) => {
 }
 
 /** The ways a computer reaches its workspace, for one Althar can't look at: Tailscale on both, or the workspace's network. */
-export const waysBack = (workspace: string, addresses: ReadonlyArray<string>, machine = 'the machine'): ReadonlyArray<WorkerReachWay> => {
+export const waysBack = (workspace: string, addresses: ReadonlyArray<string>, machine = text.theMachine): ReadonlyArray<WorkerReachWay> => {
   const its = homeOf(addresses)
   return [
     {
-      title: 'Run Tailscale on both',
-      body:
-        its.tailscale === undefined
-          ? `On ${workspace} and on ${machine}, signed in to the same tailnet. On ${machine}:`
-          : `Signed in to the same tailnet as ${workspace}, which is on it already, at ${its.tailscale}.`,
+      title: text.both.title,
+      body: its.tailscale === undefined ? text.both.body(workspace, machine) : text.sameTailnetAs(workspace, its.tailscale),
       command: TAILSCALE,
     },
     {
-      title: `Or put ${machine} on ${workspace}’s network`,
-      ...(its.local === undefined ? {} : { body: `${networkOf(its.local)}, where ${workspace} is at ${its.local}.` }),
+      title: text.onWorkspacesNetwork(machine, workspace),
+      ...(its.local === undefined ? {} : { body: text.whereWorkspaceIs(networkOf(its.local), workspace, its.local) }),
     },
   ]
 }
@@ -130,20 +130,20 @@ const tailscaleWay = (reach: WorkerReach, { name, workspace, addresses }: ReachW
     homeOf(reach.tried.map((one) => one.address)).tailscale ?? (addresses === undefined ? undefined : homeOf(addresses).tailscale)
   return reach.own.tailscale && workspaceTailscale !== undefined
     ? {
-        title: 'Check both are in the same tailnet',
-        body: `Both are on Tailscale, but ${name} can’t reach ${workspace} at ${workspaceTailscale}: Tailscale’s admin console should list both, and its access rules let ${name} reach ${workspace}.`,
+        title: text.sameTailnet.title,
+        body: text.sameTailnet.body(name, workspace, workspaceTailscale),
       }
     : reach.own.tailscale
-      ? { title: `Run Tailscale on ${workspace} too`, body: `Signed in to the tailnet ${name} is on.` }
+      ? { title: text.workspaceToo.title(workspace), body: text.workspaceToo.body(name) }
       : workspaceTailscale !== undefined
         ? {
-            title: `Install Tailscale on ${name}`,
-            body: `Signed in to the same tailnet as ${workspace}, which is on it already, at ${workspaceTailscale}.`,
+            title: text.installTailscale(name),
+            body: text.sameTailnetAs(workspace, workspaceTailscale),
             command: TAILSCALE,
           }
         : {
-            title: 'Run Tailscale on both',
-            body: `On ${workspace} and on ${name}, signed in to the same tailnet. On ${name}:`,
+            title: text.both.title,
+            body: text.both.body(workspace, name),
             command: TAILSCALE,
           }
 }
@@ -158,8 +158,8 @@ export const reaches = (reach: WorkerReach) => reach.tried.some((one) => one.res
 export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false): WorkerReachView => {
   const { name, workspace, addresses } = words
   const tried = triedOf(reach, name)
-  if (reaches(reach)) return { title: `${name} reaches ${workspace}`, line: 'It connects in a moment.', tone: 'waiting', ways: [], tried }
-  const title = never ? `${name} has never reached ${workspace}` : `${name} can’t reach ${workspace}`
+  if (reaches(reach)) return { title: text.reaches.title(name, workspace), line: text.reaches.line, tone: 'waiting', ways: [], tried }
+  const title = never ? text.neverReached(name, workspace) : text.cantReach(name, workspace)
   // The workspace as the worker was given it, and as it is now.
   const given = homeOf(reach.tried.map((one) => one.address))
   const now = addresses === undefined ? undefined : homeOf(addresses)
@@ -167,11 +167,11 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
   if (rejected !== undefined)
     return {
       title,
-      line: `${workspace} answered at ${hostOf(rejected.address)}, but didn’t take ${name}${rejected.detail === undefined ? '' : ` (${rejected.detail})`}.`,
+      line: text.rejected.line(workspace, hostOf(rejected.address), name, rejected.detail),
       ways: [
         {
-          title: `Remove ${name}, then add it again`,
-          body: `${workspace} no longer takes the certificate it gave ${name}, as after it was removed: adding it again gives it a new one.`,
+          title: text.rejected.title(name),
+          body: text.rejected.body(workspace, name),
         },
       ],
       tried,
@@ -180,12 +180,12 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
   if (elsewhere !== undefined && !reach.tried.some((one) => one.result === 'refused'))
     return {
       title,
-      line: `Something other than ${workspace} answers at ${hostOf(elsewhere.address)}: another computer at that address, on ${name}’s network.`,
+      line: text.somethingElse.line(workspace, hostOf(elsewhere.address), name),
       ways: [
         tailscaleWay(reach, words),
         {
-          title: `Or put it on ${workspace}’s own network`,
-          body: `${workspace}’s address there means another computer on ${name}’s.`,
+          title: text.somethingElse.title(workspace),
+          body: text.somethingElse.body(workspace, name),
         },
       ],
       tried,
@@ -193,10 +193,8 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
   if (reach.tried.some((one) => one.result === 'refused'))
     return {
       title,
-      line: `${workspace} is there, but Althar there isn’t taking workers.`,
-      ways: [
-        { title: `Check Althar is running on ${workspace}`, body: 'A workspace takes workers while it runs, on the port it gave them.' },
-      ],
+      line: text.notTaking.line(workspace),
+      ways: [{ title: text.notTaking.title(workspace), body: text.notTaking.body }],
       tried,
     }
   const ownLocal = reach.own.addresses.find((host) => local(host) && !onTailscale(host))
@@ -205,25 +203,21 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
   const moved = given.local !== undefined && now?.local !== undefined && now.local !== given.local ? now.local : undefined
   const tailscale = tailscaleWay(reach, words)
   const where = ownLocal === undefined ? '' : networkOf(ownLocal)
-  const onIt = reach.own.tailscale ? 'on Tailscale' : 'without Tailscale'
   if (moved !== undefined)
     return {
       title,
-      line: `${workspace} isn’t at ${given.local ?? ''} any more: it’s at ${moved} now, on another network.`,
-      ways: [
-        tailscale,
-        { title: `Or bring ${workspace} back to ${networkOf(given.local ?? moved)}`, body: `${name} connects again once it is.` },
-      ],
+      line: text.moved.line(workspace, given.local ?? '', moved),
+      ways: [tailscale, { title: text.moved.title(workspace, networkOf(given.local ?? moved)), body: text.moved.body(name) }],
       tried,
     }
   if (sameNetwork)
     return {
       title,
-      line: `It’s on ${workspace}’s network, ${where}, but ${workspace} doesn’t answer it.`,
+      line: text.firewall.line(workspace, where),
       ways: [
         {
-          title: `Let Althar through ${workspace}’s firewall`,
-          body: `Where ${workspace}’s firewall asks whether Althar may take incoming connections, allow it; or allow it in its firewall’s settings.`,
+          title: text.firewall.title(workspace),
+          body: text.firewall.body(workspace),
         },
         tailscale,
       ],
@@ -231,12 +225,12 @@ export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false
     }
   return {
     title,
-    line: where === '' ? `It’s ${onIt}, and on no local network.` : `It’s on another network, ${where}, ${onIt}.`,
+    line: where === '' ? text.noLocalNetwork(reach.own.tailscale) : text.anotherNetwork(where, reach.own.tailscale),
     ways: [
       tailscale,
       {
-        title: `Or put it on ${workspace}’s network`,
-        ...(given.local === undefined ? {} : { body: `${networkOf(given.local)}, where ${workspace} is at ${given.local}.` }),
+        title: text.orOnWorkspacesNetwork(workspace),
+        ...(given.local === undefined ? {} : { body: text.whereWorkspaceIs(networkOf(given.local), workspace, given.local) }),
       },
     ],
     tried,
@@ -252,7 +246,7 @@ export const awayViewOf = (
   { never, since, found, checking, checkedAt, behind }: AwayFacts,
   now: Date = new Date(),
 ): WorkerReachView => {
-  const note = checkedAt === undefined ? {} : { note: `Checked at ${clock(checkedAt, now)}` }
+  const note = checkedAt === undefined ? {} : { note: text.checkedAt(clock(checkedAt, now)) }
   const asked = checking === true ? { checking: true } : {}
   // Turned away for its release: it reaches its workspace, which says why; only another workspace's having it since says more.
   if (behind !== undefined && found?.kind !== 'elsewhere') return { ...behindViewOf(words, behind), ...note, ...asked }
@@ -260,32 +254,32 @@ export const awayViewOf = (
   const ways = waysBack(words.workspace, words.addresses ?? [], words.name)
   if (found?.kind === 'elsewhere')
     return {
-      title: `${words.name} belongs to another workspace now`,
-      line: `The computer at its SSH address was added to another workspace since, so it no longer connects to ${words.workspace}.`,
-      ways: [{ title: `Remove ${words.name} here`, body: `${words.workspace} keeps it until you do.` }],
+      title: text.elsewhere.title(words.name),
+      line: text.elsewhere.line(words.workspace),
+      ways: [{ title: text.elsewhere.remove(words.name), body: text.elsewhere.keeps(words.workspace) }],
       ...note,
       ...asked,
     }
   if (found?.kind === 'off')
     return {
-      title: `${words.name} doesn’t answer over SSH either`,
-      line: 'It may be off, or on a network this computer can’t reach.',
+      title: text.off.title(words.name),
+      line: text.off.line,
       ways,
       ...note,
       ...asked,
     }
-  const unknown = found?.kind === 'unknown' ? ' Its release can’t say what it tried: update it to find out.' : ''
+  const unsaid = found?.kind === 'unknown'
   return never
     ? {
-        title: `${words.name} hasn’t connected to ${words.workspace}`,
-        line: `It may not reach ${words.workspace}.${unknown}`,
+        title: text.notConnected.never(words.name, words.workspace),
+        line: text.notConnected.neverLine(words.workspace, unsaid),
         tone: 'waiting',
         ways,
         ...asked,
       }
     : {
-        title: since === undefined ? `${words.name} is offline` : `${words.name} has been offline since ${clock(since, now)}`,
-        line: `It may be off, or unable to reach ${words.workspace}.${unknown}`,
+        title: since === undefined ? text.notConnected.offline(words.name) : text.notConnected.offlineSince(words.name, clock(since, now)),
+        line: text.notConnected.offlineLine(words.workspace, unsaid),
         tone: 'waiting',
         ways,
         ...asked,
@@ -318,38 +312,40 @@ export const awayFactsOf = (worker: Pick<WorkspaceWorker, 'seen' | 'behind'>): P
 })
 
 /** One its workspace turns away for the Althar it runs, by which of the two to update: what, and the update that lets it in. */
-const behindViewOf = ({ name, workspace }: ReachWords, behind: 'worker' | 'workspace'): WorkerReachView =>
-  behind === 'worker'
+const behindViewOf = ({ name, workspace }: ReachWords, behind: 'worker' | 'workspace'): WorkerReachView => {
+  const { worker, workspace: its } = text.behind
+  return behind === 'worker'
     ? {
-        title: `${name} needs updating`,
-        line: `It runs an older Althar than ${workspace} can talk to.`,
+        title: worker.title(name),
+        line: worker.line(workspace),
         tone: 'failed',
-        ways: [{ title: `Update ${name}`, body: 'It updates itself within the hour, or the way it was set up, and connects once it has.' }],
+        ways: [{ title: worker.way(name), body: worker.body }],
       }
     : {
-        title: `Althar on ${workspace} needs updating`,
-        line: `${name} runs a newer Althar than ${workspace} can talk to.`,
+        title: its.title(workspace),
+        line: its.line(name, workspace),
         tone: 'failed',
-        ways: [{ title: `Update Althar on ${workspace}`, body: `${name} connects once it has.` }],
+        ways: [{ title: its.way(workspace), body: its.body(name) }],
       }
+}
 
 /** The line under Never connected or Offline, on its row: why in a few words, or since when. */
 export const awayLineOf = (workspace: string, { never, since, found, behind }: AwayFacts, now: Date = new Date()): string | undefined => {
-  if (found?.kind === 'elsewhere') return 'Added to another workspace'
+  if (found?.kind === 'elsewhere') return text.row.elsewhere
   if (behind !== undefined) {
-    const update = behind === 'worker' ? 'Update it to connect' : `Update Althar on ${workspace} to connect`
-    return since === undefined ? update : `Since ${clock(since, now)} · ${update}`
+    const update = behind === 'worker' ? text.row.updateWorker : text.row.updateWorkspace(workspace)
+    return since === undefined ? update : text.row.sinceThen(clock(since, now), update)
   }
   const cant = found?.kind === 'reach' && !reaches(found.reach)
-  if (never) return cant ? `Can’t reach ${workspace}` : `Hasn’t connected to ${workspace}`
-  if (since === undefined) return cant ? `Can’t reach ${workspace}` : undefined
-  return cant ? `Since ${clock(since, now)} · Can’t reach ${workspace}` : `Since ${clock(since, now)}`
+  if (never) return cant ? text.row.cantReach(workspace) : text.row.never(workspace)
+  if (since === undefined) return cant ? text.row.cantReach(workspace) : undefined
+  return cant ? text.row.sinceThen(clock(since, now), text.row.cantReach(workspace)) : text.row.since(clock(since, now))
 }
 
 /** The code's way, once nothing has used it in a while: the ways a machine reaches its workspace, quiet, as nothing is known wrong. */
 export const codeWaitedOf = (workspace: string, addresses: ReadonlyArray<string>): WorkerReachView => ({
-  title: 'Nothing has used the code yet',
-  line: `Where the line says it can’t reach ${workspace}:`,
+  title: text.codeWaited.title,
+  line: text.codeWaited.line(workspace),
   tone: 'waiting',
   ways: waysBack(workspace, addresses),
 })
@@ -359,11 +355,15 @@ export const codeWaitedOf = (workspace: string, addresses: ReadonlyArray<string>
  * likely, isn't running, or can't start. What it says there, and starting it again.
  */
 export const unconnectedViewOf = ({ name, workspace }: ReachWords): WorkerReachView => ({
-  title: `${name} reaches ${workspace}, but hasn’t connected`,
-  line: `${workspace} takes it, so its own service isn’t connecting: it may not be running there.`,
+  title: text.unconnected.title(name, workspace),
+  line: text.unconnected.line(workspace),
   ways: [
-    { title: 'See what its service says', body: `On ${name}:`, command: 'journalctl --user -u althar-worker.service -n 30 --no-pager' },
-    { title: 'Start its service again', body: `On ${name}:`, command: 'systemctl --user restart althar-worker.service' },
+    {
+      title: text.unconnected.see,
+      body: text.unconnected.on(name),
+      command: 'journalctl --user -u althar-worker.service -n 30 --no-pager',
+    },
+    { title: text.unconnected.restart, body: text.unconnected.on(name), command: 'systemctl --user restart althar-worker.service' },
   ],
 })
 
@@ -371,17 +371,17 @@ export const unconnectedViewOf = ({ name, workspace }: ReachWords): WorkerReachV
 export const joinedViewOf = ({ name, workspace, addresses }: ReachWords): WorkerReachView => {
   const port = addresses?.[0] === undefined ? undefined : addresses[0].slice(addresses[0].lastIndexOf(':') + 1)
   return {
-    title: `${name} joined ${workspace}, but hasn’t connected`,
-    line: 'The line on the machine says what it tried.',
+    title: text.joined.title(name, workspace),
+    line: text.joined.line,
     ways: [
       {
-        title: `Let Althar take connections on ${workspace}’s worker port`,
-        body: `Where ${workspace}’s firewall asks whether Althar may take incoming connections, allow it${port === undefined ? '' : `: workers connect on port ${port}`}.`,
+        title: text.joined.port(workspace),
+        body: text.joined.portBody(workspace, port),
       },
       ...waysBack(workspace, addresses ?? [], name).slice(0, 1),
       {
-        title: 'Then run the line above again on the machine',
-        body: `It joins as the same worker, given ${workspace}’s addresses as they are now, and tries again.`,
+        title: text.joined.again,
+        body: text.joined.againBody(workspace),
       },
     ],
   }

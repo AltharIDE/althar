@@ -392,6 +392,14 @@ button.pinMark:hover {
   background: var(--float);
   box-shadow: var(--lift-pop);
 }
+/* over a file with a bar of its own: a row above it, so it covers none of it */
+.chipApart {
+  position: static;
+  flex: none;
+  align-self: flex-end;
+  margin: 8px 12px;
+  box-shadow: none;
+}
 /* inside a floating cluster already: no surface of its own, a rule before it */
 .chipBare {
   display: inline-flex;
@@ -423,9 +431,15 @@ button.pinMark:hover {
 }
 button.chipName {
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 button.chipName:hover {
   background: var(--sunk);
+}
+button.chipName:active {
+  transform: scale(var(--scale-press));
 }
 button.chipName:focus-visible {
   outline: 1.5px solid var(--signal);

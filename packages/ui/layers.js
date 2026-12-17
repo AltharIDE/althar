@@ -1,6 +1,6 @@
 /*
  * The kit's layers, top to bottom (ARCHITECTURE.md, "Layers"; lint/layers.js checks them). A module imports from its
- * own area and the layers below it, never from one above: lib ← foundations ← primitives ← the ten areas of parts ←
+ * own area and the layers below it, never from one above: lib ← foundations ← primitives ← the eleven areas of parts ←
  * screens. The parts' areas are apart: none imports another, and where one needs another's part inside it, it takes a
  * slot the consumer fills. Stories, fixtures and Storybook's own pages are above everything, so they compose any part
  * and nothing else imports them. Every module under src/ is placed here, by its folder; a new area picks its layer. An
@@ -33,10 +33,11 @@ export const layers = {
       modules: ['screens/**', 'opening.ts'],
     },
     {
-      /* The ten areas of parts, each on an entry of its own, none importing another. */
+      /* The eleven areas of parts, each on an entry of its own, none importing another. */
       name: 'parts',
       apart: true,
       areas: {
+        files: ['files/**'],
         thread: ['thread/**'],
         composer: ['composer/**'],
         coordinator: ['coordinator/**'],
@@ -66,6 +67,10 @@ export const layers = {
     },
   ],
   exceptions: [
+    { from: 'files/Notebook/NotebookView.tsx', to: 'thread/Markdown/Markdown.tsx', why: READS },
+    { from: 'files/Notebook/NotebookView.tsx', to: 'thread/Code/CodeLines.tsx', why: READS },
+    { from: 'files/Rows/RowsView.tsx', to: 'thread/Table/Table.tsx', why: READS },
+    { from: 'files/Rows/RowsView.tsx', to: 'thread/Table/columns.ts', why: READS },
     { from: 'outputs/ChangeView/ChangeView.tsx', to: 'thread/Diff/Diff.tsx', why: READS },
     { from: 'outputs/ChangeView/ChangeView.tsx', to: 'thread/Markdown/Markdown.tsx', why: READS },
     { from: 'outputs/ChangeView/ChangeView.tsx', to: 'thread/Markdown/changes.ts', why: READS },

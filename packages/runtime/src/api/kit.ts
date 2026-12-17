@@ -274,7 +274,7 @@ export const apiKit = Effect.gen(function* () {
    * A setting of the person's written, then said on the feed, on the workspace's own log (docs/research/what-spans-projects.md,
    * "Written but logged nowhere"): every other window, a phone, and a client catching up from its places hears it, as the
    * window that made it reads it again. By what of the settings it is (`settings:coAuthor`, as the settings read names
-   * them), and as the command that made it, which the API names (0122). Written and said in one transaction, so it never
+   * them), and as the command that made it, which the API names (0124). Written and said in one transaction, so it never
    * lands unsaid nor is said unwritten; one that starts work as it writes (a loop woken, a sweep forked, files written),
    * which mustn't run inside a transaction, is said once it is done (`after`). Nothing counts their revisions: each is the
    * first.

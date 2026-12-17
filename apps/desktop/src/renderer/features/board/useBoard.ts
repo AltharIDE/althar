@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
@@ -70,7 +71,7 @@ const startedOf = (card: CardObject): CardObject =>
   card.task === null ? card : { ...card, task: { ...card.task, queued: null, inLine: false, continues: false } }
 
 /** Start anyway answered that nothing of the task waited any more: its press goes back at once, as one the workspace refused. */
-const NOTHING_WAITED = new ApiError({ reason: 'NothingWaited', message: 'Nothing of it waited any more.' })
+const NOTHING_WAITED = new ApiError({ reason: 'NothingWaited', message: words.app.projects.boardView.nothingWaited })
 
 export const useBoard = (projectId: string): BoardModel => {
   const { client, cache, synced } = useServices()

@@ -5,12 +5,14 @@ import { type AgentStatus, type WorkspaceWorker, type WorkspaceWorkers, type Wor
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
 import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import type { WorkerCheck, WorkerReachFound, WorkerSignInEvent } from '../../../workspaces/workers'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../models/agents'
+import { ago } from '../words/time'
 
 /*
  * The workspace's workers (ADR-103), as Settings › Computers and the load
@@ -26,25 +28,7 @@ import { brandOf } from '../models/agents'
 /** How often they are read again while they show. */
 const EVERY = 3_000
 
-export const text = {
-  notConnected: 'Not connected',
-  readyForATask: 'Ready for a task',
-  outOfRoom: 'Out of memory or disk space',
-  /** Why it takes no task yet: its sandbox, or each agent signed in there, none of which could start. */
-  sandboxStops: 'Its agents’ sandbox can’t start',
-  couldNotStart: (names: ReadonlyArray<string>) => `${new Intl.ListFormat(undefined).format(names)} couldn’t start`,
-  /** Why it takes no task of a project yet: its git can't fetch the project's repository from its code host. */
-  cantFetch: (repositories: ReadonlyArray<string>) =>
-    repositories.length === 1 ? `Can’t fetch ${repositories[0]}` : `Can’t fetch ${repositories.length} repositories`,
-  free: (memory: string) => `${memory} memory free`,
-  /** How busy it is against its number: 2 of 3 at work. */
-  atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
-  /** What it has free, beside that. */
-  andFree: (memory: string) => `${memory} free`,
-  offlineDuring: (title: string) => `Went offline during ${title}`,
-  cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
-  platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
-}
+export const text = words.app.connections.workers
 
 /** Null while nothing shows them, before the first reading, or where the workspace can't say, as an older Althar can't. */
 export const useWorkers = (shown: boolean): WorkspaceWorkers | null => {
@@ -87,7 +71,7 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
         () => undefined,
         (error: unknown) => {
           void cache.refetchQueries({ queryKey: keys.workers })
-          setFailed(error instanceof Error ? error.message : 'Couldn’t remove the worker.')
+          setFailed(error instanceof Error ? error.message : text.removeFailed)
         },
       )
     },
@@ -172,11 +156,11 @@ export const failedStartsOf = (
 const GIB = 1024
 
 /** What a worker has free, from the MiB it reports, as the load meter says memory: 12.4 GB, 640 MB. */
-export const mibOf = (mib: number): string => (mib >= GIB ? `${Number((mib / GIB).toFixed(1))} GB` : `${mib} MB`)
+export const mibOf = (mib: number): string => (mib >= GIB ? text.gigabytes(Number((mib / GIB).toFixed(1))) : text.megabytes(mib))
 
 /** What a worker is, in a line: Linux · arm64 · 16 cores. */
 export const workerKindOf = (capacity: WorkerCapacity): string =>
-  `${text.platform[capacity.platform]} · ${capacity.architecture} · ${text.cores(capacity.cpuCores)}`
+  text.kind(text.platform[capacity.platform], capacity.architecture, text.cores(capacity.cpuCores))
 
 /** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this workspace has it. */
 export const computerWorkerOf = (
@@ -245,55 +229,75 @@ export const computerWorkerOf = (
 export const unreadyOf = (worker: Pick<WorkspaceWorker, 'readiness'>): ComputerWorker['unready'] => {
   const sandbox = worker.readiness?.sandbox
   if (sandbox === undefined || sandbox.starts) return undefined
+  const { unready } = text
   if (sandbox.problem === 'NoUserNamespaces')
     return sandbox.fix === undefined
       ? {
-          title: 'Its agents’ sandbox can’t start.',
-          body: 'This Linux keeps user namespaces off, which it needs. Have its administrator turn them on.',
+          title: unready.title,
+          body: unready.namespacesOff,
         }
       : {
-          title: 'Its agents’ sandbox can’t start.',
-          body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+          title: unready.title,
+          body: unready.namespacesNamed,
           command: sandbox.fix,
         }
   if (sandbox.problem === 'NoBubblewrap' || sandbox.problem === 'NoSocat')
     return {
-      title: 'Its agents’ sandbox can’t start.',
-      body: 'Its release lacks what the sandbox needs: add it again to install it afresh.',
+      title: unready.title,
+      body: unready.lacking,
     }
-  return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
+  return { title: unready.title, body: unready.bubblewrap }
 }
 
 /**
- * A worker as the load popover lists it, under the workspace's readings: where it stands, and how busy it is against its own
- * number, with what it has free; not ready, with why, as its sheet in Settings › Computers says it. Never as one task: it
- * runs as many as its number. `agentName` names an agent by its id, as this workspace has it.
+ * A worker in the load popover, on one line: where it stands from its live activity, its agents at work of its number,
+ * the CPU and memory it reports, offline since when, and not ready with why. Never as one task: it runs as many as its
+ * number. `agentName` names an agent by its id, as this workspace has it.
  */
-export const loadWorkerOf = (worker: WorkspaceWorker, agentName: (id: string) => string = (id) => id): LoadWorker => {
-  const state = workerStateOf(worker)
-  const [held] = tasksOf(worker)
-  const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
-  const detail =
-    state === 'offline'
-      ? worker.busy && held !== undefined
-        ? text.offlineDuring(held.title)
-        : text.notConnected
-      : state === 'full'
-        ? text.outOfRoom
-        : state === 'working'
-          ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
-              ' · ',
-            )
-          : state === 'unready'
-            ? unreadyOf(worker) !== undefined
-              ? text.sandboxStops
-              : failedStartsOf(worker) !== undefined
-                ? text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
-                : text.cantFetch(cantFetchOf(worker).map(({ repository }) => repository))
-            : free === undefined
-              ? text.readyForATask
-              : text.free(free)
-  return { id: worker.workerId, name: workerName(worker), state, detail }
+export const loadWorkerOf = (
+  worker: WorkspaceWorker,
+  agentName: (id: string) => string = (id) => id,
+  now: Date = new Date(),
+): LoadWorker => {
+  const { activity, capacity, atOnce } = worker
+  // Readiness is its own: a task's folder kept there reads working to an older workspace's standing, but not here.
+  const working = activity === 'working' || (activity !== 'idle' && workerStateOf(worker) === 'working')
+  const state = !worker.connected
+    ? 'offline'
+    : activity === 'updating' || worker.update?.state === 'started'
+      ? 'updating'
+      : working
+        ? 'working'
+        : capacity?.freeMemoryMib === 0 || capacity?.freeDiskMib === 0
+          ? 'full'
+          : unreadyOf(worker) !== undefined || failedStartsOf(worker) !== undefined || cantFetchOf(worker).length > 0
+            ? 'unready'
+            : 'free'
+  const away = state === 'offline' && worker.seen?.leftAt !== undefined ? ago(worker.seen.leftAt, now) : ''
+  const why =
+    state !== 'unready'
+      ? ''
+      : unreadyOf(worker) !== undefined
+        ? text.sandboxStops
+        : failedStartsOf(worker) !== undefined
+          ? text.couldNotStart((failedStartsOf(worker) ?? []).map(({ providerId }) => agentName(providerId)))
+          : text.cantFetch(cantFetchOf(worker).map(({ repository }) => repository))
+  return {
+    id: worker.workerId,
+    name: workerName(worker),
+    state,
+    ...(atOnce === undefined || state === 'updating' || state === 'offline'
+      ? {}
+      : { agents: { running: tasksOf(worker).length, atOnce: atOnce.count } }),
+    ...(capacity?.cpuPercent === undefined ? {} : { cpu: capacity.cpuPercent / 100 }),
+    ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
+    ...(away === '' ? {} : { away }),
+    ...(why === '' ? {} : { why }),
+    // Asked or waiting on its tasks, an update holds it from new work, whatever else it is: Free would say otherwise.
+    ...(state !== 'offline' && state !== 'updating' && (worker.update?.state === 'asked' || worker.update?.state === 'waiting')
+      ? { updateNext: true as const }
+      : {}),
+  }
 }
 
 export interface WorkerProjectsModel {
@@ -316,7 +320,7 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
       )
       client.setWorkerProjects({ workerId, projectIds: projects.map(({ id }) => id) }).catch((error: unknown) => {
         void cache.refetchQueries({ queryKey: keys.workers })
-        setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
+        setFailed(error instanceof Error ? error.message : text.projectsFailed)
       })
     },
     [cache, client],
@@ -401,9 +405,7 @@ export const useWorkerAtOnce = (workers: WorkspaceWorkers | null): WorkerAtOnceM
             next.delete(workerId)
             return next
           })
-          setFailed((was) =>
-            new Map(was).set(workerId, error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.'),
-          )
+          setFailed((was) => new Map(was).set(workerId, error instanceof Error ? error.message : text.atOnceFailed))
           void cache.refetchQueries({ queryKey: keys.workers })
         },
       )
@@ -448,11 +450,7 @@ export type WorkerCheckView =
   /** Its release ran its check without saying what it found: an older one. */
   | { readonly kind: 'unsaid' }
 
-export const checkText = {
-  stillFails: 'Checked again: it still can’t start.',
-  failed: (name: string) => `Couldn’t check ${name} over SSH. Althar’s log says why.`,
-  unsaid: (name: string) => `${name}’s release doesn’t say what its check found. Update it, then check again.`,
-}
+export const checkText = words.app.connections.workerCheck
 
 export interface WorkerCheckModel {
   /** Each worker checked from here, by its id: held over the workspace's reads until one says what it found. */
@@ -757,7 +755,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
         setSigningIn({
           workerId: worker.workerId,
           agent,
-          step: { kind: 'failed', message: error instanceof Error ? error.message : 'The sign-in couldn’t start.' },
+          step: { kind: 'failed', message: error instanceof Error ? error.message : text.signInFailed },
         }),
       )
     },

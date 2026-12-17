@@ -13,7 +13,9 @@ import { vi } from 'vitest'
 
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
+import { Errands } from '../../../src/connections/errands/errands'
 import { Coordinator } from '../../../src/coordinator/coordinator'
+import { MergeLine } from '../../../src/coordinator/mergeLine'
 import { ShipRefused } from '../../../src/kit/errors/errors'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -90,7 +92,7 @@ const squashMerge = (bare: string, branch: string) => {
 
 const onGitHub = () => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare })
+  const github = makeFakeService({ pushUrl: () => bare, webUrl: HOST })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -365,6 +367,109 @@ describe('a task with several changes', () => {
       yield* until(sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${task.taskId}`, (rows) => rows[0]?.state === 'done')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  /** "Merge it once it's green" on the whole task, kept from a press, so Althar takes each step itself. */
+  const keepMerge = (task: { readonly projectId: string; readonly taskId: string; readonly threadId: string }, press: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [row] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${task.taskId}`
+      const slug = row?.slug ?? ''
+      return yield* (yield* Errands).keepPressed(task.projectId, task.threadId, press, 'Merge it once it’s green', [
+        {
+          key: 'merge',
+          tool: 'merge_pull_request',
+          taskId: task.taskId,
+          target: `task:${slug}`,
+          request: {},
+          waits: [{ kind: 'task_pull_request', target: slug }],
+        },
+      ])
+    })
+  /** The run that opened its pull requests done: until then a kept merge waits, as more of them may come. */
+  const opening = (taskId: string) =>
+    Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      until(sql<{ n: number }>`SELECT count(*) AS n FROM runs WHERE task_id = ${taskId} AND state = 'running'`, (rows) => rows[0]?.n === 0),
+    )
+  const merges = (errand: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return (yield* sql<{ stepKey: string; target: string; branch: string | null; state: string }>`
+        SELECT step_key, target, target_branch AS branch, state FROM errand_steps WHERE errand_id = ${errand} ORDER BY position`).map(
+        (step) => [step.stepKey, step.target.replace(/^.*\/pull\//, '#').replace(/^task:.*/, 'task'), step.branch, step.state],
+      )
+    })
+
+  it.live('merges a stack kept as one merge of the task: the bottom first, the one above bound once it goes into main', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* stacked(working, github)
+      yield* opening(task.taskId)
+      const repository = yield* github.repository(['meridian', 'api'])
+      for (const number of [1, 2]) yield* github.markReady(repository, yield* github.change(repository, number))
+      const line = yield* MergeLine
+      github.mergeQueue()
+      const errand = yield* keepMerge(task, 'stack')
+      yield* line.tick(task.projectId)
+      assert.deepStrictEqual(yield* merges(errand), [
+        ['merge', '#1', 'main', 'waiting'],
+        ['merge-2', 'task', null, 'waiting'],
+      ])
+      // In the queue, the task is under way, and both its pull requests say they are on their way.
+      const queries = yield* Queries
+      yield* until(queries.thread(task.threadId), (now) => now.task?.phase === 'running')
+      const shown = yield* queries.thread(task.threadId)
+      assert.deepStrictEqual(
+        shown.task?.changes.map((one) => one.whenGreen?.state),
+        ['waiting', 'waiting'],
+      )
+      github.mergeByHand(1)
+      yield* line.tick(task.projectId)
+      yield* until(Effect.andThen(line.tick(task.projectId), merges(errand)), (steps) => steps[1]?.[1] === '#2')
+      assert.deepStrictEqual(yield* merges(errand), [
+        ['merge', '#1', 'main', 'done'],
+        ['merge-2', '#2', 'main', 'waiting'],
+      ])
+      assert.strictEqual(github.changes[1]?.target, 'main')
+      github.mergeByHand(2)
+      yield* line.tick(task.projectId)
+      const sql = yield* SqlClient.SqlClient
+      yield* until(sql<{ state: string }>`SELECT state FROM errands WHERE id = ${errand}`, (rows) => rows[0]?.state === 'done')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live(
+    'binds a kept merge only once the run that opens the pull requests is done, and leaves the task the person’s where one is stuck',
+    () => {
+      const { working, github } = onGitHub()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* stacked(working, github)
+        yield* opening(task.taskId)
+        const line = yield* MergeLine
+        const errand = yield* keepMerge(task, 'opening')
+        // Its run still publishing: a pull request may be yet to open, so it names none.
+        const publish = (state: string) => sql`UPDATE node_attempts SET state = ${state} WHERE id = (SELECT a.id FROM node_attempts a
+        JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${task.taskId} AND n.node_key = 'publish' ORDER BY a.admitted_at DESC LIMIT 1)`
+        const run = (state: string) => sql`UPDATE runs SET state = ${state} WHERE id = (SELECT id FROM runs WHERE task_id = ${task.taskId}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1)`
+        yield* run('running')
+        yield* publish('running')
+        yield* line.tick(task.projectId)
+        assert.deepStrictEqual(yield* merges(errand), [['merge', 'task', null, 'waiting']])
+        yield* publish('succeeded')
+        yield* run('succeeded')
+        // Both drafts: neither goes, and the person has the task, with its buttons.
+        yield* line.tick(task.projectId)
+        assert.deepStrictEqual(yield* merges(errand), [['merge', 'task', null, 'waiting']])
+        const shown = yield* until((yield* Queries).thread(task.threadId), (now) => now.task?.phase === 'ready')
+        assert.deepStrictEqual(
+          shown.task?.changes.map((one) => one.whenGreen),
+          [undefined, undefined],
+        )
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
 
   it.live('holds a change stacked on one with a tweak waiting, once it carries it, until Ship sends both up from the bottom', () => {
     const { working, bare, github } = onGitHub()

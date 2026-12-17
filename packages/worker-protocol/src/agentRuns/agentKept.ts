@@ -251,7 +251,7 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
       return Promise.reject(error instanceof Error ? error : new Error(AWAY))
     }
   }
-  const { startHelper, startTerminal, listFiles, readFile, writeFile, bringRefs, pushBranch } = first
+  const { startHelper, startTerminal, listFiles, readFile, readFilePart, writeFile, bringRefs, pushBranch } = first
   return {
     runId: first.runId,
     ...(first.copiesStaging === undefined ? {} : { copiesStaging: first.copiesStaging }),
@@ -267,6 +267,11 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
     ...(startTerminal === undefined ? {} : { startTerminal: (input) => away((process) => process.startTerminal!(input)) }),
     ...(listFiles === undefined ? {} : { listFiles: (path, folderId) => away((process) => process.listFiles!(path, folderId)) }),
     ...(readFile === undefined ? {} : { readFile: (path, folderId) => away((process) => process.readFile!(path, folderId)) }),
+    ...(readFilePart === undefined
+      ? {}
+      : {
+          readFilePart: (path, offset, length, folderId) => away((process) => process.readFilePart!(path, offset, length, folderId)),
+        }),
     ...(writeFile === undefined
       ? {}
       : { writeFile: (path, bytes, folderId) => away((process) => process.writeFile!(path, bytes, folderId)) }),

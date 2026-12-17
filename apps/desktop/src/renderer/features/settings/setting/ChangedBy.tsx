@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { SettingChanged } from '@althar/contracts'
 import { LinkButton } from '@althar/ui/primitives'
+import { words } from '@althar/words'
 
 import { canCall } from '../../../data/client'
 import { reads } from '../../../data/reads'
@@ -18,19 +18,10 @@ import s from './ChangedBy.module.css'
  * and isn't named here.
  */
 
-export const text = {
-  who: (by: SettingChanged['by']) =>
-    by.kind === 'coordinator' ? 'The coordinator' : by.title === null ? 'A task’s lead' : `The lead of “${by.title}”`,
-  line: (who: string, labels: ReadonlyArray<string>, when: string) => `${who} changed ${list(labels)} ${when}.`,
-  show: (count: number) => `Show all ${count}`,
-  hide: 'Hide',
-}
+export const text = words.app.settings.changedBy
 
 /** The lines a change reads in full under its sentence, before the rest wait behind Show all. */
 const FEW = 3
-
-const list = (labels: ReadonlyArray<string>) =>
-  labels.length <= 1 ? (labels[0] ?? '') : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1) ?? ''}`
 
 /** One agent's change: its sentence, then what it moved, a line each. */
 function One({ who, labels, at, lines }: { who: string; labels: ReadonlyArray<string>; at: string; lines: ReadonlyArray<string> }) {

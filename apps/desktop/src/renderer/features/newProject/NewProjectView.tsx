@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useState } from 'react'
 
 import { keys, modKey } from '@althar/ui/foundations'
@@ -29,28 +30,9 @@ import type { NewProjectModel } from './useNewProject'
  */
 
 export const text = {
+  ...words.app.projects.newProjectView,
   /** The kit's words, with the workspace's name and this computer's keys. */
-  page: (workspace: string = device.this) => ({
-    found: `On ${workspace}`,
-    foundLike: (name: string) => `On ${workspace}, named like ${name}`,
-    more: (count: number) => `${count} more on ${workspace}`,
-    createKbd: modKey(keys.enter),
-    needsFolder: 'Choose where its code comes from first.',
-  }),
-  access: 'Open Privacy & Security',
-  chooseAnother: 'Choose another folder',
-  /** The repositories another computer's workspace found, to pick from. */
-  onHome: (workspace: string) => ({
-    label: `Repositories on ${workspace}`,
-    find: `Find a repository on ${workspace}`,
-    none: `None found where code is usually kept on ${workspace}.`,
-  }),
-  lookFailed: (workspace: string) => `Couldn’t look on ${workspace} just now.`,
-  lookAgain: 'Look again',
-  open: (name: string) => `Open ${name}`,
-  /** Create, where the folders chosen were a project removed from Althar: it comes back, whatever the tab named it. */
-  bringBack: (name: string) => `Bring back ${name}`,
-  signIn: 'Sign in',
+  page: (workspace: string = device.this) => words.app.projects.newProjectView.page(workspace, modKey(keys.enter)),
 }
 
 /** What stopped it, in words, with what puts it right where something does. */

@@ -59,25 +59,46 @@ it.live('transfers a task checkout, imports the worker’s original commit and k
       assert.include(notOwned.reason, 'no longer owns')
       const tooSmall = yield* Effect.flip(prepareWorkerFolder(workspace, { maxBytes: 7 }))
       assert.include(tooSmall.reason, 'the worker takes at most 7 bytes in one send')
-      const mismatch = yield* Effect.flip(acceptWorkerPatch(workspace, source, { ...changes, tree: source.tree }))
+      // Told it begins writing only where it does: a refused landing wrote nothing.
+      const began: Array<string> = []
+      const mismatch = yield* Effect.flip(
+        acceptWorkerPatch(workspace, source, { ...changes, tree: source.tree }, undefined, () => began.push('mismatch')),
+      )
       assert.include(mismatch.reason, 'does not match its reported checkout')
       assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD'), source.head)
       assert.strictEqual(yield* treeOf(workspace), source.tree)
       let checks = 0
-      const revoked = yield* Effect.flip(acceptWorkerPatch(workspace, source, changes, () => ++checks === 1))
+      const revoked = yield* Effect.flip(
+        acceptWorkerPatch(
+          workspace,
+          source,
+          changes,
+          () => ++checks === 1,
+          () => began.push('revoked'),
+        ),
+      )
       assert.include(revoked.reason, 'no longer owns this run')
       assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD'), source.head)
       assert.strictEqual(yield* treeOf(workspace), source.tree)
       // Its commits as the worker pool hands them over: in the file they were received into.
-      yield* acceptWorkerPatch(workspace, source, { ...changes, commits: { file: received, size: changes.commits.byteLength } })
+      yield* acceptWorkerPatch(
+        workspace,
+        source,
+        { ...changes, commits: { file: received, size: changes.commits.byteLength } },
+        undefined,
+        () => began.push('landed'),
+      )
       assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD'), head)
       assert.strictEqual(readFileSync(join(workspace, 'draft.txt'), 'utf8'), 'Uncommitted work\n')
       assert.strictEqual(yield* git(workspace, 'status', '--porcelain'), '?? draft.txt')
       writeFileSync(join(workspace, 'README.md'), 'A change made on the workspace\n')
       const conflict = yield* Effect.flip(
-        acceptWorkerPatch(workspace, { head, tree }, { head, tree, patch: Buffer.alloc(0), commits: Buffer.alloc(0) }),
+        acceptWorkerPatch(workspace, { head, tree }, { head, tree, patch: Buffer.alloc(0), commits: Buffer.alloc(0) }, undefined, () =>
+          began.push('conflict'),
+        ),
       )
       assert.include(conflict.reason, 'checkout changed on the workspace')
+      assert.deepStrictEqual(began, ['landed'])
       assert.strictEqual(readFileSync(join(workspace, 'README.md'), 'utf8'), 'A change made on the workspace\n')
     }),
   ),
