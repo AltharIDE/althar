@@ -2,7 +2,7 @@ diff --git a/dist/index.js b/dist/index.js
 index 0000000..0000000 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33662,16 +33662,49 @@ function stripShellPrefix(command) {
+@@ -33662,16 +33662,49 @@
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,7 +61,7 @@ index 0000000..0000000 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -40386,12 +40419,20 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40400,13 +40433,18 @@
    async sendPrompt(request, agentMode, modelId, serviceTier, disableSummary, cwd, additionalDirectories, onTurnStarted, shouldCancel, clientUserMessageId, stopSignal) {
      const input2 = buildPromptItems(request.prompt);
      const effort = modelId.effort;
@@ -69,22 +69,20 @@ index 0000000..0000000 100755
      return await this.runPromptTurn({
        threadId: request.sessionId,
        input: input2,
-       // A sandboxPolicy override would clear the restored profile, including its managed restrictions.
+       // A live resume can keep old roots. Send the current set separately from persistent write grants.
+       runtimeWorkspaceRoots: [cwd, ...additionalDirectories],
 -      ...agentMode && { approvalPolicy: agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
--      ...agentMode?.sandboxPolicy ? { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) } : { runtimeWorkspaceRoots: [cwd, ...additionalDirectories] },
+-      ...agentMode?.sandboxPolicy && { sandboxPolicy: agentMode.sandboxPolicy },
 +      ...agentMode && { approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
-+      ...agentMode?.sandboxPolicy ? { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
-+        !readOnlyHeld &&
++      ...agentMode?.sandboxPolicy && { sandboxPolicy: !readOnlyHeld &&
 +        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
 +        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
 +          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }
-+          : agentMode.sandboxPolicy,
-+        additionalDirectories
-+      ) } : { runtimeWorkspaceRoots: [cwd, ...additionalDirectories] },
++          : agentMode.sandboxPolicy },
        ...agentMode?.permissionProfileId && { permissions: agentMode.permissionProfileId },
        summary: disableSummary ? "none" : "auto",
        effort,
-@@ -47072,6 +47113,7 @@ function sameNetworkAmendment(left, right) {
+@@ -47033,6 +47071,7 @@
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -92,7 +90,7 @@ index 0000000..0000000 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -47145,6 +47187,7 @@ function fileChangeDecisionOptions() {
+@@ -47106,6 +47145,7 @@
        "allow_always",
        "acceptForSession"
      ),
