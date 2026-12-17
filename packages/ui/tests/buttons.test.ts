@@ -77,6 +77,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'outputs/Usage/Usage.tsx': 'the card’s head, which folds its lines',
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',
   'thread/ReviewLine/ReviewLine.tsx': 'the line that folds a review round’s findings and words',
+  'thread/SystemLine/SystemLine.tsx': 'the quiet line of what Althar did, which folds its list; a row of that list, which folds its detail',
   'thread/WorkLine/WorkLine.tsx': 'the line that folds a round’s work; what it looked at, as thumbnails',
   'composer/MergingPill/MergingPill.tsx':
     'the pill of what is merging, its marks in a row, which opens into its card; the card’s head, which folds it back',

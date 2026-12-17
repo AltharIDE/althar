@@ -86,9 +86,12 @@ export function SystemLineRow({ words, when, children, 'data-item': item }: Syst
       <span className={s.words}>{words}</span>
       {opens && <Icon name="chevron" size={10} className={s.chevron} />}
       {when !== undefined && (
-        <time className={s.when} dateTime={when.iso}>
-          {when.at}
-        </time>
+        <>
+          {/* Parts the words from the time where the row is read as one name. */}{' '}
+          <time className={s.when} dateTime={when.iso}>
+            {when.at}
+          </time>
+        </>
       )}
     </>
   )
