@@ -606,7 +606,7 @@ describe('connections', () => {
     await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
     // Another workspace is the first one's walk in again, not a server's.
     expect(screen.queryByRole('button', { name: 'Add a server' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Add a workspace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add another Linear workspace' }))
     expect(await screen.findByRole('heading', { name: /Linear/ })).toBeTruthy()
   })
 
@@ -668,7 +668,42 @@ describe('the thread, reaching outside', () => {
     expect(screen.getByText('asked for changes on PR #12')).toBeTruthy()
     expect(screen.getByText('1 of 2 checks failed on PR #12')).toBeTruthy()
     expect(screen.getByText('Failed: test')).toBeTruthy()
-    expect(screen.getByText('Merged PR #12')).toBeTruthy()
+    expect(screen.getByText(/^Merged/, { selector: 'span' }).textContent).toBe('Merged #12')
+  })
+
+  it('keeps failed checks in the open until they pass on the same pull request, then says both in one line', async () => {
+    const thread = snapshot()
+    const checks = (failing: ReadonlyArray<string>, repository: string) =>
+      items.arrival({
+        kind: 'checks',
+        from: null,
+        text: null,
+        passed: 1,
+        failed: failing.length,
+        failing: [...failing],
+        url: `https://github.com/kestrel/${repository}/pull/12`,
+      })
+    let current = { ...thread, items: [...thread.items, checks(['test'], 'api')] }
+    const { client, emit } = fakeClient({
+      getThread: vi.fn(async () => current),
+      getThreadItem: vi.fn(async () => current.items.at(-1) as ThreadItem),
+    })
+    const hear = (item: ThreadItem) => {
+      current = { ...current, items: [...current.items, item] }
+      act(() => emit(changed('thread_item', item.id)))
+    }
+    withServices(<Task />, client)
+    expect(await screen.findByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    // Another repository's #12 passes: this one's failure stays where it was.
+    hear(checks([], 'web'))
+    expect(await screen.findByText(/^Checks passed on/)).toBeTruthy()
+    expect(screen.getByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    hear(checks([], 'api'))
+    const line = await screen.findByRole('button', { name: 'Checks passed on #12' })
+    expect(screen.queryByText('1 of 2 checks failed on PR #12')).toBeNull()
+    await userEvent.click(line)
+    await userEvent.click(screen.getByRole('button', { name: /^Checks failed on #12/ }))
+    expect(screen.getByText('Failed: test')).toBeTruthy()
   })
 
   it('reads a pasted link as its key, with its card in the message it came in', async () => {
@@ -1118,6 +1153,7 @@ describe('a task’s pull request', () => {
     // What it heard before the task opened isn't said again.
     expect(within(pill).queryByText(/dana/)).toBeNull()
     // Something arrives while it is open: the pill says it, and so does a screen reader.
+    thread = { ...thread, items: [...thread.items, checks] }
     act(() => emit(changed('thread_item', checks.id)))
     expect(await within(pill).findByText('Checks passed on PR #12')).toBeTruthy()
     // Its list says what it listens for and when it last heard, and stops it.
@@ -1805,7 +1841,7 @@ describe('a project, reaching outside', () => {
       projectId: null,
       about: `${name}'s parts`,
       parts: {
-        workspace: 'worktree' as const,
+        folder: 'worktree' as const,
         checked: 'before' as const,
         end: 'draft' as const,
         shelf: 'board' as const,
@@ -1967,7 +2003,8 @@ describe('what reaching outside says, in every case', () => {
     withServices(<Task />, client)
     expect(await screen.findByText('approved PR #12')).toBeTruthy()
     expect(screen.getByText('reviewed PR #12')).toBeTruthy()
-    expect(screen.getByText('Checks passed on PR #12')).toBeTruthy()
+    // What went as it should is a quiet line; what failed, with its logs, stands between them.
+    expect(screen.getByText(/^Checks passed on/).textContent).toBe('Checks passed on #12')
     expect(screen.getByText('Checks failed on PR #12')).toBeTruthy()
     expect(screen.getByText('Failed: test, lint')).toBeTruthy()
     // Each failed check shows the end of its log, without its times, or why it couldn't be read, with its page.
@@ -1978,8 +2015,7 @@ describe('what reaching outside says, in every case', () => {
     expect(screen.queryByText('Post job cleanup.')).toBeNull()
     expect(screen.getByText('Couldn’t read its log: GitHub refused (401): Bad credentials.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open its page' }).getAttribute('href')).toBe('https://github.com/m/a/actions/runs/1/job/2')
-    expect(screen.getByText('Closed MR !4')).toBeTruthy()
-    expect(screen.getByText('Ready for review: PR #12')).toBeTruthy()
+    expect(screen.getByText(/^Closed/).textContent).toBe('Closed !4, marked #12 ready for review')
     expect(screen.getByText('Pushed althar/x.')).toBeTruthy()
     expect(screen.getByText('kestrel/api · Open')).toBeTruthy()
     expect(screen.getByText('Refunds ignore the limit')).toBeTruthy()

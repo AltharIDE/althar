@@ -38,7 +38,7 @@ test('starts away from any composer, and is placed in another project', async ()
     await page.getByRole('button', { name: /^Create halyard/ }).click()
     await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
 
-    // The home has no composer: the shortcut is the window's, and the first time offers the speech model.
+    // The workspace has no composer: the shortcut is the window's, and the first time offers the speech model.
     await tabs.getByRole('button', { name: /^Home/ }).click()
     await expect(page.getByRole('textbox', { name: /^Tell .* something/ })).toHaveCount(0)
     await page.keyboard.press('ControlOrMeta+Shift+KeyD')

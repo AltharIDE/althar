@@ -9,7 +9,7 @@ import { Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import { vi } from 'vitest'
 
 import { runCommand } from '../../src/commands/commands'
-import { initializeHome, serveHome, type HomeReady } from '../../src/home/home'
+import { initializeWorkspace, serveWorkspace, type WorkspaceReady } from '../../src/workspace/workspace'
 import { configureNetwork, disableNetwork, networkFiles, readNetworkConfiguration } from '../../src/network/network'
 import { parseOptions } from '../../src/config/options'
 import { temporary } from '../support'
@@ -62,7 +62,7 @@ const freePort = Effect.promise(
     }),
 )
 
-describe('opt-in HTTPS home configuration', () => {
+describe('opt-in HTTPS workspace configuration', () => {
   it.live('checks the administrator’s key file before saving HTTPS configuration', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -77,10 +77,10 @@ describe('opt-in HTTPS home configuration', () => {
           agents: Layer.succeed(Agents, Agents.from([])),
           agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
         }
-        const initialized = yield* initializeHome(guarded, dependencies)
+        const initialized = yield* initializeWorkspace(guarded, dependencies)
         const read = vi.spyOn(approvalKeys, 'readApprovalKeys').mockResolvedValue({
           version: 1,
-          homeId: `home_${'3'.repeat(32)}`,
+          workspaceId: `home_${'3'.repeat(32)}`,
           origin,
           credentials: [],
         })
@@ -88,15 +88,15 @@ describe('opt-in HTTPS home configuration', () => {
           yield* configureNetwork(guarded)
           assert.strictEqual((yield* readNetworkConfiguration(options.profile))?.approvalKeys, filename)
           assert.deepStrictEqual(read.mock.calls, [[filename, origin]])
-          assert.include((yield* Effect.flip(serveHome(guarded, () => Effect.void, dependencies))).message, 'different home')
-          read.mockResolvedValue({ version: 1, homeId: initialized.homeId, origin, credentials: [] })
-          const ready = yield* Deferred.make<HomeReady, unknown>()
+          assert.include((yield* Effect.flip(serveWorkspace(guarded, () => Effect.void, dependencies))).message, 'different workspace')
+          read.mockResolvedValue({ version: 1, workspaceId: initialized.workspaceId, origin, credentials: [] })
+          const ready = yield* Deferred.make<WorkspaceReady, unknown>()
           const server = yield* Effect.forkScoped(
-            serveHome(guarded, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
+            serveWorkspace(guarded, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
               Effect.catchCause((cause) => Effect.andThen(Deferred.failCause(ready, cause), Effect.failCause(cause))),
             ),
           )
-          assert.strictEqual((yield* Deferred.await(ready)).homeId, initialized.homeId)
+          assert.strictEqual((yield* Deferred.await(ready)).workspaceId, initialized.workspaceId)
           yield* Fiber.interrupt(server)
         } finally {
           read.mockRestore()
@@ -105,7 +105,7 @@ describe('opt-in HTTPS home configuration', () => {
     ),
   )
 
-  it.live('runs the operator pairing, inventory and revocation commands against a real configured home', () =>
+  it.live('runs the operator pairing, inventory and revocation commands against a real configured workspace', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { root, options: original } = fixture()
@@ -129,9 +129,9 @@ describe('opt-in HTTPS home configuration', () => {
         assert.include((yield* Effect.flip(runCommand({ ...options, command: 'pair' }, io))).message, 'Configure direct')
         yield* runCommand(options, io)
         assert.include(output.at(-1) ?? '', 'Restart the host explicitly')
-        const ready = yield* Deferred.make<HomeReady, unknown>()
+        const ready = yield* Deferred.make<WorkspaceReady, unknown>()
         const host = yield* Effect.forkScoped(
-          serveHome(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
+          serveWorkspace(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
             Effect.catchCause((cause) => Effect.andThen(Deferred.failCause(ready, cause), Effect.failCause(cause))),
           ),
         )
@@ -159,10 +159,10 @@ describe('opt-in HTTPS home configuration', () => {
         yield* runCommand({ ...options, command: 'disable-network' }, io)
         assert.isUndefined(yield* readNetworkConfiguration(options.profile))
         yield* Fiber.interrupt(host)
-        // Stopped, the home's operator is told to start its service, not the desktop's switch.
+        // Stopped, the workspace's operator is told to start its service, not the desktop's switch.
         assert.strictEqual(
           (yield* Effect.flip(runCommand({ ...options, command: 'devices' }, io))).message,
-          `The home isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`,
+          `The workspace isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`,
         )
       }),
     ),
@@ -182,7 +182,7 @@ describe('opt-in HTTPS home configuration', () => {
     }),
   )
 
-  it.live('checks that pairing uses the direct connection settings active on the running home', () =>
+  it.live('checks that pairing uses the direct connection settings active on the running workspace', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { root, options: original } = fixture()
@@ -193,15 +193,15 @@ describe('opt-in HTTPS home configuration', () => {
           agents: Layer.succeed(Agents, Agents.from([])),
           agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
         }
-        yield* initializeHome(options, dependencies)
-        const ready = yield* Deferred.make<HomeReady, unknown>()
+        yield* initializeWorkspace(options, dependencies)
+        const ready = yield* Deferred.make<WorkspaceReady, unknown>()
         const host = yield* Effect.forkScoped(
-          serveHome(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
+          serveWorkspace(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies).pipe(
             Effect.catchCause((cause) => Effect.andThen(Deferred.failCause(ready, cause), Effect.failCause(cause))),
           ),
         )
         yield* Deferred.await(ready)
-        // Configuration can be saved against a running home, but does not take effect until it restarts.
+        // Configuration can be saved against a running workspace, but does not take effect until it restarts.
         yield* configureNetwork(options)
         const output: string[] = []
         const io = { out: (text: string) => output.push(text), node: process.execPath, entry: '/unused', path: '/bin' }

@@ -2,11 +2,11 @@ import { type ConnectionList, type ConnectionSummary, Product } from '@althar/co
 import { Schema } from 'effect'
 
 import { useServices } from '../../data/Services'
-import { useHomesOverview } from '../../features/homes/useHomes'
+import { useWorkspacesOverview } from '../../features/workspaces/useWorkspaces'
 
 /*
  * This computer's projects whose code is on a code host, as its own window
- * told main: what a window on another computer's home offers to clone there,
+ * told main: what a window on another computer's workspace offers to clone there,
  * from where each one's code is. Nothing in this computer's own window, and
  * nothing while that window is closed: what it said isn't kept.
  */
@@ -54,7 +54,7 @@ const PAGE_CLONES: ReadonlySet<Product> = new Set(['github', 'gitlab', 'bitbucke
 const isProduct = Schema.is(Product)
 
 /**
- * Whether a connection of the home's is to the very server one of this computer's repositories is on, for its product: a
+ * Whether a connection of the workspace's is to the very server one of this computer's repositories is on, for its product: a
  * Jira on the same host isn't, nor another server at another base path there, one at the host's root included.
  */
 export const servesHere = (connection: Pick<ConnectionSummary, 'product' | 'webUrl'>, one: ProjectHere) => {
@@ -63,7 +63,7 @@ export const servesHere = (connection: Pick<ConnectionSummary, 'product' | 'webU
 }
 
 /**
- * Where the home clones one of this computer's repositories from: through its own connection to that server for that product,
+ * Where the workspace clones one of this computer's repositories from: through its own connection to that server for that product,
  * by the path Althar knows it at there, where it has one; else by its page, where that's its git address. Null where neither is so (a Bitbucket
  * Data Center repository, with that server not connected there): it isn't offered.
  */
@@ -83,12 +83,12 @@ const sourceKey = (source: NonNullable<ReturnType<typeof cloneFromHere>>) =>
     : source.url.replace(/(?:\.git)?\/*$/, '').toLowerCase()
 
 /**
- * This computer's projects' repositories on code hosts, each once, for a window on another computer's home, those the home
+ * This computer's projects' repositories on code hosts, each once, for a window on another computer's workspace, those the workspace
  * can clone (`cloneFromHere`) as its connections in `list` stand; none elsewhere.
  */
 export const useProjectsHere = (list: ConnectionList | null): ReadonlyArray<ProjectHere> => {
   const { client, host } = useServices()
-  const overview = useHomesOverview(host.homes)
+  const overview = useWorkspacesOverview(host.workspaces)
   if (client.connection === undefined) return []
   const seen = new Set<string>()
   return (overview?.projects.local?.list ?? []).flatMap((project) =>

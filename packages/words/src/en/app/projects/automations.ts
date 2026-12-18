@@ -124,7 +124,7 @@ const automationsView = {
   where: 'Only while Althar is open.',
   /** Paused itself, where the runtime didn't say why. */
   why: 'Its last runs failed.',
-  /** Where the home doesn't show them: what isn't shown, and what still holds there. */
+  /** Where the workspace doesn't show them: what isn't shown, and what still holds there. */
   unshownTitle: (home: string) => `This project’s automations stay on ${home} for now`,
   unshownLine: (far: string) => `${far} They still run there on their schedules.`,
 }

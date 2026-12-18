@@ -134,8 +134,8 @@ describe('the coordinator’s review_pull_request', () => {
       // A file where the review's folder in the project's folder of worktrees would go, so its copy can't be made there.
       const other = yield* (yield* Projects).createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Other' })
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${other.taskId}`
-      writeFileSync(join(dirname(dirname(workspace?.path ?? '')), 'review-1-send-back'), '')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${other.taskId}`
+      writeFileSync(join(dirname(dirname(folder?.path ?? '')), 'review-1-send-back'), '')
       // The person asked for Claude Code's large model, thinking hard.
       const models = yield* Models
       yield* until(models.catalog, (all) => all.every((agent) => !agent.probing))

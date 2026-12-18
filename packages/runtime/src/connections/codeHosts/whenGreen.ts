@@ -1,21 +1,22 @@
 import { Clock, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { CALLED_OFF, PRESSED, pressSubject } from '../errands/errands'
+import { CALLED_OFF, mergesKept, PRESSED, pressSubject } from '../errands/errands'
+import { mergeGoes, notMergedWords } from '../errands/errandWords'
 
 /** How long a press on its way to the merge line is said to wait without its errand kept yet. */
 export const PRESS_ON_ITS_WAY = 10 * 60_000
 /**
  * Merge when checks pass, as an open pull request's card shows it: waiting while a merge errand of the line's waits on
- * it, however it was asked for; sent back where a press's came back without merging, with why, until the next press.
+ * it, however it was asked for, its task's that names no pull request yet included; sent back where a press's came back without
+ * merging, or where one still kept can't go on, with why, until the next press. One that can't go on never reads waiting, so
+ * Merge is there to press.
  */
-export const whenGreenOf = (url: string) =>
+export const whenGreenOf = (url: string, taskId: string, short: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [open] = yield* sql<{ head: string | null; messageId: string }>`
-      SELECT s.head, e.message_id FROM errands e JOIN errand_steps s ON s.errand_id = e.id
-      WHERE s.tool = 'merge_pull_request' AND lower(s.target) = ${url.toLowerCase()} AND e.state = 'open' AND s.state = 'waiting'
-      ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1`
+    const kept = yield* mergesKept(url, taskId)
+    const open = kept.findLast(mergeGoes)
     const [said] = yield* sql<{ payload: string; observedAt: string }>`
       SELECT payload, observed_at FROM observations WHERE subject_type = 'merge_line' AND subject_id = ${pressSubject(url)}
         AND kind = 'press' ORDER BY rowid DESC LIMIT 1`
@@ -28,6 +29,7 @@ export const whenGreenOf = (url: string) =>
     if (open !== undefined)
       return {
         state: 'waiting' as const,
+        errand: open.errandId,
         ...(open.head === null ? {} : { head: open.head }),
         ...(last?.state === 'asked' && last.press != null
           ? { press: last.press }
@@ -35,6 +37,8 @@ export const whenGreenOf = (url: string) =>
             ? { press: open.messageId.slice(PRESSED.length) }
             : {}),
       }
+    const stuck = kept.flatMap((one) => notMergedWords(one, short) ?? []).at(-1)
+    if (stuck !== undefined) return { state: 'sent_back' as const, reason: stuck, ...press }
     if (last?.state === 'asked') {
       // The errand the press kept, or joined (another press's, or an agent's): ended, its end is the press's, said to it.
       const [ended] = yield* sql<{ state: string; reason: string | null }>`

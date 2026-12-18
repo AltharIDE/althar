@@ -146,26 +146,26 @@ export const SteppingBack: Story = {
   },
 }
 
-/** One dialog handing on to the next in one press, as Homes hands on to Connect a home: the next is there at once, with nothing of the first fading behind it. */
+/** One dialog handing on to the next in one press, as Workspaces hands on to Connect a workspace: the next is there at once, with nothing of the first fading behind it. */
 export const HandingOn: Story = {
-  args: { title: 'Homes', description: 'Where your tasks run.', actions: undefined },
+  args: { title: 'Workspaces', description: 'Where your tasks run.', actions: undefined },
   render: function HandingOn(args) {
-    const [shown, setShown] = useState<'none' | 'homes' | 'connect'>('none')
+    const [shown, setShown] = useState<'none' | 'workspaces' | 'connect'>('none')
     return (
       <>
-        <Button onClick={() => setShown('homes')}>Homes</Button>
-        {shown === 'homes' && (
+        <Button onClick={() => setShown('workspaces')}>Workspaces</Button>
+        {shown === 'workspaces' && (
           <Dialog
             {...args}
             onClose={() => setShown('none')}
-            actions={<Button onClick={() => setShown('connect')}>Connect a home</Button>}
+            actions={<Button onClick={() => setShown('connect')}>Connect a workspace</Button>}
           />
         )}
         {shown === 'connect' && (
           <Dialog
             {...args}
             key="connect"
-            title="Connect a home"
+            title="Connect a workspace"
             description="A computer of yours, over SSH."
             onClose={() => setShown('none')}
             actions={<Button onClick={() => setShown('none')}>Done</Button>}
@@ -176,10 +176,10 @@ export const HandingOn: Story = {
   },
   play: async ({ canvasElement }) => {
     const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Homes' }))
-    const homes = await page.findByRole('dialog', { name: 'Homes' })
-    await userEvent.click(within(homes).getByRole('button', { name: 'Connect a home' }))
-    await page.findByRole('dialog', { name: 'Connect a home' })
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Workspaces' }))
+    const workspaces = await page.findByRole('dialog', { name: 'Workspaces' })
+    await userEvent.click(within(workspaces).getByRole('button', { name: 'Connect a workspace' }))
+    await page.findByRole('dialog', { name: 'Connect a workspace' })
     await expect(page.queryByText('Where your tasks run.')).toBeNull()
   },
 }

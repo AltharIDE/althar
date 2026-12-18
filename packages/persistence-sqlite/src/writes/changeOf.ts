@@ -28,7 +28,7 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   node: `(SELECT r.task_id FROM nodes n JOIN workflow_executions e ON e.id = n.execution_id
     JOIN runs r ON r.id = e.run_id WHERE n.id = c.aggregate_id)`,
   node_attempt: OF_ATTEMPT('c.aggregate_id'),
-  workspace: '(SELECT task_id FROM workspaces WHERE id = c.aggregate_id)',
+  folder: '(SELECT task_id FROM folders WHERE id = c.aggregate_id)',
   thread: OF_THREAD('c.aggregate_id'),
   // An item of a task's thread; or a task's card in its coordinator's thread, which `touchCard` moves on as the card is
   // to be read again (its moment between agents over, its task renamed).
@@ -55,7 +55,8 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   errand: OF_THREAD('(SELECT thread_id FROM errands WHERE id = c.aggregate_id)'),
   automation_occurrence: '(SELECT task_id FROM automation_occurrences WHERE id = c.aggregate_id)',
   // What isn't any one task's: a project, its notes, rules, automations and canvases, this device's agents, accounts,
-  // connections, skills and settings, a pull request followed for the coordinator, a command's receipt. The card a
+  // connections, skills, settings, model preferences, presets and paired devices, a pull request followed for the
+  // coordinator, a command's receipt. The card a
   // change came out as is the news itself, never a change to work it out again from.
   project: null,
   project_note: null,
@@ -70,6 +71,9 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   connection: null,
   skill: null,
   setting: null,
+  model_preference: null,
+  preset: null,
+  client_device: null,
   card: null,
 }
 
@@ -89,7 +93,7 @@ export const THREAD_OF: Readonly<Record<AggregateType, string | null>> = {
   permission_request: `(SELECT s.thread_id FROM permission_requests r
     JOIN provider_sessions s ON s.id = r.provider_session_id WHERE r.id = c.aggregate_id)`,
   attention_request: THREAD_OF_TASK('attention_requests'),
-  workspace: THREAD_OF_TASK('workspaces'),
+  folder: THREAD_OF_TASK('folders'),
   task: TASK_THREAD('c.aggregate_id'),
   // A task's card came out different: its thread's head says where it stands, as the card does.
   card: TASK_THREAD('c.aggregate_id'),
@@ -127,6 +131,9 @@ export const THREAD_OF: Readonly<Record<AggregateType, string | null>> = {
   connection: null,
   skill: null,
   setting: null,
+  model_preference: null,
+  preset: null,
+  client_device: null,
 }
 
 /** SQL for one of the two, by the kind of the change `c`, or NULL. */

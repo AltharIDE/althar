@@ -445,6 +445,14 @@ button.gap:focus-visible {
   flex-direction: column;
 }
 
+/* a file the host shows itself: a PDF, a picture, a workbook */
+.viewer {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* the peek, on a hover popover: a head, the lines, a foot, its edges in line with the lines' gutter */
 .peek {
   --code-surface: var(--paper);

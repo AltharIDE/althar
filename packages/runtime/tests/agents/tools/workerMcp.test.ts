@@ -11,7 +11,7 @@ const listen = async (server: Server) => {
   return address.port
 }
 
-it('keeps MCP credentials on the home and revokes an open tool stream', async () => {
+it('keeps MCP credentials on the workspace and revokes an open tool stream', async () => {
   const mounts = workerMcpMounts()
   const calls: Array<{ auth: string | undefined; path: string | undefined; injected: string | string[] | undefined; body: string }> = []
   let disconnected!: () => void
@@ -84,7 +84,7 @@ it('uses only the worker registration for a selected command-based MCP server', 
     name: 'projectTools',
     command: '/home/private/server',
     args: ['--config', '/home/private/config'],
-    env: { TOOL_TOKEN: 'home-only-secret' },
+    env: { TOOL_TOKEN: 'workspace-only-secret' },
   }
   const worker = [{ name: 'projectTools', executable: '/opt/worker/server' }]
   expect(workerStdioMcp(home)).toBeNull()

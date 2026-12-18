@@ -6,7 +6,7 @@ import {
   type ChangeSummary,
   type HeldForShip,
   issuesWordOf,
-  type HomeWorkers,
+  type WorkspaceWorkers,
   type ReviewBrief,
 } from '@althar/contracts'
 import {
@@ -85,7 +85,7 @@ import {
   shipText,
   standingOf,
   standingText,
-  waitsToComeHome,
+  waitsToComeBack,
 } from '../../shared/tasks/standing'
 import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
 import { useTaskTitle } from '../../shared/tasks/taskTitle'
@@ -100,7 +100,7 @@ import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } fro
 import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
-import { useHomeName } from '../../shared/words/homeName'
+import { useWorkspaceName } from '../../shared/words/workspaceName'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,
@@ -274,8 +274,11 @@ const theirs = (reviewing: ReviewBrief) => (
   />
 )
 
-/** How a running change's checks stand, in one fact: all passed, some failed, or how many so far. None where it has none to say. */
-const checksFact = (change: ChangeSummary): ReactNode => {
+/**
+ * How a running change's checks stand, in one fact: all passed, some failed, or how many so far. None where it has none to say,
+ * nor, while it is `merging`, that they passed: its word says what comes of that, and a wait already over is no news.
+ */
+const checksFact = (change: ChangeSummary, merging: boolean): ReactNode => {
   const checks = change.checks
   const ran = checks === null ? null : ranChecks(checks)
   if (checks === null || ran === null || ran.total === 0) return null
@@ -289,7 +292,7 @@ const checksFact = (change: ChangeSummary): ReactNode => {
     )
   if (optional.length > 0) return <Fact tone="quiet">{standingText.optional(optional)}</Fact>
   if (ran.passed === ran.total)
-    return (
+    return merging ? null : (
       <Fact icon="check" tone="ok">
         {text.checks.passed(ran.passed)}
       </Fact>
@@ -327,7 +330,7 @@ function BoardCard({ taskId, workerId, ...props }: BoardCardProps & { taskId: st
 }
 
 /** The home's workers, read once for the whole board, for each card to name the one its task runs on. */
-const Workers = createContext<HomeWorkers | null>(null)
+const Workers = createContext<WorkspaceWorkers | null>(null)
 
 /** The kit's settled and kept rows, typed in the same way. */
 function SettledRow({ taskId, ...props }: ComponentProps<typeof KitSettledRow> & { taskId: string }) {
@@ -482,7 +485,7 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
         ...(beforeWork
           ? {}
           : change !== null && change.state === 'open'
-            ? { object: pullChip(change), foot: checksFact(change) }
+            ? { object: pullChip(change), foot: checksFact(change, work.step === 'merging' || work.step === 'merge_queue') }
             : work.branch !== null && !empty(work.changed)
               ? {
                   object: (
@@ -773,15 +776,16 @@ export const abandonedCardOf = (work: BoardTask): Card => {
  * A ready task's card: a change to accept, with its pull request and checks; a review drafted; or a plain task that finished, with
  * what it handed back, or else its branch, where its lead wrote in the repository: on this Mac, as no pull request is coming.
  */
-export const readyCardOf = (work: BoardTask, actions?: CardActions): Card => withHanded(work, notHomeOf(work, readyCard(work, actions)))
+export const readyCardOf = (work: BoardTask, actions?: CardActions): Card =>
+  withHanded(work, notInWorkspaceOf(work, readyCard(work, actions)))
 
 /**
  * A change, or commits held for Ship, whose lead's last work is still on its worker: not ready to accept, as its word
  * says, and no Ship or Merge to press until it comes home. Why is the task's to say, once: the card carries no line of it.
  * Done and Keep for later stay in its corner.
  */
-const notHomeOf = (work: BoardTask, card: Card): Card => {
-  if (work.afterMerge?.state === 'found' || !waitsToComeHome(work)) return card
+const notInWorkspaceOf = (work: BoardTask, card: Card): Card => {
+  if (work.afterMerge?.state === 'found' || !waitsToComeBack(work)) return card
   const { next: _next, why: _why, ...rest } = card
   return { ...rest, word: readyWordOf(work) }
 }
@@ -1353,7 +1357,7 @@ export function BoardView({
   }
 
   // Who holds work back, by the window's name for it: This Mac, or the home's.
-  const { title: home } = useHomeName()
+  const { title: home } = useWorkspaceName()
   return (
     <Workers.Provider value={workers}>
       <Board
@@ -1493,7 +1497,6 @@ export function BoardView({
                 data-move={work.taskId}
                 {...stoppedCardOf(work, now, actions)}
                 {...parentOf(work, onOpen)}
-                errands={work.errands}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
@@ -1545,7 +1548,6 @@ export function BoardView({
                 data-move={work.taskId}
                 {...runningCardOf(work, now, name, actions)}
                 {...parentOf(work, onOpen)}
-                errands={work.errands}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
@@ -1583,7 +1585,6 @@ export function BoardView({
                 data-move={ask.waiting.task.taskId}
                 {...waitingCardOf(ask.waiting, name, signInOf(ask.waiting.call))}
                 {...parentOf(ask.waiting.task, onOpen)}
-                errands={ask.waiting.task.errands}
                 {...opens(ask.waiting.task.threadId)}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
               />
@@ -1631,7 +1632,6 @@ export function BoardView({
               data-move={work.taskId}
               {...issuesCardOf(work)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
@@ -1644,7 +1644,6 @@ export function BoardView({
               data-move={work.taskId}
               {...abandonedCardOf(work)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
@@ -1657,7 +1656,6 @@ export function BoardView({
               data-move={work.taskId}
               {...readyCardOf(work, actions)}
               {...parentOf(work, onOpen)}
-              errands={work.errands}
               {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />

@@ -11,7 +11,7 @@ export const PULSE_WEEKS = 26
 
 /** How many tasks merged on a day, as the project's pulse is read: only the days some merged on. */
 export interface PulseDay {
-  /** `YYYY-MM-DD`, the home's day. */
+  /** `YYYY-MM-DD`, the workspace's day. */
   readonly day: string
   readonly merged: number
 }
@@ -35,7 +35,7 @@ export interface PulseGrid {
   readonly busiest: PulseCell | null
 }
 
-/** A day as the home keeps it, `YYYY-MM-DD`, in this computer's time. */
+/** A day as the workspace keeps it, `YYYY-MM-DD`, in this computer's time. */
 export const dayOf = (at: Date) =>
   `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
 

@@ -26,7 +26,7 @@ afterEach(() => {
   for (const dir of made.splice(0)) chmodSync(dir, 0o755)
 })
 
-/** A home with a profile in it, and a drive beside it: as a person's computer has them. */
+/** A workspace with a profile in it, and a drive beside it: as a person's computer has them. */
 const computer = () => {
   const root = scratch()
   const home = join(root, 'home')

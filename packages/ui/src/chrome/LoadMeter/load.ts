@@ -52,6 +52,8 @@ export interface LoadGlance {
   /** Memory in use and all of it, formatted: 21.4 GB, 32 GB. */
   memoryUsed: string
   memoryTotal: string
+  /** Swap, where the computer has any: how much of it is in use, 0 to 1, and that and all of it, formatted. */
+  swap?: { share: number; used: string; total: string } | undefined
   /** Null where the system doesn't say. */
   pressure: MemoryPressure | null
   /** Althar's work, most CPU first; empty when none runs, null where it can't be known. */
@@ -77,24 +79,24 @@ export interface LoadAgents {
   /** Why fewer, while it is. */
   why: AgentsWhy | null
   waiting: number
-  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
+  /** Besides `busy`, the agents at work on the workspace's workers: they take none of this computer's places. */
   onWorkers?: number | undefined
 }
 
 /**
- * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
+ * Where one of the workspace's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
  * for one (its own check found its agents' sandbox, or every agent signed in there, can't start), out of memory or disk
  * space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'unready' | 'full' | 'offline'
 
-/** One of the home's workers, as the peek lists it under the home's own readings. */
+/** One of the workspace's workers, as the peek lists it under the workspace's own readings. */
 export interface LoadWorker {
   id: string
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
   state: WorkerState | 'updating'
-  /** How busy it is against its own number, where it says: the home's tasks at work there, and how many it takes at once. */
+  /** How busy it is against its own number, where it says: the workspace's tasks at work there, and how many it takes at once. */
   agents?: { running: number; atOnce: number }
   /** Its CPU in use, 0 to 1, where it reports it. */
   cpu?: number
