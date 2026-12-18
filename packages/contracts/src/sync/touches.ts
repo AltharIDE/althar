@@ -75,8 +75,11 @@ export type Place =
 const BOARD = new Set(['card', 'project'])
 /** What moves Home: what moves a board, and a permission its rules answered. */
 const HOME = new Set([...BOARD, 'decision'])
-/** What moves the projects as listed: a name, their rules, their tasks and runs, who works, what waits on the person. */
-const PROJECTS = new Set(['project', 'policy', 'card', 'task', 'run', 'provider_session', 'attention_request'])
+/**
+ * What moves the projects as listed: a name, their rules, their tasks and runs, who works, what waits on the person. A
+ * turn starting or ending says whether an agent is at work, which is what turns a project's ring.
+ */
+const PROJECTS = new Set(['project', 'policy', 'card', 'task', 'run', 'provider_session', 'turn_delivery', 'attention_request'])
 /** What moves a project's repositories as listed: the project, and its tasks, which count the ones they change. */
 const REPOSITORIES = new Set(['project', 'task'])
 /** What moves the connections: a connection, and a project, by whose repositories they say where its code is. */

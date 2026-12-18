@@ -236,6 +236,46 @@ describe('an aside opened with +', () => {
       ),
   )
 
+  it.live('never spins its project’s ring while its lead waits for the first words, and does once its lead is at a turn', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, project } = yield* connected
+        const working = Effect.map(client.ListProjects(), (list) => list.projects.find((one) => one.id === project.id)?.working)
+        const aside = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: '',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.state === 'active')
+        // Its run says it runs, its step is under way and its session is active, as an empty chat's are for days: no agent
+        // is at work, so the project isn't working.
+        const [rows] = yield* store(
+          sqlOf(
+            (sql) => sql<{ run: string; attempt: string; session: string; turns: number }>`
+            SELECT (SELECT state FROM runs WHERE task_id = ${aside.id}) AS run,
+              (SELECT a.state FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+                JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${aside.id}) AS attempt,
+              (SELECT state FROM provider_sessions WHERE thread_id = ${aside.threadId}) AS session,
+              (SELECT count(*) FROM turn_deliveries WHERE thread_id = ${aside.threadId}) AS turns`,
+          ),
+        )
+        assert.deepStrictEqual(rows, { run: 'running', attempt: 'running', session: 'active', turns: 0 })
+        assert.strictEqual(yield* working, 0)
+
+        // Spoken to, its lead at a turn: it is.
+        yield* client.Send({ commandId: commandId(), threadId: aside.threadId, body: '[lead:wait]', disposition: 'after_current' })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning === true)
+        assert.strictEqual(yield* working, 1)
+        // Its turn over, its lead waiting on the person again: it isn't.
+        yield* client.Interrupt({ commandId: commandId(), threadId: aside.threadId })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning !== true)
+        assert.strictEqual(yield* working, 0)
+      }),
+    ),
+  )
+
   it.live('reads a line its thread keeps for Althar alone, as a window does each one it hears changed, as nothing to show', () =>
     Effect.scoped(
       Effect.gen(function* () {

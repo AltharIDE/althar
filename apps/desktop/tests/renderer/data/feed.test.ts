@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectList, ThreadSnapshot, WatchEvent } from '@althar/contracts'
 
 import { follow, GATHER, SAID_KEPT } from '../../../src/renderer/data/feed'
+import { tabOf } from '../../../src/renderer/features/tabs/tabs'
 import { continued, held, homeSince, keys, makeQueryClient, readFirst, reads, recheckStatus } from '../../../src/renderer/data/reads'
 import type { Synced } from '../../../src/renderer/data/synced'
 import {
@@ -168,6 +169,34 @@ describe('the window’s watch', () => {
     expect(client.listProjects).toHaveBeenCalledTimes(listed)
     expect(client.getHome).toHaveBeenCalledTimes(2)
     for (const key of [keys.projects, keys.home]) expect(cache.getQueryState(key)?.isInvalidated).toBe(true)
+  })
+
+  it('turns a shown project’s ring as its chat’s turn starts, and stops it as the turn ends, with nothing opened again', async () => {
+    const { client, cache, emit, read } = opened()
+    // The runtime counts the project working only while an agent is at a turn.
+    let working = 0
+    vi.mocked(client.listProjects).mockImplementation(async () => ({ cursor: 3, projects: [{ ...project, working }] }))
+    const tab = new QueryObserver(cache, read.projects())
+    const ring = () => {
+      const listed = tab.getCurrentResult().data?.projects[0]
+      return listed === undefined ? undefined : tabOf(listed, 0).running
+    }
+    const stop = tab.subscribe(() => undefined)
+    await settle()
+    // An idle chat, its lead waiting for the person: still.
+    expect(ring()).toBe(false)
+    // Spoken to: its turn is delivered, and the ring turns.
+    working = 1
+    emit(changed('turn_delivery', 'd1', 'th1', 'p1'))
+    await settle()
+    expect(ring()).toBe(true)
+    // Its reply over: still again.
+    working = 0
+    emit(changed('turn_delivery', 'd1', 'th1', 'p1'))
+    await settle()
+    expect(ring()).toBe(false)
+    expect(client.listProjects).toHaveBeenCalledTimes(3)
+    stop()
   })
 
   it('never makes a place the person has been wait: what it read shows at once as they go back, and is read again behind it', async () => {

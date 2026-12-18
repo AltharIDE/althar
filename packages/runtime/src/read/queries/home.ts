@@ -1,10 +1,11 @@
 import { join } from 'node:path'
 
 import { NEW_PROJECT_DEFAULTS, type HomeEvent, type HomeSnapshot, type ProjectList, waitingIn } from '@althar/contracts'
-import { Clock, Deferred, Effect } from 'effect'
+import { Clock, Deferred, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { parse, text } from '../../connections/codeHosts/changeSnapshot'
+import { Sessions } from '../../sessions/sessions'
 import type { Queries } from './queries'
 import { callRows, callsIn } from './calls'
 import type { Cards } from './cards'
@@ -41,6 +42,24 @@ export const homeReads = (
   { homeTasks }: Cards,
 ) => {
   /**
+   * The agents at work now, as Althar's own state of them says (Sessions), which the store's rows don't: each session in a
+   * turn, which the store then keeps, by its thread's task, only while its turn can go on (not waiting on the person's answer to a
+   * question or a permission it asked in it); and the tasks whose next turn waits for its account's usage limit to reset.
+   * A session gone, or one between turns waiting on the person, is none.
+   */
+  const agentsAtWork = Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const turning: Array<string> = []
+    const resetting = new Set<string>()
+    for (const session of yield* sessions.onTasks) {
+      if (session.turnRunning) turning.push(session.sessionId)
+      else if (Option.exists(yield* sessions.running(session.threadId), (running) => running.usageOut !== undefined))
+        resetting.add(session.taskId)
+    }
+    return { turning: JSON.stringify(turning), resetting: JSON.stringify([...resetting]) }
+  })
+
+  /**
    * Every project not archived, newest first: its work, its rules for accounts, and how much waits on the person in it.
    * Or only `only`, as the feed sends a project that moved (objects.ts). This computer's place for chats with no project is
    * none of the person's projects, so it isn't one of them (`computerPlace`).
@@ -49,6 +68,7 @@ export const homeReads = (
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const at = yield* cursor
+      const { turning, resetting } = yield* agentsAtWork
       const rows = yield* sql<
         Omit<ProjectList['projects'][number], 'rotateAccounts' | 'onlyAccounts' | 'repositories' | 'worktrees' | 'yours'> & {
           readonly rotateAccounts: number
@@ -68,11 +88,18 @@ export const homeReads = (
           WHERE b.project_id = p.id AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid)) AS repositories,
         (SELECT count(*) FROM tasks t WHERE t.project_id = p.id) AS tasks,
         (SELECT count(*) FROM provider_sessions s WHERE s.project_id = p.id AND s.state IN (${sql.unsafe(live)})) AS running,
-        -- Its tasks under way, worked out from the store alone.
-        (SELECT count(*) FROM tasks k JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
-          WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned') AND r.state = 'running'
-            AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
-              WHERE e.run_id = r.id AND a.state IN ('admitted', 'running', 'held'))) AS working,
+        -- Its tasks at work: one of its agents in a turn that isn't waiting on the person's answer, or waiting for its
+        -- account's usage to reset (agentsAtWork), or a step of its latest run held for a usage limit. Never a run that only
+        -- says it runs: an idle chat or lead waiting on the person, or a session that died or never answered, has no agent at work.
+        (SELECT count(*) FROM tasks k
+          WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned')
+            AND (k.id IN (SELECT h.task_id FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
+                WHERE s.id IN (SELECT value FROM json_each(${turning})) AND s.state <> 'waiting_approval')
+              OR k.id IN (SELECT value FROM json_each(${resetting}))
+              OR EXISTS (SELECT 1 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
+                JOIN node_attempts a ON a.node_id = n.id
+                WHERE r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'
+                  AND a.state = 'held' AND a.hold_reason = 'usage_limit'))) AS working,
         coalesce((SELECT json_extract(r.rules, '$.usageLimit') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1), 'move') AS usage_limit,
         coalesce((SELECT json_extract(r.rules, '$.accounts.rotate') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1), ${NEW_PROJECT_DEFAULTS.rotateAccounts ? 1 : 0}) AS rotate_accounts,
         (SELECT json_extract(r.rules, '$.accounts.only') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1) AS only_accounts,
