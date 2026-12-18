@@ -178,6 +178,7 @@ export function ArtifactsView({
           if (summary !== undefined) see(summary, summary.latest.number)
         }}
         onDelete={(row) => remove(row.id)}
+        loading={list.isPending || drawing.isPending}
         {...(gone !== null ? { error: gone } : list.isError ? { error: messageOf(list.error) } : {})}
         open={
           open !== null && (

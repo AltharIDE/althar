@@ -278,6 +278,8 @@ export type ArtifactsProps = RootProps<
     onFilter?: (filter: ArtifactsFilter) => void
     /** The artifact open, drawn by the host: it takes the view. */
     open?: ReactNode
+    /** The read hasn't answered yet: with none to show, nothing is, rather than the empty state. */
+    loading?: boolean
     error?: string
     headingLevel?: HeadingLevel
     text?: Partial<ArtifactsText>
@@ -296,6 +298,7 @@ export function Artifacts({
   filter: givenFilter,
   onFilter,
   open,
+  loading = false,
   error,
   headingLevel = 1,
   text,
@@ -468,7 +471,7 @@ export function Artifacts({
           )}
         </header>
         {error !== undefined && <p className={s.error}>{error}</p>}
-        {none ? (
+        {none && loading ? null : none ? (
           <div className={s.empty}>
             <div className={s.wall} aria-hidden="true">
               {WALL.map((Drawing, i) => (
