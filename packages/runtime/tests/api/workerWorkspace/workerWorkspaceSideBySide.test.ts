@@ -11,6 +11,8 @@ import type {
   AgentWorkerPool,
   WorkerAgentProcess,
   WorkerBranchPush,
+  WorkerTeardown,
+  WorkerTorn,
   WorkerTerminalRequest,
 } from '@althar/worker-protocol/agent-runs'
 import { execFileSync } from 'node:child_process'
@@ -41,7 +43,7 @@ const waitFor = (check: () => boolean) => until(Effect.sync(check), (holds) => h
 /** A newer worker: each start a run of its own, side by side, the task's own folder where it keeps them; what the workspace asks of it, recorded. */
 const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   const asked = {
-    runs: [] as Array<{ providerId: string; folderId: string; keep: boolean; taskFolder: boolean }>,
+    runs: [] as Array<{ providerId: string; folderId: string; keep: boolean; taskFolder: boolean; teardown?: WorkerTeardown }>,
     /** Each time the workspace told it which task folders to keep. */
     keeps: [] as Array<{ projectIds: ReadonlyArray<string>; folders: ReadonlyArray<{ projectId: string; folderId: string }> }>,
     stopped: [] as Array<string>,
@@ -71,6 +73,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
   let counter = 0
   /** A canvas file it lists, it can't send; what runs in a folder it can't confirm stopped; repositories with work not committed. */
   const failing = { reads: new Set<string>(), stops: false, dirtyIn: new Set<string>(), push: undefined as string | undefined }
+  /** How the teardowns it runs as it next lets task folders go go. */
+  const tearing: WorkerTorn[] = []
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   /** How each run ends without its workspace asking, as when the worker drops out. */
@@ -239,7 +243,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     history: () => undefined,
     keepFolders: async (_worker, projectIds, folders) => {
       asked.keeps.push({ projectIds, folders })
-      return []
+      return { dropped: [], torn: tearing.splice(0) }
     },
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
@@ -266,6 +270,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
         folderId: placement.folderId,
         keep: start?.keep === true,
         taskFolder: start?.taskFolder === true,
+        ...(start?.teardown === undefined ? {} : { teardown: start.teardown }),
       })
       counter += 1
       asked.known.push(start?.checkout?.known ?? [])
@@ -285,7 +290,7 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
       return listed.length === 0 ? agent : { ...agent, setAside: listed }
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, aside, tearing, kept: () => kept }
 }
 
 /** The workspace's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -318,13 +323,19 @@ const ledgerOf = (outstanding: Array<{ runId: string; folderId: string }> = []) 
   return { ledger, folders, lost }
 }
 
-const openingOf = (worktree: string, folderId: string, repositories?: WorkerOpening['repositories']): Effect.Effect<WorkerOpening> =>
+const openingOf = (
+  worktree: string,
+  folderId: string,
+  repositories?: WorkerOpening['repositories'],
+  teardown?: WorkerTeardown,
+): Effect.Effect<WorkerOpening> =>
   Effect.succeed({
     folderId,
     worktree,
     providerId: 'codex',
     toolPort: 3200,
     ...(repositories === undefined ? {} : { repositories }),
+    ...(teardown === undefined ? {} : { teardown }),
   })
 /** The task's branch pushed from its folder on the worker, as the workspace asks before it ships, merges or moves it. */
 const push = (worktree: string) => ({
@@ -429,6 +440,38 @@ it.live('opens a task’s own folder on a worker that keeps them, and tells it w
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.length === 1 && worker.asked.keeps.length === 2)
     assert.deepStrictEqual(worker.asked.keeps[1], { projectIds: [projectId], folders: elsewhere })
+  }),
+)
+
+it.live('sends a task’s folder its teardown as it opens, and hears how it went as the worker lets the folder go', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker({ keepsFolders: true })
+    const { ledger } = ledgerOf()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.ownedOn!(async () => ({ projectIds: [projectId], folders: [] }))
+    const said: Array<{ workerId: string; torn: ReadonlyArray<WorkerTorn> }> = []
+    service.tornOn!(async (from, torn) => void said.push({ workerId: from, torn }))
+    const worktree = repository()
+    const folderId = 'ws_' + 'd'.repeat(32)
+    const teardown = { directory: '', commands: ['docker compose down --volumes'] }
+    yield* Effect.scoped(
+      service.startCommand!({
+        ...run(worktree, folderId, 'proc_' + '1'.repeat(32)),
+        opening: openingOf(worktree, folderId, undefined, teardown),
+      }),
+    )
+    // The teardown recorded now goes with the folder: the worker keeps the latest it is sent.
+    assert.deepStrictEqual(worker.asked.runs[0]?.teardown, teardown)
+    yield* waitFor(() => worker.asked.keeps.length === 1)
+    // Settled, the worker lets it go, torn down first: the runtime hears how it went.
+    const torn = { projectId, folderId, repositories: [{ folderId, code: 1, timedOut: false, printed: 'no such service' }] }
+    worker.tearing.push(torn)
+    service.settleFolders!([worktree])
+    yield* waitFor(() => said.length === 1)
+    assert.deepStrictEqual(said, [{ workerId, torn: [torn] }])
   }),
 )
 

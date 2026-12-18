@@ -30,6 +30,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  tearsDown: false,
   bringsHome: false,
   sideBySide: false,
   detachedRuns: [],

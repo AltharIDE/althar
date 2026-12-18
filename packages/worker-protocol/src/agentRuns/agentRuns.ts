@@ -17,6 +17,7 @@ import {
   AgentSnapshotRequestSchema,
   AgentWorkerFrameSchema,
   AgentWorkerHeartbeatSchema,
+  type AgentTaskFolderTorn,
   type AgentWorkerCapacity,
   AgentWorkspaceSetupSchema,
   AgentWorkerRemovedSchema,
@@ -25,6 +26,7 @@ import {
   AgentBranchPushSchema,
   AgentRepositoryCheckSchema,
   AgentTaskFoldersKeepSchema,
+  AgentWorkspaceTeardownSchema,
   WorkerControlService,
   type AgentHelperResumed,
   type AgentHomeFrame,
@@ -266,6 +268,12 @@ interface AgentRunOptions {
    * to the send in place, what Git ignores there kept, and its setup not run again; made only where it has none.
    */
   readonly taskFolder?: boolean
+  /**
+   * What undoes what its setup started outside a task's folder, such as a Compose stack: sent with its task's folder to a
+   * worker that tears one down (`tears_down`), which keeps the latest a start sent and runs it just before the folder goes.
+   * None, it keeps none. Laid out as its setup is, with no tools.
+   */
+  readonly teardown?: WorkerTeardown
 }
 
 /** A commit of a task's folder pushed to its code host from the worker, as the task's branch (`WorkerAgentProcess.pushBranch`). */
@@ -291,8 +299,31 @@ export interface WorkerTaskFolder {
   readonly projectId: string
   readonly folderId: string
 }
-/** How long the workspace waits for a worker to say which task folders it let go. */
+/** How long the workspace waits for a worker to say which task folders it let go: their teardowns, side by side, have two minutes. */
 export const FOLDERS_KEEP_MS = 5 * 60_000
+/** The most of what a worker's teardown printed the workspace keeps, from its end. */
+const MAX_TORN_PRINTED = 2_048
+
+/** How a task folder's teardown went in one repository on its worker, as it let the folder go. */
+export interface WorkerTornRepository {
+  /** The repository's folder: the task's own for one of one repository, or one of a set's. */
+  readonly folderId: string
+  readonly code: number
+  readonly timedOut: boolean
+  /** The end of what it printed. */
+  readonly printed: string
+}
+
+/** A task folder its worker tore down as it let it go, and how, by repository: it went whatever that says. */
+export interface WorkerTorn extends WorkerTaskFolder {
+  readonly repositories: ReadonlyArray<WorkerTornRepository>
+}
+
+/** What a worker said of the task folders it was told to keep: those it let go, and how each teardown it ran went. */
+export interface WorkerLetGo {
+  readonly dropped: ReadonlyArray<WorkerTaskFolder>
+  readonly torn: ReadonlyArray<WorkerTorn>
+}
 
 /**
  * Runs a worker kept going after the workspace's stream for them ended, as a new stream's hello names them: the workspace says
@@ -325,6 +356,59 @@ export interface WorkerTool {
   readonly name: string
   readonly version: string
 }
+
+/** A task folder's teardown, laid out as its setup is: its one repository's commands, or each of a set's, by its folder. */
+export type WorkerTeardown =
+  | WorkerSetupCommands
+  | { readonly repositories: ReadonlyArray<WorkerSetupCommands & { readonly folderId: string }> }
+
+/**
+ * How the teardowns a worker ran as it let task folders go went, as its answer says them: each of a folder of a project
+ * the keep named, a set's by each repository's folder; none where it says any other, or what no teardown says.
+ */
+const tornOf = (torn: ReadonlyArray<AgentTaskFolderTorn>, projectIds: ReadonlySet<string>): ReadonlyArray<WorkerTorn> | undefined => {
+  const printed = (bytes: Uint8Array) => new TextDecoder().decode(bytes.subarray(-MAX_TORN_PRINTED))
+  const said: WorkerTorn[] = []
+  for (const { folder, result } of torn) {
+    if (
+      folder === undefined ||
+      result === undefined ||
+      !projectIds.has(folder.projectId) ||
+      !validWorkerProtocolId(folder.workspaceId, 'ws_') ||
+      result.repositories.some((one) => !validWorkerProtocolId(one.workspaceId, 'ws_'))
+    )
+      return undefined
+    said.push({
+      projectId: folder.projectId,
+      folderId: folder.workspaceId,
+      repositories:
+        result.repositories.length === 0
+          ? [{ folderId: folder.workspaceId, code: result.exitCode, timedOut: result.timedOut, printed: printed(result.outputTail) }]
+          : result.repositories.map((one) => ({
+              folderId: one.workspaceId,
+              code: one.exitCode,
+              timedOut: one.timedOut,
+              printed: printed(one.outputTail),
+            })),
+    })
+  }
+  return said
+}
+
+/** A teardown as a start carries it: a set's repositories each by its folder, as the message names it (`workspaceId`). */
+const teardownOf = (teardown: WorkerTeardown) =>
+  create(
+    AgentWorkspaceTeardownSchema,
+    'repositories' in teardown
+      ? {
+          repositories: teardown.repositories.map(({ folderId, directory, commands }) => ({
+            workspaceId: folderId,
+            directory,
+            commands: [...commands],
+          })),
+        }
+      : { directory: teardown.directory, commands: [...teardown.commands] },
+  )
 
 export type WorkerSetup = (
   | WorkerSetupCommands
@@ -612,6 +696,8 @@ interface Slot {
   readonly fetches: boolean
   /** It keeps each task's folder for the task, as its hello says (`keeps_task_folders`). */
   readonly keepsFolders: boolean
+  /** It tears a task's folder down before it lets it go, as its hello says (`tears_down`): only it is sent a teardown. */
+  readonly tearsDown: boolean
   /** Its worker runs tasks side by side, a stream each. */
   readonly sideBySide: boolean
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
@@ -653,11 +739,11 @@ interface Slot {
   readonly stopRun: () => boolean
   /** Asks its worker whether it can fetch a repository from its code host (version 2): it answers on this stream. */
   readonly checkRepository: (url: string, header?: string) => Promise<RepositoryAccess>
-  /** Tells its worker which task folders of `projectIds` to keep, the rest let go: those it let go, as it answers on this stream. */
-  readonly keepFolders: (
-    projectIds: ReadonlyArray<string>,
-    folders: ReadonlyArray<WorkerTaskFolder>,
-  ) => Promise<ReadonlyArray<WorkerTaskFolder>>
+  /**
+   * Tells its worker which task folders of `projectIds` to keep, the rest let go: those it let go, and how each teardown it
+   * ran first went, as it answers on this stream.
+   */
+  readonly keepFolders: (projectIds: ReadonlyArray<string>, folders: ReadonlyArray<WorkerTaskFolder>) => Promise<WorkerLetGo>
 }
 
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
@@ -1136,7 +1222,8 @@ export const makeAgentWorkerPool = (
     /** Its worker's checks of repositories asked on this stream, by id, until it answers. */
     const checks = new Map<string, Deferred<RepositoryAccess>>()
     /** Its worker's answers to the task folders it was told to keep on this stream, by id, until it answers. */
-    const keeps = new Map<string, Deferred<ReadonlyArray<WorkerTaskFolder>>>()
+    /** Each keep told on this stream, by its id, with the projects it named: what it let go is only ever of them. */
+    const keeps = new Map<string, { readonly answer: Deferred<WorkerLetGo>; readonly projectIds: ReadonlySet<string> }>()
     let sideBySide = false
     /** It sends what a reconcile asks of its run's folder: one that doesn't is asked for nothing. */
     let bringsHome = false
@@ -1186,7 +1273,7 @@ export const makeAgentWorkerPool = (
       for (const check of checks.values()) check.reject(new Error('The worker’s connection ended before its check answered.'))
       checks.clear()
       for (const keep of keeps.values())
-        keep.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
+        keep.answer.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
       keeps.clear()
       if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
@@ -1339,7 +1426,7 @@ export const makeAgentWorkerPool = (
         },
       )
     }
-    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep, taskFolder }) => {
+    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep, taskFolder, teardown }) => {
       if (closed || run !== undefined || recovering !== undefined || resuming !== undefined)
         return Promise.reject(workerBusyError('The worker is already running an agent.'))
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
@@ -1357,6 +1444,13 @@ export const makeAgentWorkerPool = (
           new Set(group.map((entry) => entry.folderId)).size !== group.length)
       )
         return Promise.reject(new Error('The worker setup does not match its task repositories.'))
+      const undoing = teardown !== undefined && 'repositories' in teardown ? teardown.repositories : undefined
+      if (
+        undoing !== undefined &&
+        (undoing.some((entry) => !repositories?.some((one) => one.folderId === entry.folderId)) ||
+          new Set(undoing.map((entry) => entry.folderId)).size !== undoing.length)
+      )
+        return Promise.reject(new Error('The worker teardown does not match its task repositories.'))
       const plan =
         setup === undefined
           ? undefined
@@ -1472,6 +1566,8 @@ export const makeAgentWorkerPool = (
           tools: toolPort !== undefined,
           ...(keep === true ? { keep: true } : {}),
           ...(asFolder ? { taskFolder: true } : {}),
+          // Its teardown goes with its task's folder, to a worker that keeps one to run as the folder goes.
+          ...(asFolder && slot.tearsDown && teardown !== undefined ? { teardown: teardownOf(teardown) } : {}),
           ...(source === undefined ? {} : { source }),
           ...(entries === undefined ? {} : { repositories: entries }),
           ...(plan === undefined ? {} : { setup: { size: plan.byteLength, sha256: createHash('sha256').update(plan).digest() } }),
@@ -1948,6 +2044,7 @@ export const makeAgentWorkerPool = (
             version: speaks,
             fetches: hello.fetchesFromCodeHost,
             keepsFolders: hello.keepsTaskFolders,
+            tearsDown: hello.keepsTaskFolders && hello.tearsDown,
             sideBySide,
             get said() {
               return on.said
@@ -2080,14 +2177,14 @@ export const makeAgentWorkerPool = (
             },
             keepFolders: (projectIds, folders) => {
               if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
-              if (!hello.keepsTaskFolders) return Promise.resolve([])
+              if (!hello.keepsTaskFolders) return Promise.resolve({ dropped: [], torn: [] })
               if (
                 projectIds.some((one) => !validWorkerProtocolId(one, 'proj_')) ||
                 folders.some((one) => !validWorkerProtocolId(one.projectId, 'proj_') || !validWorkerProtocolId(one.folderId, 'ws_'))
               )
                 return Promise.reject(new Error('Those aren’t task folders a worker keeps.'))
               const keepId = `wfk_${randomUUID().replaceAll('-', '')}`
-              const answer = deferred<ReadonlyArray<WorkerTaskFolder>>()
+              const answer = deferred<WorkerLetGo>()
               const timer = setTimeout(() => {
                 keeps.delete(keepId)
                 answer.reject(new Error('The worker didn’t say which task folders it let go in time.'))
@@ -2097,7 +2194,7 @@ export const makeAgentWorkerPool = (
                 () => clearTimeout(timer),
                 () => clearTimeout(timer),
               )
-              keeps.set(keepId, answer)
+              keeps.set(keepId, { answer, projectIds: new Set(projectIds) })
               sendControl({
                 case: 'foldersKeep',
                 value: create(AgentTaskFoldersKeepSchema, {
@@ -2173,11 +2270,13 @@ export const makeAgentWorkerPool = (
         }
         if (payload.case === 'foldersKept') {
           // Only as an answer to a keep told on this stream, which may run beside a run.
-          const { keepId, dropped } = payload.value
+          const { keepId, dropped, torn } = payload.value
           const asked = keeps.get(keepId)
           if (asked === undefined) return fail(status.FAILED_PRECONDITION, 'The worker said which task folders it let go unasked.')
           keeps.delete(keepId)
-          asked.resolve(dropped.map(({ projectId, workspaceId }) => ({ projectId, folderId: workspaceId })))
+          const said = tornOf(torn, asked.projectIds)
+          if (said === undefined) return fail(status.INVALID_ARGUMENT, 'The worker said how a teardown went that it can’t have run.')
+          asked.answer.resolve({ dropped: dropped.map(({ projectId, workspaceId }) => ({ projectId, folderId: workspaceId })), torn: said })
           return
         }
         if (payload.case === 'repositoryChecked') {
@@ -2809,13 +2908,10 @@ export const makeAgentWorkerPool = (
     },
     /**
      * Tells a connected worker that keeps task folders which of `projectIds`' to keep: each other it lets go, save one a run
-     * has open there. Those it let go; none from a worker that doesn't keep them. Rejected where it isn't connected.
+     * has open there, torn down first where it keeps a teardown for it. Those it let go, and how each teardown went; none
+     * from a worker that doesn't keep them. Rejected where it isn't connected.
      */
-    keepFolders: (
-      workerId: string,
-      projectIds: ReadonlyArray<string>,
-      folders: ReadonlyArray<WorkerTaskFolder>,
-    ): Promise<ReadonlyArray<WorkerTaskFolder>> => {
+    keepFolders: (workerId: string, projectIds: ReadonlyArray<string>, folders: ReadonlyArray<WorkerTaskFolder>): Promise<WorkerLetGo> => {
       const streams = streamsOf(workerId)
       const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
       if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))

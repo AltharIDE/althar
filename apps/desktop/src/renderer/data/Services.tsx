@@ -1,5 +1,5 @@
 import type { StartupStage } from '../../startup/startup'
-import type { WorkspacesHost } from '../../workspaces/workspaces'
+import type { WorkspacesHost, WslFolder } from '../../workspaces/workspaces'
 import type { WorkersHost } from '../../workspaces/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
@@ -265,6 +265,11 @@ export interface Host {
   readonly pickPlace: (name: string) => Promise<string | null>
   /** A grant for a folder dropped on the window; null when it isn't a folder on disk. */
   readonly grantDropped: (file: File) => Promise<string | null>
+  /**
+   * The folder a grant is for, where it's in a WSL distro (\\wsl.localhost\Ubuntu\…): its distro, its name and where it
+   * is there, by an id main holds its path by; null for any other. Only on Windows, in this PC's own window.
+   */
+  readonly wslFolder?: (grant: string) => Promise<WslFolder | null>
   /** A dropped file's path on disk; '' for one the page made. */
   readonly pathOfFile?: (file: File) => string
   /** Pastes the clipboard where the window's focus is, as the Edit menu does. */

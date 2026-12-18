@@ -5,6 +5,21 @@ export { openApiSocket } from './stream/socket'
 export { inspectSshHost, openSshConnection } from './ssh/ssh'
 export type { SshRuntime, SshSpawn } from './ssh/sshProcess'
 export { sshProgram } from './ssh/sshProcess'
+export { inspectWslDistro, openWslConnection, wslFailure, type WslRuntime } from './wsl/wsl'
+export {
+  isWslTarget,
+  wslArguments,
+  wslCommandArguments,
+  wslEnvironment,
+  wslProgram,
+  wslReleaseInfoArguments,
+  wslText,
+  wslUpdateArguments,
+  WSL_DISTRO,
+  WSL_USER,
+  type WslConnectionOptions,
+  type WslTarget,
+} from './wsl/wslArguments'
 export { LocalApiEndpoint, readLocalEndpoint } from './client/endpoint'
 export { openLocalConnection, apiClient, type ApiConnection } from './client/client'
 export { BridgeRejected, receiveBridgeIdentity, socketReady } from './ssh/bridgeProtocol'
