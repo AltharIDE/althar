@@ -1,0 +1,75 @@
+/* The lab's own layout for the directions: what the app's modules don't have yet. */
+
+/* A distro a line, as Connect a home's route cards, one column */
+.distros {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.distros [data-off] {
+  opacity: 0.62;
+}
+
+/* C: the folder's card, telling where it is and offering its home */
+.offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.offerHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.offerTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--t-1);
+}
+.offerLine {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t-3);
+}
+.offerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.offerSteps {
+  padding-top: 4px;
+}
+
+/* D: where a project's agents, git and terminals run, under its folder */
+.runsIn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--n-1);
+}
+.runsInWords {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.runsInTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.runsInLine {
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+/* B: a distro in the homes' menu, not a home yet */
+.menuHint {
+  color: var(--t-3);
+}
