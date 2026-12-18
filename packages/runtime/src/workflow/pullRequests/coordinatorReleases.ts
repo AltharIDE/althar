@@ -13,7 +13,7 @@ import { repositoryOf, viaHost } from './coordinatorPullRequests'
 import type { AskedAction, AskedResult, FreshAction } from '../../connections/errands/errands'
 import { Instance } from '../../store/instance/instance'
 import { Sessions } from '../../sessions/sessions'
-import { errandTaskPull } from './errandTask'
+import { errandTaskPulls } from './errandTask'
 import { branchOn, commitsOf, fetchBranch, fetchInto, fetchSpecs, git, PUSHED, pushTo } from '../../kit/git/git'
 import { redacted } from '../../kit/git/gitSaid'
 import { bounded } from '../../connections/codeHosts/readChecks'
@@ -141,10 +141,16 @@ const pushTag = (projectId: string, asked: typeof TagAsked.Type) =>
           : { state: 'absent', head: now.commit }
       let commit: string
       if (named?.startsWith('task:')) {
-        const pull = yield* errandTaskPull(projectId, named.slice(5), asked.errand)
-        if (pull === null || pull.change.state !== 'merged')
-          return { state: 'waiting', reason: 'The task’s pull request has not merged yet.' }
-        if (pull.host.product !== host.product || pull.repository.path.join('/') !== where)
+        // All of the task's are in before its tag, which goes on its last merge in the tag's own repository.
+        const pulls = yield* errandTaskPulls(projectId, named.slice(5), asked.errand)
+        if (pulls.length === 0 || pulls.some((one) => one.change.state !== 'merged'))
+          return {
+            state: 'waiting',
+            reason:
+              pulls.length > 1 ? 'Not all of the task’s pull requests have merged yet.' : 'The task’s pull request has not merged yet.',
+          }
+        const pull = pulls.findLast((one) => one.host.product === host.product && one.repository.path.join('/') === where)
+        if (pull === undefined)
           return yield* refused('The task’s pull request belongs to another repository. Name that repository for the tag.')
         if (pull.change.mergeCommit == null)
           return yield* refused(
@@ -787,7 +793,7 @@ export const releaseTools = (provide: <A, E>(effect: Effect.Effect<A, E, Needs>)
     name: 'push_tag',
     roles: 'coordinator',
     description:
-      "Tags a commit on the code host, on the person's word: the commit their words name (commit: a commit or a branch), or else the default branch's latest. Made by Althar, never forced. A tag already on that commit is done; one on another commit is refused unless they asked to move it (move); delete deletes one. A tag often starts a release's CI. It can't be taken back, so it needs their message in this turn (message) or an open errand's step (errand, step). An errand's step binds target `<owner/repo> tag <tag>` and request {tag, commit?, move?, delete?}, as given, and no head or branch: the commit goes in the request. For a task that will merge later, commit: task:<slug> tags its PR’s exact landed commit, including after the default branch moves; keep it after the merge step with wait {kind: task_merged, target: <slug>}.",
+      "Tags a commit on the code host, on the person's word: the commit their words name (commit: a commit or a branch), or else the default branch's latest. Made by Althar, never forced. A tag already on that commit is done; one on another commit is refused unless they asked to move it (move); delete deletes one. A tag often starts a release's CI. It can't be taken back, so it needs their message in this turn (message) or an open errand's step (errand, step). An errand's step binds target `<owner/repo> tag <tag>` and request {tag, commit?, move?, delete?}, as given, and no head or branch: the commit goes in the request. For a task that will merge later, commit: task:<slug> tags its PR’s exact landed commit, including after the default branch moves (of several, the last one in the tag’s repository, once all are in); keep it after the merge step with wait {kind: task_merged, target: <slug>}.",
     input: {
       type: 'object',
       properties: {

@@ -76,7 +76,8 @@ export const approvalKeyEnrollment = (origin: URL, credentials: ApprovalCredenti
         const key = { deviceId: entry.identity.deviceId, credentialId: id, publicKey: Buffer.from(publicKey).toString('base64url') }
         return {
           identity: entry.identity,
-          manifest: { version: 1, homeId: entry.identity.homeId, origin: origin.origin, credentials: [key] },
+          // The approval-key file the administrator installs, as a host of any release reads it: the id under `homeId`.
+          manifest: { version: 1, homeId: entry.identity.workspaceId, origin: origin.origin, credentials: [key] },
         }
       } catch {
         throw refused()

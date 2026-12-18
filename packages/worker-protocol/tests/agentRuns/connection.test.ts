@@ -10,20 +10,20 @@ import {
   frames,
   helloOf,
   home,
-  homeId,
+  workspaceId,
   kinds,
   last,
   projectId,
   send,
   workerId,
-  workspaceId,
+  folderId,
   type Hello,
 } from './worker.ts'
 
 /*
  * A worker of version 2 and its home: its streams share one connection, which one heartbeat keeps, on the stream that
  * waits for work. Its runs are its own: a stream that ends, or a connection that goes quiet, ends none of them, nor
- * their commands and terminals. The worker's next connection says which it kept, and the home takes each up again there,
+ * their commands and terminals. The worker's next connection says which it kept, and the workspace takes each up again there,
  * where it was.
  */
 
@@ -52,13 +52,13 @@ const settle = async () => {
 /** A stream of the worker's on its connection, its hello said. */
 const stream = (pool: ReturnType<typeof home>['pool'], given: Hello = {}) => connect(pool, { ...current, capabilities, ...given })
 
-/** A home with a worker of version 2, a task's folder open there on a stream of its own, and the stream waiting beside it. */
+/** A workspace with a worker of version 2, a task's folder open there on a stream of its own, and the stream waiting beside it. */
 const openFolder = async () => {
   const opened = home()
   const lost: Array<string> = []
   opened.pool.keepRuns({ wants: () => undefined, taken: () => undefined, lost: (_worker, runId) => void lost.push(runId) })
   const run = stream(opened.pool)
-  const opening = opened.pool.start(workerId, { projectId, providerId: '', workspaceId })
+  const opening = opened.pool.start(workerId, { projectId, providerId: '', folderId })
   await settle()
   const { runId } = last(run, 'start').value
   send(run, { case: 'ready', value: { runId, workspacePath: '/private/worker/workspace' } })
@@ -83,7 +83,7 @@ const startCommands = (folder: Awaited<ReturnType<typeof openFolder>>['folder'],
   )
 
 /**
- * A stream whose worker reads what the home writes only as fast as the test says: each frame stays in gRPC's hands, unread,
+ * A stream whose worker reads what the workspace writes only as fast as the test says: each frame stays in gRPC's hands, unread,
  * until the worker reads it (`readAll`).
  */
 const slowly = (call: Call) => {
@@ -108,10 +108,10 @@ const slowly = (call: Call) => {
   }
 }
 
-/** The commands whose ends the home said it has, on a stream, in order. */
+/** The commands whose ends the workspace said it has, on a stream, in order. */
 const acknowledged = (call: Call) => frames(call).flatMap((frame) => (frame.case === 'managedEnded' ? [frame.value.commandId] : []))
 
-/** What the home sent a command of the run on a stream, as text. */
+/** What the workspace sent a command of the run on a stream, as text. */
 const typed = (call: Call, commandId: string) =>
   frames(call)
     .flatMap((frame) =>
@@ -162,7 +162,7 @@ describe('a worker’s connection', () => {
   it('runs only a task’s folder, its agents beside it as helpers', async () => {
     const { pool } = home()
     stream(pool)
-    await expect(pool.start(workerId, { projectId, providerId: 'claude-code', workspaceId })).rejects.toThrow(
+    await expect(pool.start(workerId, { projectId, providerId: 'claude-code', folderId })).rejects.toThrow(
       'This worker runs a task’s agents only as helpers in its folder.',
     )
   })
@@ -209,7 +209,7 @@ describe('a task’s folder on a worker of version 2', () => {
     await Promise.resolve()
     expect(over).toBe(false)
 
-    // Its next connection says it kept the folder: both are taken up, from what the home has of what they printed.
+    // Its next connection says it kept the folder: both are taken up, from what the workspace has of what they printed.
     const next = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
     expect(last(next, 'resume').value.helpers).toMatchObject([
       { commandId: command, outputReceived: BigInt(Buffer.byteLength('building…')) },
@@ -237,7 +237,7 @@ describe('a task’s folder on a worker of version 2', () => {
     shell.hold(true)
     expect(last(next, 'terminalFlow').value.paused).toBe(true)
 
-    // Each ends as the worker says, on the stream that has it now; the home says it has the end, which the worker keeps
+    // Each ends as the worker says, on the stream that has it now; the workspace says it has the end, which the worker keeps
     // until then.
     send(next, { case: 'managedExit', value: { managed: { runId, commandId: command }, outcome: AgentRunOutcome.EXITED, exitCode: 0 } })
     await expect(server.exit).resolves.toMatchObject({ outcome: AgentRunOutcome.EXITED, exitCode: 0 })
@@ -253,7 +253,7 @@ describe('a task’s folder on a worker of version 2', () => {
     expect(kinds(next).slice(sized)).toEqual(['managedEnded'])
   })
 
-  it('ends as its worker says on the connection that took it up, what the home was given of it ending with it', async () => {
+  it('ends as its worker says on the connection that took it up, what the workspace was given of it ending with it', async () => {
     const { pool, folder, runId, run } = await openFolder()
     run.emit('close')
     const next = stream(pool, { connectionId: otherConnection, detachedRuns: [runId] })
@@ -270,7 +270,7 @@ describe('a task’s folder on a worker of version 2', () => {
     send(run, { case: 'managedReady', value: { runId, commandId: command } })
     const server = await starting
     for (const port of [0, 65_536, 1.5]) await expect(server.preview!(port)).rejects.toThrow('Choose a valid worker preview port.')
-    // A port there is: the home asks the worker for it, until it is closed.
+    // A port there is: the workspace asks the worker for it, until it is closed.
     const closing = new AbortController()
     const opening = server.preview!(3000, closing.signal)
     await settle()
@@ -288,8 +288,8 @@ describe('a task’s folder on a worker of version 2', () => {
 
   it('is asked for on the worker’s next stream though its hello, said as the folder’s stream let go, didn’t name it', async () => {
     const { pool, folder, runId, run, waiting, lost } = await openFolder()
-    // The home hears the folder's stream end before the worker's next hello, which the worker said just before it kept the
-    // folder: it names nothing kept. The home asks for the folder all the same, rather than reconcile it, and the worker,
+    // The workspace hears the folder's stream end before the worker's next hello, which the worker said just before it kept the
+    // folder: it names nothing kept. The workspace asks for the folder all the same, rather than reconcile it, and the worker,
     // which keeps it, takes it up; nothing of it is said lost.
     run.emit('close')
     const next = stream(pool, {
@@ -359,7 +359,7 @@ describe('a task’s folder on a worker of version 2', () => {
     expect(ended).toBe(0)
   })
 
-  it('takes up a folder with more terminals than a stream holds unread, each frame of the home’s waiting its turn', async () => {
+  it('takes up a folder with more terminals than a stream holds unread, each frame of the workspace’s waiting its turn', async () => {
     const { pool, folder, runId, run } = await openFolder()
     const ids = many(20)
     await Promise.all(
@@ -371,11 +371,11 @@ describe('a task’s folder on a worker of version 2', () => {
       }),
     )
     run.emit('close')
-    // Its next stream, which the worker reads only so fast: taking the folder up, the home says each terminal's size and
+    // Its next stream, which the worker reads only so fast: taking the folder up, the workspace says each terminal's size and
     // flow again, more frames than gRPC holds unread, and the rest wait their turn rather than end the stream.
     const next = new Call()
     const reading = slowly(next)
-    pool.connect(next as never, homeId, () => workerId)
+    pool.connect(next as never, workspaceId, () => workerId)
     send(next, helloOf({ ...current, capabilities, connectionId: otherConnection, detachedRuns: [runId] }))
     const tookUp = ids.map((commandId) => ({ commandId, inputReceived: 0n }))
     send(next, { case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace', helpers: tookUp } })
@@ -391,7 +391,7 @@ describe('a task’s folder on a worker of version 2', () => {
     const ids = many(40)
     await startCommands(folder, run, runId, ids)
     const reading = slowly(run)
-    // Each ends at once, as a folder's do as it stops: the home says it has each, most of them waiting their turn.
+    // Each ends at once, as a folder's do as it stops: the workspace says it has each, most of them waiting their turn.
     for (const commandId of ids)
       send(run, { case: 'managedExit', value: { managed: { runId, commandId }, outcome: AgentRunOutcome.STOPPED } })
     await settle()
@@ -414,7 +414,7 @@ describe('a task’s folder on a worker of version 2', () => {
     expect(other.folder.away?.()).toBe(true)
   })
 
-  it('ends a stream whose worker reads none of what the home sends', async () => {
+  it('ends a stream whose worker reads none of what the workspace sends', async () => {
     const { folder, runId, run } = await openFolder()
     const opening = folder.startTerminal!({
       id: terminal,

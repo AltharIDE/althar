@@ -2,6 +2,7 @@ import type { KeyboardEvent, ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
+import { isShownFormat } from '../../lib/files/formats'
 import { Icon } from '../../foundations/Icon/Icon'
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -25,6 +26,7 @@ import {
   type FoundCode,
   type FoundFile,
   isMarkdown,
+  isWritten,
   linesOf,
   markOf,
   nameOf,
@@ -85,7 +87,8 @@ export function CodeTitle({ found, folder = false }: { found: FoundCode; folder?
 
 /** The ways to see a file: when said and now, where it changed since; the file and what the task changed in it. */
 export const modesOf = (found: FoundCode, t: CodeViewText = codeViewText): ReadonlyArray<SegmentedOption<CodeMode>> => {
-  if (found.kind !== 'file' || found.content !== 'text') return []
+  // A PDF is one thing to look at, though git may take it for text.
+  if (found.kind !== 'file' || found.content !== 'text' || isShownFormat(found.path)) return []
   const modes: SegmentedOption<CodeMode>[] = []
   if (found.since !== null) {
     modes.push({ value: 'then', label: t.whenSaid, tooltip: { label: t.whenSaidTip } })
@@ -127,6 +130,16 @@ export const modesOf = (found: FoundCode, t: CodeViewText = codeViewText): Reado
               ? { ...mode, label: t.source, tooltip: { label: diff ? t.changeTip : t.source, ...kbd } }
               : mode,
           )),
+    ]
+  }
+  // A drawing, a table or a notebook is what it shows first, then its source, as it is, as it was, and what changed in it.
+  if (isWritten(found)) {
+    const kbd = { kbd: t.showKey }
+    return [
+      { value: 'rendered', label: t.rendered, tooltip: { label: t.shownTip, ...kbd } },
+      ...(modes.length === 0 ? [{ value: 'now' as const, label: t.source }] : modes).map((mode) =>
+        mode.value === 'now' ? { ...mode, label: t.source, tooltip: { label: t.source, ...kbd } } : mode,
+      ),
     ]
   }
   return modes.length > 1 ? modes : []
@@ -292,6 +305,7 @@ function Body({
   changeWhole = false,
   around,
   markdown,
+  viewer,
   onGo,
   t,
 }: {
@@ -304,6 +318,7 @@ function Body({
   changeWhole?: boolean
   around?: number
   markdown?: CodeMarkdown | undefined
+  viewer?: ReactNode
   onGo: (path: string) => void
   t: CodeViewText
 }) {
@@ -331,6 +346,7 @@ function Body({
         <Choices paths={found.paths} suffix={linesOf(found.line, found.end)} onGo={onGo} />
       </div>
     )
+  if (viewer !== undefined && (!isWritten(found) || mode === 'rendered')) return <div className={s.viewer}>{viewer}</div>
   if (found.content !== 'text')
     return (
       <div className={s.say}>
@@ -383,7 +399,7 @@ function Body({
         <Problem as="div">{t.unreadable}</Problem>
       </div>
     )
-  if (mode === 'rendered' || mode === 'change') return page(read.text)
+  if ((mode === 'rendered' && isMarkdown(found)) || mode === 'change') return page(read.text)
   return (
     <CodeLines
       key={`${found.path}\u0000${mode}`}
@@ -493,6 +509,11 @@ export interface CodePanelProps {
   compact?: boolean
   /** What a markdown file shown as a page needs of the host. */
   markdown?: CodeMarkdown
+  /**
+   * The file as the host shows it (`@althar/ui/files`), for a kind it shows: a PDF, a picture, a workbook. It stands
+   * where one that isn't text says so, and for a drawing, a table or a notebook, beside its source.
+   */
+  viewer?: ReactNode
   text?: Partial<CodeViewText>
   className?: string
 }
@@ -514,6 +535,7 @@ export function CodePanel({
   onKeyDown,
   compact = false,
   markdown,
+  viewer,
   text,
   className,
 }: CodePanelProps) {
@@ -551,6 +573,7 @@ export function CodePanel({
           change={change}
           changeWhole={changeWhole}
           markdown={markdown}
+          viewer={viewer}
           onGo={onGo}
           t={t}
         />

@@ -32,14 +32,14 @@ const setup = Effect.gen(function* () {
   yield* sessions.start({ threadId: project.coordinatorThreadId, agentId: 'claude-code', model: 'small' })
   const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex', model: 'large' })
   yield* until(turns(created.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
   const context: RequestContext = {
     projectId: Schema.decodeUnknownSync(Ids.project.schema)(project.projectId),
     threadId: created.threadId,
     taskId: created.taskId,
     sessionId,
     meanings: codexLikeMeanings,
-    rules: { role: 'task', context: { worktree: workspace?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/retry' } },
+    rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main', taskBranch: 'althar/retry' } },
   }
   return { project, created, context, policies, instance, sessions, sql, permissions: yield* Permissions }
 })
@@ -273,7 +273,7 @@ describe('coordinator permission judgments', () => {
             : { projectId: Schema.decodeUnknownSync(Ids.project.schema)('proj_00000000000000000000000000000000') }),
           request: request(),
           rules: ruleSetOf((yield* policies.current(context.projectId)).rules),
-          workspace: { worktree: '', defaultBranch: 'main' },
+          folder: { worktree: '', defaultBranch: 'main' },
         })
         assert.strictEqual(result.decision, 'ask')
         assert.strictEqual(result.sessionId, null)
@@ -410,7 +410,7 @@ describe('coordinator permission judgments', () => {
     }).pipe(Effect.provide(runtime())),
   )
   it.live(
-    'uses the coordinator model in a separate read-only session, records its reason and cost, and shows the receipt and home count',
+    'uses the coordinator model in a separate read-only session, records its reason and cost, and shows the receipt and workspace count',
     () => {
       const prompts: Array<string> = []
       return Effect.gen(function* () {
@@ -806,7 +806,7 @@ describe('coordinator permission judgments', () => {
         ...context,
         request: request('x'.repeat(25000)),
         rules: ruleSetOf((yield* policies.current(context.projectId)).rules),
-        workspace: context.rules.role === 'task' ? context.rules.context : { worktree: '', defaultBranch: 'main' },
+        folder: context.rules.role === 'task' ? context.rules.context : { worktree: '', defaultBranch: 'main' },
       })
       assert.strictEqual(result.decision, 'ask')
       assert.include(result.reason, 'too large')

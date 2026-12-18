@@ -343,7 +343,7 @@ const program = Effect.gen(function* () {
         }
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
-  const workerHome = yield* workersForProfile(
+  const workerWorkspace = yield* workersForProfile(
     // Its workers, brought to the worker release built beside this app as they connect: one release for both.
     { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
@@ -352,7 +352,7 @@ const program = Effect.gen(function* () {
     // Opened once the person adds a worker: one more of the runtime's own ports, which no canvas may reach (ADR-104).
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
-  const workerOptions = { workers: workerHome.execution }
+  const workerOptions = { workers: workerWorkspace.execution }
   // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
   // tests' is named as a test says, else Test Mac, never the computer running them.
   const ownComputer = {
@@ -389,15 +389,15 @@ const program = Effect.gen(function* () {
   )
   const size = yield* host.size
   yield* Effect.logInfo('Startup profile').pipe(Effect.annotateLogs({ ...size, database_bytes: statSync(databaseIn(profile)).size }))
-  const workerPort = yield* workerHome
-    .listen(host.homeId)
+  const workerPort = yield* workerWorkspace
+    .listen(host.workspaceId)
     .pipe(Effect.catch((error) => Effect.as(Effect.logWarning('The worker listener could not start', error.message), undefined)))
-  // Phones reach This Mac's home once the person lets them in (Settings › Computers), and again after a restart.
+  // Phones reach This Mac's workspace once the person lets them in (Settings › Computers), and again after a restart.
   // Both answer with the one certificate, made again from the same key before it ends, and serve it as it is.
   const tls = yield* phonesTls(profile)
   yield* phonesIn(profile, host, tls).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
-  const relay = yield* relayIn(profile, host, relayCloudOf(host.cloud), tls.here, `Althar ${options.appVersion}`, workerHome.inject)
+  const relay = yield* relayIn(profile, host, relayCloudOf(host.cloud), tls.here, `Althar ${options.appVersion}`, workerWorkspace.inject)
   yield* tls.serving(relay.serving)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
@@ -473,7 +473,7 @@ const tellNames = (requestId: string) => {
 
 /**
  * The person's own MCP servers on this computer (`Host.ownServers`), or the skills they added from GitHub
- * (`Host.ownSkills`), for a window on another computer's home to offer adding there; none, at once, while the store isn't open.
+ * (`Host.ownSkills`), for a window on another computer's workspace to offer adding there; none, at once, while the store isn't open.
  */
 const tellOwn = (type: 'own-servers' | 'own-skills', requestId: string) => {
   if (!readyNow) return parent.postMessage({ type, requestId, value: [] })
@@ -521,7 +521,7 @@ const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(ho
 
 /** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
 const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
-/** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
+/** Whether the command line reaches this workspace (`commandLine`), as the main process keeps it: the socket opens or shuts. */
 const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
 
 parent.on('message', (message) => {

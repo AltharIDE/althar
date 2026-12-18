@@ -20,7 +20,7 @@ import { Clock, Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
-import { homeHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
+import { workspaceHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
 import { authoritySignedCertificate, newAuthority, selfSignedCertificate } from '../../src/https/selfSigned'
 import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../../src/https/pairing'
 import {
@@ -35,9 +35,9 @@ import { readFrame } from '../../src/stream/authentication'
 
 const certificate = readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url))
 const key = readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url))
-const homeId = `home_${'1'.repeat(32)}`
+const workspaceId = `home_${'1'.repeat(32)}`
 const deviceId = `dev_${'2'.repeat(32)}`
-const identity = { homeId, deviceId, actorId: `act_${'3'.repeat(32)}`, role: 'socket' as const }
+const identity = { workspaceId, deviceId, actorId: `act_${'3'.repeat(32)}`, role: 'socket' as const }
 const pin = tlsPublicKeyPin(certificate)
 const trust = { tlsKeyPin: pin, tlsCertificate: new X509Certificate(certificate).raw.toString('base64url') }
 const Mini = RpcGroup.make(Rpc.make('GetConnectionInfo', { payload: {}, success: ConnectionInfo, error: ApiError }))
@@ -46,7 +46,7 @@ const info = {
   hostDeviceId: `dev_${'4'.repeat(32)}`,
   apiVersion: API_VERSION,
   appVersion: 'test',
-  position: { homeId, cursor: 0, checkpoint: null },
+  positions: { workspaceId, logs: [{ log: workspaceId, sequence: 0, checkpoint: null }] },
 }
 
 const fixture = (
@@ -91,7 +91,12 @@ const waitingOn =
     )
 const json = (response: ServerResponse, value: unknown) => {
   response.writeHead(200, { 'content-type': 'application/json' })
-  response.end(JSON.stringify(value))
+  // Its challenge and its pairing's result, as every release sends them: the workspace's id under its key from before, `homeId`.
+  const sent =
+    typeof value === 'object' && value !== null && 'workspaceId' in value
+      ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key === 'workspaceId' ? 'homeId' : key, one]))
+      : value
+  response.end(JSON.stringify(sent))
 }
 const body = (request: IncomingMessage, done: (value: unknown) => void) => {
   const chunks: Buffer[] = []
@@ -128,7 +133,7 @@ const serveRpc = (server: Server, ready: unknown = { type: 'Authenticated', iden
   })
 
 describe('secure bootstrap and device keys', () => {
-  it.live('opens security-key pages only on the pinned home and reads the home’s decision receipt', () =>
+  it.live('opens security-key pages only on the pinned workspace and reads the workspace’s decision receipt', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const key = yield* createDeviceKey
@@ -140,7 +145,7 @@ describe('secure bootstrap and device keys', () => {
           switch (request.url) {
             case '/v1/connections/challenge':
               request.resume()
-              json(response, { protocol: 1, homeId, deviceId, apiVersion: API_VERSION, nonce: code, expiresAt: 50_000 })
+              json(response, { protocol: 1, workspaceId, deviceId, apiVersion: API_VERSION, nonce: code, expiresAt: 50_000 })
               break
             case '/v1/approval-keys':
               request.resume()
@@ -166,7 +171,7 @@ describe('secure bootstrap and device keys', () => {
               response.writeHead(404).end()
           }
         })
-        const target = { ...trust, origin: server.origin, homeId, deviceId }
+        const target = { ...trust, origin: server.origin, workspaceId, deviceId }
         const sign = (message: string) => signDeviceMessage(key.privateKey, message)
         const action = { commandId: `cmd_${'1'.repeat(32)}`, attentionId: 'ask', decision: 'allow' as const }
         assert.strictEqual(yield* prepareApprovalKeyEnrollment(target, sign), `${server.origin}/enroll-approval-key#${code}`)
@@ -199,7 +204,7 @@ describe('secure bootstrap and device keys', () => {
               ),
             )
             json(response, {
-              homeId,
+              workspaceId,
               apiVersion: API_VERSION,
               device: {
                 deviceId,
@@ -215,7 +220,7 @@ describe('secure bootstrap and device keys', () => {
         )
         const code = {
           protocol: 1 as const,
-          homeId,
+          workspaceId,
           apiVersion: API_VERSION,
           origin: server.origin,
           ...trust,
@@ -227,7 +232,7 @@ describe('secure bootstrap and device keys', () => {
         // The Mac's QR carries it as a link, the code after its #: pasted, it reads the same.
         assert.deepStrictEqual(decodePairingCode(pairingLinkOf(encodePairingCode(code))), code)
         const target = yield* completeDevicePairing(decoded, device, 'Desktop')
-        assert.deepStrictEqual(target, { origin: server.origin, ...trust, homeId, deviceId })
+        assert.deepStrictEqual(target, { origin: server.origin, ...trust, workspaceId, deviceId })
         yield* Effect.flip(completeDevicePairing({ ...code, expiresAt: 0 }, device, 'Desktop'))
       }),
     ),
@@ -237,7 +242,7 @@ describe('secure bootstrap and device keys', () => {
     Effect.gen(function* () {
       for (const origin of [
         'http://home.test',
-        'https://user:secret@home.test',
+        'https://user:secret@workspace.test',
         'https://home.test/path',
         'https://home.test?q=1',
         'https://home.test#fragment',
@@ -248,17 +253,17 @@ describe('secure bootstrap and device keys', () => {
       assert.strictEqual(httpsOrigin('https://HOME.test:443/'), 'https://home.test')
       for (const code of ['', 'not-a-code', `althar-pairing1.${'a'.repeat(8192)}`, 'althar-pairing1.e30', 'althar-pairing1._w'])
         assert.throws(() => decodePairingCode(code))
-      // A code from a home of another major version is good: it says which to update.
+      // A code from a workspace of another major version is good: it says which to update.
       const newer = encodePairingCode({
         protocol: 1,
-        homeId,
+        workspaceId,
         apiVersion: API_VERSION + 1,
         origin: 'https://home.test',
         ...trust,
         token: randomBytes(32).toString('base64url'),
         expiresAt: 60_000,
       })
-      assert.throws(() => decodePairingCode(newer), 'This home runs a newer Althar than this one.')
+      assert.throws(() => decodePairingCode(newer), 'This workspace runs a newer Althar than this one.')
       for (const privateKey of ['bad', 'A'.repeat(64)])
         assert.strictEqual((yield* Effect.flip(signDeviceMessage(privateKey, 'proof'))).reason, 'AuthenticationFailed')
     }),
@@ -274,7 +279,7 @@ describe('secure bootstrap and device keys', () => {
         })
         const clock = yield* Clock.Clock
         let now = clock.currentTimeMillisUnsafe()
-        const trusted = yield* homeHttpsAgent(server.origin, trust).pipe(
+        const trusted = yield* workspaceHttpsAgent(server.origin, trust).pipe(
           Effect.provideService(Clock.Clock, {
             currentTimeMillisUnsafe: () => now,
             currentTimeMillis: clock.currentTimeMillis,
@@ -291,10 +296,10 @@ describe('secure bootstrap and device keys', () => {
         yield* Effect.flip(httpsJson(server.origin, '/v1/info', trusted))
         now = Date.parse(new X509Certificate(certificate).validFrom) - 1
         yield* Effect.flip(httpsJson(server.origin, '/v1/info', trusted))
-        yield* Effect.flip(homeHttpsAgent(server.origin, { ...trust, tlsKeyPin: '0'.repeat(64) }))
-        const ordinary = yield* homeHttpsAgent(server.origin)
+        yield* Effect.flip(workspaceHttpsAgent(server.origin, { ...trust, tlsKeyPin: '0'.repeat(64) }))
+        const ordinary = yield* workspaceHttpsAgent(server.origin)
         yield* Effect.flip(httpsJson(server.origin, '/v1/info', ordinary))
-        yield* Effect.flip(homeHttpsAgent(server.origin, { ...trust, tlsCertificate: 'bad' }))
+        yield* Effect.flip(workspaceHttpsAgent(server.origin, { ...trust, tlsCertificate: 'bad' }))
         assert.strictEqual(requests, 1)
       }),
     ),
@@ -312,10 +317,10 @@ describe('secure bootstrap and device keys', () => {
           json(response, { ok: true })
         }
         const match = yield* fixture(handle, { cert: renewed, key })
-        const good = yield* homeHttpsAgent(match.origin, trust)
+        const good = yield* workspaceHttpsAgent(match.origin, trust)
         assert.deepStrictEqual(yield* httpsJson(match.origin, '/v1/info', good), { ok: true })
         const mismatch = yield* fixture(handle, { cert: other, key: otherKey })
-        const rejected = yield* homeHttpsAgent(mismatch.origin, trust)
+        const rejected = yield* workspaceHttpsAgent(mismatch.origin, trust)
         yield* Effect.flip(httpsJson(mismatch.origin, '/v1/pairing/complete', rejected, { token: 'fixture' }))
         assert.strictEqual(requests, 1)
       }),
@@ -328,7 +333,7 @@ describe('secure bootstrap and device keys', () => {
         const now = yield* Clock.currentTimeMillis
         const DAY = 24 * 60 * 60_000
         const hosts = ['127.0.0.1', 'localhost']
-        const authority = newAuthority('Althar home clients', now)
+        const authority = newAuthority('Althar workspace clients', now)
         const first = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority)
         // Made again months on, as a home does before its certificate ends: another certificate, the same key and authority.
         const renewed = authoritySignedCertificate('Althar on 127.0.0.1', hosts, now - 200 * DAY, authority, first.key)
@@ -347,7 +352,7 @@ describe('secure bootstrap and device keys', () => {
         const serving = (made: { certificate: string; key: string }) =>
           fixture(handle, { cert: Buffer.from(made.certificate), key: Buffer.from(made.key) })
         const reaches = (home: { origin: string }) =>
-          Effect.flatMap(homeHttpsAgent(home.origin, paired), (agent) => httpsJson(home.origin, '/v1/info', agent))
+          Effect.flatMap(workspaceHttpsAgent(home.origin, paired), (agent) => httpsJson(home.origin, '/v1/info', agent))
         const home = yield* serving(renewed)
         assert.deepStrictEqual(yield* reaches(home), { ok: true })
         // So does a home serving its new certificate on a listener already open, as it takes it in place.
@@ -357,7 +362,7 @@ describe('secure bootstrap and device keys', () => {
         // Each of these is turned away before a byte is sent: another key the same authority signed (the pin),
         yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, authority))))
         // the pinned key signed by another authority, or by itself (the chain: the home's authority is the only root),
-        const foreign = newAuthority('Althar home clients', now)
+        const foreign = newAuthority('Althar workspace clients', now)
         yield* Effect.flip(reaches(yield* serving(authoritySignedCertificate('Althar on 127.0.0.1', hosts, now, foreign, first.key))))
         yield* Effect.flip(reaches(yield* serving(selfSignedCertificate('Althar on 127.0.0.1', hosts, now, first.key))))
         // a certificate for another name (the name),
@@ -368,8 +373,8 @@ describe('secure bootstrap and device keys', () => {
         )
         assert.strictEqual(requests, 2)
         // A code whose certificate isn't its authority's is no code.
-        yield* Effect.flip(homeHttpsAgent(home.origin, { ...paired, tlsAuthority: der(foreign.certificate) }))
-        yield* Effect.flip(homeHttpsAgent(home.origin, { ...paired, tlsAuthority: der(first.certificate) }))
+        yield* Effect.flip(workspaceHttpsAgent(home.origin, { ...paired, tlsAuthority: der(foreign.certificate) }))
+        yield* Effect.flip(workspaceHttpsAgent(home.origin, { ...paired, tlsAuthority: der(first.certificate) }))
       }),
     ),
   )
@@ -378,7 +383,7 @@ describe('secure bootstrap and device keys', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
-        const authority = newAuthority('Althar home clients', now)
+        const authority = newAuthority('Althar workspace clients', now)
         const served = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
         const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
         const paired = {
@@ -393,10 +398,10 @@ describe('secure bootstrap and device keys', () => {
         const port = Number(new URL(home.origin).port)
         // Through a relay: TLS and Host name the relay's name, dialled at its node, and the certificate names the home.
         const relayed = 'https://h1234.relay.example'
-        const through = yield* homeHttpsAgent(relayed, paired, { host: '127.0.0.1', port, homeName: '127.0.0.1' })
+        const through = yield* workspaceHttpsAgent(relayed, paired, { host: '127.0.0.1', port, workspaceName: '127.0.0.1' })
         assert.deepStrictEqual(yield* httpsJson(relayed, '/v1/info', through), { ok: true })
         // Checked for the relay's own name instead, it is turned away.
-        const misnamed = yield* homeHttpsAgent(relayed, paired, { host: '127.0.0.1', port })
+        const misnamed = yield* workspaceHttpsAgent(relayed, paired, { host: '127.0.0.1', port })
         yield* Effect.flip(httpsJson(relayed, '/v1/info', misnamed))
       }),
     ),
@@ -421,7 +426,7 @@ describe('secure bootstrap and device keys', () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           // Its deadline never comes: only letting the agent go closes it.
-          const agent = yield* homeHttpsAgent(origin, trust)
+          const agent = yield* workspaceHttpsAgent(origin, trust)
           const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
           yield* Deferred.await(accepted)
           yield* Fiber.interrupt(asking)
@@ -447,7 +452,7 @@ describe('secure bootstrap and device keys', () => {
       if (address === null || typeof address === 'string') throw new Error('No fixture port')
       const origin = `https://127.0.0.1:${address.port}`
       // Its deadline never comes, and its agent stays: only the cancelled request lets the connection go.
-      const agent = yield* homeHttpsAgent(origin, trust)
+      const agent = yield* workspaceHttpsAgent(origin, trust)
       const asking = yield* Effect.forkChild(httpsJson(origin, '/v1/info', agent).pipe(waitingOn(Effect.never)))
       yield* Deferred.await(accepted)
       yield* Fiber.interrupt(asking)
@@ -472,7 +477,7 @@ describe('secure bootstrap and device keys', () => {
       const origin = `https://127.0.0.1:${address.port}`
       // A clock whose waits end when the test says: the request's deadline is the only one it reaches.
       const deadline = yield* Deferred.make<void>()
-      const agent = yield* homeHttpsAgent(origin, trust)
+      const agent = yield* workspaceHttpsAgent(origin, trust)
       const asking = yield* Effect.forkChild(Effect.flip(httpsJson(origin, '/v1/info', agent)).pipe(waitingOn(Deferred.await(deadline))))
       yield* Deferred.await(accepted)
       yield* Deferred.succeed(deadline, undefined)
@@ -504,14 +509,14 @@ describe('secure bootstrap and device keys', () => {
           response.writeHead(200, { 'content-type': request.url === '/text' ? 'text/plain' : 'application/json' })
           response.end('not-json')
         })
-        const agent = yield* homeHttpsAgent(server.origin, trust)
+        const agent = yield* workspaceHttpsAgent(server.origin, trust)
         for (const path of ['/redirect', '/large', '/cut', '/text', '/invalid']) yield* Effect.flip(httpsJson(server.origin, path, agent))
         yield* Effect.flip(httpsJson(server.origin, '/request', agent, 'a'.repeat(16 * 1024)))
       }),
     ),
   )
 
-  it.live('refuses pairing replies for a different home, key, API version or authority, including a revoked device', () =>
+  it.live('refuses pairing replies for a different workspace, key, API version or authority, including a revoked device', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const key = yield* createDeviceKey
@@ -525,11 +530,11 @@ describe('secure bootstrap and device keys', () => {
           revokedAt: null,
         }
         for (const reply of [
-          { homeId: `home_${'9'.repeat(32)}`, apiVersion: API_VERSION, device },
-          { homeId, apiVersion: API_VERSION + 1, device },
-          { homeId, apiVersion: API_VERSION, device: { ...device, publicKey: (yield* createDeviceKey).publicKey } },
-          { homeId, apiVersion: API_VERSION, device: { ...device, role: 'paired_device' } },
-          { homeId, apiVersion: API_VERSION, device: { ...device, revokedAt: '2020-01-02T00:00:00.000Z' } },
+          { workspaceId: `home_${'9'.repeat(32)}`, apiVersion: API_VERSION, device },
+          { workspaceId, apiVersion: API_VERSION + 1, device },
+          { workspaceId, apiVersion: API_VERSION, device: { ...device, publicKey: (yield* createDeviceKey).publicKey } },
+          { workspaceId, apiVersion: API_VERSION, device: { ...device, role: 'paired_device' } },
+          { workspaceId, apiVersion: API_VERSION, device: { ...device, revokedAt: '2020-01-02T00:00:00.000Z' } },
           null,
         ]) {
           const server = yield* fixture((_request, response) => json(response, reply))
@@ -537,7 +542,7 @@ describe('secure bootstrap and device keys', () => {
             completeDevicePairing(
               {
                 protocol: 1,
-                homeId,
+                workspaceId,
                 apiVersion: API_VERSION,
                 origin: server.origin,
                 ...trust,
@@ -560,7 +565,7 @@ describe('authenticated WebSocket streams', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const failure = yield* Effect.flip(
-          openHttpsConnection({ origin: 'https://127.0.0.1:1', homeId, deviceId, tlsKeyPin: pin }, () => Effect.die('Must not sign')),
+          openHttpsConnection({ origin: 'https://127.0.0.1:1', workspaceId, deviceId, tlsKeyPin: pin }, () => Effect.die('Must not sign')),
         )
         assert.strictEqual(failure.reason, 'InvalidConnection')
         assert.include(failure.message, 'Pair it again')
@@ -577,7 +582,7 @@ describe('authenticated WebSocket streams', () => {
             Effect.gen(function* () {
               const challenge = {
                 protocol: 1 as const,
-                homeId,
+                workspaceId,
                 deviceId,
                 apiVersion: API_VERSION,
                 nonce: randomBytes(32).toString('base64url'),
@@ -598,7 +603,7 @@ describe('authenticated WebSocket streams', () => {
                   port.post({ type: 'Authenticated', identity, apiVersion: API_VERSION })
                 }),
               )
-              const connection = yield* openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, () =>
+              const connection = yield* openHttpsConnection({ origin: server.origin, workspaceId, deviceId, ...trust }, () =>
                 Effect.succeed('A'.repeat(86)),
               )
               const closed = yield* Deferred.make<void>()
@@ -623,12 +628,12 @@ describe('authenticated WebSocket streams', () => {
     ),
   )
 
-  it.live('rejects an authenticated stream that returns malformed metadata or changes the device, home, API or authority', () =>
+  it.live('rejects an authenticated stream that returns malformed metadata or changes the device, workspace, API or authority', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const challenge = {
           protocol: 1 as const,
-          homeId,
+          workspaceId,
           deviceId,
           apiVersion: API_VERSION,
           nonce: randomBytes(32).toString('base64url'),
@@ -636,7 +641,7 @@ describe('authenticated WebSocket streams', () => {
         }
         for (const ready of [
           {},
-          { type: 'Authenticated', apiVersion: API_VERSION, identity: { ...identity, homeId: `home_${'9'.repeat(32)}` } },
+          { type: 'Authenticated', apiVersion: API_VERSION, identity: { ...identity, workspaceId: `home_${'9'.repeat(32)}` } },
           { type: 'Authenticated', apiVersion: API_VERSION, identity: { ...identity, deviceId: `dev_${'9'.repeat(32)}` } },
           { type: 'Authenticated', apiVersion: API_VERSION, identity: { ...identity, role: 'paired_device' } },
           { type: 'Authenticated', apiVersion: API_VERSION + 1, identity },
@@ -644,7 +649,7 @@ describe('authenticated WebSocket streams', () => {
           const server = yield* fixture((_request, response) => json(response, challenge))
           yield* serveRpc(server.server, ready)
           const error = yield* Effect.flip(
-            openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, () => Effect.succeed('A'.repeat(86))),
+            openHttpsConnection({ origin: server.origin, workspaceId, deviceId, ...trust }, () => Effect.succeed('A'.repeat(86))),
           )
           assert.strictEqual(
             error.reason,
@@ -661,7 +666,7 @@ describe('authenticated WebSocket streams', () => {
         const at = yield* Clock.currentTimeMillis
         const challenge = {
           protocol: 1 as const,
-          homeId,
+          workspaceId,
           deviceId,
           apiVersion: API_VERSION,
           nonce: randomBytes(32).toString('base64url'),
@@ -670,7 +675,7 @@ describe('authenticated WebSocket streams', () => {
         const device = yield* createDeviceKey
         const server = yield* fixture((_request, response) => json(response, challenge))
         yield* serveRpc(server.server)
-        const connection = yield* openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, (message) => {
+        const connection = yield* openHttpsConnection({ origin: server.origin, workspaceId, deviceId, ...trust }, (message) => {
           assert.strictEqual(message, clientChallengeMessage(challenge))
           return signDeviceMessage(device.privateKey, message)
         })
@@ -679,20 +684,20 @@ describe('authenticated WebSocket streams', () => {
     ),
   )
 
-  it.live('never signs a challenge for another home, device or API version', () =>
+  it.live('never signs a challenge for another workspace, device or API version', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis
         const challenge = {
           protocol: 1 as const,
-          homeId,
+          workspaceId,
           deviceId,
           apiVersion: API_VERSION,
           nonce: randomBytes(32).toString('base64url'),
           expiresAt: at + 30_000,
         }
         for (const changed of [
-          { homeId: `home_${'9'.repeat(32)}` },
+          { workspaceId: `home_${'9'.repeat(32)}` },
           { deviceId: `dev_${'9'.repeat(32)}` },
           { apiVersion: API_VERSION + 1 },
           { nonce: 'bad' },
@@ -700,7 +705,7 @@ describe('authenticated WebSocket streams', () => {
           const server = yield* fixture((_request, response) => json(response, { ...challenge, ...changed }))
           let signed = false
           const refused = yield* Effect.flip(
-            openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, () =>
+            openHttpsConnection({ origin: server.origin, workspaceId, deviceId, ...trust }, () =>
               Effect.sync(() => {
                 signed = true
                 return 'A'.repeat(86)
@@ -708,11 +713,11 @@ describe('authenticated WebSocket streams', () => {
             ),
           )
           assert.isFalse(signed)
-          // A home of another major version is told apart from another home, and says which to update.
+          // A workspace of another major version is told apart from another workspace, and says which to update.
           if ('apiVersion' in changed)
             assert.deepInclude(refused, {
               reason: 'ApiVersionMismatch',
-              message: 'This home runs a newer Althar than this one. Update this one, then connect again.',
+              message: 'This workspace runs a newer Althar than this one. Update this one, then connect again.',
             })
         }
       }),

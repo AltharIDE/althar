@@ -12,7 +12,14 @@ import type { Host } from '@althar/runtime/host'
 import { createServer } from 'node:https'
 
 import { API_VERSION } from '@althar/contracts'
-import { decodePairingCode, encodePairingCode, homeHttpsAgent, httpsJson, issueCertificate, tlsPublicKeyPin } from '@althar/transport-node'
+import {
+  decodePairingCode,
+  encodePairingCode,
+  workspaceHttpsAgent,
+  httpsJson,
+  issueCertificate,
+  tlsPublicKeyPin,
+} from '@althar/transport-node'
 import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, it } from 'vitest'
@@ -76,7 +83,7 @@ describe('This Mac letting phones in', () => {
       // Signed by the home's own authority for clients, made with it and kept beside the key.
       const authority = new X509Certificate(first.authority?.certificate ?? '')
       expect(authority.ca).toBe(true)
-      expect(authority.subject).toBe('CN=Althar home clients')
+      expect(authority.subject).toBe('CN=Althar workspace clients')
       expect(new X509Certificate(first.certificate).checkIssued(authority)).toBe(true)
       expect(new X509Certificate(first.certificate).verify(authority.publicKey)).toBe(true)
       // Four months and a day before it ends, it is kept.
@@ -298,7 +305,7 @@ describe('This Mac letting phones in', () => {
     const der = (pem: Buffer) => new X509Certificate(pem).raw.toString('base64url')
     return encodePairingCode({
       protocol: 1,
-      homeId: `home_${'1'.repeat(32)}`,
+      workspaceId: `home_${'1'.repeat(32)}`,
       apiVersion: API_VERSION,
       origin: `https://${kept.name}:6769`,
       tlsKeyPin: tlsPublicKeyPin(given.certificate),
@@ -347,9 +354,9 @@ describe('This Mac letting phones in', () => {
       const address = server.address()
       if (address === null || typeof address === 'string') throw new Error('No port')
       const relayed = 'https://h1234.relay.example'
-      // Checked for `homeName`, the host it was paired at.
-      return (code: Parameters<typeof homeHttpsAgent>[1], homeName: string) =>
-        Effect.flatMap(homeHttpsAgent(relayed, code, { host: '127.0.0.1', port: address.port, homeName }), (agent) =>
+      // Checked for `workspaceName`, the host it was paired at.
+      return (code: Parameters<typeof workspaceHttpsAgent>[1], workspaceName: string) =>
+        Effect.flatMap(workspaceHttpsAgent(relayed, code, { host: '127.0.0.1', port: address.port, workspaceName }), (agent) =>
           httpsJson(relayed, '/v1/info', agent),
         )
     })

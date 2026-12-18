@@ -120,12 +120,12 @@ export const cloudBenefitsOffered = {
     line: 'Your phone and other computers reach it through Althar’s relay, encrypted end to end. Free.',
     now: 'Now, free',
   },
-  homes: { title: 'Cloud homes', line: 'Your projects in a home Althar runs for you, always on, with your laptop shut.' },
+  workspaces: { title: 'Cloud workspaces', line: 'Your projects in a workspace Althar runs for you, always on, with your laptop shut.' },
   sandboxes: { title: 'Cloud sandboxes', line: 'Tasks run in sandboxes of their own in Althar Cloud, while this computer sleeps.' },
   teams: { title: 'Teams and multiplayer', line: 'One project for your whole team: one board, everyone’s agents. On team plans.' },
 }
 
-/** The words drawn in the tiles’ pictures: a home Althar runs, and tasks in sandboxes. */
+/** The words drawn in the tiles’ pictures: a workspace Althar runs, and tasks in sandboxes. */
 export const cloudBenefitsPictures = {
   home: 'Your home',
   online: 'Online',

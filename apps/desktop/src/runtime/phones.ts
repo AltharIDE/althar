@@ -11,7 +11,7 @@ import { Clock, Effect, Exit, Scope, Semaphore } from 'effect'
 import { said } from '../startup/language'
 
 /*
- * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
+ * Letting phones in to This Mac's workspace (Settings › Computers, Pair a phone):
  * the runtime's HTTPS listener, the one althar-host opens on a server, on the
  * Mac's own Bonjour name on the local network, with a certificate the Mac
  * makes itself. A phone checks its key's pin, so the key is made once and
@@ -205,7 +205,7 @@ export const tlsFor = (profile: string, name: string) =>
       yield* keepTls(profile, next)
       return next
     }
-    const authority = was?.authority ?? newAuthority('Althar home clients', now)
+    const authority = was?.authority ?? newAuthority('Althar workspace clients', now)
     const hosts = [name, ...earlier, 'localhost']
     const next: KeptTls = {
       name,
@@ -286,7 +286,7 @@ export const served = (kept: KeptTls) => ({
 })
 
 /**
- * Lets a window switch phones in and out of the runtime's home, and opens the
+ * Lets a window switch phones in and out of the runtime's workspace, and opens the
  * listener at once where the person had let them in before.
  */
 export const phonesIn = (profile: string, host: Host, tls: PhonesTls) =>

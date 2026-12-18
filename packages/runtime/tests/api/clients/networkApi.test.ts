@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { request, type Agent } from 'node:https'
 import { connect } from 'node:tls'
 
-import { API_VERSION, clientChallengeMessage, type PairingCode } from '@althar/contracts'
+import { API_VERSION, ClientChallenge, clientChallengeMessage, type PairingCode } from '@althar/contracts'
 import {
   apiClient,
   completeDevicePairing,
@@ -14,12 +14,12 @@ import {
   openHttpsConnection,
   signDeviceMessage,
   tlsPublicKeyPin,
-  homeHttpsAgent,
+  workspaceHttpsAgent,
   authoritySignedCertificate,
   newAuthority,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Option, Scope, Stream } from 'effect'
+import { Effect, Exit, Option, Schema, Scope, Stream } from 'effect'
 
 import { services } from '../../../src/api/api'
 import { DevicePairings } from '../../../src/api/clients/devicePairings'
@@ -95,7 +95,7 @@ const probe = (origin: string, agent: Agent, headers: Record<string, string> = {
       }),
   )
 
-describe('direct HTTPS and WSS home connections', () => {
+describe('direct HTTPS and WSS workspace connections', () => {
   it.live('makes a code a phone pairs with through its link, and says which device it paired', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -119,7 +119,7 @@ describe('direct HTTPS and WSS home connections', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { code } = yield* home
-        const agent = yield* homeHttpsAgent(code.origin, code)
+        const agent = yield* workspaceHttpsAgent(code.origin, code)
         assert.strictEqual(yield* probe(code.origin, agent), 200)
         assert.strictEqual(yield* probe(code.origin, agent, { origin: 'https://foreign.test' }), 403)
         assert.strictEqual(yield* probe(code.origin, agent, { host: 'foreign.test' }), 403)
@@ -140,7 +140,7 @@ describe('direct HTTPS and WSS home connections', () => {
           upgrade: 'websocket',
           'sec-websocket-version': '13',
           'sec-websocket-key': randomBytes(16).toString('base64'),
-          authorization: `Althar-Device ${Buffer.from(JSON.stringify({ challenge, signature })).toString('base64url')}`,
+          authorization: `Althar-Device ${Buffer.from(JSON.stringify({ challenge: Schema.encodeSync(ClientChallenge)(challenge), signature })).toString('base64url')}`,
         }
         // A refused upgrade says so with a status, so a phone tells it apart from a lost network.
         assert.strictEqual(yield* probe(code.origin, agent, { ...headers, authorization: 'Althar-Device invalid' }, '/v1/api'), 403)
@@ -163,7 +163,7 @@ describe('direct HTTPS and WSS home connections', () => {
           Effect.gen(function* () {
             const connection = yield* openHttpsConnection(target, (message) => signDeviceMessage(key.privateKey, message))
             const { api, info } = yield* apiClient(connection)
-            assert.strictEqual(info.identity.homeId, instance.homeId)
+            assert.strictEqual(info.identity.workspaceId, instance.workspaceId)
             assert.strictEqual(info.identity.deviceId, target.deviceId)
             assert.strictEqual(info.identity.role, 'socket')
             assert.strictEqual((yield* api.ListProjects()).projects.length, 0)
@@ -183,7 +183,7 @@ describe('direct HTTPS and WSS home connections', () => {
         const pairings = yield* DevicePairings
         const now = Date.now()
         const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
-        const authority = newAuthority('Althar home clients', now)
+        const authority = newAuthority('Althar workspace clients', now)
         const first = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
         const network = yield* listenNetworkApi({
           origin: 'https://127.0.0.1:0',
@@ -231,7 +231,7 @@ describe('direct HTTPS and WSS home connections', () => {
         const after = decodePairingCode((yield* pairings.create()).code)
         assert.strictEqual(after.tlsCertificate, code.tlsCertificate)
         // Nor is an authority that didn't sign the certificate carried: a client would turn every code away.
-        const foreign = newAuthority('Althar home clients', now)
+        const foreign = newAuthority('Althar workspace clients', now)
         yield* Effect.flip(
           network.useCertificate({
             certificate: Buffer.from(renewed.certificate),
@@ -297,7 +297,7 @@ describe('direct HTTPS and WSS home connections', () => {
         const key = yield* createDeviceKey
         const target = yield* completeDevicePairing(code, key, 'Desktop')
         const { api, info } = yield* apiClient(yield* openHttpsConnection(target, (message) => signDeviceMessage(key.privateKey, message)))
-        // The home tells the window it may: what the window's status line goes by.
+        // The workspace tells the window it may: what the window's status line goes by.
         for (const tag of [
           'OpenTerminal',
           'ListTerminals',

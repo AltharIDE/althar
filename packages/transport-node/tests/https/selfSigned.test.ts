@@ -17,7 +17,7 @@ import {
 
 const DAY = 24 * 60 * 60_000
 
-describe('a home’s self-signed certificate', () => {
+describe('a workspace’s self-signed certificate', () => {
   it('is a P-256 certificate signed by its own key, for the names given, into 2049', () => {
     const now = Date.now()
     const made = selfSignedCertificate('Althar on Studio Mac', ['studio-mac.local', 'localhost'], now)
@@ -42,7 +42,7 @@ describe('a home’s self-signed certificate', () => {
     expect(made.checkIP('fd7a:115c:a1e0::1')).toBe('fd7a:115c:a1e0::1')
   })
 
-  it('names an unnamed home Althar, and cuts a long name to what a common name holds', () => {
+  it('names an unnamed workspace Althar, and cuts a long name to what a common name holds', () => {
     expect(new X509Certificate(selfSignedCertificate('', ['mac.local'], Date.now()).certificate).subject).toBe('CN=Althar')
     const long = new X509Certificate(selfSignedCertificate('A'.repeat(90), ['mac.local'], Date.now()).certificate)
     expect(long.subject).toBe(`CN=${'A'.repeat(64)}`)
@@ -73,11 +73,11 @@ describe('a home’s self-signed certificate', () => {
   })
 })
 
-describe('a home’s own certificate authority', () => {
+describe('a workspace’s own certificate authority', () => {
   const now = Date.now()
   const authority = newKey()
   const ca = issueCertificate({
-    name: 'Althar home workers',
+    name: 'Althar workspace workers',
     publicKey: authority.publicKey,
     use: { kind: 'authority' },
     selfKey: authority.key,
@@ -96,7 +96,7 @@ describe('a home’s own certificate authority', () => {
     )
     expect(client.ca).toBe(false)
     expect(client.subject).toBe('CN=wrk_0123')
-    expect(client.issuer).toBe('CN=Althar home workers')
+    expect(client.issuer).toBe('CN=Althar workspace workers')
     expect(client.checkIssued(made)).toBe(true)
     expect(client.verify(made.publicKey)).toBe(true)
     expect(client.keyUsage).toEqual(['1.3.6.1.5.5.7.3.2'])
@@ -131,10 +131,10 @@ describe('a home’s own certificate authority', () => {
   })
 
   it('is made whole by newAuthority: CA:TRUE, signing certificates, for clients as for workers', () => {
-    const made = newAuthority('Althar home clients', now)
+    const made = newAuthority('Althar workspace clients', now)
     const certificate = new X509Certificate(made.certificate)
     expect(certificate.ca).toBe(true)
-    expect(certificate.subject).toBe('CN=Althar home clients')
+    expect(certificate.subject).toBe('CN=Althar workspace clients')
     expect(certificate.verify(certificate.publicKey)).toBe(true)
     expect(certificate.checkPrivateKey(createPrivateKey(made.key))).toBe(true)
     expect(certificate.publicKey.asymmetricKeyDetails?.namedCurve).toBe('prime256v1')
@@ -147,7 +147,7 @@ describe('a home’s own certificate authority', () => {
   it('signs a home’s server certificate as iOS asks of one at a name that isn’t .local, lasting 397 days', () => {
     // support.apple.com/103769: a key of 256 bits or more for EC, a SHA-2 signature, the server's name in its subject
     // alternative names, the serverAuth extended key usage, and 825 days or fewer from its start to its end.
-    const made = newAuthority('Althar home clients', now)
+    const made = newAuthority('Althar workspace clients', now)
     const served = authoritySignedCertificate('Althar on fedora', ['fedora.home.arpa', 'localhost'], now, made)
     const certificate = new X509Certificate(served.certificate)
     const authority = new X509Certificate(made.certificate)

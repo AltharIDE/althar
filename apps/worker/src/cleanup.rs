@@ -185,6 +185,29 @@ fn remove_runs(root: &Path, remove: impl Fn(&str) -> bool) {
     }
 }
 
+/// Whether a run's checkout is still here: what its home may still want of it.
+pub(crate) fn holds_folder(root: &Path, run_id: &str) -> bool {
+    entries(root)
+        .iter()
+        .filter(|project| {
+            project.file_type().is_ok_and(|kind| kind.is_dir())
+                && project
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| valid_id(name, "proj_"))
+        })
+        .flat_map(|project| entries(&project.path()))
+        .any(|entry| {
+            // Its checkout (`<run>`) or a repository set's (`ws_<workspace>-<run>`), not its scratch or a helper's copy.
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return false;
+            };
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && (name == run_id || (name.starts_with("ws_") && run_of(name) == Some(run_id)))
+        })
+}
+
 /// Everything a run made, now its end is recorded: its checkout, its helpers' copies and its scratch.
 pub(crate) fn forget_run(root: &Path, run_id: &str) -> io::Result<()> {
     if !valid_id(run_id, "war_") {

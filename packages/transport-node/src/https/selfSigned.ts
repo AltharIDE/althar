@@ -2,14 +2,14 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { isIPv4, isIPv6 } from 'node:net'
 
 /*
- * The certificates a home makes itself, for phones and other clients that
+ * The certificates a workspace makes itself, for phones and other clients that
  * reach it directly, such as This Mac on the same Wi-Fi or over a VPN, and for
- * its workers. Nothing public vouches for them. The home is its own authority:
+ * its workers. Nothing public vouches for them. The workspace is its own authority:
  * a client takes the authority's certificate, from its pairing code, as its only
  * root, and checks the server's key against its pin too. The server's key is
  * what stays, kept with the certificate, so the pin a paired phone holds never
  * changes, while the certificate is short-lived and made again from the same key,
- * by the same authority, before it ends. A home at a .local name keeps the
+ * by the same authority, before it ends. A workspace at a .local name keeps the
  * self-signed certificate into 2049 it always had, which clients released before
  * trust by its bytes.
  *
@@ -62,7 +62,7 @@ const DAY = 24 * 60 * 60_000
 /** How far before it is made a certificate starts, for a client whose clock runs behind. */
 const BACKDATED = DAY
 /**
- * How long a home's server certificate lasts, from its start to its end: under the 825 days iOS allows any TLS server
+ * How long a workspace's server certificate lasts, from its start to its end: under the 825 days iOS allows any TLS server
  * certificate, and within the 398 it allows one from a public authority, should that limit ever reach every certificate.
  */
 export const SERVER_CERTIFICATE_DAYS = 397
@@ -204,7 +204,7 @@ export const newKey = (): { readonly key: string; readonly publicKey: Buffer } =
   }
 }
 
-/** When a certificate made now as a home's server certificate ends: `SERVER_CERTIFICATE_DAYS` after it starts. */
+/** When a certificate made now as a workspace's server certificate ends: `SERVER_CERTIFICATE_DAYS` after it starts. */
 export const serverCertificateEnd = (now: number) => new Date(now - BACKDATED + SERVER_CERTIFICATE_DAYS * DAY)
 
 /** The kept key, or a new P-256 one: as PKCS #8 PEM, and its public key as SPKI DER. */
@@ -214,7 +214,7 @@ const keyOf = (keptKey: string | undefined) => {
 }
 
 /**
- * A new certificate authority of the home's own: a P-256 key and its certificate, CA:TRUE with keyCertSign, into 2049.
+ * A new certificate authority of the workspace's own: a P-256 key and its certificate, CA:TRUE with keyCertSign, into 2049.
  * The workers' authority is one, and the one phones and other clients take as their only root is another.
  */
 export const newAuthority = (name: string, now: number): SelfSigned => {
@@ -226,8 +226,8 @@ export const newAuthority = (name: string, now: number): SelfSigned => {
 }
 
 /**
- * A new P-256 key, or the one kept, and a self-signed certificate for it naming the home's host names (a DNS name or an
- * IP address each), into 2049: a home's at a .local name, which clients released before the home's authority trust by
+ * A new P-256 key, or the one kept, and a self-signed certificate for it naming the workspace's host names (a DNS name or an
+ * IP address each), into 2049: a workspace's at a .local name, which clients released before the workspace's authority trust by
  * its bytes.
  */
 export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>, now: number, keptKey?: string): SelfSigned => {
@@ -236,7 +236,7 @@ export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>
 }
 
 /**
- * A new P-256 key, or the one kept, and a server certificate for it naming the home's host names, signed by the home's
+ * A new P-256 key, or the one kept, and a server certificate for it naming the workspace's host names, signed by the workspace's
  * authority and lasting `SERVER_CERTIFICATE_DAYS`: made again from the same key, by the same authority, before it ends.
  * Or into 2049 where it is `long`, as at a .local name, where iOS asks nothing of its length and a client released
  * before trusts it by its bytes.

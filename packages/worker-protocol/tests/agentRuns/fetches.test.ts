@@ -10,11 +10,11 @@ import {
   validRemoteUrl,
   type WorkerCheckout,
 } from '../../src/agentRuns/agentCheckout.ts'
-import { connect, current, ended, home, kinds, last, projectId, send, workerId, workspaceId } from './worker.ts'
+import { connect, current, ended, home, kinds, last, projectId, send, workerId, folderId } from './worker.ts'
 
 /*
  * A worker of version 2 gets a task's code from its code host: it fetches the repository there with its own sign-in, and
- * the home's send carries only what the host hasn't, or nothing. Its check of a project asks it whether it can fetch a
+ * the workspace's send carries only what the host hasn't, or nothing. Its check of a project asks it whether it can fetch a
  * repository, on its stream, and it answers there.
  */
 
@@ -58,7 +58,7 @@ describe('a worker’s check of a repository', () => {
     })
     await expect(refused).resolves.toEqual({ fetches: false, problem: 'fatal: could not read Username for https://github.com' })
 
-    // With the sign-in the home lends it, which goes with the check alone.
+    // With the sign-in the workspace lends it, which goes with the check alone.
     const lent = pool.checkRepository(workerId, url, 'Authorization: Basic eDp5')
     const signed = last(call, 'repositoryCheck').value
     expect(signed.header).toBe('Authorization: Basic eDp5')
@@ -102,7 +102,7 @@ describe('a start on a worker that fetches from the code host', () => {
   it('names the host and what the send builds on, and sends nothing where the host has it all', async () => {
     const { pool } = home()
     const call = connect(pool, { ...fetching, capabilities })
-    const opening = pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: nothing })
+    const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { checkout: nothing })
     void opening.catch(() => undefined)
     await settle()
     const start = last(call, 'start').value
@@ -119,7 +119,7 @@ describe('a start on a worker that fetches from the code host', () => {
       const { pool } = home()
       const call = connect(pool, { ...fetching, capabilities })
       let failed: unknown
-      const opening = pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: nothing })
+      const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { checkout: nothing })
       opening.catch((error: unknown) => (failed = error))
       await vi.waitFor(() => expect(kinds(call)).toContain('start'))
       // Ten minutes of a large project's first fetch, its connection's heartbeats going on meanwhile: three was all a
@@ -137,11 +137,11 @@ describe('a start on a worker that fetches from the code host', () => {
     }
   })
 
-  it('lends the worker the home’s sign-in for the fetch, with the source', async () => {
+  it('lends the worker the workspace’s sign-in for the fetch, with the source', async () => {
     const { pool } = home()
     const call = connect(pool, { ...fetching, capabilities })
     const lent = { ...nothing, remote: { url, have: [head], header: 'Authorization: Basic eDp5' } }
-    void pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: lent }).catch(() => undefined)
+    void pool.start(workerId, { projectId, providerId: '', folderId }, { checkout: lent }).catch(() => undefined)
     await settle()
     expect(last(call, 'start').value.source?.remote?.header).toBe('Authorization: Basic eDp5')
   })
@@ -151,7 +151,7 @@ describe('a start on a worker that fetches from the code host', () => {
     const call = connect(pool, { ...current, capabilities })
     expect(pool.history(workerId, projectId)?.fetches).toBeUndefined()
     await expect(pool.checkRepository(workerId, url)).rejects.toThrow('Update this worker')
-    await expect(pool.start(workerId, { projectId, providerId: '', workspaceId }, { checkout: nothing })).rejects.toThrow(
+    await expect(pool.start(workerId, { projectId, providerId: '', folderId }, { checkout: nothing })).rejects.toThrow(
       'Update this worker: it fetches a task’s code from its code host from its next release.',
     )
     expect(kinds(call)).not.toContain('repositoryCheck')
@@ -161,7 +161,7 @@ describe('a start on a worker that fetches from the code host', () => {
   it('is refused for a worker of version 1, which takes all of it from its home', async () => {
     const { pool } = home()
     connect(pool, { capabilities: [{ projectId, providerId: 'codex' }] })
-    await expect(pool.start(workerId, { projectId, providerId: 'codex', workspaceId }, { checkout: nothing })).rejects.toThrow(
+    await expect(pool.start(workerId, { projectId, providerId: 'codex', folderId }, { checkout: nothing })).rejects.toThrow(
       'Update this worker: it fetches a task’s code from its code host from its next release.',
     )
   })

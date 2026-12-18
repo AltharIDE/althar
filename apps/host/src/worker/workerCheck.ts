@@ -13,7 +13,7 @@ import { Duration, Effect } from 'effect'
  * ripgrep from Codex's own package, socat built for the release), whether bubblewrap actually starts a namespace there,
  * and where it can't, why and the one command an administrator runs to let it; the tools on its PATH; and each
  * signed-in agent started once, as a run starts it, which says the models it offers there. What it finds is kept in
- * `readiness`, beside `signed-in`, which the worker sends the home with its hello and heartbeats (agent_readiness.rs).
+ * `readiness`, beside `signed-in`, which the worker sends the workspace with its hello and heartbeats (agent_readiness.rs).
  */
 
 export type SandboxProblem = 'NoUserNamespaces' | 'NoBubblewrap' | 'NoSocat' | 'Failed'

@@ -68,12 +68,12 @@ const opened = (working: string) =>
     return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId }
   })
 
-const workspaceOf = (taskId: string) =>
+const folderOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ kind: string | null; path: string; branch: string; movingTo: string | null; returnsTo: string | null }>`
-      SELECT kind, path, branch, moving_to, returns_to FROM workspaces WHERE task_id = ${taskId}`
-    return row ?? assert.fail('no workspace')
+      SELECT kind, path, branch, moving_to, returns_to FROM folders WHERE task_id = ${taskId}`
+    return row ?? assert.fail('no folder')
   })
 
 const notices = (threadId: string) =>
@@ -95,12 +95,12 @@ describe('moving a running task', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
-      const before = yield* workspaceOf(task.taskId)
+      const before = yield* folderOf(task.taskId)
       assert.strictEqual(before.kind, null)
       // Something the lead left uncommitted in its worktree goes along, committed on the task's branch.
       writeFileSync(join(before.path, 'notes.txt'), 'half done\n')
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
-      const local = yield* workspaceOf(task.taskId)
+      const local = yield* folderOf(task.taskId)
       assert.strictEqual(local.kind, 'checkout')
       assert.strictEqual(local.path, working)
       assert.strictEqual(local.returnsTo, 'main')
@@ -139,7 +139,7 @@ describe('moving a running task', () => {
         git(working, ...as, 'commit', '-q', '-m', 'The lead’s edit')
       }
       assert.deepStrictEqual(yield* move(task.taskId, 'worktree'), { kind: 'moved' })
-      const back = yield* workspaceOf(task.taskId)
+      const back = yield* folderOf(task.taskId)
       assert.strictEqual(back.kind, null)
       assert.notStrictEqual(back.path, working)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
@@ -157,13 +157,13 @@ describe('moving a running task', () => {
       git(working, 'add', 'Board.tsx')
       const waits = yield* move(task.taskId, 'worktree')
       assert.deepStrictEqual(waits, { kind: 'waits', why: 'Moves to a worktree once Board.tsx is committed.' })
-      assert.strictEqual((yield* workspaceOf(task.taskId)).movingTo, 'worktree')
+      assert.strictEqual((yield* folderOf(task.taskId)).movingTo, 'worktree')
       assert.include(yield* notices(task.threadId), 'Moves to a worktree once Board.tsx is committed.')
       // Never touched: the person's file is where they left it, uncommitted.
       assert.strictEqual(git(working, 'status', '--porcelain'), 'A  Board.tsx')
       // Committed, it moves by itself.
       git(working, ...as, 'commit', '-q', '-m', 'Board')
-      const moved = yield* until(workspaceOf(task.taskId), (row) => row.kind === null)
+      const moved = yield* until(folderOf(task.taskId), (row) => row.kind === null)
       assert.strictEqual(moved.movingTo, null)
       assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main')
     }).pipe(Effect.provide(runtimeWith(github)))
@@ -178,10 +178,10 @@ describe('moving a running task', () => {
       assert.strictEqual(asked.kind, 'asks')
       if (asked.kind !== 'asks') return
       assert.strictEqual(asked.ask.branch, 'my-spike')
-      assert.strictEqual((yield* workspaceOf(task.taskId)).kind, null)
+      assert.strictEqual((yield* folderOf(task.taskId)).kind, null)
       // Their word holds for the checkout as it was: switched, it carries the task's branch, and goes back to theirs after.
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout', asked.seen), { kind: 'moved' })
-      assert.strictEqual((yield* workspaceOf(task.taskId)).returnsTo, 'my-spike')
+      assert.strictEqual((yield* folderOf(task.taskId)).returnsTo, 'my-spike')
 
       // A move that waits is the person's to call off.
       writeFileSync(join(working, 'scratch.txt'), 'mine\n')
@@ -189,7 +189,7 @@ describe('moving a running task', () => {
       assert.strictEqual((yield* move(task.taskId, 'worktree')).kind, 'waits')
       const runs = yield* Runs
       yield* runs.dropMove({ envelope: yield* Runtime.envelope('task.drop_move', { taskId: task.taskId }), taskId: task.taskId })
-      const stays = yield* workspaceOf(task.taskId)
+      const stays = yield* folderOf(task.taskId)
       assert.strictEqual(stays.movingTo, null)
       assert.strictEqual(stays.kind, 'checkout')
     }).pipe(Effect.provide(runtimeWith(github)))

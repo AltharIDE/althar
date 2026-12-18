@@ -10,7 +10,7 @@ import {
 } from '../../../../src/renderer/shared/composer/openCoordinator'
 
 /*
- * Words said to a project's coordinator from elsewhere (the home's ask, a chat
+ * Words said to a project's coordinator from elsewhere (the workspace's ask, a chat
  * made a task): taken by its view, which says whether the coordinator took
  * them, or given back unsaid where no view of the project could take them,
  * and then never said later.

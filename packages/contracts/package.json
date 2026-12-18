@@ -7,7 +7,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./delimited": "./src/tables/delimited.ts",
+    "./testing": "./src/testing/index.ts",
+    "./conformance": "./src/conformance/index.ts"
   },
   "scripts": {
     "check": "vp check",
