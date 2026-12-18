@@ -5,9 +5,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BoardTask, PlanStep, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import type { ChatListItem } from '@althar/ui/home'
 
+import { useStoredBoard } from '../../data/boards'
 import { canCall, messageOf, newTaskId } from '../../data/client'
 import { usePress } from '../../data/press'
-import { keys, reads } from '../../data/reads'
+import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { draftKey, draftOf, draftSent, setDraftText } from '../../shared/composer/drafts'
 import { sayToCoordinator } from '../../shared/composer/openCoordinator'
@@ -90,8 +91,7 @@ export function useChats({
 }) {
   const { client, cache } = useServices()
   const read = reads(client)
-  const boardRead = useQuery({ ...read.board(place ?? ''), enabled: place !== null }).data ?? null
-  const board = place === null ? null : boardRead
+  const { board } = useStoredBoard(place)
   const pinsRead = useQuery({ ...read.pins(place ?? ''), enabled: place !== null && canCall(client, 'GetPins') }).data ?? NO_PINS
   // Pins and unpins made here, each until the pins are read again after its answer, by its place among the presses.
   const [pinning, setPinning] = useState<ReadonlyMap<string, { readonly pinned: boolean; readonly at: number }>>(new Map())
@@ -234,7 +234,6 @@ export function useChats({
     void press({
       show: () => setRenamed((now) => new Map([...now, [taskId, title]])),
       send: () => client.renameTask({ taskId, title }),
-      kept: () => void cache.invalidateQueries({ queryKey: keys.board(place) }),
       back: (error) => {
         drop()
         setFailed(chatsText.renameFailed(was, messageOf(error)))
@@ -350,7 +349,6 @@ export function useChats({
           const one = now.get(taskId)
           return one === undefined ? now : new Map([...now, [taskId, { ...one, threadId }]])
         })
-        void cache.invalidateQueries({ queryKey: keys.board(place) })
       },
       back: (error) => {
         releaseSending(optimistic.id)

@@ -137,7 +137,7 @@ describe('one merge wait, from Don’t merge on', () => {
     expect(routeShip).toHaveBeenCalledWith({ review: true, far: 'ready' })
   })
 
-  it('guesses at none of several from a home that doesn’t name them: one wait for the task, and Don’t merge calls its Ship off', async () => {
+  it('guesses at none of several from a workspace that doesn’t name them: one wait for the task, and Don’t merge calls its Ship off', async () => {
     const first = pr('api', 1)
     const second = pr('web', 2)
     const routeShip = vi.fn()

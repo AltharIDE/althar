@@ -269,7 +269,7 @@ describe('a file a lead names', () => {
 })
 
 describe('a file’s own app', () => {
-  it('is none in a window on another computer’s home, nor without a thread, and one that won’t open throws nothing', async () => {
+  it('is none in a window on another computer’s workspace, nor without a thread, and one that won’t open throws nothing', async () => {
     const seen: Array<ReturnType<typeof useOwnApp>> = []
     function Asks({ threadId }: { threadId: string | null }) {
       seen.push(useOwnApp(threadId))

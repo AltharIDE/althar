@@ -76,7 +76,7 @@ const working = (projectId: string, repositories: ReadonlyArray<string>) =>
         WHERE s.thread_id = ${created.threadId} AND a.state = 'running'`,
       (rows) => rows.length === 1,
     )
-    const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+    const worktrees = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
     for (const worktree of worktrees) {
       writeFileSync(join(worktree.path, 'retry.ts'), 'export const retry = 1\n')
       git(worktree.path, 'add', 'retry.ts')
@@ -160,7 +160,7 @@ describe('a lead that finishes with nothing in its summary', () => {
         taskId: created.taskId,
       }
       // The lead's work, committed as it would be: a review is for what it built.
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       writeFileSync(join(worktree?.path ?? '', 'retry.ts'), 'export const retry = 1\n')
       git(worktree?.path ?? '', 'add', 'retry.ts')
       git(worktree?.path ?? '', 'commit', '-q', '-m', 'Retry once')

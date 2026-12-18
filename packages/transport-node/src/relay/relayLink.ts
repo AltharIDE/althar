@@ -44,14 +44,14 @@ import {
 } from './relayFrames'
 
 /*
- * A home's link to Althar's relay (apps/relay/PROTOCOL.md, section 3): one
- * outbound TLS 1.3 connection, proved with the home's relay key and its pass,
+ * A workspace's link to Althar's relay (apps/relay/PROTOCOL.md, section 3): one
+ * outbound TLS 1.3 connection, proved with the workspace's relay key and its pass,
  * that then carries HTTP/2 with the roles turned round, the relay opening a
- * stream for each phone it brings. The link answers each with the home's
+ * stream for each phone it brings. The link answers each with the workspace's
  * door and hands the stream on; it never reads what a phone sends, which is
  * TLS to the home's own key. It keeps itself up: it relinks after a loss with
  * full-jitter backoff, moves off a node that is draining, and stands back for
- * a minute when a newer link for the home displaces it.
+ * a minute when a newer link for the workspace displaces it.
  */
 
 const CONTROL_AUTHORITY = 'control.althar-link:0'
@@ -61,20 +61,20 @@ const BACKOFF_FIRST = 1_000
 const BACKOFF_MOST = 60_000
 /** A link up this long has proved itself: the next loss starts the backoff again. */
 const STEADY = 60_000
-/** How long a home stays off a node that said it is draining. */
+/** How long a workspace stays off a node that said it is draining. */
 const AVOID_DRAINING = 5 * 60_000
-/** How long a displaced home waits before it links again. */
+/** How long a displaced workspace waits before it links again. */
 const DISPLACED_WAIT = 60_000
-/** A draining node closes what is left after 60 s; past this, the home closes it itself. */
+/** A draining node closes what is left after 60 s; past this, the workspace closes it itself. */
 const RETIRING_MOST = 90_000
-/** How often the home asks again for a pass it still needs. */
+/** How often the workspace asks again for a pass it still needs. */
 const ASK_AGAIN = 60 * 60_000
-/** How long after a GOAWAY the home waits for the control stream to say why. */
+/** How long after a GOAWAY the workspace waits for the control stream to say why. */
 const GOAWAY_REASON = '2 seconds'
-/** What the home queues on the control stream before it gives up on a relay that doesn't read it. */
+/** What the workspace queues on the control stream before it gives up on a relay that doesn't read it. */
 const CONTROL_BACKLOG = 4 * RELAY_FRAME_LIMIT
 const AVOIDED_MOST = 64
-/** A link drained sooner than this after its welcome counts as lost: a relay can't keep a home relinking without a pause. */
+/** A link drained sooner than this after its welcome counts as lost: a relay can't keep a workspace relinking without a pause. */
 const DRAINED_TOO_SOON = 10_000
 /** Drained links kept for their phones at once; past this, a drained link closes at once. */
 const RETIRING_LINKS_MOST = 4
@@ -91,13 +91,13 @@ export interface RelayClient {
   readonly address: string
   /** The relay node the phone reached. */
   readonly node: string
-  /** Which of the home's doors it asked for by name (PROTOCOL.md, section 1): its API (`h-`), or its workers' (`w-`). */
+  /** Which of the workspace's doors it asked for by name (PROTOCOL.md, section 1): its API (`h-`), or its workers' (`w-`). */
   readonly door: 'api' | 'workers'
 }
 
 /**
- * Whether the home takes a phone: with where its stream goes, or turned away as
- * over its limits (429), full (503), or with no such door (404: a home that takes no workers). A door that lets a stream go calls
+ * Whether the workspace takes a phone: with where its stream goes, or turned away as
+ * over its limits (429), full (503), or with no such door (404: a workspace that takes no workers). A door that lets a stream go calls
  * `cancel`, which aborts it as the protocol says, with RST_STREAM CANCEL.
  */
 export type RelayAnswer =
@@ -105,7 +105,7 @@ export type RelayAnswer =
   | { readonly status: 404 | 429 | 503 }
 export type RelayDoor = (client: RelayClient) => RelayAnswer
 
-/** What happens to a link, for the home's log and, where it matters, its person. */
+/** What happens to a link, for the workspace's log and, where it matters, its person. */
 export type RelayLinkEvent =
   | { readonly type: 'linked'; readonly region: string; readonly node: string; readonly link: string }
   | { readonly type: 'lost'; readonly region: string; readonly node: string }
@@ -113,10 +113,10 @@ export type RelayLinkEvent =
   | { readonly type: 'refused'; readonly reason: RelayRefusal }
   | { readonly type: 'expiring'; readonly notAfter: string }
   | { readonly type: 'draining'; readonly node: string }
-  /** A newer link for this home authenticated: another computer holds its relay key. */
+  /** A newer link for this workspace authenticated: another computer holds its relay key. */
   | { readonly type: 'displaced'; readonly node: string; readonly at?: string }
   /**
-   * The home should get a new pass now (from Althar Cloud, where it renews
+   * The workspace should get a new pass now (from Althar Cloud, where it renews
    * them): its 12 hours are up, the relay says it is ending, it has ended, or
    * the relay refused it or said it was revoked. Asked again each hour until
    * one comes.
@@ -126,17 +126,17 @@ export type RelayLinkEvent =
   | { readonly type: 'waiting'; readonly why: Exclude<PassNeed, 'due' | 'expiring'> }
   | { readonly type: 'renewed'; readonly serial: string }
 
-/** Why the home needs a new pass. `refused`: the relay took this one as ended or not Althar Cloud's. */
+/** Why the workspace needs a new pass. `refused`: the relay took this one as ended or not Althar Cloud's. */
 export type PassNeed = 'due' | 'expiring' | 'ended' | 'refused' | 'revoked'
 
 export interface RelayLinkOptions {
-  readonly homeId: string
+  readonly workspaceId: string
   /** The relay's zone: `althar-relay.net`, or a self-hosted relay's. */
   readonly domain: string
   readonly key: RelayKey
   /** The signed pass as it was loaded. It is sent on exactly as given: its signature covers every field. */
   readonly pass: unknown
-  /** What the home runs, for the relay's logs: `althar-host 0.3.3`. */
+  /** What the workspace runs, for the relay's logs: `althar-host 0.3.3`. */
   readonly software: string
   readonly door: RelayDoor
   readonly report?: (event: RelayLinkEvent) => Effect.Effect<void>
@@ -154,7 +154,7 @@ export interface RelayNodeAddress {
 
 export interface RelayLink {
   /**
-   * Takes a renewed pass for the same home and key: the live link sends it to
+   * Takes a renewed pass for the same workspace and key: the live link sends it to
    * the relay, and every link from now on is made with it.
    */
   readonly renew: (pass: unknown) => Effect.Effect<void, TransportError>
@@ -206,11 +206,11 @@ type Outcome =
     }
 const LOST: Ending = { kind: 'lost', retire: false }
 
-const passWords = (reason: 'malformed' | 'other_home' | 'other_key') =>
+const passWords = (reason: 'malformed' | 'other_workspace' | 'other_key') =>
   reason === 'malformed'
-    ? 'This relay pass can’t be read. Get a new one for this home.'
-    : reason === 'other_home'
-      ? 'This relay pass is for another home.'
+    ? 'This relay pass can’t be read. Get a new one for this workspace.'
+    : reason === 'other_workspace'
+      ? 'This relay pass is for another workspace.'
       : 'This relay pass is for another relay key.'
 
 const systemNodes = (host: string) =>
@@ -273,7 +273,7 @@ const written = (socket: TLSSocket, bytes: Buffer) =>
 /** Keeps a link to the home's relay for as long as its scope is open. */
 export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, TransportError, Scope.Scope> =>
   Effect.gen(function* () {
-    const expected = { home: options.homeId, key: options.key.publicKey }
+    const expected = { home: options.workspaceId, key: options.key.publicKey }
     const first = readRelayPass(options.pass, expected)
     if (!first.ok) return yield* transportError('InvalidConnection', passWords(first.reason))
     if (!Schema.is(RelayDomain)(options.domain))
@@ -305,7 +305,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       changed = yield* Deferred.make<void>()
       yield* Deferred.succeed(was, undefined)
     })
-    /** A renewal that hasn't started yet: the home goes on with the pass it holds until it does. */
+    /** A renewal that hasn't started yet: the workspace goes on with the pass it holds until it does. */
     let next: Held | undefined
     /** A pass the relay refused, by serial, and why: never linked with again. */
     let refused: { readonly serial: string; readonly why: 'refused' | 'revoked' } | undefined
@@ -325,11 +325,11 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         const now = yield* Clock.currentTimeMillis
         if (read.notAfter <= now) return yield* transportError('InvalidConnection', 'This relay pass has ended.')
         if (read.signed.pass.serial === held.pass.serial || read.signed.pass.serial === next?.pass.serial) return
-        // One not started yet waits as the next; the home links with the newest pass that holds now.
+        // One not started yet waits as the next; the workspace links with the newest pass that holds now.
         const starts = read.notBefore > now
         const replaces = starts ? next : held
         if (replaces !== undefined && read.notAfter < replaces.notAfter)
-          return yield* transportError('InvalidConnection', 'This relay pass ends before the one the home holds.')
+          return yield* transportError('InvalidConnection', 'This relay pass ends before the one the workspace holds.')
         yield* Effect.try({
           try: () => relayFrame({ type: 'pass', pass: raw }),
           catch: () => transportError('InvalidConnection', 'This relay pass is too long to send.'),
@@ -343,7 +343,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         }
         yield* change
       })
-    /** The next pass, once it has started: the relay is given it, and the home links with it from now on. */
+    /** The next pass, once it has started: the relay is given it, and the workspace links with it from now on. */
     const promote = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
       if (next === undefined || now < next.notBefore) return
@@ -353,7 +353,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       yield* change
     })
 
-    /** Why the pass held now won't link, if it won't: ended by the home's clock, or refused by the relay. */
+    /** Why the pass held now won't link, if it won't: ended by the workspace's clock, or refused by the relay. */
     const unusable = (now: number) => (refused?.serial === held.pass.serial ? refused.why : now >= held.notAfter ? 'ended' : undefined)
     /** A pass the relay will take: waits out one that has ended or was refused until a new one comes, and one that hasn't started. */
     const usable = Effect.gen(function* () {
@@ -371,7 +371,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         else return held
       }
     })
-    /** The relay refusing the pass itself, as ended, not Althar Cloud's, or revoked: the home links with it no more. */
+    /** The relay refusing the pass itself, as ended, not Althar Cloud's, or revoked: the workspace links with it no more. */
     const refusedPass = (reason: RelayRefusal, pass: Held) =>
       reason === 'pass' || reason === 'expired' || reason === 'revoked'
         ? Effect.suspend(() => {
@@ -389,7 +389,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           const waitingFor = changed
           const newest = next ?? held
           const due = newest.issuedAt + RELAY_PASS_RENEWAL
-          // A renewal in hand is all the home needs until it starts.
+          // A renewal in hand is all the workspace needs until it starts.
           const why = next !== undefined ? undefined : (unusable(now) ?? (now >= due ? 'due' : undefined))
           if (why !== undefined) told({ type: 'needs-pass', why })
           const wake = why === undefined ? Math.min(due, newest.notAfter, next?.notBefore ?? newest.notAfter) - now : ASK_AGAIN
@@ -439,7 +439,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             (node) => isIP(node.address) !== 0 && Number.isSafeInteger(node.port) && node.port > 0 && node.port < 65_536,
           )
           const fresh = found.filter((node) => !avoided.has(nodeKey(node)))
-          // Where every node is one the home is staying off, as a self-hosted relay's only node after it drained, they
+          // Where every node is one the workspace is staying off, as a self-hosted relay's only node after it drained, they
           // are tried anyway once a backoff has passed, rather than waiting out the five minutes.
           const choices = fresh.length > 0 ? fresh : anyNode ? found : []
           if (choices.length === 0) return found.length > 0 ? AVOIDED : UNREACHABLE
@@ -473,8 +473,8 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
     const serve = (opened: Open, region: string, carried: Held) =>
       Effect.gen(function* () {
         const { socket, welcome } = opened
-        const name = relayHomeName(options.homeId, region, options.domain)
-        const workerName = relayWorkerName(options.homeId, region, options.domain)
+        const name = relayHomeName(options.workspaceId, region, options.domain)
+        const workerName = relayWorkerName(options.workspaceId, region, options.domain)
         /** The pass this link's relay holds: the hello's, then each it is given. */
         let relayHas = carried
         const ended = yield* Deferred.make<Ending>()
@@ -488,7 +488,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           maxOutstandingPings: 4,
           maxSessionMemory: 32,
         })
-        // The server is never bound: it is how Node serves HTTP/2 on a socket the home opened, and it makes one session.
+        // The server is never bound: it is how Node serves HTTP/2 on a socket the workspace opened, and it makes one session.
         const session = yield* Effect.acquireRelease(
           Effect.sync(() => {
             let made: ServerHttp2Session | undefined
@@ -532,7 +532,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
               Schema.decodeUnknownSync(RelayDraining)(message)
               return end({ kind: 'draining' })
             case 'displaced': {
-              // A link's first ending stands: displaced after draining is the home's own new link elsewhere, no copied key.
+              // A link's first ending stands: displaced after draining is the workspace's own new link elsewhere, no copied key.
               const { at } = Schema.decodeUnknownSync(RelayDisplaced)(message)
               return end({ kind: 'displaced', ...(at === undefined ? {} : { at }) })
             }
@@ -550,7 +550,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             try {
               for (const message of read(chunk)) onControl(message)
             } catch {
-              // Too long, not JSON, or a message the home knows written wrong: the relay broke the protocol.
+              // Too long, not JSON, or a message the workspace knows written wrong: the relay broke the protocol.
               end(LOST)
               session.destroy()
             }
@@ -648,7 +648,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         told({ type: 'linked', region, node: welcome.node, link: welcome.link })
         const ending = yield* Effect.raceFirst(
           Deferred.await(ended),
-          // A GOAWAY whose reason doesn't follow soon is a link going away for none the home knows.
+          // A GOAWAY whose reason doesn't follow soon is a link going away for none the workspace knows.
           Deferred.await(goneAway).pipe(
             Effect.andThen(
               Deferred.await(ended).pipe(
@@ -661,7 +661,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         const upFor = (yield* Clock.currentTimeMillis) - linkedAt
         if ((ending.kind === 'draining' || (ending.kind === 'lost' && ending.retire)) && retiring < RETIRING_LINKS_MOST) {
           retiring += 1
-          // Kept for the phones on it until the node closes them, as it does after 60 s, or the home does after 90.
+          // Kept for the phones on it until the node closes them, as it does after 60 s, or the workspace does after 90.
           yield* Effect.forkIn(
             Effect.raceFirst(
               Effect.callback<void>((resume) => {
@@ -684,7 +684,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         return { ending, upFor, node: welcome.node, where: opened.where }
       })
 
-    /** Each region in the pass's order, until one links or turns the home away. */
+    /** Each region in the pass's order, until one links or turns the workspace away. */
     const once = (pass: Held, anyNode: boolean) =>
       Effect.gen(function* () {
         let avoidedOnly = false
@@ -700,7 +700,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         }
         return avoidedOnly ? AVOIDED : UNREACHABLE
       }).pipe(
-        // Whatever goes wrong in one attempt, the home tries again: nothing but its scope ends the link.
+        // Whatever goes wrong in one attempt, the workspace tries again: nothing but its scope ends the link.
         Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed(UNREACHABLE))),
       )
 

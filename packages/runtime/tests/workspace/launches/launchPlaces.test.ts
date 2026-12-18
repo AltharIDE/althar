@@ -309,9 +309,9 @@ describe('a run that ends at once', () => {
       const { projectId } = yield* open(repository())
       const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Gone' })
       yield* launches.keepRunnable({ projectId, name: 'Echo', command: 'echo hello', actorId: instance.personId })
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       rmSync(worktree?.path ?? '', { recursive: true, force: true })
-      // Its folder comes back first, as it would for its agent (workspaces and runs, ADR-056), and the run goes on there.
+      // Its folder comes back first, as it would for its agent (folders and runs, ADR-056), and the run goes on there.
       assert.include(yield* callTool(access('coordinator', projectId), 'run_project', { task: 'gone', run: 'Echo' }), 'hello')
       assert.isTrue(existsSync(worktree?.path ?? ''))
     }).pipe(Effect.provide(withQueries())),
@@ -326,7 +326,7 @@ describe('a run that ends at once', () => {
       const { projectId } = yield* open(repository())
       const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Gone' })
       yield* launches.keepRunnable({ projectId, name: 'Echo', command: 'echo hello', actorId: instance.personId })
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
       // Gone, and something else is where it goes: it can't be brought back.
       rmSync(worktree?.path ?? '', { recursive: true, force: true })
       writeFileSync(worktree?.path ?? '', 'not a folder')

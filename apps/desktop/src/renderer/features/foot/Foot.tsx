@@ -18,7 +18,7 @@ import s from './Foot.module.css'
 
 /*
  * The project's status line along the foot of its screen and its tasks'
- * (decisions: workspaces-and-runs, Terminals): there while it is shown, with
+ * (decisions: folders-and-runs, Terminals): there while it is shown, with
  * a way to start a terminal where nothing runs yet. A press raises the drawer on a run's output, with its ways (open,
  * stop, run again, help me fix it, a terminal where it ran), or on a
  * terminal. Ctrl+` opens a terminal, in the task's worktree on a task's

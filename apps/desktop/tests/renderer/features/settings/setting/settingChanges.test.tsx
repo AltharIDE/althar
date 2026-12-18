@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -115,7 +115,12 @@ describe('an agent’s change to a setting', () => {
       ),
     })
     withServices(<Project />, client)
-    expect(await screen.findByText('Turned on Kimi K3.1 Pro in OpenCode')).toBeTruthy()
+    // Three in a row are one line, with a row for each, which opens to its change.
+    await userEvent.click(await screen.findByRole('button', { name: 'Changed Models turned off' }))
+    for (const row of screen.getAllByRole('listitem')) {
+      await userEvent.click(within(row).getByRole('button', { name: /^Changed Models turned off/ }))
+    }
+    expect(screen.getByText('Turned on Kimi K3.1 Pro in OpenCode')).toBeTruthy()
     expect(screen.getByText('3 changes')).toBeTruthy()
     expect(screen.queryByText('Turned off GPT-6 Luna in Codex')).toBeNull()
     expect(screen.getByText('Models turned off changed')).toBeTruthy()

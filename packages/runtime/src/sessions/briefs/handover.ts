@@ -193,9 +193,9 @@ export const openTasks = (projectId: string, modelOf: ModelNamer, working: (thre
           SELECT l.url, l.snapshot,
             (SELECT c.head_commit FROM repository_changes c WHERE c.pull_request_url = l.url ORDER BY c.updated_at DESC LIMIT 1) AS pushed,
             coalesce(
-              (SELECT w.path FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+              (SELECT w.path FROM repository_changes c JOIN folders w ON w.id = c.folder_id
                 WHERE c.pull_request_url = l.url ORDER BY c.updated_at DESC LIMIT 1),
-              (SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+              (SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                 WHERE w.task_id = l.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' ORDER BY b.created_at, b.rowid LIMIT 1)
             ) AS worktree
           FROM external_links l WHERE l.task_id = ${task.id} AND l.kind = 'change' ORDER BY l.created_at`

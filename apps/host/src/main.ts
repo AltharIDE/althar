@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { Cause, Effect, Exit, Logger } from 'effect'
 
 import { clearServiceEnvironment, failureMessage, packaged, runCommand } from './commands/commands'
-import { loginEnvironment } from './home/loginEnvironment'
+import { loginEnvironment } from './workspace/loginEnvironment'
 import { parseOptions } from './config/options'
 import { workerMain } from './setup/workerSetup'
 
@@ -11,7 +11,7 @@ import { workerMain } from './setup/workerSetup'
 const MODEL_LIST = 'https://openrouter.ai/api/v1/models'
 
 let exitCode = 0
-// A worker's own setup, as the window runs it on a worker: apart from the home's commands.
+// A worker's own setup, as the window runs it on a worker: apart from the workspace's commands.
 if (process.argv[2] === 'worker') {
   exitCode = await workerMain(
     process.argv.slice(3),
@@ -53,7 +53,7 @@ if (process.argv[2] === 'worker') {
             // Only serving reads it, once, with what the service's environment is by then.
             login: loginEnvironment({ node: process.execPath, env: process.env }),
           },
-          // What is known of models, for the coordinator to weigh, as on the desktop: fetched as the home starts, kept in its profile.
+          // What is known of models, for the coordinator to weigh, as on the desktop: fetched as the workspace starts, kept in its profile.
           { ...packaged, modelFacts: { url: MODEL_LIST, cache: join(options.profile, 'model-facts.json') } },
         ).pipe(Effect.provide(Logger.layer([Logger.withConsoleError(Logger.formatJson)]))),
         { signal: stop.signal },

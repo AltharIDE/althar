@@ -1,4 +1,4 @@
-/* The home (features/home). */
+/* The workspace (features/home). */
 
 import { formats } from '../../../formats'
 
@@ -20,7 +20,7 @@ const chats = {
   notReached: 'The message didn’t reach its coordinator.',
 }
 
-/** The home itself (features/home/HomeView.tsx). */
+/** The workspace itself (features/home/HomeView.tsx). */
 const homeView = {
   lastWork: (when: string) => `Last task ${when}`,
   noWork: 'No tasks yet',
@@ -87,7 +87,7 @@ const homeAsk = {
   needsAgent: 'No agent is signed in. Sign one in from Settings.',
 }
 
-/** A chat open beside the home (features/home/ChatOpen.tsx). */
+/** A chat open beside the workspace (features/home/ChatOpen.tsx). */
 const chatOpen = {
   placeholder: 'Reply',
 }

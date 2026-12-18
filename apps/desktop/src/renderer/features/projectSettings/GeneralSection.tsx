@@ -33,12 +33,12 @@ export function GeneralSection({
 }: {
   model: ProjectSettingsModel
   seed: string
-  /** The computer it is kept on, as the person knows it: This Mac, or a home's name. */
+  /** The computer it is kept on, as the person knows it: This Mac, or a workspace's name. */
   home: string
 }) {
   const { client } = useServices()
   const navigate = useNavigate()
-  // A home too old to have the read draws the days empty, as one that couldn't read them does.
+  // A workspace too old to have the read draws the days empty, as one that couldn't read them does.
   const pulse = useQuery({ ...reads(client).pulse(seed), enabled: canCall(client, 'GetProjectPulse') }).data
   // Another project's ink says whose it is, and can still be chosen.
   const taken: Partial<Record<ProjectInk, string>> = {}

@@ -30,7 +30,7 @@ import { checkFailuresOf, offersMergeWhenGreen, personPushes } from '../../share
 import { commitsToShip } from '../../shared/tasks/shipping'
 import { openHostPage } from '../../shared/window/links'
 import s from './Task.module.css'
-import { useHomeName } from '../../shared/words/homeName'
+import { useWorkspaceName } from '../../shared/words/workspaceName'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
 import { type ShipModel, ShipControl, text as shipText } from './outputs/ShipControl'
 import { shipCalledOff, shipNow } from './outputs/mergeWait'
@@ -274,8 +274,8 @@ export function Outputs({
   const { task } = snapshot
   const named = useModelNames()
   const nameProvider = useProviderNames()
-  // Where a merge here lands: this Mac, or the home the window is on.
-  const { name: where } = useHomeName()
+  // Where a merge here lands: this Mac, or the workspace the window is on.
+  const { name: where } = useWorkspaceName()
   // What it used of each account its agents ran on, closed until the person opens it, then open on every task (ADR-084).
   const usage = usageLines(snapshot.usage, named, nameProvider)
   const [usageOpen, setUsageOpen] = useUsageOpen()

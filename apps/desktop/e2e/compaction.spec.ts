@@ -19,7 +19,7 @@ test('a full coordinator answers a follow-up and compacts on its own while idle'
     await say(page, 'What is the project about? [answers-after:1s]')
     await expect(answer).toHaveCount(1)
     await say(page, 'What have we covered? [context:85]')
-    const compacted = conversation.getByText(/^Compacted .* context: 170k → 20k tokens\.$/)
+    const compacted = conversation.getByText('Compacted the context · 170k → 20k tokens')
     await expect(page.getByRole('button', { name: 'Context 85% used' })).toBeVisible()
     await say(page, 'And what needs attention next? [answers-after:1s]')
     await expect(answer).toHaveCount(2)

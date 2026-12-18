@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { Agents, Secrets } from '@althar/runtime'
 import { startHost } from '@althar/runtime/host'
-import { openWorkerStore } from '@althar/runtime/workerHome'
+import { openWorkerStore } from '@althar/runtime/workerWorkspace'
 import { removeTreeSync } from '@althar/testing'
 import { assert, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
@@ -15,7 +15,7 @@ import { workerCertificates } from '../../../../packages/worker-protocol/integra
 import { attachedClient } from '../../src/attachment/attachment'
 import { runWorkers, saveFetchedFile } from '../../src/workers/workers'
 
-it.live('configures a local worker listener and grants a certificate access to a project on its running home', () =>
+it.live('configures a local worker listener and grants a certificate access to a project on its running workspace', () =>
   Effect.gen(function* () {
     const root = mkdtempSync(join(tmpdir(), 'althar-cli-worker-'))
     yield* Effect.addFinalizer(() => Effect.sync(() => removeTreeSync(root)))
@@ -37,7 +37,12 @@ it.live('configures a local worker listener and grants a certificate access to a
       '--out',
       join(root, 'out.log'),
     ]
-    assert.throws(() => run(...fetch, '--ssh', 'my-vps'), /requires --home/)
+    assert.throws(() => run(...fetch, '--ssh', 'my-vps'), /requires --workspace/)
+    // A script from before 0.13: its --workspace was a task's folder, which is --folder now.
+    assert.throws(
+      () => run(...fetch, '--ssh', 'my-vps', '--workspace', `ws_${'3'.repeat(32)}`),
+      /A ws_ id is a task’s folder: give it with --folder\./,
+    )
     assert.throws(() => run(...fetch, '--profile', defaults.profile, '--ssh', 'my-vps'), /exactly one/)
     assert.throws(() => run(...fetch, '--remote-profile', '/tmp/profile'), /require --ssh/)
     assert.throws(() => run(...fetch, '--thread', 'thr_' + '2'.repeat(32)), /thread ID on its own/)
@@ -84,7 +89,7 @@ it.live('configures a local worker listener and grants a certificate access to a
     })
     const project = yield* host.openProject(repository)
     const endpoint = yield* host.listenLocal(defaults.profile)
-    const { api } = yield* attachedClient({ kind: 'local', profile: defaults.profile, homeId: endpoint.homeId })
+    const { api } = yield* attachedClient({ kind: 'local', profile: defaults.profile, workspaceId: endpoint.workspaceId })
     const task = yield* api.CreateTask({
       commandId: `cmd_${'8'.repeat(32)}`,
       projectId: project.projectId,
@@ -93,7 +98,7 @@ it.live('configures a local worker listener and grants a certificate access to a
     const out = join(root, 'unavailable.log')
     const thread = ['--thread', task.threadId] as const
     const byId = ['--project', project.projectId, '--task', task.id] as const
-    const byWorkspace = ['--workspace', `ws_${'3'.repeat(32)}`] as const
+    const byWorkspace = ['--folder', `ws_${'3'.repeat(32)}`] as const
     for (const selector of [thread, [...byId, ...byWorkspace]]) {
       const missing = yield* Effect.flip(run('fetch-file', ...selector, '--path', 'out.log', '--out', out))
       assert.propertyVal(missing, 'reason', 'NotFound')
@@ -105,12 +110,13 @@ it.live('configures a local worker listener and grants a certificate access to a
     assert.isFalse(existsSync(into))
     const enroll = (projectId: string) => run('enroll', '--certificate', certificates('enrolled.pem'), '--project', projectId)
     assert.include((yield* Effect.flip(enroll('proj_' + '9'.repeat(32)))).message, 'project is unavailable')
+    // Printed by the key every release printed it by, as althar-host's own output.
     const enrollment = JSON.parse(yield* enroll(project.projectId)) as { homeId: string; workerId: string; projectId: string }
-    assert.strictEqual(enrollment.homeId, endpoint.homeId)
+    assert.strictEqual(enrollment.homeId, endpoint.workspaceId)
     assert.strictEqual(enrollment.projectId, project.projectId)
     assert.strictEqual(yield* enroll(project.projectId), JSON.stringify(enrollment))
     const ledger = yield* Effect.acquireRelease(
-      Effect.promise(() => openWorkerStore(defaults.profile, endpoint.homeId, Date.now)),
+      Effect.promise(() => openWorkerStore(defaults.profile, endpoint.workspaceId, Date.now)),
       (ledger) => Effect.sync(() => ledger.close()),
     )
     assert.isTrue(ledger.agents.permits(enrollment.workerId, project.projectId))

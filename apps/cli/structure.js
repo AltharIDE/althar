@@ -22,7 +22,7 @@ export const structure = {
     {
       path: 'attachment',
       purpose:
-        'Attaching to a running home: its commands, each durable and safe to retry, its options, its input a line at a time, and its printer',
+        'Attaching to a running workspace: its commands, each durable and safe to retry, its options, its input a line at a time, and its printer',
     },
     { path: 'workers', purpose: 'Workers from the command line, and a folder copied to one' },
   ],

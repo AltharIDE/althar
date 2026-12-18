@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { keys, modKey } from '@althar/ui/foundations'
 import { LinkButton } from '@althar/ui/primitives'
 import { OtherTools, RepositoryPick } from '@althar/ui/setup'
-import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
+import { workspaceWelcomeText, NewProject, olderLine, UpdateWorkspace } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -14,7 +14,7 @@ import { ConnectDialog, type Opening, openingFor } from '../connections/ConnectD
 import type { ConnectionsModel } from '../connections/useConnections'
 import { words as elsewhereWords } from '../elsewhere/tiles'
 import { useElsewhere } from '../elsewhere/useElsewhere'
-import { useHomeName, useHomeUpdating } from '../homes/useHomes'
+import { useWorkspaceName, useWorkspaceUpdating } from '../workspaces/useWorkspaces'
 import { factsOf, useFound } from '../../shared/repositories/found'
 import type { DraftError } from './draft'
 import s from './NewProject.module.css'
@@ -31,8 +31,8 @@ import type { NewProjectModel } from './useNewProject'
 
 export const text = {
   ...words.app.projects.newProjectView,
-  /** The kit's words, with the home's name and this computer's keys. */
-  page: (home: string = device.this) => words.app.projects.newProjectView.page(home, modKey(keys.enter)),
+  /** The kit's words, with the workspace's name and this computer's keys. */
+  page: (workspace: string = device.this) => words.app.projects.newProjectView.page(workspace, modKey(keys.enter)),
 }
 
 /** What stopped it, in words, with what puts it right where something does. */
@@ -85,10 +85,10 @@ export function NewProjectView({
   onClose: () => void
 }) {
   const { host, client } = useServices()
-  const home = useHomeName()
-  // A home from before windows made projects there is asked to update: nothing on this page would work on it.
-  const older = home.remote && !canCall(client, 'FindHomeFolders')
-  const updating = useHomeUpdating(older)
+  const workspace = useWorkspaceName()
+  // A workspace from before windows made projects there is asked to update: nothing on this page would work on it.
+  const older = workspace.remote && !canCall(client, 'FindWorkspaceFolders')
+  const updating = useWorkspaceUpdating(older)
   const found = useFound(!older)
   const [copied, setCopied] = useState(false)
   // When each found was last worked on is said from when the page opened.
@@ -97,16 +97,16 @@ export function NewProjectView({
   const [opening, setOpening] = useState<Opening | null>(null)
   const { draft, setup } = model
   // What other tools left in the folders chosen, read before the project is made and brought in once it is.
-  // Not on another computer's home, where other tools' work isn't read.
-  const grants = setup?.way === 'folder' && !home.remote ? [...new Set((draft?.folders ?? []).map((folder) => folder.grant))] : []
+  // Not on another computer's workspace, where other tools' work isn't read.
+  const grants = setup?.way === 'folder' && !workspace.remote ? [...new Set((draft?.folders ?? []).map((folder) => folder.grant))] : []
   const elsewhere = useElsewhere(client, grants.length === 0 ? null : { grants })
   if (older)
     return (
       <div className={s.window}>
         <main className={s.older}>
-          <p className={s.olderLine}>{olderLine(homeWelcomeText, home.name, updating.offer)}</p>
-          <UpdateHome
-            name={home.name}
+          <p className={s.olderLine}>{olderLine(workspaceWelcomeText, workspace.name, updating.offer)}</p>
+          <UpdateWorkspace
+            name={workspace.name}
             update={updating.offer}
             onUpdate={updating.onUpdate}
             onCancelUpdate={updating.onCancelUpdate}
@@ -124,10 +124,10 @@ export function NewProjectView({
   const go = elsewhere.go
   // Create, where it brings back a project removed from Althar: said before it is pressed.
   const back = setup.back === null ? null : text.bringBack(setup.back.name)
-  // On another computer's home there's no picker and nothing dropped is there: its folders are those it found.
-  const chooseFolder = () => void (home.remote ? undefined : model.choose())
-  const pickedOnHome = draft.folders.flatMap((folder) => (folder.came === undefined && folder.found != null ? [folder.found] : []))
-  const onHome = home.remote ? (
+  // On another computer's workspace there's no picker and nothing dropped is there: its folders are those it found.
+  const chooseFolder = () => void (workspace.remote ? undefined : model.choose())
+  const pickedOnWorkspace = draft.folders.flatMap((folder) => (folder.came === undefined && folder.found != null ? [folder.found] : []))
+  const onHome = workspace.remote ? (
     <RepositoryPick
       repositories={
         found.data?.repositories.map((one) => ({
@@ -137,16 +137,16 @@ export function NewProjectView({
           facts: factsOf(one.branch, one.worked, now),
         })) ?? (found.isError ? [] : null)
       }
-      picked={pickedOnHome}
+      picked={pickedOnWorkspace}
       onPick={(id) => {
         const kept = draft.folders.find((folder) => folder.found === id)
         if (kept === undefined) void model.add(id)
         else model.leaveOut(kept.path)
       }}
-      text={{ ...text.onHome(home.name), ...(found.isError ? { none: text.lookFailed(home.name) } : {}) }}
+      text={{ ...text.onHome(workspace.name), ...(found.isError ? { none: text.lookFailed(workspace.name) } : {}) }}
     />
   ) : undefined
-  const onHomeWay =
+  const onWorkspaceWay =
     onHome !== undefined && found.isError ? (
       <>
         {onHome}
@@ -179,11 +179,11 @@ export function NewProjectView({
         }}
         onDrop={(files) => {
           setup.onWay('folder')
-          if (!home.remote) void model.drop(files)
+          if (!workspace.remote) void model.drop(files)
         }}
-        // Beside the folders chosen: what this computer has named like it, each added in a press. On another computer's home, its
+        // Beside the folders chosen: what this computer has named like it, each added in a press. On another computer's workspace, its
         // list is the way in itself.
-        found={setup.way === 'folder' && !home.remote ? model.found : null}
+        found={setup.way === 'folder' && !workspace.remote ? model.found : null}
         onAdd={(id) => void model.add(id)}
         findings={model.findings}
         // A folder's host, not connected: its walk in, over the page, as a project's settings open it.
@@ -201,9 +201,11 @@ export function NewProjectView({
               onLeaveOut={model.leaveOut}
               onReplace={(path) => void model.replace(path)}
               onStartFresh={() => void model.startFresh()}
-              {...(home.remote ? { homeName: home.name, folderWay: onHomeWay } : { onChooseCloneInto: () => void model.chooseCloneInto() })}
+              {...(workspace.remote
+                ? { workspaceName: workspace.name, folderWay: onWorkspaceWay }
+                : { onChooseCloneInto: () => void model.chooseCloneInto() })}
               onOpenProject={onOpen}
-              dropping={dropping && !home.remote}
+              dropping={dropping && !workspace.remote}
             />
             {setup.way === 'folder' && elsewhere.tiles.length > 0 && (
               <section className={s.elsewhere} aria-label={elsewhereWords.heading}>
@@ -239,7 +241,7 @@ export function NewProjectView({
                 <ErrorLine error={draft.error} onAccess={() => void host.openFolderAccess()} onChoose={chooseFolder} onOpen={onOpen} />
               ),
             })}
-        text={back === null ? text.page(home.name) : { ...text.page(home.name), create: () => back, createUnnamed: back }}
+        text={back === null ? text.page(workspace.name) : { ...text.page(workspace.name), create: () => back, createUnnamed: back }}
       />
       {opening !== null && connections !== undefined && (
         <ConnectDialog model={connections} opening={opening} onClose={() => setOpening(null)} />
