@@ -346,7 +346,15 @@ it.live('names the project’s main first among what the workspace holds, howeve
     const tree = yield* git(workspace, 'rev-parse', 'HEAD^{tree}')
     const main = execFileSync('git', ['commit-tree', tree, '-m', 'Main'], {
       cwd: workspace,
-      env: { ...process.env, GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z' },
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Lead',
+        GIT_AUTHOR_EMAIL: 'lead@althar.test',
+        GIT_COMMITTER_NAME: 'Lead',
+        GIT_COMMITTER_EMAIL: 'lead@althar.test',
+        GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z',
+        GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z',
+      },
     })
       .toString()
       .trim()
