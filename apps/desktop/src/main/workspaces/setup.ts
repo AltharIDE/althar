@@ -72,6 +72,8 @@ export interface SetupSystem {
   readonly wsl?: (args: ReadonlyArray<string>, options: RunOptions) => Promise<Ran>
   /** Keeps a distro running while Althar is open, from the setup's start: WSL stops one as its last process ends. */
   readonly keep?: (distro: string) => void
+  /** Lets a distro go, its keeper stopped: before Althar stops the distro itself, so the next keep starts a new one. */
+  readonly letGo?: (distro: string) => void
 }
 
 /** What a setup keeps across a restart of Althar: where, how far, and what it learnt on the way. */
@@ -473,6 +475,8 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
       if (failed !== undefined) throw new Stopped(typeof failed.code === 'string' ? failed.code : 'NoSystemd', 1)
       if (!eventsIn(ran.stdout).some((one) => one.step === 'setup' && one.state === 'done')) throw new Stopped('NoSystemd', 1)
       say(`$ wsl --terminate ${target.distro}`)
+      // Its keeper goes with the distro: let go first, so prepare's keep starts one for the distro started again.
+      system.letGo?.(target.distro)
       await wsl(['--terminate', target.distro], { timeout: 60_000 })
       set({ systemd: true })
     }

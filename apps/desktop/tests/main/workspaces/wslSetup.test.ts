@@ -64,6 +64,7 @@ const distro = (given: Record<string, Answer | Answer[]>) => {
   const answers = Object.fromEntries(Object.entries(given).map(([key, value]) => [key, Array.isArray(value) ? [...value] : value]))
   const asked: Array<{ args: ReadonlyArray<string>; operation: string; input?: string }> = []
   const kept: string[] = []
+  const letGoes: string[] = []
   const files = new Map<string, string>()
   const system: SetupSystem = {
     run: async (program) => {
@@ -80,6 +81,10 @@ const distro = (given: Record<string, Answer | Answer[]>) => {
       return ran
     },
     keep: (name) => kept.push(name),
+    letGo: (name) => {
+      letGoes.push(name)
+      asked.push({ args: [], operation: 'let go' })
+    },
     release: vi.fn(async () => release),
     fetchArchive: vi.fn(async (_found, _to, progress) => progress(release.bytes)),
     readFile: async (path) => files.get(path) ?? null,
@@ -95,7 +100,7 @@ const distro = (given: Record<string, Answer | Answer[]>) => {
     scratch: async () => ({ path: '/scratch/0', remove: async () => {} }),
   }
   const told: Array<WorkspaceSetup | null> = []
-  return { system, asked, kept, told, setups: () => workspaceSetups(system, (setup) => told.push(setup)) }
+  return { system, asked, kept, letGo: letGoes, told, setups: () => workspaceSetups(system, (setup) => told.push(setup)) }
 }
 const settled = async (setups: ReturnType<ReturnType<typeof distro>['setups']>, phase: WorkspaceSetup['phase']) => {
   await vi.waitFor(async () => expect((await setups.state())?.phase).toBe(phase))
@@ -177,6 +182,10 @@ it('stops on systemd off, with no Try again, and turns it on in wsl.conf and res
   expect(operations.indexOf('terminate')).toBeGreaterThan(operations.indexOf('root systemd'))
   expect(operations.lastIndexOf('root prepare')).toBeGreaterThan(operations.indexOf('terminate'))
   expect(at.asked.find((one) => one.operation === 'terminate')?.args).toEqual(['--terminate', 'Ubuntu'])
+  // Its keeper let go before the distro stops, so the one kept as it starts again is new rather than the one going.
+  expect(at.letGo).toEqual(['Ubuntu'])
+  expect(operations.indexOf('let go')).toBeLessThan(operations.indexOf('terminate'))
+  expect(at.kept.at(-1)).toBe('Ubuntu')
 })
 
 it("says WSL's own troubles by WSL's codes, read from its UTF-16 words, with Try again only where it can help", async () => {

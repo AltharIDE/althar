@@ -31,13 +31,18 @@ export const isWslTarget = (target: WslTarget) =>
   WSL_DISTRO.test(target.distro) && (target.user === undefined || WSL_USER.test(target.user))
 
 /**
+ * Where the distro user's systemd manager listens, for every command run there: WSLg points XDG_RUNTIME_DIR at a folder
+ * of its own, where `systemctl --user` (the launcher's, an update's restart) finds nothing.
+ */
+const MANAGER = ['export XDG_RUNTIME_DIR="/run/user/$(id -u)"', 'export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"'].join(
+  '\n',
+)
+/**
  * Before the workspace is asked anything, its service is started, or waited for while the distro's user manager comes up
  * after the distro was started by this very call: `systemctl --user start` returns once a `Type=notify` service is ready,
  * and at once where it runs already. A user manager that never answers leaves it to the launcher, which says so.
  */
 const STARTED = [
-  'export XDG_RUNTIME_DIR="/run/user/$(id -u)"',
-  'export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"',
   'tries=0',
   'until systemctl --user start althar-host.service >/dev/null 2>&1; do',
   '  tries=$((tries + 1)); [ "$tries" -lt 40 ] || break; sleep 0.5',
@@ -51,7 +56,7 @@ const LAUNCHER = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program/laun
  */
 const argumentsFor = (target: WslTarget, command: string, start: boolean): ReadonlyArray<string> => {
   if (!isWslTarget(target)) throw invalid()
-  const script = `${start ? `${STARTED}\n` : ''}exec /bin/sh ${LAUNCHER} ${command}`
+  const script = `${MANAGER}\n${start ? `${STARTED}\n` : ''}exec /bin/sh ${LAUNCHER} ${command}`
   return [
     '--distribution',
     target.distro,

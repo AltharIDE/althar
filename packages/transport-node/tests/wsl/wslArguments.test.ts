@@ -32,10 +32,16 @@ describe('WSL transport arguments', () => {
       expect(script).toContain('XDG_RUNTIME_DIR="/run/user/$(id -u)"')
       expect(script.indexOf('systemctl --user start althar-host.service')).toBeLessThan(script.indexOf('exec /bin/sh'))
     }
-    // An update and a release's info need the service no more than they do over SSH.
-    expect(wslUpdateArguments({ distro: 'Ubuntu' }).at(-1)).toBe(
-      'exec /bin/sh "${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program/launcher" update --apply --wait --json',
+    // An update and a release's info need the service no more than they do over SSH, but an update restarts it, through
+    // the user's manager where it listens, whatever WSLg set.
+    const update = wslUpdateArguments({ distro: 'Ubuntu' }).at(-1)!
+    expect(update).not.toContain('systemctl --user start')
+    expect(update).toContain('export XDG_RUNTIME_DIR="/run/user/$(id -u)"')
+    expect(update).toContain('export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"')
+    expect(update).toMatch(
+      /\nexec \/bin\/sh "\$\{XDG_DATA_HOME:-\$HOME\/\.local\/share\}\/althar-host-program\/launcher" update --apply --wait --json$/,
     )
+    expect(wslReleaseInfoArguments({ distro: 'Ubuntu' }).at(-1)).toContain('XDG_RUNTIME_DIR="/run/user/$(id -u)"')
     expect(wslUpdateArguments({ distro: 'Ubuntu' }, true).at(-1)).toContain('update --apply --allow-incompatible --wait --json')
     expect(wslReleaseInfoArguments({ distro: 'Ubuntu' }).at(-1)).toMatch(/release-info --json$/)
   })

@@ -219,7 +219,7 @@ export const startWorkspaceConnections = ({
   // A workspace being set up over SSH: one for the whole app, told to every window as it goes.
   const source = releaseSource()
   const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal), source.tools)
-  const setups = workspaceSetups({ ...system, keep: keepers.keep }, (setup) => {
+  const setups = workspaceSetups({ ...system, keep: keepers.keep, letGo: keepers.release }, (setup) => {
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:workspace-setup', setup)
   })
