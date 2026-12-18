@@ -613,7 +613,7 @@ describe('a connection', () => {
     assert.deepStrictEqual(signInsOf({ github: '', githubApp: '', gitlab: '', linear: '', trello: '', copilot: '' }, {}), { clientIds: {} })
   })
 
-  it.live('offers a home only the sign-ins by a code typed in any browser, its loopback being no browser’s', () => {
+  it.live('offers a workspace only the sign-ins by a code typed in any browser, its loopback being no browser’s', () => {
     const clientIds = { github: 'Iv23.althar', gitlab: 'gl-althar', linear: 'lin-althar', trello: 'trello-althar' }
     const offered = (loopbackSignIn?: boolean) =>
       Effect.gen(function* () {

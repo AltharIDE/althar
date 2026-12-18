@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 /*
  * Two things the welcome keeps. Whether it is on show: from the first screen
  * of a first run until its last step opens the project, so the project made
- * on its way there doesn't swap it for the home. It lives as long as the
+ * on its way there doesn't swap it for the workspace. It lives as long as the
  * window: a window opened again with a project goes to the home, where the
  * project's own card asks for what the welcome didn't connect. And whether
  * its tour has been seen on this computer, so a first screen shown again,

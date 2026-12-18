@@ -1,6 +1,8 @@
 import { type ReactNode, type Ref, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
@@ -31,53 +33,9 @@ export interface PageViewportOption<V extends string> {
   hint?: string
 }
 
-export interface PagePanelText {
-  /** The panel's name, for assistive technology. */
-  label: string
-  back: string
-  forward: string
-  reload: string
-  stop: string
-  address: string
-  session: string
-  viewport: string
-  comment: string
-  outside: string
-  tab: string
-  beside: string
-  close: string
-  /** The session's facts, in its popover. */
-  sessionTitle: string
-  sessionApart: string
-  sessionKept: (keep: string) => string
-  change: string
-  sessionNever: string
-  sessionSignIns: string
-  clear: string
-}
+export type PagePanelText = Words['kit']['browser']['pagePanel']
 
-export const pagePanelText: PagePanelText = {
-  label: 'Page',
-  back: 'Back',
-  forward: 'Forward',
-  reload: 'Reload',
-  stop: 'Stop loading',
-  address: 'Address',
-  session: 'Its own session',
-  viewport: 'Viewport',
-  comment: 'Comment',
-  outside: 'Open in your browser',
-  tab: 'Open as a tab',
-  beside: 'Back beside the conversation',
-  close: 'Close',
-  sessionTitle: 'This task’s own session',
-  sessionApart: 'Cookies and storage of its own, apart from Althar, your browser and other tasks.',
-  sessionKept: (keep) => `Cookies kept ${keep}.`,
-  change: 'Change',
-  sessionNever: 'Never the camera, microphone, location or notifications.',
-  sessionSignIns: 'Sign-ins open in your browser.',
-  clear: 'Clear its cookies and storage',
-}
+export const pagePanelText: PagePanelText = words.kit.browser.pagePanel
 
 export interface PagePanelProps<V extends string> {
   /** What the address field shows at rest: the address without what goes without saying. */
@@ -258,7 +216,7 @@ export function PagePanel<V extends string>({
               size="small"
               icon="viewport"
               className={s.viewport}
-              aria-label={`${t.viewport}: ${chosen?.label ?? ''}`}
+              aria-label={t.viewportChosen(t.viewport, chosen?.label ?? '')}
             >
               {chosen?.hint ?? chosen?.label}
             </Button>
@@ -321,7 +279,7 @@ export interface PageLineProps {
 
 /** The one quiet line under the bar: an address refused, a sign-in sent out, a permission refused, a download offered. */
 export function PageLine({ icon, children, action, onDismiss, text }: PageLineProps) {
-  const t = { dismiss: 'Dismiss', ...text }
+  const t = { ...words.kit.browser.pageLine, ...text }
   return (
     <output className={s.line}>
       <Icon name={icon} size={13} className={s.lineIcon} />

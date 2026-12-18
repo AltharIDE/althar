@@ -34,6 +34,7 @@ import { openInBrowser, openInTerminal } from './terminal'
 import { workersForProfile } from './workers'
 // The worker release built from the same commit as this app (apps/host's package): the one its workers run.
 import hostPackage from '../../../host/package.json'
+import { said, sayIn } from '../startup/language'
 
 /*
  * The runtime, in Electron's utility process (ADR-003). It opens the profile,
@@ -342,7 +343,7 @@ const program = Effect.gen(function* () {
         }
       : undefined
   parent.postMessage({ type: 'startup-stage', stage: 'data' })
-  const workerHome = yield* workersForProfile(
+  const workerWorkspace = yield* workersForProfile(
     // Its workers, brought to the worker release built beside this app as they connect: one release for both.
     { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
@@ -351,7 +352,7 @@ const program = Effect.gen(function* () {
     // Opened once the person adds a worker: one more of the runtime's own ports, which no canvas may reach (ADR-104).
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
-  const workerOptions = { workers: workerHome.execution }
+  const workerOptions = { workers: workerWorkspace.execution }
   // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
   // tests' is named as a test says, else Test Mac, never the computer running them.
   const ownComputer = {
@@ -380,8 +381,7 @@ const program = Effect.gen(function* () {
     ).pipe(
       Effect.catchTags({
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
-        ForeignKeyViolations: (failure) =>
-          storeStopped('moving', failure.backup, `Rows in ${failure.tables.join(', ')} point at rows that aren’t there.`),
+        ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, said().store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
         DatabaseInUse: () => profileInUse((message) => parent.postMessage(message)),
       }),
@@ -389,13 +389,13 @@ const program = Effect.gen(function* () {
   )
   const size = yield* host.size
   yield* Effect.logInfo('Startup profile').pipe(Effect.annotateLogs({ ...size, database_bytes: statSync(databaseIn(profile)).size }))
-  const workerPort = yield* workerHome
-    .listen(host.homeId)
+  const workerPort = yield* workerWorkspace
+    .listen(host.workspaceId)
     .pipe(Effect.catch((error) => Effect.as(Effect.logWarning('The worker listener could not start', error.message), undefined)))
-  // Phones reach This Mac's home once the person lets them in (Settings › Computers), and again after a restart.
+  // Phones reach This Mac's workspace once the person lets them in (Settings › Computers), and again after a restart.
   yield* phonesIn(profile, host).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
-  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerHome.inject)
+  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerWorkspace.inject)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).
@@ -470,7 +470,7 @@ const tellNames = (requestId: string) => {
 
 /**
  * The person's own MCP servers on this computer (`Host.ownServers`), or the skills they added from GitHub
- * (`Host.ownSkills`), for a window on another computer's home to offer adding there; none, at once, while the store isn't open.
+ * (`Host.ownSkills`), for a window on another computer's workspace to offer adding there; none, at once, while the store isn't open.
  */
 const tellOwn = (type: 'own-servers' | 'own-skills', requestId: string) => {
   if (!readyNow) return parent.postMessage({ type, requestId, value: [] })
@@ -518,7 +518,7 @@ const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(ho
 
 /** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
 const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
-/** Whether the command line reaches this home (`commandLine`), as the main process keeps it: the socket opens or shuts. */
+/** Whether the command line reaches this workspace (`commandLine`), as the main process keeps it: the socket opens or shuts. */
 const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
 
 parent.on('message', (message) => {
@@ -537,8 +537,10 @@ parent.on('message', (message) => {
     readonly on?: boolean
     readonly owners?: unknown
     readonly chosen?: unknown
+    readonly locale?: unknown
   } | null
   const port = message.ports[0]
+  if (data?.type === 'language' && typeof data.locale === 'string') sayIn(data.locale)
   if (data?.type === 'sealed' && data.requestId !== undefined) {
     answerSealed(data.requestId, data)
   }

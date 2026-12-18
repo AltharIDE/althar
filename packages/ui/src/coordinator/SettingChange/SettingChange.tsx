@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+
+import { type Words, words } from '@althar/words'
 
 import { Rhythm } from '../../lib/dom/rhythm'
 import type { RootProps } from '../../lib/dom/props'
@@ -27,36 +29,9 @@ export interface SettingChangeMove {
   readonly changes?: ReadonlyArray<string>
 }
 
-export interface SettingChangeText {
-  kicker: string
-  /** The question on a card: how many changes, and where. */
-  ask: (count: number, where: string) => ReactNode
-  /** Several changes, folded to a line. */
-  many: (count: number) => string
-  show: (count: number) => string
-  hide: string
-  change: string
-  notNow: string
-  declined: string
-  undone: string
-  moot: string
-  /** Where: a project's settings, or Althar's own. */
-  where: (section: string, project: string | null) => string
-}
+export type SettingChangeText = Words['kit']['coordinator']['settingChange']
 
-export const settingChangeText: SettingChangeText = {
-  kicker: 'Setting',
-  ask: (count, where) => `${count === 1 ? 'Make this change' : `Make these ${count} changes`} in ${where}?`,
-  many: (count) => `${count} changes`,
-  show: (count) => `Show all ${count}`,
-  hide: 'Hide',
-  change: 'Change',
-  notNow: 'Not now',
-  declined: 'Not now.',
-  undone: 'Undone.',
-  moot: 'Nothing to do.',
-  where: (section, project) => (project === null ? `Settings › ${section}` : `${project} › ${section}`),
-}
+export const settingChangeText: SettingChangeText = words.kit.coordinator.settingChange
 
 export type SettingChangeProps = RootProps<
   'div',
@@ -83,9 +58,9 @@ export type SettingChangeProps = RootProps<
 >
 
 /** The person's words, on one line and cut short. */
-const short = (words: string) => {
-  const line = words.replace(/\s+/g, ' ').trim()
-  return line.length > 120 ? `${line.slice(0, 119)}…` : line
+const short = (quote: string, t: SettingChangeText) => {
+  const line = quote.replace(/\s+/g, ' ').trim()
+  return line.length > 120 ? t.cut(line.slice(0, 119)) : line
 }
 
 /** The longest a value is let run in a line, as a change kept before its lines were words may hold a whole list. */
@@ -95,10 +70,10 @@ const LONGEST = 60
  * What a move says, a line for each thing that moved. A change kept before it had its lines says what it can: a short
  * value before and after, and for a long one, which is a list or an object, only that the setting changed.
  */
-const changeLinesOf = (move: SettingChangeMove): ReadonlyArray<string> => {
+const changeLinesOf = (move: SettingChangeMove, t: SettingChangeText): ReadonlyArray<string> => {
   if (move.changes !== undefined) return move.changes
   const plain = (value: string) => value.length <= LONGEST && !/^[[{]/.test(value)
-  return plain(move.before) && plain(move.after) ? [`${move.label}: ${move.before} → ${move.after}`] : [`${move.label} changed`]
+  return plain(move.before) && plain(move.after) ? [t.moved(move.label, move.before, move.after)] : [t.changed(move.label)]
 }
 
 /** Lines, one under another. */
@@ -124,7 +99,7 @@ export function SettingChange({
   project,
   moves,
   state,
-  words,
+  words: asked,
   why,
   said,
   onAnswer,
@@ -138,7 +113,7 @@ export function SettingChange({
   const [answered, setAnswered] = useState(false)
   const [all, setAll] = useState(false)
   const where = t.where(section, project)
-  const lines = moves.flatMap(changeLinesOf)
+  const lines = moves.flatMap((move) => changeLinesOf(move, t))
   const toggle = (limit: number) =>
     lines.length > limit && (
       <LinkButton aria-expanded={all} onClick={() => setAll(!all)}>
@@ -174,14 +149,14 @@ export function SettingChange({
       <AskAnswered
         className={className}
         data-rhythm={Rhythm.Fold}
-        said={folded ? t.many(lines.length) : lines.join('; ')}
+        said={folded ? t.many(lines.length) : t.joined(lines)}
         flow
         focusOnMount={answered}
         {...(onUndo === undefined ? {} : { onUndo })}
         {...(folded && all ? { detail: <Lines lines={lines} /> } : {})}
         {...rest}
       >
-        <AskNote>{words === undefined ? where : `${where}, as you asked: “${short(words)}”`}</AskNote>
+        <AskNote>{asked === undefined ? where : t.asAsked(where, short(asked, t))}</AskNote>
         {folded && toggle(FEW)}
       </AskAnswered>
     )

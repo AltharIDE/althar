@@ -2,6 +2,7 @@ import { stat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 
 import { clonePlaceFor, findRepositories, foundIds, forWindow, placesFor, shownAt, stillFound } from '@althar/runtime/repositories'
+import { words } from '@althar/words'
 import { BrowserWindow, clipboard, dialog, shell } from 'electron'
 
 import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
@@ -15,11 +16,11 @@ import { answer, answerLocal } from '../ipc/ipc'
  * people keep code (@althar/runtime/repositories), for the first screen and
  * a new project to offer, each by an id. Main tells the runtime the folder
  * (`allow`), and hands the window the grant the runtime gave; a window on
- * another computer's home gets none of this computer's.
+ * another computer's workspace gets none of this computer's.
  */
 
 export interface FoldersOptions {
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
   /** Tells the runtime a folder the person chose, and returns the grant the window opens it by. */
   readonly allow: (path: string) => Promise<string | null>
@@ -33,10 +34,10 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
       purpose === 'account'
         ? {
             properties: ['openDirectory' as const, 'showHiddenFiles' as const],
-            message: 'Choose the folder the agent keeps this account’s sign-in in',
+            message: words.main.app.folders.account,
             defaultPath: homedir(),
           }
-        : { properties: ['openDirectory' as const], message: 'Choose a folder in a git repository' }
+        : { properties: ['openDirectory' as const], message: words.main.app.folders.repository }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
     const path = result.canceled ? undefined : result.filePaths[0]
     return path === undefined ? null : allow(path)
@@ -45,7 +46,7 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
   // Folders for a new project, several at once: a grant for each, in the order chosen.
   answerLocal(onThisComputer, 'althar:pick-folders', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    const options = { properties: ['openDirectory' as const, 'multiSelections' as const], message: 'Choose the project’s folders' }
+    const options = { properties: ['openDirectory' as const, 'multiSelections' as const], message: words.main.app.folders.projectFolders }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
     if (result.canceled) return []
     const grants = await Promise.all(result.filePaths.map(allow))
@@ -57,9 +58,9 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const options = {
       properties: ['openDirectory' as const, 'createDirectory' as const],
-      title: 'Choose where to make the repository',
-      message: typeof name === 'string' && name !== '' ? `Choose the folder ${name} goes in` : 'Choose the folder the repository goes in',
-      buttonLabel: 'Make it here',
+      title: words.main.app.folders.placeTitle,
+      message: typeof name === 'string' && name !== '' ? words.main.app.folders.placeNamed(name) : words.main.app.folders.place,
+      buttonLabel: words.main.app.folders.makeHere,
       defaultPath: homedir(),
     }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
@@ -99,7 +100,7 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
 
   // The repositories where people keep code on this computer, for the first screen and a new project: each by an id, never by its path.
   answerLocal(onThisComputer, 'althar:find-repositories', async () => {
-    // The end-to-end tests give a home of their own, so what the tester keeps isn't offered.
+    // The end-to-end tests give a workspace of their own, so what the tester keeps isn't offered.
     const home = process.env.ALTHAR_CODE_HOME || homedir()
     const found = await findRepositories(placesFor(home, process.platform))
     return forWindow(found, home, foundHere.idOf)
@@ -129,9 +130,9 @@ export const answerFolders = ({ onThisComputer, allow }: FoldersOptions) => {
     const home = process.env.ALTHAR_CODE_HOME || homedir()
     const options = {
       properties: ['openDirectory' as const, 'createDirectory' as const],
-      title: 'Choose where to clone it',
-      message: 'Choose the folder the repository is cloned into',
-      buttonLabel: 'Clone here',
+      title: words.main.app.folders.cloneTitle,
+      message: words.main.app.folders.clone,
+      buttonLabel: words.main.app.folders.cloneHere,
       defaultPath: home,
     }
     const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)

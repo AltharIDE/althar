@@ -24,6 +24,7 @@ import {
   TaskFolders,
   taskFoldersText,
 } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import altharFace from '../../../../resources/faces/althar-ai.svg'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
@@ -31,9 +32,9 @@ import { canCall } from '../../data/client'
 import { useAgentsOff } from '../../data/models'
 import { useServices } from '../../data/Services'
 import { canPick } from '../../shared/models/agents'
-import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
-import { behindText, HomeBehind } from '../homes/HomeBehind'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../workspaces/workspaces'
+import { behindText, WorkspaceBehind } from '../workspaces/WorkspaceBehind'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { device, platform } from '../../shared/words/device'
 import { usePlaces } from '../../shared/computers/usePlaces'
 import { type PreferencesModel, usePreferences } from '../../shared/window/usePreferences'
@@ -55,8 +56,8 @@ import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
 import { YourAccountCard } from './account/YourAccountCard'
 import { FIRST_SECTION, groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { useFeature } from '../../shared/window/features'
-import { type SettingsHome, useSettingsHome } from './setting/home'
-import { HomeSettings } from './computer/HomeSettings'
+import { type SettingsWorkspace, useSettingsWorkspace } from './setting/workspace'
+import { WorkspaceSettings } from './computer/WorkspaceSettings'
 import s from './setting/Settings.module.css'
 import { text } from './setting/text'
 import { useDictationSettings } from './computer/useDictationSettings'
@@ -80,7 +81,7 @@ import { InstructionsSection } from '../../shared/instructions/InstructionsSecti
 import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 
 /*
- * Althar's settings, as a tab of the window beside the home's. Down the
+ * Althar's settings, as a tab of the window beside the workspace's. Down the
  * side, the quick settings' cards, what is changed most often, then every
  * section by what it is about; beside them, the section open, on a sheet of
  * its own with a line on what it is for. The agents are signed in here: a
@@ -91,11 +92,11 @@ import { type InstructionsModel, useInstructions } from '../../shared/instructio
  * is running: settings are calm.
  */
 
-/** The person's instructions for every project, where the window's home doesn't show them here. */
+/** The person's instructions for every project, where the window's workspace doesn't show them here. */
 const unshownInstructions: Unshown = {
   icon: 'pencil',
-  title: (home: string) => `Your instructions for every project stay on ${home} for now`,
-  line: `${farText('them')} Its agents there still follow them.`,
+  title: words.app.settings.instructionsElsewhere.title,
+  line: words.app.settings.instructionsElsewhere.line(farText('them')),
 }
 
 export interface SettingsPageProps {
@@ -119,7 +120,7 @@ export interface SettingsPageProps {
   account?: string
   /** An agent whose tab opens, nothing started: one that isn't installed, where its Install is. */
   agent?: string
-  /** The computer opened out in Computers, as the tab's address says it: the home, or a worker by its id. */
+  /** The computer opened out in Computers, as the tab's address says it: the workspace, or a worker by its id. */
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
@@ -149,7 +150,7 @@ export function SettingsPage({
   const connections = useConnections()
   const { client } = useServices()
   const catalog = canCall(client, 'GetAgentCatalog')
-  // An older home doesn't let this window sign its agents in: a link to an agent's sign-in opens its tab, with its update.
+  // An older workspace doesn't let this window sign its agents in: a link to an agent's sign-in opens its tab, with its update.
   const signsIn = canCall(client, 'StartAccountSignIn')
   // Here, and not in the agents' section, so a sign-in lasts from one section to another.
   const accounts = useAccountSignIn(start)
@@ -188,7 +189,7 @@ export function SettingsPage({
     'code-hosts': connections.list?.connections.some((connection) => connection.state === 'reauth_required') === true,
   }
   const open = sectionText[section]
-  const home = useSettingsHome()
+  const workspace = useSettingsWorkspace()
   const navItem = (id: Section) => ({
     id,
     title: sectionText[id].title,
@@ -200,14 +201,19 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
-      {...(home.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
+      {...(workspace.remote || !accountsOn ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
-          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
-          {!home.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another workspace has none. */}
+          {!workspace.remote && accountsOn && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
-          <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
+          <SettingsNav
+            label={text.settings}
+            groups={groupsFor(workspace).map(navGroup)}
+            value={section}
+            onChange={(next) => onSection(next)}
+          />
         </>
       }
     >
@@ -219,7 +225,7 @@ export function SettingsPage({
         connections={connections}
         looks={looks}
         instructions={instructions}
-        home={home}
+        workspace={workspace}
         agentOpen={agentOpen}
         onAgent={openAgent}
         accountAsked={signIn === CLOUD_SIGN_IN}
@@ -231,8 +237,8 @@ export function SettingsPage({
         computer={worker ?? null}
         onComputer={onComputer ?? (() => onSection('computers'))}
       />
-      {/* More agents, where the home lets this window read them: those Althar runs to install, then the catalog's. Another
-          computer's home doesn't, so Agents lists only those to install there. */}
+      {/* More agents, where the workspace lets this window read them: those Althar runs to install, then the catalog's. Another
+          computer's workspace doesn't, so Agents lists only those to install there. */}
       {catalog && (
         <div hidden={section !== 'agents' || agentShown}>
           <AgentCatalogSection start={start} active={section === 'agents' && !agentShown}>
@@ -257,7 +263,7 @@ function SectionBody({
   connections,
   looks,
   instructions,
-  home,
+  workspace,
   agentOpen,
   onAgent,
   accountAsked,
@@ -276,8 +282,8 @@ function SectionBody({
   looks: Looks
   /** The person's instructions for every project, as they are being written. */
   instructions: InstructionsModel
-  /** The home the window is on, whose sections are its own. */
-  home: SettingsHome
+  /** The workspace the window is on, whose sections are its own. */
+  workspace: SettingsWorkspace
   /** The agent open in Agents, in place of the page: one the person was sent here for, or opened. */
   agentOpen: string | null
   onAgent: (id: string | null) => void
@@ -305,26 +311,26 @@ function SectionBody({
           accounts={accounts}
           opened={agentOpen}
           onOpen={onAgent}
-          behind={<HomeBehind line={behindText.agents} />}
+          behind={<WorkspaceBehind line={behindText.agents} />}
         />
       )
     case 'mcp-servers':
-      // A home's own, where it shows them to its window; an older one offers its update in their place.
-      return home.remote && !canCall(client, 'GetAgentTools') ? (
-        <HomeBehind line={behindText.servers} since={LAST_WITHOUT_HOME_SETTINGS} />
+      // A workspace's own, where it shows them to its window; an older one offers its update in their place.
+      return workspace.remote && !canCall(client, 'GetAgentTools') ? (
+        <WorkspaceBehind line={behindText.servers} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <ServersSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <ServersSection start={start} {...(workspace.remote ? { workspace: workspace.name } : {})} />
       )
     case 'skills':
-      return home.remote && !canCall(client, 'ListSkills') ? (
-        <HomeBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
+      return workspace.remote && !canCall(client, 'ListSkills') ? (
+        <WorkspaceBehind line={behindText.skills} since={LAST_WITHOUT_HOME_SETTINGS} />
       ) : (
-        <SkillsSection start={start} {...(home.remote ? { whose: `${home.name}’s` } : {})} />
+        <SkillsSection start={start} {...(workspace.remote ? { workspace: workspace.name } : {})} />
       )
     case 'instructions':
-      // A home's own, shown to a window on another computer as they stand: only its own window changes them.
+      // A workspace's own, shown to a window on another computer as they stand: only its own window changes them.
       return (
-        <HomeHolds
+        <WorkspaceHolds
           reads={['GetInstructions']}
           changes={['SetInstructions']}
           unshown={unshownInstructions}
@@ -332,11 +338,11 @@ function SectionBody({
           behind={behindText.instructions}
         >
           <InstructionsSection model={instructions} />
-        </HomeHolds>
+        </WorkspaceHolds>
       )
     case 'code-hosts':
-      // An older home can't connect a host from here: it offers its update in their place.
-      return canCall(client, 'ConnectToken') ? <CodeHostsSection model={connections} /> : <HomeBehind line={behindText.hosts} />
+      // An older workspace can't connect a host from here: it offers its update in their place.
+      return canCall(client, 'ConnectToken') ? <CodeHostsSection model={connections} /> : <WorkspaceBehind line={behindText.hosts} />
     case 'computers':
       return (
         <ComputersSection
@@ -344,28 +350,28 @@ function SectionBody({
           opened={computer}
           onOpen={onComputer}
           onTask={onTask}
-          // A home's finished tasks' folders are on its disk: under it, with its agents at once.
-          {...(home.remote ? { folders: <HomeFolders home={home.name} lit={lit} onTask={onTask} /> } : {})}
+          // A workspace's finished tasks' folders are on its disk: under it, with its agents at once.
+          {...(workspace.remote ? { folders: <WorkspaceFolders workspace={workspace.name} lit={lit} onTask={onTask} /> } : {})}
         />
       )
     case 'this-mac':
-      return <ThisMacSection home={home} lit={lit} {...(onTask === undefined ? {} : { onTask })} />
+      return <ThisMacSection workspace={workspace} lit={lit} {...(onTask === undefined ? {} : { onTask })} />
     case 'tasks':
       return (
-        <HomeSettings>
+        <WorkspaceSettings>
           <TasksSection />
-          {/* A home's automations are its own: paused here, with how its tasks go, rather than with this computer's. */}
-          {home.remote && <PauseAutomations />}
+          {/* A workspace's automations are its own: paused here, with how its tasks go, rather than with this computer's. */}
+          {workspace.remote && <PauseAutomations />}
           <SettingGroup title={presetsText.title} headingLevel={2}>
             <PresetsSection agents={(start.status?.agents ?? []).filter(canPick)} />
           </SettingGroup>
-        </HomeSettings>
+        </WorkspaceSettings>
       )
     case 'pull-requests':
       return (
-        <HomeSettings>
+        <WorkspaceSettings>
           <ReviewsSection connections={connections} />
-        </HomeSettings>
+        </WorkspaceSettings>
       )
     case 'notifications':
       return <NotificationsSection />
@@ -374,9 +380,9 @@ function SectionBody({
     case 'editor-and-browser':
       return (
         <>
-          {/* An older home can't open a task's files in an editor here: it offers its update in their place. */}
-          {home.remote && !canCall(client, 'PlaceInTask') ? (
-            <HomeBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+          {/* An older workspace can't open a task's files in an editor here: it offers its update in their place. */}
+          {workspace.remote && !canCall(client, 'PlaceInTask') ? (
+            <WorkspaceBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
           ) : (
             <EditorSection />
           )}
@@ -389,8 +395,8 @@ function SectionBody({
       return (
         <AboutSection
           appVersion={start.status?.appVersion}
-          // This computer's storage is measured by its own runtime, which a home's window doesn't reach: it shows here only.
-          {...(home.remote ? {} : { onFreeUp })}
+          // This computer's storage is measured by its own runtime, which a workspace's window doesn't reach: it shows here only.
+          {...(workspace.remote ? {} : { onFreeUp })}
           {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         />
       )
@@ -409,19 +415,19 @@ function Failed({ when, children = text.failed }: { when: boolean; children?: st
 const opensAtLogin = platform === 'darwin' || platform === 'win32'
 
 /**
- * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
- * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
+ * How Althar works on this computer. In a window on another computer's workspace, only what is this computer's own: keeping
+ * it awake, the bar's load, opening at login and dictation; the workspace's agents at once and task folders are under
  * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
-function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
+function ThisMacSection({ workspace, lit, onTask }: { workspace: SettingsWorkspace; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
   const atOnce = useAgentsAtOnce()
-  const places = usePlaces(!home.remote)
+  const places = usePlaces(!workspace.remote)
   const paused = useAutomationsPaused()
   const folders = useTaskFolders(onTask)
   const place = useTaskFolderPlace()
-  const own = !home.remote
-  const words = text.atOnce(home.name)
+  const own = !workspace.remote
+  const atOnceWords = text.atOnce(workspace.name)
   return (
     <>
       <SettingGroup title={text.whileWork} headingLevel={2}>
@@ -441,12 +447,12 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
               most={MOST_AT_ONCE}
               onChange={atOnce.set}
               fewer={places === null ? null : fewerOf(places)}
-              text={words}
+              text={atOnceWords}
             />
           )}
-          {/* The bar's load is the home's the window is on: named by it. */}
+          {/* The bar's load is the workspace's the window is on: named by it. */}
           <SettingSwitch
-            title={text.loadTitle(home.name)}
+            title={text.loadTitle(workspace.name)}
             glyph={<Icon name="load" size={15} />}
             checked={preferences.showLoad}
             onChange={(on) => set('showLoad', on)}
@@ -488,7 +494,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
       {own && (place?.state != null || folders !== null) && (
         <SettingGroup title={text.taskFolders} headingLevel={2}>
           <SettingList>
-            {/* Where new tasks' folders go on this computer (DEV-145): a home's are on its disk, chosen there. */}
+            {/* Where new tasks' folders go on this computer (DEV-145): a workspace's are on its disk, chosen there. */}
             {own && place?.state != null && (
               <TaskFolderPlace
                 crumbs={place.state.crumbs}
@@ -518,8 +524,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
   )
 }
 
-/** When finished tasks' folders go, and what of the disk they take: this computer's, or the home's, named. */
-function Folders({ folders, lit, home }: { folders: NonNullable<ReturnType<typeof useTaskFolders>>; lit: boolean; home?: string }) {
+/** When finished tasks' folders go, and what of the disk they take: this computer's, or the workspace's, named. */
+function Folders({
+  folders,
+  lit,
+  workspace,
+}: {
+  folders: NonNullable<ReturnType<typeof useTaskFolders>>
+  lit: boolean
+  workspace?: string
+}) {
   return (
     <TaskFolders
       wait={folders.wait}
@@ -536,23 +550,33 @@ function Folders({ folders, lit, home }: { folders: NonNullable<ReturnType<typeo
       busy={folders.busy}
       {...(folders.error === null ? {} : { error: folders.error })}
       lit={lit}
-      {...(home === undefined ? {} : { text: { ask: { ...taskFoldersText.ask, unpushed: (n: number) => text.keptOn(home, n) } } })}
+      {...(workspace === undefined
+        ? {}
+        : { text: { ask: { ...taskFoldersText.ask, unpushed: (n: number) => text.keptOn(workspace, n) } } })}
     />
   )
 }
 
-/** A home's finished tasks' folders, on its disk, under it in Computers. */
-function HomeFolders({ home, lit, onTask }: { home: string; lit: boolean; onTask: ((threadId: string) => void) | undefined }) {
+/** A workspace's finished tasks' folders, on its disk, under it in Computers. */
+function WorkspaceFolders({
+  workspace,
+  lit,
+  onTask,
+}: {
+  workspace: string
+  lit: boolean
+  onTask: ((threadId: string) => void) | undefined
+}) {
   const folders = useTaskFolders(onTask)
   if (folders === null) return null
   return (
     <SettingList>
-      <Folders folders={folders} lit={lit} home={home} />
+      <Folders folders={folders} lit={lit} workspace={workspace} />
     </SettingList>
   )
 }
 
-/** Pausing a home's automations, with how its tasks go. */
+/** Pausing a workspace's automations, with how its tasks go. */
 function PauseAutomations() {
   const paused = useAutomationsPaused()
   if (paused === null) return null

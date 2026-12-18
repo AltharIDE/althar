@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { TaskBlocker } from '@althar/contracts'
 import { BlockerStands } from '@althar/ui/foundations'
 
@@ -40,18 +41,7 @@ export const standsOf = (stands: TaskBlocker['stands']): BlockerStands => {
   }
 }
 
-const listed = (names: ReadonlyArray<string>): string =>
-  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-
-export const blockerText = {
-  startsWhen: (names: ReadonlyArray<string>) => `Starts when ${listed(names)} ${names.length === 1 ? 'merges' : 'merge'}`,
-  held: (when: string) => `Held. ${when}, and you say`,
-  abandoned: (name: string) => `${name} was abandoned`,
-  /** On a task that waits for this one: what else it waits for, or when it starts. */
-  alsoWaits: (names: ReadonlyArray<string>) => `Also waits for ${listed(names)}`,
-  startsOnce: 'Starts once this merges',
-  heldToo: 'Held; waits for your word too',
-}
+export const blockerText = words.app.shared.blockers
 
 /** What it waits for, in a line: its row's reason in Up next and its header's words; null where it waits for no task. */
 export const blockerWords = (task: Waiting): string | null => {

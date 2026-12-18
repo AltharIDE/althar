@@ -273,7 +273,7 @@ describe('attaching a task to a pull request it didn’t open', () => {
 
       // A worktree with no branch yet, off the head, where one of its branch's name is left from before.
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${task.taskId}`
       assert.strictEqual(
         yield* refusal(attaching),
         `A branch called ${task.branch} is in its repository already, from before. Delete or rename it, then attach PR #1.`,
@@ -302,7 +302,7 @@ describe('attaching a task to a pull request it didn’t open', () => {
       git(other.worktree, 'branch', '-q', '-D', other.branch)
       const detached = commit(other.worktree, 'send.ts', 'export const sendBack = () => 3\n')
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${other.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${other.taskId}`
       assert.strictEqual(yield* refusal({ taskId: other.taskId, pullRequest: '#1', actorId: personId }), conflicts)
       assert.strictEqual(git(other.worktree, 'rev-parse', 'HEAD'), detached)
       assert.strictEqual(git(other.worktree, 'branch', '--show-current'), '')
@@ -319,14 +319,14 @@ describe('attaching a task to a pull request it didn’t open', () => {
       git(task.worktree, 'fetch', '-q', bare, 'fix-send-back')
       git(task.worktree, 'checkout', '-q', '--detach', 'FETCH_HEAD')
       git(task.worktree, 'branch', '-q', '-D', task.branch)
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${task.taskId}`
       // On the head, nothing is asked first: there is nothing to start over.
       const attached = yield* (yield* Changes).attach({ taskId: task.taskId, pullRequest: '#1', actorId: personId })
       assert.deepInclude(attached, { kind: 'attached', started: false, kept: 0 })
       assert.strictEqual(git(task.worktree, 'branch', '--show-current'), task.branch)
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), head)
-      const [workspace] = yield* sql<{ branchedAt: string | null }>`SELECT branched_at FROM workspaces WHERE task_id = ${task.taskId}`
-      assert.isNotNull(workspace?.branchedAt)
+      const [folder] = yield* sql<{ branchedAt: string | null }>`SELECT branched_at FROM folders WHERE task_id = ${task.taskId}`
+      assert.isNotNull(folder?.branchedAt)
       const [said] = (yield* notices(task.threadId)).filter((notice) => notice.title?.startsWith('Following PR #1'))
       assert.deepInclude(said, {
         title: 'Following PR #1: Send back won’t restart a dead lead',
@@ -339,14 +339,14 @@ describe('attaching a task to a pull request it didn’t open', () => {
     return Effect.gen(function* () {
       const { task, personId } = yield* project(working)
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET base_commit = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET base_commit = NULL WHERE task_id = ${task.taskId}`
       commit(task.worktree, 'mine.md', 'Mine.\n')
       const attached = yield* (yield* Changes).attach({ taskId: task.taskId, pullRequest: '#1', start: true, actorId: personId })
       assert.deepInclude(attached, { kind: 'attached', started: true, kept: 1 })
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD~1'), head)
       // Its change starts at the head it started from.
-      const [workspace] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM workspaces WHERE task_id = ${task.taskId}`
-      assert.strictEqual(workspace?.baseCommit, head)
+      const [folder] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM folders WHERE task_id = ${task.taskId}`
+      assert.strictEqual(folder?.baseCommit, head)
     }).pipe(Effect.provide(withQueries(github)))
   })
 
@@ -363,7 +363,7 @@ describe('attaching a task to a pull request it didn’t open', () => {
       assert.deepInclude(change, { url: 'https://github.com/meridian/api/pull/1', draft: true, attached: true, source: 'fix-retry' })
       const sql = yield* SqlClient.SqlClient
       const [recorded] = yield* sql<{ pullRequestState: string; branch: string }>`
-        SELECT c.pull_request_state, c.branch FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+        SELECT c.pull_request_state, c.branch FROM repository_changes c JOIN folders w ON w.id = c.folder_id
         WHERE w.task_id = ${task.taskId}`
       assert.deepStrictEqual(recorded, { pullRequestState: 'draft', branch: task.branch })
       const [said] = (yield* notices(task.threadId)).filter((notice) => notice.title?.startsWith('Following PR #1'))
@@ -528,7 +528,7 @@ describe('attaching a task to a pull request it didn’t open', () => {
       assert.strictEqual(said[0]?.title, 'Following PR #1 in web: Fix the layout')
       const sql = yield* SqlClient.SqlClient
       const [worktree] = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${task.taskId} AND b.display_name = 'web'`
       assert.strictEqual(git(worktree?.path ?? '', 'rev-parse', 'HEAD'), head)
 

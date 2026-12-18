@@ -528,8 +528,8 @@ describe('the brief of a lead with helpers', () => {
       const { briefFor } = yield* briefs
       const sql = yield* SqlClient.SqlClient
       const { project, task: created } = yield* task('Helped')
-      const [workspace] = yield* sql<{ path: string }>`
-        SELECT path FROM workspaces WHERE task_id = ${created.taskId} AND access = 'write' AND state = 'ready' ORDER BY created_at LIMIT 1`
+      const [folder] = yield* sql<{ path: string }>`
+        SELECT path FROM folders WHERE task_id = ${created.taskId} AND access = 'write' AND state = 'ready' ORDER BY created_at LIMIT 1`
       const at = new Date().toISOString()
       const helper = (id: string, name: string, state: string, more: Record<string, unknown> = {}) =>
         sql`INSERT INTO helpers ${sql.insert({
@@ -558,7 +558,7 @@ describe('the brief of a lead with helpers', () => {
         /Your helpers that have ended, kept until this task settles, which ask_helper asks more: (.*)\. stop_helper lets one go\./.exec(
           text,
         )?.[1]
-      const scratch = workspace === undefined ? null : join(workspace.path, '.althar', 'scratch', 'helpers')
+      const scratch = folder === undefined ? null : join(folder.path, '.althar', 'scratch', 'helpers')
       assert.strictEqual(
         kept,
         scratch === null
@@ -590,13 +590,13 @@ describe('the brief of a reviewer', () => {
   })
 
   it.live(
-    'reads the one copy where it starts, by no path of the home’s, and says how to see the change, even where the base is not known',
+    'reads the one copy where it starts, by no path of the workspace’s, and says how to see the change, even where the base is not known',
     () =>
       Effect.gen(function* () {
         const { briefFor } = yield* briefs
         const { project, task: created } = yield* task('Reviewed')
         const text = yield* briefFor(reviewerOf(created, project.projectId), { kind: 'start' })
-        // Where it starts: the home's review copy, or, reviewing on the task's worker, a copy of its own there at another path.
+        // Where it starts: the workspace's review copy, or, reviewing on the task's worker, a copy of its own there at another path.
         assert.include(text, 'The change is in the repository you start in')
         assert.notInclude(text, '/nowhere/meridian')
         assert.include(text, '`git diff HEAD~1` there')
@@ -1107,7 +1107,7 @@ describe('what a task plan item leaves out', () => {
 })
 
 describe('the checkouts a task would wait for', () => {
-  it.live('are none for a task with no workspace of its own here', () =>
+  it.live('are none for a task with no folder of its own here', () =>
     Effect.gen(function* () {
       const { task: created } = yield* task('Nowhere')
       assert.isNull(yield* localTakenFor(created.taskId))

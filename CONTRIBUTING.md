@@ -47,6 +47,12 @@ Pull requests are squash-merged once every check is green and a maintainer has r
 
 Words on screen state facts plainly. They don't sell, justify or joke. Use the glossary's words, and match the screens around yours.
 
+No word is written where it is shown: each is in a locale file in [`packages/words`](packages/words), which says where the files are, how to add a word or a language, and how to check a language is complete.
+
+### Translating Althar
+
+Start at [the words package's guide](packages/words/README.md). A language is a folder of files there; no other code changes.
+
 ## Licence of contributions
 
 Althar is licensed under the [Apache License 2.0](LICENSE). Unless you say otherwise, anything you submit for inclusion is licensed under the same terms, as section 5 of the licence sets out. There is no separate contributor agreement to sign.

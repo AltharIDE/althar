@@ -13,7 +13,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/Board/CardTitle.tsx': 'a card’s or row’s title, stretched over it',
   'board/Board/Board.tsx': 'a collapsed lane’s rail, the whole of which opens it',
   'dock/ListPeek/ListPeek.tsx': 'an entry of the list',
-  'screens/HomeWelcome/HomeWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
+  'screens/WorkspaceWelcome/WorkspaceWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
   'screens/AccountDoor/AccountDoor.tsx': 'a way in at the door, a tile with its mark and words, the whole of which takes it',
   'screens/YourAccount/AccountCard.tsx': 'who the person is, a card with their picture and words, the whole of which opens their account',
   'screens/YourAccount/PictureEdit.tsx': 'the person’s picture itself, round, which a file is chosen by or dropped on',
@@ -27,7 +27,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/ArtifactPicture.tsx': 'an artifact’s picture, which opens it; folded, its title and version in a line, which do the same',
   'thread/Markdown/Markdown.tsx': 'a link in a document to a file, set in its prose as a link, which opens that file',
   'thread/StartedTask/StartedTask.tsx': 'a started task’s chip, the whole of which opens that task',
-  'home/OtherHomes/OtherHomes.tsx': 'another home’s chip on Home, its glyph, name and violet count, the whole of which goes there',
+  'home/OtherWorkspaces/OtherWorkspaces.tsx':
+    'another workspace’s chip on Home, its glyph, name and violet count, the whole of which goes there',
   'thread/Canvas/CanvasLine.tsx': 'a canvas’s title and version in its line, which opens it beside the conversation',
   'thread/Canvas/CanvasChip.tsx': 'a canvas’s chip, its mark and title, the whole of which opens it',
   'screens/Artifacts/Artifacts.tsx': 'an artifact’s row, the whole of which opens it',
@@ -77,6 +78,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'outputs/Usage/Usage.tsx': 'the card’s head, which folds its lines',
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',
   'thread/ReviewLine/ReviewLine.tsx': 'the line that folds a review round’s findings and words',
+  'thread/SystemLine/SystemLine.tsx': 'the quiet line of what Althar did, which folds its list; a row of that list, which folds its detail',
   'thread/WorkLine/WorkLine.tsx': 'the line that folds a round’s work; what it looked at, as thumbnails',
   'composer/MergingPill/MergingPill.tsx':
     'the pill of what is merging, its marks in a row, which opens into its card; the card’s head, which folds it back',
@@ -95,7 +97,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/ArtifactTile/ArtifactTile.tsx': 'an answer to what its chat asks, one of a row of small chips on the tile',
   'thread/ThreadNavigator/ThreadNavigator.tsx': 'a message’s navigation mark, drawn as a compact tick rather than a labelled action',
   'composer/ModelPick/ModelPick.tsx': 'the picker and its options',
-  'composer/PlacePick/PlacePick.tsx': 'the picker of where the home’s ask goes, its mark and name, as the model picker’s is',
+  'composer/PlacePick/PlacePick.tsx': 'the picker of where the workspace’s ask goes, its mark and name, as the model picker’s is',
   'home/ChatList/ChatList.tsx':
     'a chat’s row, its title, state and when, the whole of which opens it; the archived line, which folds the archived',
   'home/Ideas/Ideas.tsx': 'an idea, a sentence of words drawn apart to glide, the whole of which puts it in the composer',
@@ -131,7 +133,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'setup/ProjectPulse/InkStrip.tsx':
     'an ink’s dot on the strip, round, in the wheel’s copies either side of the one to choose from, which the pointer turns to',
   'setup/ControlCenter/ControlCenter.tsx': 'a module, the whole of which opens it out, and a round switch',
-  'setup/Computers/Computers.tsx': 'a home’s or a worker’s module, as Control Center draws one, the whole of which opens it',
+  'setup/Computers/Computers.tsx': 'a workspace’s or a worker’s module, as Control Center draws one, the whole of which opens it',
   'setup/Computers/Cloud.tsx':
     'Althar Cloud’s line, a module as Control Center draws one, the whole of which opens its page; the way back to Computers at that page’s head, a chevron and the word in a pill',
   'home/Island/Island.tsx': 'the mark and the count, on the notch’s black',
@@ -149,6 +151,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/ArtifactHead.tsx': 'the artifact’s title in its head, in the head’s own type, which opens the others',
   'thread/Canvas/CanvasPanel.tsx': 'a comment’s numbered pin, the mark it has on the page, which shows it there',
   /* close to a primitive, not yet moved onto one */
+  'files/FileViewer/Bar.tsx': 'how large a file shows, a number in the bar between its zoom’s two buttons, pressed to fit the width',
+  'files/Sheet/SheetView.tsx': 'a sheet’s tab at the foot of its workbook, as a spreadsheet’s are',
   'chrome/BackCrumb/BackCrumb.tsx': 'a ChromeButton that is never pressed',
 }
 

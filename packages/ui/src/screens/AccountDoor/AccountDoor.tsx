@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -10,7 +12,7 @@ import { Problem } from '../../primitives/Problem/Problem'
 import w from '../Welcome/Welcome.module.css'
 import s from './AccountDoor.module.css'
 import { CloudBenefits, type CloudBenefit } from './CloudBenefits'
-import { SignInCode, type SignInCodeText } from './SignInCode'
+import { SignInCode } from './SignInCode'
 
 /*
  * The first thing Althar shows on its first run, before the welcome: the two ways in, side by side and neither the
@@ -37,48 +39,9 @@ export type AccountDoorStep =
   | { readonly kind: 'failed'; readonly said: string }
   | { readonly kind: 'signedIn'; readonly name: string; readonly email: string }
 
-export interface AccountDoorText {
-  welcome: string
-  line: string
-  local: string
-  localNote: string
-  signIn: string
-  signInNote: string
-  stays: string
-  why: string
-  finish: string
-  finishLine: string
-  stopped: string
-  stoppedLine: string
-  failed: string
-  tryAgain: string
-  localInstead: string
-  greet: (first: string) => string
-  signedInLine: (email: string) => string
-  go: string
-  code?: Partial<SignInCodeText>
-}
+export type AccountDoorText = ReturnType<Words['kit']['screens']['accountDoor']>
 
-export const accountDoorText: AccountDoorText = {
-  welcome: 'Welcome to Althar',
-  line: `Use it on ${device.this}, free and with no account. Or sign in for more.`,
-  local: `Use Althar on ${device.this}`,
-  localNote: 'Free, with no account. You can sign in later, in Settings.',
-  signIn: 'Sign in to Althar',
-  signInNote: 'Or make an account, free. Be first to get what’s next.',
-  stays: `Your projects stay on ${device.this} either way.`,
-  why: 'With an Althar account',
-  finish: 'Finish in your browser',
-  finishLine: 'Sign in there, then check that the page shows this code.',
-  stopped: 'Nothing was signed in',
-  stoppedLine: 'The code didn’t match in your browser, so the sign-in stopped.',
-  failed: 'Couldn’t sign in',
-  tryAgain: 'Try again',
-  localInstead: `Use Althar on ${device.this} instead`,
-  greet: (first) => `Welcome, ${first}`,
-  signedInLine: (email) => `Signed in as ${email}. Nothing on ${device.this} was uploaded.`,
-  go: 'Continue',
-}
+export const accountDoorText: AccountDoorText = words.kit.screens.accountDoor(device.this)
 
 export interface AccountDoorProps {
   step: AccountDoorStep

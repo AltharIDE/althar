@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 
 import { DictationTray } from '@althar/ui/composer'
 import { DictationSetup } from '@althar/ui/foundations'
+import { words } from '@althar/words'
 
 import { addToDraft, draftKey, draftOf, setDraftDictated, setDraftText } from '../composer/drafts'
 import s from './Carried.module.css'
@@ -11,7 +12,7 @@ import { useDictation } from './useDictation'
 
 /*
  * Dictation said from anywhere (ADR-017). The shortcut starts it wherever the
- * person is: where no composer shows (the home, the board, the settings, a
+ * person is: where no composer shows (the workspace, the board, the settings, a
  * page, a task's outputs) it is this that listens, in a thread of its own
  * that is carried from the first word, so its pill (`Carried.tsx`) is at the
  * window's foot, or over the composer the person goes to. It is written down
@@ -22,9 +23,7 @@ import { useDictation } from './useDictation'
  * composer would carry says so here, at the foot, over where the pill will be.
  */
 
-export const looseText = {
-  to: 'Not placed yet',
-}
+export const looseText = words.app.conversation.loose
 
 /** Where what was said from anywhere can go: a project's coordinator, or a task's thread (an aside is one). */
 export type Place = { readonly kind: 'coordinator'; readonly projectId: string } | { readonly kind: 'task'; readonly threadId: string }

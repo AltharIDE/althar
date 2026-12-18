@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { QueryClient } from '@tanstack/react-query'
 
 import {
@@ -181,7 +182,7 @@ export interface DraftStore {
 
 /** What making it will do, worked out from the draft and what is connected: the repository put on a host, and where its issues go. */
 export interface DraftPlan {
-  /** The one repository only on this computer, put on a host where `home` says; null where it stays here. */
+  /** The one repository only on this computer, put on a host where `workspace` says; null where it stays here. */
   readonly publish: {
     readonly connectionId: string
     /** Null while where it can go is read: Create reads it, and waits. */
@@ -340,7 +341,7 @@ export const foldersOf = (
 ): { readonly folders: ReadonlyArray<DraftFolder> } | { readonly error: string } => {
   // A folder inside a repository isn't one of a project's folders: the repository itself is what's added.
   const [inside] = reading.kind === 'inside' ? reading.repositories : []
-  if (inside !== undefined) return { error: `That’s a folder inside ${inside.name}. Add ${inside.name} itself.` }
+  if (inside !== undefined) return { error: words.app.projects.draft.insideRepository(inside.name) }
   const project = reading.project === null ? null : { id: reading.project.id, name: reading.project.name }
   // A project removed from Althar there comes back whole, however many repositories it is read as.
   const removed = reading.removed === undefined ? {} : { removed: { id: reading.removed.id, name: reading.removed.name } }
@@ -470,7 +471,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       const name = at?.name.trim() ?? ''
       if (at === null || name === '' || at.fresh !== null) return
       const key = begin(at.id, {})
-      // Asking where it goes can fail too, on another computer's home: it's said, and Create isn't held by it.
+      // Asking where it goes can fail too, on another computer's workspace: it's said, and Create isn't held by it.
       try {
         const grant = await host.pickPlace(name)
         // Cancelled: nothing to say.
@@ -486,11 +487,10 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
     },
     drop: async (files) => {
       await Promise.all(
-        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, `${file.name} isn’t a folder on this computer.`)),
+        files.map((file) => add(() => host.grantDropped(file), { name: file.name }, words.app.projects.draft.notAFolder(file.name))),
       )
     },
-    addFound: (id, shown) =>
-      add(() => host.grantFound(id), { ...shown, found: id }, `Althar couldn’t open ${shown.name}. Choose it with Choose a folder.`),
+    addFound: (id, shown) => add(() => host.grantFound(id), { ...shown, found: id }, words.app.projects.draft.couldntOpen(shown.name)),
     replace: async (path) => {
       const at = store.get()
       if (at === null) return
@@ -520,7 +520,10 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         const project = taken.project
         store.change(at.id, (now) => ({
           ...now,
-          error: { said: `${taken.name} is ${project.name} already.`, fix: { kind: 'open', projectId: project.id, name: project.name } },
+          error: {
+            said: words.app.projects.draft.alreadyProject(taken.name, project.name),
+            fix: { kind: 'open', projectId: project.id, name: project.name },
+          },
         }))
         return null
       }
@@ -530,7 +533,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       // A repository to put on a host needs its name there, and where it goes: read now where it wasn't yet, before anything is done.
       let publish = back === null ? plan.publish : null
       if (publish !== null && publish.name === '') {
-        store.change(at.id, (now) => ({ ...now, homeError: 'Give it a name.' }))
+        store.change(at.id, (now) => ({ ...now, homeError: words.app.projects.draft.nameIt }))
         return null
       }
       if (publish !== null && publish.owner === null) {
@@ -542,8 +545,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           store.change(at.id, (now) => ({
             ...now,
             creating: false,
-            homeError:
-              owners === null ? 'Where it can go couldn’t be read. Try again.' : 'There’s nowhere it can be made with this account.',
+            homeError: owners === null ? words.app.projects.draft.ownersUnread : words.app.projects.draft.nowhere,
           }))
           return null
         }

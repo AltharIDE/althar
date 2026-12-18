@@ -899,7 +899,7 @@ the commits named.
 | **Agent Orchestrator** | `ao spawn`, from a session told it is "coordination-only" | ends | the worker's `ao report --done`, batched into one new turn | a worktree and branch each | any harness, `--model` |
 | **Superset** (now Paradev) | a skill, `superset agents create`, MCP `agents_create` | **blocks** in `agents wait`, or polls | a `SUPERSET_WORKER_DONE` block read off the terminal | a workspace each when editing | any preset, `--model` |
 | **Sculptor** (pi only) | a `subagent` tool | ends | Sculptor queues a wake turn on its own input | shared (inferred) | pi only |
-| **Vibe Kanban** | MCP `start_workspace`, `run_session_prompt` | answers at once | polling `get_execution`, whose final message is always empty | a workspace and branch each | an executor per session |
+| **Vibe Kanban** | MCP `start_folder`, `run_session_prompt` | answers at once | polling `get_execution`, whose final message is always empty | a workspace and branch each | an executor per session |
 | **Conductor** | hosted MCP and API, cloud workspaces only | answers at once | polling status every 15 seconds, then the transcript | a workspace each | Claude Code, Codex or Cursor, and a model |
 | **Claude Squad, Terragon** | none between agents | – | – | a worktree or sandbox each | – |
 

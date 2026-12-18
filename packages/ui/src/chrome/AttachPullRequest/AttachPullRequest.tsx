@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Field, FieldError } from '../../primitives/Field/Field'
@@ -17,39 +19,9 @@ import s from './AttachPullRequest.module.css'
  * the words go as soon as it is.
  */
 
-export interface AttachPullRequestText {
-  title: string
-  description: string
-  label: string
-  placeholder: string
-  /** Sent empty. */
-  empty: string
-  attach: string
-  cancel: string
-  /** The second page: the task's branch isn't based on the pull request's head. */
-  startTitle: (name: string) => string
-  startDescription: (name: string) => string
-  /** Where its branch starts, by the pull request's branch. */
-  startFrom: (name: string, source: string) => string
-  /** Its own commits, by how many, which go on top; said only where it has some. */
-  keeps: (own: number) => string
-  start: string
-}
+export type AttachPullRequestText = Words['kit']['chrome']['attachPullRequest']
 
-export const attachPullRequestText: AttachPullRequestText = {
-  title: 'Attach a pull request',
-  description: 'Its work goes to that pull request.',
-  label: 'Its link or number',
-  placeholder: 'https://github.com/owner/repo/pull/123, or #123',
-  empty: 'Give the pull request’s link, or its number.',
-  attach: 'Attach',
-  cancel: 'Cancel',
-  startTitle: (name) => `Start from ${name}’s head?`,
-  startDescription: (name) => `The task’s branch isn’t based on ${name}’s head.`,
-  startFrom: (name, source) => `Its branch starts again from ${name}’s head, on ${source}.`,
-  keeps: (own) => `Its ${own === 1 ? 'own commit goes' : `${own} own commits go`} on top.`,
-  start: 'Start from its head',
-}
+export const attachPullRequestText: AttachPullRequestText = words.kit.chrome.attachPullRequest
 
 export interface AttachPullRequestProps {
   /** Where the task's branch isn't based on the pull request's head: its name, its branch, and how many commits of its own starting there keeps. */

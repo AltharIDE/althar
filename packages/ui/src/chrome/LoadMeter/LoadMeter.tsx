@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -21,22 +23,16 @@ import { LoadPeek, loadPeekText, type LoadPeekText } from './LoadPeek'
  * rows opens its work.
  */
 
-export interface LoadMeterText extends LoadPeekText {
-  /** The meters' own short names. */
-  cpuShort: string
-  memoryShort: string
-  /** The meter's name, with its numbers. */
-  label: (cpu: number, memory: number) => string
-  /** The peek's name. */
-  peek: string
-}
+export type LoadMeterText = LoadPeekText &
+  Omit<Words['kit']['chrome']['loadMeter'], 'peek'> & {
+    /** The peek's name. */
+    peek: string
+  }
 
 export const loadMeterText: LoadMeterText = {
   ...loadPeekText,
-  cpuShort: 'CPU',
-  memoryShort: 'MEM',
-  label: (cpu, memory) => `CPU ${cpu}%, MEM ${memory}%`,
-  peek: `${device.This}’s load`,
+  ...words.kit.chrome.loadMeter,
+  peek: words.kit.chrome.loadMeter.peek(device.This),
 }
 
 /** How many of the steps a share lights, held still near the edge of a step from one render to the next. */
@@ -67,7 +63,7 @@ export type LoadMeterProps = RootProps<
     load: LoadGlance
     /** This computer's agents, as the peek shows them beside CPU and memory. */
     agents?: LoadAgents | null
-    /** The home's workers, as the peek lists them under its readings. */
+    /** The workspace's workers, as the peek lists them under its readings. */
     workers?: readonly LoadWorker[] | null
     /** Opens a worker from its row in the peek, by its id. */
     onWorker?: (id: string) => void

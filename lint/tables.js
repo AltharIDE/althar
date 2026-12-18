@@ -9,14 +9,17 @@ import { structure as report } from '../apps/report/structure.js'
 import { structure as site } from '../apps/site/structure.js'
 import { structure as brand } from '../brand/structure.js'
 import { structure as access } from '../packages/access/structure.js'
+import { structure as clientStore } from '../packages/client-store/structure.js'
 import { structure as connectors } from '../packages/connectors/structure.js'
 import { structure as contracts } from '../packages/contracts/structure.js'
+import { structure as documents } from '../packages/documents/structure.js'
 import { structure as domain } from '../packages/domain/structure.js'
 import { structure as persistence } from '../packages/persistence-sqlite/structure.js'
 import { structure as adapters } from '../packages/provider-adapters/structure.js'
 import { structure as skills } from '../packages/skills/structure.js'
 import { structure as testing } from '../packages/testing/structure.js'
 import { structure as transport } from '../packages/transport-node/structure.js'
+import { structure as words } from '../packages/words/structure.js'
 import { structure as workerProtocol } from '../packages/worker-protocol/structure.js'
 
 /*
@@ -85,14 +88,17 @@ export const TABLES = [
   site,
   brand,
   access,
+  clientStore,
   connectors,
   contracts,
+  documents,
   domain,
   persistence,
   adapters,
   skills,
   testing,
   transport,
+  words,
   workerProtocol,
 ].map(tableOf)
 

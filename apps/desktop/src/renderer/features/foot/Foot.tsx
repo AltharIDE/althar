@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type Launch, workerNameOf } from '@althar/contracts'
 import { RunMark, type RunPhase, RunWords, StatusDrawer, type StatusItem, StatusLine } from '@althar/ui/chrome'
 import { Icon } from '@althar/ui/foundations'
@@ -17,7 +18,7 @@ import s from './Foot.module.css'
 
 /*
  * The project's status line along the foot of its screen and its tasks'
- * (decisions: workspaces-and-runs, Terminals): there while it is shown, with
+ * (decisions: folders-and-runs, Terminals): there while it is shown, with
  * a way to start a terminal where nothing runs yet. A press raises the drawer on a run's output, with its ways (open,
  * stop, run again, help me fix it, a terminal where it ran), or on a
  * terminal. Ctrl+` opens a terminal, in the task's worktree on a task's
@@ -25,23 +26,10 @@ import s from './Foot.module.css'
  * it; Ctrl+Shift+` always opens a new one, as in an editor.
  */
 
-export const text = {
-  label: 'Runs and terminals',
-  drawer: 'Runs and terminals drawer',
-  lower: 'Lower',
-  open: (address: string) => `Open ${address}`,
-  /** A run on a worker answers through the home, at no address of its own to name. */
-  openPreview: 'Open its preview',
-  terminalHere: 'Open a terminal where it ran',
-  help: 'Help me fix it',
-  stop: 'Stop',
-  again: 'Run again',
-  newTerminal: 'New terminal',
-  newTerminalHere: 'New terminal here',
-}
+export const text = words.app.projects.foot
 
 /** The key that opens a terminal, as the window draws it. */
-export const TERMINAL_KEY = 'Ctrl `'
+export const TERMINAL_KEY = text.terminalKey
 
 /** How long a run that answers nowhere (an app's window) is taken as starting, then as running. */
 const STARTING_FOR = 10_000
@@ -201,7 +189,7 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
                 icon="chevronD"
                 size="small"
                 label={text.lower}
-                kbd="Esc"
+                kbd={text.lowerKey}
                 tooltip="above"
                 tooltipAlign="end"
                 onClick={store.lower}

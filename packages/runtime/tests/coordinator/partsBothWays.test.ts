@@ -463,7 +463,7 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
         // A preset that ends ready, as a socket may save one.
         yield* savePreset({
           name: 'Straight to review',
-          parts: { workspace: 'worktree', checked: 'before', end: 'ready', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
+          parts: { folder: 'worktree', checked: 'before', end: 'ready', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
           projectId: null,
           fromTaskId: null,
           actorId: (yield* Instance).personId,

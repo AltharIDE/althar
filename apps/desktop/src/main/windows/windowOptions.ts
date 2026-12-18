@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 
 /*
@@ -34,24 +35,24 @@ export const windowOptions = (platform: NodeJS.Platform, icon: NativeImage, dark
 })
 
 /** The menu off a Mac: accelerators without a bar; null on macOS, which keeps the system's own menu bar. */
-export const appMenu = (platform: NodeJS.Platform, dev: boolean, homes?: () => void): MenuItemConstructorOptions[] | null =>
+export const appMenu = (platform: NodeJS.Platform, dev: boolean, workspaces?: () => void): MenuItemConstructorOptions[] | null =>
   platform === 'darwin'
     ? null
     : [
         {
-          label: 'File',
+          label: words.main.app.menu.file,
           submenu: [
-            ...(homes === undefined
+            ...(workspaces === undefined
               ? []
               : [
-                  { id: 'homes', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: homes },
+                  { id: 'workspaces', label: words.main.app.menu.computers, accelerator: 'CommandOrControl+Shift+H', click: workspaces },
                   { type: 'separator' as const },
                 ]),
             { role: 'quit' },
           ],
         },
         {
-          label: 'Edit',
+          label: words.main.app.menu.edit,
           submenu: [
             { role: 'undo' },
             { role: 'redo' },
@@ -63,7 +64,7 @@ export const appMenu = (platform: NodeJS.Platform, dev: boolean, homes?: () => v
           ],
         },
         {
-          label: 'View',
+          label: words.main.app.menu.view,
           submenu: [
             { role: 'resetZoom' },
             { role: 'zoomIn' },

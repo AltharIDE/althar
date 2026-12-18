@@ -1,5 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
@@ -43,7 +45,7 @@ export interface RunTargetRun {
   state: 'fetching' | 'unfetched' | 'starting' | 'running' | 'ended'
   /** Where it answers: localhost:5290. */
   url?: string
-  /** Where it runs, on one of the home's workers: Linux worker 3f9a2c. Its address is then the home's, and says preview. */
+  /** Where it runs, on one of the workspace's workers: Linux worker 3f9a2c. Its address is then the workspace's, and says preview. */
   on?: string
   /** How long it has run, or when it ended or failed: 12m, 3m ago. */
   since?: string
@@ -69,86 +71,9 @@ export interface RunTarget {
   run?: RunTargetRun
 }
 
-export interface RunButtonText {
-  run: string
-  /** The list's name. */
-  label: string
-  /** A line's own actions. */
-  start: string
-  stop: string
-  again: string
-  retry: string
-  clear: string
-  open: (url: string) => string
-  /** Where it runs, on a worker: on Linux worker 3f9a2c. */
-  on: (where: string) => string
-  starting: string
-  fetching: string
-  up: string
-  finished: (since: string) => string
-  stopped: (since: string) => string
-  exited: (code: number | null) => string
-  unfetched: string
-  /** After Run: how many run, how many failed, one on its way. */
-  live: (n: number) => string
-  failed: (n: number) => string
-  coming: string
-  find: string
-  none: (words: string) => string
-  from: Record<RunFrom, string>
-  add: string
-  edit: string
-  /** A terminal, where Run runs. */
-  terminal: string
-  /** With nothing known to run. */
-  emptyLabel: string
-  emptyNote: string
-  ask: string
-  askAbout: string
-  scripts: string
-  scriptsAbout: string
-  type: string
-}
+export type RunButtonText = Words['kit']['chrome']['runButton']
 
-export const runButtonText: RunButtonText = {
-  run: 'Run',
-  label: 'What it runs',
-  start: 'Run',
-  stop: 'Stop',
-  again: 'Run again',
-  retry: 'Try again',
-  clear: 'Clear',
-  open: (url) => `Open ${url}`,
-  on: (where) => `on ${where}`,
-  starting: 'Starting…',
-  fetching: 'Fetching…',
-  up: 'Running',
-  finished: (since) => `Finished ${since}`,
-  stopped: (since) => `Stopped ${since}`,
-  exited: (code) => (code === null ? 'Ended' : `Exited ${code}`),
-  unfetched: 'Couldn’t fetch',
-  live: (n) => (n === 1 ? '1 running' : `${n} running`),
-  failed: (n) => (n === 1 ? '1 failed' : `${n} failed`),
-  coming: 'Starting',
-  find: 'Find something to run',
-  none: (words) => `Nothing to run matches “${words}”`,
-  from: {
-    repository: 'Worked out from the repository',
-    person: 'Added by you',
-    coordinator: 'Added by the coordinator',
-    agent: 'Kept by an agent',
-  },
-  add: 'Add something to run',
-  edit: 'Edit the list',
-  terminal: 'Open a terminal',
-  emptyLabel: 'Something to run',
-  emptyNote: 'Althar runs it itself, with no agent, and shows where it answers.',
-  ask: 'Ask the coordinator to work it out',
-  askAbout: 'Writes the request in its composer, for you to change or send.',
-  scripts: 'Pick from package.json…',
-  scriptsAbout: 'Any of the repository’s scripts.',
-  type: 'Type a command…',
-}
+export const runButtonText: RunButtonText = words.kit.chrome.runButton
 
 export interface RunButtonProps {
   /** What the project runs from here, in its order: the first is the most common. */
@@ -502,9 +427,7 @@ function Line({
   const name = labelOf(target)
   const run = target.run
   const clear =
-    onClear === undefined ? null : (
-      <ActionButton size="small" icon="close" aria-label={`${t.clear} ${name}`} title={t.clear} onClick={onClear} />
-    )
+    onClear === undefined ? null : <ActionButton size="small" icon="close" aria-label={t.clearOf(name)} title={t.clear} onClick={onClear} />
   const row = (parts: {
     glyph: ReactNode
     state?: ReactNode
@@ -550,7 +473,7 @@ function Line({
       ...(run.state === 'starting' && run.pending !== true
         ? {
             acts: (
-              <ActionButton size="small" aria-label={`${t.stop} ${name}`} onClick={onStop}>
+              <ActionButton size="small" aria-label={t.stopOf(name)} onClick={onStop}>
                 {t.stop}
               </ActionButton>
             ),
@@ -562,7 +485,7 @@ function Line({
       glyph: <LiveDot />,
       state:
         run.url === undefined ? (
-          <span className={s.quiet}>{run.on === undefined ? t.up : `${t.up} ${t.on(run.on)}`}</span>
+          <span className={s.quiet}>{run.on === undefined ? t.up : t.upOn(run.on)}</span>
         ) : (
           <>
             <LinkButton className={s.url} title={t.open(run.url)} onClick={onOpen}>
@@ -578,7 +501,7 @@ function Line({
         ),
       ...(run.since === undefined ? {} : { since: run.since }),
       acts: (
-        <ActionButton size="small" aria-label={`${t.stop} ${name}`} onClick={onStop}>
+        <ActionButton size="small" aria-label={t.stopOf(name)} onClick={onStop}>
           {t.stop}
         </ActionButton>
       ),
@@ -611,7 +534,7 @@ function Line({
         <code className={s.command}>{target.command}</code>
       ),
     acts: (
-      <ActionButton size="small" icon="play" aria-label={`${t.start} ${name}`} onClick={onRun}>
+      <ActionButton size="small" icon="play" aria-label={t.startOf(name)} onClick={onRun}>
         {t.start}
       </ActionButton>
     ),

@@ -6,8 +6,8 @@ export const WEBSITE = 'https://althar.ai'
 /** What changed, release by release, on the website. */
 export const CHANGELOG = 'https://althar.ai/changelog'
 
-/** Homes, in the website's docs: what one is, and setting one up on a server. */
-export const HOMES_DOCS = 'https://althar.ai/docs/homes'
+/** Workspaces, in the website's docs: what one is, and setting one up on a server. */
+export const WORKSPACES_DOCS = 'https://althar.ai/docs/homes'
 
 /**
  * Althar's Discord server: an invite that never expires, linked from About, What's New and the Althar page. Not the one

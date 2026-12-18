@@ -1,5 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { modKey } from '../../foundations/keys'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -90,57 +92,9 @@ export interface SettingsTab {
   onClose: () => void
 }
 
-export interface ProjectTabsText {
-  label: string
-  home: string
-  /** The settings' tab, and closing it. */
-  settings: string
-  closeSettings: string
-  /** Althar's own tab, closing it, and what its dot says. */
-  althar: string
-  closeAlthar: string
-  news: string
-  close: (name: string) => string
-  /** The pages' tabs, as a list. */
-  pages: string
-  /** Read after a tab's count. */
-  yours: (n: number) => string
-  running: string
-  open: string
-  others: string
-  newProject: string
-  newProjectKbd: string
-  /** The menu of every open project, when more are open than fit. */
-  all: string
-  /** The window's own buttons, where the system draws none. */
-  closeWindow: string
-  minimizeWindow: string
-  maximizeWindow: string
-  restoreWindow: string
-}
+export type ProjectTabsText = Words['kit']['chrome']['projectTabs'] & { newProjectKbd: string }
 
-export const projectTabsText: ProjectTabsText = {
-  label: 'Projects',
-  home: 'Home',
-  settings: 'Settings',
-  closeSettings: 'Close Settings',
-  althar: 'Althar',
-  closeAlthar: 'Close Althar',
-  news: 'what’s new in this version',
-  close: (name) => `Close ${name}`,
-  pages: 'Pages',
-  yours: (n) => (n === 1 ? '1 call waits on you' : `${n} calls wait on you`),
-  running: 'work running',
-  open: 'Open a project',
-  others: 'Other projects',
-  newProject: 'New project',
-  newProjectKbd: modKey('N'),
-  all: 'All open projects',
-  closeWindow: 'Close the window',
-  minimizeWindow: 'Minimize the window',
-  maximizeWindow: 'Maximize the window',
-  restoreWindow: 'Restore the window',
-}
+export const projectTabsText: ProjectTabsText = { ...words.kit.chrome.projectTabs, newProjectKbd: modKey('N') }
 
 export type ProjectTabsProps = RootProps<
   'header',
@@ -197,7 +151,7 @@ function Yours({ n, text }: { n: number; text: ProjectTabsText }) {
   return (
     <>
       <span className={s.yours} aria-hidden="true" />
-      <VisuallyHidden>, {text.yours(n)}</VisuallyHidden>
+      <VisuallyHidden>{text.after(text.yours(n))}</VisuallyHidden>
     </>
   )
 }
@@ -359,7 +313,7 @@ export function ProjectTabs({
                 className={s.select}
                 aria-current={althar.current ? 'page' : undefined}
                 // Named whole, so every reader says it as one: "Althar, what's new in this version".
-                aria-label={althar.news === true ? `${t.althar}, ${t.news}` : undefined}
+                aria-label={althar.news === true ? t.altharNews(t.althar, t.news) : undefined}
                 onClick={althar.onSelect}
               >
                 <Icon name="news" size={15} className={s.logo} />
@@ -394,7 +348,7 @@ export function ProjectTabs({
                   {/* The dot after its name says what waits; the mark says only that work runs. */}
                   <ProjectMark seed={tab.seed} ink={tab.ink} size={15} running={tab.running} className={s.mark} />
                   <span className={s.name}>{tab.name}</span>
-                  {tab.running && <VisuallyHidden>, {t.running}</VisuallyHidden>}
+                  {tab.running && <VisuallyHidden>{t.after(t.running)}</VisuallyHidden>}
                   <Yours n={tab.yours} text={t} />
                 </button>
                 <IconButton icon="close" label={t.close(tab.name)} size="small" className={s.close} onClick={() => onClose(tab.id)} />

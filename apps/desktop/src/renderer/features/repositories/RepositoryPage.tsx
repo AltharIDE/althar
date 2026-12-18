@@ -4,6 +4,7 @@ import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from 
 import { BrandMark, HostReach } from '@althar/ui/foundations'
 import { BranchSelect, Button, type HeadingLevel, Menu, MenuItem, Problem, Select } from '@althar/ui/primitives'
 import { SettingDrill, SettingList, SettingRow } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
@@ -23,39 +24,7 @@ import type { RepositoriesModel } from './useRepositories'
  * the form a finished task's card uses. Each change is kept at once, and one that didn't hold says why where it was made.
  */
 
-export const text = {
-  here: (place: string) => `On ${place}`,
-  notHere: (place: string) => `Not on ${place}`,
-  goesTo: 'Its work goes to',
-  stays: (place: string) => `Stays on ${place}`,
-  open: (host: string) => `Open on ${host}`,
-  connect: (host: string) => `Connect ${host}`,
-  signInAgain: (host: string) => `Sign in to ${host} again`,
-  /** Who opens its pull requests, where Althar can't. */
-  what: {
-    [HostReach.NotConnected]: 'You open its pull requests until Althar is connected there.',
-    [HostReach.SignInAgain]: 'You open its pull requests until you sign in again.',
-    [HostReach.Unknown]: 'You open its pull requests: Althar doesn’t connect to this host.',
-  },
-  pushTo: 'Push to…',
-  putOn: (name: string) => `Put ${name} on a host`,
-  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
-  connectFor: (host: string) => `Connect ${host}…`,
-  forks: 'It forks',
-  /** The repository it forks, where its clone calls it something other than upstream. */
-  calledAs: (remote: string) => `Your clone calls it ${remote}`,
-  noRemote: 'Your clone has no remote for it',
-  addRemote: 'Add remote',
-  target: 'Pull requests open on',
-  targetLabel: (name: string) => `Where ${name}’s pull requests open`,
-  upstreamBranches: (upstream: string) => `${upstream}, branches too`,
-  noPush: (upstream: string) => `You can’t push to ${upstream} yet. Its owners can give you access.`,
-  toward: 'Work toward',
-  towardLabel: (name: string) => `Work toward in ${name}`,
-  towardNote: 'New tasks start from this branch and open their pull requests into it. Tasks already made keep theirs.',
-  leaveOut: (name: string) => `Leave ${name} out of the project`,
-  keeps: (tasks: number) => (tasks === 1 ? 'The task using it keeps it' : `The ${tasks} tasks using it keep it`),
-}
+export const text = words.app.connections.repositoryPage
 
 /** A path on a code host, by the host's mark. */
 function Remote({ host, path }: { host: RepositoryHost; path: string }) {
@@ -86,7 +55,7 @@ export function RepositoryPage({
   connections: ConnectionList | null
   /** Connects its host, or another to put it on, over the page. */
   onConnect: (opening: ReturnType<typeof openingOfHost>) => void
-  /** Where it is: This Mac, or the home a window on another computer is on. */
+  /** Where it is: This Mac, or the workspace a window on another computer is on. */
   place: string
   /** The page the way back goes to, by its name, and the page's heading's rank. */
   back: string
@@ -94,7 +63,7 @@ export function RepositoryPage({
   onBack: () => void
 }) {
   const { client } = useServices()
-  // Put on a host only where this window may: an older home doesn't let a window on another computer.
+  // Put on a host only where this window may: an older workspace doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   // The connection it is being put on, once one is chosen.
   const [putting, setPutting] = useState<string | null>(null)

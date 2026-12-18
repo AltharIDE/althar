@@ -20,9 +20,11 @@ import {
   type UndoTurnResult,
   refusedAs,
   refusalOf,
+  touches,
 } from '@althar/contracts'
+import { words } from '@althar/words'
 
-import { goalsSetBy, messageOf, type StuckAnswer } from '../../data/client'
+import { goalsSetBy, messageOf, newCommandId, type StuckAnswer } from '../../data/client'
 import {
   type MergeStanding,
   type Pressing,
@@ -45,6 +47,7 @@ import { commitsToShip } from '../../shared/tasks/shipping'
 import { type Choice, startOf } from '../../shared/models/models'
 import type { OutputSoFar } from '../../shared/items/handed'
 import type { Heard } from '../../shared/items/heard'
+import { isSending, withHeadsOwn } from '../../shared/items/items'
 import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
 import type { Streamed } from '../../shared/thread/thread'
 import { useServices } from '../../data/Services'
@@ -101,14 +104,7 @@ const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
 const seenAt = (revision: number | undefined) => (revision === undefined ? {} : { revision })
 
 /** What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed. */
-export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => {
-  const named = titles.map((title) => `“${title}”`)
-  const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
-  const rest = others ? '; the rest were' : ''
-  return named.length === 1
-    ? `${listed} changed since you looked, so it wasn’t filed${rest}. Look at it again, then file it.`
-    : `${listed} changed since you looked, so they weren’t filed${rest}. Look at them again, then file them.`
-}
+export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => words.app.task.useTask.changed(titles, others)
 
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
@@ -122,8 +118,8 @@ export interface ToClose {
 
 /** What closing them said, where it didn't all go through. */
 export const closeText = {
-  stillOpen: (name: string, why: string) => `${name} is still open. ${why}`,
-  branchKept: (name: string, why: string) => `${name} is closed, but its branch stays on its host. ${why}`,
+  stillOpen: words.app.task.useTask.stillOpen,
+  branchKept: words.app.task.useTask.branchKept,
 }
 
 /** More of what went wrong than its sentence: a failed push's reason, for its way out, and all git said. */
@@ -272,7 +268,7 @@ export interface TaskModel {
   /** Puts the task on Scratch, or on the board with null (a task is a conversation plus parts). */
   readonly shelve: (shelf: 'scratch' | null) => Promise<void>
   /**
-   * Moves it between the home and its workers (ADR-103): shown going there at once; there once its lead's turn ends, with
+   * Moves it between the workspace and its workers (ADR-103): shown going there at once; there once its lead's turn ends, with
    * its work, its lead on `lead`'s model where its own isn't offered there. Back where it runs calls off a move that waits.
    */
   readonly moveTo: (place: string, lead?: { readonly model?: string; readonly effort?: string }) => Promise<void>
@@ -323,7 +319,7 @@ export interface TaskModel {
   readonly mergeHere: () => Promise<void>
   /** Pushes what it merged here to the remotes its default branches follow. */
   readonly pushHere: () => Promise<void>
-  /** Try again, where its worker's last push failed: the worker pushes its branch, and the home takes it in. */
+  /** Try again, where its worker's last push failed: the worker pushes its branch, and the workspace takes it in. */
   readonly pushFromWorker: () => Promise<void>
   /** Pushes its branch to its repositories' remotes, up to the heads shown, with the person's own git. */
   readonly pushBranch: () => Promise<void>
@@ -396,15 +392,15 @@ export interface TaskModel {
 }
 
 export const useTask = (threadId: string): TaskModel => {
-  const { client, cache, feed } = useServices()
+  const { client, cache, feed, synced } = useServices()
   // Kept by the window: back on the board meanwhile, its card says Merging, and why it didn't, if it doesn't.
   const merge = useMerge()
   const read = reads(client)
   // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
   const [hostSaid, setHostSaid] = useState<string | null>(null)
-  // A press refused as its lead's work on its worker hasn't come home: its card says why from the read that follows, and
-  // stops saying it once the work is home, so the refusal isn't said again beside it, nor kept once it's past.
-  const [notHomeSaid, setNotHomeSaid] = useState<string | null>(null)
+  // A press refused as its lead's work on its worker hasn't come back: its card says why from the read that follows, and
+  // stops saying it once the work is workspace, so the refusal isn't said again beside it, nor kept once it's past.
+  const [notInWorkspaceSaid, setNotInWorkspaceSaid] = useState<string | null>(null)
   // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
   const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
@@ -426,13 +422,13 @@ export const useTask = (threadId: string): TaskModel => {
     thread,
     threadId,
     head: () => client.getThread({ threadId, limit: 0 }),
-    page: (before) => client.getThread({ threadId, before, limit: PAGE }),
     version: (snapshot) => snapshot.conversationVersion,
     // A head of the conversation before an undo rewrote it goes; one after the window last read it reads it whole again.
     over: (head, held) => {
       if ((head.conversationVersion ?? 1) < (held?.conversationVersion ?? 1)) return null
       if (held !== undefined && head.conversationVersion !== held.conversationVersion) return 'whole'
-      return held === undefined ? head : { ...head, items: held.items, earlier: held.earlier }
+      // The items the window holds, which the store keeps current, but the head's own, as its small change's card, as read now.
+      return held === undefined ? head : { ...head, items: withHeadsOwn(held.items, head.items), earlier: held.earlier }
     },
     whole: () => client.getThread({ threadId }),
     headOf: (snapshot) => snapshot.task,
@@ -454,8 +450,10 @@ export const useTask = (threadId: string): TaskModel => {
           )
         return true
       }
-      // Its project's rules, which belong to no thread: by their switch it may allow everything now, or no longer. Its head again.
-      if (event._tag === 'Changed' && event.aggregateType === 'policy' && event.projectId === held?.project.id) return 'head'
+      // Its project's name or rules, which belong to no thread and every thread of it says (`threads`): by the rules' switch
+      // it may allow everything now, or no longer. Its head again.
+      if (event._tag === 'Changed' && touches(event).some((place) => place.place === 'threads' && place.projectId === held?.project.id))
+        return 'head'
       // Its card, which belongs to no thread: what it waits for moved on, as a task it waits for did (tasks wait for their blockers).
       if (event._tag === 'Changed' && event.aggregateType === 'card' && event.aggregateId === held?.task.id) return 'head'
       return undefined
@@ -463,14 +461,14 @@ export const useTask = (threadId: string): TaskModel => {
     pickStarts: true,
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
-      if (refusedAs(failure, 'NotHome')) setNotHomeSaid(messageOf(failure))
+      if (refusedAs(failure, 'NotInWorkspace')) setNotInWorkspaceSaid(messageOf(failure))
       if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
   const { snapshot } = conversation
-  const error = conversation.error !== null && conversation.error === notHomeSaid ? null : conversation.error
-  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
+  const error = conversation.error !== null && conversation.error === notInWorkspaceSaid ? null : conversation.error
+  const { newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
   const shownChange = snapshot === null ? null : shownChangeOf(snapshot.task.changes)
@@ -694,18 +692,21 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         presses.act,
-        // Who set it shows at once as its home will keep it: the person, or another connection from another computer's window.
+        // Who set it shows at once as its workspace will keep it: the person, or another connection from another computer's window.
         { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control, goalsSetBy(client)) }) },
       ),
     sendNow: conversation.sendNow,
-    // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (what an undo takes back): it stays, busy, so a refusal lands in it.
     undoTurn: async (itemId) => {
       mark(presses.undo, 1)
       try {
-        const result = await client.undoTurn({ itemId })
-        // Undone: the turn and what came after go from the thread at once, and its newest page is read again behind it.
+        // Undone: the turn and what came after go from the thread from the press, held so over the store's items until the
+        // conversation rewritten arrives, and its newest page is read again behind it.
         const from = snapshot?.items.find((item) => item.id === itemId)?.sequence
-        if (from !== undefined) setSnapshot((current) => ({ ...current, items: current.items.filter((item) => item.sequence < from) }))
+        const gone = from === undefined ? [] : (snapshot?.items ?? []).filter((item) => item.sequence >= from && !isSending(item.id))
+        const commandId = newCommandId()
+        const result = await synced.press({ commandId, edits: gone.map((item) => ({ kind: 'item', id: item.id, to: () => null })) }, () =>
+          client.undoTurn({ commandId, itemId }),
+        )
         void newest('head', client.getThread({ threadId, limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
         return result
       } finally {
@@ -876,7 +877,7 @@ export const useTask = (threadId: string): TaskModel => {
         setting: 'place',
         // Going there at once; the runtime's word says whether it is there or waits for its lead's turn.
         show: (task) =>
-          place === (task.workerId ?? 'home')
+          place === (task.workerId ?? 'workspace')
             ? (({ placing: _gone, ...rest }) => rest)(task)
             : { ...task, placing: { to: place, why: '' } },
       }),
@@ -992,7 +993,7 @@ export const useTask = (threadId: string): TaskModel => {
       act(
         async () => (snapshot === null ? undefined : client.pushFromWorker({ taskId: snapshot.task.id })),
         doing.pushFromWorker,
-        (task) => ({ ...task, notHome: null }),
+        (task) => ({ ...task, notInWorkspace: null }),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushBranch: () =>

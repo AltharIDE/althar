@@ -43,7 +43,7 @@ describe('authenticated client identities', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('refuses malformed enrollment, unknown devices and forged home, actor or authority claims', () =>
+  it.effect('refuses malformed enrollment, unknown devices and forged workspace, actor or authority claims', () =>
     Effect.gen(function* () {
       const identities = yield* ClientIdentities
       const instance = yield* Instance
@@ -58,10 +58,15 @@ describe('authenticated client identities', () => {
         assert.strictEqual((yield* Effect.flip(identities.register({ ...input, role: 'socket' }))).reason, 'AuthenticationFailed')
       }
       const device = yield* identities.register({ name: 'CLI', publicKey: pair.publicKey, role: 'socket' })
-      const identity = { homeId: instance.homeId, actorId: instance.personId, deviceId: instance.deviceId, role: 'window' as const }
+      const identity = {
+        workspaceId: instance.workspaceId,
+        actorId: instance.personId,
+        deviceId: instance.deviceId,
+        role: 'window' as const,
+      }
       yield* identities.check(identity)
       assert.strictEqual(
-        (yield* Effect.flip(identities.check({ ...identity, homeId: `home_${'0'.repeat(32)}` }))).reason,
+        (yield* Effect.flip(identities.check({ ...identity, workspaceId: `home_${'0'.repeat(32)}` }))).reason,
         'AuthenticationFailed',
       )
       assert.strictEqual(
@@ -156,7 +161,7 @@ describe('authenticated client identities', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('binds a signature to a registered device and home; a challenge can be used only once', () =>
+  it.effect('binds a signature to a registered device and workspace; a challenge can be used only once', () =>
     Effect.gen(function* () {
       const identities = yield* ClientIdentities
       const instance = yield* Instance
@@ -166,7 +171,7 @@ describe('authenticated client identities', () => {
       const signature = sign(null, Buffer.from(clientChallengeMessage(challenge)), pair.privateKey).toString('base64url')
       const authenticated = yield* identities.authenticate(challenge, signature)
       assert.deepStrictEqual(authenticated, {
-        homeId: instance.homeId,
+        workspaceId: instance.workspaceId,
         actorId: instance.personId,
         deviceId: device.deviceId,
         role: 'paired_device',
@@ -177,7 +182,7 @@ describe('authenticated client identities', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('refuses a forged signature, changed home or API version, and expired challenges', () =>
+  it.effect('refuses a forged signature, changed workspace or API version, and expired challenges', () =>
     Effect.gen(function* () {
       const identities = yield* ClientIdentities
       const pair = keys()

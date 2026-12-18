@@ -13,7 +13,7 @@ import { publishRepository } from '../workflow/changes/publish'
 import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
 import { Connections } from '../connections/connections'
 import { Folders } from '../workspace/projects/folders'
-import { homeFolders } from './clients/homeFolders'
+import { workspaceFolders } from './clients/workspaceFolders'
 import { vocabulary } from '../workspace/projects/vocabulary'
 import { conventionsOnBase } from '../policy/conventions'
 import { Instance } from '../store/instance/instance'
@@ -72,7 +72,7 @@ const PARENT_RETRY = 5 * 60_000
  * Making, opening and removing a project, and what it is made of: folders, repositories, its mark and tracker.
  * Its rules, notes and vocabulary; what other tools left there; the code host's repositories and owners to clone or publish.
  */
-export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit) =>
+export const projectsHandlers = ({ actorId, api, positioned, envelope, personHome }: ApiKit) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const sessions = yield* Sessions
@@ -125,7 +125,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
           .pipe(Effect.mapError(() => new CloneRefused({ reason: 'not_found', remote, host: ref.host })))
         return { remote, host: ref.host, folder: cloneFolderOf(ref.path), target: yield* found.host.pushTarget(repository) }
       })
-    const onHome = homeFolders((path, kind) => folders.allow(path, kind), personHome)
+    const onHome = workspaceFolders((path, kind) => folders.allow(path, kind), personHome)
     const connections = yield* Connections
     const pullRequests = yield* Changes
     const screenshots = yield* PullRequestScreenshots
@@ -312,7 +312,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
       }
     }
     return {
-      ListProjects: () => api(queries.projects),
+      ListProjects: () => api(positioned(queries.projects)),
       FindProjects: ({ named }) => api(queries.projectsNamed(named)),
       LookElsewhere: ({ projectId, grant }) =>
         api(
@@ -340,7 +340,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return { ...reading, repositories: [...reading.repositories] }
           }),
         ),
-      FindHomeFolders: () => api(onHome),
+      FindWorkspaceFolders: () => api(onHome),
       PlaceRepository: ({ grant, name }) => api(Effect.flatMap(folders.place(grant), (parent) => placeRepository(parent, name))),
       MakeRepository: ({ grant, name }) =>
         api(
