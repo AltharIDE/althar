@@ -3083,13 +3083,17 @@ void test(
       ok(reconcile?.case === 'reconcile')
       return { again, file: reconcile.value.canvases }
     }
-    for (const answer of answers) {
+    for (const [at, answer] of answers.entries()) {
       const { again, file } = await reconciled()
       for (const frame of answer(file)) again.send(frame)
       again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
       // The stream ends without recording it: the worker keeps the folder, and is asked again as it comes back.
       await rejects(again.read(), { code: status.UNAVAILABLE })
       ok(runs.has(runId))
+      // What came is handed over as its stream ends, which may be after the worker hears it end: a stream closed first hands
+      // it over once what was mid-way is let go.
+      for (const by = Date.now() + 8000; taken.length <= at; await delay(20))
+        if (Date.now() > by) throw new Error(`What came of answer ${at} was never handed over: ${JSON.stringify(taken)}`)
     }
     equal(taken.length, 5)
     match(taken[0]!, /checkout is gone/)
