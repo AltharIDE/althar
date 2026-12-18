@@ -7,13 +7,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { keys } from '../../../../src/renderer/data/reads'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { AccountRelay, ComputersRelay, RelayOfferHere } from '../../../../src/renderer/shared/relay/RelayPlaces'
-import { accountsOn, fakeClient, fakeHost, onLinuxHome } from '../../../fixtures'
+import { accountsOn, fakeClient, fakeHost, onLinuxWorkspace } from '../../../fixtures'
 import { servicesFor, withServices } from '../../../render'
 
 /*
  * Reach this computer from anywhere, where the window offers it: the setting on Your account, the band at the head of
  * Computers and the line at the foot of Pair a phone or Add a worker. Each press shows at once and is taken back with
- * the home's words where it refuses; a home that runs no relay of its own, or one on another computer, offers none.
+ * the workspace's words where it refuses; a workspace that runs no relay of its own, or one on another computer, offers none.
  */
 
 const MARA = { id: 'act_1', name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' }
@@ -30,7 +30,7 @@ const on = (given: Parameters<typeof fakeHost>[0] = {}) => fakeHost({ ...account
 
 const reach = (given: Partial<RelayReach> = {}): RelayReach => ({ switchable: true, on: false, state: 'off', ...given })
 
-/** A home whose relay stands at `first`, and changes as it is switched or given a new key once the test answers. */
+/** A workspace whose relay stands at `first`, and changes as it is switched or given a new key once the test answers. */
 const relayHome = (first: RelayReach) => {
   let now = first
   const changed = Promise.withResolvers<RelayReach>()
@@ -45,7 +45,7 @@ const relayHome = (first: RelayReach) => {
 }
 
 describe('the relay on Your account', () => {
-  it('turns on at once with its switch, and stands as the home answers', async () => {
+  it('turns on at once with its switch, and stands as the workspace answers', async () => {
     const home = relayHome(reach({ missed: { deviceId: 'dev_1', name: 'Mara’s iPhone', at: Date.now() } }))
     withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
@@ -63,7 +63,7 @@ describe('the relay on Your account', () => {
     expect(within(card).queryByText('Connecting to the relay…')).toBeNull()
   })
 
-  it('goes back to how it stood where the home refuses, in the home’s words', async () => {
+  it('goes back to how it stood where the workspace refuses, in the workspace’s words', async () => {
     const home = relayHome(reach())
     withServices(<AccountRelay />, fakeClient(home.calls).client, on())
 
@@ -103,18 +103,18 @@ describe('the relay on Your account', () => {
     expect(await screen.findByText('Althar’s relay refused this computer.')).toBeTruthy()
   })
 
-  it('offers nothing where the home runs no relay of its own, or the window is on another computer’s home', async () => {
+  it('offers nothing where the workspace runs no relay of its own, or the window is on another computer’s workspace', async () => {
     const hosts = relayHome(reach({ switchable: false, on: true, state: 'on' }))
     const { container } = withServices(<AccountRelay />, fakeClient(hosts.calls).client, on())
     await waitFor(() => expect(hosts.calls.getRelayReach).toHaveBeenCalled())
     expect(container.innerHTML).toBe('')
 
-    const studio = onLinuxHome()
+    const studio = onLinuxWorkspace()
     const away = relayHome(reach())
     const other = withServices(
       <AccountRelay />,
       fakeClient({ ...away.calls, connection: studio.connection }).client,
-      on({ homes: studio.homes }),
+      on({ workspaces: studio.workspaces }),
     )
     await waitFor(() => expect(away.calls.getRelayReach).toHaveBeenCalled())
     expect(other.container.innerHTML).toBe('')
@@ -189,7 +189,7 @@ describe('the line at the foot of Pair a phone and Add a worker', () => {
 })
 
 describe('with Accounts off, as its feature flag is until it ships', () => {
-  it('offers the relay nowhere, and never reads it from the home', async () => {
+  it('offers the relay nowhere, and never reads it from the workspace', async () => {
     const home = relayHome(reach())
     const { container } = withServices(
       <>

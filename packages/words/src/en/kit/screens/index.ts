@@ -5,7 +5,7 @@ import { artifacts } from './artifacts'
 import { automationPage, automations } from './automations'
 import { comingNext, roadmapPicture } from './comingNext'
 import { chatBar, home } from './home'
-import { homeWelcome } from './homeWelcome'
+import { workspaceWelcome } from './workspaceWelcome'
 import { newProject, projectRepositories } from './newProject'
 import { apiVersionMismatch, dataNotMoved, openFailed, profileInUse } from './openings'
 import { projectRules, whatAsks } from './projectRules'
@@ -29,7 +29,7 @@ export const screens = {
   dataNotMoved,
   home,
   chatBar,
-  homeWelcome,
+  workspaceWelcome,
   newProject,
   projectRepositories,
   whatAsks,

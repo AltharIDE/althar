@@ -26,15 +26,13 @@
   display: flex;
   flex-direction: column;
 }
-/* under the conversation bar: its edge, once the thread has scrolled beneath it (--lift-pop's shadow, neutral and short) */
+/* under the conversation bar: its shadow, once the thread has scrolled beneath it (neutral and short; no line of its own, the bar above has one) */
 .edge {
   position: absolute;
   inset: 0 0 auto;
   height: 1px;
   z-index: 2;
-  box-shadow:
-    0 0 0 0.5px var(--line),
-    0 2px 8px -1px var(--shadow);
+  box-shadow: 0 2px 8px -1px var(--shadow);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--fast) var(--ease);

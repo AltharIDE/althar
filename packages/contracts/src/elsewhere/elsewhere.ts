@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 
 /*
  * What other tools left for a project's repositories on this computer, and
- * what of it a project brings in (docs/decisions/workspaces-and-runs.md,
+ * what of it a project brings in (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"): worktrees, as tasks in place; their
  * setup, as a repository's; and Claude Code's and Codex's conversations,
  * each as the history of the task its worktree became, else an aside.

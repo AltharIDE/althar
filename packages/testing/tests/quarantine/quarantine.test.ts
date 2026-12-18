@@ -592,7 +592,7 @@ describe('a quarantine’s end', () => {
     const test1 = testOfTitle(title)
     const quarantine: Quarantine = {
       issues: [
-        filed(434, title, { labels: ['flaky', 'broken'], owner: '#1219 (Window updates a home) by someone' }),
+        filed(434, title, { labels: ['flaky', 'broken'], owner: '#1219 (Window updates a workspace) by someone' }),
         filed(569, titleOf({ ...test1, name: 'another' }), { opened: '2026-11-03T23:14:32Z' }),
         ...Array.from({ length: CAP }, (_, index) => filed(600 + index, titleOf({ ...test1, name: `test ${index}` }))),
       ],
@@ -601,7 +601,7 @@ describe('a quarantine’s end', () => {
     const said = summary(quarantine, [], repository)
     expect(said).toContain("**2 tests' quarantines have lapsed**, and they are skipped in this job")
     expect(said).toContain(
-      '| `packages/runtime/tests/models.test.ts` › the models > record the process asking starts | [#434](https://github.com/AltharIDE/althar/issues/434) | labelled broken | #1219 (Window updates a home) by someone |',
+      '| `packages/runtime/tests/models.test.ts` › the models > record the process asking starts | [#434](https://github.com/AltharIDE/althar/issues/434) | labelled broken | #1219 (Window updates a workspace) by someone |',
     )
     expect(said).toContain(
       `| [#569](https://github.com/AltharIDE/althar/issues/569) | ${new Date(GRACE_ENDS).toISOString().slice(0, 10)} | named on the issue tonight |`,

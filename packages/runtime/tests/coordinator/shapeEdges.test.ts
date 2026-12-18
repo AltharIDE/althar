@@ -211,7 +211,7 @@ describe('a task’s shape, at its edges', () => {
       const instance = yield* Instance
       yield* savePreset({
         name: 'Quick fix',
-        parts: { workspace: 'worktree', checked: 'after', shelf: 'board', lead: null, reviewer: 'claude-code', brief: '' },
+        parts: { folder: 'worktree', checked: 'after', shelf: 'board', lead: null, reviewer: 'claude-code', brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: instance.personId,
@@ -293,7 +293,7 @@ describe('a task’s shape, at its edges', () => {
       assert.lengthOf(yield* lines, 1)
       yield* savePreset({
         name: 'Over the wire',
-        parts: { workspace: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
+        parts: { folder: 'worktree', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: personId,
@@ -318,7 +318,7 @@ describe('a task’s shape, at its edges', () => {
       yield* knownModels
       yield* savePreset({
         name: 'On my checkout',
-        parts: { workspace: 'local', checked: 'before', end: 'ready', shelf: 'board', lead: null, reviewer: 'codex/large', brief: '' },
+        parts: { folder: 'local', checked: 'before', end: 'ready', shelf: 'board', lead: null, reviewer: 'codex/large', brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: instance.personId,
@@ -356,7 +356,7 @@ describe('a task’s shape, at its edges', () => {
       yield* until(phaseOf(task.projectId, task.taskId), (phase) => phase === 'ready')
       yield* savePreset({
         name: 'Here and now',
-        parts: { workspace: 'local', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
+        parts: { folder: 'local', checked: 'none', end: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' },
         projectId: null,
         fromTaskId: null,
         actorId: instance.personId,

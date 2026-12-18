@@ -101,7 +101,7 @@ export const missingMcpWords = (worker: string, names: ReadonlyArray<string>) =>
 export const missingMcpKey = (workerId: string, names: ReadonlyArray<string>): string | null =>
   names.length === 0 ? null : JSON.stringify([workerId, [...names].sort()])
 
-/** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
+/** What the workspace sent a worker as a task started there, for the thread: its size, and what it carried. */
 export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
   const size = sendSizeWords(sent.bytes)
   if (sent.thin) return `Sent ${size} to ${worker}: only what’s new to the history it keeps.`
@@ -274,7 +274,7 @@ const gitFailed = (error: unknown): string | undefined =>
 
 /** A disk without room for a task's folder, or a task's work its worker couldn't push, in the words a client says it by. */
 const noRoom = (error: unknown): string | undefined => {
-  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotHome' ? codeOf(error) : undefined
+  const code = tagOf(error) === 'NoRoom' || tagOf(error) === 'NotInWorkspace' ? codeOf(error) : undefined
   return code === undefined ? undefined : codeWords(code)
 }
 
@@ -543,7 +543,7 @@ export const expected = new Set([
   'DraftChanged',
   'NoRoom',
   'CantMerge',
-  'NotHome',
+  'NotInWorkspace',
   'NoChangeToOpen',
   'TaskRefused',
   'NotConnected',
@@ -591,7 +591,7 @@ export const expected = new Set([
 export const toolRefusalWords = (error: unknown, slug: string): string | undefined => {
   const said = words(error, (agentId) => agentId)
   if (tagOf(error) === 'ApiError' && ['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))) return said.message
-  // A move whose worker couldn't bring its work home may have stopped what ran there first: its own words say where it stays.
+  // A move whose worker couldn't bring its work back may have stopped what ran there first: its own words say where it stays.
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? (error.code as { _tag?: unknown; why?: unknown }) : undefined
   if (code?._tag === 'PlacementRefused' && code.why === 'close_failed') return said.message

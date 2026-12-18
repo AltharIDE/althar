@@ -43,7 +43,7 @@ import { Connections, NotConnected } from '../../connections/connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { Errands } from '../../connections/errands/errands'
 import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors'
-import { awayTasks, fromWorker, homeFirst } from '../../workspace/workers/workerPush'
+import { awayTasks, fromWorker, backFirst } from '../../workspace/workers/workerPush'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { taskShown } from '../../store/artifacts/evidence'
 import { contained } from '../../store/instance/failures'
@@ -81,7 +81,7 @@ import { ToolRefused } from '../../kit/errors/toolErrors'
 import { ToolServer } from '../../agents/tools/toolServer'
 
 /** How often a task's work on a worker that wasn't connected is looked for again: soon after the worker is back. */
-const COMES_HOME_EVERY = Duration.seconds(5)
+const COMES_BACK_EVERY = Duration.seconds(5)
 
 /*
  * A task's change on its code host (docs/architecture/06; docs/plans/
@@ -114,7 +114,7 @@ export class Changes extends Context.Service<
      * no commits to propose. `again`, it opens the task's next pull request
      * in each repository whose last merged or closed with commits after it,
      * each on a new branch (ADR-034), and refuses where there is none.
-     * Call within exclusive(taskId): git checkout and its workspace update must stay together before branch discovery reads them.
+     * Call within exclusive(taskId): git checkout and its folder update must stay together before branch discovery reads them.
      */
     publish(input: PublishInput): Effect.Effect<Published, unknown>
     /**
@@ -192,7 +192,7 @@ export class Changes extends Context.Service<
     >
     /**
      * The task's changes with something for Ship (a task is a conversation plus parts, "Each change ships and is followed on
-     * its own"): held, ahead of their pull request, or with work in none yet; by workspace, the bottom of each stack first.
+     * its own"): held, ahead of their pull request, or with work in none yet; by folder, the bottom of each stack first.
      * Of one change, by name: it and what waits beneath it in its stack.
      */
     waitingChanges(
@@ -287,7 +287,7 @@ export class Changes extends Context.Service<
      * yet, its branch is rebased onto the new one; a conflict stops the rebase, which is its lead's to finish. Pushed, its
      * own commits are cherry-picked onto a fresh branch from the new one, and the old pull request is no longer followed:
      * the caller opens the new one where nothing holds it for Ship. What it did, for each repository, in words; the
-     * workspaces whose new pull request is to open; and the files a rebase or the cherry-picks stopped on.
+     * folders whose new pull request is to open; and the files a rebase or the cherry-picks stopped on.
      */
     /** Keep them together: one change's commits carried onto another of the task's, before either ships; its folder goes. */
     joinChanges(taskId: string, change: string, into: string | null, actorId: ActorId): Effect.Effect<void, unknown>
@@ -317,7 +317,7 @@ export class Changes extends Context.Service<
     >
     /**
      * Asks a task's change to work toward another branch, or its default with null, and nothing more, reading nothing of
-     * the remote: its workspaces keep what was asked, by the ask's id, for Runs to move them behind the call, once its
+     * the remote: its folders keep what was asked, by the ask's id, for Runs to move them behind the call, once its
      * lead's turn ends. Null where it works toward that already; else the ask and the branch as it is said.
      */
     askToward(
@@ -353,7 +353,7 @@ export class Changes extends Context.Service<
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
-    /** Has a task's worker push its branch, and takes it into the home's copy (workerPush.ts): refused with why where it can't. */
+    /** Has a task's worker push its branch, and takes it into the workspace's copy (workerPush.ts): refused with why where it can't. */
     pushFromWorker(taskId: string): Effect.Effect<void, unknown>
     /**
      * Asks the remote of each of a task's branches with no pull request
@@ -505,7 +505,7 @@ export class Changes extends Context.Service<
     pushNow(where: { readonly projectId?: string }): Effect.Effect<void>
     /**
      * What a task's lead left waiting goes up now, as its turn's end would send it, where the project's rules push it and
-     * nothing holds it: for what came home from its worker just before a merge. Run within the task's own lock, as a merge
+     * nothing holds it: for what came back from its worker just before a merge. Run within the task's own lock, as a merge
      * holds it; it fails for nothing, what couldn't go saying so on its card.
      */
     publishLeft(taskId: string): Effect.Effect<void>
@@ -769,7 +769,7 @@ export class Changes extends Context.Service<
        */
       const reviewFor = (input: {
         readonly runId: string
-        readonly workspaceId: string
+        readonly folderId: string
         readonly cwd: string
         readonly end: string
         readonly seal: boolean
@@ -802,7 +802,7 @@ export class Changes extends Context.Service<
                   SELECT remote_fingerprints AS remotes FROM repository_bindings WHERE project_id = ${projectId} AND detached_at IS NULL
                   ORDER BY created_at, rowid`
               : yield* sql<{ remotes: string }>`
-                  SELECT b.remote_fingerprints AS remotes FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+                  SELECT b.remote_fingerprints AS remotes FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                   WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} ORDER BY b.created_at, b.rowid`
           return yield* Effect.forEach(bindings, (binding) =>
             hostOfRemotes(
@@ -1148,7 +1148,7 @@ export class Changes extends Context.Service<
       })
       const {
         askable,
-        lookHomeAgain,
+        lookBackAgain,
         beginRound,
         busyUpTo,
         checked,
@@ -1276,8 +1276,8 @@ export class Changes extends Context.Service<
             const failed = yield* failedOn(link, host, repository)
             const logs = failed?.logs ?? []
             const reran = yield* ranAgain(link, sum.sha)
-            const workspace = yield* worktreeOf(link.taskId, row.url).pipe(Effect.orElseSucceed(() => undefined))
-            const branch = workspace === undefined ? null : yield* commitOf(workspace.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+            const folder = yield* worktreeOf(link.taskId, row.url).pipe(Effect.orElseSucceed(() => undefined))
+            const branch = folder === undefined ? null : yield* commitOf(folder.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
             yield* heard(link, 'checks_told', `told:${sum.sha}${reran?.again ?? ''}`, { sha: sum.sha, branch })
             return yield* tellLead(
               link,
@@ -1581,8 +1581,8 @@ export class Changes extends Context.Service<
         locked(task.taskId)(
           Effect.gen(function* () {
             const first = yield* askable(task.taskId, null, { force })
-            // Under way; one that waits for its lead's work to come home is looked at again.
-            if (first === 'resolving') return yield* lookHomeAgain(task.taskId)
+            // Under way; one that waits for its lead's work to come back is looked at again.
+            if (first === 'resolving') return yield* lookBackAgain(task.taskId)
             // Turned off, a branch merging here is the person's: Merge says it conflicts, as ever.
             if (first === 'off' || first === 'checking' || (typeof first === 'object' && first.off === true)) return
             const found: Array<Conflict> = []
@@ -1756,14 +1756,14 @@ export class Changes extends Context.Service<
       )
 
       /*
-       * A task's work on a worker that wasn't connected comes home by itself once it is, as Try again would bring it, under
+       * A task's work on a worker that wasn't connected comes back by itself once it is, as Try again would bring it, under
        * the task's lock; then a conflict round that waited for it is looked at, rather than at its pull request's next look.
        * Its card then says nothing of it, with nothing the person had to do: an update's restart, a dropped connection.
        */
       const workers = (yield* RuntimeConfig).workers
       yield* background.every(
-        'Changes.workComesHome',
-        COMES_HOME_EVERY,
+        'Changes.workComesBack',
+        COMES_BACK_EVERY,
         provide(
           Effect.gen(function* () {
             const away = awayTasks()
@@ -1774,9 +1774,9 @@ export class Changes extends Context.Service<
               if (workerId === null || !connected.has(workerId)) continue
               yield* locked(taskId)(
                 Effect.gen(function* () {
-                  if ((yield* fromWorker(taskId)) === null) yield* lookHomeAgain(taskId)
+                  if ((yield* fromWorker(taskId)) === null) yield* lookBackAgain(taskId)
                 }),
-              ).pipe(contained('Changes.workComesHome', () => undefined))
+              ).pipe(contained('Changes.workComesBack', () => undefined))
             }
           }),
         ),
@@ -1884,8 +1884,8 @@ export class Changes extends Context.Service<
                     message:
                       'Nothing pushed: this task ends on its branch now, stepped back from its pull request (as for prototyping), so its pull request stays as it is. Make it a change again (change_part with preset Change, or ending draft or ready) and Ship sends what waits there, after its review.',
                   })
-                // What its lead did on its worker comes home first: what the person saw isn't all of it otherwise.
-                yield* homeFirst(taskId)
+                // What its lead did on its worker comes back first: what the person saw isn't all of it otherwise.
+                yield* backFirst(taskId)
                 if ((yield* holdsOf(taskId)).length > 0) return yield* new ShipRefused({ taskId, why: 'held' })
                 yield* taken(taskId, 'pushed')
                 return yield* push(taskId, head, url)
@@ -1903,7 +1903,7 @@ export class Changes extends Context.Service<
         replace: (taskId, head, replaces, url) =>
           provide(
             locked(taskId)(
-              Effect.andThen(homeFirst(taskId), Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url))),
+              Effect.andThen(backFirst(taskId), Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url))),
             ),
           ),
         mergeNote: (taskId, url) => provide(locked(taskId)(mergeNote(taskId, url))),
@@ -1938,10 +1938,10 @@ export class Changes extends Context.Service<
             locked(taskId)(
               Effect.gen(function* () {
                 const { link, snapshot } = yield* current(taskId, url)
-                // What its lead did on its worker comes home first, and goes up as its turn's end would send it, where the project's
+                // What its lead did on its worker comes back first, and goes up as its turn's end would send it, where the project's
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
-                yield* homeFirst(taskId)
+                yield* backFirst(taskId)
                 yield* pushLeft(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
@@ -1964,7 +1964,7 @@ export class Changes extends Context.Service<
               Effect.gen(function* () {
                 const { snapshot, host, repository } = yield* current(taskId, url)
                 if (snapshot.state !== 'open') return
-                yield* homeFirst(taskId)
+                yield* backFirst(taskId)
                 const read = yield* host.change(repository, snapshot.number)
                 yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, false, stands)
               }),
@@ -1984,8 +1984,8 @@ export class Changes extends Context.Service<
         askedAt: (worktree, branch) => Effect.sync(() => remotesAsked.get(`${worktree} ${branch}`) ?? null),
         openingNext: (taskId) => Effect.sync(() => nextOpening.has(taskId)),
         opensNext: (taskId, opening) => Effect.sync(() => void (opening ? nextOpening.add(taskId) : nextOpening.delete(taskId))),
-        pushBranch: (taskId, heads) => provide(locked(taskId)(Effect.andThen(homeFirst(taskId), pushBranch(taskId, heads)))),
-        pushFromWorker: (taskId) => provide(locked(taskId)(homeFirst(taskId))),
+        pushBranch: (taskId, heads) => provide(locked(taskId)(Effect.andThen(backFirst(taskId), pushBranch(taskId, heads)))),
+        pushFromWorker: (taskId) => provide(locked(taskId)(backFirst(taskId))),
         reply: (taskId, input) => provide(locked(taskId)(reply(taskId, input))),
         edit: (taskId, asked, by) => provide(locked(taskId)(edit(taskId, asked, by))),
         followTitle: (taskId) => provide(locked(taskId)(followTitle(taskId))),

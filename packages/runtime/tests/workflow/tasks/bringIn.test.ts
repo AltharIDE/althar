@@ -27,7 +27,7 @@ import { computer, digest, gitIn, PHRASE, sessionIds } from '../../support/elsew
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../../support/support'
 
 /*
- * Bringing in other tools' work, through the API as the window does it (docs/decisions/workspaces-and-runs.md, "Bringing in
+ * Bringing in other tools' work, through the API as the window does it (docs/decisions/folders-and-runs.md, "Bringing in
  * other tools' work"; DEV-211, DEV-37): each worktree a task in place, held Up next, with the conversations that ran in it;
  * a setup the repository's; other conversations asides that carry on where they stood. Twice makes nothing twice, and
  * nothing of another tool's changes: its files read the same to the byte, and its folders are never set up, moved, rewound
@@ -149,8 +149,8 @@ describe('bringing in other tools’ work', () => {
             [`setup:orca:${machine.repository}`, 'worktree:/nowhere'],
           )
 
-          // Each worktree is its task's workspace where its tool made it, set up already, its plan held Up next.
-          const workspaces = yield* sql(
+          // Each worktree is its task's folder where its tool made it, set up already, its plan held Up next.
+          const folders = yield* sql(
             (sql) =>
               sql<{
                 taskId: string
@@ -161,15 +161,15 @@ describe('bringing in other tools’ work', () => {
                 setup: string | null
                 state: string
               }>`
-              SELECT task_id, path, branch, branched_at IS NOT NULL AS branched, made_by, setup, state FROM workspaces
+              SELECT task_id, path, branch, branched_at IS NOT NULL AS branched, made_by, setup, state FROM folders
               WHERE task_id IN ${sql.in(brought.tasks)} ORDER BY path`,
           )
-          const conductorTask = workspaces.find((one) => one.madeBy === 'conductor')
+          const conductorTask = folders.find((one) => one.madeBy === 'conductor')
           assert.strictEqual(conductorTask?.path, machine.worktrees.conductor)
           assert.strictEqual(conductorTask?.branch, 'feature/lima')
           assert.strictEqual(conductorTask?.branched, 1)
           assert.isNotNull(conductorTask?.setup)
-          const codexTask = workspaces.find((one) => one.madeBy === 'codex')
+          const codexTask = folders.find((one) => one.madeBy === 'codex')
           assert.strictEqual(codexTask?.branched, 0)
           const board = yield* client.GetBoard({ projectId: project.id })
           const held = board.tasks.filter((task) => brought.tasks.includes(task.taskId))
@@ -503,12 +503,12 @@ describe('bringing in other tools’ work', () => {
           sql((sql) => sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${thread?.id ?? ''}`),
           (rows) => rows.length > 0,
         )
-        const [workspace] = yield* sql(
-          (sql) => sql<{ path: string; madeBy: string | null }>`SELECT path, made_by FROM workspaces WHERE task_id = ${taskId}`,
+        const [folder] = yield* sql(
+          (sql) => sql<{ path: string; madeBy: string | null }>`SELECT path, made_by FROM folders WHERE task_id = ${taskId}`,
         )
-        assert.strictEqual(workspace?.madeBy, null)
-        assert.isTrue(workspace?.path.startsWith(join(machine.home, 'Althar')))
-        assert.strictEqual(gitIn(workspace?.path ?? '', 'branch', '--show-current'), 't3/1a2b3c4d')
+        assert.strictEqual(folder?.madeBy, null)
+        assert.isTrue(folder?.path.startsWith(join(machine.home, 'Althar')))
+        assert.strictEqual(gitIn(folder?.path ?? '', 'branch', '--show-current'), 't3/1a2b3c4d')
         assert.isFalse(existsSync(machine.worktrees.t3))
       }),
     ),
@@ -543,10 +543,10 @@ describe('bringing in other tools’ work', () => {
           sql((sql) => sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${thread?.id ?? ''}`),
           (rows) => rows.length > 0,
         )
-        const [workspace] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`)
-        assert.isTrue(workspace?.path.startsWith(join(machine.home, 'Althar')))
-        assert.strictEqual(gitIn(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
-        assert.strictEqual(gitIn(workspace?.path ?? '', 'log', '-1', '--format=%s'), 'Only in the detached worktree')
+        const [folder] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`)
+        assert.isTrue(folder?.path.startsWith(join(machine.home, 'Althar')))
+        assert.strictEqual(gitIn(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
+        assert.strictEqual(gitIn(folder?.path ?? '', 'log', '-1', '--format=%s'), 'Only in the detached worktree')
       }),
     ),
   )
@@ -568,7 +568,7 @@ describe('bringing in other tools’ work', () => {
           const taskId = brought.asides[0] ?? ''
           const [thread] = yield* sql((sql) => sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId}`)
           const threadId = thread?.id ?? ''
-          const [unmade] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`)
+          const [unmade] = yield* sql((sql) => sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`)
           assert.isFalse(existsSync(unmade?.path ?? ''))
           yield* client.Send({ commandId: commandId(), threadId, body: 'Is it fixed now?', disposition: 'after_current' })
           yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
@@ -590,7 +590,7 @@ describe('bringing in other tools’ work', () => {
   )
 })
 
-/** A fake of a tool's command, `<home>/bin/<name>`, run by Node with `args` until stopped: as a terminal keeps it open. */
+/** A fake of a tool's command, `<workspace>/bin/<name>`, run by Node with `args` until stopped: as a terminal keeps it open. */
 const fakeTool = (home: string, name: 'claude' | 'codex', args: ReadonlyArray<string>, under: ReadonlyArray<string> = []) =>
   Effect.acquireRelease(
     Effect.gen(function* () {

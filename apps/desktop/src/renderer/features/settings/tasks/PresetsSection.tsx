@@ -161,8 +161,8 @@ function PresetEditor({ preset, onDone }: { preset: Preset; onDone: () => void }
       <FormRow label={presetsText.name} htmlFor={`${ids}-name`}>
         <Field id={`${ids}-name`} value={name} maxLength={40} onChange={(event) => setName(event.target.value)} />
       </FormRow>
-      <FormRow label={presetsText.workspace}>
-        <Segmented value={parts.workspace} onChange={(workspace) => set({ workspace })} options={options(presetsText.workspaces)} />
+      <FormRow label={presetsText.folder}>
+        <Segmented value={parts.folder} onChange={(folder) => set({ folder })} options={options(presetsText.folders)} />
       </FormRow>
       <FormRow label={presetsText.checked}>
         <Segmented value={parts.checked} onChange={(checked) => set({ checked })} options={options(presetsText.checks)} />
@@ -241,7 +241,7 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
   const presets = reset.shown
   const [editing, setEditing] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  // What the window's home takes from it: a home on another computer resets a tuned preset, and leaves removing one of
+  // What the window's workspace takes from it: a workspace on another computer resets a tuned preset, and leaves removing one of
   // the person's own to them.
   const resets = canCall(client, 'ResetPreset')
   const removes = canCall(client, 'RemovePreset')

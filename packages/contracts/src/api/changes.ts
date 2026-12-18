@@ -124,7 +124,10 @@ export const ChangesApi = RpcGroup.make(
     },
     Schema.Void,
   ),
-  /** Don't merge: takes the pull request at `url` out of the merge line, and out of its host's queue, train or auto-merge. */
+  /**
+   * Don't merge: calls off the merge the pull request at `url` waits in, and takes it out of its host's queue, train or
+   * auto-merge, unless another merge kept for it still goes on.
+   */
   command(
     'LeaveMergeLine',
     {
@@ -132,6 +135,8 @@ export const ChangesApi = RpcGroup.make(
       url: Schema.String,
       /** Its own id, which `whenGreen.press` names where the host didn't let go of it. */
       press: Schema.String,
+      /** The merge the person saw it wait in (`whenGreen.errand`), the only one called off; every one it waits in where absent. */
+      errand: Schema.optional(Schema.String),
     },
     Schema.Void,
   ),
@@ -149,7 +154,7 @@ export const ChangesApi = RpcGroup.make(
   command('PushHere', { taskId: Schema.String }, Schema.Void),
   /**
    * Has a task's worker push its branch again, with the worker's own git
-   * sign-in, and takes it into the home's copy: Try again, where the last
+   * sign-in, and takes it into the workspace's copy: Try again, where the last
    * push from there failed and its card says why.
    */
   command('PushFromWorker', { taskId: Schema.String }, Schema.Void),

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { type CpuInfo, cpus, freemem, totalmem, loadavg } from 'node:os'
+import { join } from 'node:path'
 
 import type { MemoryPressure } from '@althar/contracts'
 import { Clock, Effect } from 'effect'
@@ -13,9 +14,10 @@ import type { PressureReading } from './resourcePressure'
  * What this computer says of how hard it works, read the cheapest way each
  * system has: every core's time so far from Node; memory in use from
  * `vm_stat` on a Mac, counted as Activity Monitor does (apps, wired and
- * compressed, not cache), and from /proc/meminfo on Linux; the memory
- * pressure macOS reports, from `sysctl`, each by its path, as an app's PATH
- * may lack it; and every process with its parent,
+ * compressed, not cache), and from /proc/meminfo on Linux; swap from
+ * /proc/meminfo on Linux, `sysctl` on a Mac and the page files on Windows;
+ * the memory pressure macOS reports, from `sysctl`, each by its path, as an
+ * app's PATH may lack it; and every process with its parent,
  * when it started, its CPU time and its memory. A process's CPU time counts
  * what the children it has reaped used too, so work that started and ended
  * between two readings isn't lost: on a Mac the kernel says it to a small
@@ -42,12 +44,20 @@ export interface Listed {
   readonly started?: number
 }
 
+/** Swap, or Windows' page files: in use and all of it, in bytes. */
+export interface Swap {
+  readonly used: number
+  readonly total: number
+}
+
 export interface Reading {
   /** When it was read, in milliseconds since the epoch. */
   readonly at: number
   /** Every core's time so far, busy and all of it, in milliseconds, and how many cores. */
   readonly cores: { readonly busy: number; readonly total: number; readonly count: number }
   readonly memory: { readonly used: number; readonly total: number }
+  /** Swap in use and all of it, in bytes; absent or null where the computer has none, or doesn't say. */
+  readonly swap?: Swap | null
   /** Null where the system doesn't say. */
   readonly pressure: MemoryPressure | null
   /** Every process by its pid; null where they can't be listed, as on Windows. */
@@ -241,6 +251,48 @@ export const memoryOfMeminfo = (text: string): Reading['memory'] | null => {
   return total === undefined || available === undefined ? null : { used: Math.max(0, total - available), total }
 }
 
+/** Swap in use and all of it, in bytes; null for none, which a computer with no swap says as a total of nothing. */
+const swapOf = (used: number, total: number): Swap | null =>
+  total > 0 && Number.isFinite(total) && Number.isFinite(used) ? { used: Math.min(Math.max(0, used), total), total } : null
+
+/** Swap from /proc/meminfo, in bytes: all of it less what is free. Null where there is none, or it doesn't say both. */
+export const swapOfMeminfo = (text: string): Swap | null => {
+  const kb = (name: string) => {
+    const found = new RegExp(`^${name}:\\s+(\\d+) kB$`, 'm').exec(text)?.[1]
+    return found === undefined ? Number.NaN : Number(found) * 1024
+  }
+  const total = kb('SwapTotal')
+  return swapOf(total - kb('SwapFree'), total)
+}
+
+/**
+ * Swap from macOS's `sysctl -n vm.swapusage` (`total = 2048.00M  used = 1127.25M  free = 920.75M  (encrypted)`), in bytes.
+ * macOS makes its swap files as it needs them, so a Mac that has swapped nothing out says none. Null where it says none,
+ * or neither figure.
+ */
+export const swapOfUsage = (text: string): Swap | null => {
+  const bytes = (name: string) => {
+    const [, figure, unit] = new RegExp(`\\b${name} = (\\d+(?:[.,]\\d+)?)([KMG])`).exec(text) ?? []
+    return figure === undefined || unit === undefined
+      ? Number.NaN
+      : Math.round(Number(figure.replace(',', '.')) * 1024 ** ('KMG'.indexOf(unit) + 1))
+  }
+  return swapOf(bytes('used'), bytes('total'))
+}
+
+/** Swap on Windows from its page files, a line each of what it has and what of that is in use, in MB, as `PAGE_FILES` prints them. */
+export const swapOfPageFiles = (text: string): Swap | null => {
+  let total = 0
+  let used = 0
+  for (const line of text.split('\n')) {
+    const match = /^(\d+) (\d+)$/.exec(line.trim())
+    if (match === null) continue
+    total += Number(match[1]) * 1024 * 1024
+    used += Number(match[2]) * 1024 * 1024
+  }
+  return swapOf(used, total)
+}
+
 /** macOS's `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
 export const pressureOf = (level: string): MemoryPressure | null => {
   switch (level.trim()) {
@@ -366,6 +418,11 @@ const output = (command: string, args: ReadonlyArray<string>, failing = false): 
 const VM_STAT = '/usr/bin/vm_stat'
 const SYSCTL = '/usr/sbin/sysctl'
 
+/** What Windows says of its page files: each one's size and use, in MB. Node says nothing of them. */
+const PAGE_FILES = "Get-CimInstance Win32_PageFileUsage | ForEach-Object { '{0} {1}' -f $_.AllocatedBaseSize, $_.CurrentUsage }"
+/** How long Windows' page files read stands: asking starts PowerShell, too much to do at every reading. */
+export const PAGE_FILES_STAND = 30_000
+
 /** The memory pressure macOS reports; null elsewhere, or where it can't be read. */
 const levelOn = (platform: NodeJS.Platform): Effect.Effect<MemoryPressure | null> =>
   platform === 'darwin'
@@ -392,6 +449,52 @@ const memoryOn = (platform: NodeJS.Platform): Effect.Effect<Reading['memory'] | 
     }
     return fallback
   })
+
+/**
+ * Swap read through `read`, standing for `PAGE_FILES_STAND` before it is read again: for Windows, where reading it starts
+ * a process of its own.
+ */
+export const standingSwap = (read: Effect.Effect<Swap | null>): Effect.Effect<Swap | null> => {
+  let last: { readonly at: number; readonly swap: Swap | null } | null = null
+  return Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis
+    if (last !== null && at - last.at < PAGE_FILES_STAND) return last.swap
+    const swap = yield* read
+    last = { at, swap }
+    return swap
+  })
+}
+
+const pageFilesSwap = standingSwap(
+  Effect.suspend(() =>
+    Effect.map(
+      output(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        PAGE_FILES,
+      ]),
+      (text) => (text === null ? null : swapOfPageFiles(text)),
+    ),
+  ),
+)
+
+/** Swap in use and all of it, as each system says it; null where the computer has none, or it can't be read. */
+const swapOn = (platform: NodeJS.Platform): Effect.Effect<Swap | null> => {
+  switch (platform) {
+    case 'linux':
+      return Effect.map(
+        Effect.promise(() => readFile('/proc/meminfo', 'utf8').catch(() => null)),
+        (text) => (text === null ? null : swapOfMeminfo(text)),
+      )
+    case 'darwin':
+      return Effect.map(output(SYSCTL, ['-n', 'vm.swapusage']), (text) => (text === null ? null : swapOfUsage(text)))
+    case 'win32':
+      return pageFilesSwap
+    default:
+      return Effect.succeed(null)
+  }
+}
 
 /** Host pressure only: no process scan, ownership lookup or load-meter subscription. */
 export const readPressure = (platform: NodeJS.Platform = process.platform): Effect.Effect<PressureReading> =>
@@ -455,20 +558,21 @@ export const listProcesses = (platform: NodeJS.Platform = process.platform): Eff
 
 /**
  * This computer as it is now. `lean` reads only what the CPU shares are
- * measured from, every core's time and the processes, and leaves memory and
- * the memory pressure unread (zero, and none): two commands fewer to run.
+ * measured from, every core's time and the processes, and leaves memory, swap
+ * and the memory pressure unread (zero, and none): fewer commands to run.
  */
 export const readMachine = (platform: NodeJS.Platform = process.platform, lean = false): Effect.Effect<Reading> =>
   Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis
     const cores = coresOf(cpus())
     if (lean) return { at, cores, memory: { used: 0, total: 0 }, pressure: null, ...(yield* processesOn(platform)) }
-    const [memory, pressure, listing] = yield* Effect.all([memoryOn(platform), levelOn(platform), processesOn(platform)], {
-      concurrency: 'unbounded',
-    })
+    const [memory, swap, pressure, listing] = yield* Effect.all(
+      [memoryOn(platform), swapOn(platform), levelOn(platform), processesOn(platform)],
+      { concurrency: 'unbounded' },
+    )
     // The meter draws what Node says where the system can't say more: what keeps agents waiting never reads it (resourcePressure.ts).
     const total = totalmem()
-    return { at, cores, memory: memory ?? { used: Math.max(0, total - freemem()), total }, pressure, ...listing }
+    return { at, cores, memory: memory ?? { used: Math.max(0, total - freemem()), total }, swap, pressure, ...listing }
   })
 
 /** How many pids go to one reading of their environments: a command line has room for them. */

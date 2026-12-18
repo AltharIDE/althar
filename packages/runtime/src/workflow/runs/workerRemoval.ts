@@ -6,7 +6,7 @@ import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../../store/instance/config'
 import { envelope } from '../../store/records/envelope'
 import type { Sessions } from '../../sessions/sessions'
-import { enrolledName } from '../../workspace/workers/homeWorkers'
+import { enrolledName } from '../../workspace/workers/workspaceWorkers'
 import { placingOf, rewritePlacement } from '../../workspace/workers/taskPlaces'
 import { type TaskOnWorker, tasksOnWorker } from '../../workspace/workers/workerTasks'
 import type { Busy } from '../busy/busy'
@@ -89,7 +89,8 @@ export const removeWorker = (
         sql.withTransaction(
           rewritePlacement(
             taskId,
-            ({ movingTo, ...rest }) => ((movingTo as { readonly to?: string } | undefined)?.to === 'home' ? rest : { ...rest, movingTo }),
+            ({ movingTo, ...rest }) =>
+              (movingTo as { readonly to?: string } | undefined)?.to === 'workspace' ? rest : { ...rest, movingTo },
             actorId,
           ),
         ),
@@ -123,9 +124,9 @@ export const removeWorker = (
           const waitedBefore = (yield* placingOf(task.taskId)) !== undefined
           const placing = yield* runs
             .place({
-              envelope: yield* envelope('task.place', { taskId: task.taskId, to: 'home' }, undefined, actorId),
+              envelope: yield* envelope('task.place', { taskId: task.taskId, to: 'workspace' }, undefined, actorId),
               taskId: task.taskId,
-              to: 'home',
+              to: 'workspace',
               ...(connected ? {} : { fromLastTurn: true }),
             })
             .pipe(Effect.catch((error) => (error instanceof ApiError ? Effect.fail(refused(error.message)) : Effect.fail(error))))

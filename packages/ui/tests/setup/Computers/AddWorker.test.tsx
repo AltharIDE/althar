@@ -34,7 +34,7 @@ const dialog = (props: Partial<AddWorkerDialogProps> = {}) => {
     const [address, setAddress] = useState(props.address ?? '')
     return (
       <AddWorkerDialog
-        home="This Mac"
+        workspace="This Mac"
         way="ssh"
         setup={null}
         code={null}
@@ -52,7 +52,7 @@ const dialog = (props: Partial<AddWorkerDialogProps> = {}) => {
   return handlers
 }
 const running = (change: Partial<WorkerSetupView>): WorkerSetupView => ({ name: 'build-box', phase: 'running', at: 0, ...change })
-/** What a worker that can't reach its home found, as the window words it. */
+/** What a worker that can't reach its workspace found, as the window words it. */
 const UNREACHED: WorkerReachView = {
   title: 'build-box can’t reach This Mac',
   line: 'It’s on another network, 10.0.4.x, without Tailscale.',
@@ -71,7 +71,7 @@ const UNREACHED: WorkerReachView = {
 }
 
 describe('adding a worker', () => {
-  it('takes an SSH address, as for a home, and adds it on Enter', async () => {
+  it('takes an SSH address, as for a workspace, and adds it on Enter', async () => {
     const { onAdd, onWay } = dialog()
     const box = screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
     expect(within(box).getByRole('button', { name: 'Add worker' }).hasAttribute('disabled')).toBe(true)
@@ -81,7 +81,7 @@ describe('adding a worker', () => {
     expect(onWay).toHaveBeenCalledWith('code')
   })
 
-  it('offers Althar’s relay at its foot over SSH, not with a code, which a worker uses at the home’s own address', () => {
+  it('offers Althar’s relay at its foot over SSH, not with a code, which a worker uses at the workspace’s own address', () => {
     dialog({ relay: <p>The relay’s line</p> })
     expect(screen.getByText('The relay’s line')).toBeVisible()
     cleanup()
@@ -161,12 +161,12 @@ describe('adding a worker', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 
-  it('says it is finding out whether it reaches its home, where it hasn’t connected yet', () => {
+  it('says it is finding out whether it reaches its workspace, where it hasn’t connected yet', () => {
     dialog({ setup: running({ phase: 'done', at: 6, connect: { reaching: true } }) })
     expect(screen.getByText('Not connected yet: checking whether it reaches This Mac')).toBeTruthy()
   })
 
-  it('fails its last step where it can’t reach its home: why, what to do, what it tried, and Check again', async () => {
+  it('fails its last step where it can’t reach its workspace: why, what to do, what it tried, and Check again', async () => {
     const onReach = vi.fn()
     dialog({
       setup: running({
@@ -223,10 +223,10 @@ describe('adding a worker', () => {
     expect(onCheckWorker).toHaveBeenCalled()
   })
 
-  it('gives a code’s line, how long it works, and says when the home couldn’t make one', () => {
+  it('gives a code’s line, how long it works, and says when the workspace couldn’t make one', () => {
     const { unmount } = render(
       <AddWorkerDialog
-        home="studio"
+        workspace="studio"
         way="code"
         onWay={vi.fn()}
         address=""
@@ -249,7 +249,7 @@ describe('adding a worker', () => {
     expect(screen.getByText('Waiting for it to connect…')).toBeTruthy()
   })
 
-  it('says the ways a machine reaches its home once nothing has used the code in a while', () => {
+  it('says the ways a machine reaches its workspace once nothing has used the code in a while', () => {
     dialog({
       way: 'code',
       code: {
@@ -269,13 +269,13 @@ describe('adding a worker', () => {
   })
 
   it('without SSH here, offers only the code', () => {
-    dialog({ ssh: false, code: { command: null, failed: 'The home couldn’t make a code.' } })
+    dialog({ ssh: false, code: { command: null, failed: 'The workspace couldn’t make a code.' } })
     expect(screen.queryByRole('radio', { name: 'Over SSH' })).toBeNull()
-    expect(screen.getByText('The home couldn’t make a code.')).toBeTruthy()
+    expect(screen.getByText('The workspace couldn’t make a code.')).toBeTruthy()
   })
 
-  it('by hand, for a home that takes workers by its operator’s certificates', () => {
-    render(<AddWorkerByHandDialog home="studio" enabled standalone onClose={vi.fn()} />)
+  it('by hand, for a workspace that takes workers by its operator’s certificates', () => {
+    render(<AddWorkerByHandDialog workspace="studio" enabled standalone onClose={vi.fn()} />)
     expect(screen.getByText(/althar-host enroll-worker/)).toBeTruthy()
     expect(screen.queryByText(/configure-workers/)).toBeNull()
   })
@@ -297,7 +297,7 @@ const ADDED: ComputerWorker = {
 const sheet = (props: Partial<ComputersProps> = {}) =>
   render(
     <Computers
-      home={{ name: 'This Mac', load: null, agents: null }}
+      workspace={{ name: 'This Mac', load: null, agents: null }}
       workers={{ enabled: true, list: [ADDED] }}
       opened={ADDED.id}
       onOpen={vi.fn()}
@@ -369,7 +369,7 @@ describe('a worker’s sheet', () => {
     const at = (step: NonNullable<ComputersProps['signingIn']>['step']) =>
       rerender(
         <Computers
-          home={{ name: 'This Mac', load: null, agents: null }}
+          workspace={{ name: 'This Mac', load: null, agents: null }}
           workers={{ enabled: true, list: [ADDED] }}
           opened={ADDED.id}
           onOpen={vi.fn()}

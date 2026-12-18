@@ -23,7 +23,7 @@ export interface WorkerRemovedView {
   name: string
   /**
    * `asking` while it is found out; `gone`, nothing of it stays; `stays`, some of it does (`stays`, its paths); `later`,
-   * it does so once it next reaches its home, as this window can't ask it; `elsewhere`, its computer is set up as another
+   * it does so once it next reaches its workspace, as this window can't ask it; `elsewhere`, its computer is set up as another
    * worker now, and nothing there was touched; `off`, SSH can't reach it from here; `unknown`, it couldn't be found out.
    */
   state: 'asking' | 'gone' | 'stays' | 'later' | 'elsewhere' | 'off' | 'unknown'
@@ -48,7 +48,7 @@ function Line({ value }: { value: string }) {
 
 export function WorkerRemovedStrip({
   removed,
-  home,
+  workspace,
   uninstall,
   administrator,
   onDismiss,
@@ -56,7 +56,7 @@ export function WorkerRemovedStrip({
   text,
 }: {
   removed: WorkerRemovedView
-  home: string
+  workspace: string
   /** The line that takes a worker off its computer, run there as its login. */
   uninstall: string
   /** The line that takes the sandbox's AppArmor rule away, run there by its administrator. */
@@ -82,7 +82,7 @@ export function WorkerRemovedStrip({
         : state === 'stays'
           ? t.stays(name)
           : state === 'later'
-            ? t.later(name, home)
+            ? t.later(name, workspace)
             : state === 'elsewhere'
               ? t.elsewhere(name)
               : state === 'off'
@@ -96,7 +96,7 @@ export function WorkerRemovedStrip({
       : state === 'stays'
         ? t.staysLine
         : state === 'later' || state === 'off'
-          ? t.offLine(home)
+          ? t.offLine(workspace)
           : state === 'unknown'
             ? t.unknownLine
             : state === 'elsewhere'

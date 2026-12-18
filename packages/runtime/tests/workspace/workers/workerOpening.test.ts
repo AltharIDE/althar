@@ -47,7 +47,7 @@ it('keeps a single checkout as the worker root and records its setup result', as
   const opened = await Effect.runPromise(opening([repo], rows, () => Effect.succeed({ spec: setup, record }), ready))
   expect(opened).toMatchObject({
     root: repo.worktree,
-    workspaceId: 'ws_app',
+    folderId: 'ws_app',
     setup: { ...setup, tools: [{ name: 'bun', version: '1.4.4' }] },
   })
   expect(opened.repositories).toBeUndefined()
@@ -69,7 +69,7 @@ it('asks for tools even if the repository has no setup commands', async () => {
   expect(withUv.setup).toBeUndefined()
 })
 
-it('sends each repository’s setup to its own folder and records results by workspace', async () => {
+it('sends each repository’s setup to its own folder and records results by folder', async () => {
   const root = workerTestDirectory()
   const api = repository(root, 'api')
   const web = repository(root, 'web', 'client')
@@ -77,16 +77,16 @@ it('sends each repository’s setup to its own folder and records results by wor
   const rows = [api, web, docs].map((repo) => ({ id: `ws_${repo.name}`, path: repo.worktree }))
   const requested: string[] = []
   const recorded: Record<string, WorkerSetupOutcome | undefined> = {}
-  const workerPlan: WorkerPlan = (taskId, workspaceId) =>
+  const workerPlan: WorkerPlan = (taskId, folderId) =>
     Effect.sync(() => {
       expect(taskId).toBe('task_example')
-      requested.push(workspaceId)
-      if (workspaceId === 'ws_docs') return undefined
+      requested.push(folderId)
+      if (folderId === 'ws_docs') return undefined
       return {
-        ...(workspaceId === 'ws_web' ? { spec: { directory: 'client', commands: ['bun install'] } } : {}),
+        ...(folderId === 'ws_web' ? { spec: { directory: 'client', commands: ['bun install'] } } : {}),
         record: (result) =>
           Effect.sync(() => {
-            recorded[workspaceId] = result
+            recorded[folderId] = result
           }),
       }
     })
@@ -95,9 +95,9 @@ it('sends each repository’s setup to its own folder and records results by wor
   expect(requested).toEqual(['ws_api', 'ws_web', 'ws_docs'])
   expect(opened.root).toBe(root)
   expect(opened.repositories).toEqual(
-    rows.map(({ id, path }, index) => ({ workspaceId: id, worktree: path, directory: [api, web, docs][index]?.name })),
+    rows.map(({ id, path }, index) => ({ folderId: id, worktree: path, directory: [api, web, docs][index]?.name })),
   )
-  expect(opened.setup).toEqual({ repositories: [{ workspaceId: 'ws_web', directory: 'client', commands: ['bun install'] }] })
+  expect(opened.setup).toEqual({ repositories: [{ folderId: 'ws_web', directory: 'client', commands: ['bun install'] }] })
 
   const failed = { code: 1, timedOut: false, output: 'install failed' }
   await Effect.runPromise(opened.record({ repositorySetup: { ws_web: failed } }))

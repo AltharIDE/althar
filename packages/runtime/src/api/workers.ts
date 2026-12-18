@@ -6,8 +6,8 @@ import { SqlClient } from 'effect/sql'
 
 import { taskWorker } from '../store/plans/workerExecution'
 import { homeCopyFile } from '../kit/files/homeCopyFile'
-import { WorkerSnapshots } from './workerHome/workerSnapshots'
-import { workerPreviewSockets } from './workerHome/workerPreviewSockets'
+import { WorkerSnapshots } from './workerWorkspace/workerSnapshots'
+import { workerPreviewSockets } from './workerWorkspace/workerPreviewSockets'
 import { RuntimeConfig } from '../store/instance/config'
 import { Instance } from '../store/instance/instance'
 import { Launches } from '../workspace/launches/launches'
@@ -22,15 +22,15 @@ import type { ApiKit } from './kit'
 const off = codedError({ _tag: 'WorkersOff', why: 'none' })
 const byCertificates = codedError({ _tag: 'WorkersOff', why: 'certificates' })
 
-/** Refused by what manages the home's workers, in its words: why, and the reason a client released before codes knows it by. */
+/** Refused by what manages the workspace's workers, in its words: why, and the reason a client released before codes knows it by. */
 const refused = (why: 'not_removed' | 'not_updated' | 'not_added' | 'not_changed' | 'file_unread', reason: string) => (said: string) =>
   codedError({ _tag: 'WorkerRefused', why }, { reason, said })
 
 /**
- * The workers a home enrolled: adding, removing, their projects, and those of a project.
+ * The workers a workspace enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
-export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
+export const workersHandlers = ({ identity, api, actorId, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const launches = yield* Launches
     const workerSnapshots = yield* WorkerSnapshots
@@ -42,7 +42,7 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
     const busy = yield* Busy
     const queries = yield* Queries
     const removal = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans, busy }
-    // What moving its tasks home writes with: the store, as the person's own moves have it.
+    // What moving its tasks back writes with: the store, as the person's own moves have it.
     const store = yield* Effect.context<Ledger | Instance | SecureRandom.SecureRandom>()
     return {
       // What everything that shows workers reads again every few seconds, on the store's readers (read/queries/workers.ts).
@@ -50,7 +50,7 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
       GetWorkers: () => api(queries.workers),
       // Adding, changing and removing workers is only the person's own clients', as pairing a device is (`admin` in the
       // calls' rules): a device paired over the network can't, nor can an agent's socket on another device.
-      // Its tasks come home first, each as Move to the home moves it (workflow/runs/workerRemoval.ts).
+      // Its tasks come back first, each as Move to the workspace moves it (workflow/runs/workerRemoval.ts).
       RemoveWorker: ({ workerId, stopWork, fromLastTurn }) =>
         config.workers?.revoke === undefined
           ? Effect.fail(off)
@@ -61,8 +61,8 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
               ),
             ),
       GetWorkerTasks: ({ workerId }) => api(queries.workerTasks(workerId)),
-      // Updating a worker brings it to the home's own release, as the home does as it connects on another, between its
-      // runs or anyway: any of the home's clients may ask.
+      // Updating a worker brings it to the workspace's own release, as the workspace does as it connects on another, between its
+      // runs or anyway: any of the workspace's clients may ask.
       UpdateWorker: ({ workerId, anyway }) =>
         config.workers?.update === undefined
           ? Effect.fail(off)
@@ -85,7 +85,8 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
         Effect.gen(function* () {
           if (config.workers?.enrolled?.()?.some((one) => one.workerId === workerId) !== true)
             return yield* codedError({ _tag: 'NotFound', what: 'worker' })
-          yield* api(busy.setWorker(workerId, count))
+          // As the workspace's own (SetAgentsAtOnce): it wakes what waits for a place as it writes, so it is said after.
+          yield* api(settingLogged('workerAgentsAtOnce', 'after')(busy.setWorker(workerId, count)))
         }),
       SetWorkerProjects: ({ workerId, projectIds }) =>
         Effect.gen(function* () {
@@ -102,19 +103,19 @@ export const workersHandlers = ({ identity, api, actorId }: ApiKit) =>
       ReadLaunchPreviewSocket: ({ socket }) => previews.read(socket),
       WriteLaunchPreviewSocket: ({ socket, data }) => previews.write(socket, data),
       CloseLaunchPreviewSocket: ({ socket }) => previews.end(socket),
-      ReadWorkerFile: ({ projectId, taskId, workspaceId, relativePath }) =>
+      ReadWorkerFile: ({ projectId, taskId, folderId, relativePath }) =>
         api(
           Effect.gen(function* () {
-            const [site] = yield* sql<{ path: string }>`SELECT path FROM workspaces
+            const [site] = yield* sql<{ path: string }>`SELECT path FROM folders
             WHERE task_id = ${taskId} AND project_id = ${projectId} AND device_id = ${instance.deviceId}
               AND access = 'write' AND state = 'ready'
-              AND (${workspaceId ?? null} IS NULL OR id = ${workspaceId ?? null})
+              AND (${folderId ?? null} IS NULL OR id = ${folderId ?? null})
             ORDER BY created_at, rowid LIMIT 1`
             const workerId = yield* taskWorker(taskId)
             const read = config.workers?.readFile
             if (site === undefined || workerId === null || read === undefined)
               return yield* codedError({ _tag: 'NotFound', what: 'worker_file' })
-            // Nothing of the task open on its worker: the home's copy is all of its work, read as the worker would read its own.
+            // Nothing of the task open on its worker: the workspace's copy is all of its work, read as the worker would read its own.
             const open = config.workers?.holds?.({ workerId, projectId, worktree: site.path }) ?? true
             const file = open
               ? yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(

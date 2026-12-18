@@ -6,7 +6,7 @@ import { presetAbout, presetName, presetNameOf } from '../../../../src/renderer/
 
 /*
  * A preset as the app says it: a built-in one by its id in the language in use, the person's own by the name they gave
- * it; what it holds from its parts, as the home says it where the home names no model the parts name.
+ * it; what it holds from its parts, as the workspace says it where the workspace names no model the parts name.
  */
 
 afterEach(() => setLocale('en'))
@@ -16,8 +16,8 @@ const preset = (over: Partial<Preset>): Preset => ({
   name: 'Small change',
   builtin: true,
   projectId: null,
-  about: 'as the home said it',
-  parts: { workspace: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
+  about: 'as the workspace said it',
+  parts: { folder: 'worktree', checked: 'before', shelf: 'board', lead: null, reviewer: null, brief: '' },
   ...over,
 })
 
@@ -32,9 +32,9 @@ describe('a preset, as the app says it', () => {
     expect(presetNameOf('Mine')).toBe('Mine')
   })
 
-  it('says what it holds as the runtime says it in English, its models as the home names them', () => {
+  it('says what it holds as the runtime says it in English, its models as the workspace names them', () => {
     const parts = {
-      workspace: 'copy' as const,
+      folder: 'copy' as const,
       checked: 'after' as const,
       end: 'ready' as const,
       shelf: 'board' as const,
@@ -56,7 +56,7 @@ describe('a preset, as the app says it', () => {
     )
   })
 
-  it('says it as the home did where the home names no model its parts name', () => {
-    expect(presetAbout(preset({ parts: { ...preset({}).parts, lead: 'claude/opus-5.5' } }))).toBe('as the home said it')
+  it('says it as the workspace did where the workspace names no model its parts name', () => {
+    expect(presetAbout(preset({ parts: { ...preset({}).parts, lead: 'claude/opus-5.5' } }))).toBe('as the workspace said it')
   })
 })

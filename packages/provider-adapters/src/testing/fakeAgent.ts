@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import * as acp from '@agentclientprotocol/sdk'
@@ -239,6 +239,11 @@ export const scenarios = {
    * (`chosen=allow_once,allow_once`).
    */
   runEach: 'run each ',
+  /**
+   * Followed by files of its folder apart by `; `, `points at plan.pdf; numbers.xlsx`: hands each back as a link in what it
+   * says, as an agent points at what it made.
+   */
+  pointsAt: 'points at ',
 } as const
 
 /** A 480 × 300 PNG of a page, as a screenshot tool hands it back. */
@@ -1365,6 +1370,14 @@ const playRole = async (
           }
         }
         if (text.includes('[lead:canvas-list]')) return await told('canvas_list', {})
+        // Asked for a file of its folder (`[lead:canvas-file plan.pdf]`), it publishes that file as it is.
+        const given = /\[lead:canvas-file ([^\]]+)\]/.exec(text)?.[1]
+        if (given !== undefined) {
+          const name = given.replace(/\.\w+$/, '')
+          mkdirSync(join(session.cwd, '.althar', 'canvases', name), { recursive: true })
+          writeFileSync(join(session.cwd, '.althar', 'canvases', name, given), readFileSync(join(session.cwd, given)))
+          return await told('canvas_publish', { name })
+        }
         // Asked for boards (`[lead:canvas-boards]`), it lays out a canvas of boards: two pages of designs side by side, each
         // board a page of the canvas at its own size, sharing one stylesheet.
         if (text.includes('[lead:canvas-boards]')) {
@@ -1940,7 +1953,7 @@ const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(reso
 export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ _tag: 'InProcessAgent', app: fakeAgentApp(options) })
 
 /**
- * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the home writes to it, and what
+ * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the workspace writes to it, and what
  * it reads of it. Its folder is the one each session is opened in, as on the worker.
  */
 export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
@@ -2589,7 +2602,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           ? scenarios.runEach
           : text.startsWith(scenarios.run)
             ? scenarios.commandChoices
-            : text
+            : text.startsWith(scenarios.pointsAt)
+              ? scenarios.pointsAt
+              : text
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -3063,6 +3078,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           })
           await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: SCREENSHOT_PNG, mimeType: 'image/png' } })
           await say('\n\n| Endpoint | Budget |\n| --- | --: |\n| charges | 600 |\n| refunds | shared |\n')
+          return ended()
+        }
+        case scenarios.pointsAt: {
+          await say('Here they are. ')
+          for (const name of text.slice(scenarios.pointsAt.length).split('; ')) {
+            const file = join(session.cwd, name)
+            await update({
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'resource_link', uri: pathToFileURL(file).href, name, size: statSync(file).size },
+            })
+          }
           return ended()
         }
         case scenarios.streams: {

@@ -1,4 +1,4 @@
-/* A worker: adding one, its update and the fleet's, why it can't reach its home, and what came of removing one. */
+/* A worker: adding one, its update and the fleet's, why it can't reach its workspace, and what came of removing one. */
 
 import { formats } from '../../../../formats'
 
@@ -8,8 +8,8 @@ const { number, list } = formats('en-GB')
 interface AddWorkerText {
   title: (home: string) => string
   note: string
-  /** The drawing's: the home, a line under it; the worker before it has a name or an address. */
-  homeLine: string
+  /** The drawing's: the workspace, a line under it; the worker before it has a name or an address. */
+  workspaceLine: string
   newWorker: string
   noAddress: string
   fromCode: string
@@ -50,8 +50,8 @@ interface AddWorkerText {
 
 const addWorker: AddWorkerText = {
   title: (home) => `Add a worker to ${home}`,
-  note: 'A Linux computer this home runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
-  homeLine: 'Keeps your projects',
+  note: 'A Linux computer this workspace runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
+  workspaceLine: 'Keeps your projects',
   newWorker: 'New worker',
   noAddress: 'user@host',
   fromCode: 'From a one-time code',
@@ -247,7 +247,7 @@ const workerReach: WorkerReachText = {
 }
 
 /**
- * A removed worker taking itself off its computer, as the window found it out. `name` is the worker, `home` its home. The
+ * A removed worker taking itself off its computer, as the window found it out. `name` is the worker, `workspace` its workspace. The
  * lines to run there are the kit's own, the same in every language.
  */
 interface WorkerRemovedText {
@@ -260,11 +260,11 @@ interface WorkerRemovedText {
   stays: (name: string) => string
   staysLine: string
   thenRule: string
-  later: (name: string, home: string) => string
+  later: (name: string, workspace: string) => string
   elsewhere: (name: string) => string
   elsewhereLine: string
   off: (name: string) => string
-  offLine: (home: string) => string
+  offLine: (workspace: string) => string
   unknown: (name: string) => string
   unknownLine: string
   dismiss: string
@@ -279,11 +279,11 @@ const workerRemoved: WorkerRemovedText = {
   stays: (name) => `Some of ${name} stays on its computer`,
   staysLine: 'Run this there, as the worker’s own login:',
   thenRule: 'Then, as an administrator:',
-  later: (name, home) => `${name} takes itself off its computer once it next reaches ${home}`,
+  later: (name, workspace) => `${name} takes itself off its computer once it next reaches ${workspace}`,
   elsewhere: (name) => `${name}’s computer is set up as another worker now`,
   elsewhereLine: 'So nothing there was touched.',
   off: (name) => `Couldn’t reach ${name} over SSH to see it go`,
-  offLine: (home) => `It takes itself off once it next reaches ${home}. To do it now, run this there:`,
+  offLine: (workspace) => `It takes itself off once it next reaches ${workspace}. To do it now, run this there:`,
   unknown: (name) => `Couldn’t tell whether ${name} is off its computer`,
   unknownLine: 'To make sure, run this there:',
   dismiss: 'Dismiss',

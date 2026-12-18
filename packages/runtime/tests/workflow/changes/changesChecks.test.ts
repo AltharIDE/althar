@@ -503,7 +503,7 @@ describe('a change whose checks Althar sees through', () => {
       const threadId = running?.threadId ?? ''
       // Work committed on the branch while its checks run, not pushed: the person's to push.
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${running?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${running?.taskId ?? ''}`
       git(worktree?.path ?? '', '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '--allow-empty', '-m', 'More')
       first = 'failed'
       // The lead's fix goes to the person with it, rather than up by itself.
@@ -530,7 +530,7 @@ describe('a change whose checks Althar sees through', () => {
       const threadId = running?.threadId ?? ''
       // The person commits in the task's folder and pushes it themselves, outside Althar; its checks fail, and the lead is told.
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${running?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${running?.taskId ?? ''}`
       const path = worktree?.path ?? ''
       git(path, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '--allow-empty', '-m', 'Mine')
       git(path, 'push', '-q', bare, 'HEAD:refs/heads/althar/add-a-retry')
@@ -679,7 +679,7 @@ describe('a change whose checks Althar sees through', () => {
       assert.lengthOf(yield* sessionsOf, before)
       assert.strictEqual((yield* cards(projectId))[0]?.phase, 'ready')
       // The person commits and pushes: a new commit, and its failure is the lead's again, started again for it.
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       const path = worktree?.path ?? ''
       git(path, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '--allow-empty', '-m', 'Try again')
       yield* changes.push(taskId, git(path, 'rev-parse', 'HEAD'), card?.change?.url ?? '')

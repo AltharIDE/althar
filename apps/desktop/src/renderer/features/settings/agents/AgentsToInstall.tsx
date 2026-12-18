@@ -9,14 +9,14 @@ import { words } from '@althar/words'
 import { canCall } from '../../../data/client'
 import { useServices } from '../../../data/Services'
 import { agentLineOf, brandOf } from '../../../shared/models/agents'
-import { useHomeName } from '../../../shared/words/homeName'
+import { useWorkspaceName } from '../../../shared/words/workspaceName'
 import s from './AgentsSection.module.css'
 
 /*
  * The agents Althar runs that aren't on the home yet, under More agents: a module each, its mark, its name, who makes it
- * and about how big Althar's download of it is, and at its end the way to have it: Althar's own download, where Althar fetches it and the home lets
+ * and about how big Althar's download of it is, and at its end the way to have it: Althar's own download, where Althar fetches it and the workspace lets
  * this window ask, else its maker's guide. The easiest first: those Althar downloads, then those their makers install,
- * and last those with no build for the home's computer. Pressed, one opens in place as the agents above do, to its page,
+ * and last those with no build for the workspace's computer. Pressed, one opens in place as the agents above do, to its page,
  * where one installed by hand is looked for again. Installed, it goes up among them.
  */
 
@@ -57,11 +57,11 @@ export function AgentsToInstall({
   /** What holds the list, where there is one: none where every agent is on the home already. */
   children?: (list: ReactNode) => ReactNode
 }) {
-  const { name: where } = useHomeName()
+  const { name: where } = useWorkspaceName()
   const { client } = useServices()
-  // Downloaded where the home lets this window: another computer's home is told its guide instead.
+  // Downloaded where the workspace lets this window: another computer's workspace is told its guide instead.
   const installs = canCall(client, 'InstallAgent')
-  // The one pressed shows it downloads at once, before the home says it has started.
+  // The one pressed shows it downloads at once, before the workspace says it has started.
   const [started, setStarted] = useState<string | null>(null)
   const download = (agentId: string) => {
     setStarted(agentId)

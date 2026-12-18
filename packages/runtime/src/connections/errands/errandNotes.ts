@@ -293,6 +293,9 @@ const knownClause = (wait: SaidStep['waits'][number]): string | null => {
   return null
 }
 
+/** Whether a wait has words for the person: its agent's, or Althar's for its kind. */
+export const knownWait = (wait: SaidStep['waits'][number]): boolean => knownClause(wait) !== null
+
 /** A wait's clause, to follow "once": the agent's words, else the kind Althar knows, else the kind made plain. */
 const waitClause = (wait: SaidStep['waits'][number]): string => knownClause(wait) ?? wait.kind.replaceAll('_', ' ').trim()
 

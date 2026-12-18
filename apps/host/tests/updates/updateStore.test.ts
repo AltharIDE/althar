@@ -7,15 +7,14 @@ import {
   controllerAlive,
   loadInstallation,
   processStamp,
-  readHomeId,
+  readWorkspaceId,
   readReceipt,
   readRelease,
   readRequest,
   restoreSnapshot,
   snapshotDatabase,
-  writeJSON,
 } from '../../src/updates/store'
-import { updateFixture } from './updateFixture'
+import { updateFixture, writeUpdates } from './updateFixture'
 
 describe('private update metadata', () => {
   it('refuses missing installations, overlapping roots, unsafe feeds and invalid trust anchors', async () => {
@@ -27,7 +26,7 @@ describe('private update metadata', () => {
       { feed: { kind: 'manifest', url: 'http://updates.example/feed' } },
       { keys: ['not a public key'] },
     ]) {
-      await writeJSON(join(at.root, 'updates.json'), { ...at.config, ...change })
+      await writeUpdates(at.root, { ...at.config, ...change })
       await expect(loadInstallation(at.root)).rejects.toThrow()
     }
   })
@@ -40,7 +39,7 @@ describe('private update metadata', () => {
     await expect(readRelease(installation, at.oldId)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
     writeFileSync(join(at.root, 'records', `${at.nextId}.json`), '{"kind":"signed","envelope":"invalid"}')
     await expect(readRelease(installation, at.nextId)).rejects.toThrow()
-    await writeJSON(join(at.root, 'updates.json'), { ...at.config, feed: { kind: 'github', repository: '../unsafe' } })
+    await writeUpdates(at.root, { ...at.config, feed: { kind: 'github', repository: '../unsafe' } })
     await expect(loadInstallation(at.root)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
     writeFileSync(join(at.root, 'updates.json'), 'corrupt')
     await expect(loadInstallation(at.root)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
@@ -48,7 +47,7 @@ describe('private update metadata', () => {
     await expect(readRequest(at.root, 'f'.repeat(32))).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
   })
 
-  it('pins a home before backup/restore and never restores once runtime startup is possible', async () => {
+  it('pins a workspace before backup/restore and never restores once runtime startup is possible', async () => {
     const at = await updateFixture()
     const installation = await loadInstallation(at.root)
     const id = '1'.repeat(32)
@@ -63,17 +62,17 @@ describe('private update metadata', () => {
     }
     await expect(restoreSnapshot(installation, transaction)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
     await expect(
-      snapshotDatabase({ ...installation, config: { ...at.config, homeId: `home_${'2'.repeat(32)}` } }, id),
+      snapshotDatabase({ ...installation, config: { ...at.config, workspaceId: `home_${'2'.repeat(32)}` } }, id),
     ).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
     await snapshotDatabase(installation, id)
     await expect(
       restoreSnapshot(
-        { ...installation, config: { ...at.config, homeId: `home_${'2'.repeat(32)}` } },
+        { ...installation, config: { ...at.config, workspaceId: `home_${'2'.repeat(32)}` } },
         { ...transaction, phase: 'migrating' },
       ),
     ).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
     rmSync(join(at.root, 'snapshots', `${id}.sqlite`))
-    expect(readHomeId(at.database)).toBe(at.config.homeId)
+    expect(readWorkspaceId(at.database)).toBe(at.config.workspaceId)
   })
 
   it('uses boot and start identity as well as PID for controller ownership', async () => {

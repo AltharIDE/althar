@@ -27,7 +27,7 @@ import { withServices } from '../../../render'
 
 /*
  * Dictation from anywhere: the shortcut starts it where no composer shows (the
- * home, a board, the settings), the pill says it isn't placed yet, and once it
+ * workspace, a board, the settings), the pill says it isn't placed yet, and once it
  * is written down the person chooses where it goes. Where a composer shows,
  * the shortcut is still that composer's.
  */

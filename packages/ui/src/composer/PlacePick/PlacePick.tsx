@@ -15,7 +15,7 @@ import s from './PlacePick.module.css'
  * it: no project, a chat on this computer, or one of the projects, where it
  * goes to the project's coordinator. A quiet button with the place's glyph,
  * its name and a chevron opens the places, one a row, each saying what
- * picking it does at the menu's foot while it is highlighted. On a home
+ * picking it does at the menu's foot while it is highlighted. On a workspace
  * that isn't the person's own computer there is no chat on no project, so
  * without `computer` there are only the projects.
  *
