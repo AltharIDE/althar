@@ -129,7 +129,6 @@ export function AutomationCardOf({
       when={whenChoices(definition.schedule)}
       whenValue={whenValueOf(definition.schedule)}
       {...(next === null ? {} : { next: nextWords(next) })}
-      {...(comesIn(schedule) ? { whenNote: text.looks } : {})}
       {...(was === null || sameSchedule(was.schedule, definition.schedule) ? {} : { whenWas: whenWords(was.schedule) })}
       picker={picker}
       {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead) })}

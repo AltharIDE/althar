@@ -199,7 +199,6 @@ describe('the Automations tab', () => {
     await userEvent.click(within(starters).getByRole('button', { name: /^Review pull requests as they come in/ }))
     expect((await screen.findByRole('textbox', { name: 'Name' })).getAttribute('value')).toBe('Review pull requests as they come in')
     expect(screen.getByRole('button', { name: /As pull requests come in/ })).toBeTruthy()
-    expect(screen.getByText('found within a few minutes')).toBeTruthy()
     // Each run is a review: what it ends in stays so until it runs at a time again.
     expect(screen.getByText('Review each new pull request')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Review each new pull request/ })).toBeNull()

@@ -38,17 +38,16 @@ const card = (
   />
 )
 
-/** One that runs as pull requests come in: a review of each, found within a few minutes, so what it ends in stays so. */
+/** One that runs as pull requests come in: a review of each, so what it ends in stays so. */
 const comingCard = (
   <AutomationCard
     name="Review as they come"
     project={PROJECT}
     prompt="Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs."
     stage="kept"
-    when={[...WHEN, { value: 'pullRequest', label: 'As pull requests come in', hint: 'Reviews each one' }]}
+    when={[...WHEN, { value: 'pullRequest', label: 'As pull requests come in' }]}
     whenValue="pullRequest"
     onWhenChange={() => {}}
-    whenNote="found within a few minutes"
     picker={() => 'Claude Opus 5'}
     ends={ENDS}
     endsValue="review"
@@ -434,24 +433,16 @@ export const ANewerKindOfSchedule: Story = {
   },
 }
 
-/** It runs as pull requests come in: its chip a pull request, watching rather than a next time, and found within a few minutes. */
+/** It runs as pull requests come in: its chip a pull request, watching rather than a next time. */
 export const AsPullRequestsComeIn: Story = {
-  render: () => (
-    <Page name="Review as they come" trigger="pullRequests" status="Watching for new pull requests" card={comingCard} runs={COMING_RUNS} />
-  ),
+  render: () => <Page name="Review as they come" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Watching for new pull requests')).toBeInTheDocument()
+    await expect(c.getByText('Watching')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: /As pull requests come in/ })).toBeInTheDocument()
-    await expect(c.getByText('found within a few minutes')).toBeInTheDocument()
     // Each run a review: what it ends in is said, not offered.
     await expect(c.getByText('Review each new pull request')).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /Review each new pull request/ })).toBeNull()
-    await userEvent.click(c.getByRole('button', { name: /As pull requests come in/ }))
-    await expect(await within(document.body).findByRole('menuitemradio', { name: /As pull requests come in/ })).toHaveTextContent(
-      'Reviews each one',
-    )
-    await userEvent.keyboard('{Escape}')
   },
 }
 

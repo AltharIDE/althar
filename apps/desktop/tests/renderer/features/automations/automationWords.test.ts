@@ -93,9 +93,9 @@ describe('when an automation runs, in words', () => {
     expect(knownDefinition(definition())).toEqual(definition())
   })
 
-  it('offers running as pull requests come in after the times, saying each run is then a review, and tells it from any time', () => {
+  it('offers running as pull requests come in after the times, and tells it from any time', () => {
     const coming = { every: 'pullRequest' } as const
-    expect(whenChoices(FIRST).at(-1)).toEqual({ value: 'pullRequest', label: 'As pull requests come in', hint: 'Reviews each one' })
+    expect(whenChoices(FIRST).at(-1)).toEqual({ value: 'pullRequest', label: 'As pull requests come in' })
     expect(whenWords(coming)).toBe('As pull requests come in')
     expect(whenValueOf(coming)).toBe('pullRequest')
     expect(scheduleOf('pullRequest', FIRST)).toEqual(coming)
@@ -247,7 +247,7 @@ describe('where an automation stands', () => {
       tone: 'quiet',
       paused: false,
       words: 'Watching',
-      status: 'Watching for new pull requests',
+      status: 'Watching',
       dot: 'on',
     })
     expect(standingOf({ ...coming, state: 'paused', pausedBy: 'person' }, false, NOON)).toMatchObject({ words: 'Paused' })

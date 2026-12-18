@@ -56,8 +56,8 @@ export const FIRST_SCHEDULE: Schedule = { every: 'week', days: WEEKDAYS, at: '09
 /** Not at a time: each pull request as it comes in, each run a review of one. */
 export const AS_THEY_COME: Schedule = { every: 'pullRequest' }
 
-/** The When menu's choice after its times: as pull requests come in, saying that a run is then a review of each. */
-const COMING = { value: 'pullRequest', label: scheduleWords(AS_THEY_COME), hint: text.reviewsEach, schedule: AS_THEY_COME }
+/** The When menu's choice after its times: as pull requests come in. */
+const COMING = { value: 'pullRequest', label: scheduleWords(AS_THEY_COME), schedule: AS_THEY_COME }
 
 /** Every choice the When menu offers. */
 const CHOICES = [...PRESETS, COMING]
@@ -91,12 +91,10 @@ export const whenWords = (schedule: HeardSchedule): string =>
     : text.unknownSchedule
 
 /** The When menu's choices: the presets, the one it is on where it is none of them, then as pull requests come in. */
-export const whenChoices = (
-  schedule: HeardSchedule,
-): ReadonlyArray<{ readonly value: string; readonly label: string; readonly hint?: string }> => [
+export const whenChoices = (schedule: HeardSchedule): ReadonlyArray<{ readonly value: string; readonly label: string }> => [
   ...PRESETS.map(({ value, label }) => ({ value, label })),
   ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: whenWords(schedule) }] : []),
-  { value: COMING.value, label: COMING.label, hint: COMING.hint },
+  { value: COMING.value, label: COMING.label },
 ]
 
 /** Its definition as the window sends it back, whole: none on a schedule it doesn't know, which a change would put another in place of. */
@@ -296,7 +294,7 @@ export const standingOf = (one: HeardAutomationSummary, allPaused: boolean, now:
       status: text.runsNext(dayAhead(new Date(one.nextAt), now), clockOf(new Date(one.nextAt))),
       dot: 'on',
     }
-  if (comesIn(one.schedule)) return { tone: 'quiet', paused: false, words: text.watching, status: text.watchingFor, dot: 'on' }
+  if (comesIn(one.schedule)) return { tone: 'quiet', paused: false, words: text.watching, status: text.watching, dot: 'on' }
   return { tone: 'quiet', paused: false, words: text.on, status: text.on, dot: 'on' }
 }
 

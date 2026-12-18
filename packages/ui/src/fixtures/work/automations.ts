@@ -79,7 +79,7 @@ export const PROPOSED: AutomationTile = {
   runs: [],
 }
 
-/** One that runs as pull requests come in, a review of each, found within a few minutes: no next time, it watches. */
+/** One that runs as pull requests come in, a review of each: no next time, it watches. */
 export const AS_THEY_COME: AutomationTile = {
   id: 'auto_coming',
   name: 'Review as they come',
