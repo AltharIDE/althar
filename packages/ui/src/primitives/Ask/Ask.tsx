@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
+import { words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -92,7 +94,7 @@ export function AskAnswered({
   children,
   detail,
   onUndo,
-  undo = 'Undo',
+  undo = words.kit.primitives.ask.undo,
   focusOnMount = false,
   className,
   ...rest

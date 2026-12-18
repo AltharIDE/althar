@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -11,12 +13,9 @@ import s from './AppVersion.module.css'
  * in the browser. Without either, the version alone.
  */
 
-export interface AppVersionText {
-  name: (version: string) => string
-  notes: string
-}
+export type AppVersionText = Words['kit']['setup']['appVersion']
 
-export const appVersionText: AppVersionText = { name: (version) => `Althar ${version}`, notes: 'What’s new' }
+export const appVersionText: AppVersionText = words.kit.setup.appVersion
 
 export type AppVersionProps = RootProps<
   'span',

@@ -5,7 +5,6 @@ import {
   type AgentStatus,
   type CoordinatorSnapshot,
   type Draft,
-  PAGE,
   type PlanStep,
   type ProjectList,
   type ProjectWorker,
@@ -15,11 +14,12 @@ import {
   type ThreadItem,
   type FieldAnswer,
   type WorksIn,
+  PAGE,
   refusedAs,
+  touches,
 } from '@althar/contracts'
 
 import { messageOf, type RunRef } from '../../data/client'
-import { AUTOMATIONS, CARDS } from '../../data/feed'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
@@ -139,7 +139,7 @@ export interface ProjectModel {
   readonly holdPlan: (planId: string) => Promise<void>
   /** Where a planned task runs once it starts: whether that went through. */
   readonly placePlan: (planId: string, workerId: string | null, chosenAt?: number) => Promise<boolean>
-  readonly holdDraft: (threadId: string, key: string) => Promise<void>
+  readonly holdDraft: (threadId: string, key: string, taskId?: string) => Promise<void>
   /** Stops a command a task's lead left running, which keeps a place the waiting plans wait for. */
   readonly stopBackground: (threadId: string, id: string) => Promise<void>
   readonly changePlan: (
@@ -201,6 +201,7 @@ export const useProject = (projectId: string): ProjectModel => {
     thread,
     threadId,
     head: () => client.getCoordinator({ projectId, limit: 0 }),
+    // Its view's earlier items, read a page at a time of its own: the store holds the thread's newest, cut nowhere.
     page: (before) => client.getCoordinator({ projectId, before, limit: PAGE }),
     version: (snapshot) => snapshot.view.version,
     view: (snapshot) => snapshot.view,
@@ -223,11 +224,16 @@ export const useProject = (projectId: string): ProjectModel => {
         void readWhole()
         return true
       }
-      if (event.aggregateType === 'connection') return 'head'
-      // A card shows a task that moves in threads of its own: a change to any task of the project reads the cards again.
-      if (event.projectId === projectId && CARDS.has(event.aggregateType)) return 'task'
-      // An automation's cards say where it stands, as it changes or runs.
-      if (event.projectId === projectId && AUTOMATIONS.has(event.aggregateType)) return 'automation'
+      // What moves every coordinator's head, what is connected, and this one's, the project itself, as every thread of it
+      // says (its name, its rules, what it runs); its cards, which move as their tasks and automations do in threads of
+      // their own, are the store's, which has them as they move.
+      if (
+        touches(event).some(
+          (place) =>
+            (place.place === 'coordinator' && place.projectId === null) || (place.place === 'threads' && place.projectId === projectId),
+        )
+      )
+        return 'head'
       return undefined
     },
     pickStarts: false,
@@ -400,8 +406,8 @@ export const useProject = (projectId: string): ProjectModel => {
       return placed
     },
     // Shown held at once by its card, which shows it as it was again where this fails, with the line saying why.
-    holdDraft: (threadId, key) =>
-      client.holdDraft({ threadId, key }).catch((failure: unknown) => {
+    holdDraft: (threadId, key, taskId) =>
+      client.holdDraft({ threadId, key, ...(taskId === undefined ? {} : { taskId }) }).catch((failure: unknown) => {
         fail(failure)
         throw failure
       }),

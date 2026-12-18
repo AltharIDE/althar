@@ -17,6 +17,7 @@ const profile = () => mkdtempSync(join(tmpdir(), 'althar-preferences-'))
 describe('the app’s preferences kept in the profile', () => {
   it('start awake while plugged in, every notification on, the count on, silent with no sound to go back to, the first editor found, the load in the bar, usage data and crash reports on, light or dark as the system is, not opening at login, letting the command line in, thread links opening beside the conversation, and pages keeping cookies until their task is done', async () => {
     expect(await readAppPreferences(profile())).toEqual({
+      language: 'system',
       keepAwake: true,
       awakeOnBattery: false,
       editor: null,
@@ -230,7 +231,7 @@ describe('what the person is told', () => {
     expect(tells('stopped', only('notifyReady'))).toBe(false)
     expect(tells('call', only('notifyCalls'))).toBe(true)
     expect(tells(undefined, only('notifyCalls'))).toBe(true)
-    // A kind a newer home nudges about, which this Althar reads as unknown, it tells as a call.
+    // A kind a newer workspace nudges about, which this Althar reads as unknown, it tells as a call.
     expect(tells('unknown', only('notifyCalls'))).toBe(true)
     expect(tells('call', only('notifyStopped'))).toBe(false)
   })

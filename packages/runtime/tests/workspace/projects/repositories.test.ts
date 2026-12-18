@@ -117,11 +117,25 @@ describe('opening a folder', () => {
       assert.deepStrictEqual((yield* projects.read(folder)).project, { id: opened.projectId, name: basename(folder) })
       // One of its repositories, opened alone, is a project of its own.
       assert.notStrictEqual((yield* open(join(folder, 'api'))).projectId, opened.projectId)
-      // Once archived, the project lets go of its folder: opened again, it's a new one.
+      // Once removed from Althar, opened again, it comes back as it was, whatever the person kept this time.
       yield* sql`UPDATE projects SET archived_at = '2026-10-05T00:00:00.000Z' WHERE id = ${opened.projectId}`
-      const afresh = yield* open(folder, [join(folder, 'api')])
-      assert.notStrictEqual(afresh.projectId, opened.projectId)
-      assert.deepStrictEqual((yield* projects.read(folder)).project, { id: afresh.projectId, name: basename(folder) })
+      // Read before it is opened, it says which comes back, so the window can say so.
+      const before = yield* projects.read(folder)
+      assert.isNull(before.project)
+      assert.deepStrictEqual(before.removed, { id: opened.projectId, name: basename(folder) })
+      const back = yield* open(folder, [join(folder, 'api')])
+      assert.strictEqual(back.projectId, opened.projectId)
+      const after = yield* projects.read(folder)
+      assert.deepStrictEqual(after.project, { id: opened.projectId, name: basename(folder) })
+      assert.isUndefined(after.removed)
+      const kept = yield* sql<{ slug: string }>`
+        SELECT slug FROM repository_bindings WHERE project_id = ${opened.projectId} ORDER BY created_at, rowid`
+      assert.deepStrictEqual(kept, [{ slug: 'api' }, { slug: 'web' }])
+      // One known by its repository's root alone, as one opened before folders were kept is, comes back by it.
+      const docs = yield* open(join(folder, 'docs'))
+      yield* sql`DELETE FROM project_folders WHERE project_id = ${docs.projectId}`
+      yield* sql`UPDATE projects SET archived_at = '2026-10-05T00:00:00.000Z' WHERE id = ${docs.projectId}`
+      assert.strictEqual((yield* open(join(folder, 'docs'))).projectId, docs.projectId)
       // Every one found, unless the person said which.
       const all = folderOf('one', 'two')
       const both = yield* open(all)
@@ -175,7 +189,7 @@ describe('a task of several repositories', () => {
       const task = yield* createTask(opened.projectId, ['web', 'API'])
       const sql = yield* SqlClient.SqlClient
       const worktrees = yield* sql<{ path: string; branch: string }>`
-        SELECT w.path, w.branch FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+        SELECT w.path, w.branch FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       assert.deepStrictEqual(
         worktrees.map((worktree) => basename(worktree.path)),
@@ -238,7 +252,7 @@ describe('a task of several repositories', () => {
         draft: true,
         repositories: ['api', 'web'],
       })
-      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`) {
+      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')
         git(worktree.path, 'commit', '-q', '-m', 'Retry')
@@ -291,7 +305,7 @@ describe('a task of several repositories', () => {
         draft: true,
         repositories: ['api', 'web'],
       })
-      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`) {
+      for (const worktree of yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')
         git(worktree.path, 'commit', '-q', '-m', 'Retry')
@@ -451,7 +465,7 @@ describe('a task of several repositories', () => {
         repositories: ['api', 'web'],
       })
       const worktrees = yield* sql<{ path: string }>`
-        SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       for (const worktree of worktrees) {
         writeFileSync(join(worktree.path, 'retry.txt'), 'retry\n')
         git(worktree.path, 'add', '.')

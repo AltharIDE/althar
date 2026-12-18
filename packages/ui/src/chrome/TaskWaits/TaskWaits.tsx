@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { BlockerStands, TaskStatus } from '../../foundations/vocabulary'
 import { blockerStandsText } from '../../foundations/vocabularyText'
@@ -38,37 +40,9 @@ export interface WaitedByTask {
   onOpen?: () => void
 }
 
-export interface TaskWaitsText {
-  /** The list's name, where it waits, and where only others wait for it. */
-  title: string
-  waitedTitle: string
-  waitsFor: string
-  then: string
-  waitedBy: string
-  stands: Record<BlockerStands, string>
-  stopWaiting: string
-  stopWaitingFor: (title: string) => string
-  reopen: string
-  reopenOf: (title: string) => string
-  startNow: string
-  /** The part on a task others wait for: by name with one, a count with more. */
-  waitsForThis: (count: number, title: string) => string
-}
+export type TaskWaitsText = Words['kit']['chrome']['taskWaits'] & { stands: Record<BlockerStands, string> }
 
-export const taskWaitsText: TaskWaitsText = {
-  title: 'What this waits for',
-  waitedTitle: 'What waits for this',
-  waitsFor: 'Waits for',
-  then: 'Then',
-  waitedBy: 'Waiting for this',
-  stands: blockerStandsText,
-  stopWaiting: 'Stop waiting',
-  stopWaitingFor: (title) => `Stop waiting for ${title}`,
-  reopen: 'Reopen',
-  reopenOf: (title) => `Reopen ${title}`,
-  startNow: 'Start now, without waiting',
-  waitsForThis: (count, title) => (count === 1 ? `${title} waits for this` : `${count} wait for this`),
-}
+export const taskWaitsText: TaskWaitsText = { ...words.kit.chrome.taskWaits, stands: blockerStandsText }
 
 function BlockerGlyph({ stands }: { stands: BlockerStands }) {
   switch (stands) {

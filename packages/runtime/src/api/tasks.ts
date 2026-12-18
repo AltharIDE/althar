@@ -14,12 +14,14 @@ import { Queries } from '../read/queries/queries'
 import { Busy } from '../workflow/busy/busy'
 import { Setups } from '../workspace/launches/setups'
 import { TaskActions } from '../coordinator/taskActions'
-import { shelve } from '../workspace/tasks/scratch'
+import { Shelves } from '../workflow/tasks/shelves'
 import { FastLane } from '../workflow/reviews/fastLane'
 import { Plans } from '../workflow/plans/plans'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { upNextMove } from '../workflow/busy/upNextMoves'
+import { NotFound } from '../kit/errors/errors'
+import { timestamp } from '../store/records/records'
 import { issuesOf, requestOf, type ApiKit } from './kit'
 
 /**
@@ -34,6 +36,7 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
     const plans = yield* Plans
     const fastLane = yield* FastLane
     const runs = yield* Runs
+    const shelves = yield* Shelves
     const tasks = yield* Tasks
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
@@ -134,10 +137,23 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
             }),
           ),
         ),
+      // A pin is the person's own mark, theirs alone: pinned twice it stays as first pinned, and unpinned it is gone.
+      PinTask: ({ commandId, taskId, pinned }) =>
+        api(
+          Effect.gen(function* () {
+            const said = yield* envelope('task.pin', { taskId, pinned }, commandId)
+            const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+            if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
+            if (!pinned) return yield* sql`DELETE FROM pins WHERE actor_id = ${said.actorId} AND task_id = ${taskId}`.pipe(Effect.asVoid)
+            yield* sql`INSERT INTO pins ${sql.insert({ actorId: said.actorId, taskId, projectId: task.projectId, pinnedAt: yield* timestamp })}
+              ON CONFLICT (actor_id, task_id) DO NOTHING`
+          }),
+        ),
+      GetPins: ({ projectId }) => api(queries.pins(actorId, projectId)),
       ShelveTask: ({ commandId, taskId, shelf }) =>
         api(
           Effect.flatMap(envelope('task.shelve', { taskId, shelf }, commandId), (said) =>
-            Effect.provideContext(shelve(taskId, shelf, said.actorId), folderStore).pipe(
+            shelves.shelve({ taskId, shelf, envelope: said }).pipe(
               // An aside made a task is work now: its copy, never set up as an aside, is set up behind, before its next turn.
               Effect.andThen(shelf === null ? setups.begin(taskId) : Effect.void),
             ),

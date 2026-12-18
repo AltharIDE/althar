@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
-import { configureWorkers, openWorkerStore, workerCertificate } from '@althar/runtime/workerHome'
+import { configureWorkers, openWorkerStore, workerCertificate } from '@althar/runtime/workerWorkspace'
 import { removeTreeSync } from '@althar/testing'
 import { Effect } from 'effect'
 import { vi } from 'vitest'
 
 import { AgentRunOutcome, type AgentWorkerHello } from '../../../../packages/worker-protocol/src/index.ts'
+import { withWorkerLeavingGrace } from '../../../../packages/worker-protocol/src/agentRuns/agentRuns.ts'
 import { testAgentWorker } from '../../../../packages/worker-protocol/integration/workerAgentClient'
 import { workerCertificates } from '../../../../packages/worker-protocol/integration/workerCertificates'
 import { workersForProfile } from '../../src/runtime/workers'
@@ -18,7 +19,13 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  // A worker of version 1: each stream a connection of its own.
+  connectionId: '',
+  fetchesFromCodeHost: false,
+  keepsTaskFolders: false,
   moreDetached: false,
+  takesNamedRelease: false,
+  bringsHome: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -39,6 +46,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
       folderRuns: false,
       refPuts: false,
       keptHelpers: false,
+      fileParts: false,
       projectId,
       providerId: 'codex',
       workspaceSetup: false,
@@ -78,10 +86,10 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
         certificate: certificates('home.pem'),
         key: certificates('home.key'),
       })
-      const homeId = 'home_' + '1'.repeat(32)
+      const workspaceId = 'home_' + '1'.repeat(32)
       const projectId = 'proj_' + '2'.repeat(32)
       const workerId = yield* Effect.promise(async () => {
-        const ledger = await openWorkerStore(paths.profile, homeId, Date.now)
+        const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
         try {
           return ledger.enroll(await workerCertificate(certificates('enrolled.pem')), projectId)
         } finally {
@@ -89,11 +97,16 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
         }
       })
       const changes: string[] = []
+      // A worker is said gone once it hasn't come back for a while: a short while here.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => withWorkerLeavingGrace(50)),
+        (restore) => Effect.sync(restore),
+      )
       const home = yield* workersForProfile(paths, (outcome) => void changes.push(outcome))
       assert.deepStrictEqual(home.execution.list(projectId), [])
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const port = yield* home.listen(homeId)
+          const port = yield* home.listen(workspaceId)
           if (port === undefined) throw new Error('The configured listener should open a port')
           yield* Effect.scoped(
             Effect.gen(function* () {
@@ -123,7 +136,7 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
   ),
 )
 
-it.live('reconciles the run a worker was left holding when the home restarted, so the worker holds no finished task', () =>
+it.live('reconciles the run a worker was left holding when the workspace restarted, so the worker holds no finished task', () =>
   Effect.scoped(
     Effect.gen(function* () {
       const root = mkdtempSync(join(tmpdir(), 'althar-desktop-worker-'))
@@ -140,23 +153,23 @@ it.live('reconciles the run a worker was left holding when the home restarted, s
         certificate: certificates('home.pem'),
         key: certificates('home.key'),
       })
-      const homeId = 'home_' + '1'.repeat(32)
+      const workspaceId = 'home_' + '1'.repeat(32)
       const projectId = 'proj_' + '2'.repeat(32)
-      const workspaceId = 'ws_' + '4'.repeat(32)
+      const folderId = 'ws_' + '4'.repeat(32)
       const runId = 'war_' + '5'.repeat(32)
       const workerId = yield* Effect.promise(async () => {
-        const ledger = await openWorkerStore(paths.profile, homeId, Date.now)
+        const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
         try {
           return ledger.enroll(await workerCertificate(certificates('enrolled.pem')), projectId)
         } finally {
           ledger.close()
         }
       })
-      // The worker connects once, so the home knows its journal; then the home goes with a task's run there under way.
+      // The worker connects once, so the workspace knows its journal; then the workspace goes with a task's run there under way.
       yield* Effect.scoped(
         Effect.gen(function* () {
           const home = yield* workersForProfile(paths)
-          const port = yield* home.listen(homeId)
+          const port = yield* home.listen(workspaceId)
           if (port === undefined) throw new Error('The configured listener should open a port')
           const worker = yield* Effect.acquireRelease(
             Effect.sync(() => testAgentWorker(port, certificates)),
@@ -166,24 +179,24 @@ it.live('reconciles the run a worker was left holding when the home restarted, s
         }),
       )
       yield* Effect.promise(async () => {
-        const ledger = await openWorkerStore(paths.profile, homeId, Date.now)
+        const ledger = await openWorkerStore(paths.profile, workspaceId, Date.now)
         try {
-          assert.isTrue(ledger.agents.begin(workerId, { runId, projectId, providerId: 'codex', workspaceId }))
+          assert.isTrue(ledger.agents.begin(workerId, { runId, projectId, providerId: 'codex', folderId }))
         } finally {
           ledger.close()
         }
       })
-      // Started again, the home has the run outstanding: the worker holds that task's workspace, though nothing of it runs.
+      // Started again, the workspace has the run outstanding: the worker holds that task's folder, though nothing of it runs.
       const home = yield* workersForProfile(paths)
-      const port = yield* home.listen(homeId)
+      const port = yield* home.listen(workspaceId)
       if (port === undefined) throw new Error('The configured listener should open a port')
-      assert.strictEqual(home.execution.enrolled?.()?.find((one) => one.workerId === workerId)?.workspaceId, workspaceId)
+      assert.strictEqual(home.execution.enrolled?.()?.find((one) => one.workerId === workerId)?.folderId, folderId)
       const worker = yield* Effect.acquireRelease(
         Effect.sync(() => testAgentWorker(port, certificates)),
         (worker) => Effect.sync(() => worker.close()),
       )
       assert.strictEqual((yield* Effect.promise(() => worker.hello(helloOf(workerId, projectId))))?.case, 'hello')
-      // The home asks it about that run as it connects, rather than leaving it held for good.
+      // The workspace asks it about that run as it connects, rather than leaving it held for good.
       const reconcile = yield* Effect.promise(() => worker.read())
       assert.strictEqual(reconcile?.case, 'reconcile')
       assert.strictEqual(reconcile?.case === 'reconcile' ? reconcile.value.runId : undefined, runId)
@@ -194,7 +207,7 @@ it.live('reconciles the run a worker was left holding when the home restarted, s
       yield* Effect.promise(() =>
         vi.waitFor(() => {
           const now = home.execution.enrolled?.()?.find((one) => one.workerId === workerId)
-          assert.isUndefined(now?.workspaceId)
+          assert.isUndefined(now?.folderId)
         }),
       )
     }),

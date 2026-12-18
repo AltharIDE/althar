@@ -12,7 +12,7 @@ import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Layer } from 'effect'
 
-import { initializeHome, serveHome, type HomeReady } from '../../src/home/home'
+import { initializeWorkspace, serveWorkspace, type WorkspaceReady } from '../../src/workspace/workspace'
 import { parseOptions } from '../../src/config/options'
 import { temporary } from '../support'
 
@@ -32,7 +32,7 @@ const portNumber = () =>
     })
   })
 
-it.live('uses real OpenSSH with pinned keys, preserves host state after disconnect and rejects changed host keys and homes', () =>
+it.live('uses real OpenSSH with pinned keys, preserves host state after disconnect and rejects changed host keys and workspaces', () =>
   Effect.scoped(
     Effect.gen(function* () {
       // This daemon uses only fixture keys. Container root ownership may be anonymized; StrictModes is off only on this isolated test daemon.
@@ -88,9 +88,9 @@ it.live('uses real OpenSSH with pinned keys, preserves host state after disconne
         ),
         agentConfigs: { homeDir: root, folder: join(root, 'agent-sync') },
       }
-      const initialized = yield* initializeHome(options, dependencies)
-      const ready = yield* Deferred.make<HomeReady>()
-      yield* Effect.forkScoped(serveHome(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies))
+      const initialized = yield* initializeWorkspace(options, dependencies)
+      const ready = yield* Deferred.make<WorkspaceReady>()
+      yield* Effect.forkScoped(serveWorkspace(options, (info) => Effect.asVoid(Deferred.succeed(ready, info)), dependencies))
       yield* Deferred.await(ready)
       for (const name of ['host-key', 'client-key', 'wrong-key'])
         execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(root, name)], {
@@ -144,11 +144,11 @@ it.live('uses real OpenSSH with pinned keys, preserves host state after disconne
       const status = yield* inspectSshHost(target, { environment: { PATH: '/usr/bin:/bin', HOME: root } }).pipe(
         Effect.mapError((error) => new Error(`${error.reason}\n${log}`)),
       )
-      assert.strictEqual(status.homeId, initialized.homeId)
+      assert.strictEqual(status.workspaceId, initialized.workspaceId)
       const connect = Effect.scoped(
         Effect.gen(function* () {
           const connection = yield* openSshConnection(
-            { ...target, homeId: initialized.homeId },
+            { ...target, workspaceId: initialized.workspaceId },
             { environment: { PATH: '/usr/bin:/bin', HOME: root } },
           )
           const { api, info } = yield* apiClient(connection)
@@ -165,7 +165,10 @@ it.live('uses real OpenSSH with pinned keys, preserves host state after disconne
       const connection = () =>
         Effect.gen(function* () {
           return yield* apiClient(
-            yield* openSshConnection({ ...target, homeId: initialized.homeId }, { environment: { PATH: '/usr/bin:/bin', HOME: root } }),
+            yield* openSshConnection(
+              { ...target, workspaceId: initialized.workspaceId },
+              { environment: { PATH: '/usr/bin:/bin', HOME: root } },
+            ),
           )
         })
       const task = yield* Effect.scoped(
@@ -204,12 +207,12 @@ it.live('uses real OpenSSH with pinned keys, preserves host state after disconne
           yield* api.StopSession({ commandId: `cmd_${'5'.repeat(32)}`, threadId: task.threadId })
         }),
       )
-      const wrongHome = yield* Effect.scoped(
+      const wrongWorkspace = yield* Effect.scoped(
         Effect.flip(
-          openSshConnection({ ...target, homeId: `home_${'9'.repeat(32)}` }, { environment: { PATH: '/usr/bin:/bin', HOME: root } }),
+          openSshConnection({ ...target, workspaceId: `home_${'9'.repeat(32)}` }, { environment: { PATH: '/usr/bin:/bin', HOME: root } }),
         ),
       )
-      assert.strictEqual(wrongHome.reason, 'HomeMismatch')
+      assert.strictEqual(wrongWorkspace.reason, 'HomeMismatch')
       writeFileSync(knownHosts, pinned('wrong-key'))
       const refused = yield* Effect.flip(inspectSshHost(target, { environment: { PATH: '/usr/bin:/bin', HOME: root } }))
       assert.strictEqual(refused.reason, 'SshHostKeyRejected')

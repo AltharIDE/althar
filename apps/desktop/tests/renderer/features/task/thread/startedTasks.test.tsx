@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -16,7 +16,7 @@ import { TaskThread } from '../../../../../src/renderer/features/task/thread/Tas
 import { PartsDrill } from '@althar/ui/chrome'
 import { TaskView } from '../../../../../src/renderer/features/task/TaskView'
 import { useTask } from '../../../../../src/renderer/features/task/useTask'
-import { agents, card, change, fakeClient, items, snapshot } from '../../../../fixtures'
+import { agents, card, change, changed, fakeClient, items, snapshot } from '../../../../fixtures'
 
 /*
  * A task a lead started shows live in its parent's thread (ADR-097): one chip
@@ -353,7 +353,7 @@ describe('in the parent’s own window', () => {
 
   it('keeps one chip as the board moves, from working to merged, where the window reads it again', async () => {
     let tasks = [child({ ...own, phase: 'running', kind: 'plain' })]
-    const { client } = fakeClient({
+    const { client, emit } = fakeClient({
       getThread: vi.fn(async () => parent),
       getBoard: vi.fn(async () => ({ cursor: 1, calls: [], settledTotal: 0, tasks })),
     })
@@ -364,8 +364,9 @@ describe('in the parent’s own window', () => {
       </ServicesProvider>,
     )
     const chip = await screen.findByRole('button', { name: /Working.*Review after merge/ })
+    // Its card changes as it merges: the store reads the board again.
     tasks = [child({ ...own, phase: 'settled', state: 'done', change: { ...passing, state: 'merged' } })]
-    await services.cache.invalidateQueries()
+    act(() => emit(changed('card', 'c1', 'thc1', parent.project.id)))
     await waitFor(() => expect(within(chip).getByText('Merged')).toBeTruthy())
     expect(screen.getByRole('button', { name: /Merged.*Review after merge/ })).toBe(chip)
     expect(screen.getAllByRole('button', { name: /Review after merge/ })).toHaveLength(1)

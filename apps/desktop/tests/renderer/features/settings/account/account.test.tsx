@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isoAfter } from '@althar/testing'
 
 import {
   type CloudAccount,
@@ -17,7 +18,7 @@ import type { Section } from '../../../../../src/renderer/features/settings/sett
 import { SettingsPage } from '../../../../../src/renderer/features/settings/SettingsPage'
 import { placeRows, wayRows } from '../../../../../src/renderer/shared/account/useCloudAccount'
 import { useStart } from '../../../../../src/renderer/features/start/useStart'
-import { fakeClient, fakeHost } from '../../../../fixtures'
+import { accountsOn, fakeClient, fakeHost } from '../../../../fixtures'
 import { withServices } from '../../../../render'
 
 const navigated = vi.hoisted(() => ({ to: [] as Array<unknown> }))
@@ -101,9 +102,22 @@ const signedIn = (overrides: Parameters<typeof fakeClient>[0] = {}) => {
 }
 
 describe('Settings › Your account', () => {
+  it('isn’t there while accounts are off, as a release has them: no card, no banner, and its address opens Agents', async () => {
+    const { client } = signedIn({
+      getCloudAccount: vi.fn(async () => ({ person: { ...MARA, deletion: { dueAt: isoAfter(30 * 24 * 3_600_000) } } })),
+    })
+    withServices(<Settings />, client, fakeHost())
+    expect(await screen.findByRole('heading', { name: 'Agents', level: 1 })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Mara Okafor|Sign in to Althar/ })).toBeNull()
+    expect(screen.queryByText(/deleted/)).toBeNull()
+    expect(client.getCloudAccount).not.toHaveBeenCalled()
+    expect(client.getCloudSignInWays).not.toHaveBeenCalled()
+    expect(client.getCloudPlaces).not.toHaveBeenCalled()
+  })
+
   it('is a card on top of the side, opening the whole account on one page', async () => {
     const { client } = signedIn()
-    withServices(<Settings first="agents" />, client, fakeHost())
+    withServices(<Settings first="agents" />, client, fakeHost(accountsOn()))
     const card = await screen.findByRole('button', { name: /Mara Okafor/ })
     expect(card.textContent).toContain('@mara')
     // Not in the list of sections: the card is where it opens.
@@ -127,7 +141,7 @@ describe('Settings › Your account', () => {
         throw codedError({ _tag: 'CloudRefused', why: 'handle_taken', handle: 'admin' })
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     const handle = await screen.findByRole('textbox', { name: 'Handle' })
     // One that can't be a handle is said as it is typed, and never sent.
     await userEvent.clear(handle)
@@ -142,7 +156,7 @@ describe('Settings › Your account', () => {
 
   it('signs this computer out at once, and offers signing in again', async () => {
     const { client } = signedIn()
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     const here = await screen.findByText('Mara’s MacBook Pro')
     await userEvent.click(within(here.closest('div')!.parentElement!).getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { name: 'Sign in to Althar' })).toBeTruthy()
@@ -163,7 +177,7 @@ describe('Settings › Your account', () => {
         kept.account = { person: MARA }
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete your Althar account?' })
     expect(within(dialog).getByText(/@mara/)).toBeTruthy()
@@ -191,7 +205,7 @@ describe('Settings › Your account', () => {
         throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'More for iCloud Keychain' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
     expect(await screen.findByText(/Sign in again, and it’s deleted once you have/)).toBeTruthy()
@@ -210,7 +224,7 @@ describe('Settings › Your account', () => {
         return { dueAt: '2026-11-05T10:00:00.000Z' }
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
     const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
@@ -230,7 +244,7 @@ describe('Settings › Your account', () => {
         throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
     const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
@@ -244,7 +258,7 @@ describe('Settings › Your account', () => {
 
   it('deletes nothing where another account signed in while its dialog was open', async () => {
     const { client, emit } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     expect(within(screen.getByRole('dialog')).getByText(/@mara/)).toBeTruthy()
     // A sign-in finished meanwhile, as Lena, and the runtime says the account changed: the dialog asked of Mara's
@@ -260,7 +274,7 @@ describe('Settings › Your account', () => {
     const { client } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
     const { id: _id, ...unnamed } = MARA
     kept.account = { person: unnamed }
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     expect(await screen.findByText('Althar is still reading which account this is. Try again in a moment.')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -277,7 +291,7 @@ describe('Settings › Your account', () => {
         throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
     const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
@@ -297,7 +311,7 @@ describe('Settings › Your account', () => {
         throw codedError({ _tag: 'CloudRefused', why: 'unreachable' })
       }),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     expect(await screen.findByText('Althar couldn’t reach Althar Cloud. Check your connection, and try again.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { name: 'Sign in to Althar' })).toBeTruthy()
@@ -311,7 +325,7 @@ describe('Settings › Your account', () => {
         ended: { why: 'elsewhere' as const, person: MARA, at: '2026-12-06T09:00:00.000Z', aside: false },
       })),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     expect(await screen.findByRole('heading', { name: 'You were signed out from elsewhere' })).toBeTruthy()
     expect(screen.getByText('Your projects here still work.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
@@ -356,7 +370,7 @@ describe('the picture', () => {
       })),
       removeCloudPicture: vi.fn(async () => MARA),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await screen.findByRole('textbox', { name: 'Name' })
     await choose('first.png')
     await choose('second.png')
@@ -382,7 +396,7 @@ describe('the picture', () => {
           new Promise<CloudPerson>((resolve) => answers.push(() => resolve({ ...MARA, picture: `data:image/png;base64,${bodyBase64}` }))),
       ),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await screen.findByRole('textbox', { name: 'Name' })
     // A is read and being sent; B can't be read; then C is chosen and read.
     await choose('a.png')
@@ -409,7 +423,7 @@ describe('the picture', () => {
           new Promise<CloudPerson>((resolve) => answers.push(() => resolve({ ...MARA, picture: `data:image/png;base64,${bodyBase64}` }))),
       ),
     })
-    withServices(<Settings />, client, fakeHost())
+    withServices(<Settings />, client, fakeHost(accountsOn()))
     await screen.findByRole('textbox', { name: 'Name' })
     await choose('first.png')
     await act(async () => reads[0]?.())
@@ -452,7 +466,7 @@ describe('Sign in again, from the window’s bar', () => {
     let confirmed = false
     const { client } = signedIn({ ...signingIn(() => (confirmed ? MARA : null)) })
     kept.account = { person: null, ended: { why: 'ran_out', person: MARA, at: '2026-12-06T09:00:00.000Z', aside: false } }
-    withServices(<Asked />, client, fakeHost())
+    withServices(<Asked />, client, fakeHost(accountsOn()))
     expect(await screen.findByText('Waiting for your browser')).toBeTruthy()
     expect(taken).toEqual(['althar'])
     confirmed = true
@@ -475,7 +489,7 @@ describe('the window’s line for a sign-in that ended', () => {
       })),
       putCloudEndingAside: vi.fn(async () => undefined),
     })
-    withServices(<SignedOutLine />, client, fakeHost())
+    withServices(<SignedOutLine />, client, fakeHost(accountsOn()))
     expect(await screen.findByText('Your Althar sign-in ran out')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     expect(navigated.to).toEqual([{ to: '/settings/$section', params: { section: 'account' }, search: { signIn: 'althar' } }])

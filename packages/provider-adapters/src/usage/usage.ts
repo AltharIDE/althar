@@ -250,6 +250,9 @@ export interface CopilotQuota {
   readonly quotaSnapshots: Readonly<Record<string, CopilotQuotaSnapshot | undefined>>
 }
 
+/** How far ahead of its reading Copilot's reset date must be to be one. */
+const COPILOT_RESET_AHEAD = 60 * 60_000
+
 /**
  * What `account.getQuota` answered, as the account's usage: its premium requests, which a Copilot CLI turn draws on, as
  * the month they reset after. The share used is from the requests made of those the plan gives, or else from the share
@@ -280,7 +283,9 @@ export const copilotUsage = (result: unknown, now: Date): UsageRead => {
     if (quota.resetDate !== null && quota.resetDate !== undefined) {
       const at = typeof quota.resetDate === 'string' ? Date.parse(quota.resetDate) : Number.NaN
       if (Number.isNaN(at)) throw new Unrecognized('a reset date that is no date')
-      resetsAt = new Date(at).toISOString()
+      // Copilot's server gives when it fetched the quota here, not when it resets (github/copilot-sdk#2619), or 1970: kept,
+      // the month would count as reset the moment it was read. Only a date still well ahead is a reset.
+      if (at > now.getTime() + COPILOT_RESET_AHEAD) resetsAt = new Date(at).toISOString()
     }
     return {
       kind: 'usage',

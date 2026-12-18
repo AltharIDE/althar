@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -24,23 +26,9 @@ export interface EdgeWork {
   held?: number
 }
 
-export interface EdgeSheetText {
-  waiting: (n: number) => string
-  /** The head, when nothing waits. */
-  rest: string
-  /** The way into the app. */
-  openApp: string
-  /** The foot: the work in progress, in one line. */
-  work: (work: EdgeWork) => string
-}
+export type EdgeSheetText = Words['kit']['home']['edgeSheet']
 
-export const edgeSheetText: EdgeSheetText = {
-  waiting: (n) => (n === 1 ? '1 needs you' : `${n} need you`),
-  rest: 'Nothing needs you',
-  openApp: 'Open Althar',
-  work: ({ inProgress, held = 0 }) =>
-    inProgress === 0 ? 'Nothing in progress' : [`${inProgress} in progress`, held > 0 && `${held} held`].filter(Boolean).join(' · '),
-}
+export const edgeSheetText: EdgeSheetText = words.kit.home.edgeSheet
 
 export type EdgeSheetProps = RootProps<
   'div',

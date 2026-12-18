@@ -180,11 +180,13 @@ describe('Settings, Dictation: the speech model', () => {
     const host = fakeDictation(state())
     show(host.dictation)
     expect(await screen.findByText(/Parakeet TDT 0.6B v3, 670 MB on disk/)).toBeTruthy()
-    expect(screen.getByText(/downloads it again/)).toBeTruthy()
+    // The rest of the row's line, under its ⓘ on the page.
+    await userEvent.hover(screen.getByRole('button', { name: 'More about speech model' }))
+    expect(await screen.findByText(/downloads it again/)).toBeTruthy()
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(host.dictation.remove).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText(/isn’t on this Mac. Dictating downloads it first/)).toBeTruthy()
+    expect(await screen.findByText(/isn’t on this Mac\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
   })
 

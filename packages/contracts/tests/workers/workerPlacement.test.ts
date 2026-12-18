@@ -31,18 +31,18 @@ const ready = {
 const worker = { workerId: `wrk_${'1'.repeat(32)}`, providers: ['codex'], busy: false, readiness: ready } satisfies ProjectWorker
 const modern = { ...worker, multiRepoProviders: ['codex'] }
 const capacity = { platform: 'linux', architecture: 'arm64', freeMemoryMib: 4096, freeDiskMib: 4096, cpuCores: 4 } as const
-const requirements = { repositoryCount: 1, homeOnly: false, readOnly: false }
+const requirements = { repositoryCount: 1, workspaceOnly: false, readOnly: false }
 
 describe('worker placement', () => {
-  it('keeps home-only, review and direct-checkout tasks at home', () => {
-    assert.strictEqual(workerPlanProblem(undefined, undefined, [lead]), 'Update the home to run this task on a worker.')
-    assert.strictEqual(workerPlanProblem({ ...requirements, homeOnly: true }, undefined, [lead]), 'This task runs on the home.')
+  it('keeps workspace-only, review and direct-checkout tasks on the workspace', () => {
+    assert.strictEqual(workerPlanProblem(undefined, undefined, [lead]), 'Update the workspace to run this task on a worker.')
+    assert.strictEqual(workerPlanProblem({ ...requirements, workspaceOnly: true }, undefined, [lead]), 'This task runs on the workspace.')
     assert.strictEqual(
       workerPlanProblem({ ...requirements, readOnly: true }, undefined, [lead]),
-      'Reviews of pull requests run on the home.',
+      'Reviews of pull requests run on the workspace.',
     )
     assert.strictEqual(workerPlanProblem(requirements, 'checkout', [lead]), 'Choose Worktree to run it on a worker.')
-    // The window says the home by its name.
+    // The window says the workspace by its name.
     assert.strictEqual(planUnfitWords({ kind: 'review' }, 'This Mac'), 'Reviews of pull requests run on This Mac.')
     assert.deepStrictEqual(workerPlanUnfit(requirements, 'checkout', [lead]), { kind: 'local' })
     assert.strictEqual(workerPlanProblem(requirements, undefined, [lead]), undefined)
@@ -104,10 +104,7 @@ describe('worker placement', () => {
     assert.deepStrictEqual(workerUnfit({ ...worker, signedIn: [] }, [lead]), { kind: 'signedOut', agentId: 'codex' })
     // Signed in, its sandbox fine, yet the agent itself couldn't start there: why, in its own words.
     const failing = { ...worker, readiness: { ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }] } }
-    assert.strictEqual(
-      workerProblem(failing, [lead]),
-      'The agent couldn’t start on Linux worker 111111. See Settings › Computers for details.',
-    )
+    assert.strictEqual(workerProblem(failing, [lead]), 'The lead’s agent couldn’t start on Linux worker 111111: Not logged in.')
     assert.deepStrictEqual(workerUnfit({ ...worker, readiness: { ...ready, agents: [] } }, [lead]), {
       kind: 'agentStarts',
       agentId: 'codex',
@@ -195,7 +192,7 @@ describe('worker placement', () => {
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, signedIn: [] }, [lead]),
-      'The agent is signed out on Build box. See Settings › Computers.',
+      'The lead’s agent isn’t signed in on Build box. Sign it in from its sheet in Settings › Computers.',
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, capacity: { ...capacity, freeDiskMib: 1024 } }, [lead]),
@@ -207,7 +204,7 @@ describe('worker placement', () => {
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, readiness: { sandbox: ready.sandbox, tools: ready.tools, models: [] } }, [lead]),
-      'This agent isn’t ready on Build box. See Settings › Computers.',
+      'Build box hasn’t started the lead’s agent once yet: it does as the agent signs in there.',
     )
     assert.isUndefined(workerProblem({ ...buildBox, signedIn: ['codex'] }, [lead]))
   })

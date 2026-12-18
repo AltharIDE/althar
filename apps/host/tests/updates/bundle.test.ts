@@ -85,7 +85,7 @@ describe('locked host dependency bundles', () => {
     pkg(root, '@agentclientprotocol/claude-agent-acp')
     pkg(root, '@agentclientprotocol/codex-acp')
     pkg(root, 'sharp')
-    // node-pty as npm leaves it on a Linux home: compiled into build/, beside node-gyp's link to Python and every
+    // node-pty as npm leaves it on a Linux workspace: compiled into build/, beside node-gyp's link to Python and every
     // other platform's prebuilds and Windows' ConPTY.
     const pty = pkg(root, 'node-pty')
     const others = ['darwin-arm64', 'win32-x64', 'linux-riscv64'].filter((name) => name !== `${process.platform}-${process.arch}`)
@@ -131,7 +131,7 @@ describe('locked host dependency bundles', () => {
       assembleBundle({ entry, node, version: '1.2.3', license: join(root, 'missing-license') }, join(temporary(), 'release')),
     ).rejects.toThrow()
   })
-  it('assembles a home’s release with no agent’s own program, and the sandbox’s tools where it carries the worker', async () => {
+  it('assembles a workspace’s release with no agent’s own program, and the sandbox’s tools where it carries the worker', async () => {
     const root = temporary()
     const entry = join(root, 'entry.js')
     const node = join(root, 'node/bin/node')
@@ -159,14 +159,14 @@ describe('locked host dependency bundles', () => {
     writeFileSync(join(root, 'althar-worker'), 'worker binary')
     for (const part of ['bin', 'licenses']) mkdirSync(join(root, 'tools', part), { recursive: true })
     writeFileSync(join(root, 'tools/bin/socat'), 'socat')
-    const home = join(temporary(), 'release')
-    await assembleBundle({ entry, node, version: '1.2.3' }, home)
+    const workspace = join(temporary(), 'release')
+    await assembleBundle({ entry, node, version: '1.2.3' }, workspace)
     // The adapters and their SDKs, and no program of an agent's own: each comes on first use.
     for (const kept of ['@agentclientprotocol/claude-agent-acp', '@anthropic-ai/claude-agent-sdk', '@openai/codex', 'sharp', 'node-pty'])
-      expect(existsSync(join(home, 'node_modules', kept)), kept).toBe(true)
+      expect(existsSync(join(workspace, 'node_modules', kept)), kept).toBe(true)
     for (const gone of [`@anthropic-ai/claude-agent-sdk-${system}`, `@openai/codex-${system}`])
-      expect(existsSync(join(home, 'node_modules', gone)), gone).toBe(false)
-    expect(existsSync(join(home, 'tools'))).toBe(false)
+      expect(existsSync(join(workspace, 'node_modules', gone)), gone).toBe(false)
+    expect(existsSync(join(workspace, 'tools'))).toBe(false)
     // Carrying the worker, its sandbox's bubblewrap and ripgrep are the release's own.
     const withWorker = join(temporary(), 'release')
     await assembleBundle(
@@ -177,7 +177,7 @@ describe('locked host dependency bundles', () => {
     expect(readFileSync(join(withWorker, 'tools/bin/rg'), 'utf8')).toBe('ripgrep')
     expect(existsSync(join(withWorker, 'node_modules', `@openai/codex-${system}`))).toBe(false)
   })
-  it('assembles a worker’s own release with its native program, its commands, its agents and its tools, and none of the home', async () => {
+  it('assembles a worker’s own release with its native program, its commands, its agents and its tools, and none of the workspace', async () => {
     const root = temporary()
     const entry = join(root, 'entry.js')
     const node = join(root, 'node/bin/node')
@@ -251,7 +251,8 @@ describe('locked host dependency bundles', () => {
       '@agentclientprotocol/codex-acp',
     )
     expect(JSON.parse(readFileSync(join(destination, 'package.json'), 'utf8'))).toMatchObject({ name: '@althar/worker-release' })
-    for (const home of ['dist/althar-host.js', 'node_modules/sharp']) expect(existsSync(join(destination, home)), home).toBe(false)
+    for (const workspace of ['dist/althar-host.js', 'node_modules/sharp'])
+      expect(existsSync(join(destination, workspace)), workspace).toBe(false)
     // Without its native program, its commands or its tools, it isn't a worker's release.
     for (const missing of ['worker', 'workerTools', 'workerEntry'] as const)
       await expect(assembleWorkerBundle({ ...source, [missing]: undefined }, join(temporary(), 'release'))).rejects.toThrow()

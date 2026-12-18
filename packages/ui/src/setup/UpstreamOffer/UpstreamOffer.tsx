@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import type { RootProps } from '../../lib/dom/props'
 import { AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
@@ -11,21 +13,9 @@ import s from './UpstreamOffer.module.css'
  * isn't made again, and the choice stays in the project's settings.
  */
 
-export interface UpstreamOfferText {
-  kicker: string
-  what: (upstream: string) => string
-  stays: string
-  accept: string
-  notNow: string
-}
+export type UpstreamOfferText = Words['kit']['setup']['upstreamOffer']
 
-export const upstreamOfferText: UpstreamOfferText = {
-  kicker: 'Push access',
-  what: (upstream) => `You can push to ${upstream} now. Push new tasks’ branches there instead of your fork?`,
-  stays: 'Pull requests already open stay on your fork.',
-  accept: 'Push there',
-  notNow: 'Not now',
-}
+export const upstreamOfferText: UpstreamOfferText = words.kit.setup.upstreamOffer
 
 export type UpstreamOfferProps = RootProps<
   'div',

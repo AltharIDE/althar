@@ -118,8 +118,8 @@ const MACHINE_CONFIG = ['HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG', 
 /**
  * The environment the registry's agent of this id would be launched with, from the same arguments, as `Agents.fromRegistry`
  * composes it: for one given its skills through it, as OpenCode is, so a test sees the registry's own setting in that
- * launch rather than a fake's. Only for a launch given skills, and in a home and a temporary folder of its own, removed
- * after: the registry reads the agent's config from the home and makes a folder in the temporary one.
+ * launch rather than a fake's. Only for a launch given skills, and in a workspace and a temporary folder of its own, removed
+ * after: the registry reads the agent's config from the workspace and makes a folder in the temporary one.
  */
 const launchedEnv = (agentId: string, cwd: string, env: Readonly<Record<string, string>>, options: SessionOptions | undefined) => {
   if (options?.skills === undefined || registry[agentId as AgentId]?.skills?.via.kind !== 'env') return undefined
@@ -178,7 +178,7 @@ export const definition = (
   // Claude Code's runs on Anthropic's and Codex on OpenAI's, as the registry says; OpenCode on whichever the person picks.
   ...(id === 'claude-code' ? { service: { name: 'Anthropic', url: 'https://api.anthropic.test' } } : {}),
   ...(id === 'codex' ? { service: { name: 'OpenAI', url: 'https://api.openai.test' } } : {}),
-  // Its status says the home it ran in: signed out, or paid per use, where the test names the agent or that home.
+  // Its status says the workspace it ran in: signed out, or paid per use, where the test names the agent or that workspace.
   signIn: {
     status: () => ({ command: 'sh', args: ['-c', 'printf %s "$FAKE_HOME"'] }),
     read: (output) => !signedOut.includes(id) && !signedOut.includes(output.trim()),
@@ -186,7 +186,7 @@ export const definition = (
     paidBy: (output) => (unsure.includes(id) ? undefined : perUse.includes(id) || perUse.includes(output.trim()) ? 'key' : 'plan'),
     endsAt: () => fakeSignInEnds.get(id),
     login: `fake-login ${id}`,
-    // Says which home it signed out of, in the file the test names.
+    // Says which workspace it signed out of, in the file the test names.
     logout: {
       // Fails where the test says so.
       run: () => ({
@@ -377,6 +377,8 @@ export const runtime = (
     /** How long a change's checks may run before it is the person's; 45 minutes unless a test says. */
     readonly checksStuck?: Duration.Duration
     readonly checksTold?: Duration.Duration
+    /** How long a lead holds back from failed checks while another agent is at work on its pull request; 20 minutes unless a test says. */
+    readonly othersWait?: Duration.Duration
     /** How long a publish step that may pass waits before it is tried again; none at all unless a test says. */
     readonly publishAgain?: Duration.Duration
     /** How long a task is under way after its agent went or its lead's turn ended; none at all unless a test says. */
@@ -421,7 +423,7 @@ export const runtime = (
     readonly onDevice?: RuntimeOptions['onDevice']
     /** The skills store; no run has Althar-selected skills without it. */
     readonly skills?: RuntimeOptions['skills']
-    /** The person's agents' settings, in a home of the test's own: none is read without it. */
+    /** The person's agents' settings, in a workspace of the test's own: none is read without it. */
     readonly agentConfigs?: RuntimeOptions['agentConfigs']
     /** The machine how many agents are at work at once comes from; a large one unless a test says, so no test waits on the Mac it runs on. */
     readonly busy?: BusyOptions
@@ -452,10 +454,12 @@ export const runtime = (
     readonly localEvery?: Duration.Duration
     /** Told each look for where something an agent left running answers from its port, to say what a test saw. */
     readonly serving?: RuntimeOptions['serving']
-    /** The home's workers, where a test places work on one; none unless it says. */
+    /** The workspace's workers, where a test places work on one; none unless it says. */
     readonly workers?: RuntimeOptions['workers']
     /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
     readonly release?: boolean
+    /** This computer as the person's own, which keeps a place for their chats with no project; none unless a test says. */
+    readonly ownComputer?: RuntimeOptions['ownComputer']
   } = {},
 ) =>
   Runtime.layer({
@@ -478,6 +482,7 @@ export const runtime = (
     checksAppear: more.checksAppear ?? Duration.zero,
     ...(more.checksStuck === undefined ? {} : { checksStuck: more.checksStuck }),
     ...(more.checksTold === undefined ? {} : { checksTold: more.checksTold }),
+    ...(more.othersWait === undefined ? {} : { othersWait: more.othersWait }),
     publishAgain: more.publishAgain ?? Duration.zero,
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
@@ -522,6 +527,7 @@ export const runtime = (
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
     ...(more.release === undefined ? {} : { release: more.release }),
+    ...(more.ownComputer === undefined ? {} : { ownComputer: more.ownComputer }),
   })
 
 /** A disk with half of its 1 TB free: room enough that no finished task's folder goes for want of space. */

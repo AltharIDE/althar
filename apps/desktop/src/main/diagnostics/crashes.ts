@@ -66,7 +66,7 @@ export const startCrashReports = ({ target, profile, install, ready, preferences
       user = undefined
     }
     return masker({
-      // The end-to-end tests give a home of their own, as the repositories found do; packaged builds leave this out.
+      // The end-to-end tests give a workspace of their own, as the repositories found do; packaged builds leave this out.
       home: (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_CODE_HOME) || homedir(),
       ...(user === undefined ? {} : { user }),
       device: hostname(),

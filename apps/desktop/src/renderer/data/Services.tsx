@@ -1,6 +1,6 @@
 import type { StartupStage } from '../../startup/startup'
-import type { HomesHost } from '../../homes/homes'
-import type { WorkersHost } from '../../homes/workers'
+import type { WorkspacesHost } from '../../workspaces/workspaces'
+import type { WorkersHost } from '../../workspaces/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
 
@@ -8,11 +8,13 @@ import type { CanvasDownload, CanvasDownloaded, DraftLink, WatchEvent } from '@a
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/preferences/appPreferences'
+import type { FeatureFlag, FeatureFlags } from '../../main/preferences/featureFlags'
 import type { Viewport } from '../../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../../overlay/ground'
 import type { DesktopChrome } from '../../main/windows/desktop'
+import type { PictureSaved } from '../../main/places/savePicture'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../../main/report/bundle'
 import type { UpdateGlance } from '../../main/updates/updates'
 
@@ -20,6 +22,7 @@ import type { Attached } from '../shared/items/files'
 import type { SlowFrames } from '../shared/window/frames'
 import type { Client } from './client'
 import type { Feed } from './feed'
+import type { Synced } from './synced'
 
 /*
  * What the view models reach through React: the runtime's client, the
@@ -101,9 +104,11 @@ export interface QuitHost {
 }
 
 /**
- * What the window's own buttons ask the main process to do where the system draws none (window-chrome).
+ * What the window's own buttons ask the main process to do where the system draws none (window-chrome); and `back`, a
+ * workspace's window giving its place back to the window parked behind it, the one it came from, or closing where none is
+ * (main/windows/windowPlaces.ts).
  */
-export type WindowAction = 'close' | 'minimize' | 'toggle-maximize'
+export type WindowAction = 'close' | 'minimize' | 'toggle-maximize' | 'back'
 
 /**
  * What only the app's main process can do. The window never handles a path:
@@ -197,6 +202,15 @@ export interface TaskFoldersHost {
   readonly show: () => Promise<void>
 }
 
+/** The feature flags as main holds them (`main/preferences/featureFlags`). */
+export interface FeaturesHost {
+  readonly now: () => FeatureFlags
+  /** Calls `listener` as one changes, in any window, until the returned function is called. */
+  readonly onChange: (listener: (flags: FeatureFlags) => void) => () => void
+  /** Turns one on or off, kept for the next launch: only in a build from source; a packaged app has no way to. */
+  readonly set?: (flag: FeatureFlag, on: boolean) => Promise<FeatureFlags>
+}
+
 /** The welcome's own milestones passed to main. */
 export type WelcomeMilestone =
   | [action: 'step', step: import('@althar/ui/screens').WelcomeStep]
@@ -210,7 +224,7 @@ export interface Host {
     readonly control: (task: string, action: 'pause' | 'resume' | 'stop') => Promise<boolean>
     readonly subscribe: (listener: (state: ComputerState) => void) => () => void
   }
-  readonly homes?: HomesHost
+  readonly workspaces?: WorkspacesHost
   /** Adding workers over SSH, and signing their agents in; none where this build can't, as a browser's can't. */
   readonly workers?: WorkersHost
   readonly saveWorkerSnapshot?: (request: { readonly projectId: string; readonly taskId: string }) => Promise<void>
@@ -219,10 +233,16 @@ export interface Host {
   readonly welcomeUsage?: (...milestone: WelcomeMilestone) => void
   /** The system Althar runs on: darwin, win32, linux; off a Mac the window's chrome is the app's own. */
   readonly platform: string
-  /** This app's version: on another computer's home, its runtime says the home's own, not this. */
+  /** This app's version: on another computer's workspace, its runtime says the workspace's own, not this. */
   readonly appVersion?: string
+  /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
+  readonly language?: () => string
+  /** The languages the person can choose, by tag, as main offers them; the locales there are without. */
+  readonly languages?: () => ReadonlyArray<string>
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
+  /** Work on main that isn't released yet, each off until it is (`main/preferences/featureFlags`); absent, all off. */
+  readonly features?: FeaturesHost
   /** The desktop the window sits on, and what it says of the window's own buttons and accent (`main/desktop`); absent where main said nothing, as on an edge page. */
   readonly chrome?: () => DesktopChrome | undefined
   /** Calls `listener` as the desktop changes them, until the returned function is called. */
@@ -233,6 +253,10 @@ export interface Host {
   readonly maximized: () => Promise<boolean>
   /** Calls `listener` as the window is maximized or restored, until the returned function is called. */
   readonly onMaximized: (listener: (maximized: boolean) => void) => () => void
+  /** Whether the window is in full screen now; absent where the host can't say, as on an edge page. */
+  readonly fullScreen?: () => Promise<boolean>
+  /** Calls `listener` as the window enters or leaves full screen, until the returned function is called. */
+  readonly onFullScreen?: (listener: (full: boolean) => void) => () => void
   /** Asks the person for a folder, for a project or an agent's account; its grant, or null when they cancel. */
   readonly pickFolder: (purpose?: 'project' | 'account') => Promise<string | null>
   /** Asks the person for folders for a new project, several at once; a grant for each, none when they cancel. */
@@ -271,10 +295,12 @@ export interface Host {
   readonly preferences: () => Promise<AppPreferences>
   /** Changes one, kept and acted on at once; all of them as they now stand. */
   readonly setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]) => Promise<AppPreferences>
-  /** Homes are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
+  /** Workspaces are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
   readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
+  /** Saves a picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), where the person chooses on this computer. */
+  readonly savePicture?: (address: string, name: string) => Promise<PictureSaved>
   /** The Mac's alert sounds a notification can play, by name; none off a Mac. */
   readonly sounds: () => Promise<ReadonlyArray<string>>
   /** Plays one of them once, so the person hears it. */
@@ -453,6 +479,8 @@ export interface Services {
   /** What the window has read, by key (`reads.ts`). */
   readonly cache: QueryClient
   readonly feed: Feed
+  /** What the window keeps of its workspace, current with it: what a board, Home and a thread show (`synced.ts`). */
+  readonly synced: Synced
 }
 
 const ServicesContext = createContext<Services | null>(null)

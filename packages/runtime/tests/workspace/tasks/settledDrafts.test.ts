@@ -74,6 +74,12 @@ describe('issue drafts a merged task left', () => {
       const [item] = yield* sql<{ id: string }>`
         SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'issue_draft' ORDER BY sequence LIMIT 1`
       assert.strictEqual(first?.itemId, item?.id)
+      // The window reads them on the project's own card, which a board's collection holds as its board's read has them.
+      const ownDrafts = Effect.map(queries.collections([{ key: { of: 'open', projectId } }]), ({ collections: [open] }) => {
+        const own = open?._tag === 'Range' ? open.members.find((one) => one.id === projectId) : undefined
+        return own?.kind === 'card' ? (own.drafts ?? []).map((one) => one.draft.title) : []
+      })
+      assert.deepStrictEqual(yield* ownDrafts, ['CI: Postgres is slow on the runner', 'Browser end-to-end tests'])
 
       // Filed from the list, it leaves it and the task's card; discarded, the other does too.
       // The task's card is worked out again as the change is recorded, as every card is: the board reads it back then.
@@ -100,6 +106,7 @@ describe('issue drafts a merged task left', () => {
       const after = cleared?.tasks.find((one) => one.taskId === taskId)
       assert.strictEqual(after?.phase, 'settled')
       assert.isUndefined(after?.draftsLeft)
+      assert.deepStrictEqual(yield* ownDrafts, [])
     }).pipe(Effect.provide(runtimeWith({ github, linear })))
   })
 })

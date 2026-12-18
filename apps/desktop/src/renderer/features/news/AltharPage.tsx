@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useEffect } from 'react'
 
 import { TaskHeader, TitleBar } from '@althar/ui/chrome'
@@ -20,16 +21,7 @@ import { useNews } from './useNews'
 
 export type View = 'new' | 'coming'
 
-const text = {
-  name: 'Althar',
-  upToDate: 'Up to date',
-  ready: (version: string) => `${version} is ready`,
-  views: 'View',
-  whatsNew: 'What’s new',
-  comingNext: 'Coming next',
-  /** The lead's pictures, by the site's name for each, under a title of their own. */
-  pictures: { home: 'Where the work runs now' } as Readonly<Record<string, string>>,
-} as const
+const text = words.app.projects.altharPage
 
 /** The releases listed at the page's foot; the site has the rest. */
 const LISTED = 6

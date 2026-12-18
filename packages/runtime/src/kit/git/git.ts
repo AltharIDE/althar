@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { copyFile, mkdtemp, readFile, stat } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, stat, utimes } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, posix, resolve, sep } from 'node:path'
 
@@ -115,6 +115,7 @@ const spawnGit = (
   input: string | undefined,
   first: boolean,
   base64 = false,
+  max = MAX_OUTPUT,
 ): {
   readonly result: Effect.Effect<GitProcessResult>
   readonly timeout: (milliseconds: number) => GitProcessResult
@@ -130,7 +131,7 @@ const spawnGit = (
     detached: process.platform !== 'win32',
     env: environmentIn(cwd, env),
     ...(input === undefined ? {} : { input }),
-    max: MAX_OUTPUT,
+    max,
     first,
     // A fetch or a push waits on the network, in a lane of its own: never what a read of the repository waits behind.
     network: reachesRemote(args),
@@ -243,9 +244,17 @@ export const gitExactly = (cwd: string, ...args: ReadonlyArray<string>): Effect.
 export const gitWithInput = (cwd: string, input: string, ...args: ReadonlyArray<string>): Effect.Effect<string, GitFailed> =>
   run(60_000, cwd, args, {}, false, input)
 
-/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. */
-export const blobBase64 = (cwd: string, object: string): Effect.Effect<string, GitFailed> =>
-  runProcess(60_000, cwd, ['cat-file', 'blob', object], {}, undefined, true).pipe(
+/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. `most` is how many bytes it may have, where it may have more than any other answer of git's. */
+export const blobBase64 = (cwd: string, object: string, most?: number): Effect.Effect<string, GitFailed> =>
+  runProcess(
+    60_000,
+    cwd,
+    ['cat-file', 'blob', object],
+    {},
+    undefined,
+    true,
+    most === undefined ? MAX_OUTPUT : Math.max(MAX_OUTPUT, Math.ceil(most / 3) * 4),
+  ).pipe(
     Effect.flatMap((result) =>
       result.error === null
         ? Effect.succeed(result.stdout)
@@ -384,11 +393,12 @@ const runProcess = (
   env: Readonly<Record<string, string>>,
   input: string | undefined,
   base64 = false,
+  max = MAX_OUTPUT,
 ): Effect.Effect<GitProcessResult> =>
   // What git says when asked straight out can't be looked at again without asking it again: an answer that waits on it isn't kept.
   Effect.flatMap(Effect.all([Untouched, Foreground, noteUnsure(`git ${args[0] ?? ''}`)]), ([aside, first]) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64)),
+      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64, max)),
       (running) =>
         Effect.race(
           running.result,
@@ -414,7 +424,12 @@ export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.
   })
 }
 
-/** A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own. */
+/**
+ * A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own.
+ * It keeps the index's own time. Git trusts a file whose size and times match what the index recorded, unless it was
+ * written in the same moment as the index (racily clean), when it reads it again: a copy made now would trust a file
+ * changed in that moment to the same size, as a checkout and an edit just after it do, and leave the edit out.
+ */
 const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const index = resolve(cwd, yield* git(cwd, 'rev-parse', '--git-path', 'index'))
@@ -422,10 +437,18 @@ const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
     return yield* Effect.tryPromise({
       try: async () => {
         const copy = join(await mkdtemp(join(tmpdir(), 'althar-index-')), 'index')
-        await copyFile(index, copy).catch((error: { readonly code?: string }) => {
+        try {
+          const { mtimeNs } = await stat(index, { bigint: true })
+          await copyFile(index, copy)
+          // A millisecond before it: a moment earlier only has git read a few more files again, a later one misses one, and
+          // Node writes a time through a float of seconds, a fraction of a microsecond off what it is asked (…002 as
+          // …002000093), which a git that compares nanoseconds would see.
+          const at = new Date(Number(mtimeNs / 1_000_000n) - 1)
+          await utimes(copy, at, at)
+        } catch (error) {
           // No index yet, as in a repository nothing was ever staged in: git reads none.
-          if (error.code !== 'ENOENT') throw error
-        })
+          if ((error as { readonly code?: string }).code !== 'ENOENT') throw error
+        }
         return copy
       },
       catch: (error) => new GitFailed({ args: [...args], cwd, stderr: String(error) }),
@@ -605,6 +628,30 @@ export const recommit = (cwd: string, record: CommitRecord, parents: ReadonlyArr
 /** The environment that signs git in to a remote by URL: the header goes through it, so it is in no process's arguments. */
 export const signedIn = (target: { readonly header: string | null }): Record<string, string> =>
   target.header === null ? {} : { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: target.header }
+
+/**
+ * The sign-in this computer's own git has for an HTTPS address, as its credential helpers give it (`gh auth setup-git`'s,
+ * the keychain's, Git Credential Manager's), never asking anyone: the header git would send with it, to lend a worker's
+ * git for one command. Null where it has none.
+ */
+export const gitSignInFor = (cwd: string, url: string): Effect.Effect<string | null> =>
+  Effect.gen(function* () {
+    const address = yield* Effect.try(() => new URL(url)).pipe(Effect.orElseSucceed(() => null))
+    if (address === null || address.protocol !== 'https:' || address.username !== '' || address.password !== '') return null
+    const asked = `protocol=https\nhost=${address.host}\npath=${address.pathname.replace(/^\//u, '')}\n\n`
+    const said = yield* run(15_000, cwd, ['-c', 'credential.interactive=false', 'credential', 'fill'], {}, false, asked).pipe(
+      Effect.orElseSucceed(() => ''),
+    )
+    const field = (name: string) =>
+      said
+        .split('\n')
+        .find((line) => line.startsWith(`${name}=`))
+        ?.slice(name.length + 1)
+    const username = field('username')
+    const password = field('password')
+    if (username === undefined || password === undefined || password === '') return null
+    return `Authorization: Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
+  })
 
 /** The commit a remote's branch is on, asked of the remote by URL, as a push would be: null where it has no such branch, or can't be asked. */
 export const remoteTip = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string) =>
@@ -889,17 +936,26 @@ const COMMON_DEFAULTS = ['main', 'master', 'trunk', 'develop']
  * The repository's default branch: what origin says (as git last saw it, or
  * by asking it), else the first of the usual names that exists here, else
  * `main`. Never the branch the person happens to have checked out, which may
- * be a feature branch the push rules would then protect instead.
+ * be a feature branch the push rules would then protect instead. A
+ * repository without that remote, as the place for chats with no project
+ * is, isn't asked over the network: an `ls-remote` waits for the window to
+ * open, and a project made at startup would wait for it forever.
  */
 export const defaultBranch = (cwd: string, remote = 'origin') =>
   git(cwd, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`).pipe(
     Effect.map((ref) => ref.slice(remote.length + 1)),
     Effect.catch(() =>
-      gitWithin(15_000, cwd, 'ls-remote', '--symref', remote, 'HEAD').pipe(
-        Effect.flatMap((output) => {
-          const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(output)?.[1]
-          return branch === undefined ? Effect.fail(new GitFailed({ args: ['ls-remote'], cwd, stderr: 'no HEAD' })) : Effect.succeed(branch)
-        }),
+      Effect.flatMap(git(cwd, 'remote'), (remotes) =>
+        remotes.split('\n').includes(remote)
+          ? gitWithin(15_000, cwd, 'ls-remote', '--symref', remote, 'HEAD').pipe(
+              Effect.flatMap((output) => {
+                const branch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(output)?.[1]
+                return branch === undefined
+                  ? Effect.fail(new GitFailed({ args: ['ls-remote'], cwd, stderr: 'no HEAD' }))
+                  : Effect.succeed(branch)
+              }),
+            )
+          : Effect.fail(new GitFailed({ args: ['remote'], cwd, stderr: `no ${remote}` })),
       ),
     ),
     Effect.catch(() =>
@@ -910,16 +966,30 @@ export const defaultBranch = (cwd: string, remote = 'origin') =>
     ),
   )
 
-/** Brings a remote branch up to date locally; false when that can't be done, as offline. */
+/**
+ * Brings a remote branch up to date locally, as `refs/remotes/<remote>/<branch>`; false when that can't be done, as
+ * offline. Named whole, so a branch the clone has never fetched lands there too, cut on the host a minute ago or outside
+ * what the clone's own fetch takes (a clone of one branch, or a remote added with one). FETCH_HEAD is left as it was,
+ * as these run in the person's own repository too, where theirs is.
+ */
 export const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote, branch).pipe(
+  gitWithin(
+    60_000,
+    cwd,
+    'fetch',
+    '--quiet',
+    '--no-tags',
+    '--no-write-fetch-head',
+    remote,
+    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
+  ).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
 
-/** Fetches every branch of a remote, quietly: false where it couldn't be reached. */
+/** Fetches every branch of a remote, quietly: false where it couldn't be reached. FETCH_HEAD is left as it was (`fetchBranch`). */
 export const fetchRemote = (cwd: string, remote: string) =>
-  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', remote).pipe(
+  gitWithin(60_000, cwd, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
@@ -1118,6 +1188,22 @@ export const isUnder = (cwd: string, commit: string, under: string): Effect.Effe
     (said) => said === true,
   )
 
+/**
+ * Whether `commit` is in `branch`: here, or as its remote has it, as last fetched (the branch it follows, else the remote's
+ * branch of that name). Merged on its host counts as merged, whether or not this Mac has pulled since: a host merges a
+ * pull request, or work goes up from another computer, and the person's own copy of the branch is behind until they pull.
+ * As T3 Code and Orca tell a worktree's work merged, by the remote's default branch, never by this copy alone.
+ */
+export const inBranchOrItsRemote = (cwd: string, commit: string, branch: string): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if (yield* isUnder(cwd, commit, `refs/heads/${branch}`)) return true
+    const followed = yield* gitOutcome(cwd, 'for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`)
+    const upstream = followed.code === 0 && followed.stdout.startsWith('refs/remotes/') ? followed.stdout : null
+    const remote = upstream === null ? yield* remoteOf(cwd, branch) : null
+    const theirs = upstream ?? (remote === null ? null : `refs/remotes/${remote}/${branch}`)
+    return theirs !== null && (yield* isUnder(cwd, commit, theirs))
+  }).pipe(Effect.orElseSucceed(() => false))
+
 /** How many commits `head` has that `base` doesn't: kept where both are ids and the history is whole. */
 export const countBetween = (cwd: string, base: string, head: string): Effect.Effect<number, GitFailed> => {
   const ask = commitsAhead(cwd, base, head)
@@ -1140,6 +1226,12 @@ export const onHead = (cwd: string, commit: string) =>
 
 /** Where Althar keeps, by branch, the commit it last pushed of it: evidence the branch is published that git's own refs don't have. */
 export const PUSHED = 'refs/althar/pushed/'
+
+/**
+ * Where Althar keeps, by branch, the head publishing found wholly in the branch it goes into, here or as its destination had it:
+ * that head has nothing of its own to merge, and a commit after it does.
+ */
+export const IN_TARGET = 'refs/althar/in-target/'
 
 /**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`

@@ -92,6 +92,11 @@ export interface HostConfig {
   readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
   readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
   readonly computerEnded?: (owner: ComputerOwner) => void
+  /**
+   * This computer is the person's own, theirs alone, so its home keeps a place for their chats with no project, which work
+   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud workspace.
+   */
+  readonly ownComputer?: { readonly name: string }
 }
 
 /**
@@ -115,7 +120,7 @@ export interface StoreConfig {
   readonly artifactsRoot?: string
 }
 
-/** Projects and tasks, their folders and setups, and other tools' work (the workspace's area). */
+/** Projects and tasks, their folders and setups, and other tools' work (the folder's area). */
 export interface WorkspaceConfig {
   /** Where task worktrees go: `<root>/<project>/<task>/<repository>` (ADR-006). */
   readonly worktreeRoot: string
@@ -133,11 +138,11 @@ export interface WorkspaceConfig {
 }
 
 /**
- * The agents: their accounts' homes, those Althar downloads, where they run, their skills and settings, their models,
+ * The agents: their accounts' workspaces, those Althar downloads, where they run, their skills and settings, their models,
  * usage and stderr (the agents' area).
  */
 export interface AgentsConfig {
-  /** Where the homes of accounts Althar makes go (ADR-012): `<root>/<account>`. Without it, it makes none. */
+  /** Where the workspaces of accounts Althar makes go (ADR-012): `<root>/<account>`. Without it, it makes none. */
   readonly accountsRoot?: string
   /** Where agents Althar downloads at the person's asking are kept (`agents/installs/installs.ts`): `<root>/<agent>`. Without it, it downloads none. */
   readonly agentsRoot?: string
@@ -166,11 +171,11 @@ export interface AgentsConfig {
    */
   readonly skills?: SkillsConfig
   /**
-   * The person's own agents' settings (ADR-097): the home their MCP servers
+   * The person's own agents' settings (ADR-097): the workspace their MCP servers
    * and skills are read from, which load in every role, and which sync keeps
    * the same; and Althar's folder for sync's record and the copies of the
    * files it changed. Without it, none is read or written: a test's runtime
-   * never touches the home it runs in.
+   * never touches the workspace it runs in.
    */
   readonly agentConfigs?: {
     readonly homeDir: string
@@ -201,7 +206,7 @@ export interface ConnectionsConfig {
   /** The public ids of Althar's apps registered with code hosts and trackers, for their browser sign-in. */
   readonly clientIds?: Partial<Record<Product, string>>
   /**
-   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a home, where
+   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a workspace, where
    * the person's browser is on another computer. Where it can't, only sign-ins by a code typed in any browser are offered,
    * GitHub's and GitLab's.
    */
@@ -221,6 +226,13 @@ export interface ConnectionsConfig {
   readonly connectivity?: ConnectivityOptions
   /** Althar Cloud, where this computer signs in to the person's Althar account (`connections/cloudAccount.ts`): its origin. Without it, https://althar.ai. */
   readonly cloudOrigin?: string
+  /**
+   * Whether the person's Althar account is on as the runtime starts: a feature flag, off until accounts ship, which only a
+   * development build of the desktop turns on. Off, nothing reaches Althar Cloud (no sign-in, no account read, no session
+   * renewed or ended) and a session kept from before stays as it is (`connections/cloudAccount.ts`). The host switches it
+   * while the runtime runs (`Host.accounts`).
+   */
+  readonly accounts?: boolean
 }
 
 /** The rules and what they keep for the person (the policy's area). */
@@ -241,8 +253,11 @@ export interface SessionsConfig {
    * step goes to the same model on another agent: every 30 seconds for 6 minutes unless a test says otherwise.
    */
   readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
-  /** How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says otherwise. */
-  readonly workerWait?: WorkerWait
+  /**
+   * How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says
+   * otherwise: what it doesn't say, as it is.
+   */
+  readonly workerWait?: Partial<WorkerWait>
   /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
   readonly stopGrace?: Duration.Duration
   /** When a turn counts as stalled, and how much work goes on before the person is asked (`sessions/stalls/stalls.ts`). */
@@ -285,6 +300,11 @@ export interface WorkflowConfig {
   readonly checksTold?: Duration.Duration
   /** How long a change's checks may run, while Althar sees them through, before the change is the person's: 45 minutes unless a test says (ADR-041). */
   readonly checksStuck?: Duration.Duration
+  /**
+   * How long a change's lead holds back from its failed checks while another agent is at work on its pull request: 20
+   * minutes unless a test says otherwise (DEV-206).
+   */
+  readonly othersWait?: Duration.Duration
   /**
    * How long a publish step that failed for a reason that may pass (the code host's 5xx, a rate limit, a timeout, a dropped
    * connection) waits before Althar tries it once more by itself: 30 seconds unless a test says otherwise (DEV-173).
@@ -337,7 +357,7 @@ export interface ReadConfig {
 
 /**
  * What the runtime is given, by the area that reads it: what only the host can do, this launch and its store, the
- * workspace, the agents, connections, rules, sessions and workflow, and what screens show. A host gives it whole, as one
+ * folder, the agents, connections, rules, sessions and workflow, and what screens show. A host gives it whole, as one
  * object, and every module reads it whole (`RuntimeConfig`); the areas say whose each option is.
  */
 export interface RuntimeOptions
@@ -446,6 +466,8 @@ export interface BusyOptions {
 export interface SetupOptions {
   /** How long a setup may run before it is stopped and counts as failed: ten minutes unless a test says otherwise. */
   readonly within?: Duration.Duration
+  /** How long a task's folder's teardown may run before it is stopped and the folder goes all the same (`teardowns.ts`): two minutes unless a test says otherwise. */
+  readonly teardownWithin?: Duration.Duration
   /** The shell it runs in, as a login shell: the person's own (`SHELL`) unless a test says otherwise. */
   readonly shell?: string
 }

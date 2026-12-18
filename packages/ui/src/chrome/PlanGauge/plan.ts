@@ -22,9 +22,9 @@ export interface PlanWindow {
    * since, or that the provider gave no time. Absent: `until`.
    */
   resets?: string
-  /** The same in full, for hover: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not read since". */
+  /** The same in full, for hover: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not checked since". */
   resetsTitle?: string
-  /** What stands where the bar would, for a window that has reset: "not read since". */
+  /** What stands where the bar would, for a window that has reset: "not checked since". */
   note?: string
   /** How far through the window now is, 0 to 100: only where its start and reset are both known. */
   elapsed?: number
@@ -73,8 +73,8 @@ export interface PlanAgent {
   stopped?: string
   /**
    * Why it has no figure, though work can start on it: every window read of
-   * it has reset since, and how much of them is used no one has said yet. Not
-   * read since reset. Said in place of a figure, as `stopped` is, with each
+   * it has reset since, and how much of them is used no one has said yet. Reset
+   * since last check. Said in place of a figure, as `stopped` is, with each
    * account's age and why it wasn't read again in the detail.
    */
   unread?: string

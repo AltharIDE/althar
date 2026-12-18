@@ -1,6 +1,8 @@
 import { Checkbox } from 'radix-ui'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { modKey } from '../../foundations/keys'
@@ -31,26 +33,9 @@ export interface RepositoryChoice {
   readonly facts?: string
 }
 
-export interface RepositoryPickText {
-  /** What the list is, for a screen reader. */
-  label: string
-  searching: string
-  none: string
-  /** The field that finds one, its name and what it shows while empty. */
-  find: string
-  /** None found by what was typed. */
-  noMatch: (typed: string) => string
-  add: { title: string; note: string; kbd: string }
-}
+export type RepositoryPickText = ReturnType<Words['kit']['setup']['repositoryPick']>
 
-export const repositoryPickText: RepositoryPickText = {
-  label: 'Repositories for the project',
-  searching: 'Looking…',
-  none: 'None found in the usual places.',
-  find: `Find a repository on ${device.this}`,
-  noMatch: (typed) => `None match “${typed}”.`,
-  add: { title: 'Choose a folder…', note: 'or drop one here', kbd: modKey('N') },
-}
+export const repositoryPickText: RepositoryPickText = words.kit.setup.repositoryPick(device.this, modKey('N'))
 
 export interface RepositoryPickProps {
   /** The repositories found, and any added; null while they are still being looked for. */
@@ -59,7 +44,7 @@ export interface RepositoryPickProps {
   picked: readonly string[]
   /** Ticks a repository, or unticks it. */
   onPick: (id: string) => void
-  /** Asks for a folder to add; without it, only those found are offered, as on a home on another computer. */
+  /** Asks for a folder to add; without it, only those found are offered, as on a workspace on another computer. */
   onAdd?: () => void
   className?: string
   text?: Partial<RepositoryPickText>
@@ -67,9 +52,9 @@ export interface RepositoryPickProps {
 
 /** Whether a repository is found by what was typed: every word in its name or where it is, in any case. */
 export const matches = (r: RepositoryChoice, typed: string) => {
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
+  const sought = typed.toLowerCase().split(/\s+/).filter(Boolean)
   const said = `${r.name} ${r.where}`.toLowerCase()
-  return words.every((word) => said.includes(word))
+  return sought.every((word) => said.includes(word))
 }
 
 /** The repositories a project could be made of: a folder chosen from anywhere, then those found, to find and tick. */

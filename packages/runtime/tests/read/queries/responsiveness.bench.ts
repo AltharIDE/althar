@@ -7,6 +7,8 @@ import { measure } from '@althar/testing/performance'
 import { Effect, Layer, ManagedRuntime, Queue } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { afterAll, beforeAll, test } from 'vitest'
+import type { WorkerReadiness } from '@althar/contracts'
+import { AgentStartFailed } from '@althar/provider-adapters'
 
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -16,6 +18,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
+import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
 import { recorder } from '../../../src/store/threads/threads'
 import { lengthen, lengthenCoordinator, type Made, onGitHub, ready, settled } from '../../real/seed'
 import { fakeConnectors, HOST, runtime, until } from '../../support/support'
@@ -27,7 +30,7 @@ import { fakeConnectors, HOST, runtime, until } from '../../support/support'
  * the file on disk (seed.ts, as tests/real/responsiveness.test.ts makes one of
  * their size): 60 tasks, 8 of them open, two led to a draft pull request, one
  * with a thread of 1,000 items, and a coordinator's thread of 400 with its
- * cards. A board, the home, a task's latest page and the coordinator's are
+ * cards. A board, the workspace, a task's latest page and the coordinator's are
  * what each window reads again as agents work; a tool call's update is what
  * an agent writes most; a card worked out again is what each change costs
  * before any window hears of it; and the coordinator's record is what the
@@ -36,11 +39,35 @@ import { fakeConnectors, HOST, runtime, until } from '../../support/support'
 
 const store = join(mkdtempSync(join(tmpdir(), 'althar-bench-')), 'althar.sqlite')
 const { working, github } = onGitHub(() => 0)
-const layer = Queries.layer.pipe(Layer.provideMerge(runtime(store, {}, { connectors: fakeConnectors({ github }) })))
+/** What a worker's own check found: nothing installed, so each of the project's needs is one it lacks. */
+const CHECKED: WorkerReadiness = { sandbox: { starts: true }, tools: [], models: [] }
+/**
+ * The workspace's workers, as Settings › Computers and Runs on list them every few seconds: two that run tasks side by side and
+ * have checked themselves, an older release running one of the project's tasks, and one away.
+ */
+const workers: WorkerExecutionPlatform = {
+  list: () =>
+    ['worker-a', 'worker-b'].map((workerId) => ({ workerId, providers: ['codex'], busy: false, sideBySide: true, readiness: CHECKED })),
+  enrolled: () => [
+    ...['worker-a', 'worker-b'].map((workerId) => ({
+      workerId,
+      connected: true,
+      busy: false,
+      sideBySide: true,
+      providers: ['codex'],
+      projectIds: [projectId],
+    })),
+    { workerId: 'worker-old', connected: true, busy: true, providers: ['codex'], projectIds: [projectId], folderId },
+    { workerId: 'worker-away', connected: false, busy: false, providers: [], projectIds: [projectId] },
+  ],
+  open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this bench.' })),
+}
+const layer = Queries.layer.pipe(Layer.provideMerge(runtime(store, {}, { connectors: fakeConnectors({ github }), workers })))
 const made = ManagedRuntime.make(layer)
 const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) => made.runPromise(effect)
 
 let projectId = ''
+let folderId = ''
 let long: Made | undefined
 let open: Made | undefined
 let sessionId = ''
@@ -69,6 +96,8 @@ beforeAll(async () => {
         id: string
       }>`SELECT id FROM provider_sessions WHERE thread_id = ${open.threadId} ORDER BY rowid DESC LIMIT 1`
       sessionId = session?.id ?? ''
+      const [held] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${open.taskId} LIMIT 1`
+      folderId = held?.id ?? ''
       // At rest before anything is timed: what making the store set going, its cards worked out among it, over.
       let last = { cursor: -1, at: 0 }
       yield* until(
@@ -113,6 +142,12 @@ test('reads what a window reads again as the feed moves', (context) =>
     'queries.home': reading((queries) => queries.home()),
     'queries.thread, its latest page': reading((queries) => queries.thread(long?.threadId ?? '')),
     'queries.coordinator, its latest page': reading((queries) => queries.coordinator(projectId)),
+  }))
+
+test('lists the workspace’s workers and a project’s, as everything that shows them reads them every few seconds', (context) =>
+  measure(context, READ, {
+    'queries.workers': reading((queries) => queries.workers),
+    'queries.projectWorkers': reading((queries) => queries.projectWorkers(projectId)),
   }))
 
 let updates = 0

@@ -25,7 +25,7 @@ export interface TaskRepository {
 }
 
 /**
- * How a task's folder opens on its worker, as its lead's start and a command the person runs both open it: its workspace,
+ * How a task's folder opens on its worker, as its lead's start and a command the person runs both open it: its folder,
  * its repositories where it has several, the setup each runs there with the tools the worker installs first, and what
  * keeps each setup's outcome. Fails with words to show, where it can't open there.
  */
@@ -44,9 +44,9 @@ export const workerOpeningOf = (input: {
     const rows = yield* sql<{
       id: string
       path: string
-    }>`SELECT id, path FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`.pipe(Effect.orDie)
-    const workspace = rows.find((row) => row.path === worktree)
-    if (workspace === undefined) return yield* Effect.fail(`Its folder on ${worker} isn’t ready yet.`)
+    }>`SELECT id, path FROM folders WHERE task_id = ${taskId} AND access = 'write'`.pipe(Effect.orDie)
+    const folder = rows.find((row) => row.path === worktree)
+    if (folder === undefined) return yield* Effect.fail(`Its folder on ${worker} isn’t ready yet.`)
     const grouped = all.length > 1
     const root = grouped ? dirname(worktree) : worktree
     const repositories: AssignedRepository[] = []
@@ -56,13 +56,13 @@ export const workerOpeningOf = (input: {
         const directory = basename(repository.worktree)
         if (bound === undefined || dirname(repository.worktree) !== root || !WORKER_REPOSITORY_FOLDER.test(directory))
           return yield* Effect.fail(`Its repositories on ${worker} aren’t ready yet.`)
-        repositories.push({ workspaceId: bound.id, worktree: bound.path, directory })
+        repositories.push({ folderId: bound.id, worktree: bound.path, directory })
       }
     }
-    const plans = yield* Effect.forEach(grouped ? repositories.map((entry) => entry.workspaceId) : [workspace.id], (workspaceId) =>
-      setups.workerPlan(taskId, workspaceId).pipe(Effect.map((plan) => ({ workspaceId, plan }))),
+    const plans = yield* Effect.forEach(grouped ? repositories.map((entry) => entry.folderId) : [folder.id], (folderId) =>
+      setups.workerPlan(taskId, folderId).pipe(Effect.map((plan) => ({ folderId, plan }))),
     ).pipe(Effect.mapError(() => `Althar couldn’t work out the setup for its folder on ${worker}.`))
-    const layouts = plans.flatMap(({ workspaceId, plan }) => (plan?.spec === undefined ? [] : [{ workspaceId, ...plan.spec }]))
+    const layouts = plans.flatMap(({ folderId, plan }) => (plan?.spec === undefined ? [] : [{ folderId, ...plan.spec }]))
     // What the task's files need that the worker lacks and installs itself, into its own folder, before the setup: read
     // in each repository's folder, as its setup runs there.
     const across = yield* Effect.promise(() =>
@@ -74,7 +74,7 @@ export const workerOpeningOf = (input: {
     const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
     const setup: WorkerSetup | undefined = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
     return {
-      workspaceId: workspace.id,
+      folderId: folder.id,
       root,
       ...(setup === undefined ? {} : { setup }),
       ...(grouped ? { repositories } : {}),
@@ -82,8 +82,8 @@ export const workerOpeningOf = (input: {
       record: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup'>) =>
         Effect.forEach(
           plans,
-          ({ workspaceId, plan }) =>
-            plan === undefined ? Effect.void : plan.record(grouped ? opened.repositorySetup?.[workspaceId] : opened.setup),
+          ({ folderId, plan }) =>
+            plan === undefined ? Effect.void : plan.record(grouped ? opened.repositorySetup?.[folderId] : opened.setup),
           { discard: true },
         ),
     }
@@ -97,7 +97,7 @@ export const workerRefusal = (worker: ProjectWorker | undefined, workerId: strin
   return workerOffersModel(worker, agentId, model) ? undefined : `That model isn’t available on ${name}.`
 }
 
-/** A snapshot of what can start where this task is assigned. Undefined means the task runs on the home. */
+/** A snapshot of what can start where this task is assigned. Undefined means the task runs on the workspace. */
 export const workerChoiceFor = (platform: WorkerExecutionPlatform | undefined, projectId: string, taskId: string) =>
   Effect.gen(function* () {
     if (platform === undefined) return undefined

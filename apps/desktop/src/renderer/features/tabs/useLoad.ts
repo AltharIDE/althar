@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 
@@ -5,12 +6,13 @@ import type { Load, LoadShare } from '@althar/contracts'
 import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker } from '@althar/ui/chrome'
 import { MemoryPressure, Room } from '@althar/ui/foundations'
 
+import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { brandOf } from '../../shared/models/agents'
 import { usePlaces } from '../../shared/computers/usePlaces'
 import { loadWorkerOf, useWorkers } from '../../shared/computers/useWorkers'
 import { usePreferences } from '../../shared/window/usePreferences'
-import { useWindowHome } from '../homes/windowHome'
+import { useWindowWorkspace } from '../workspaces/windowWorkspace'
 
 /*
  * How hard this computer works, for the meter in the window's bar: the
@@ -37,19 +39,19 @@ export const EVERY = 3_000
 export const SLOTS = 40
 
 export const text = {
-  althar: 'Althar',
-  coordinator: 'Coordinator',
-  defaultBranch: 'Default branch',
+  ...words.app.projects.load,
   /** The meter's words for the home it reads, by its name. */
-  meter: (machine: string) => ({ machine, peek: `${machine}’s load` }) satisfies Partial<LoadMeterText>,
+  meter: (machine: string): Partial<LoadMeterText> => words.app.projects.load.meter(machine),
 }
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
 
-/** Memory as macOS shows it, in units of 1024: 19.5 GB, 32 GB, 640 MB. */
-export const memoryOf = (bytes: number): string =>
-  bytes >= GB ? `${Number((bytes / GB).toFixed(1))} GB` : `${Math.max(1, Math.round(bytes / MB))} MB`
+/** Memory as macOS shows it, in units of 1024: 19.5 GB, 32 GB, 640 MB; anything at all reads as 1 MB, and none as 0 MB. */
+export const memoryOf = (bytes: number): string => {
+  if (bytes >= GB) return text.gigabytes(Number((bytes / GB).toFixed(1)))
+  return text.megabytes(bytes > 0 ? Math.max(1, Math.round(bytes / MB)) : 0)
+}
 
 const pressureOf = (pressure: Load['pressure']): MemoryPressure | null => {
   switch (pressure) {
@@ -104,6 +106,15 @@ export const glanceOf = (load: Load): LoadGlance => {
     workMemory: held === null || load.memoryTotal <= 0 ? null : Math.min(memory, held / load.memoryTotal),
     memoryUsed: memoryOf(load.memoryUsed),
     memoryTotal: memoryOf(load.memoryTotal),
+    ...(load.swap === undefined || load.swap.total <= 0
+      ? {}
+      : {
+          swap: {
+            share: Math.min(1, load.swap.used / load.swap.total),
+            used: memoryOf(load.swap.used),
+            total: memoryOf(load.swap.total),
+          },
+        }),
     pressure: pressureOf(load.pressure),
     rows: own === null || rows === null ? rows : at < 0 ? [...rows, own] : [...rows.slice(0, at), own, ...rows.slice(at)],
     history: load.history,
@@ -150,7 +161,9 @@ export const useLoad = (projects: boolean): LoadModel => {
   const load = on ? reading.data : undefined
   const agents = usePlaces(on)
   const workers = useWorkers(on)
-  const home = useWindowHome()
+  // The agents a worker couldn't start, named as this home names them.
+  const workspaceAgents = useQuery({ ...reads(client).status(), enabled: on }).data?.agents
+  const home = useWindowWorkspace()
 
   const open = (id: string) => {
     const share = load?.shares?.find((one) => idOf(one) === id)
@@ -164,7 +177,10 @@ export const useLoad = (projects: boolean): LoadModel => {
   return {
     glance: load === undefined ? null : glanceOf(load),
     agents,
-    workers: workers === null ? null : workers.workers.map(loadWorkerOf),
+    workers:
+      workers === null
+        ? null
+        : workers.workers.map((worker) => loadWorkerOf(worker, (id) => workspaceAgents?.find((agent) => agent.id === id)?.name ?? id)),
     openWorker: (id) => void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: id } }),
     open,
     hide: () => set('showLoad', false),

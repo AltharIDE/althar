@@ -606,7 +606,7 @@ describe('connections', () => {
     await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
     // Another workspace is the first one's walk in again, not a server's.
     expect(screen.queryByRole('button', { name: 'Add a server' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Add a workspace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add another Linear workspace' }))
     expect(await screen.findByRole('heading', { name: /Linear/ })).toBeTruthy()
   })
 
@@ -668,7 +668,42 @@ describe('the thread, reaching outside', () => {
     expect(screen.getByText('asked for changes on PR #12')).toBeTruthy()
     expect(screen.getByText('1 of 2 checks failed on PR #12')).toBeTruthy()
     expect(screen.getByText('Failed: test')).toBeTruthy()
-    expect(screen.getByText('Merged PR #12')).toBeTruthy()
+    expect(screen.getByText(/^Merged/, { selector: 'span' }).textContent).toBe('Merged #12')
+  })
+
+  it('keeps failed checks in the open until they pass on the same pull request, then says both in one line', async () => {
+    const thread = snapshot()
+    const checks = (failing: ReadonlyArray<string>, repository: string) =>
+      items.arrival({
+        kind: 'checks',
+        from: null,
+        text: null,
+        passed: 1,
+        failed: failing.length,
+        failing: [...failing],
+        url: `https://github.com/kestrel/${repository}/pull/12`,
+      })
+    let current = { ...thread, items: [...thread.items, checks(['test'], 'api')] }
+    const { client, emit } = fakeClient({
+      getThread: vi.fn(async () => current),
+      getThreadItem: vi.fn(async () => current.items.at(-1) as ThreadItem),
+    })
+    const hear = (item: ThreadItem) => {
+      current = { ...current, items: [...current.items, item] }
+      act(() => emit(changed('thread_item', item.id)))
+    }
+    withServices(<Task />, client)
+    expect(await screen.findByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    // Another repository's #12 passes: this one's failure stays where it was.
+    hear(checks([], 'web'))
+    expect(await screen.findByText(/^Checks passed on/)).toBeTruthy()
+    expect(screen.getByText('1 of 2 checks failed on PR #12')).toBeTruthy()
+    hear(checks([], 'api'))
+    const line = await screen.findByRole('button', { name: 'Checks passed on #12' })
+    expect(screen.queryByText('1 of 2 checks failed on PR #12')).toBeNull()
+    await userEvent.click(line)
+    await userEvent.click(screen.getByRole('button', { name: /^Checks failed on #12/ }))
+    expect(screen.getByText('Failed: test')).toBeTruthy()
   })
 
   it('reads a pasted link as its key, with its card in the message it came in', async () => {
@@ -1093,6 +1128,7 @@ describe('a task’s pull request', () => {
     // What it heard before the task opened isn't said again.
     expect(within(pill).queryByText(/dana/)).toBeNull()
     // Something arrives while it is open: the pill says it, and so does a screen reader.
+    thread = { ...thread, items: [...thread.items, checks] }
     act(() => emit(changed('thread_item', checks.id)))
     expect(await within(pill).findByText('Checks passed on PR #12')).toBeTruthy()
     // Its list says what it listens for and when it last heard, and stops it.
@@ -1178,7 +1214,7 @@ describe('a task’s pull request', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' }))
   })
 
-  it('says plainly a branch rewritten since it was pushed, replaces its commits only once confirmed, or asks the lead to merge', async () => {
+  it('says a branch parted from its pull request on one line of its card, with the one press that asks the lead to merge', async () => {
     const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       mergeNote: vi.fn(async () => 'Your branch was rewritten after it was pushed. Merge, never rebase.'),
@@ -1194,45 +1230,23 @@ describe('a task’s pull request', () => {
       ),
     })
     withServices(<Task />, client)
-    expect(
-      await screen.findByText('This branch was rewritten since it was pushed: 5 new commits replace 4 on the pull request.'),
-    ).toBeTruthy()
+    const card = within(await screen.findByRole('article', { name: 'Add a retry' }))
+    expect(await card.findByText('Its branch has parted from it')).toBeTruthy()
+    // Nothing else of it: no sentence under the card, no force push offered, nothing to push.
+    expect(screen.queryByText(/rewritten since it was pushed/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Push/ })).toBeNull()
-    // Replacing names what goes, and pushes only on the second press, from the head it saw.
-    await userEvent.click(screen.getByRole('button', { name: 'Replace the pull request’s commits' }))
-    expect(client.replacePullRequest).not.toHaveBeenCalled()
-    expect(screen.getByText(/^Replace the 4 commits on PR #12 with the 5 commits here\?/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Replace them' }))
-    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', replaces: 'abc123', url }))
-    // Or the lead merges instead: Althar fetches what was pushed, and the note goes to it.
-    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge instead' }))
+    await userEvent.click(card.getByRole('button', { name: 'Ask the lead to merge' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith(
         expect.objectContaining({ body: 'Your branch was rewritten after it was pushed. Merge, never rebase.' }),
       ),
     )
+    expect(client.replacePullRequest).not.toHaveBeenCalled()
   })
 
-  it('offers to merge a rewritten branch from a contributor’s fork', async () => {
-    const { client } = fakeClient({
-      getThread: vi.fn(async () =>
-        snapshot({
-          task: {
-            ...snapshot().task,
-            phase: 'ready',
-            changes: [change({ localHead: 'def456', maintainerEdit: true, diverged: { kind: 'rewritten', local: 5, onPullRequest: 4 } })],
-            commits: 5,
-          },
-        }),
-      ),
-    })
-    withServices(<Task />, client)
-    expect(await screen.findByRole('button', { name: 'Ask the lead to merge instead' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Replace the pull request’s commits' })).toBeNull()
-  })
-
-  it('says a push refused for commits pushed from elsewhere in a sentence, and offers to bring them in', async () => {
+  it('says a push refused for commits pushed from elsewhere on its card’s line, and offers to bring them in', async () => {
     const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
@@ -1248,20 +1262,16 @@ describe('a task’s pull request', () => {
     )
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 1 commit' }))
-    expect(
-      await screen.findByText(
-        'The pull request has commits pushed from elsewhere that aren’t on this branch, so it won’t take a plain push.',
-      ),
-    ).toBeTruthy()
+    expect(await screen.findByText('Its branch has parted from it')).toBeTruthy()
     expect(screen.queryByText(/fast-forwards/)).toBeNull()
     expect(screen.queryByText(/didn’t take the push/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Replace/ })).toBeNull()
     // What fails after is said on the card, not hidden behind the refusal.
     vi.mocked(client.mergeNote).mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub no longer takes it.' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in the pull request’s commits' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     expect(await within(screen.getByRole('article', { name: 'Add a retry' })).findByText('GitHub no longer takes it.')).toBeTruthy()
     expect(client.send).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Bring in the pull request’s commits' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
     await waitFor(() => expect(client.send).toHaveBeenCalledWith(expect.objectContaining({ body: 'Merge them.' })))
     expect(await screen.findByRole('button', { name: 'Push 1 commit' })).toBeTruthy()
@@ -1806,7 +1816,7 @@ describe('a project, reaching outside', () => {
       projectId: null,
       about: `${name}'s parts`,
       parts: {
-        workspace: 'worktree' as const,
+        folder: 'worktree' as const,
         checked: 'before' as const,
         end: 'draft' as const,
         shelf: 'board' as const,
@@ -1968,7 +1978,8 @@ describe('what reaching outside says, in every case', () => {
     withServices(<Task />, client)
     expect(await screen.findByText('approved PR #12')).toBeTruthy()
     expect(screen.getByText('reviewed PR #12')).toBeTruthy()
-    expect(screen.getByText('Checks passed on PR #12')).toBeTruthy()
+    // What went as it should is a quiet line; what failed, with its logs, stands between them.
+    expect(screen.getByText(/^Checks passed on/).textContent).toBe('Checks passed on #12')
     expect(screen.getByText('Checks failed on PR #12')).toBeTruthy()
     expect(screen.getByText('Failed: test, lint')).toBeTruthy()
     // Each failed check shows the end of its log, without its times, or why it couldn't be read, with its page.
@@ -1979,8 +1990,7 @@ describe('what reaching outside says, in every case', () => {
     expect(screen.queryByText('Post job cleanup.')).toBeNull()
     expect(screen.getByText('Couldn’t read its log: GitHub refused (401): Bad credentials.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open its page' }).getAttribute('href')).toBe('https://github.com/m/a/actions/runs/1/job/2')
-    expect(screen.getByText('Closed MR !4')).toBeTruthy()
-    expect(screen.getByText('Ready for review: PR #12')).toBeTruthy()
+    expect(screen.getByText(/^Closed/).textContent).toBe('Closed !4, marked #12 ready for review')
     expect(screen.getByText('Pushed althar/x.')).toBeTruthy()
     expect(screen.getByText('kestrel/api · Open')).toBeTruthy()
     expect(screen.getByText('Refunds ignore the limit')).toBeTruthy()

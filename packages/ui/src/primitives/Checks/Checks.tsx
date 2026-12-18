@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { ModelList, type ModelInfo } from '../Model/Model'
 import { CheckState, unreachable } from '../../foundations/vocabulary'
@@ -24,22 +26,9 @@ export interface ChangeCheck {
   added?: boolean
 }
 
-export interface ChecksText {
-  state: Record<CheckState, string>
-  added: string
-}
+export type ChecksText = Words['kit']['primitives']['checks']
 
-export const checksText: ChecksText = {
-  state: {
-    [CheckState.Passed]: 'passed',
-    [CheckState.Running]: 'running',
-    [CheckState.Held]: 'held on your call',
-    [CheckState.Queued]: 'queued',
-    [CheckState.Failed]: 'failed',
-    [CheckState.Skipped]: 'skipped',
-  },
-  added: 'by rule',
-}
+export const checksText: ChecksText = words.kit.primitives.checks
 
 function Mark({ state }: { state: CheckState }) {
   switch (state) {

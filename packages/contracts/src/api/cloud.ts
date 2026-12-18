@@ -11,7 +11,7 @@ import { call, ClientAuthority, command } from './rpc'
  *
  * Signed in, the account is the person's to change from here, as Settings › Your account does: their name, handle and
  * picture, the ways they sign in, where they're signed in, and deleting it, thirty days after they ask. Nothing of it
- * is a shared home's: every call is the person's own (`ClientAuthority`, and `personal` in the runtime's call access).
+ * is a shared workspace's: every call is the person's own (`ClientAuthority`, and `personal` in the runtime's call access).
  */
 
 /** Who is signed in, as their account says. */
@@ -98,7 +98,7 @@ export type CloudPlace = typeof CloudPlace.Type
 /** The most a new picture can be: what the cloud takes (5 MB). */
 export const CLOUD_PICTURE_BYTES = 5 * 1024 * 1024
 
-/** How signing in stands. A newer home's state this client doesn't know reads as `unknown`. */
+/** How signing in stands. A newer workspace's state this client doesn't know reads as `unknown`. */
 export const CloudSignInState = OpenUnion(
   'state',
   [

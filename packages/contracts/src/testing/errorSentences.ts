@@ -12,7 +12,7 @@ import { ErrorCode, type SentCode } from '../versions/errorCodes'
 
 /**
  * A code, with its facts in one shape, and the words a client released before codes read for it, word for word. Left
- * out where they name what only the home knows, its computer: the home says them, and a client by its message.
+ * out where they name what only the workspace knows, its computer: the workspace says them, and a client by its message.
  */
 export interface PinnedSentence {
   readonly code: SentCode
@@ -36,6 +36,7 @@ const TASK = {
   folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
   no_lead: 'The task has no lead to change.',
   pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
+  no_board: 'A chat with no project has no board to go on.',
 } as const
 
 const SHIP = {
@@ -268,8 +269,8 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
 /**
  * A code host, a tracker and the agents' accounts, as PROJECTS: a service not connected or that said no, a push its
  * remote didn't take, a command-line tool's sign-in, an account, the drafts of issues and reviews, a rule, and a
- * record made twice. Left without words where they name the home's computer, or say what git or a connection's host
- * said only the home has.
+ * record made twice. Left without words where they name the workspace's computer, or say what git or a connection's host
+ * said only the workspace has.
  */
 const HOSTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'NotConnected', service: 'GitHub' }, said: "Althar isn't connected to GitHub. Connect it, then try again." },
@@ -484,6 +485,10 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
   },
   {
+    code: { _tag: 'PushRefused', why: 'queued', remote: 'PR #1533' },
+    said: 'PR #1533 is in the merge queue, which locks its branch, so the new commits didn’t go up. Take it out of the queue and push.',
+  },
+  {
     code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
     said: 'origin/main’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.',
   },
@@ -501,25 +506,25 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
   },
 ]
 
-/** What isn't there any more that a home's workers and its windows elsewhere ask of it, said its own way. */
+/** What isn't there any more that a workspace's workers and its windows elsewhere ask of it, said its own way. */
 const GONE_ELSEWHERE: ReadonlyArray<readonly [what: Gone, said: string, name?: string]> = [
-  ['worker', 'This home has no such worker.'],
-  ['project_here', 'That project isn’t on this home.'],
+  ['worker', 'This workspace has no such worker.'],
+  ['project_here', 'That project isn’t in this workspace.'],
   ['worker_file', 'This worker file is unavailable.'],
   ['task_file', 'The task has no file at src/a.ts.', 'src/a.ts'],
   ['terminal', 'No terminal term_1.', 'term_1'],
   ['picture', 'This picture isn’t kept here.'],
-  ['snapshot', 'This workspace snapshot is unavailable.'],
+  ['snapshot', 'This folder snapshot is unavailable.'],
   ['preview', 'This worker preview connection is unavailable.'],
 ]
 
-/** Each why of a code about the home itself, and what a released client read of each: undefined where the home says it. */
-const HOME_WHYS = {
+/** Each why of a code about the workspace itself, and what a released client read of each: undefined where the workspace says it. */
+const WORKSPACE_WHYS = {
   SnapshotRequired: {
     unconfirmed: 'Althar could not confirm this snapshot’s history position.',
     moved: 'The change history moved while this snapshot was read. Read it again.',
-    elsewhere: 'This saved position belongs to another home or a newer database. Read a fresh snapshot before watching again.',
-    mismatch: 'The saved position does not match this home’s current history. Read a fresh snapshot before watching again.',
+    elsewhere: 'This saved position belongs to another workspace or a newer database. Read a fresh snapshot before watching again.',
+    mismatch: 'The saved position does not match this workspace’s current history. Read a fresh snapshot before watching again.',
     too_old: 'This saved position is older than the available change history. Read a fresh snapshot before watching again.',
   },
   CommandRefused: {
@@ -531,24 +536,24 @@ const HOME_WHYS = {
     too_many: 'Althar is handling too many actions from this device. Try again once they finish.',
   },
   DeviceRefused: {
-    unauthenticated: 'This device could not authenticate. Pair it again with a new code from the home.',
-    connection_unauthenticated: 'This connection could not authenticate. Check the home and pair the device again.',
-    revoked: 'This device no longer has access. Pair it again with a new code from the home.',
+    unauthenticated: 'This device could not authenticate. Pair it again with a new code from the workspace.',
+    connection_unauthenticated: 'This connection could not authenticate. Check the workspace and pair the device again.',
+    revoked: 'This device no longer has access. Pair it again with a new code from the workspace.',
     key_taken: 'This key already belongs to a device. Use a new key to change its authority or pair it again.',
     too_many: 'Revoke an unused device before pairing another.',
     not_found: 'This registered device was not found.',
-    not_a_connection: 'Choose a connection device registered on this home.',
+    not_a_connection: 'Choose a connection device registered on this workspace.',
     unreadable: 'Althar could not read its device identities.',
     bad_request: 'This device list request is invalid.',
   },
   ConnectionRefused: {
-    refused: 'The home refused this connection request.',
+    refused: 'The workspace refused this connection request.',
     no_socket: 'Althar could not open its private API connection.',
   },
   PairingRefused: {
     code: 'This pairing code is invalid, expired or already used. Create a new code on the host.',
     too_many: 'Several pairing codes are active. Wait five minutes before creating another.',
-    unreachable: 'Phones can’t reach this home yet. Let phones in, or configure its HTTPS access on the host, then make a code.',
+    unreachable: 'Phones can’t reach this workspace yet. Let phones in, or configure its HTTPS access on the host, then make a code.',
   },
   ApprovalRefused: {
     unverified: 'This approval could not be verified. Open it again from Althar.',
@@ -556,18 +561,18 @@ const HOME_WHYS = {
     key_refused: 'Althar could not register this security key.',
   },
   WorkersOff: {
-    none: 'This home takes no workers.',
-    certificates: 'This home takes workers only by its operator’s certificates.',
-    operator: 'This home’s workers get their projects from its operator.',
+    none: 'This workspace takes no workers.',
+    certificates: 'This workspace takes workers only by its operator’s certificates.',
+    operator: 'This workspace’s workers get their projects from its operator.',
   },
-  // In the words of what manages the home's workers, which the home says.
+  // In the words of what manages the workspace's workers, which the workspace says.
   WorkerRefused: { not_removed: undefined, not_updated: undefined, not_added: undefined, not_changed: undefined, file_unread: undefined },
-  WorkspaceSnapshotRefused: {
-    downloading: 'Finish downloading an earlier workspace snapshot first.',
-    unavailable: 'The worker is unavailable. You can still make a snapshot of the home’s copy.',
+  FolderSnapshotRefused: {
+    downloading: 'Finish downloading an earlier folder snapshot first.',
+    unavailable: 'The worker is unavailable. You can still make a snapshot of the workspace’s copy.',
     unstaged: 'The worker did not return staged files for every repository.',
     moved: 'The task checkout changed while the snapshot was being made. Try again when work settles.',
-    unverified: 'Althar could not make a verified workspace snapshot.',
+    unverified: 'Althar could not make a verified folder snapshot.',
     behind: undefined,
     worker_said: undefined,
   },
@@ -590,12 +595,12 @@ const HOME_WHYS = {
   },
 } as const
 
-type Whyful = keyof typeof HOME_WHYS
+type Whyful = keyof typeof WORKSPACE_WHYS
 
-/** The home itself: a place in its history, an action's receipt, devices, pairing and approvals, workers and snapshots, an agent connection, a goal. */
+/** The workspace itself: a place in its history, an action's receipt, devices, pairing and approvals, workers and snapshots, an agent connection, a goal. */
 const HOME: ReadonlyArray<PinnedSentence> = [
-  ...(Object.keys(HOME_WHYS) as Array<Whyful>).flatMap((tag) =>
-    byWhy(HOME_WHYS[tag] as Readonly<Record<string, string | undefined>>, (why) => ({ _tag: tag, why }) as SentCode),
+  ...(Object.keys(WORKSPACE_WHYS) as Array<Whyful>).flatMap((tag) =>
+    byWhy(WORKSPACE_WHYS[tag] as Readonly<Record<string, string | undefined>>, (why) => ({ _tag: tag, why }) as SentCode),
   ),
   ...GONE_ELSEWHERE.map(([what, said, name]): PinnedSentence => ({
     code: { _tag: 'NotFound', what, ...(name === undefined ? {} : { name }) },
@@ -603,7 +608,7 @@ const HOME: ReadonlyArray<PinnedSentence> = [
   })),
   {
     code: { _tag: 'Forbidden', why: 'network' },
-    said: 'This home’s HTTPS access is set on its host: run althar-host configure-network there.',
+    said: 'This workspace’s HTTPS access is set on its host: run althar-host configure-network there.',
   },
   { code: { _tag: 'RequestFailed' }, said: 'Althar could not complete this action.' },
   { code: { _tag: 'ConnectionClosed' }, said: 'The Althar connection closed.' },
@@ -762,7 +767,7 @@ const REVIEW: ReadonlyArray<PinnedSentence> = [
   },
 ]
 
-/** Running the project, refused; what names the home's computer, and what a worker or a fetch said, the home says. */
+/** Running the project, refused; what names the workspace's computer, and what a worker or a fetch said, the workspace says. */
 const LAUNCH: ReadonlyArray<PinnedSentence> = [
   ...byWhy(
     {
@@ -804,7 +809,7 @@ const LAUNCH: ReadonlyArray<PinnedSentence> = [
   },
   {
     code: { _tag: 'LaunchRefused', why: 'worker_old', worker: 'Linux worker' },
-    said: 'This home can’t run commands on Linux worker: update Althar here.',
+    said: 'This workspace can’t run commands on Linux worker: update Althar here.',
   },
   {
     code: { _tag: 'LaunchRefused', why: 'worker_taken', worker: 'Builder' },
@@ -832,7 +837,7 @@ const LAUNCH: ReadonlyArray<PinnedSentence> = [
   },
   {
     code: { _tag: 'LaunchRefused', why: 'worker_no_terminals', worker: 'Builder' },
-    said: 'This home can’t open terminals on Builder: update Althar here.',
+    said: 'This workspace can’t open terminals on Builder: update Althar here.',
   },
 ]
 
@@ -840,14 +845,14 @@ const LAUNCH: ReadonlyArray<PinnedSentence> = [
 const PLACEMENT: ReadonlyArray<PinnedSentence> = [
   ...byWhy(
     {
-      aside: 'An aside runs on the home.',
+      aside: 'An aside runs on the workspace.',
       none_free: 'No worker is free for this task now.',
       started: 'This task has started already, so where it runs can’t change now.',
       not_under_way:
         'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.',
-      update_home: 'Update the home to run this task on a worker.',
-      home: 'This task runs on the home.',
-      review: 'Reviews of pull requests run on the home.',
+      update_workspace: 'Update the workspace to run this task on a worker.',
+      workspace: 'This task runs on the workspace.',
+      review: 'Reviews of pull requests run on the workspace.',
       local: 'Choose Worktree to run it on a worker.',
       lead: 'Choose a lead to run it on a worker.',
       gone: 'That worker isn’t connected to this project now.',
@@ -863,10 +868,28 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'PlacementRefused', why: 'repositories', name: 'Builder', count: 4, most: 3 },
     said: 'Builder takes up to 3 repositories at a time.',
   },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder' },
+    said: 'This task runs on Builder. Move it to the workspace first, then to Local.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'on_worker', name: 'Builder', workspace: 'this Mac' },
+    said: 'This task runs on Builder. Move it to this Mac first, then to Local.',
+  },
+  {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'kept_there',
+      name: 'Builder',
+      problem: 'This task’s checkout changed on the workspace (README.md).',
+    },
+    said: 'Builder has work that hasn’t come back yet, so the task stays there with it: This task’s checkout changed on the workspace (README.md).',
+  },
   ...byWhy(
     {
-      not_brought_home:
-        'Builder couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.',
+      kept_there: 'Builder has work that hasn’t come back yet, so the task stays there with it. Try the move again in a moment.',
+      not_brought_back:
+        'Builder couldn’t bring its work back just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought back.',
       close_failed: undefined,
       gone: 'Builder isn’t connected to this project now.',
       busy: 'Builder has no room for another task now.',
@@ -880,6 +903,22 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     },
     (why) => ({ _tag: 'PlacementRefused', why, name: 'Builder' }),
   ),
+  {
+    code: {
+      _tag: 'PlacementRefused',
+      why: 'fetch',
+      name: 'Builder',
+      repository: 'meridian/api',
+      host: 'GitHub',
+      problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+      signIn: ['gh auth login', 'gh auth setup-git'],
+    },
+    said: 'Builder can’t fetch meridian/api from GitHub: fatal: could not read Username for ‘https://github.com’: terminal prompts disabled. Sign its git in there: run gh auth login, then gh auth setup-git.',
+  },
+  {
+    code: { _tag: 'PlacementRefused', why: 'fetch', name: 'Builder', repository: 'https://git.example.com/app.git', problem: '' },
+    said: 'Builder can’t fetch https://git.example.com/app.git. Sign its git in to the code host there, with a credential helper or an SSH key the host accepts.',
+  },
   {
     code: { _tag: 'PlacementRefused', why: 'agent_starts', name: 'Builder', problem: 'spawn codex ENOENT' },
     said: 'The lead’s agent couldn’t start on Builder: spawn codex ENOENT',
@@ -900,13 +939,13 @@ const PLACEMENT: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'PlacementRefused', why: 'model', name: 'Builder', model: 'gpt-6.2' },
     said: 'Builder doesn’t offer gpt-6.2. Pick a model it has.',
   },
-  { code: { _tag: 'PlacementRefused', why: 'home', home: 'Studio' }, said: 'This task runs on Studio.' },
+  { code: { _tag: 'PlacementRefused', why: 'workspace', workspace: 'Studio' }, said: 'This task runs on Studio.' },
 ]
 
 /**
  * A task's work, each why of each code with its facts, and what a client released before codes read: its changes and
  * presets, the review after a merge, skills and MCP servers, undoing a turn, a branch, screenshots, attaching and
- * reviewing a pull request, running the project and where a task runs. Without words where the home names its
+ * reviewing a pull request, running the project and where a task runs. Without words where the workspace names its
  * computer, or says what a worker, a fetch, the merge line or an agent's file said.
  */
 const WORK: ReadonlyArray<PinnedSentence> = [
@@ -936,6 +975,7 @@ const WORK: ReadonlyArray<PinnedSentence> = [
     said: 'This computer is signed in to another Althar account now, so nothing was changed.',
   },
   { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
+  { code: { _tag: 'InstructionsRefused', why: 'long', most: 4000 }, said: 'Instructions are at most 4,000 characters.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },
   ...byWhy(
@@ -1110,31 +1150,34 @@ const WORK: ReadonlyArray<PinnedSentence> = [
 export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   {
     code: { _tag: 'ApiVersionMismatch', runtimeVersion: 2, clientVersion: 1 },
-    said: 'This home runs a newer Althar than this one. Update this one, then connect again.',
+    said: 'This workspace runs a newer Althar than this one. Update this one, then connect again.',
   },
   {
     code: { _tag: 'ApiVersionMismatch', runtimeVersion: 1, clientVersion: 2 },
-    said: 'This home runs an older Althar than this one. Update Althar on the home, then connect again.',
+    said: 'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.',
   },
   {
     code: { _tag: 'ApiVersionMismatch', runtimeVersion: 1, clientVersion: 1 },
-    said: 'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.',
+    said: 'This workspace’s host and its runtime are different releases of Althar. Update Althar on the workspace, then connect again.',
   },
   {
     code: { _tag: 'ApiVersionMismatch', runtimeVersion: 1 },
     said: 'This client didn’t say which API version it speaks; this runtime serves version 1.',
   },
   {
-    code: { _tag: 'HomeLacks', call: 'GetPlanUsage' },
-    said: 'This home runs an older Althar, without this yet. Update Althar on the home to use it.',
+    code: { _tag: 'WorkspaceLacks', call: 'GetPlanUsage' },
+    said: 'This workspace runs an older Althar, without this yet. Update Althar on the workspace to use it.',
   },
-  { code: { _tag: 'HomeKeeps', call: 'ListEditors' }, said: 'This home doesn’t take that from a window on another computer yet.' },
-  { code: { _tag: 'PersonRequired', why: 'socket' }, said: 'This home doesn’t take that from this connection yet.' },
+  {
+    code: { _tag: 'WorkspaceKeeps', call: 'ListEditors' },
+    said: 'This workspace doesn’t take that from a window on another computer yet.',
+  },
+  { code: { _tag: 'PersonRequired', why: 'socket' }, said: 'This workspace doesn’t take that from this connection yet.' },
   { code: { _tag: 'PersonRequired', why: 'trackers' }, said: 'Connect or remove a tracker in the person’s own window.' },
-  { code: { _tag: 'Forbidden', why: 'admin' }, said: 'Pair and remove devices from a window over SSH, or on the home itself.' },
+  { code: { _tag: 'Forbidden', why: 'admin' }, said: 'Pair and remove devices from a window over SSH, or on the workspace itself.' },
   // Until 1 Dec 2026 "Set goals from Althar’s window or a paired device.", untrue of a window on another computer and of
-  // a phone paired with a code, which are sockets and can't: a client released before then reads this from a newer home.
-  { code: { _tag: 'Forbidden', why: 'goals' }, said: 'Set goals from Althar’s window on the home itself.' },
+  // a phone paired with a code, which are sockets and can't: a client released before then reads this from a newer workspace.
+  { code: { _tag: 'Forbidden', why: 'goals' }, said: 'Set goals from Althar’s window on the workspace itself.' },
   ...GONE.map(([what, said]): PinnedSentence => ({ code: { _tag: 'NotFound', ...(what === undefined ? {} : { what }) }, said })),
   ...byWhy(TASK, (why) => ({ _tag: 'TaskRefused', why })),
   ...byWhy(SHIP, (why) => ({ _tag: 'ShipRefused', why })),
@@ -1144,9 +1187,35 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'CantMerge', why: 'untracked', into: 'web’s main', files: ['src/new.ts'], detail: '/code/web' },
     said: 'Your web’s main checkout has an untracked file in the way: new.ts.',
   },
+  // New with it: a client released before it reads the same sentence as the workspace's message.
+  ...byWhy(
+    {
+      unsent: 'hermes-box hasn’t sent the task’s last work back yet. Try again in a moment.',
+      kept: 'hermes-box isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.',
+      old: 'hermes-box runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.',
+      sign_in:
+        'hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. Sign in there (gh auth login, then gh auth setup-git), then try again.',
+      push: 'Couldn’t get the lead’s work from hermes-box.',
+    },
+    (why) => ({ _tag: 'NotInWorkspace', why, name: 'hermes-box' }),
+  ),
+  // What git said there, in the host's own words, said after it.
+  {
+    code: { _tag: 'NotInWorkspace', why: 'push', name: 'hermes-box', said: '! [rejected] HEAD -> task (fetch first)' },
+    said: 'Couldn’t get the lead’s work from hermes-box. ! [rejected] HEAD -> task (fetch first).',
+  },
+  {
+    code: {
+      _tag: 'NotInWorkspace',
+      why: 'sign_in',
+      name: 'hermes-box',
+      said: "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    },
+    said: "hermes-box isn’t signed in to the code host for git, so it can’t push the task’s branch. fatal: could not read Username for 'https://github.com': terminal prompts disabled. Sign in there (gh auth login, then gh auth setup-git), then try again.",
+  },
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts' })),
   ...byWhy(OPEN_BARE, (why) => ({ _tag: 'NoChangeToOpen', why })),
-  // By their paths, which a home of this release sends beside the words it sent before: five named, the rest counted.
+  // By their paths, which a workspace of this release sends beside the words it sent before: five named, the rest counted.
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts', paths: ['a.ts', 'b.ts'] })),
   {
     code: { _tag: 'NoChangeToOpen', why: 'uncommitted', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'] },
@@ -1155,11 +1224,11 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'ChangedSinceSeen' }, said: 'The pull request changed since you looked. Look again, then accept it.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'branch' }, said: 'The branch changed since you looked. Look again, then push.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'folder' }, said: 'The task’s folder changed since you looked. Look again, then remove it.' },
-  // No client released before codes was sent it: a home sends it only to a window that says which draft it saw.
+  // No client released before codes was sent it: a workspace sends it only to a window that says which draft it saw.
   { code: { _tag: 'DraftChanged', what: 'review' }, said: 'The review draft changed since you looked. Look again, then post it.' },
   { code: { _tag: 'DraftChanged', what: 'issue' }, said: 'The issue draft changed since you looked. Look again, then file it.' },
   { code: { _tag: 'DraftChanged', what: 'automation' }, said: 'The automation changed since you looked. Look at it again first.' },
-  // New with it: a client released before it reads the same sentence as the home's message.
+  // New with it: a client released before it reads the same sentence as the workspace's message.
   {
     code: { _tag: 'NoRoom', free: 127 * 1024 ** 2, needed: 1.2 * 1024 ** 3 },
     said: 'The disk where task folders go has 127 MB free, and this task’s folder needs about 1.2 GB. Free some space there, then try again.',

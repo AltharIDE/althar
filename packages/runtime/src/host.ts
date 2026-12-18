@@ -35,7 +35,7 @@ import { UsageData } from './read/usage/usageData'
 
 /*
  * The runtime as a host has it (ADR-003): the desktop's utility process, the
- * Linux home, the command line. A host starts it with its options, serves the
+ * Linux workspace, the command line. A host starts it with its options, serves the
  * API over the ports and sockets its clients come in by, passes on what the
  * runtime tells it, and asks it the few things it reads for itself. It never
  * reaches a service inside: what a client does, it does through the API.
@@ -45,8 +45,8 @@ import { UsageData } from './read/usage/usageData'
 export type HostOptions = RuntimeLayerOptions
 
 export interface Host {
-  /** This home, and the device it runs on. */
-  readonly homeId: string
+  /** This workspace, and the device it runs on. */
+  readonly workspaceId: string
   readonly deviceId: string
   /** The port Althar's tools are served to agents on, which no canvas may reach (ADR-104). */
   readonly toolPort: number
@@ -59,10 +59,10 @@ export interface Host {
   readonly serve: (port: PortLike, role: 'window' | 'command_line' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
   readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
-  /** The HTTPS listener paired devices reach the home on, until its scope closes. */
+  /** The HTTPS listener paired devices reach the workspace on, until its scope closes. */
   readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
   /**
-   * Phones in through Althar's relay, until its scope closes: the home's link to the relay and the door behind it, which
+   * Phones in through Althar's relay, until its scope closes: the workspace's link to the relay and the door behind it, which
    * serves only what a paired phone may ask through it (apps/relay/PROTOCOL.md, section 9), to the same certificate and
    * key as `listenNetwork`.
    */
@@ -70,7 +70,7 @@ export interface Host {
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
   /**
-   * Reach this computer from anywhere, where the host runs the relay itself (the desktop's own home): lets a window
+   * Reach this computer from anywhere, where the host runs the relay itself (the desktop's own workspace): lets a window
    * switch it with `control`, standing as given; `relayStands` says how it stands as that changes.
    */
   readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
@@ -87,7 +87,7 @@ export interface Host {
     readonly changes: Stream.Stream<void>
     readonly session: Effect.Effect<number>
   }
-  /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
+  /** Opens a folder as a project on the host's own word, as its operator sets a workspace up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
   /** A folder the person chose on the host, allowed: its grant, which a window opens it by. */
   readonly allowFolder: (path: string) => Effect.Effect<string>
@@ -95,6 +95,11 @@ export interface Host {
   readonly online: (online: boolean) => Effect.Effect<void>
   /** Whether the load meter is on, as the host keeps it: only then does the runtime read the computer on its own. */
   readonly meter: (on: boolean) => Effect.Effect<void>
+  /**
+   * Whether the person's Althar account is on, as the host's feature flag says (off until accounts ship): off, nothing
+   * reaches Althar Cloud, and a session kept from before stays for when it is on again.
+   */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** What usage data says happened, as it happens (ADR-036), for the host to send while the person allows it. */
   readonly usage: UsageData['Service']['events']
   /** What the runtime kept to what it belonged to and carried on past (ADR-047), for a handled crash report. */
@@ -132,7 +137,7 @@ export interface Host {
   readonly names: Effect.Effect<Effect.Success<typeof storeNames>, SqlError.SqlError>
   /**
    * The person's own MCP servers here, as a server is added, and the skills they added from GitHub, each at the commit
-   * they approved: for the desktop's main process to add to a home a window is on, the window told only their names.
+   * they approved: for the desktop's main process to add to a workspace a window is on, the window told only their names.
    */
   readonly ownServers: Effect.Effect<ReadonlyArray<NewServer>>
   readonly ownSkills: Effect.Effect<ReadonlyArray<OwnSkill>>
@@ -150,7 +155,7 @@ export const startHost = (options: HostOptions) =>
     const context = yield* Layer.build(services(options))
     const instance = Context.get(context, Instance)
     const host: Host = {
-      homeId: instance.homeId,
+      workspaceId: instance.workspaceId,
       deviceId: instance.deviceId,
       toolPort: Context.get(context, ToolServer).port,
       serve: (port, role) => Layer.launch(connection(port, { kind: role })).pipe(Effect.provideContext(context)),
@@ -173,6 +178,7 @@ export const startHost = (options: HostOptions) =>
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
+      accounts: (on) => Context.get(context, CloudAccount).turn(on),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),

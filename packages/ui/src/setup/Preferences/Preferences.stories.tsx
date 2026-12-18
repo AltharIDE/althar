@@ -122,19 +122,22 @@ function General() {
   const [battery, setBattery] = useState(false)
   const [editor, setEditor] = useState('cursor')
   return (
-    <SettingList>
-      <KeepAwake
-        on={awake}
-        onChange={(on) => {
-          setAwake(on)
-          onAwake(on)
-        }}
-        onBattery={battery}
-        onBatteryChange={setBattery}
-      />
-      <AtOnce />
+    <>
+      <SettingList>
+        <KeepAwake
+          on={awake}
+          onChange={(on) => {
+            setAwake(on)
+            onAwake(on)
+          }}
+          onBattery={battery}
+          onBatteryChange={setBattery}
+        />
+        <AtOnce />
+      </SettingList>
+      {/* A section of its own, its editors on its panel. */}
       <OpenFilesIn editors={EDITORS} value={editor} onChange={setEditor} />
-    </SettingList>
+    </>
   )
 }
 
@@ -487,11 +490,7 @@ export const AllStates: Story = {
         },
         {
           state: 'editors, one without its icon',
-          node: (
-            <SettingList>
-              <OpenFilesIn editors={EDITORS} value="vscode" onChange={fn()} />
-            </SettingList>
-          ),
+          node: <OpenFilesIn editors={EDITORS} value="vscode" onChange={fn()} />,
         },
         {
           state: 'notifications as they start',

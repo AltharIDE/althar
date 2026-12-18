@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { type Planned, type Release, RELEASES, ROADMAP } from '@althar/site/changelog'
 import { HIGHLIGHTS } from '@althar/site/highlights'
 import type { IconName } from '@althar/ui/foundations'
@@ -40,9 +41,9 @@ const DRAWN: readonly Drawn[] = [
   { starts: 'Computer use:', icon: 'viewport', art: 'computer-use' },
   { starts: 'Artifacts you talk to:', icon: 'canvas', art: 'artifacts' },
   { starts: 'Goals:', icon: 'pin', art: 'goals' },
-  { starts: 'More agents:', icon: 'agents', art: 'agents', way: { label: 'Add an agent', to: 'agents' } },
+  { starts: 'More agents:', icon: 'agents', art: 'agents', way: { label: words.app.projects.releaseNotes.addAgent, to: 'agents' } },
   { starts: 'Terminals in Althar:', icon: 'terminal', art: 'terminals' },
-  { starts: 'Bring in work from', name: 'Bring in your work', icon: 'download', art: 'bring-in' },
+  { starts: 'Bring in work from', name: words.app.projects.releaseNotes.bringIn, icon: 'download', art: 'bring-in' },
 ]
 
 /** A release with no feature the app draws shows its first named ones, as many as a page holds; with fewer than a row of them, its lines. */
@@ -122,7 +123,7 @@ export const betterOf = (release: Release): readonly string[] =>
 /** Where Althar is followed. */
 export const FOLLOW: readonly FollowLink[] = [
   { kind: 'github', href: REPOSITORY, handle: 'AltharIDE/althar' },
-  { kind: 'discord', href: COMMUNITY, handle: 'Althar’s server' },
+  { kind: 'discord', href: COMMUNITY, handle: words.app.projects.releaseNotes.server },
   { kind: 'x', href: X, handle: '@GetAlthar' },
   { kind: 'linkedin', href: LINKEDIN, handle: 'althar-ai' },
 ]

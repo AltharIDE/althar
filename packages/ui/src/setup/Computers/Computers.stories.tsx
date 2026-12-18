@@ -10,6 +10,7 @@ import {
   WORKER_FREE,
   WORKER_FULL,
   WORKER_NEVER,
+  WORKER_NOT_READY,
   WORKER_OFFLINE,
   WORKERS,
 } from '../../fixtures/setup/computers'
@@ -25,7 +26,7 @@ const onTask = fn()
 const onAtOnce = fn()
 const onCloud = fn()
 
-/** The home's own Agents at once, as Settings passes it to the home opened out. */
+/** The workspace's own Agents at once, as Settings passes it to the workspace opened out. */
 function AtOnce() {
   const [count, setCount] = useState(5)
   return (
@@ -52,32 +53,32 @@ const meta = {
   parameters: { layout: 'padded' },
   decorators: [width(900)],
   args: {
-    home: { name: 'This Mac', load: LOAD_BUSY, agents: AGENTS_BUSY },
+    workspace: { name: 'This Mac', load: LOAD_BUSY, agents: AGENTS_BUSY },
     workers: { enabled: true, list: WORKERS },
     slots: LOAD_SLOTS,
     onAdd,
     onRemove,
     onTask,
     onAtOnce,
-    homeSettings: <AtOnce />,
+    workspaceSettings: <AtOnce />,
   },
 } satisfies Meta<typeof Held>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** The home with its readings, as its load popover has them; its workers, at work, free, full and offline. */
+/** The workspace with its readings, as its load popover has them; its workers, at work, free, full and offline. */
 export const Default: Story = {}
 
-/** A home with no workers yet: one tile that says what one is and adds one. */
+/** A workspace with no workers yet: one tile that says what one is and adds one. */
 export const NoWorkers: Story = { args: { workers: { enabled: false, list: [] } } }
 
-/** The home short of memory: one at a time for now, and what waits says so. */
-export const HomeShortOfMemory: Story = {
-  args: { home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER }, workers: { enabled: true, list: [WORKER_FREE] } },
+/** The workspace short of memory: one at a time for now, and what waits says so. */
+export const WorkspaceShortOfMemory: Story = {
+  args: { workspace: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER }, workers: { enabled: true, list: [WORKER_FREE] } },
 }
 
-/** Before the first reading: the home and its workers say so, and nothing jumps when they come. */
-export const Reading: Story = { args: { home: { name: 'This Mac', load: null, agents: null }, workers: null } }
+/** Before the first reading: the workspace and its workers say so, and nothing jumps when they come. */
+export const Reading: Story = { args: { workspace: { name: 'This Mac', load: null, agents: null }, workers: null } }
 
 /** A worker opened out: the task it runs, with a way to it, what it has free, what it is; it can't be taken out while at work. */
 export const WorkerAtWork: Story = { args: { opened: WORKER_AT_WORK.id } }
@@ -125,7 +126,7 @@ export const NeverConnectedChecking: Story = {
 }
 
 /**
- * Added with a code, it reached its home once, so it isn't this: one the window can't ask over SSH, gone offline, with
+ * Added with a code, it reached its workspace once, so it isn't this: one the window can't ask over SSH, gone offline, with
  * since when and the ways back, quiet rather than red, as nothing has been found wrong.
  */
 export const OfflineAskedNothing: Story = {
@@ -154,7 +155,7 @@ export const OfflineAskedNothing: Story = {
   },
 }
 
-/** Turned away by their home for the Althar they run: which of the two to update, in each one's line. */
+/** Turned away by their workspace for the Althar they run: which of the two to update, in each one's line. */
 export const TurnedAway: Story = {
   args: {
     workers: {
@@ -206,10 +207,12 @@ export const TurnedAwayOpened: Story = {
 }
 export const TurnedAwayOpenedDark: Story = { ...TurnedAwayOpened, globals: { theme: 'dark' } }
 
-/** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
-export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }
+/** The workspace opened out: its readings beside its memory and its workers, then its Agents at once. */
+export const WorkspaceOpened: Story = {
+  args: { opened: HOME, workspace: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } },
+}
 
-/** Where the home has Althar Cloud: a line for it under Cloud, this month's spend at its end, opening its own page. */
+/** Where the workspace has Althar Cloud: a line for it under Cloud, this month's spend at its end, opening its own page. */
 export const WithAltharCloud: Story = { args: { cloud: CLOUD_USE, onCloud } }
 
 /** As narrow as Settings goes: the workers two to a row, then one. */
@@ -233,7 +236,7 @@ export const OpensAndRemoves: Story = {
 }
 
 /**
- * A worker its home set up takes itself off its computer once removed; offline, it does so once it next connects, and
+ * A worker its workspace set up takes itself off its computer once removed; offline, it does so once it next connects, and
  * Remove gives the line that does it there now.
  */
 export const RemovesAnOfflineWorker: Story = {
@@ -293,7 +296,7 @@ export const OlderReleaseOneAtATime: Story = {
 }
 
 /**
- * Gone offline during a task: it holds that task's workspace until it reconnects and says the work stopped, so Remove
+ * Gone offline during a task: it holds that task's folder until it reconnects and says the work stopped, so Remove
  * waits for that, and says how to get there.
  */
 export const OfflineDuringATask: Story = {
@@ -314,7 +317,7 @@ export const OfflineDuringATask: Story = {
 
 /** A window on a device paired over the network can't take workers out: Remove says who can. */
 export const OnAPairedDevice: Story = {
-  args: { opened: WORKER_FREE.id, canRemove: false, home: { name: 'studio', load: LOAD_BUSY, agents: AGENTS_BUSY } },
+  args: { opened: WORKER_FREE.id, canRemove: false, workspace: { name: 'studio', load: LOAD_BUSY, agents: AGENTS_BUSY } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
@@ -325,30 +328,30 @@ export const OnAPairedDevice: Story = {
 }
 
 /**
- * Add a worker to a home that takes workers only by its operator's certificates: what it takes, and each line to run
- * for it, the worker left running with its agents; the first step only where the home takes none yet.
+ * Add a worker to a workspace that takes workers only by its operator's certificates: what it takes, and each line to run
+ * for it, the worker left running with its agents; the first step only where the workspace takes none yet.
  */
 export const AddAWorkerByHand: Story = {
-  render: () => <AddWorkerByHandDialog home="This Mac" enabled={false} onClose={fn()} />,
+  render: () => <AddWorkerByHandDialog workspace="This Mac" enabled={false} onClose={fn()} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
     await expect(page.getByRole('dialog', { name: 'Add a worker to This Mac' })).toBeInTheDocument()
-    await expect(page.getByText('Let this home take workers, then restart Althar.')).toBeInTheDocument()
+    await expect(page.getByText('Let this workspace take workers, then restart Althar.')).toBeInTheDocument()
     await expect(page.getByText(/althar workers enroll/)).toBeInTheDocument()
     await expect(page.getByText(/agents\.conf --watch$/)).toBeInTheDocument()
   },
 }
 
-/** On a Linux home of its own: set up there with althar-host. */
-export const AddAWorkerByHandToALinuxHome: Story = {
-  render: () => <AddWorkerByHandDialog home="studio" enabled={false} standalone onClose={fn()} />,
+/** On a Linux workspace of its own: set up there with althar-host. */
+export const AddAWorkerByHandToALinuxWorkspace: Story = {
+  render: () => <AddWorkerByHandDialog workspace="studio" enabled={false} standalone onClose={fn()} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
     await expect(page.getByRole('dialog', { name: 'Add a worker to studio' })).toBeInTheDocument()
-    // Bound where a worker on another computer reaches it, and the home's ID read from its status: enrolling gives only the worker's.
+    // Bound where a worker on another computer reaches it, and the workspace's ID read from its status: enrolling gives only the worker's.
     await expect(page.getByText(/althar-host configure-workers --listen-address <private-ip>/)).toBeInTheDocument()
     await expect(page.getByText(/althar-host enroll-worker .* && althar-host status --wait --json$/)).toBeInTheDocument()
-    await expect(page.getByText(/at a name the home’s certificate covers/)).toBeInTheDocument()
+    await expect(page.getByText(/at a name the workspace’s certificate covers/)).toBeInTheDocument()
     await expect(page.queryByText(/althar workers/)).toBeNull()
   },
 }
@@ -358,7 +361,7 @@ const PROJECTS = [
   { id: 'proj_ledger', name: 'ledger-api' },
   { id: 'proj_site', name: 'site' },
 ]
-/** A worker its home set up, just added: connected, its agents from its release, one signed in; no project yet. */
+/** A worker its workspace set up, just added: connected, its agents from its release, one signed in; no project yet. */
 const ADDED = {
   ...WORKER_FREE,
   id: 'wrk_build_box',
@@ -393,7 +396,7 @@ export const WorkerJustAdded: Story = {
   },
 }
 
-/** A worker's failed check, provider sign-in and unavailable home agent. */
+/** A worker's failed check, with why, provider sign-in and unavailable workspace agent. */
 export const WorkerAgentStatus: Story = {
   args: {
     opened: ADDED.id,
@@ -403,7 +406,7 @@ export const WorkerAgentStatus: Story = {
         {
           ...ADDED,
           agents: [
-            { ...ADDED.agents[0]!, started: false },
+            { ...ADDED.agents[0]!, started: false, problem: 'Invalid API key · Please run /login' },
             { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
             { id: 'copilot-direct', name: 'Copilot', unsupported: true },
           ],
@@ -411,6 +414,7 @@ export const WorkerAgentStatus: Story = {
       ],
     },
     onSignIn: fn(),
+    onCheckWorker: fn(),
   },
 }
 
@@ -505,6 +509,7 @@ export const WorkerNotReady: Story = {
       list: [
         {
           ...ADDED,
+          state: 'unready',
           reachable: false,
           projects: ['kestrel'],
           projectIds: ['proj_kestrel'],
@@ -530,6 +535,7 @@ const SANDBOX_FIX =
 const BLOCKED: ComputerWorker = {
   ...ADDED,
   name: 'cloud-ubuntu',
+  state: 'unready',
   projects: ['kestrel'],
   projectIds: ['proj_kestrel'],
   unready: {
@@ -554,7 +560,7 @@ function CheckAgain(props: Parameters<typeof Held>[0]) {
         setWorker((was) => (was.unready === undefined ? was : { ...was, unready: { ...was.unready, checking: true } }))
         setTimeout(() => {
           const { unready: _cleared, ...ready } = BLOCKED
-          setWorker(ready)
+          setWorker({ ...ready, state: 'free' })
         }, 400)
       }}
     />
@@ -593,6 +599,95 @@ export const SandboxStillFails: Story = {
 }
 
 export const SandboxStillFailsDark: Story = { ...SandboxStillFails, globals: { theme: 'dark' } }
+
+/** Its one agent signed in there couldn't start: it takes no task, which its tile says, in the danger colour, and why. */
+export const AgentCantStartWorker: Story = {
+  args: { workers: { enabled: true, list: [WORKER_AT_WORK, WORKER_NOT_READY, WORKER_FULL, WORKER_OFFLINE] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Not ready')).toBeInTheDocument()
+    await expect(c.getByText('Claude Code couldn’t start')).toBeInTheDocument()
+    await expect(c.queryByText('Takes 3 tasks at once')).not.toBeInTheDocument()
+  },
+}
+
+/**
+ * Opened: why it couldn't start, in the agent's own words, under it; Sign in again, for a sign-in that ended, and Check
+ * again, for one put right on the worker itself, each from its row.
+ */
+export const AgentCouldNotStart: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: { enabled: true, list: [WORKER_NOT_READY] },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Couldn’t start')).toBeInTheDocument()
+    await expect(c.getByText('Invalid API key · Please run /login')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Sign in again' }))
+    await expect(args.onSignIn).toHaveBeenCalledWith(WORKER_NOT_READY.id, 'claude-code')
+    await userEvent.click(c.getByRole('button', { name: 'Check again' }))
+    await expect(args.onCheckWorker).toHaveBeenCalledWith(WORKER_NOT_READY.id)
+  },
+}
+
+export const AgentCouldNotStartDark: Story = { ...AgentCouldNotStart, play: undefined, globals: { theme: 'dark' } }
+
+/** Checked again, and it still couldn't start: said beside Check again, its words as the check found them. */
+export const AgentStillCouldNotStart: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_NOT_READY,
+          agents: [{ ...WORKER_NOT_READY.agents[0]!, note: 'Checked again: it still can’t start.' }],
+        },
+      ],
+    },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+}
+
+/** Checking it now: Checking… at once, held until the check says. */
+export const AgentChecking: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: {
+      enabled: true,
+      list: [{ ...WORKER_NOT_READY, agents: [{ ...WORKER_NOT_READY.agents[0]!, checking: true }] }],
+    },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Checking…' })).toBeDisabled()
+  },
+}
+
+/**
+ * Added with a code, out of this window's reach over SSH: it signs in on the worker itself, and checks again by itself,
+ * or now with the line it shows to run there.
+ */
+export const AgentCouldNotStartOutOfReach: Story = {
+  args: {
+    opened: WORKER_NOT_READY.id,
+    workers: { enabled: true, list: [{ ...WORKER_NOT_READY, reachable: false }] },
+    onSignIn: fn(),
+    onCheckWorker: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument()
+    await expect(c.getByText(/It checks again by itself within 15 minutes/u)).toBeInTheDocument()
+    await expect(c.getByText('systemctl --user start althar-worker-check.service')).toBeInTheDocument()
+    await expect(c.getByText('Sign in on the worker itself: this window can’t reach it over SSH.')).toBeInTheDocument()
+  },
+}
 
 const behind = (worker: ComputerWorker, update: NonNullable<ComputerWorker['update']>): ComputerWorker => ({
   ...worker,
@@ -634,6 +729,17 @@ export const WorkersUpdating: Story = {
   },
 }
 
+/** One that waits for its task to move to its workspace's release: Cancel, or Update anyway, which stops that task. */
+export const WorkerWaitsForItsTask: Story = {
+  args: {
+    onUpdate: fn(),
+    onCancelUpdate: fn(),
+    onUpdateAnyway: fn(),
+    newest: '0.3.0',
+    workers: { enabled: true, list: [behind(WORKER_AT_WORK, { state: 'afterTask', to: '0.3.0' }), WORKER_FREE] },
+  },
+}
+
 /** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
 export const WorkerUpdateFailed: Story = {
   args: {
@@ -652,3 +758,43 @@ export const WorkerUpdateFailed: Story = {
     },
   },
 }
+
+/**
+ * A worker whose git can't fetch a project's repository from its code host: git's own words, then the commands that sign
+ * its git in there, each to copy; it checks again by itself once they've run.
+ */
+export const CantFetch: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          name: 'hermes-box',
+          state: 'unready',
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
+          cantFetch: [
+            {
+              repository: 'meridian/kestrel',
+              host: 'GitHub',
+              problem: 'fatal: could not read Username for ‘https://github.com’: terminal prompts disabled',
+              signIn: ['gh auth login', 'gh auth setup-git'],
+            },
+          ],
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Can’t fetch meridian/kestrel')).toBeInTheDocument()
+    await expect(c.getByText('Can’t fetch meridian/kestrel from GitHub')).toBeInTheDocument()
+    await expect(c.getByText('gh auth setup-git')).toBeInTheDocument()
+  },
+}
+
+export const CantFetchDark: Story = { ...CantFetch, globals: { theme: 'dark' } }

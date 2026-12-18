@@ -145,8 +145,8 @@ describe('the sandbox is the boundary, on Claude Code', () => {
           title: 'Boundary check',
         })
         yield* sessions.start({ threadId: created.threadId, agentId: 'claude-code' })
-        const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
-        const worktree = workspace?.path ?? ''
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
+        const worktree = folder?.path ?? ''
         const commands = [
           [
             "python3 - <<'EOF'",
@@ -203,7 +203,7 @@ describe('the sandbox is the boundary, on Claude Code', () => {
         assert.isAtLeast(refused('default-branch'), 1, 'the guard’s push to main was not counted')
         assert.isAtLeast(refused('outside'), 1, 'the sandbox’s write outside was not counted')
         assert.isAtLeast(refused('credentials'), 1, 'the sandbox’s read of keys was not counted')
-        say(`home: ${home}`)
+        say(`workspace: ${home}`)
       }).pipe(Effect.scoped, Effect.provide(layer))
     },
     10 * 60_000,

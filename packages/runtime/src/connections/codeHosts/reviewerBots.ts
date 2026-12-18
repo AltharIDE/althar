@@ -1,4 +1,4 @@
-import { agentBot } from './credit'
+import { AGENT_LOGINS, agentBot } from './credit'
 
 /*
  * The bots a project's leads may hear (code-hosts § Review and triage bots): the review and triage
@@ -43,6 +43,12 @@ const KNOWN: Readonly<Record<string, string>> = {
  * pull requests of their own, whose comments say what they did.
  */
 const NOT_REVIEWERS = new Set(['copilot-swe-agent[bot]', 'google-labs-jules[bot]'])
+
+/**
+ * The accounts of the agents Althar knows, by which a person asks one on a pull request, mentioning it (DEV-206): the review
+ * and triage agents, the coding agents that open pull requests of their own, and agents' own accounts.
+ */
+export const knownAgents: ReadonlyArray<string> = [...Object.keys(KNOWN), ...NOT_REVIEWERS, ...AGENT_LOGINS]
 
 /** Words a bot that only reports or deploys is named with: codecov, cloudflare-workers-and-pages, vercel. */
 const REPORTERS =

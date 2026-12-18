@@ -50,6 +50,21 @@ describe('a round switch', () => {
     expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'server', name: 'playwright', roles: [], projectId: null, repository: null })
   })
 
+  it('turns a sync switch at once, and back where the runtime couldn’t, saying why', async () => {
+    const { client } = fakeClient({
+      getAgentTools: vi.fn(async () => tools()),
+      setToolSync: vi.fn().mockRejectedValue(new Error('Codex’s config.toml is locked.')),
+    })
+    const { result } = hook(client)
+    await waitFor(() => expect(result.current.tools).toBeDefined())
+    act(() => result.current.setSync('server', true, false))
+    expect(result.current.tools?.serverSync.on).toBe(true)
+    expect(result.current.tools?.skillSync.on).toBe(false)
+    expect(client.setToolSync).toHaveBeenCalledWith({ kind: 'server', on: true, takeBack: false })
+    await waitFor(() => expect(result.current.error).toBe('Codex’s config.toml is locked.'))
+    await waitFor(() => expect(result.current.tools?.serverSync.on).toBe(false))
+  })
+
   it('names the project whose repository holds a server of its own, so one of the same name isn’t turned with it', async () => {
     const own = row('site-browser', { repository: 'p1', roles: [] })
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: [row('site-browser'), own] })) })
@@ -192,7 +207,7 @@ describe('what of the person’s own setup loads', () => {
     await waitFor(() => expect(fresh.client.checkSetup).toHaveBeenCalledTimes(1))
   })
 
-  it('is not read where the runtime reads no agent’s settings, where the section doesn’t show it, nor on a home without it', async () => {
+  it('is not read where the runtime reads no agent’s settings, where the section doesn’t show it, nor on a workspace without it', async () => {
     const off = fakeClient({ getAgentTools: vi.fn(async () => ({ ...agentTools, enabled: false })) })
     const first = hook(off.client, { setup: true })
     await waitFor(() => expect(first.result.current.tools?.enabled).toBe(false))

@@ -1,3 +1,4 @@
+import { API_VERSION } from '@althar/contracts'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -32,7 +33,9 @@ const sections = () => within(screen.getByRole('navigation', { name: 'Settings' 
 describe('settings on Windows', () => {
   it('keep this PC awake, and offer no count on the icon and the system’s sound, heard when chosen', async () => {
     const host = fakeHost({ platform: 'win32', sounds: vi.fn(async () => []) })
-    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
+    const { client } = fakeClient({
+      status: vi.fn(async () => ({ apiVersion: API_VERSION, appVersion: '0.0.0', agents: withoutOpenCode })),
+    })
     withServices(<Settings at="this-mac" />, client, host)
     expect(screen.getByRole('heading', { name: 'Work on this PC', level: 1 })).toBeTruthy()
     expect(await screen.findByRole('switch', { name: 'Keep this PC awake while work runs' })).toBeTruthy()
@@ -40,7 +43,7 @@ describe('settings on Windows', () => {
 
     // An agent not here says so in the PC's words.
     await userEvent.click(sections().getByRole('button', { name: /^Agents/ }))
-    await userEvent.click(await screen.findByRole('tab', { name: /OpenCode/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^OpenCode\s*About 45 MB/ }))
     expect(screen.getByRole('region', { name: 'OpenCode isn’t on this PC' })).toBeTruthy()
 
     await userEvent.click(sections().getByRole('button', { name: 'Notifications' }))

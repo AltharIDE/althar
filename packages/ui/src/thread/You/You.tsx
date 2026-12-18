@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { AttachmentKind, Delivery, unreachable } from '../../foundations/vocabulary'
@@ -7,46 +8,25 @@ import type { RootProps } from '../../lib/dom/props'
 import { Rhythm } from '../../lib/dom/rhythm'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './You.module.css'
 
 /** Something you attached to a message. */
 export type MessageAttachment =
   | ({ id: string; kind: AttachmentKind.Image } & ImageRef)
-  | { id: string; kind: AttachmentKind.File | AttachmentKind.Folder | AttachmentKind.Paste; name: string; meta?: string }
+  | {
+      id: string
+      kind: AttachmentKind.File | AttachmentKind.Folder | AttachmentKind.Paste
+      name: string
+      meta?: string
+      /** False for one that has nowhere to open: its chip is still. */
+      opens?: boolean
+    }
 
-export interface YouText {
-  you: string
-  youQueued: string
-  queued: string
-  /** Sent now, while the agent works: until it has stopped at a safe point to read it. */
-  interrupting: string
-  /** No agent is on its way to read it. */
-  notSent: string
-  sendAgain: string
-  /** Its turn failed, and it waits for you: nothing else sends it. */
-  held: string
-  tryAgain: string
-  view: (name: string) => string
-  open: (name: string) => string
-  showPaste: (name: string) => string
-  undo: string
-}
+export type YouText = Words['kit']['thread']['you']
 
-export const youText: YouText = {
-  you: 'You',
-  youQueued: 'You, queued',
-  queued: 'Queued',
-  interrupting: 'Sent now',
-  notSent: 'Not sent',
-  sendAgain: 'Send again',
-  held: 'Waiting for you',
-  tryAgain: 'Try again',
-  view: (name) => `View ${name}`,
-  open: (name) => `Open ${name}`,
-  showPaste: (name) => `Show pasted text, ${name}`,
-  undo: 'Undo from here',
-}
+export const youText: YouText = words.kit.thread.you
 
 export type YouProps = RootProps<
   'article',
@@ -219,16 +199,19 @@ function AttachmentChip({
           <span className={s.name}>{a.name}</span>
         </>
       )
-      if (!openImage)
-        return (
-          <span className={cx(s.chip, s.image, s.still)} role="img" aria-label={a.alt ?? a.name}>
-            {body}
-          </span>
-        )
       return (
-        <button type="button" className={cx(s.chip, s.image)} aria-label={t.view(a.name)} onClick={() => openImage(a, imagesIn(set))}>
-          {body}
-        </button>
+        <span className={s.held}>
+          {openImage ? (
+            <button type="button" className={cx(s.chip, s.image)} aria-label={t.view(a.name)} onClick={() => openImage(a, imagesIn(set))}>
+              {body}
+            </button>
+          ) : (
+            <span className={cx(s.chip, s.image, s.still)} role="img" aria-label={a.alt ?? a.name}>
+              {body}
+            </span>
+          )}
+          <SavePicture image={a} />
+        </span>
       )
     }
     case AttachmentKind.File:
@@ -246,7 +229,7 @@ function AttachmentChip({
           </span>
         </>
       )
-      if (!onOpen) return <span className={cx(s.chip, s.still)}>{body}</span>
+      if (!onOpen || a.opens === false) return <span className={cx(s.chip, s.still)}>{body}</span>
       return (
         <button type="button" className={s.chip} aria-label={paste ? t.showPaste(a.name) : t.open(a.name)} onClick={() => onOpen(a)}>
           {body}

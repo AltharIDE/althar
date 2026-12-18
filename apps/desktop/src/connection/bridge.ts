@@ -1,9 +1,9 @@
 import { emitterPort, type ClientIdentity, type PortLike } from '@althar/contracts'
 import { join } from 'node:path'
-import { openHomeConnection, openSshConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
+import { openWorkspaceConnection, openSshConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
 import { Deferred, Effect } from 'effect'
 
-import type { RemoteHome } from '../homes/homes'
+import type { RemoteWorkspace } from '../workspaces/workspaces'
 
 /** The system's ssh, or, in a build from source given one (ALTHAR_SSH_TOOLS, set only by main there), that folder's. */
 export const sshRuntime = (): SshRuntime => {
@@ -12,15 +12,15 @@ export const sshRuntime = (): SshRuntime => {
 }
 
 /** Runs in a utility process: decoding and copying remote RPC frames never occupies the desktop's main thread. */
-export const bridgeHome = (home: RemoteHome, front: PortLike, ready: (identity: ClientIdentity) => void, key?: DeviceKey) =>
+export const bridgeWorkspace = (workspace: RemoteWorkspace, front: PortLike, ready: (identity: ClientIdentity) => void, key?: DeviceKey) =>
   Effect.scoped(
     Effect.gen(function* () {
-      if (home.https !== undefined && key === undefined)
-        return yield* Effect.fail(new Error('Pair this home again to create a connection key.'))
+      if (workspace.https !== undefined && key === undefined)
+        return yield* Effect.fail(new Error('Pair this workspace again to create a connection key.'))
       const connection =
-        home.https === undefined
-          ? yield* openSshConnection({ ...home.ssh, homeId: home.homeId }, sshRuntime())
-          : yield* openHomeConnection(home.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
+        workspace.https === undefined
+          ? yield* openSshConnection({ ...workspace.ssh, workspaceId: workspace.workspaceId }, sshRuntime())
+          : yield* openWorkspaceConnection(workspace.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
       const done = yield* Deferred.make<void>()
       const end = () => {
         Deferred.doneUnsafe(done, Effect.void)

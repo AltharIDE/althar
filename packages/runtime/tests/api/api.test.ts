@@ -644,8 +644,8 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { context } = yield* connected()
         for (const [version, words] of [
-          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
-          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+          [API_VERSION + 1, 'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.'],
+          [API_VERSION - 1, 'This workspace runs a newer Althar than this one. Update this one, then connect again.'],
         ] as const) {
           // Through the runtime's own middleware, as a window or a phone of that version meets it.
           const channel = new MessageChannel()
@@ -678,8 +678,8 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
-        assert.strictEqual(status.apiVersion, 1)
-        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.strictEqual(status.apiVersion, API_VERSION)
+        // What the workspace has it says to every client, a window too, so one of a newer release makes none it lacks.
         assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
@@ -711,7 +711,7 @@ describe('the API', () => {
           listed.projects.map((summary) => [summary.id, summary.tasks]),
           [[project.id, 1]],
         )
-        // The home has the project; left, it reads what the loop did from then.
+        // The workspace has the project; left, it reads what the loop did from then.
         const firstLook = yield* client.GetHome({})
         assert.deepStrictEqual([firstLook.looked, firstLook.projects.map((summary) => summary.id)], [null, [project.id]])
         yield* client.LeftHome({ commandId: commandId() })
@@ -729,12 +729,14 @@ describe('the API', () => {
           [['say-hello', null, null, null]],
         )
 
-        // Watching from the list's cursor: what changed since, each change with its thread when it has one.
+        // Watching from where the list left each log: what changed since, each change with its thread when it has one.
+        const listedAt = listed.positions
+        assert.isDefined(listedAt)
         const changed = yield* Effect.forkChild(
           Stream.runCollect(
             Stream.take(
               Stream.filter(
-                client.Watch({ since: listed.cursor }),
+                client.WatchFrom({ positions: listedAt }),
                 (event) => event._tag === 'Changed' && event.threadId === task.threadId,
               ),
               1,
@@ -1068,11 +1070,12 @@ describe('the API', () => {
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         // What the watch hears changed, as it hears it.
         const heard = yield* Queue.unbounded<string>()
         yield* Effect.forkChild(
-          Stream.runForEach(client.Watch({ since: cursor }), (event) =>
+          Stream.runForEach(client.WatchFrom({ positions }), (event) =>
             event._tag === 'Changed' ? Queue.offer(heard, event.aggregateId) : Effect.void,
           ),
         )
@@ -2297,6 +2300,13 @@ describe('editors, through the API', () => {
           file: null,
         })
         assert.isNull(yield* client.PlaceOfCode({ threadId: task.threadId, path: '../x.ts' }))
+        // A file a turn hands back is named by its whole path: the same place, and never one out of the folder.
+        assert.deepStrictEqual(yield* client.PlaceOfCode({ threadId: task.threadId, path: join(worktree, 'src', 'retry.ts') }), {
+          folder: worktree,
+          file: join(worktree, 'src', 'retry.ts'),
+        })
+        for (const path of [join(folder, 'README.md'), `${worktree}/../x.ts`, `${worktree}-other/x.ts`])
+          assert.isNull(yield* client.PlaceOfCode({ threadId: task.threadId, path }))
 
         // The coordinator's, on the default branch: what the task wrote isn't there, and opens in the person's own checkout.
         const { threadId } = yield* client.GetCoordinator({ projectId: project.id })
@@ -2341,17 +2351,21 @@ describe('a project’s menu, through the API', () => {
 
         // Its mark is drawn in the ink the person picks, which stays; the drawing, from its id, is the same.
         const other = named?.ink === 'rose' ? 'umber' : 'rose'
-        const { cursor } = yield* client.ListProjects()
+        const { positions } = yield* client.ListProjects()
+        assert.isDefined(positions)
         yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: other })
         const inked = (yield* client.ListProjects()).projects.find((summary) => summary.id === project.id)
         assert.deepStrictEqual([inked?.ink, inked?.name], [other, 'Refunds v2'])
-        // Every window hears the project changed, and reads it again.
-        const heard = yield* Stream.runHead(
-          Stream.filter(client.Watch({ since: cursor }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+        // Every window that lists the project hears it changed, on its own log, which the list holds a place in, and reads it again.
+        const heard = yield* Stream.runCollect(
+          Stream.take(
+            Stream.filter(client.WatchFrom({ positions }), (event) => event._tag === 'Changed' && event.aggregateType === 'project'),
+            1,
+          ),
         )
         assert.deepStrictEqual(
-          Option.map(heard, (event) => (event._tag === 'Changed' ? [event.aggregateId, event.projectId] : [])),
-          Option.some([project.id, project.id]),
+          heard.map((event) => (event._tag === 'Changed' ? [event.log, event.aggregateId, event.projectId] : [])),
+          [[project.id, project.id, project.id]],
         )
         assert.strictEqual(
           (yield* Effect.flip(client.SetProjectInk({ commandId: commandId(), projectId: 'project_gone', ink: 'teal' }))).message,
@@ -2553,18 +2567,95 @@ describe('a project’s menu, through the API', () => {
         // The folders are exactly as they were; the task's worktree stays where it was made.
         assert.strictEqual(asLeft(folder), before)
         assert.isTrue(existsSync(thread.task.worktree ?? ''))
-        // Gone from Althar, it can't be changed, and opening its folder again makes a new project.
+        // Gone from Althar, it can't be changed; opening its folder again brings it back.
         assert.strictEqual(
           (yield* Effect.flip(client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Back' }))).message,
           "That project isn't there any more.",
         )
-        assert.notStrictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        // Its task, stopped by the removal, carries on once the person tells its lead to, as Carry on does.
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* until(client.GetThread({ threadId: task.threadId }), (thread) => thread.session?.turnRunning === true)
+      }),
+    ),
+  )
+
+  it.live('brings a removed project back as its folder is added again, made on purpose or not: as it was, and says so once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant } = yield* connected()
+        const folder = repository()
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        yield* client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Refunds' })
+        yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: 'rose' })
+        yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, resolveConflicts: false })
+        const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Retry' })
+        const worktree = (yield* client.GetThread({ threadId: task.threadId })).task.worktree
+        const worktrees = Effect.map(client.ListProjects(), ({ projects }) => projects.find((one) => one.id === project.id)?.worktrees)
+        const before = yield* worktrees
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+
+        // Made on purpose, as a new project's tab makes one, under another name and ink: the project removed there comes back
+        // instead, under its own id, as it was.
+        const back = yield* client.OpenProject({
+          commandId: commandId(),
+          grant: yield* grant(folder),
+          name: 'Refunds again',
+          projectId: `proj_${'3'.repeat(32)}`,
+          bringBack: true,
+          ink: 'umber',
+        })
+        assert.deepStrictEqual([back.id, back.name, back.ink], [project.id, 'Refunds', 'rose'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [project.id],
+        )
+        assert.isFalse((yield* client.GetProjectRules({ projectId: project.id })).resolveConflicts)
+        // Its task, with its thread and its worktree where they were; a new one's goes beside it, in the same folder.
+        assert.deepStrictEqual(
+          (yield* client.ListTasks({ projectId: project.id })).tasks.map((one) => one.id),
+          [task.id],
+        )
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId })).task.worktree, worktree)
+        assert.strictEqual(yield* worktrees, before)
+        // Its conversation says it is back, once: opened again, it is found as it is, and nothing more is said.
+        const said = Effect.map(
+          client.GetCoordinator({ projectId: project.id, limit: 50 }),
+          (snapshot) =>
+            snapshot.items.filter((item) => item.kind === 'notice' && item.content.title === 'Back in Althar: you added its folder again.')
+              .length,
+        )
+        assert.strictEqual(yield* said, 1)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 1)
+        // Work starts in it again.
+        const more = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'One more' })
+        assert.strictEqual(more.projectId, project.id)
+        const coordinator = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({ commandId: commandId(), threadId: coordinator.threadId, body: 'Hello again', disposition: 'after_current' })
+
+        // Removed again and its folder opened, it comes back again, with nothing made beside it.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 2)
+        assert.lengthOf((yield* client.ListProjects()).projects, 1)
+
+        // An older window, which doesn't follow a project that comes back, gets the project it made on purpose, under its id.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        const made = `proj_${'4'.repeat(32)}`
+        const older = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder), name: 'Payments', projectId: made })
+        assert.deepStrictEqual([older.id, older.name], [made, 'Payments'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [made],
+        )
       }),
     ),
   )
 
   it.live.skipIf(process.platform === 'win32')(
-    'removes a project whose task works Local: its checkout goes back to its branch once its lead, and the server it left, have stopped',
+    'removes a project whose task works Local: its checkout goes back once its lead and its server have stopped, and brought back, the task carries on in a worktree',
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -2619,10 +2710,20 @@ describe('a project’s menu, through the API', () => {
           yield* until(branchOf, (on) => on === 'main', 'the checkout goes back to main')
           // Not before the server has stopped.
           assert.deepStrictEqual(yield* marked, [])
-          // The task's branch stays, with what was on it; the same folder, added again, is free to work in.
+          // The task's branch stays, with what was on it; the same folder, added again, brings the project back, free to work in.
           assert.strictEqual(execFileSync('git', ['-C', root, 'branch', '--list', taken], { encoding: 'utf8' }).trim(), taken)
           const again = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(root) })
-          assert.notStrictEqual(again.id, project.id)
+          assert.strictEqual(again.id, project.id)
+          assert.strictEqual(yield* branchOf, 'main')
+          // Told to carry on, its lead starts in a worktree of its own, on its branch: never in the checkout, which stays on main.
+          yield* client.Send({ commandId: commandId(), threadId, body: 'Carry on.', disposition: 'after_current' })
+          yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          const carried = yield* until(client.GetThread({ threadId }), (thread) => thread.session?.turnRunning === true)
+          const worktree = carried.task.worktree ?? ''
+          assert.notStrictEqual(worktree, root)
+          assert.isNotTrue(carried.task.local)
+          assert.strictEqual(execFileSync('git', ['-C', worktree, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), taken)
+          assert.strictEqual(yield* branchOf, 'main')
         }),
       ),
   )
@@ -3397,7 +3498,7 @@ describe('the coordinator, through the API', () => {
         const task = yield* client.StartTask({
           commandId: commandId(),
           projectId: project.id,
-          title: 'Nobody home',
+          title: 'Nobody workspace',
           steps: [{ key: 'implement', agentId: 'missing', model: null, skipped: false }],
         })
         const waiting = yield* until(client.GetThread({ threadId: task.threadId }), (thread) => thread.attention.length === 1)
@@ -3410,7 +3511,7 @@ describe('the coordinator, through the API', () => {
         const board = yield* client.GetBoard({ projectId: project.id })
         assert.deepStrictEqual(
           board.calls.map((waits) => [waits.id, waits.kind, waits.taskTitle, waits.threadId]),
-          [[call?.id ?? '', 'stuck', 'Nobody home', task.threadId]],
+          [[call?.id ?? '', 'stuck', 'Nobody workspace', task.threadId]],
         )
         assert.deepInclude(board.tasks[0], { taskId: task.id, phase: 'waiting', state: 'open', changed: null })
         const answering = { commandId: commandId(), attentionId: call?.id ?? '', answer: { kind: 'retry' as const, agentId: 'codex' } }
@@ -4318,6 +4419,48 @@ describe('the skills page', () => {
       }),
     ),
   )
+
+  // What serves every project is on the workspace's log, which every client holds, and on no project's.
+  it.live('puts a connection, an agent’s account, a skill and a setting of no project on the workspace’s log alone', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const {
+          client,
+          grant,
+          store: record,
+        } = yield* connected({
+          skills: yield* Effect.promise(store),
+          connectors: fakeConnectors({ github: makeFakeService() }),
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        yield* client.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
+        yield* client.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'work' })
+        yield* client.SetToolRoles({ commandId: commandId(), kind: 'skill', name: 'alpha', roles: ['lead'], projectId: null })
+        yield* client.SetInstructions({ commandId: commandId(), body: 'Keep it short.' })
+        // A project's own setting, by contrast, is on its log.
+        yield* client.SetInstructions({ commandId: commandId(), projectId: project.id, body: 'Keep it shorter.' })
+        const changes = yield* record(
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ type: string; projectId: string | null; places: number; log: string }>`
+              SELECT c.aggregate_type AS type, c.project_id, count(p.cursor) AS places, min(p.log) AS log
+              FROM change_log c JOIN change_log_places p ON p.cursor = c.cursor
+              WHERE c.aggregate_type IN ('connection', 'agent_account', 'skill', 'setting') GROUP BY c.cursor`,
+          ),
+        )
+        // Each in one log: its project's, or the workspace's where it has none.
+        for (const change of changes) assert.deepStrictEqual([change.places, change.log], [1, change.projectId ?? ''], change.type)
+        assert.includeMembers(
+          changes.filter((change) => change.log === '').map((change) => change.type),
+          ['connection', 'agent_account', 'skill', 'setting'],
+        )
+        assert.deepStrictEqual(
+          changes.filter((change) => change.log !== '').map((change) => [change.type, change.log]),
+          [['setting', project.id]],
+        )
+      }),
+    ),
+  )
 })
 
 describe('connection authority', () => {
@@ -4661,9 +4804,9 @@ describe('a project set up where it starts, through the API', () => {
 })
 
 describe('terminals, through the API', () => {
-  // A home's window reaches it over SSH, with a socket's authority, or paired; either opens the home's own shell there.
+  // A workspace's window reaches it over SSH, with a socket's authority, or paired; either opens the home's own shell there.
   for (const sender of [{ kind: 'paired_device', deviceId: 'phone-1' }, { kind: 'socket' }] as const) {
-    it.live(`open in a ${sender.kind === 'socket' ? 'home’s window over SSH' : 'paired window'}, run what is typed, and close`, () =>
+    it.live(`open in a ${sender.kind === 'socket' ? 'workspace’s window over SSH' : 'paired window'}, run what is typed, and close`, () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { client, context } = yield* connected({ sender })

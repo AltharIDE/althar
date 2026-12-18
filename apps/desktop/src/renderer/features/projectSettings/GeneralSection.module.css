@@ -1,0 +1,16 @@
+/* General: where the project lives, under its head. */
+
+/* the computer that keeps it, its glyph before its name */
+.computer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-2);
+}
+
+/* where its tasks' folders go, as a path */
+.path {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-2);
+}

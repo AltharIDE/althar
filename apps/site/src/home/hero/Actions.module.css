@@ -1,0 +1,33 @@
+/* The hero's two buttons (DownloadMenu.tsx): the download in cobalt, the repository in a hairline. */
+
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.get,
+.star {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font: 600 15px/1 var(--font);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease),
+    transform 160ms var(--ease-out);
+}
+.get { background-color: var(--cobalt); color: #fff; }
+.star { color: var(--t-1); box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.16); }
+.get:active, .star:active { transform: scale(var(--scale-press)); }
+.get:focus-visible, .star:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .get:hover { background-color: #1f35c8; }
+  .star:hover { box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.4); }
+}
+
+@media (max-width: 699px) {
+  .get, .star { height: 48px; flex: 1 1 auto; justify-content: center; }
+}

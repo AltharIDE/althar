@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -11,7 +12,7 @@ import { openCodeIn } from '../../shared/code/codeHost'
 import { useEditorList } from '../../shared/code/OpenIn'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { useNewTab } from '../tabs/TabsFrame'
-import { showHomes, useHomeState } from '../homes/useHomes'
+import { showWorkspaces, useWorkspaceState } from '../workspaces/useWorkspaces'
 import { canCall } from '../../data/client'
 import { isSection } from '../settings/setting/sections'
 import { isProjectSection } from '../projectSettings/sections'
@@ -26,7 +27,7 @@ import type { Context, Entry, Go, Use } from './model'
 const EMPTY_PROJECTS: ReadonlyArray<import('@althar/contracts').ProjectSummary> = []
 const EMPTY_DOCUMENTS: ReadonlyArray<import('@althar/contracts').SearchDocument> = []
 const USES = 'althar.search.uses'
-/** Whether an action goes in a window on another computer's home: as that home says it takes the call. */
+/** Whether an action goes in a window on another computer's workspace: as that workspace says it takes the call. */
 const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
   switch (go.to) {
     case 'allow':
@@ -34,7 +35,7 @@ const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
     case 'merge':
       return takes('Merge')
     case 'file':
-      // Opened in an editor here, where the home says the file is.
+      // Opened in an editor here, where the workspace says the file is.
       return takes('PlaceOfCode')
     default:
       return true
@@ -80,8 +81,8 @@ export function FinderView({
 }) {
   const { client, cache, feed, host } = useServices()
   const remote = client.connection !== undefined
-  // A home paired over HTTPS takes a permission's answer once the person confirms it with their security key.
-  const answers = useHomeState(host.homes)?.current.kind === 'https'
+  // A workspace paired over HTTPS takes a permission's answer once the person confirms it with their security key.
+  const answers = useWorkspaceState(host.workspaces)?.current.kind === 'https'
   const takes = useCallback((tag: string) => canCall(client, tag) || (tag === 'Answer' && answers), [client, answers])
   const navigate = useNavigate()
   const path = useRouterState({ select: (state) => state.location.pathname })
@@ -144,7 +145,10 @@ export function FinderView({
     if (place === undefined) return all
     return all
       .filter((one) => one.kind === 'task' || one.id.startsWith('project:'))
-      .map((one) => ({ ...one, acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: 'Place it here' })) }))
+      .map((one) => ({
+        ...one,
+        acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: words.app.projects.finderView.placeHere })),
+      }))
   }, [entries, actionRead.data, place, host.dictation, remote, takes])
   const editors = useEditorList()
   const { preferences } = usePreferences()
@@ -155,12 +159,12 @@ export function FinderView({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const unlisten = feed.listen((event) => {
-      if (
-        event._tag !== 'Changed' ||
-        timer !== undefined ||
-        !['project', 'task', 'thread_item', 'user_input', 'project_note', 'external_link', 'run', 'card'].includes(event.aggregateType)
-      )
-        return
+      // What it finds by, or a log read again, which may have moved any of it.
+      const moves =
+        event._tag === 'SnapshotRequired' ||
+        (event._tag === 'Changed' &&
+          ['project', 'task', 'thread_item', 'user_input', 'project_note', 'external_link', 'run', 'card'].includes(event.aggregateType))
+      if (timer !== undefined || !moves) return
       timer = setTimeout(() => {
         timer = undefined
         void cache.invalidateQueries({ queryKey: catalogKey }, { cancelRefetch: false })
@@ -225,7 +229,7 @@ export function FinderView({
         await navigate({ to: '/settings/$section', params: { section: isSection(go.section) ? go.section : 'agents' } })
         return
       case 'ask':
-        if (go.project === '') throw new Error('Open a project to ask its coordinator.')
+        if (go.project === '') throw new Error(words.app.projects.finderView.noProject)
         setDraftText(draftKey.coordinator(go.project), (was) => (was === '' ? go.text : `${was}\n\n${go.text}`))
         await navigate({ to: '/projects/$projectId', params: { projectId: go.project }, search: { room: Room.Talk } })
         return
@@ -248,12 +252,12 @@ export function FinderView({
           return
         }
         if (!(await openCodeIn({ client, host }, { threadId: go.threadId, path: go.path, editor: editor.id })))
-          throw new Error('The file could not be opened. Check your editor in Settings.')
+          throw new Error(words.app.projects.finderView.notOpened)
         return
       }
       case 'command':
         if (go.command === 'new-project') {
-          if (remote) showHomes()
+          if (remote) showWorkspaces()
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()
@@ -276,7 +280,7 @@ export function FinderView({
       status={
         catalog.isError || files.isError || error !== null ? (
           <p role="status">
-            {error ?? (catalog.isError ? 'Search could not refresh.' : 'File names could not be read.')}{' '}
+            {error ?? (catalog.isError ? words.app.projects.finderView.notRefreshed : words.app.projects.finderView.filesUnread)}{' '}
             <button
               type="button"
               onClick={() => {
@@ -285,11 +289,11 @@ export function FinderView({
                 void files.refetch()
               }}
             >
-              Try again
+              {words.app.projects.finderView.tryAgain}
             </button>
           </p>
         ) : readsDocuments && (catalog.isPending || catalog.data?.indexing === true) ? (
-          <p role="status">{catalog.isPending ? 'Reading your projects…' : 'Indexing conversation history…'}</p>
+          <p role="status">{catalog.isPending ? words.app.projects.finderView.reading : words.app.projects.finderView.indexing}</p>
         ) : undefined
       }
     />

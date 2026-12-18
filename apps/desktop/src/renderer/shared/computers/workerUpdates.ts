@@ -1,37 +1,47 @@
 import { type QueryClient, useQuery } from '@tanstack/react-query'
 import { useCallback, useSyncExternalStore } from 'react'
 
-import { type HomeWorker, type HomeWorkers, workerName } from '@althar/contracts'
+import { type WorkspaceWorker, type WorkspaceWorkers, workerName } from '@althar/contracts'
 import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
-import { newer } from '../../../homes/homes'
+import { newer } from '../../../workspaces/workspaces'
 import type { Client } from '../../data/client'
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { tasksOf } from './useWorkers'
 
 /*
- * A worker's update, as the window offers and runs it: the newest worker
- * release (main reads it, as Add a worker does), each worker's release
- * against it, and what its home says of an update asked for
- * (`HomeWorker.update`), as the kit says it (`WorkerUpdateView`).
+ * A worker's update, as the window offers and runs it: the release its workspace
+ * brings its workers to as they connect (`WorkspaceWorkers.release`; from an older
+ * workspace, which names none, the newest published, which main reads as Add a
+ * worker does), each worker's release against it, and what its workspace says of
+ * its update (`WorkspaceWorker.update`), as the kit says it (`WorkerUpdateView`).
  *
  * What the person pressed shows at once and holds, by worker, until a read
- * the home answered after taking it says so: a read that left before it
+ * the workspace answered after taking it says so: a read that left before it
  * (the poll, a refresh, another view's) can't put Update or Cancel back
- * meanwhile. Where the home refuses an update, that worker's update says
+ * meanwhile. Where the workspace refuses an update, that worker's update says
  * why, with Try again, until it's asked again; a Cancel too late says so on
  * the update under way.
  */
 
-export const updateText = {
-  noneNewer: 'It found no newer release it trusts. It checks again within the hour.',
-  refused: 'Couldn’t ask it to update.',
-  cancelRefused: 'It had started already, so it goes on.',
+export const updateText = words.app.connections.workerUpdates
+
+/**
+ * The release a workspace's workers are brought to: the workspace's own, as it says it; from an older workspace, which names none, the
+ * newest published, where main can find it. Null where neither is known.
+ */
+export const useWorkerRelease = (workers: WorkspaceWorkers | null | undefined): string | null => {
+  const named = workers?.release
+  const newest = useNewestWorkerRelease(
+    named === undefined && (workers?.workers ?? []).some((one) => one.release !== undefined || one.connected),
+  )
+  return named ?? newest
 }
 
 /** The newest worker release published, where main can find it: null where none is, or it can't be found out. */
-export const useNewestWorkerRelease = (enabled = true): string | null => {
+const useNewestWorkerRelease = (enabled = true): string | null => {
   const { host } = useServices()
   const release = host.workers?.release
   return (
@@ -49,17 +59,17 @@ export const useNewestWorkerRelease = (enabled = true): string | null => {
   )
 }
 
-/* ---- what was pressed, and what the home refused, by worker ----------------------------------- */
+/* ---- what was pressed, and what the workspace refused, by worker ----------------------------------- */
 
-/** An update asked, or taken back, by worker: held until a read the home answered after taking it. */
-export type Intent = 'update' | 'cancel'
+/** An update asked, asked anyway, or taken back, by worker: held until a read the workspace answered after taking it. */
+export type Intent = 'update' | 'anyway' | 'cancel'
 
 interface Pressed {
   /** Pressed, and not yet confirmed by a fresh read. */
   readonly intents: ReadonlyMap<string, Intent>
-  /** Why the home refused to ask a worker, as it said: until it's asked again. */
+  /** Why the workspace refused to ask a worker, as it said: until it's asked again. */
   readonly refused: ReadonlyMap<string, string>
-  /** A Cancel the home refused, as the update had started: said on it until it ends, or the next press. */
+  /** A Cancel the workspace refused, as the update had started: said on it until it ends, or the next press. */
   readonly cancelRefused: ReadonlyMap<string, string>
 }
 
@@ -89,14 +99,14 @@ const press = (workerId: string): number => {
 /** How soon a confirming read that failed is tried again, doubling up to the last. */
 export const confirmTiming = { firstMs: 1_000, maxMs: 30_000 }
 
-/** What was pressed and not yet confirmed, and what the home refused, by worker. */
+/** What was pressed and not yet confirmed, and what the workspace refused, by worker. */
 export const usePressed = (): Pressed => useSyncExternalStore(subscribe, () => pressed)
 
 /**
  * The workers as a read says them, with what was pressed and not yet confirmed laid over: an update asked shows asked
  * where the read doesn't yet say it's under way; one taken back shows none where the read still has it asked.
  */
-export const withIntents = (workers: HomeWorkers | null, intents: ReadonlyMap<string, Intent>): HomeWorkers | null =>
+export const withIntents = (workers: WorkspaceWorkers | null, intents: ReadonlyMap<string, Intent>): WorkspaceWorkers | null =>
   workers === null || intents.size === 0
     ? workers
     : {
@@ -106,6 +116,8 @@ export const withIntents = (workers: HomeWorkers | null, intents: ReadonlyMap<st
           const state = one.update?.state
           const going = state === 'asked' || state === 'started' || state === 'waiting'
           if (intent === 'update' && !going) return { ...one, update: { state: 'asked' } }
+          // Anyway: told now, whatever runs there.
+          if (intent === 'anyway' && state !== 'started') return { ...one, update: { state: 'started' } }
           if (intent === 'cancel' && (state === 'asked' || state === 'waiting')) {
             const { update: _, ...rest } = one
             return rest
@@ -119,35 +131,41 @@ export const withIntents = (workers: HomeWorkers | null, intents: ReadonlyMap<st
  * neither its release nor the newest is known.
  */
 export const workerUpdateOf = (
-  worker: HomeWorker,
+  worker: WorkspaceWorker,
   newest: string | null,
   refused?: string,
   cancelRefused?: string,
 ): WorkerUpdateView | undefined => {
-  // Behind the newest release; where it doesn't say its own, behind its home's, as one its home serves a version behind is.
-  // One its home turns away for its release isn't connected, and its reach says to update it: not said twice.
+  // Behind the newest release; where it doesn't say its own, behind its workspace's, as one its workspace serves a version behind is.
+  // One its workspace turns away for its release isn't connected, and its reach says to update it: not said twice.
   const behind =
     newest !== null && (worker.release === undefined ? worker.connected && worker.behind === 'worker' : newer(newest, worker.release))
   const to = newest ?? worker.release ?? ''
+  // Update anyway moves only a worker whose updater can: an older one's waits for its runs whatever it's told.
+  const anyway = worker.takesNamedRelease === true ? {} : { anyway: false }
   if (refused !== undefined) return { state: 'failed', to, message: refused }
   const update = worker.update
   switch (update?.state) {
     case 'asked':
-      // Not yet between runs: after its tasks; away: once it connects; else its home is asking it now.
+      // Asked and not yet told: away, once it connects; else once nothing runs there, before its next task. Nothing is
+      // got until its updater runs (`started`), so it never shows as getting, and Update anyway moves it now.
+      return !worker.connected ? { state: 'whenOnline', to } : { state: 'afterTask', to, ...anyway }
+    case 'waiting':
+      // Something runs there: it is told once that's over, and says what of its workspace's it waits for, where it knows; where
+      // it knows none, that something still runs on it.
       return !worker.connected
         ? { state: 'whenOnline', to }
-        : tasksOf(worker).length > 0
-          ? { state: 'afterTask', to }
-          : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
-    case 'waiting':
-      // Something of its own runs there: its home asks it again before long.
-      return worker.connected ? { state: 'afterTask', to } : { state: 'whenOnline', to }
+        : update.for === undefined || update.for.length === 0
+          ? { state: 'afterTask', to, ...anyway, ...(tasksOf(worker).length === 0 ? { busy: true } : {}) }
+          : { state: 'afterTask', to, ...anyway, waitsFor: update.for.map(({ title, why }) => ({ title, why })) }
     case 'started':
-      // Its updater restarts it: gone from its home meanwhile.
+      // Told: its updater looks whether anything runs there, then gets the release and restarts it, gone from its workspace
+      // meanwhile. Nothing says when it gets the release, so it says only that the update starts: one that finds work
+      // there answers waiting, and says so.
       return {
         state: 'running',
         to,
-        step: worker.connected ? 'getting' : 'restarting',
+        step: worker.connected ? 'starting' : 'restarting',
         ...(cancelRefused === undefined ? {} : { note: cancelRefused }),
       }
     case 'done':
@@ -164,8 +182,8 @@ export const workerUpdateOf = (
   }
 }
 
-/** The home's workers as their updates need them, for the kit's `fleetUpdate`. */
-export const updatingWorkersOf = (workers: HomeWorkers | null, newest: string | null, said: Pressed): UpdatingWorker[] =>
+/** The workspace's workers as their updates need them, for the kit's `fleetUpdate`. */
+export const updatingWorkersOf = (workers: WorkspaceWorkers | null, newest: string | null, said: Pressed): UpdatingWorker[] =>
   (withIntents(workers, said.intents)?.workers ?? []).map((worker) => ({
     id: worker.workerId,
     name: workerName(worker),
@@ -173,21 +191,24 @@ export const updatingWorkersOf = (workers: HomeWorkers | null, newest: string | 
     update: workerUpdateOf(worker, newest, said.refused.get(worker.workerId), said.cancelRefused.get(worker.workerId)),
   }))
 
-/** Whether any worker's update is asked for or under way: its home is read more often then. */
-export const updating = (workers: HomeWorkers | null | undefined) =>
+/** Whether any worker's update is asked for or under way: its workspace is read more often then. */
+export const updating = (workers: WorkspaceWorkers | null | undefined) =>
   (workers?.workers ?? []).some(
     (one) => one.update?.state === 'asked' || one.update?.state === 'started' || one.update?.state === 'waiting',
   )
 
 export interface WorkerUpdatesModel {
-  /** Asks these workers to update: each shows asked at once; one the home refuses says why. */
-  readonly update: (workerIds: readonly string[]) => void
-  /** Takes back an update asked of a worker that hasn't started: at once, back with why where the home refuses. */
+  /**
+   * Asks these workers to update: each shows asked at once; `anyway`, under way at once, what runs there stopping. One the
+   * workspace refuses says why.
+   */
+  readonly update: (workerIds: readonly string[], anyway?: boolean) => void
+  /** Takes back an update asked of a worker that hasn't started: at once, back with why where the workspace refuses. */
   readonly cancel: (workerId: string) => void
 }
 
 /**
- * The home took a press, or refused it: a read of its own, sent now (any read still out is let go), and only its answer,
+ * The workspace took a press, or refused it: a read of its own, sent now (any read still out is let go), and only its answer,
  * in the cache, lets the press go. Where it fails, as on a dropped connection, the press holds and it's read again,
  * more slowly each time. Pressed again since, that press settles itself.
  */
@@ -213,7 +234,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
   const { client, cache } = useServices()
   const settle = useCallback((workerId: string, pressed: number) => confirm(cache, client, workerId, pressed), [cache, client])
   const update = useCallback(
-    (workerIds: readonly string[]) => {
+    (workerIds: readonly string[], anyway = false) => {
       if (workerIds.length === 0) return
       void cache.cancelQueries({ queryKey: keys.workers })
       change((was) => {
@@ -221,7 +242,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
         const refused = new Map(was.refused)
         const cancelRefused = new Map(was.cancelRefused)
         for (const id of workerIds) {
-          intents.set(id, 'update')
+          intents.set(id, anyway ? 'anyway' : 'update')
           refused.delete(id)
           cancelRefused.delete(id)
         }
@@ -229,7 +250,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       })
       for (const workerId of workerIds) {
         const pressed = press(workerId)
-        client.updateWorker({ workerId }).then(
+        client.updateWorker({ workerId, ...(anyway ? { anyway: true } : {}) }).then(
           () => settle(workerId, pressed),
           (error: unknown) => {
             change((was) => ({ refused: new Map(was.refused).set(workerId, error instanceof Error ? error.message : updateText.refused) }))

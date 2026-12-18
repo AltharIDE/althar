@@ -5,6 +5,7 @@ import { refusedAs } from '@althar/contracts'
 import { BrandMark } from '@althar/ui/foundations'
 import { Button, Problem } from '@althar/ui/primitives'
 import { ConnectActions, ConnectCard, NewRepositoryFields } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import type { ConnectionList, Product, Service } from '@althar/contracts'
 
@@ -23,12 +24,7 @@ import s from './PutOnHost.module.css'
  * is on that host, and the task's card opens its pull request there.
  */
 
-export const text = {
-  title: (host: string, thing: string) => `A new ${thing} on ${host}`,
-  create: 'Create and push',
-  back: 'Back',
-  note: (branch: string) => `Makes it empty, then pushes ${branch}. Tasks open their changes there from then.`,
-}
+export const text = words.app.conversation.putOnHost
 
 export interface PutOnHostProps {
   projectId: string
@@ -125,7 +121,7 @@ export function PutOnHost({ projectId, repository, name, branch, connection, onD
 const CODE_HOSTS: ReadonlyArray<Service> = ['github', 'gitlab', 'bitbucket']
 
 /** What a host calls a repository. */
-export const thingOn = (service: Service) => (service === 'gitlab' ? 'project' : 'repository')
+export const thingOn = (service: Service) => (service === 'gitlab' ? text.things.project : text.things.repository)
 
 /**
  * The code hosts a repository only on this computer can be put on: each one

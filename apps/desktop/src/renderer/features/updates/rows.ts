@@ -1,6 +1,7 @@
 import { type UpdateRow, updateReadyText } from '@althar/ui/chrome'
-import { type FleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
-import { type HomeUpdateOffer, homeWelcomeText } from '@althar/ui/screens'
+import { type FleetUpdate, WORKER_UPDATE_COMMAND, workerUpdateText } from '@althar/ui/setup'
+import { type WorkspaceUpdateOffer, workspaceWelcomeText } from '@althar/ui/screens'
+import { words } from '@althar/words'
 
 import type { UpdateModel } from '../../shared/window/useUpdate'
 
@@ -8,22 +9,16 @@ import type { UpdateModel } from '../../shared/window/useUpdate'
  * The bar's Updates, a row an update, in the words the rest of the window
  * says it with: Althar's own (what its line in the bar said: ready with
  * Restart, installing when you quit while tasks run here, restarting, or a
- * restart that didn't happen); the window's home's, where that's another
+ * restart that didn't happen); the window's workspace's, where that's another
  * computer, run from here as Settings runs it; and its workers', as
  * Computers says them.
  */
 
+const w = words.app.settings.updates
+
 export const rowsText = {
-  installsOnQuit: 'Installs when you quit, as tasks are running here.',
-  restarting: (version: string) => `Restarting into Althar ${version}`,
-  couldNotRestart: (version: string) => `Couldn’t restart into Althar ${version}`,
-  tryAgain: 'Try again',
+  ...w,
   restart: updateReadyText.restart,
-  home: (name: string, newest: string) => `${name} can update to ${newest}`,
-  byHand: (name: string) => `Run this on ${name} to update it.`,
-  update: 'Update',
-  workers: (count: number) => (count === 1 ? '1 worker' : `${count} workers`),
-  althar: (version: string) => `Althar ${version}`,
 }
 
 /** Althar's own update on this computer: none where none is ready. */
@@ -60,7 +55,7 @@ export interface HomeRowInput {
   readonly name: string
   /** The newest release published, where it's known. */
   readonly newest: string | null
-  readonly offer: HomeUpdateOffer
+  readonly offer: WorkspaceUpdateOffer
   readonly onUpdate?: (() => void) | undefined
   readonly onCancelUpdate?: (() => void) | undefined
   /** Its restart stops its tasks: the press asks first, in the row. */
@@ -68,13 +63,13 @@ export interface HomeRowInput {
   readonly onAsk: (asking: boolean) => void
 }
 
-/** The window's home's update, as `useHomeUpdating` runs it: none while the newest is looked for, or none is newer. */
+/** The window's workspace's update, as `useWorkspaceUpdating` runs it: none while the newest is looked for, or none is newer. */
 export const homeRow = ({ name, newest, offer, onUpdate, onCancelUpdate, asking, onAsk }: HomeRowInput): UpdateRow | null => {
-  const t = homeWelcomeText.update
+  const t = workspaceWelcomeText.update
   const run = offer.run
-  const base = { kind: 'home', who: name } as const
+  const base = { kind: 'workspace', who: name } as const
   if (offer.release !== undefined || (newest === null && (run === undefined || run.state === 'idle'))) return null
-  const title = rowsText.home(name, newest ?? '')
+  const title = rowsText.workspace(name, newest ?? '')
   if (run === undefined)
     return { ...base, tone: 'offer', title, line: rowsText.byHand(name), end: { kind: 'copy', command: offer.command }, hides: true }
   switch (run.state) {
@@ -136,16 +131,19 @@ export const homeRow = ({ name, newest, offer, onUpdate, onCancelUpdate, asking,
   }
 }
 
-/** The home's workers' update, as the kit's `fleetUpdate` says it: none where no worker has one. */
+/** The workspace's workers' update, as the kit's `fleetUpdate` says it: none where no worker has one. */
 export const workersRow = (
   fleet: FleetUpdate | null,
   count: number,
   onUpdate: (ids: readonly string[]) => void,
   onCancel: (id: string) => void,
+  /** Updates these workers now, stopping the work at them: where they wait for their tasks. */
+  onAnyway?: (ids: readonly string[]) => void,
 ): UpdateRow | null => {
   if (fleet === null) return null
   const base = { kind: 'workers', title: fleet.title, line: fleet.line, who: fleet.one?.name ?? rowsText.workers(count) } as const
   const cancel = fleet.cancel
+  const anyway = fleet.anyway ?? []
   switch (fleet.state) {
     case 'offer':
     case 'failed':
@@ -163,7 +161,12 @@ export const workersRow = (
       return {
         ...base,
         tone: 'quiet',
-        ...(cancel === undefined ? {} : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
+        // Waiting for its tasks: Update anyway, which stops them; else, waiting to connect, Cancel.
+        ...(anyway.length > 0 && onAnyway !== undefined
+          ? { end: { kind: 'press', label: workerUpdateText.press.anyway, onPress: () => onAnyway(anyway) } }
+          : cancel === undefined
+            ? {}
+            : { end: { kind: 'cancel', onPress: () => onCancel(cancel) } }),
         hides: true,
       }
     case 'running':
@@ -181,9 +184,9 @@ export const workersRow = (
   }
 }
 
-/** Where an update put aside still is: Althar's own in About, a home's and its workers' in Computers. */
+/** Where an update put aside still is: Althar's own in About, a workspace's and its workers' in Computers. */
 export const whereStill = {
-  app: { where: 'Settings › About Althar', section: 'about' },
-  home: { where: 'Settings › Computers', section: 'computers' },
-  workers: { where: 'Settings › Computers', section: 'computers' },
+  app: { where: w.inAbout, section: 'about' },
+  workspace: { where: w.inComputers, section: 'computers' },
+  workers: { where: w.inComputers, section: 'computers' },
 } as const

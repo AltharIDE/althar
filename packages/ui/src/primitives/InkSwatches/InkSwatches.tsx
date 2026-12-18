@@ -1,5 +1,7 @@
 import { RadioGroup } from 'radix-ui'
 
+import { type Words, words } from '@althar/words'
+
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { cssVars } from '../../lib/dom/cssVars'
 import { cx } from '../../lib/dom/cx'
@@ -13,32 +15,9 @@ import s from './InkSwatches.module.css'
  * Radix: one stop in the tab order, arrows move and choose.
  */
 
-export interface InkSwatchesText {
-  label: string
-  /** Each ink's name. */
-  inks: Record<ProjectInk, string>
-  /** An ink another project has, by its name. */
-  whose: (ink: string, project: string) => string
-}
+export type InkSwatchesText = Words['kit']['primitives']['inkSwatches']
 
-export const inkSwatchesText: InkSwatchesText = {
-  label: 'Colour',
-  inks: {
-    [ProjectInk.Clay]: 'Clay',
-    [ProjectInk.Ochre]: 'Ochre',
-    [ProjectInk.Sand]: 'Sand',
-    [ProjectInk.Olive]: 'Olive',
-    [ProjectInk.Moss]: 'Moss',
-    [ProjectInk.Teal]: 'Teal',
-    [ProjectInk.Slate]: 'Slate',
-    [ProjectInk.Indigo]: 'Indigo',
-    [ProjectInk.Plum]: 'Plum',
-    [ProjectInk.Rose]: 'Rose',
-    [ProjectInk.Brick]: 'Brick',
-    [ProjectInk.Umber]: 'Umber',
-  },
-  whose: (ink, project) => `${ink}, ${project}’s`,
-}
+export const inkSwatchesText: InkSwatchesText = words.kit.primitives.inkSwatches
 
 /** Every ink, in the order the swatches show them. */
 const ALL: readonly ProjectInk[] = Object.values(ProjectInk)

@@ -15,6 +15,7 @@ import { withRole } from '../../workspace/projects/roles'
 import { sayRules } from '../../policy/rules/ruleContext'
 import { PlanParameters } from '../../store/plans/parameters'
 import { instructionsSection, repositoryInstructions } from '../../workspace/projects/repositoryInstructions'
+import { instructionsInBrief } from '../../policy/instructions'
 import { type ItemKind, lastWithin, piecesOf, transcriptLines } from '../../store/threads/threads'
 
 /** How many of the conversation's last messages a handover brief carries word for word, and in how many characters at most. */
@@ -192,9 +193,9 @@ export const openTasks = (projectId: string, modelOf: ModelNamer, working: (thre
           SELECT l.url, l.snapshot,
             (SELECT c.head_commit FROM repository_changes c WHERE c.pull_request_url = l.url ORDER BY c.updated_at DESC LIMIT 1) AS pushed,
             coalesce(
-              (SELECT w.path FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+              (SELECT w.path FROM repository_changes c JOIN folders w ON w.id = c.folder_id
                 WHERE c.pull_request_url = l.url ORDER BY c.updated_at DESC LIMIT 1),
-              (SELECT w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+              (SELECT w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                 WHERE w.task_id = l.task_id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' ORDER BY b.created_at, b.rowid LIMIT 1)
             ) AS worktree
           FROM external_links l WHERE l.task_id = ${task.id} AND l.kind = 'change' ORDER BY l.created_at`
@@ -333,8 +334,9 @@ type Copies = ReadonlyArray<{ readonly name: string; readonly root: string; read
 
 /**
  * What a coordinator session is told after its role, from Althar's
- * records rather than the agent's memory: the project, its notes, what its
- * repositories tell agents, its open tasks and those finished last, its
+ * records rather than the agent's memory: the project, the person's own
+ * instructions, its notes, what its repositories tell agents, its open
+ * tasks and those finished last, its
  * errands, and the conversation. Every session gets it, a fresh one on
  * opening the project as much as one recovering a lost session. After
  * compaction the agent already has the conversation, so it gets the project
@@ -355,9 +357,10 @@ export const coordinatorRecord = (input: {
     // A part Althar can't read says so, and the session starts without it: its tools read the same again.
     const orSaid = <A, E, R>(part: Effect.Effect<A, E, R>, what: string, instead: A) =>
       part.pipe(Effect.catch((error) => Effect.as(Effect.logWarning(`Could not read ${what} for the coordinator's brief`, error), instead)))
-    const [overview, notes, instructions, tasks, finished, errands, said] = yield* Effect.all(
+    const [overview, persons, notes, instructions, tasks, finished, errands, said] = yield* Effect.all(
       [
         orSaid(projectOverview(input.projectId), 'the project', "Althar couldn't read the project just now: project_overview reads it."),
+        instructionsInBrief({ projectId: input.projectId }),
         notesOf(input.projectId),
         repositoryInstructions(input.copies ?? []),
         orSaid(openTasks(input.projectId, input.modelOf, input.working), 'the open tasks', {
@@ -374,6 +377,7 @@ export const coordinatorRecord = (input: {
       open: tasks.count,
       sections: [
         `The project, as project_overview gives it:\n\n${overview}`,
+        ...(persons === null ? [] : [persons]),
         notesSection(notes),
         ...instructionsSection(instructions),
         tasks.text,

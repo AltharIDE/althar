@@ -18,7 +18,8 @@ test('starts on the first screen and makes a project of a repository', async () 
   const home = mkdtempSync(join(tmpdir(), 'althar e2e '))
   const { electronApp, page } = await launch(home)
   try {
-    await expect(page.getByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeVisible()
+    // Accounts are off, as a release has them: the first run starts at the welcome's tour, with no door before it.
+    await expect(page.getByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeVisible()
     await openFirstProject(electronApp, page, repository(home))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   } finally {

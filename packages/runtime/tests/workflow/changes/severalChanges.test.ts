@@ -13,7 +13,9 @@ import { vi } from 'vitest'
 
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
+import { Errands } from '../../../src/connections/errands/errands'
 import { Coordinator } from '../../../src/coordinator/coordinator'
+import { MergeLine } from '../../../src/coordinator/mergeLine'
 import { ShipRefused } from '../../../src/kit/errors/errors'
 import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -90,7 +92,7 @@ const squashMerge = (bare: string, branch: string) => {
 
 const onGitHub = () => {
   const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare })
+  const github = makeFakeService({ pushUrl: () => bare, webUrl: HOST })
   github.addRepository(['meridian', 'api'])
   identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
@@ -124,7 +126,7 @@ const opened = (working: string, markers = '[coordinator:plan-no-review]') =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [first] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [first] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     return {
       projectId: project.projectId,
       taskId: card.taskId,
@@ -140,11 +142,11 @@ const opened = (working: string, markers = '[coordinator:plan-no-review]') =>
     }
   })
 
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{ id: string; name: string | null; branch: string; path: string; toward: string | null; state: string }>`
-      SELECT id, name, branch, path, toward, state FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+      SELECT id, name, branch, path, toward, state FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 /** What the person says to the task's lead, and its turn ended. */
@@ -165,7 +167,7 @@ const stacked = (working: string, github: FakeService) =>
   Effect.gen(function* () {
     const task = yield* opened(working)
     yield* callTool(task.lead, 'start_change', { name: 'Lane heights', on: 'althar/add-a-retry' })
-    const [, above] = yield* workspacesOf(task.taskId)
+    const [, above] = yield* foldersOf(task.taskId)
     const path = above?.path ?? ''
     writeFileSync(join(path, 'lanes.txt'), 'taller\n')
     git(path, 'add', 'lanes.txt')
@@ -187,7 +189,7 @@ describe('a task with several changes', () => {
       assert.match(said, /^Started a change of [^,]+, “Lane heights”: its worktree is /)
 
       // Its own row, beside the first, on a branch of its own named for it, working toward what the task does.
-      const [first, second] = yield* workspacesOf(task.taskId)
+      const [first, second] = yield* foldersOf(task.taskId)
       assert.strictEqual(second?.name, 'Lane heights')
       assert.strictEqual(second?.branch, 'althar/lane-heights')
       assert.strictEqual(second?.state, 'ready')
@@ -262,7 +264,7 @@ describe('a task with several changes', () => {
       yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
       const said = yield* callTool(task.lead, 'start_change', { name: 'Lane colours', on: 'Lane heights' })
       assert.include(said, 'stacked on Lane heights')
-      const [, below, above] = yield* workspacesOf(task.taskId)
+      const [, below, above] = yield* foldersOf(task.taskId)
       assert.strictEqual(above?.toward, below?.branch)
       // It starts from the one below's branch.
       assert.strictEqual(git(above?.path ?? '', 'rev-parse', 'HEAD'), git(below?.path ?? '', 'rev-parse', 'HEAD'))
@@ -312,7 +314,7 @@ describe('a task with several changes', () => {
         threadId: task.threadId,
         body: 'How is it going?',
       })
-      const rows = yield* until(workspacesOf(task.taskId), (all) => all.length === 2 && all[1]?.state === 'ready')
+      const rows = yield* until(foldersOf(task.taskId), (all) => all.length === 2 && all[1]?.state === 'ready')
       assert.deepStrictEqual(
         rows.map((row) => [row.branch, row.state, row.path === task.path]),
         [
@@ -329,11 +331,11 @@ describe('a task with several changes', () => {
       assert.strictEqual((line[0]?.content as { step?: { name?: string } } | undefined)?.step?.name, 'althar/docs-only')
       // Its pull request, found by its own branch and target, is the new change's; the first keeps following its own.
       const [linked] = yield* until(
-        sql<{ workspaceId: string | null; url: string }>`
-          SELECT c.workspace_id, c.pull_request_url AS url FROM repository_changes c WHERE c.branch = 'althar/docs-only'`,
+        sql<{ folderId: string | null; url: string }>`
+          SELECT c.folder_id, c.pull_request_url AS url FROM repository_changes c WHERE c.branch = 'althar/docs-only'`,
         (found) => found.length === 1,
       )
-      assert.strictEqual(linked?.workspaceId, rows[1]?.id)
+      assert.strictEqual(linked?.folderId, rows[1]?.id)
       const following = yield* sql<{ n: number }>`
         SELECT count(*) AS n FROM external_links WHERE task_id = ${task.taskId} AND kind = 'change' AND listening = 1`
       assert.strictEqual(following[0]?.n, 2)
@@ -358,13 +360,116 @@ describe('a task with several changes', () => {
       assert.strictEqual(github.changes[1]?.target, 'main')
       const said = (yield* items(task.threadId)).flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : []))
       assert.include(said, 'PR #2 goes into main now, as PR #1 merged.')
-      const [above] = (yield* workspacesOf(task.taskId)).filter((one) => one.path === task.above)
+      const [above] = (yield* foldersOf(task.taskId)).filter((one) => one.path === task.above)
       assert.strictEqual(above?.toward, null)
       // Both merged, the task settles.
       const sql = yield* SqlClient.SqlClient
       yield* until(sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${task.taskId}`, (rows) => rows[0]?.state === 'done')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  /** "Merge it once it's green" on the whole task, kept from a press, so Althar takes each step itself. */
+  const keepMerge = (task: { readonly projectId: string; readonly taskId: string; readonly threadId: string }, press: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [row] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${task.taskId}`
+      const slug = row?.slug ?? ''
+      return yield* (yield* Errands).keepPressed(task.projectId, task.threadId, press, 'Merge it once it’s green', [
+        {
+          key: 'merge',
+          tool: 'merge_pull_request',
+          taskId: task.taskId,
+          target: `task:${slug}`,
+          request: {},
+          waits: [{ kind: 'task_pull_request', target: slug }],
+        },
+      ])
+    })
+  /** The run that opened its pull requests done: until then a kept merge waits, as more of them may come. */
+  const opening = (taskId: string) =>
+    Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      until(sql<{ n: number }>`SELECT count(*) AS n FROM runs WHERE task_id = ${taskId} AND state = 'running'`, (rows) => rows[0]?.n === 0),
+    )
+  const merges = (errand: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return (yield* sql<{ stepKey: string; target: string; branch: string | null; state: string }>`
+        SELECT step_key, target, target_branch AS branch, state FROM errand_steps WHERE errand_id = ${errand} ORDER BY position`).map(
+        (step) => [step.stepKey, step.target.replace(/^.*\/pull\//, '#').replace(/^task:.*/, 'task'), step.branch, step.state],
+      )
+    })
+
+  it.live('merges a stack kept as one merge of the task: the bottom first, the one above bound once it goes into main', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* stacked(working, github)
+      yield* opening(task.taskId)
+      const repository = yield* github.repository(['meridian', 'api'])
+      for (const number of [1, 2]) yield* github.markReady(repository, yield* github.change(repository, number))
+      const line = yield* MergeLine
+      github.mergeQueue()
+      const errand = yield* keepMerge(task, 'stack')
+      yield* line.tick(task.projectId)
+      assert.deepStrictEqual(yield* merges(errand), [
+        ['merge', '#1', 'main', 'waiting'],
+        ['merge-2', 'task', null, 'waiting'],
+      ])
+      // In the queue, the task is under way, and both its pull requests say they are on their way.
+      const queries = yield* Queries
+      yield* until(queries.thread(task.threadId), (now) => now.task?.phase === 'running')
+      const shown = yield* queries.thread(task.threadId)
+      assert.deepStrictEqual(
+        shown.task?.changes.map((one) => one.whenGreen?.state),
+        ['waiting', 'waiting'],
+      )
+      github.mergeByHand(1)
+      yield* line.tick(task.projectId)
+      yield* until(Effect.andThen(line.tick(task.projectId), merges(errand)), (steps) => steps[1]?.[1] === '#2')
+      assert.deepStrictEqual(yield* merges(errand), [
+        ['merge', '#1', 'main', 'done'],
+        ['merge-2', '#2', 'main', 'waiting'],
+      ])
+      assert.strictEqual(github.changes[1]?.target, 'main')
+      github.mergeByHand(2)
+      yield* line.tick(task.projectId)
+      const sql = yield* SqlClient.SqlClient
+      yield* until(sql<{ state: string }>`SELECT state FROM errands WHERE id = ${errand}`, (rows) => rows[0]?.state === 'done')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live(
+    'binds a kept merge only once the run that opens the pull requests is done, and leaves the task the person’s where one is stuck',
+    () => {
+      const { working, github } = onGitHub()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* stacked(working, github)
+        yield* opening(task.taskId)
+        const line = yield* MergeLine
+        const errand = yield* keepMerge(task, 'opening')
+        // Its run still publishing: a pull request may be yet to open, so it names none.
+        const publish = (state: string) => sql`UPDATE node_attempts SET state = ${state} WHERE id = (SELECT a.id FROM node_attempts a
+        JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${task.taskId} AND n.node_key = 'publish' ORDER BY a.admitted_at DESC LIMIT 1)`
+        const run = (state: string) => sql`UPDATE runs SET state = ${state} WHERE id = (SELECT id FROM runs WHERE task_id = ${task.taskId}
+        ORDER BY created_at DESC, rowid DESC LIMIT 1)`
+        yield* run('running')
+        yield* publish('running')
+        yield* line.tick(task.projectId)
+        assert.deepStrictEqual(yield* merges(errand), [['merge', 'task', null, 'waiting']])
+        yield* publish('succeeded')
+        yield* run('succeeded')
+        // Both drafts: neither goes, and the person has the task, with its buttons.
+        yield* line.tick(task.projectId)
+        assert.deepStrictEqual(yield* merges(errand), [['merge', 'task', null, 'waiting']])
+        const shown = yield* until((yield* Queries).thread(task.threadId), (now) => now.task?.phase === 'ready')
+        assert.deepStrictEqual(
+          shown.task?.changes.map((one) => one.whenGreen),
+          [undefined, undefined],
+        )
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
 
   it.live('holds a change stacked on one with a tweak waiting, once it carries it, until Ship sends both up from the bottom', () => {
     const { working, bare, github } = onGitHub()
@@ -374,10 +479,7 @@ describe('a task with several changes', () => {
       const sentAbove = git(bare, 'rev-parse', 'althar/lane-heights')
       // The person's word to the lead commits on the change below: held for Ship.
       yield* say(task.threadId, 'Make it retry twice. [lead:commit]')
-      yield* until(
-        sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE path = ${task.path}`,
-        (rows) => rows[0]?.heldAt != null,
-      )
+      yield* until(sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE path = ${task.path}`, (rows) => rows[0]?.heldAt != null)
       const changes = yield* Changes
       // Carried above, it is: no push but Ship's takes it up, the lead's included.
       git(task.above, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'althar/add-a-retry')
@@ -417,12 +519,12 @@ describe('a task with several changes', () => {
         const { working, github } = onGitHub()
         return Effect.gen(function* () {
           const task = yield* opened(working)
-          // This fixture moves and drops its lead's workspaces itself, after the finished lead releases them.
+          // This fixture moves and drops its lead's folders itself, after the finished lead releases them.
           yield* (yield* Sessions).stop(task.threadId)
           // The task's first change has its pull request already: two split since are kept together with each other.
           yield* callTool(task.lead, 'start_change', { name: 'Lane colours' })
           yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
-          const [first, colours, second] = yield* workspacesOf(task.taskId)
+          const [first, colours, second] = yield* foldersOf(task.taskId)
           writeFileSync(join(second?.path ?? '', 'lanes.txt'), 'taller\n')
           git(second?.path ?? '', 'add', 'lanes.txt')
           git(second?.path ?? '', '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', 'Taller lanes')
@@ -440,24 +542,24 @@ describe('a task with several changes', () => {
           assert.isFalse(existsSync(second?.path ?? ''))
           assert.include(git(working, 'branch', '--list', 'althar/lane-heights'), 'althar/lane-heights')
           const sql = yield* SqlClient.SqlClient
-          const [joined] = yield* sql<{ state: string }>`SELECT state FROM workspaces WHERE id = ${second?.id ?? ''}`
+          const [joined] = yield* sql<{ state: string }>`SELECT state FROM folders WHERE id = ${second?.id ?? ''}`
           assert.strictEqual(joined?.state, 'cleaned')
 
           // Another, dropped: what it hadn't committed is committed first, and its branch stays.
           yield* callTool(task.lead, 'start_change', { name: 'Docs' })
-          const docs = (yield* workspacesOf(task.taskId)).find((one) => one.name === 'Docs') ?? assert.fail('no change')
+          const docs = (yield* foldersOf(task.taskId)).find((one) => one.name === 'Docs') ?? assert.fail('no change')
           writeFileSync(join(docs.path, 'docs.md'), 'half\n')
           if (partialRemoval === 'drop') removals.partial = docs.path
-          const dropped = yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: 'Docs', why: 'Not needed.' })
+          const dropped = yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' })
           assert.include(dropped, 'Dropped “Docs”', `${dropped}\n${JSON.stringify(removals.failures)}`)
           assert.strictEqual(removals.injected, partialRemoval === 'none' ? 0 : 1)
           assert.isFalse(existsSync(docs.path))
           assert.strictEqual(git(working, 'log', '-1', '--format=%s', 'althar/docs'), 'Work in progress, as its change was dropped')
           // Dropped too, the only change left: removing its worktree moves it down to a copy, its branch keeping its work.
-          yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: 'Lane colours', why: 'Done with it.' })
+          yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Lane colours', why: 'Done with it.' })
           const branch = first?.branch ?? ''
           const head = git(first?.path ?? '', 'rev-parse', 'HEAD')
-          assert.include(yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }), 'is a copy now')
+          assert.include(yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }), 'is a copy now')
           assert.strictEqual(git(first?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
           assert.strictEqual(git(working, 'rev-parse', branch), head)
           assert.isTrue(Option.isSome(Option.some(github)))
@@ -473,7 +575,7 @@ describe('a task with several changes', () => {
       assert.include(said, 'Started a change')
       const sql = yield* SqlClient.SqlClient
       const [waiting] = yield* sql<{ waitsFor: string | null; path: string; toward: string | null }>`
-        SELECT waits_for, path, toward FROM workspaces WHERE task_id = ${task.taskId} AND name = 'Release notes'`
+        SELECT waits_for, path, toward FROM folders WHERE task_id = ${task.taskId} AND name = 'Release notes'`
       assert.isNotNull(waiting?.waitsFor ?? null)
       // Both go into the same branch: it doesn't stack.
       assert.strictEqual(waiting?.toward ?? null, null)
@@ -491,7 +593,7 @@ describe('a task with several changes', () => {
       github.mergeByHand(1)
       yield* (yield* Changes).refresh(task.taskId)
       const [over] = yield* until(
-        sql<{ waitsFor: string | null }>`SELECT waits_for FROM workspaces WHERE task_id = ${task.taskId} AND name = 'Release notes'`,
+        sql<{ waitsFor: string | null }>`SELECT waits_for FROM folders WHERE task_id = ${task.taskId} AND name = 'Release notes'`,
         (rows) => rows[0]?.waitsFor === null,
       )
       assert.isNull(over?.waitsFor ?? null)
@@ -510,7 +612,7 @@ describe('a task with several changes', () => {
       const task = yield* opened(working, '[review:pass]')
       yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
       yield* callTool(task.lead, 'start_change', { name: 'Card sizes' })
-      const [, lanes, sizes] = yield* workspacesOf(task.taskId)
+      const [, lanes, sizes] = yield* foldersOf(task.taskId)
       const commit = (path: string, file: string, subject: string) => {
         writeFileSync(join(path, file), `${subject}\n`)
         git(path, 'add', file)

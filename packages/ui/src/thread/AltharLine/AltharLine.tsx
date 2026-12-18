@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -7,14 +8,9 @@ import { type FailedLog, FailedLogs } from '../FailedLogs/FailedLogs'
 import { NoteDetails } from '../NoteDetails/NoteDetails'
 import s from './AltharLine.module.css'
 
-export interface AltharLineText {
-  /** Who says it. */
-  name: string
-  /** The fold that holds the logs of the failed checks it names. */
-  logs: string
-}
+export type AltharLineText = Words['kit']['thread']['altharLine']
 
-export const altharLineText: AltharLineText = { name: 'Althar', logs: 'Logs' }
+export const altharLineText: AltharLineText = words.kit.thread.altharLine
 
 export type AltharLineProps = RootProps<
   'p',

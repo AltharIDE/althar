@@ -1,3 +1,4 @@
+import { datesIn, words } from '@althar/words'
 import {
   type AutomationDefinition,
   type AutomationRun,
@@ -21,56 +22,15 @@ import { device } from '../../shared/words/device'
  * it can run and what it can end in, as the card's menus offer them; when it
  * runs next and when each run was, as the person reads a clock; what came of
  * each run; where it stands; and its limits, in words. A schedule of a kind a
- * newer home has, which this window doesn't know, is said as a newer kind,
+ * newer workspace has, which this window doesn't know, is said as a newer kind,
  * and nothing of its automation is changed here.
  */
 
 export const text = {
-  /* Where it stands. */
-  proposed: 'Off until you turn it on',
-  pausedItself: 'Paused itself',
-  paused: 'Paused',
-  allPaused: 'All paused',
-  on: 'On',
-  next: (when: string) => `Next ${when}`,
-  runsNext: (when: string) => `Runs next ${when}`,
-  runningSince: (when: string) => `Running since ${when}`,
-  /* What came of a run. */
-  made: 'Made something',
-  nothing: 'Nothing to do',
-  failed: 'Failed',
-  missed: `Missed while ${device.the} slept`,
-  skipped: 'Skipped',
-  running: 'Running',
-  starting: 'Starting',
-  needsYou: 'Needs you',
-  /* What each run ends in. */
-  endNone: `Nothing leaves ${device.this}`,
-  endDraft: 'Open a draft pull request',
-  endReady: 'Open a pull request, ready for review',
-  endReview: 'Review each new pull request',
-  /* Its limits. */
-  allowEverything: 'Allow everything',
-  allowEverythingNote: 'Never pushes to the default branch or merges.',
-  allowEverythingOff: 'Off: the project’s rules hold.',
-  postsReviews: 'Post its reviews without asking',
-  reviewScope: 'Pull requests to review',
-  postsReviewsNote: 'Pull requests from outside the team still wait for you.',
-  stopsAfter: 'Stops after',
-  asleep: `If ${device.the} is asleep`,
-  asleepNote: 'Or Althar is closed',
-  lateOnce: 'Run once when it’s back, if it’s not too late',
-  lateSkip: 'Skip it, and wait for the next time',
-  places: 'Agent places',
-  placesWords: 'One, after your own work',
-  fails: 'If it fails',
-  failsWords: 'Pauses after three in a row',
-  pullRequests: 'Open pull requests',
-  pullRequestsWords: 'Five at most',
-  minutes: (n: number) => (n % 60 === 0 ? (n === 60 ? '1 hour' : `${n / 60} hours`) : n === 90 ? '1½ hours' : `${n} minutes`),
-  /* A schedule of a kind a newer Althar has, and why nothing of its automation changes here. */
-  unknownSchedule: 'A newer kind of schedule',
-  unknownScheduleNote: 'Update this Althar to change it.',
+  ...words.app.projects.automationWords,
+  missed: words.app.projects.automationWords.missed(device.the),
+  endNone: words.app.projects.automationWords.endNone(device.this),
+  asleep: words.app.projects.automationWords.asleep(device.the),
 }
 
 /* ---- when it runs ------------------------------------------------------------------- */
@@ -80,12 +40,12 @@ const EVERY_DAY: ReadonlyArray<Weekday> = [1, 2, 3, 4, 5, 6, 7]
 
 /** The times the When menu offers, each by a word of its own and in the words it shows. */
 export const PRESETS: ReadonlyArray<{ readonly value: string; readonly label: string; readonly schedule: Schedule }> = [
-  { value: 'weekdays', label: 'Every weekday at 9:00', schedule: { every: 'week', days: WEEKDAYS, at: '09:00' } },
-  { value: 'daily', label: 'Every day at 9:00', schedule: { every: 'week', days: EVERY_DAY, at: '09:00' } },
-  { value: 'monday', label: 'Every Monday at 9:00', schedule: { every: 'week', days: [1], at: '09:00' } },
-  { value: 'friday', label: 'Every Friday at 16:00', schedule: { every: 'week', days: [5], at: '16:00' } },
-  { value: 'nightly', label: 'Every night at 2:00', schedule: { every: 'week', days: EVERY_DAY, at: '02:00' } },
-  { value: 'hourly', label: 'Every hour', schedule: { every: 'hour', minute: 0 } },
+  { value: 'weekdays', label: text.presets.weekdays, schedule: { every: 'week', days: WEEKDAYS, at: '09:00' } },
+  { value: 'daily', label: text.presets.daily, schedule: { every: 'week', days: EVERY_DAY, at: '09:00' } },
+  { value: 'monday', label: text.presets.monday, schedule: { every: 'week', days: [1], at: '09:00' } },
+  { value: 'friday', label: text.presets.friday, schedule: { every: 'week', days: [5], at: '16:00' } },
+  { value: 'nightly', label: text.presets.nightly, schedule: { every: 'week', days: EVERY_DAY, at: '02:00' } },
+  { value: 'hourly', label: text.presets.hourly, schedule: { every: 'hour', minute: 0 } },
 ]
 
 /** A schedule a new automation starts on: every weekday at 9:00. */
@@ -185,44 +145,39 @@ const startOf = (at: Date) => {
 /** How many days `at` is after `now`'s day: 0 today, 1 tomorrow, -1 yesterday. */
 const daysFrom = (now: Date, at: Date) => Math.round((startOf(at).getTime() - startOf(now).getTime()) / DAY)
 
-/**
- * A day ahead, read in a sentence: today, tonight, tomorrow, on Friday, or on
- * the date. "Runs next Friday" would read as a week later; "on" keeps it this one.
- */
-const dayAhead = (at: Date, now: Date): string => {
+/** A day ahead: today, tonight, tomorrow, a day of the week, or the date. */
+const dayAhead = (at: Date, now: Date) => {
   const days = daysFrom(now, at)
-  if (days === 0) return at.getHours() >= 18 ? 'tonight' : 'today'
-  if (days === 1 && at.getHours() < 5) return 'tonight'
-  if (days === 1) return 'tomorrow'
-  if (days > 1 && days < 7) return `on ${at.toLocaleDateString(undefined, { weekday: 'long' })}`
-  return `on ${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+  if (days === 0) return { kind: at.getHours() >= 18 ? ('tonight' as const) : ('today' as const) }
+  if (days === 1 && at.getHours() < 5) return { kind: 'tonight' as const }
+  if (days === 1) return { kind: 'tomorrow' as const }
+  if (days > 1 && days < 7) return { kind: 'weekday' as const, day: at.toLocaleDateString(datesIn, { weekday: 'long' }) }
+  return { kind: 'date' as const, date: at.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' }) }
 }
 
 /** When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00. */
 export const nextWords = (iso: string | Date, now: Date = new Date()): string => {
   const at = new Date(iso)
-  return `${dayAhead(at, now)} at ${clockOf(at)}`
+  return text.nextAt(dayAhead(at, now), clockOf(at))
 }
 
 /** When it runs next, as a card says it at its right: Next tomorrow 9:00. */
 export const nextShort = (iso: string, now: Date = new Date()): string => {
   const at = new Date(iso)
-  return text.next(`${dayAhead(at, now)} ${clockOf(at)}`)
+  return text.next(dayAhead(at, now), clockOf(at))
 }
 
 /** When a run was: Today 9:00, Yesterday 9:00, Mon 2:00, or the date. */
 export const runAt = (iso: string, now: Date = new Date()): string => {
   const at = new Date(iso)
   const days = daysFrom(now, at)
+  if (days === 0) return text.ranToday(clockOf(at))
+  if (days === -1) return text.ranYesterday(clockOf(at))
   const day =
-    days === 0
-      ? 'Today'
-      : days === -1
-        ? 'Yesterday'
-        : days < 0 && days > -7
-          ? at.toLocaleDateString(undefined, { weekday: 'short' })
-          : at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-  return `${day} ${clockOf(at)}`
+    days < 0 && days > -7
+      ? at.toLocaleDateString(datesIn, { weekday: 'short' })
+      : at.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' })
+  return text.ranOn(day, clockOf(at))
 }
 
 /* ---- what came of a run ----------------------------------------------------------------- */
@@ -264,8 +219,8 @@ export const runWords = (run: AutomationRun): string => {
     case 'skipped':
       return run.reason ?? text.skipped
     case 'running':
-      if (run.task?.needsYou) return what === null ? text.needsYou : `${text.needsYou} · ${what}`
-      return what === null ? text.running : `${text.running} · ${what}`
+      if (run.task?.needsYou) return what === null ? text.needsYou : text.needsYouOn(what)
+      return what === null ? text.running : text.runningOn(what)
     case 'starting':
       return text.starting
   }
@@ -314,7 +269,13 @@ export const standingOf = (one: HeardAutomationSummary, allPaused: boolean, now:
     return { tone: 'live', paused: false, words, status: words, dot: 'on' }
   }
   if (one.nextAt !== null)
-    return { tone: 'quiet', paused: false, words: nextShort(one.nextAt, now), status: text.runsNext(nextWords(one.nextAt, now)), dot: 'on' }
+    return {
+      tone: 'quiet',
+      paused: false,
+      words: nextShort(one.nextAt, now),
+      status: text.runsNext(dayAhead(new Date(one.nextAt), now), clockOf(new Date(one.nextAt))),
+      dot: 'on',
+    }
   return { tone: 'quiet', paused: false, words: text.on, status: text.on, dot: 'on' }
 }
 
@@ -372,8 +333,8 @@ export const LATE = [
 ] as const
 
 export const REVIEW_SCOPE = [
-  { value: 'all', label: 'Every pull request' },
-  { value: 'requested', label: 'Only those that ask for my review' },
+  { value: 'all', label: text.reviewEvery },
+  { value: 'requested', label: text.reviewRequested },
 ] as const
 
 /** A run that makes a change ends in a pull request: at most five of them open. */
@@ -382,7 +343,7 @@ export const endsInPullRequest = (work: AutomationWork) => work.kind === 'task' 
 /** Its limits, each named, then said, as the card's "Its limits" folds them out. */
 export const limitWords = (definition: HeardAutomationDefinition): ReadonlyArray<readonly [string, string]> => [
   ...(definition.work.kind === 'review' ? [[text.reviewScope, REVIEW_SCOPE[definition.work.reviewRequested ? 1 : 0].label] as const] : []),
-  [text.allowEverything, definition.allowEverything ? `On. ${text.allowEverythingNote}` : text.allowEverythingOff],
+  [text.allowEverything, definition.allowEverything ? text.allowEverythingOn : text.allowEverythingOff],
   [text.stopsAfter, text.minutes(definition.minutes)],
   [text.asleep, definition.late === 'once' ? text.lateOnce : text.lateSkip],
   [text.places, text.placesWords],
@@ -404,25 +365,19 @@ export interface Starter {
 export const STARTERS: ReadonlyArray<Starter> = [
   {
     id: 'dependencies',
-    name: 'Nightly dependency check',
-    prompt:
-      'Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why.',
+    ...text.starters.dependencies,
     schedule: { every: 'week', days: EVERY_DAY, at: '02:00' },
     work: { kind: 'task', review: null, end: 'draft' },
   },
   {
     id: 'pullRequests',
-    name: 'Weekly pull request review',
-    prompt:
-      'Go through the open pull requests: say which are ready to merge, which wait on someone and on whom, and which have gone stale.',
+    ...text.starters.pullRequests,
     schedule: { every: 'week', days: [1], at: '09:00' },
     work: { kind: 'task', review: null, end: null },
   },
   {
     id: 'issues',
-    name: 'Triage new issues',
-    prompt:
-      'Read the issues opened since the last run. For each, say what it is about, how big it looks and where in the code it lands, and flag any that need me today.',
+    ...text.starters.issues,
     schedule: { every: 'week', days: WEEKDAYS, at: '09:00' },
     work: { kind: 'task', review: null, end: null },
   },

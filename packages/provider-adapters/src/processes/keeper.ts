@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, toNamespacedPath } from 'node:path'
 
 import { Cause, Deferred, Effect } from 'effect'
 
@@ -20,7 +20,8 @@ import { cleanUp } from './removal'
  * keeps in a job of its own. The command runs in a console of its own whose
  * window is never shown, which the console programs it starts share whether
  * or not they ask to be hidden; with no console, each would open a window of
- * its own. The keeper also says when a process started.
+ * its own. The keeper also says when a process started, and whether an open
+ * file is the one beneath a folder, which Node has no way to tell either.
  *
  * It is C# for the .NET Framework 4 that comes with Windows, built at first
  * use by that framework's compiler into Althar's temporary folder, so Althar
@@ -37,7 +38,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 // Althar's keeper (packages/provider-adapters/src/keeper.ts). "run <command line>" runs a command in a Job Object that kills
-// everything in it once the keeper has gone, in a console whose window is hidden; "started <pid>" prints when a process started, in UTC.
+// everything in it once the keeper has gone, in a console whose window is hidden; "started <pid>" prints when a process started, in UTC;
+// "beneath <folder> <its volume> <its id> <a file's volume> <its id> <name>..." exits with 0 where those names lead from that folder to that file.
 static class Keeper
 {
     const uint KillOnJobClose = 0x2000;
@@ -167,16 +169,66 @@ static class Keeper
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern IntPtr GetStdHandle(int which);
 
+    // BY_HANDLE_FILE_INFORMATION: which file a handle is of, among the rest.
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileFacts
+    {
+        public uint Attributes;
+        public uint CreatedLow, CreatedHigh, ReadLow, ReadHigh, WrittenLow, WrittenHigh;
+        public uint Volume;
+        public uint SizeHigh, SizeLow, Links;
+        public uint IdHigh, IdLow;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TagFacts { public uint Attributes; public uint Tag; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeString { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ObjectAttributes
+    {
+        public int Length;
+        public IntPtr RootDirectory;
+        public IntPtr ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor;
+        public IntPtr SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatus { public IntPtr Status; public IntPtr Information; }
+
+    const uint Traverse = 0x20;
+    const uint ReadAttributes = 0x80;
+    const uint Synchronize = 0x100000;
+    const uint ShareAll = 0x7;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(IntPtr file, out FileFacts facts);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(IntPtr file, int infoClass, out TagFacts facts, uint length);
+
+    [DllImport("ntdll.dll")]
+    static extern int NtCreateFile(out IntPtr file, uint access, ref ObjectAttributes attributes, out IoStatus status, IntPtr allocation,
+        uint fileAttributes, uint share, uint disposition, uint options, IntPtr extended, uint extendedLength);
+
     static int Main(string[] args)
     {
         try
         {
             if (args.Length == 2 && args[0] == "started") return Started(int.Parse(args[1], CultureInfo.InvariantCulture));
             if (args.Length == 2 && args[0] == "resources") return InspectResources(args[1]);
+            if (args.Length >= 7 && args[0] == "beneath") return Beneath(args);
             if (args.Length >= 2 && args[0] == "run") return Run(After(Environment.CommandLine, "run"), null);
             if (args.Length >= 2 && args[0].StartsWith("background-", StringComparison.Ordinal))
                 return Run(After(Environment.CommandLine, args[0]), args[0].Substring(11));
-            Console.Error.WriteLine("althar-keeper: run <command> [arguments] | started <pid>");
+            Console.Error.WriteLine("althar-keeper: run <command> [arguments] | started <pid> | beneath <folder> <volume> <id> <volume> <id> <name>...");
             return 2;
         }
         catch (Exception error)
@@ -291,6 +343,67 @@ static class Keeper
         if (!GetExitCodeProcess(started.hProcess, out code)) throw new Win32Exception();
         if (resource != IntPtr.Zero) CloseHandle(resource);
         return unchecked((int)code);
+    }
+
+    // Walks from a folder held open, each name looked up in the folder before it, itself held, and never by a path again: so what
+    // is swapped for another meanwhile leads nowhere else. Nothing is gone through that stands for another place, as a junction or
+    // a symbolic link does. Every handle is held until the keeper exits.
+    static int Beneath(string[] args)
+    {
+        // FILE_FLAG_BACKUP_SEMANTICS, which opens a folder, and FILE_FLAG_OPEN_REPARSE_POINT, a link itself.
+        IntPtr at = CreateFile(args[1], Traverse | ReadAttributes | Synchronize, ShareAll, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        if (at == new IntPtr(-1) || Elsewhere(at) || !Is(at, args[2], args[3])) return 3;
+        for (int index = 6; index < args.Length; index++)
+        {
+            at = Within(at, args[index], index == args.Length - 1);
+            if (at == IntPtr.Zero || Elsewhere(at)) return 3;
+        }
+        return Is(at, args[4], args[5]) ? 0 : 3;
+    }
+
+    static IntPtr Within(IntPtr folder, string name, bool file)
+    {
+        NativeString text = new NativeString();
+        text.Length = text.MaximumLength = checked((ushort)(name.Length * 2));
+        text.Buffer = Marshal.StringToHGlobalUni(name);
+        IntPtr pointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeString)));
+        try
+        {
+            Marshal.StructureToPtr(text, pointer, false);
+            ObjectAttributes attributes = new ObjectAttributes();
+            attributes.Length = Marshal.SizeOf(typeof(ObjectAttributes));
+            attributes.RootDirectory = folder;
+            attributes.ObjectName = pointer;
+            attributes.Attributes = 0x40; // OBJ_CASE_INSENSITIVE
+            // FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT, and a file or a folder alone.
+            uint options = 0x00200000 | 0x00004000 | 0x00000020 | (file ? 0x00000040u : 0x00000001u);
+            IntPtr found;
+            IoStatus status;
+            int refused = NtCreateFile(out found, (file ? 0u : Traverse) | ReadAttributes | Synchronize, ref attributes, out status, IntPtr.Zero,
+                0, ShareAll, 1, options, IntPtr.Zero, 0);
+            return refused < 0 ? IntPtr.Zero : found;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+            Marshal.FreeHGlobal(text.Buffer);
+        }
+    }
+
+    // A name surrogate: it stands for another place. Other reparse points, as a deduplicated or a cloud file's, are the file itself.
+    static bool Elsewhere(IntPtr file)
+    {
+        TagFacts facts;
+        if (!GetFileInformationByHandleEx(file, 9, out facts, (uint)Marshal.SizeOf(typeof(TagFacts)))) return true;
+        return (facts.Attributes & 0x400) != 0 && (facts.Tag & 0x20000000) != 0;
+    }
+
+    static bool Is(IntPtr file, string volume, string id)
+    {
+        FileFacts facts;
+        return GetFileInformationByHandle(file, out facts) &&
+            facts.Volume == uint.Parse(volume, CultureInfo.InvariantCulture) &&
+            (((ulong)facts.IdHigh << 32) | facts.IdLow) == ulong.Parse(id, CultureInfo.InvariantCulture);
     }
 
     static int Started(int pid)
@@ -418,4 +531,28 @@ export const keeperStartedAt = (path: string, pid: number): Effect.Effect<string
       const started = error === null ? new Date(stdout.trim()) : undefined
       resume(Effect.succeed(started !== undefined && !Number.isNaN(started.getTime()) ? started.toISOString() : undefined))
     })
+  })
+
+/** Which file or folder it is, as Node's `stat` says. */
+export interface FileIdentity {
+  readonly dev: bigint
+  readonly ino: bigint
+}
+
+/** An identity as Windows says it, of no sign: a volume's number in 32 bits, and a file's in 64. */
+const windowsIdentity = ({ dev, ino }: FileIdentity) => [String(BigInt.asUintN(32, dev)), String(BigInt.asUintN(64, ino))]
+
+/**
+ * Whether `names` lead from `folder`, where it is still the folder it was, to `file`, through no link: the keeper walks
+ * there from the folder held open. The file is to be held open meanwhile, so no other takes its identity.
+ */
+export const keeperFinds = (
+  path: string,
+  folder: FileIdentity & { readonly path: string },
+  names: ReadonlyArray<string>,
+  file: FileIdentity,
+): Effect.Effect<boolean> =>
+  Effect.callback((resume) => {
+    const args = ['beneath', toNamespacedPath(folder.path), ...windowsIdentity(folder), ...windowsIdentity(file), ...names]
+    execFile(path, args, { timeout: 10_000, windowsHide: true }, (error) => resume(Effect.succeed(error === null)))
   })

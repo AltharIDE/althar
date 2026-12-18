@@ -96,7 +96,7 @@ describe('the lead and coordinator’s integrations over MCP', () => {
       const sql = yield* SqlClient.SqlClient
       const instance = yield* Instance
       yield* sql`UPDATE tasks SET state = 'open' WHERE id = ${task.taskId}`
-      yield* sql`UPDATE workspaces SET access = 'read' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET access = 'read' WHERE task_id = ${task.taskId}`
       const connections = yield* (yield* Connections).list
       const connection = connections.find((one) => one.product === 'github')
       assert.isDefined(connection)
@@ -604,11 +604,11 @@ describe('integration reads and checked writes', () => {
       const task = yield* (yield* Projects).createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId: access.projectId,
-        title: 'Draft without a workspace',
+        title: 'Draft without a folder',
         draft: true,
       })
       const sql = yield* SqlClient.SqlClient
-      yield* sql`UPDATE workspaces SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
       const lead = yield* turnsFor({ ...access, role: 'lead', taskId: task.taskId, threadId: task.threadId, sessionId: 'none' })
       const upload = (path: string) => callTool(access, 'upload_issue_attachment', { issue: 'MER-1', path, message })
       assert.include(yield* callTool(lead.access, 'upload_issue_attachment', { issue: 'MER-1', path: 'report.txt' }), 'no working folder')

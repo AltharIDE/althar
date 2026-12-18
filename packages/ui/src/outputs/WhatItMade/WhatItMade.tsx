@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -21,29 +23,12 @@ import s from './WhatItMade.module.css'
  * did. Each part only where there is something to say.
  */
 
-export interface WhatItMadeText {
-  /** Over what it is: a change, or what another task made. */
-  story: string
-  looks: string
-  more: string
-  less: string
-  /** Under the first few of many pictures, to show them all, and back. */
-  all: (count: number) => string
-  fewer: string
-  view: (caption: string) => string
+/** The page's words, with the slot for what it couldn't check and what it did. */
+export type WhatItMadeText = Words['kit']['outputs']['whatItMade'] & {
   checked: Partial<CheckedText>
 }
 
-export const whatItMadeText: WhatItMadeText = {
-  story: 'What changed',
-  looks: 'What it looks like',
-  more: 'Read all of it',
-  less: 'Show less',
-  all: (count) => `Show all ${count}`,
-  fewer: 'Show fewer',
-  view: (caption) => `View ${caption} full size`,
-  checked: {},
-}
+export const whatItMadeText: WhatItMadeText = { ...words.kit.outputs.whatItMade, checked: {} }
 
 export type WhatItMadeProps = RootProps<
   'div',

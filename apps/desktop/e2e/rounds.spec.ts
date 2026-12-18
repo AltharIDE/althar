@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation } from './support'
+import { connectGitHub, launch, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation, worktreeOf } from './support'
 
 /*
  * A task goes back to work, and ships again (ADR-034), in a real window
@@ -104,22 +104,6 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await electronApp.close()
   }
 })
-
-/** The worktree Althar made for a repository of a task, by the task's slug and the repository's name: a folder with its `.git`, under the task's folder. */
-const worktreeOf = (home: string, task: string, name: string): string => {
-  const look = (path: string, depth: number, inTask: boolean): string | undefined => {
-    if (depth > 6 || !existsSync(path)) return undefined
-    for (const entry of readdirSync(path, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue
-      const inside = join(path, entry.name)
-      if (inTask && entry.name === name && existsSync(join(inside, '.git')) && statSync(join(inside, '.git')).isFile()) return inside
-      const found = look(inside, depth + 1, inTask || entry.name === task)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  return look(join(home, 'worktrees'), 0, false) ?? ''
-}
 
 const commitIn = (path: string, message: string) => {
   appendFileSync(join(path, 'retry.txt'), `${message}\n`)

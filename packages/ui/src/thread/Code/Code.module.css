@@ -301,6 +301,9 @@
 
 button.gap {
   cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
 }
 
 button.gap:hover,
@@ -387,6 +390,9 @@ button.gap:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .choice svg {
@@ -396,6 +402,10 @@ button.gap:focus-visible {
 
 .choice:hover {
   box-shadow: inset 0 0 0 1px var(--line-3);
+}
+
+.choice:active {
+  transform: scale(var(--scale-press));
 }
 
 .choice:focus-visible {
@@ -433,6 +443,14 @@ button.gap:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* a file the host shows itself: a PDF, a picture, a workbook */
+.viewer {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 /* the peek, on a hover popover: a head, the lines, a foot, its edges in line with the lines' gutter */
@@ -531,8 +549,10 @@ button.gap:focus-visible {
   white-space: nowrap;
   cursor: pointer;
   transition:
+    background var(--fast) var(--ease),
     box-shadow var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 
 .ref > span {
@@ -553,6 +573,7 @@ button.gap:focus-visible {
 
 .ref:active {
   background: var(--n-3);
+  transform: scale(var(--scale-press));
 }
 
 .ref:focus-visible,
@@ -593,6 +614,7 @@ button.gap:focus-visible {
   text-decoration: underline dotted var(--line-3);
   text-underline-offset: 2px;
   cursor: pointer;
+  transition: text-decoration-color var(--fast) var(--ease);
 }
 
 .plain:hover {

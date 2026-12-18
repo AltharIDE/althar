@@ -374,8 +374,8 @@ describe('where Run runs with no task, by name', () => {
     const { client } = await shown([], { setRepository, getRunnableRefs, getRepositories: vi.fn(async () => kept) })
     await userEvent.click(await screen.findByRole('button', { name: 'main' }))
     let picker = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
-    // Its foot says what picking a branch does.
-    expect(picker.getByText(/A branch picked here is what new tasks work toward too/)).toBeTruthy()
+    // What picking a branch does is under the field's ⓘ, not at its foot.
+    expect(picker.getByRole('button', { name: 'What picking a branch does' })).toBeTruthy()
     await userEvent.click(await picker.findByRole('option', { name: 'release/0.8.0' }))
     await waitFor(() =>
       expect(setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: kept[0]!.id, workToward: 'release/0.8.0' }),
@@ -599,7 +599,7 @@ describe('what the Run button says of each', () => {
     ).toEqual({ state: 'unfetched', why: 'offline', since: '1m ago' })
   })
 
-  it('names a picked script after itself, or with its package for a workspace’s', () => {
+  it('names a picked script after itself, or with its package for a folder’s', () => {
     expect(nameOf(scripts[1]!, true)).toBe('Test watch')
     expect(nameOf(scripts[2]!, false)).toBe('Storybook · ui')
   })

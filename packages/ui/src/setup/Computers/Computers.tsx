@@ -1,5 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { LoadReadings } from '../../chrome/LoadMeter/LoadPeek'
 import type { LoadAgents, LoadGlance, WorkerState } from '../../chrome/LoadMeter/load'
 import type { Brand } from '../../foundations/brands/brands'
@@ -17,9 +19,11 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ControlDetail } from '../ControlCenter/ControlCenter'
 import cc from '../ControlCenter/ControlCenter.module.css'
-import { AgentsAtOnce, type AgentsAtOnceText, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
+import { AgentsAtOnce, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
 import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
+import { SetupBoard } from '../SetupWalk/SetupBoard'
+import { SetupCommand, SetupSteps } from '../SetupWalk/SetupSteps'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
 import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
@@ -27,29 +31,29 @@ import { WorkerUpdateStrip } from './WorkerUpdateStrip'
 import { fleetUpdate, shortUpdate, type WorkerUpdateView, workerUpdateText } from './workerUpdate'
 
 /*
- * Settings › Computers: where the home's agents run (ADR-103). Sections, as
+ * Settings › Computers: where the workspace's agents run (ADR-103). Sections, as
  * Settings has them: Home, the computer that keeps the projects, with its
  * readings as its load popover has them; Workers, the computers it runs
  * tasks on, each as many side by side as its own Agents at once, with how
  * busy each is against that number (an older release runs one); and Cloud,
- * Althar Cloud's line, only once a home has it. Each is one of the kit's
- * modules with a round picture of what it is: the home a house in ink, a
+ * Althar Cloud's line, only once a workspace has it. Each is one of the kit's
+ * modules with a round picture of what it is: the workspace a house in ink, a
  * worker a computer, red where it is out of reach, the cloud a cloud. A
  * computer opens out in place, as an MCP server opens out of its tile, with
  * a way back: its readings beside what it is, its settings under them, and
  * taking it out apart at the foot.
  */
 
-/** The home, as Computers has it: its name, how hard it works, its agents. */
-export interface ComputerHome {
-  /** As the window names it: This Mac, or the home's own name. */
+/** The workspace, as Computers has it: its name, how hard it works, its agents. */
+export interface ComputerWorkspace {
+  /** As the window names it: This Mac, or the workspace's own name. */
   name: string
   /** How hard it works; null before the first reading, or where it can't be read. */
   load: LoadGlance | null
   agents: LoadAgents | null
 }
 
-/** One of the home's workers, as Computers has it. */
+/** One of the workspace's workers, as Computers has it. */
 export interface ComputerWorker {
   id: string
   /** As the person knows it: Linux worker 3f9a2c. */
@@ -57,10 +61,10 @@ export interface ComputerWorker {
   /** What it is, in a line: Linux · arm64 · 8 cores; null while it hasn't said. */
   kind: string | null
   state: WorkerState
-  /** The home's tasks at work there now, however many; offline, the one it went offline during, where it holds one. */
+  /** The workspace's tasks at work there now, however many; offline, the one it went offline during, where it holds one. */
   tasks: readonly { id: string; title: string; project: string }[]
   /**
-   * How many of the home's tasks it runs at once, as This Mac's Agents at once: the number, whether it is the person's
+   * How many of the workspace's tasks it runs at once, as This Mac's Agents at once: the number, whether it is the person's
    * own, and the default from its own cores and memory. None for an older release, which runs one at a time.
    */
   atOnce?: { count: number; own: boolean; machine: AtOnceMachine } | undefined
@@ -70,7 +74,7 @@ export interface ComputerWorker {
   memoryFree: string | null
   diskFree: string | null
   /**
-   * The agents it can run, by name, each with its mark where it has one; `signedIn` where it says, as a worker its home
+   * The agents it can run, by name, each with its mark where it has one; `signedIn` where it says, as a worker its workspace
    * set up does, and `id` to sign one in by.
    */
   agents: readonly {
@@ -78,7 +82,13 @@ export interface ComputerWorker {
     name: string
     mark?: Brand | undefined
     signedIn?: boolean | undefined
+    /** Whether its check started it, signed in; false with why, in its own words, where it said (`problem`). */
     started?: boolean | undefined
+    problem?: string | undefined
+    /** Check again runs the worker's check now, for one that couldn't start. */
+    checking?: boolean | undefined
+    /** What the last Check again came to, where it still couldn't start, or the check couldn't run. */
+    note?: string | undefined
     unsupported?: boolean | undefined
     providerNames?: readonly string[] | undefined
   }[]
@@ -86,17 +96,17 @@ export interface ComputerWorker {
   projects: readonly string[]
   /** Those projects, by id, where the window picks them (`ComputersProps.onProjects`). */
   projectIds?: readonly string[] | undefined
-  /** Its home set it up: its projects are picked in the window, and its agents signed in from it. */
+  /** Its workspace set it up: its projects are picked in the window, and its agents signed in from it. */
   managed?: boolean | undefined
   /** It can be reached over SSH from here: its agents sign in from the window. */
   reachable?: boolean | undefined
   /**
-   * Gone offline during a task: it still holds that task's workspace, and keeps it until it reconnects and says the work
+   * Gone offline during a task: it still holds that task's folder, and keeps it until it reconnects and says the work
    * stopped, so it can't be taken out before then.
    */
   stranded?: boolean | undefined
   /**
-   * Offline, said apart: it has never connected to this home, or it went offline (since when, in its line); why, where
+   * Offline, said apart: it has never connected to this workspace, or it went offline (since when, in its line); why, where
    * Althar knows, in its line; and what it found and what to do, at the head of its view.
    */
   away?:
@@ -122,247 +132,68 @@ export interface ComputerWorker {
         note?: string | undefined
       }
     | undefined
+  /**
+   * The repositories of its projects its check found it can't fetch from their code host with its own sign-in (ADR-103):
+   * which, from where, what git said there, and the commands that sign its git in, to copy, where the host has them.
+   */
+  cantFetch?:
+    | readonly {
+        repository: string
+        host?: string | undefined
+        problem: string
+        signIn?: readonly string[] | undefined
+      }[]
+    | undefined
   /** The Althar release it runs, where it says. */
   release?: string | undefined
   /** Where its update stands, where a newer release is out or one was asked for. */
   update?: WorkerUpdateView | undefined
 }
 
-/** The home's workers: whether it takes any (it listens for them), and each it enrolled. */
+/** The workspace's workers: whether it takes any (it listens for them), and each it enrolled. */
 export interface ComputerWorkers {
   enabled: boolean
   list: readonly ComputerWorker[]
 }
 
-/** The home, opened out: as a worker's id would open one. */
-export const HOME = 'home'
+/** The workspace, opened out: as a worker's id would open one. */
+export const HOME = 'workspace'
 
-export interface ComputersText {
-  computers: string
-  home: string
-  /** Under the home's name: what a home is. */
-  homeLine: string
-  /** Over a worker opened out, as Home is over the home. */
-  worker: string
-  workers: string
-  cloud: string
-  add: string
-  /** Under Add a worker, while there are none. */
-  addLine: string
-  reading: string
-  state: Record<WorkerState, string>
-  /** In place of Offline, for one that has never connected to this home. */
-  never: string
-  /** Under where a worker stands: how busy it is against its number, or what is off. */
-  stateLine: (worker: ComputerWorker) => string
-  /** Over the tasks at work on it, opened out. */
-  atWork: string
-  /** Its Agents at once, as the home's is, said of it. */
-  atOnce: (name: string) => Partial<AgentsAtOnceText>
-  /** In place of its Agents at once, for an older release. */
-  oneAtATime: string
-  memoryFree: string
-  diskFree: string
-  unknown: string
-  facts: { computer: string; agents: string; projects: string; id: string; memory: string; workers: string; ready: string }
-  checkAgain: string
-  checkingAgain: string
-  noAgents: string
-  noProjects: string
-  /** Over the projects to pick, while none is. */
-  pickProjects: string
-  signedIn: string
-  notSignedIn: string
-  agentCouldNotStart: string
-  agentUnavailable: string
-  providerSignIn: (names: readonly string[]) => string
-  signInOnWorker: string
-  signIn: string
-  signInHere: string
-  signInSteps: {
-    code: (page: string) => string
-    copyCode: string
-    openPage: string
-    browser: string
-    paste: string
-    pasteHint: string
-    send: string
-    cancel: string
-    starting: string
-    /** The agent's own program, downloading to the worker first: how far, in whole percent. */
-    getting: string
-    /** Its sign-in in a terminal here, by the line that runs it on the worker. */
-    terminal: string
-    check: string
-    checking: string
-    notYet: string
-  }
-  /** How many of the home's workers are connected. */
-  connected: (connected: number, all: number) => string
-  noWorkers: string
-  remove: (name: string) => string
-  removeLater: string
-  /** Under Remove, for one gone offline during a task. */
-  removeStranded: string
-  /** Where this connection can't take workers out, as a window on a device paired over the network can't: who can. */
-  removeElsewhere: (home: string) => string
-  removeTitle: (name: string) => string
-  removeNote: (home: string) => string
-  /** For a worker its home set up: it takes itself off its computer. */
-  removeOff: (home: string) => string
-  /** For one of those offline now: when it does, and the line that does it there now. */
-  removeOffline: (home: string) => string
-  removeConfirm: string
-  cancel: string
-  addTitle: (home: string) => string
-  addNote: string
-  steps: { listen: string; enroll: string; agents: string; start: string }
-  /** On a home in this app: its own command line. */
-  commands: { listen: string; enroll: string; agents: string; start: string }
-  /** On a Linux home of its own: what differs, run there with althar-host. */
-  hostSteps: { listen: string; enroll: string }
-  hostCommands: { listen: string; enroll: string }
-  addWaiting: string
-  done: string
+/** On a workspace in this app: its own command line. */
+const COMMANDS = {
+  listen: 'althar workers configure --address <private-ip> --ca home-ca.pem --certificate workspace.pem --key workspace.key',
+  enroll: 'althar workers enroll --certificate worker.pem --project <project-id>',
+  agents:
+    "umask 077; mkdir -p ~/althar-worker/workspaces && printf '%s\\n%s\\t%s\\t%s\\n' ~/althar-worker/workspaces <project-id> codex </path/to/acp-adapter> > ~/althar-worker/agents.conf",
+  start:
+    './althar-worker https://<workspace-name>:6770 <workspace-id> <worker-id> ca.pem client.pem client.key ~/althar-worker/journal --agent-config ~/althar-worker/agents.conf --watch',
 }
 
-export const computersText: ComputersText = {
-  computers: 'Computers',
-  home: 'Home',
-  homeLine: 'Keeps your projects',
-  worker: 'Worker',
-  workers: 'Workers',
-  cloud: 'Cloud',
-  add: 'Add a worker',
-  addLine: 'A Linux computer this home runs tasks on',
-  reading: 'Reading…',
-  state: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
-  never: 'Never connected',
-  stateLine: (worker) => {
-    const most = worker.atOnce?.count ?? 1
-    switch (worker.state) {
-      case 'working':
-        return `${Math.max(1, worker.tasks.length)} of ${most} at work`
-      case 'free':
-        // Free, but its check found what stops a task there: said below, on its Ready line.
-        return worker.unready !== undefined
-          ? 'Can’t take a task yet'
-          : most === 1
-            ? 'Takes 1 task at a time'
-            : `Takes ${most} tasks at once`
-      case 'full':
-        return 'Out of memory or disk space'
-      case 'offline': {
-        const [held] = worker.tasks
-        return worker.stranded === true && held !== undefined ? `Went offline during ${held.title}` : 'Not connected to this home'
-      }
-    }
-  },
-  atWork: 'At work there',
-  atOnce: (name) => ({
-    note: (n, { count, memory, cores }) => {
-      if (n === count) return `Default for its ${memory} GB and ${cores} cores`
-      if (n <= count) return 'Below its default'
-      if (n <= count + 2) return 'Its tests may slow down'
-      return 'May run it hot'
-    },
-    mark: ({ count }) => `${count} · ${name}`,
-    value: (n, { count }) => (n === count ? `${n}, ${name}’s default` : String(n)),
-  }),
-  oneAtATime: 'Its release runs one task at a time. Update it to run several side by side.',
-  memoryFree: 'Memory free',
-  diskFree: 'Disk free',
-  unknown: 'Not reported yet',
-  facts: {
-    computer: 'Computer',
-    agents: 'Agents',
-    projects: 'Projects',
-    id: 'Worker ID',
-    memory: 'Memory',
-    workers: 'Workers',
-    ready: 'Ready',
-  },
-  checkAgain: 'Check again',
-  checkingAgain: 'Checking…',
-  noAgents: 'None it has said',
-  noProjects: 'None yet',
-  pickProjects: 'Pick the projects it works on. It takes no tasks until one is picked.',
-  signedIn: 'Signed in',
-  notSignedIn: 'Not signed in on this worker',
-  agentCouldNotStart: 'Couldn’t start',
-  agentUnavailable: 'Unavailable on this worker',
-  providerSignIn: (names) => 'Connect ' + new Intl.ListFormat(undefined).format(names) + ' on this worker to use those models here.',
-  signInOnWorker: 'Sign in on this worker',
-  signIn: 'Sign in',
-  signInHere: 'Sign in on the worker itself: this window can’t reach it over SSH.',
-  signInSteps: {
-    code: (page) => `Enter this code at ${page}`,
-    copyCode: 'Copy code',
-    openPage: 'Open the page',
-    browser: 'Approve it in your browser. Where the page shows a code, paste it here.',
-    paste: 'Code from the page',
-    pasteHint: 'Paste the code the page shows',
-    send: 'Continue',
-    cancel: 'Cancel',
-    starting: 'Starting its sign-in…',
-    getting: 'Downloading to the worker',
-    terminal: 'Run this in a terminal, sign in there, then check.',
-    check: 'Check',
-    checking: 'Checking…',
-    notYet: 'Not signed in yet',
-  },
-  connected: (connected, all) => `${connected} of ${all} connected`,
-  noWorkers: 'None',
-  remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once no task has anything open there.',
-  removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
-  removeElsewhere: (home) => `From a paired device, this window can’t remove workers. A window on ${home} itself, or over SSH, can.`,
-  removeTitle: (name) => `Remove ${name}?`,
-  removeNote: (home) => `It gets no more tasks from ${home}, and its key isn’t accepted again. To bring it back, add it again.`,
-  removeOff: (home) =>
-    `It gets no more tasks from ${home}, and takes itself off its computer: its service, its checkouts and its releases. Its agents stay signed in there. To bring it back, add it again.`,
-  removeOffline: (home) => `It’s offline, so it does that once it next reaches ${home}. To do it now, run this on it:`,
-  removeConfirm: 'Remove',
-  cancel: 'Cancel',
-  addTitle: (home) => `Add a worker to ${home}`,
-  addNote:
-    'A worker is a Linux computer this home runs tasks on, several side by side. This home takes workers by its own certificates: set one up with Althar’s command line.',
-  steps: {
-    listen: 'Let this home take workers, then restart Althar.',
-    enroll: 'Enroll the worker’s certificate for each project it may work on.',
-    agents: 'On the worker, sign in to the agent, install its ACP adapter, and say which project it works on.',
-    start:
-      'Start the worker at a name the home’s certificate covers, with the home and worker IDs enrolling printed, and leave it running.',
-  },
-  commands: {
-    listen: 'althar workers configure --address <private-ip> --ca home-ca.pem --certificate home.pem --key home.key',
-    enroll: 'althar workers enroll --certificate worker.pem --project <project-id>',
-    agents:
-      "umask 077; mkdir -p ~/althar-worker/workspaces && printf '%s\\n%s\\t%s\\t%s\\n' ~/althar-worker/workspaces <project-id> codex </path/to/acp-adapter> > ~/althar-worker/agents.conf",
-    start:
-      './althar-worker https://<home-name>:6770 <home-id> <worker-id> ca.pem client.pem client.key ~/althar-worker/journal --agent-config ~/althar-worker/agents.conf --watch',
-  },
-  hostSteps: {
-    listen: 'On the home, let it take workers at a private address they reach, then restart it.',
-    enroll: 'On the home, enroll the worker’s certificate for each project it may work on, then read the home’s ID.',
-  },
-  hostCommands: {
-    listen:
-      'althar-host configure-workers --listen-address <private-ip> --worker-ca ca.pem --tls-certificate home.pem --tls-key home.key && systemctl --user restart althar-host.service',
-    enroll:
-      'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
-  },
-  addWaiting: 'It shows here once it connects.',
-  done: 'Done',
+/** On a Linux workspace of its own: what differs, run there with althar-host. */
+const HOST_COMMANDS = {
+  listen:
+    'althar-host configure-workers --listen-address <private-ip> --worker-ca ca.pem --tls-certificate workspace.pem --tls-key workspace.key && systemctl --user restart althar-host.service',
+  enroll: 'althar-host enroll-worker --worker-certificate client.pem --project-id <project-id> --json && althar-host status --wait --json',
 }
 
-/** Out of reach, or out of room: said in the danger colour. */
-const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
+/** Its words, and the lines it gives to run, which are the same in every language. */
+export type ComputersText = Words['kit']['setup']['computers'] & {
+  commands: typeof COMMANDS
+  hostCommands: typeof HOST_COMMANDS
+}
 
-/** What takes a worker its home set up off its computer, run there as its login (apps/worker/src/uninstall.rs). */
+export const computersText: ComputersText = { ...words.kit.setup.computers, commands: COMMANDS, hostCommands: HOST_COMMANDS }
+
+/** Out of reach, out of room, or not ready for a task: said in the danger colour. */
+const troubled = (state: WorkerState) => state === 'offline' || state === 'full' || state === 'unready'
+
+/** What takes a worker its workspace set up off its computer, run there as its login (apps/worker/src/uninstall.rs). */
 export const UNINSTALL = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall'
 
-/** A computer's head: its round picture, the home's in ink and one out of reach in red; its name and a line; the way in. */
+/** What runs a worker's own check now, there, as its service's start runs it (apps/host/src/setup/workerSetup.ts). */
+export const CHECK_NOW = 'systemctl --user start althar-worker-check.service'
+
+/** A computer's head: its round picture, the workspace's in ink and one out of reach in red; its name and a line; the way in. */
 function Head({
   picture,
   name,
@@ -373,12 +204,12 @@ function Head({
   picture: IconName
   name: string
   line: string
-  tone?: 'home' | 'away'
+  tone?: 'workspace' | 'away'
   end?: ReactNode
 }) {
   return (
     <span className={s.head}>
-      <span className={cx(s.picture, tone === 'home' && s.pictureHome, tone === 'away' && s.pictureAway)} aria-hidden="true">
+      <span className={cx(s.picture, tone === 'workspace' && s.pictureWorkspace, tone === 'away' && s.pictureAway)} aria-hidden="true">
         <Icon name={picture} size={16} />
       </span>
       <span className={s.names}>
@@ -461,17 +292,17 @@ function Module({ wide = false, onClick, children }: { wide?: boolean; onClick: 
 }
 
 export interface ComputersProps {
-  home: ComputerHome
+  workspace: ComputerWorkspace
   /** Null before they are read. */
   workers: ComputerWorkers | null
-  /** Althar Cloud's use this month, where the home has it: its line under Cloud opens its own page (`onCloud`). */
+  /** Althar Cloud's use this month, where the workspace has it: its line under Cloud opens its own page (`onCloud`). */
   cloud?: CloudUse | null | undefined
   onCloud?: (() => void) | undefined
-  /** The computer opened out: the home (`HOME`) or a worker, by its id; null for all of them. */
+  /** The computer opened out: the workspace (`HOME`) or a worker, by its id; null for all of them. */
   opened: string | null
   onOpen: (id: string | null) => void
   onAdd: () => void
-  /** Takes a worker out of the home, once the person says so. */
+  /** Takes a worker out of the workspace, once the person says so. */
   onRemove: (id: string) => void
   /** Whether this connection may take workers out: a window on a device paired over the network may not. */
   canRemove?: boolean | undefined
@@ -483,9 +314,11 @@ export interface ComputersProps {
   onUpdate?: ((ids: readonly string[]) => void) | undefined
   /** Takes back an update asked of a worker that hasn't started. */
   onCancelUpdate?: ((id: string) => void) | undefined
+  /** Updates these workers now, though they're at work: what runs there stops. */
+  onUpdateAnyway?: ((ids: readonly string[]) => void) | undefined
   /** The newest release published, where it's known: beside a worker's own, opened out. */
   newest?: string | undefined
-  /** The home's projects, for a worker's projects to be picked from. */
+  /** The workspace's projects, for a worker's projects to be picked from. */
   allProjects?: readonly { id: string; name: string }[] | undefined
   /** The projects a worker works on, as the person picks them; none where this connection can't. */
   onProjects?: ((id: string, projectIds: readonly string[]) => void) | undefined
@@ -497,22 +330,25 @@ export interface ComputersProps {
   /** Reads who is signed in again, for an agent signed in in a terminal on the worker. */
   onCheckSignIn?: (() => void) | undefined
   onCancelSignIn?: (() => void) | undefined
-  /** Runs a worker's check again now, for a problem its administrator fixed; none where this window can't reach it. */
+  /**
+   * Runs a worker's check again now, for a problem fixed on it: its sandbox an administrator let start, or an agent that
+   * couldn't start. None where this window can't reach it, which says what runs it there instead.
+   */
   onCheckWorker?: ((id: string) => void) | undefined
   /** Opens a sign-in's page in the person's browser. */
   onOpenLink?: ((url: string) => void) | undefined
-  /** The home's own settings, opened out: its Agents at once. */
-  homeSettings?: ReactNode
-  /** How many readings the home's trace has room for. */
+  /** The workspace's own settings, opened out: its Agents at once. */
+  workspaceSettings?: ReactNode
+  /** How many readings the workspace's trace has room for. */
   slots?: number | undefined
-  /** Asks an offline worker again whether it reaches its home; none where this window can't reach it over SSH. */
+  /** Asks an offline worker again whether it reaches its workspace; none where this window can't reach it over SSH. */
   onReach?: ((id: string) => void) | undefined
   text?: Partial<ComputersText> | undefined
 }
 
-/** Settings › Computers: the home, its workers and, where it has it, Althar Cloud; a computer opened out in place. */
+/** Settings › Computers: the workspace, its workers and, where it has it, Althar Cloud; a computer opened out in place. */
 export function Computers({
-  home,
+  workspace,
   workers,
   cloud,
   onCloud,
@@ -525,6 +361,7 @@ export function Computers({
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -535,7 +372,7 @@ export function Computers({
   onCancelSignIn,
   onCheckWorker,
   onOpenLink,
-  homeSettings,
+  workspaceSettings,
   slots,
   onReach,
   text,
@@ -549,7 +386,14 @@ export function Computers({
   if (opened === HOME)
     return (
       <div className={s.computers}>
-        <HomeSheet home={home} workers={workers} settings={homeSettings} slots={slots} onBack={() => onOpen(null)} t={t} />
+        <WorkspaceSheet
+          workspace={workspace}
+          workers={workers}
+          settings={workspaceSettings}
+          slots={slots}
+          onBack={() => onOpen(null)}
+          t={t}
+        />
       </div>
     )
   if (worker !== undefined)
@@ -557,13 +401,14 @@ export function Computers({
       <div className={s.computers}>
         <WorkerSheet
           worker={worker}
-          home={home.name}
+          workspace={workspace.name}
           onBack={() => onOpen(null)}
           onRemove={canRemove ? () => onRemove(worker.id) : null}
           onTask={onTask}
           onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
           onUpdate={onUpdate}
           onCancelUpdate={onCancelUpdate}
+          onUpdateAnyway={onUpdateAnyway}
           newest={newest}
           allProjects={allProjects}
           onProjects={onProjects === undefined ? undefined : (ids) => onProjects(worker.id, ids)}
@@ -581,14 +426,14 @@ export function Computers({
     )
   return (
     <div className={s.computers}>
-      <SettingGroup className={s.group} title={t.home}>
+      <SettingGroup className={s.group} title={t.workspace}>
         <div className={s.grid}>
           <Module wide onClick={() => onOpen(HOME)}>
-            <Head picture="house" name={home.name} line={t.homeLine} tone="home" />
-            {home.load === null ? (
+            <Head picture="house" name={workspace.name} line={t.workspaceLine} tone="workspace" />
+            {workspace.load === null ? (
               <span className={s.line}>{t.reading}</span>
             ) : (
-              <LoadReadings load={home.load} agents={home.agents} slots={slots} along />
+              <LoadReadings load={workspace.load} agents={workspace.agents} slots={slots} along />
             )}
           </Module>
         </div>
@@ -599,7 +444,7 @@ export function Computers({
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
         <div className={s.workers}>
-          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           <div className={s.grid}>
             {workers === null ? (
               <span className={s.line}>{t.reading}</span>
@@ -641,16 +486,16 @@ export function Computers({
   )
 }
 
-/** The home opened out: its readings beside what it is, then its own settings. */
-function HomeSheet({
-  home,
+/** The workspace opened out: its readings beside what it is, then its own settings. */
+function WorkspaceSheet({
+  workspace,
   workers,
   settings,
   slots,
   onBack,
   t,
 }: {
-  home: ComputerHome
+  workspace: ComputerWorkspace
   workers: ComputerWorkers | null
   settings: ReactNode
   slots: number | undefined
@@ -660,24 +505,24 @@ function HomeSheet({
   const list = workers?.list ?? []
   return (
     <div className={tt.opened}>
-      <ControlDetail title={home.name} onBack={onBack} text={{ back: t.computers }} aside={t.home}>
+      <ControlDetail title={workspace.name} onBack={onBack} text={{ back: t.computers }} aside={t.workspace}>
         <div className={s.body}>
           <div className={cx(tt.sheet, s.sheetGlance)}>
             <div className={s.sheetReadings}>
-              {home.load === null ? (
+              {workspace.load === null ? (
                 <span className={s.line}>{t.reading}</span>
               ) : (
-                <LoadReadings load={home.load} agents={home.agents} slots={slots} />
+                <LoadReadings load={workspace.load} agents={workspace.agents} slots={slots} />
               )}
             </div>
             <div className={s.facts}>
-              {home.load !== null && <SheetFact label={t.facts.memory}>{home.load.memoryTotal}</SheetFact>}
+              {workspace.load !== null && <SheetFact label={t.facts.memory}>{workspace.load.memoryTotal}</SheetFact>}
               <SheetFact label={t.facts.workers}>
                 {list.length === 0 ? t.noWorkers : t.connected(list.filter((one) => one.state !== 'offline').length, list.length)}
               </SheetFact>
             </div>
           </div>
-          {settings !== undefined && settings !== null && <div className={cx(tt.sheet, s.settings)}>{settings}</div>}
+          {settings !== undefined && settings !== null && <div className={s.settings}>{settings}</div>}
         </div>
       </ControlDetail>
     </div>
@@ -687,13 +532,14 @@ function HomeSheet({
 /** A worker opened out: where it stands and what it has free beside what it is; taking it out apart at the foot. */
 function WorkerSheet({
   worker,
-  home,
+  workspace,
   onBack,
   onRemove,
   onTask,
   onAtOnce,
   onUpdate,
   onCancelUpdate,
+  onUpdateAnyway,
   newest,
   allProjects,
   onProjects,
@@ -708,7 +554,7 @@ function WorkerSheet({
   t,
 }: {
   worker: ComputerWorker
-  home: string
+  workspace: string
   onBack: () => void
   /** Null where this connection can't take workers out. */
   onRemove: (() => void) | null
@@ -716,6 +562,7 @@ function WorkerSheet({
   onAtOnce: ((count: number | null) => void) | undefined
   onUpdate: ((ids: readonly string[]) => void) | undefined
   onCancelUpdate: ((id: string) => void) | undefined
+  onUpdateAnyway: ((ids: readonly string[]) => void) | undefined
   newest: string | undefined
   allProjects: readonly { id: string; name: string }[] | undefined
   onProjects: ((projectIds: readonly string[]) => void) | undefined
@@ -729,7 +576,7 @@ function WorkerSheet({
   onReach: (() => void) | undefined
   t: ComputersText
 }) {
-  // Its projects are picked here where its home set it up and this connection may; else named, as its operator gave them.
+  // Its projects are picked here where its workspace set it up and this connection may; else named, as its operator gave them.
   const picking = worker.managed === true && onProjects !== undefined && allProjects !== undefined && allProjects.length > 0
   const [asking, setAsking] = useState(false)
   // Online, the tasks at work there; offline, the one it went offline during, said in its line already.
@@ -738,13 +585,15 @@ function WorkerSheet({
   // offline during a task, until it says that work stopped.
   const working = worker.state === 'working' || worker.inUse === true
   const stranded = !working && worker.stranded === true
-  const why = onRemove === null ? t.removeElsewhere(home) : working ? t.removeLater : stranded ? t.removeStranded : null
+  const why = onRemove === null ? t.removeElsewhere(workspace) : working ? t.removeLater : stranded ? t.removeStranded : null
   const update = fleetUpdate([worker])
+  // Its check runs from here over the SSH address it was set up at; else, where its workspace set it up, it says what runs it.
+  const checks = onCheck !== undefined && worker.reachable === true && worker.state !== 'offline'
   return (
     <div className={tt.opened}>
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
-          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} onAnyway={onUpdateAnyway} />}
           {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
           {worker.state === 'offline' && worker.away?.reach !== undefined && (
             <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />
@@ -779,8 +628,8 @@ function WorkerSheet({
                         <CopyButton value={worker.unready.command} ghost />
                       </span>
                     )}
-                    {/* Once its administrator has fixed it: its check now, over the SSH address it was set up at. */}
-                    {onCheck !== undefined && worker.reachable === true && (
+                    {/* Once its administrator has fixed it: its check now, over the SSH address it was set up at, or there. */}
+                    {checks ? (
                       <span className={s.signInRow}>
                         <LinkButton onClick={onCheck} disabled={worker.unready.checking === true}>
                           {worker.unready.checking === true ? t.checkingAgain : t.checkAgain}
@@ -789,7 +638,33 @@ function WorkerSheet({
                           <span className={s.checkNote}>{worker.unready.note}</span>
                         )}
                       </span>
+                    ) : (
+                      worker.managed === true && <CheckOnIt t={t} />
                     )}
+                  </span>
+                </SheetFact>
+              )}
+              {(worker.cantFetch ?? []).length > 0 && (
+                <SheetFact label={t.facts.codeHost}>
+                  <span className={s.agentRows}>
+                    {(worker.cantFetch ?? []).map((refused) => (
+                      <span key={refused.repository} className={s.stopped}>
+                        <Problem as="span" size="small">
+                          {t.cantFetch(refused.repository, refused.host)}
+                        </Problem>
+                        <span className={s.addressHint}>{refused.problem}</span>
+                        <span className={s.addressHint}>
+                          {refused.signIn === undefined || refused.signIn.length === 0 ? t.signInGitAnyHow : t.signInGit}
+                        </span>
+                        {(refused.signIn ?? []).map((command) => (
+                          <span key={command} className={s.lineToRun}>
+                            <Code className={s.lineToRunText}>{command}</Code>
+                            <CopyButton value={command} ghost />
+                          </span>
+                        ))}
+                      </span>
+                    ))}
+                    <span className={s.addressHint}>{t.fetchChecksItself}</span>
                   </span>
                 </SheetFact>
               )}
@@ -820,6 +695,7 @@ function WorkerSheet({
                     signingIn={signingIn}
                     onPaste={onPaste}
                     onCheck={onCheckSignIn}
+                    onCheckWorker={checks ? onCheck : undefined}
                     onCancel={onCancelSignIn}
                     onOpenLink={onOpenLink}
                     t={t}
@@ -850,7 +726,7 @@ function WorkerSheet({
                 ) : worker.projects.length === 0 ? (
                   t.noProjects
                 ) : (
-                  worker.projects.join(', ')
+                  t.projectNames(worker.projects)
                 )}
               </SheetFact>
               <SheetFact label={t.facts.id}>
@@ -886,7 +762,7 @@ function WorkerSheet({
       {asking && (
         <Dialog
           title={t.removeTitle(worker.name)}
-          description={worker.managed === true ? t.removeOff(home) : t.removeNote(home)}
+          description={worker.managed === true ? t.removeOff(workspace) : t.removeNote(workspace)}
           onClose={() => setAsking(false)}
           actions={
             <>
@@ -905,7 +781,7 @@ function WorkerSheet({
         >
           {worker.managed === true && worker.state === 'offline' && (
             <div className={s.leftToDo}>
-              <span className={s.addressHint}>{t.removeOffline(home)}</span>
+              <span className={s.addressHint}>{t.removeOffline(workspace)}</span>
               <span className={s.lineToRun}>
                 <Code className={s.lineToRunText}>{UNINSTALL}</Code>
                 <CopyButton value={UNINSTALL} ghost />
@@ -933,13 +809,30 @@ export interface WorkerSignInView {
     | { kind: 'failed'; message: string }
 }
 
-/** A worker's agents, each signed in or not, with Sign in; the sign-in under way under its agent. */
+/** Where this window can't run a worker's check: that it runs again by itself, and the line that runs it now, to copy. */
+function CheckOnIt({ t }: { t: ComputersText }) {
+  return (
+    <span className={s.leftToDo}>
+      <span className={s.addressHint}>{t.checksItself}</span>
+      <span className={s.lineToRun}>
+        <Code className={s.lineToRunText}>{CHECK_NOW}</Code>
+        <CopyButton value={CHECK_NOW} ghost />
+      </span>
+    </span>
+  )
+}
+
+/**
+ * A worker's agents, each signed in or not, with Sign in; one signed in that couldn't start, with why in its own words,
+ * Sign in again and Check again; the sign-in under way under its agent.
+ */
 function Agents({
   worker,
   onSignIn,
   signingIn,
   onPaste,
   onCheck,
+  onCheckWorker,
   onCancel,
   onOpenLink,
   t,
@@ -948,7 +841,10 @@ function Agents({
   onSignIn: ((agent: string) => void) | undefined
   signingIn: WorkerSignInView | null
   onPaste: ((code: string) => void) | undefined
+  /** Reads who is signed in again, for a sign-in run in a terminal. */
   onCheck: (() => void) | undefined
+  /** Runs the worker's whole check now, where this window can; else it says what runs it there. */
+  onCheckWorker: (() => void) | undefined
   onCancel: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
   t: ComputersText
@@ -968,8 +864,12 @@ function Agents({
               </span>
               {agent.unsupported === true ? (
                 <span className={s.agentState}>{t.agentUnavailable}</span>
+              ) : agent.signedIn === true && agent.started === false ? (
+                <Problem as="span" size="small" className={s.agentFails}>
+                  {t.agentCouldNotStart}
+                </Problem>
               ) : agent.signedIn === true ? (
-                <span className={s.agentState}>{agent.started === false ? t.agentCouldNotStart : t.signedIn}</span>
+                <span className={s.agentState}>{t.signedIn}</span>
               ) : canSignIn && agent.id !== undefined && signing === null ? (
                 <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInOnWorker}</LinkButton>
               ) : (
@@ -978,6 +878,28 @@ function Agents({
             </span>
             {agent.unsupported !== true && agent.providerNames !== undefined && signing === null && (
               <span className={s.addressHint}>{t.providerSignIn(agent.providerNames)}</span>
+            )}
+            {/* Signed in, yet it couldn't start: why, then its sign-in again, or its check again once put right there. */}
+            {agent.unsupported !== true && agent.signedIn === true && agent.started === false && signing === null && (
+              <div className={s.agentProblem}>
+                {agent.problem !== undefined && <span className={s.agentWhy}>{agent.problem}</span>}
+                {((canSignIn && agent.id !== undefined) || onCheckWorker !== undefined) && (
+                  <span className={s.signInRow}>
+                    {canSignIn && agent.id !== undefined && (
+                      <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInAgain}</LinkButton>
+                    )}
+                    {onCheckWorker !== undefined && (
+                      <LinkButton onClick={onCheckWorker} disabled={agent.checking === true}>
+                        {agent.checking === true ? t.checkingAgain : t.checkAgain}
+                      </LinkButton>
+                    )}
+                    {onCheckWorker !== undefined && agent.checking !== true && agent.note !== undefined && (
+                      <span className={s.checkNote}>{agent.note}</span>
+                    )}
+                  </span>
+                )}
+                {onCheckWorker === undefined && worker.managed === true && <CheckOnIt t={t} />}
+              </div>
             )}
             {signing !== null && (
               <div className={s.signInStep}>
@@ -991,7 +913,7 @@ function Agents({
                   <span className={s.making}>
                     <Spinner size="small" />
                     {t.signInSteps.getting}
-                    <span className={s.percent}>{`${signing.step.percent}%`}</span>
+                    <span className={s.percent}>{t.signInSteps.percent(signing.step.percent)}</span>
                   </span>
                 )}
                 {signing.step.kind === 'terminal' && (
@@ -1079,45 +1001,32 @@ function Agents({
           </div>
         )
       })}
-      {onSignIn !== undefined && worker.reachable !== true && worker.agents.some((agent) => agent.signedIn === false) && (
-        <span className={s.addressHint}>{t.signInHere}</span>
-      )}
+      {/* Out of this window's reach: an agent signed out there, or one that couldn't start, is signed in there. */}
+      {onSignIn !== undefined &&
+        worker.reachable !== true &&
+        worker.agents.some((agent) => agent.signedIn === false || (agent.signedIn === true && agent.started === false)) && (
+          <span className={s.addressHint}>{t.signInHere}</span>
+        )}
     </div>
   )
 }
 
-/** A step of adding a worker: what to do, and the line to run for it, to copy. */
-function Step({ n, words, command }: { n: number; words: string; command: string }) {
-  return (
-    <li className={s.step}>
-      <span className={s.stepWords}>
-        <span className={s.stepN}>{n}</span>
-        {words}
-      </span>
-      <span className={s.command}>
-        <Code className={s.commandLine}>{command}</Code>
-        <CopyButton value={command} ghost />
-      </span>
-    </li>
-  )
-}
-
 export interface AddWorkerByHandDialogProps {
-  /** The home it joins, by name. */
-  home: string
-  /** Whether the home takes workers already: without, the first step lets it. */
+  /** The workspace it joins, by name. */
+  workspace: string
+  /** Whether the workspace takes workers already: without, the first step lets it. */
   enabled: boolean
-  /** A Linux home of its own, set up there with althar-host, rather than the home in this app. */
+  /** A Linux workspace of its own, set up there with althar-host, rather than the workspace in this app. */
   standalone?: boolean | undefined
   onClose: () => void
   text?: Partial<ComputersText> | undefined
 }
 
 /**
- * Add a worker to a home that takes workers only by its operator's certificates: what it takes, a step a line to run,
- * and that it shows in Computers once it connects. A home that is its own authority has `AddWorkerDialog` instead.
+ * Add a worker to a workspace that takes workers only by its operator's certificates: what it takes, a step a line to run,
+ * and that it shows in Computers once it connects. A workspace that is its own authority has `AddWorkerDialog` instead.
  */
-export function AddWorkerByHandDialog({ home, enabled, standalone = false, onClose, text }: AddWorkerByHandDialogProps) {
+export function AddWorkerByHandDialog({ workspace, enabled, standalone = false, onClose, text }: AddWorkerByHandDialogProps) {
   const t = { ...computersText, ...text }
   const listen = standalone
     ? { words: t.hostSteps.listen, command: t.hostCommands.listen }
@@ -1130,18 +1039,27 @@ export function AddWorkerByHandDialog({ home, enabled, standalone = false, onClo
   ]
   return (
     <Dialog
-      title={t.addTitle(home)}
+      title={t.addTitle(workspace)}
       description={t.addNote}
       onClose={onClose}
       actions={<Button onClick={onClose}>{t.done}</Button>}
-      width={560}
+      width={660}
+      tall
     >
-      <ol className={s.steps}>
-        {steps.map((step, i) => (
-          <Step key={step.command} n={i + 1} words={step.words} command={step.command} />
-        ))}
-      </ol>
-      <span className={s.waiting}>{t.addWaiting}</span>
+      <div className={s.adding}>
+        <SetupBoard
+          stage="empty"
+          how="https"
+          here={{ icon: 'house', name: workspace, where: t.workspaceLine }}
+          there={{ icon: 'worker', name: t.addNew, unnamed: true, where: t.addByHand, nowhere: true, found: false }}
+        />
+        <SetupSteps
+          label={t.addTitle(workspace)}
+          numbered
+          steps={steps.map((step) => ({ label: step.words, state: 'later', children: <SetupCommand command={step.command} /> }))}
+        />
+        <span className={s.addressHint}>{t.addWaiting}</span>
+      </div>
     </Dialog>
   )
 }

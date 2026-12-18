@@ -1,16 +1,17 @@
 import { removeTreeSync } from '@althar/testing'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { agents, type SignInCheck } from '@althar/provider-adapters'
 import { fakeAgent, type FakeAgentOptions } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts, SignOutFailed } from '../../../src/agents/accounts/accounts'
+import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
 import { type AgentEntry, Agents, RuntimeConfig, type RuntimeOptions } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Limits } from '../../../src/agents/accounts/limits'
@@ -366,6 +367,54 @@ describe('accounts', () => {
     }).pipe(Effect.provide(withAccounts())),
   )
 
+  it.effect('make the usual folder’s account once, for two first reads at once', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [one, two] = yield* Effect.all([accounts.of('codex'), accounts.of('codex')], { concurrency: 'unbounded' })
+      assert.deepStrictEqual(
+        one?.map((account) => [account.id, account.home]),
+        two?.map((account) => [account.id, account.home]),
+      )
+      assert.deepStrictEqual(
+        (yield* accounts.of('codex')).map((account) => account.home),
+        [null],
+      )
+    }).pipe(Effect.provide(withAccounts())),
+  )
+
+  it.effect('are read inside a write while a read outside it waits for that write, as a lead given back reads them', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const sql = yield* SqlClient.SqlClient
+      const [usual] = yield* accounts.of('codex')
+      const open = yield* Deferred.make<void>()
+      const waiting = yield* Deferred.make<void>()
+      const inside = yield* Effect.forkChild(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* Deferred.succeed(open, undefined)
+            yield* Deferred.await(waiting)
+            return yield* accounts.of('codex')
+          }),
+        ),
+      )
+      yield* Deferred.await(open)
+      // Outside the write, the read waits for the writer, which the write holds until it has read them too.
+      const outside = yield* Effect.forkChild(accounts.of('codex'))
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(waiting, undefined)
+      assert.deepStrictEqual(
+        (yield* Fiber.join(inside)).map((account) => account.id),
+        [usual?.id],
+      )
+      assert.deepStrictEqual(
+        (yield* Fiber.join(outside)).map((account) => account.id),
+        [usual?.id],
+      )
+    }).pipe(Effect.provide(withAccounts())),
+  )
+
   it.effect('take back the one account of an agent whose sign-in every folder shares, once it was removed', () =>
     Effect.gen(function* () {
       const accounts = yield* Accounts
@@ -699,10 +748,13 @@ describe('accounts', () => {
       const [worker] = yield* sqlWorker<{
         id: string
       }>`SELECT id FROM provider_sessions WHERE thread_id = ${ran.threadId} AND account_id = ${work.id} ORDER BY started_at DESC LIMIT 1`
+      // And the Compose stack its task's folder names (kit/machine/machine.ts).
+      const [worktree] = yield* sqlWorker<{ path: string }>`SELECT path FROM folders WHERE task_id = ${ran.taskId}`
       assert.deepStrictEqual(Object.fromEntries(launched), {
         ALTHAR_WORKER: worker?.id ?? '',
         FAKE_HOME: workFolder,
         ALTHAR_WORK: `task:${ran.taskId}`,
+        [COMPOSE]: composeOf(dirname(worktree?.path ?? '')),
       })
       // The usual account is out until its reset; the agent isn't, while work can run.
       assert.isTrue((yield* limits.out('codex', project.projectId))._tag === 'None')

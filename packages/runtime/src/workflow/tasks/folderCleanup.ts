@@ -16,7 +16,7 @@ import { Background } from '../../kit/background/background'
 import { Changes } from '../changes/changes'
 import { measure } from '../../kit/files/diskUsage'
 import { RuntimeConfig } from '../../store/instance/config'
-import { ChangedSinceSeen, FolderStayed, TaskRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, FolderStayed, NotInWorkspace, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
 import { git, uncommittedFiles } from '../../kit/git/git'
@@ -24,12 +24,14 @@ import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
+import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
+import { workerCalled } from '../../workspace/workers/workerRun'
 
 /*
  * Finished tasks' folders, removed to free the disk (ADR-056). A task is
@@ -44,21 +46,23 @@ import { addItem } from '../../store/threads/threads'
  * Only what may still be needed keeps a folder: something running from it
  * or coming back into it, files not committed that never left it (a picture
  * handed as evidence that Althar keeps a copy of did), git not being able to
- * read it, or its being opened in an editor within the day. Its commits never
- * keep it: they stay on its branch, and its last one under
- * `refs/althar/kept/<workspace>`. An artifact's own chat keeps its folder
+ * read it, its being opened in an editor within the day, or its lead's work
+ * on a worker not having come back into it yet. Its commits never keep it: they stay on its branch, and its last one under
+ * `refs/althar/kept/<folder>`. An artifact's own chat keeps its folder
  * while the artifact is there: its canvas's files are drawn there. The person
  * can still remove a held folder by hand, but while something runs from it.
  * What holds a folder is asked again just before it goes, while nothing can
  * start on its thread, bring it back, open it or start running from it
  * (`withFolder`); by hand, it stays where more would be lost with it than the
- * person was told. A folder goes only once its last commit is kept, so its
- * changes still read and it comes back from there
- * (`workspace/worktrees/bringBack.ts`), and counts as gone only once nothing
- * of it is left; its branch stays. An idle lead still held on it stops first.
- * Its thread says it went, as a line. The task's own folder, around its
- * repositories' worktrees, goes once nothing is left in it but what agents'
- * tools keep there (`LEFT_BY_TOOLS`), as do those left so from before.
+ * person was told. Just before a worktree goes, its repository's teardown
+ * runs in it (`workspace/launches/teardowns.ts`), and never holds it up. A
+ * folder goes only once its last commit is kept, so its changes still read
+ * and it comes back from there (`workspace/worktrees/bringBack.ts`), and
+ * counts as gone only once nothing of it is left; its branch stays. An idle
+ * lead still held on it stops first. Its thread says it went, as a line.
+ * The task's own folder, around its repositories' worktrees, goes once
+ * nothing is left in it but what agents' tools keep there (`LEFT_BY_TOOLS`),
+ * as do those left so from before.
  *
  * What each folder takes on the disk, and what holds it, is measured in
  * the background as Settings asks, and kept a while. A sweep runs a while
@@ -114,7 +118,7 @@ type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
 /** Why a folder went: its wait was up, the disk ran low, the person cleaned up, or removed it by hand. */
 type Why = 'wait' | 'low' | 'clean' | 'hand'
 
-interface Workspace {
+interface Folder {
   readonly id: string
   readonly taskId: string
   readonly projectId: ProjectId
@@ -137,7 +141,7 @@ interface Candidate {
   readonly clock: number
   /** When its folder was last opened from Althar, in milliseconds; null where never. */
   readonly opened: number | null
-  readonly workspaces: ReadonlyArray<Workspace>
+  readonly folders: ReadonlyArray<Folder>
 }
 
 /** A folder to remove: why it goes, the wait it had, and, by hand, what the person was told holds it as they chose to. */
@@ -333,8 +337,9 @@ export class FolderCleanup extends Context.Service<
     cleanUp(actorId: ActorId): Effect.Effect<FoldersFreed, unknown>
     /**
      * Removes one finished task's folder by hand, though something of what is
-     * in it holds it: refused while something runs from it, and where more
-     * would be lost with it than `seen`, what the person was told holds it.
+     * in it holds it: refused while something runs from it, where more
+     * would be lost with it than `seen`, what the person was told holds it,
+     * and while its lead's work on a worker hasn't come back into it.
      */
     remove(taskId: string, seen: FolderHeld | null, actorId: ActorId): Effect.Effect<FoldersFreed, unknown>
     /** Removes the folders whose wait is up, and, with Smart, makes room when the disk runs low. */
@@ -391,13 +396,13 @@ export class FolderCleanup extends Context.Service<
           WHERE k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL AND p.archived_at IS NULL
             -- An artifact's own chat keeps its folder while the artifact is there: its canvas's files are drawn there.
             AND NOT (k.artifact_chat = 1 AND EXISTS (SELECT 1 FROM canvases c WHERE c.id = k.artifact_canvas_id AND c.archived_at IS NULL))
-            AND EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL
+            AND EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL
               AND w.made_by IS NULL)
           ORDER BY k.settled_at DESC, k.id`
-        const workspaces = yield* sql<Workspace>`
+        const folders = yield* sql<Folder>`
           SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
-          FROM workspaces w
+          FROM folders w
           JOIN tasks k ON k.id = w.task_id
           JOIN repository_bindings b ON b.id = w.binding_id
           JOIN repository_locations l ON l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}
@@ -419,7 +424,7 @@ export class FolderCleanup extends Context.Service<
             settledAt: task.settledAt,
             clock: Math.max(Date.parse(task.settledAt), task.seenAt === null ? 0 : Date.parse(task.seenAt), opened ?? 0),
             opened,
-            workspaces: workspaces.filter((workspace) => workspace.taskId === task.taskId),
+            folders: folders.filter((folder) => folder.taskId === task.taskId),
           }
         })
       })
@@ -435,7 +440,7 @@ export class FolderCleanup extends Context.Service<
           const working = (yield* sessions.onTasks).some(
             (session) => session.taskId === candidate.taskId && (session.turnRunning || session.background),
           )
-          return working || candidate.workspaces.some((workspace) => workspace.comingBack === 1)
+          return working || candidate.folders.some((folder) => folder.comingBack === 1)
         })
 
       /** Opened from Althar within the day. */
@@ -453,14 +458,14 @@ export class FolderCleanup extends Context.Service<
         Effect.gen(function* () {
           const found: Array<FolderHeld> = []
           const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
-          for (const workspace of candidate.workspaces) {
-            if (workspace.access !== 'write' || !existsSync(workspace.path)) continue
-            const changed = yield* uncommittedFiles(workspace.path).pipe(Effect.option)
+          for (const folder of candidate.folders) {
+            if (folder.access !== 'write' || !existsSync(folder.path)) continue
+            const changed = yield* uncommittedFiles(folder.path).pipe(Effect.option)
             if (changed._tag === 'None') {
               found.push({ why: 'unreadable', count: null })
               continue
             }
-            const kept = changed.value.filter((file) => !handed(workspace.path, file))
+            const kept = changed.value.filter((file) => !handed(folder.path, file))
             if (kept.length > 0) found.push({ why: 'uncommitted', count: kept.length })
           }
           const gravest = GRAVITY.find((why) => found.some((one) => one.why === why))
@@ -474,12 +479,26 @@ export class FolderCleanup extends Context.Service<
 
       /** What removing a task's folders frees, their review copies too, measured together; null where it can't say. */
       const sizeOfAll = (candidate: Candidate) => {
-        const paths = candidate.workspaces.flatMap((workspace) => [
-          workspace.path,
-          ...(workspace.access === 'write' ? [reviewCopyOf(workspace.path)] : []),
+        const paths = candidate.folders.flatMap((folder) => [
+          folder.path,
+          ...(folder.access === 'write' ? [reviewCopyOf(folder.path)] : []),
         ])
         const present = paths.filter((path) => existsSync(path))
         return present.length === 0 ? Effect.succeed(0) : sizeOf(present)
+      }
+
+      /**
+       * Its lead's work on a worker that its worker still has and hasn't pushed, as things stand, without asking the worker:
+       * the task's folder there open, or kept there while the worker is away. It goes up from there, and comes into this one.
+       */
+      const notInWorkspaceIn = (candidate: Candidate): { readonly name: string; readonly why: 'kept' | 'push' } | null => {
+        for (const folder of candidate.folders) {
+          if (folder.access !== 'write') continue
+          const away = config.workers?.away?.(folder.path)
+          if (away?.why === 'open' || away?.why === 'kept')
+            return { name: workerCalled(config.workers, folder.projectId, away.workerId), why: away.why === 'kept' ? 'kept' : 'push' }
+        }
+        return null
       }
 
       /** A merged change with commits after its pull request: not finished after all. */
@@ -526,7 +545,8 @@ export class FolderCleanup extends Context.Service<
         const folders = []
         for (const candidate of all) {
           const known = facts.get(candidate.taskId)
-          if (known?.unshipped === true) continue
+          // Its work still on its worker, or more of it to come: not finished after all, as it reads once it has come back.
+          if (known?.unshipped === true || notInWorkspaceIn(candidate) !== null) continue
           folders.push({
             taskId: candidate.taskId,
             threadId: candidate.threadId ?? '',
@@ -548,7 +568,7 @@ export class FolderCleanup extends Context.Service<
       /** Whether a folder stays by itself as things stand: something holds it, or it isn't finished after all. */
       const staysBy = (candidate: Candidate) =>
         Effect.gen(function* () {
-          if (yield* runningFrom(candidate)) return true
+          if ((yield* runningFrom(candidate)) || notInWorkspaceIn(candidate) !== null) return true
           if (holdOf(false, yield* lostWith(candidate), yield* openedLately(candidate)) !== null) return true
           return yield* unshippedOf(candidate)
         })
@@ -570,31 +590,33 @@ export class FolderCleanup extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const kept = (checkout: string, ref: string) => (unreadable ? Effect.ignore(keep(checkout, ref)) : keep(checkout, ref))
-          for (const workspace of candidate.workspaces) {
-            if (workspace.access === 'write') {
-              if (existsSync(workspace.path)) {
+          for (const folder of candidate.folders) {
+            if (folder.access === 'write') {
+              if (existsSync(folder.path)) {
+                // What its setup started outside it is undone first, in it, as its repository's teardown says; it goes all the same.
+                yield* tearDown(folder.id)
                 // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
-                yield* kept(workspace.path, `${KEPT}${workspace.id}`)
-                const copy = reviewCopyOf(workspace.path)
+                yield* kept(folder.path, `${KEPT}${folder.id}`)
+                const copy = reviewCopyOf(folder.path)
                 if (existsSync(copy)) {
-                  yield* kept(copy, `${KEPT}${workspace.id}-review`)
-                  yield* removeWorktree(workspace.repository, copy)
+                  yield* kept(copy, `${KEPT}${folder.id}-review`)
+                  yield* removeWorktree(folder.repository, copy)
                 }
-                yield* removeWorktree(workspace.repository, workspace.path)
+                yield* removeWorktree(folder.repository, folder.path)
               }
-              yield* git(workspace.repository, 'worktree', 'prune').pipe(Effect.ignore)
-            } else yield* erase(workspace.path)
-            yield* eraseEmpty(dirname(workspace.path))
+              yield* git(folder.repository, 'worktree', 'prune').pipe(Effect.ignore)
+            } else yield* erase(folder.path)
+            yield* eraseEmpty(dirname(folder.path))
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 const at = yield* timestamp
-                const revision = yield* change('workspaces', workspace.id, { state: 'cleaned', cleanedAt: at })
+                const revision = yield* change('folders', folder.id, { state: 'cleaned', cleanedAt: at })
                 yield* fact({
-                  projectId: workspace.projectId,
-                  aggregateType: 'workspace',
-                  aggregateId: workspace.id,
+                  projectId: folder.projectId,
+                  aggregateType: 'folder',
+                  aggregateId: folder.id,
                   revision,
-                  type: 'workspace.cleaned',
+                  type: 'folder.cleaned',
                   payload: { why, bytes },
                   actorId,
                 })
@@ -602,7 +624,7 @@ export class FolderCleanup extends Context.Service<
             )
           }
           // What its reviews read, beside its folders: their copies went with them, and what is left is the reviewers' evidence.
-          const [first] = candidate.workspaces
+          const [first] = candidate.folders
           if (first !== undefined && first.access === 'write') yield* erase(dirname(reviewCopyOf(first.path))).pipe(Effect.ignore)
         })
 
@@ -611,10 +633,11 @@ export class FolderCleanup extends Context.Service<
        * asked again while nothing can start on its thread, bring them back,
        * open them or start running from them: by itself, one held stays; by
        * hand, one something runs from is refused, as is one where more would
-       * be lost than the person was told. An idle lead held on it stops
-       * first. What went, its size measured just before it went, null where it
-       * couldn't be; null where nothing did, as when the task went back to
-       * work meanwhile; the refusal, by hand.
+       * be lost than the person was told, or its lead's work on a worker
+       * hasn't come back into it. An idle lead held on it stops first. What
+       * went, its size measured just before it went, null where it couldn't
+       * be; null where nothing did, as when the task went back to work
+       * meanwhile; the refusal, by hand.
        */
       const removeTask = ({ candidate, why, days, seen = null }: Chosen, actorId: ActorId) =>
         Effect.gen(function* () {
@@ -628,6 +651,9 @@ export class FolderCleanup extends Context.Service<
               // As it is now: it may have gone back to work, come back, been opened, changed or started running meanwhile.
               const now = (yield* candidates).find((one) => one.taskId === candidate.taskId)
               if (now === undefined) return null
+              // Its lead's work still on its worker, or coming back from it as its idle lead stops: it comes into this folder.
+              const away = notInWorkspaceIn(now)
+              if (away !== null) return why === 'hand' ? new NotInWorkspace({ taskId: now.taskId, ...away }) : null
               const lost = yield* lostWith(now)
               if (why === 'hand') {
                 if (yield* runningFrom(now)) return new TaskRefused({ taskId: now.taskId, why: 'folder_in_use' })
@@ -641,7 +667,7 @@ export class FolderCleanup extends Context.Service<
               // Measured again, as it is now: what it holds may have changed since it was listed.
               const bytes = yield* sizeOfAll(now)
               // Gone already, as one deleted by hand: only marked so, with nothing said of Althar removing it.
-              const there = now.workspaces.some((workspace) => existsSync(workspace.path))
+              const there = now.folders.some((folder) => existsSync(folder.path))
               yield* removeFolders(now, why === 'hand' && lost?.why === 'unreadable', why, bytes, actorId)
               facts.delete(now.taskId)
               // What its lead kept to run goes with its worktree: it ran what was on its branch.
@@ -686,7 +712,7 @@ export class FolderCleanup extends Context.Service<
               contained('Folders.remove', () => 'failed' as const),
             )
             if (went === 'failed') failed += 1
-            else if (went instanceof TaskRefused || went instanceof ChangedSinceSeen) return yield* went
+            else if (went instanceof TaskRefused || went instanceof ChangedSinceSeen || went instanceof NotInWorkspace) return yield* went
             else if (went !== null) {
               if (went.bytes === null) unknown = true
               else measured += went.bytes
@@ -709,10 +735,10 @@ export class FolderCleanup extends Context.Service<
       const leftovers = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ path: string }>`
-          SELECT DISTINCT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id
+          SELECT DISTINCT w.path FROM folders w JOIN tasks k ON k.id = w.task_id
           WHERE w.device_id = ${instance.deviceId} AND w.state = 'cleaned' AND w.kind IS NULL AND w.made_by IS NULL
             AND k.state IN ('done', 'abandoned')
-            AND NOT EXISTS (SELECT 1 FROM workspaces o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.state != 'cleaned')`
+            AND NOT EXISTS (SELECT 1 FROM folders o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.state != 'cleaned')`
         for (const row of rows) {
           const folder = dirname(row.path)
           if (lookedAt.has(folder)) continue
@@ -746,7 +772,7 @@ export class FolderCleanup extends Context.Service<
           const here: Array<Candidate> = []
           for (const candidate of oldest) {
             if (tried.has(candidate.taskId)) continue
-            const devices = yield* Effect.forEach(candidate.workspaces, (workspace) => deviceAt(workspace.path))
+            const devices = yield* Effect.forEach(candidate.folders, (folder) => deviceAt(folder.path))
             if (devices.length > 0 && devices.every((one) => one === device)) here.push(candidate)
           }
           const rest = yield* free(here, 'low', chosen)

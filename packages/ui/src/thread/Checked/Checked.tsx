@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
@@ -6,18 +8,9 @@ import type { EvidencePiece } from '../Evidence/Evidence'
 import { Markdown } from '../Markdown/Markdown'
 import s from './Checked.module.css'
 
-export interface CheckedText {
-  checked: string
-  notChecked: string
-  /** A check's row, read out: what it printed, by its caption. */
-  printed: (caption: string) => string
-}
+export type CheckedText = Words['kit']['thread']['checked']
 
-export const checkedText: CheckedText = {
-  checked: 'What it checked',
-  notChecked: 'Not checked',
-  printed: (caption) => `What it printed: ${caption}`,
-}
+export const checkedText: CheckedText = words.kit.thread.checked
 
 export type CheckedProps = RootProps<
   'div',

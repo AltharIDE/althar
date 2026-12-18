@@ -1,3 +1,4 @@
+import { type Words, words } from '@althar/words'
 import { type ReactNode, useId } from 'react'
 
 import { cx } from '../../lib/dom/cx'
@@ -14,20 +15,9 @@ import s from './DraftsLeft.module.css'
  * gone from both.
  */
 
-export interface DraftsLeftText {
-  heading: (count: number) => string
-  about: (count: number) => string
-  from: string
-}
+export type DraftsLeftText = Words['kit']['coordinator']['draftsLeft']
 
-export const draftsLeftText: DraftsLeftText = {
-  heading: (count) => (count === 1 ? '1 issue draft from a finished task' : `${count} issue drafts from finished tasks`),
-  about: (count) =>
-    count === 1
-      ? 'Its task is settled. File it if you still want it, or discard it.'
-      : 'Their tasks are settled. File each one you still want, or discard it.',
-  from: 'From',
-}
+export const draftsLeftText: DraftsLeftText = words.kit.coordinator.draftsLeft
 
 export interface DraftLeftEntry {
   readonly key: string

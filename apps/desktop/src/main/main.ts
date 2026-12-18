@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { locale, words } from '@althar/words'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { followAppearance } from './windows/appearance'
@@ -14,14 +15,18 @@ import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
 import { startDictation } from './system/dictation'
 import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
+import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
-import { startHomeConnections } from './homes/main'
-import { tell } from './ipc/ipc'
+import { languagesOffered, putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
+import { startWorkspaceConnections } from './workspaces/main'
+import { answerNow, tell } from './ipc/ipc'
 import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
 import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
 import { locations as locationsOf } from './places/locations'
 import { startLogs } from './diagnostics/logs'
 import { showMenu } from './windows/menu'
+import { FILE_SCHEME, VIEWER_SCHEME } from './files/fileAddress'
+import { homePictures } from './workspaces/pictures'
 import { PICTURE_SCHEME } from './places/pictureAddress'
 import { answerPlaces, taskFoldersAtStart } from './places/places'
 import { askingToQuit } from './quit/quit'
@@ -35,7 +40,7 @@ import type { UpdateGlance } from './updates/updates'
 import { startUsage } from './diagnostics/usage'
 import { windowFolderOf } from './places/windowFolder'
 import { startWindows } from './windows/windows'
-import { workerHome } from './homes/workerHome'
+import { workerWorkspace } from './workspaces/workerWorkspace'
 
 /*
  * Electron's main process (docs/architecture/02): windows, the app's
@@ -51,12 +56,12 @@ import { workerHome } from './homes/workerHome'
  * (preferences/heldPreferences.ts) and its appearance; what needs the person, outside
  * the window, and the Mac kept awake while work runs (attention/attention.ts); usage
  * data and crash reports, each behind its switch (diagnostics/usage.ts, diagnostics/crashes.ts);
- * Althar's own windows (windows/windows.ts); homes on other computers (homes/); the
+ * Althar's own windows (windows/windows.ts); workspaces on other computers (workspaces/); the
  * runtime's utility process, which starts and restarts as it crashes, and
  * each window's port to it (runtimeProcess/runtimeProcess.ts); computer use, the pages and
  * the canvases beside the conversations (computer/, browser/, canvases/);
  * what the runtime and the window ask of this computer: seals, folders,
- * places, the system's bits and a worker's home; updates, the edge of the
+ * places, the system's bits and a worker's workspace; updates, the edge of the
  * screen, the menu, dictation and Report a problem; and Quit with work
  * under way (quit/quit.ts).
  */
@@ -95,7 +100,7 @@ if (quiet) Notification.isSupported = () => false
 const fakePostHog = __ALTHAR_TEST_HOOKS__ ? (process.env.ALTHAR_FAKE_POSTHOG ?? '') : ''
 const usageTarget = fakePostHog === '' ? __ALTHAR_USAGE__ : { key: 'phc_fake', host: fakePostHog }
 
-/** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (places/locations.ts). */
+/** The profile and worktrees, as the command-line client has them: a Flatpak's workspace is a fresh empty one each run, so it keeps worktrees beside its profile (places/locations.ts). */
 const locations = () => locationsOf(process.env, process.platform, homedir())
 
 /* Where new tasks' folders go, read from the profile as Althar starts, before the runtime does (places/places.ts). */
@@ -177,6 +182,9 @@ const launch = startLaunch(logs, () => runtime.post({ type: 'first-screen' }))
  */
 protocol.registerSchemesAsPrivileged([
   { scheme: PICTURE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  // The files a thread shows, as the window's viewer reads them, a video as it plays; and the viewer's own code, which runs apart.
+  { scheme: FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  { scheme: VIEWER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, codeCache: true } },
   // An HTML canvas's files (ADR-104): an origin for each canvas, handled only in its project's canvas partition (canvases/views.ts).
   { scheme: CANVAS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
   { scheme: WORKER_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -187,6 +195,23 @@ const appearance = followAppearance(
   () => preferences.now().appearance,
   () => locations().profile,
 )
+
+/** The app's menu, made again as the language changes; nothing until the app is ready and has made it once. */
+let sayMenu = () => {}
+
+/** The person's new language: the menu says it at once, the runtime's process is told, and the windows load again in it. */
+const changeLanguage = (setting: string) => {
+  const next = putLanguageInUse(setting)
+  sayMenu()
+  runtime.post({ type: 'language', locale: next })
+  // A shot, a canvas export and a worker's preview are left as they are (preferences/language.ts).
+  reloadWindowsForLanguage()
+}
+
+/* Each page reads the language as it loads, before anything draws (renderer/shared/window/language.ts). */
+answerNow('althar:language-now', () => locale)
+/* And the languages Settings lists, once there are two. */
+answerNow('althar:languages-now', () => languagesOffered())
 
 /* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({
@@ -203,19 +228,37 @@ const preferences = holdPreferences({
     if (key === 'keepWorkingOnClose') quit.keepOn(now.keepWorkingOnClose)
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
+    if (key === 'language') changeLanguage(now.language)
     if (key === 'showLoad') runtime.meter()
     if (key === 'commandLine') runtime.commandLine()
     attention.count(now)
   },
 })
 
+/*
+ * Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them
+ * (preferences/heldFeatureFlags.ts). The end-to-end tests run it as a packaged app's where they ask
+ * (ALTHAR_AS_PACKAGED), to show a release ignores flags a profile kept on. Packaged builds leave this out.
+ */
+const asPackaged = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_AS_PACKAGED === '1'
+const features = holdFeatureFlags({
+  dev: !app.isPackaged && !asPackaged,
+  profile: () => locations().profile,
+  changed: (flags) => {
+    runtime.accounts()
+    // Off, workspaces reached through Althar's relay are dialed again at their own address alone.
+    if (!flags.accounts) workspaces.relaysOff()
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:feature-flags', flags)
+  },
+})
+
 /* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention/attention.ts). */
 const attention = startAttention({
   preferences,
-  homeOf: (id) => homeKeyOf(id),
+  workspaceOf: (id) => workspaceKeyOf(id),
   openThread: (threadId) => windows.openThread(threadId),
-  openHomeThread: (homeId, threadId) => windows.openHomeThread(homeId, threadId),
-  homeName: (homeId) => windows.homeName(homeId),
+  openWorkspaceThread: (workspaceId, threadId) => windows.openWorkspaceThread(workspaceId, threadId),
+  workspaceName: (workspaceId) => windows.workspaceName(workspaceId),
   working: (now) => updates.working(now),
   waiting: (count) => edge.waiting(count),
 })
@@ -244,47 +287,53 @@ const crashes = startCrashReports({
 const sendersStopped = () =>
   Promise.race([Promise.all([usage.stop(), crashes.stop()]), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
 
+/* The files this computer's windows draw, read from its runtime over a connection of their own (workspaces/pictures.ts). */
+const filesHere = homePictures(async () => runtime.port())
+
 /* Althar's own windows, apart from the edge's pages (windows/windows.ts). */
 const windows = startWindows({
   here,
   quiet,
   profile: () => locations().profile,
-  homeOf: (id) => homes.state(id).current,
-  register: (window, home) => homes.register(window, home),
-  readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
+  workspaceOf: (id) => workspaces.state(id).current,
+  register: (window, workspace) => workspaces.register(window, workspace),
+  readPicture: (workspaceId, digest) => workspaces.readPicture(workspaceId, digest),
+  readFile: (workspaceId, ...asked) => (workspaceId === null ? filesHere.piece('', ...asked) : workspaces.readPiece(workspaceId, ...asked)),
   connect: (window) => runtime.connect(window),
   hidePages: (window) => browser.hideIn(window),
   // Off a Mac, closing Althar's last window leaves it in the system tray where there is one, and otherwise quits, as it did
   // before the edge kept pages of its own open, unless the person chose to keep working in the background (quit/quit.ts).
   // Computer use stops with it: the tray's hidden sheet keeps window-all-closed from coming.
   lastClosed: () => {
-    if (process.platform !== 'darwin') computers.stop('The Althar window closed.')
+    if (process.platform !== 'darwin') computers.stop(words.main.processes.computer.windowClosed)
     quit.lastClosed()
   },
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })
 
-const homes = startHomeConnections({
-  // Each home a window is open on says what needs the person here, as this computer's runtime does.
-  attention: { heard: attention.homeHeard, gone: attention.homeGone },
-  // This computer's own servers and skills, for a window on another home to offer there (homes/servers.ts).
+const workspaces = startWorkspaceConnections({
+  // Through Althar's relay too only while the person's Althar account is on (its feature flag), as everything of it.
+  relayed: () => features.on('accounts'),
+  // Each workspace a window is open on says what needs the person here, as this computer's runtime does.
+  attention: { heard: attention.workspaceHeard, gone: attention.workspaceGone },
+  // This computer's own servers and skills, for a window on another workspace to offer there (workspaces/servers.ts).
   thisComputer: { servers: () => runtime.ask('own-servers', null), skills: () => runtime.ask('own-skills', null) },
   protect: (sealing, value) => protectConnectionCredential(sealing, value, safeStorage, process.platform, portal),
   profile: locations().profile,
   entry: join(here, '../connection/connection.js'),
   mine: windows.mine,
-  open: windows.openHome,
+  open: windows.openWorkspace,
   log: (message) => logs.error(message),
   logs,
   usage: usage.record,
 })
-/** Whether a window's home, by its web contents' id, is this computer's. */
-const onThisComputer = (id: number) => homes.state(id).current.kind === 'local'
-/** Which home a window is on, by its web contents' id: `local`, or the home's identity. */
-const homeKeyOf = (id: number) => {
-  const { current } = homes.state(id)
-  return current.kind === 'local' ? 'local' : current.home.homeId
+/** Whether a window's workspace, by its web contents' id, is this computer's. */
+const onThisComputer = (id: number) => workspaces.state(id).current.kind === 'local'
+/** Which workspace a window is on, by its web contents' id: `local`, or the workspace's identity. */
+const workspaceKeyOf = (id: number) => {
+  const { current } = workspaces.state(id)
+  return current.kind === 'local' ? 'local' : current.workspace.workspaceId
 }
 
 /* The runtime's utility process, and each window's port to it (runtimeProcess/runtimeProcess.ts). */
@@ -296,6 +345,7 @@ const runtime = runtimeProcess({
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
   preferences,
+  accounts: () => features.on('accounts'),
   nudged: attention.heard,
   usage: usage.record,
   crashed: crashes.report,
@@ -304,7 +354,7 @@ const runtime = runtimeProcess({
   windows: windows.all,
   mineLocal: windows.mineLocal,
   onThisComputer,
-  connectHome: homes.connect,
+  connectWorkspace: workspaces.connect,
 })
 
 /* Computer use, as the runtime's tools ask for it and Althar's window allows it (computer/main.ts). */
@@ -318,10 +368,10 @@ answerSeals(runtime, portal)
 /* The pages beside the conversations, and the screenshots agents ask for (browser/main.ts). */
 const browser = startBrowser({ here, runtime, windows, preferences, quitting: () => quitting })
 
-/* A worker's preview and a copy of its files, through the window's home (homes/workerHome.ts). */
-const worker = workerHome({
+/* A worker's preview and a copy of its files, through the window's workspace (workspaces/workerWorkspace.ts). */
+const worker = workerWorkspace({
   onThisComputer,
-  homePort: (id, signal) => homes.previewPort(id, signal),
+  workspacePort: (id, signal) => workspaces.previewPort(id, signal),
   localPort: runtime.port,
   mine: windows.mine,
 })
@@ -363,8 +413,8 @@ void ready.then(() => {
     fakeModel: fakeSpeech,
     fakeMicrophone,
   })
-  // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest.
-  windows.servePictures()
+  // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest; and the files the viewer opens.
+  windows.serveHere()
   // The pages beside the conversations, each in its own session (ADR-100); what a quit cut short of clearing goes first.
   browser.start()
   // Computer use answers Althar's window, and stops on what ends it: the screen locked, sleep, a change of screens.
@@ -383,13 +433,16 @@ void ready.then(() => {
     launch.background,
     launch.mark,
   )
-  showMenu({
-    name: app.name,
-    dev: !app.isPackaged,
-    checkForUpdates: updates.check(),
-    report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
-    homes: windows.showHomes,
-  })
+  sayMenu = () =>
+    showMenu({
+      name: app.name,
+      dev: !app.isPackaged,
+      checkForUpdates: updates.check(),
+      // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+      report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
+      workspaces: windows.showWorkspaces,
+    })
+  sayMenu()
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
   if (background) launch.firstScreen()
@@ -435,7 +488,7 @@ void ready.then(() => {
 
 // Closing the last window isn't quitting on macOS, nor where Althar is in the system tray: the runtime and its work carry on.
 app.on('window-all-closed', () => {
-  computers.stop('The Althar window closed.')
+  computers.stop(words.main.processes.computer.windowClosed)
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
   quit.lastClosed()
@@ -460,7 +513,7 @@ app.on('before-quit', (event) => {
   if (child === undefined) {
     event.preventDefault()
     quitting = true
-    void Promise.all([homes.stopAll(), sendersStopped()]).finally(() => app.exit(0))
+    void Promise.all([workspaces.stopAll(), sendersStopped()]).finally(() => app.exit(0))
     return
   }
   if (!quit.confirmed()) {
@@ -470,11 +523,11 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
-  computers.stop('Althar is quitting.')
+  computers.stop(words.main.processes.computer.quitting)
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
-  const remoteStopped = homes.stopAll()
+  const remoteStopped = workspaces.stopAll()
   const timer = setTimeout(() => {
     child.kill()
     app.exit(0)

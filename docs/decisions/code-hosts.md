@@ -406,6 +406,33 @@ Then **the lead decides what the failure is,** and is told to:
 since those checks came (what the lead commits may be for that), or the
 branch had commits the pull request didn't when the lead was told.
 
+**Another agent at work on it goes first** (DEV-206). Where, since the
+failure the lead hasn't started on (the run's first, or the first since the
+lead was last told them), a bot pushed a commit to the pull request, or the
+person or one of the repository's people asked a bot that fixes code on it
+by mentioning it, the lead doesn't start on the failure. A bot that fixes
+code is a coding agent its host's adapter names (`Hosting.codingAgents`:
+`@claude`, `@copilot`, `@codex`, `@cursor` on GitHub), or a bot that pushed
+to the pull request before; a review or triage bot asked (`@coderabbitai
+review`) only comments, and holds nothing. A head someone else pushed counts
+from when the lead was last told; an ask made while the lead was on them
+reached it with its next turn, and counts no more. It waits up to 20 minutes
+(`OTHERS_WAIT`) from the first time it held back in the run, and the thread
+says "Claude is at work on PR #1, so the lead waits up to 20 minutes before
+fixing the checks." The card stays Running. Checks that pass meanwhile end
+the wait with nothing for the lead to do; failing still at its end, the lead
+is told them, and the thread says "The checks on PR #1 still fail after 20
+minutes waiting for Claude, so the lead is fixing them now." The person
+speaking to the lead ends the wait at once: it is told them with what they
+said, and nothing more is said. Words that ask a bot are that bot's: the
+lead reads them with its next turn, and isn't started for them. A bot is
+recognised as asked where it is one Althar knows, spoke on the pull request
+in any look, or pushed to it. A bot's words, an outsider's, and a mention
+before the failure ask nothing. Each host's adapter says how it writes a
+mention (`Hosting.mentions`: `@claude` is `claude[bot]` on GitHub, a name
+may be quoted on Data Center) and who made a commit (`madeBy`: the account
+it links the author to, else its own bots' addresses), asked once a commit.
+
 **Limits, each of which hands the work to the person rather than refusing
 it:**
 
@@ -564,7 +591,8 @@ see it.
 - **Each asked-for step says what it did** in a line: what, which, at which
   head, and the person's words it acted on ("Merged #461 at 9b50d2c:
   'merge the green ones'"). Each rests on a receipt. An errand says what it
-  waits on, and its task's card says so too.
+  waits on in its thread. Its task's card on the board doesn't: its status
+  says where the task stands, and its change card what its merge waits on.
 - **Each step reads before it acts, and skips what's done:** a tag already
   at the commit, a release already out, a pull request merged. A call whose
   answer was lost is read back before it is tried again, so a restart
@@ -607,7 +635,8 @@ another of the project's goes as the coordinator's tools take it.
 **A lead merges and tags on the person's word in its own thread,** as the
 coordinator does: "see it through to merge", "merge once green", "tag it
 after". Its merge is the same `merge_pull_request`, errand and line, its
-task's pull request where it names none, or any other the person asks for.
+task's pull requests, all it has open, where it names none, or any other the
+person asks for.
 Its `push_tag` pushes a tag it made with the person's own git, or has Althar
 make one on the host as the coordinator's does, a task's landed commit
 included; without their word it still asks them on a card. An errand a lead
@@ -625,6 +654,14 @@ the task settles as done.
 `merge_pull_request` merges at the head the agent read, with a method the
 repository allows. A head that moved since is refused, as merging what
 nobody saw; an errand's merge takes the head that went green.
+
+**A task's merge is of all its pull requests.** "Merge it once it's green"
+on a task with several open merges each in turn, in the order its card shows
+them, a stacked one once the one below it is in; a step kept after it, a tag
+say, waits until all of them are in. Asked for in a way one of the
+repositories doesn't allow, none is merged, and never in another way. A kept
+merge that can't go on hides nothing: the task is back with the person, its
+change card says what is stuck, and Merge is there to press.
 
 The window's Merge also follows the host's queue by default, including for an
 admin who can bypass it. Where GitHub explicitly permits this viewer to bypass
@@ -647,8 +684,17 @@ named pull request, never every repository in a stack.
   together and turn main red, and auto-merge alone merges each as soon as
   it's green. So the errand that holds the slot is brought up to date with
   the branch's head, by a merge, and waits for green there. Then it merges,
-  with auto-merge as its merge where the host has it (GitLab, Bitbucket
-  Data Center). It holds the slot until a read shows the merge landed, and
+  with auto-merge as its merge where the host has it (GitHub where the
+  repository allows auto-merge, GitLab, Bitbucket Data Center), so the host
+  has the last word on its own rules, required checks that haven't reported
+  yet included, and merges while this Mac sleeps. On GitHub that is
+  `gh pr merge --auto`'s rule, as T3 Code and Orca use it: a pull request
+  GitHub would merge now merges at once, any other gets auto-merge at the
+  head read. GitHub checks that head only as auto-merge is turned on, and a
+  later push by anyone who may write leaves it on, so the person's press,
+  which approves one head, merges plainly at it once green there; the line
+  takes auto-merge back off a head that moved as soon as it reads one. It
+  holds the slot until a read shows the merge landed, and
   the next starts again from the new head. An accepted merge keeps its slot
   even when its row moves or its errand is paused. A pause starts nothing
   more, but the accepted operation is read until it ends. If its result is
@@ -814,7 +860,7 @@ goes in their report.
 **Workspaces side by side.** A tracker whose sign-in reaches one workspace
 (Linear) keeps which workspace each connection is, by its URL key and name.
 The same account in the same workspace is renewed; another workspace is a
-connection beside it, added with "Add a workspace". Linear's sign-in shows
+connection beside it, added with "Add another Linear workspace". Linear's sign-in shows
 its consent screen each time, so the person can switch workspace there.
 Each connection says its workspace and is disconnected on its own.
 
@@ -858,6 +904,15 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 16 Dec 2026: one merge asked for on a task covers all its open pull
+  requests, in its card's order; one that is stuck gives the task back with
+  why on its change card; and a task's card on the board says no errand
+  lines, its status alone saying where it stands.
+- 7 Dec 2026: a lead holds back from failed checks while another agent is
+  at work on its pull request, a bot having pushed to it, or a bot that
+  fixes code having been asked on it, since the failure the lead hasn't
+  started on, for up to 20 minutes or until the person speaks to it, the
+  thread saying so as it waits and as it goes ahead (DEV-206).
 - 7 Dec 2026: a task whose pull request on its fork closed follows the one
   pull request open from the same branch into the repository the fork came
   from, as if attached; none or several, and the person attaches one

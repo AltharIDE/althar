@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
@@ -47,46 +48,9 @@ export function ThreadDivider({ icon, children, details, action, onAction, class
   )
 }
 
-export interface InterruptedText {
-  interrupted: string
-}
+export type InterruptedText = Words['kit']['thread']['interrupted']
 
-export const interruptedText: InterruptedText = { interrupted: 'Interrupted by you' }
-
-export interface CompactedText {
-  summary: string
-  hide: string
-}
-
-export const compactedText: CompactedText = { summary: 'Show summary', hide: 'Hide summary' }
-
-export interface CompactedProps {
-  /** What the line says: that the context compacted, and how far, or how it stands. */
-  children: ReactNode
-  /** The summary the agent kept, where it said one: behind Show summary, under the line. */
-  summary?: ReactNode
-  defaultOpen?: boolean
-  text?: Partial<CompactedText>
-  'data-item'?: string
-}
-
-/** The agent compacted its context here: a line across the thread, with the summary it kept behind Show summary. */
-export function Compacted({ children, summary, defaultOpen = false, text, 'data-item': item }: CompactedProps) {
-  const t = { ...compactedText, ...text }
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div data-item={item}>
-      {summary === undefined ? (
-        <ThreadDivider icon="compress">{children}</ThreadDivider>
-      ) : (
-        <ThreadDivider icon="compress" action={open ? t.hide : t.summary} onAction={() => setOpen((was) => !was)}>
-          {children}
-        </ThreadDivider>
-      )}
-      {open && summary !== undefined && <div className={s.summary}>{summary}</div>}
-    </div>
-  )
-}
+export const interruptedText: InterruptedText = words.kit.thread.interrupted
 
 /** You interrupted the agent's turn here, with the composer's square. The task kept going. */
 export function Interrupted({ text }: { text?: Partial<InterruptedText> }) {
@@ -99,15 +63,9 @@ export function Interrupted({ text }: { text?: Partial<InterruptedText> }) {
   )
 }
 
-export interface RestartedText {
-  checking: string
-  carriedOn: string
-}
+export type RestartedText = Words['kit']['thread']['restarted']
 
-export const restartedText: RestartedText = {
-  checking: 'Restarted; checking where the lead got to',
-  carriedOn: 'Carried on after a restart',
-}
+export const restartedText: RestartedText = words.kit.thread.restarted
 
 /**
  * Althar restarted while the task ran. It first checks what had already
@@ -125,19 +83,9 @@ export function Restarted({ checking = false, text }: { checking?: boolean; text
   )
 }
 
-export interface LimitMovedText {
-  movedTo: (what: string) => string
-  movedWhy: (runtime: string, resets: string, project: string) => string
-  waits: (what: string, resets: string) => string
-  waitsWhy: (runtime: string) => string
-}
+export type LimitMovedText = Words['kit']['thread']['limitMoved']
 
-export const limitMovedText: LimitMovedText = {
-  movedTo: (what) => `${what} moved to`,
-  movedWhy: (runtime, resets, project) => `${runtime} hit its usage limit, resets ${resets} · by ${project}’s rule`,
-  waits: (what, resets) => `${what} waits until ${resets}`,
-  waitsWhy: (runtime) => `${runtime} hit its usage limit and no other agent is free`,
-}
+export const limitMovedText: LimitMovedText = words.kit.thread.limitMoved
 
 export interface LimitMovedProps {
   /** What moved or waits: The lead, Review. */
@@ -198,17 +146,9 @@ export function ThreadEmpty({ kicker, title, children, headingLevel = 2, classNa
   )
 }
 
-export interface ModelLineText {
-  changedTo: string
-  lead: string
-  recommended: string
-}
+export type ModelLineText = Words['kit']['thread']['modelLine']
 
-export const modelLineText: ModelLineText = {
-  changedTo: 'Lead changed to',
-  lead: 'Lead',
-  recommended: 'recommended by the coordinator',
-}
+export const modelLineText: ModelLineText = words.kit.thread.modelLine
 
 /** The lead changed mid-thread: who took over, and what it picks up from. */
 export function ModelSwap({
@@ -252,15 +192,9 @@ export function LeadLine({
   )
 }
 
-export interface JumpToLatestText {
-  new: (n: number) => string
-  /** Without a count. */
-  latest: string
-  /** After the count, for a screen reader: where the button goes. */
-  goes: string
-}
+export type JumpToLatestText = Words['kit']['thread']['jumpToLatest']
 
-export const jumpToLatestText: JumpToLatestText = { new: (n) => `${n} new`, latest: 'Latest', goes: 'jump to the latest' }
+export const jumpToLatestText: JumpToLatestText = words.kit.thread.jumpToLatest
 
 export type JumpToLatestProps = RootProps<
   'button',

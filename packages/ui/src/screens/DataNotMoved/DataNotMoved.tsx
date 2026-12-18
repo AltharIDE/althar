@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { TitleBar, type TitleBarWindow } from '../../chrome/TitleBar/TitleBar'
 import type { WindowControls } from '../../chrome/WindowButtons/WindowButtons'
 import { Logo } from '../../foundations/Logo/Logo'
@@ -13,30 +15,9 @@ import s from './DataNotMoved.module.css'
  * of Althar runs behind it, so there is nothing to go back to.
  */
 
-export interface DataNotMovedText {
-  title: string
-  /** A migration stopped, and the copy from before it is kept. */
-  copied: string
-  /** A migration stopped, with no copy made, as for data no earlier version had moved yet. */
-  untouched: string
-  /** The copy couldn't be made, so nothing was moved. */
-  notCopied: string
-  copy: string
-  show: string
-  stoppedBy: string
-  report: string
-}
+export type DataNotMovedText = Words['kit']['screens']['dataNotMoved']
 
-export const dataNotMovedText: DataNotMovedText = {
-  title: 'This update couldn’t move your data',
-  copied: 'A copy from before the update is kept.',
-  untouched: 'Your data is as it was.',
-  notCopied: 'Your data is as it was.',
-  copy: 'Copy from before the update',
-  show: 'Show in Finder',
-  stoppedBy: 'What stopped it',
-  report: 'Report this',
-}
+export const dataNotMovedText: DataNotMovedText = words.kit.screens.dataNotMoved
 
 export interface DataNotMovedProps {
   /** What stopped: a migration (`moving`), or the copy before it (`copying`), so nothing was moved. */

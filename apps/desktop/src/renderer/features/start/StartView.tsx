@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 
@@ -5,7 +6,7 @@ import type { AgentStatus, ProjectSummary, Service } from '@althar/contracts'
 import { BrandMark, Icon, keys, modKey, primaryDown, RuntimeState } from '@althar/ui/foundations'
 import { Button, Dialog, Menu, MenuItem, Problem } from '@althar/ui/primitives'
 import { CrashReportsLine, OtherTools, RepositoryPick, type RuntimeEntry } from '@althar/ui/setup'
-import { AccountDoor, HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
+import { AccountDoor, WorkspaceWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
 
 import { brandOf, pinnedOf } from '../../shared/models/agents'
 import { reads } from '../../data/reads'
@@ -15,7 +16,7 @@ import { SetupSide } from '../newProject/SetupSide'
 import { useSetup } from '../newProject/useSetup'
 import { useServices } from '../../data/Services'
 import { device } from '../../shared/words/device'
-import { HomePending } from '../../shared/window/Pending'
+import { WorkspacePending } from '../../shared/window/Pending'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { AgentSignIn } from '../accounts/AgentAccounts'
 import type { AccountSignInModel } from '../accounts/useAccountSignIn'
@@ -27,8 +28,9 @@ import { BareBar } from '../tabs/TabsFrame'
 import s from './Start.module.css'
 import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useCloudSignIn } from '../../shared/account/useCloudSignIn'
+import { useFeature } from '../../shared/window/features'
 import { useFirstProject } from './useFirstProject'
-import { useHomeWelcome } from './useHomeWelcome'
+import { useWorkspaceWelcome } from './useWorkspaceWelcome'
 import type { StartModel } from './useStart'
 import { doorPassed, markDoorPassed, markToured, toured, useWelcoming, welcome } from './welcome'
 
@@ -44,34 +46,28 @@ const LOOK_MOST = 4_000
  * step, agent skills and crash reports, each asked once as a quiet line with
  * its switch, which Settings keeps too. The project is made on its step, and
  * the welcome stays on show (welcome.ts) until its last step opens it. Once
- * there are projects, the home, where a new project starts in a tab of its own.
+ * there are projects, the workspace, where a new project starts in a tab of its own.
  */
 
 export const text = {
-  removeAnyway: 'Remove anyway',
-  staysHere: (name: string) => `${name} is only on ${device.this}.`,
-  putOn: 'Put it on a host',
-  pushTo: 'Push to…',
-  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
-  /** Asks every agent again, after one couldn't be checked. */
-  checkAgain: 'Check again',
-  /** An agent signed in, on its row in the welcome. */
-  signedIn: 'Signed in',
-  /** Over another computer's home's welcome, an agent signing in there. */
-  signInOn: (agent: string, home: string) => `Sign ${agent} in on ${home}`,
+  ...words.app.projects.startView,
+  staysHere: (name: string) => words.app.projects.startView.staysHere(name, device.this),
   /** The welcome, in this computer's words, with the keys this system has. */
-  first: () => ({
-    welcome: {
-      agents: { ...welcomeText.agents, here: `On ${device.this}`, list: `Agents on ${device.this}` },
-      project: { ...welcomeText.project, makeKbd: modKey(keys.return) },
-    },
-    away: { title: `Not on ${device.this}`, label: `Agents not on ${device.this}` },
-    repositories: {
-      find: `Find a repository on ${device.this}`,
-      add: { title: 'Choose a folder…', note: 'or drop one here', kbd: modKey('N') },
-    },
-    runtimes: { missing: `Not installed on ${device.this}` },
-  }),
+  first: () => {
+    const first = words.app.projects.startView.first
+    return {
+      welcome: {
+        agents: { ...welcomeText.agents, here: first.agentsHere(device.this), list: first.agentsList(device.this) },
+        project: { ...welcomeText.project, makeKbd: modKey(keys.return) },
+      },
+      away: { title: first.awayTitle(device.this), label: first.awayLabel(device.this) },
+      repositories: {
+        find: first.find(device.this),
+        add: { title: first.addTitle, note: first.addNote, kbd: modKey('N') },
+      },
+      runtimes: { missing: first.missing(device.this) },
+    }
+  },
 }
 
 /** An agent's sign-in, as a row of the kit's list of agents, with what goes under it: its accounts. */
@@ -115,7 +111,7 @@ export const runtimeEntry = (agent: AgentStatus, detail?: RuntimeEntry['detail']
     case 'signed_out':
       return { ...base, state: RuntimeState.SignedOut }
     case 'unknown':
-      return { ...base, state: RuntimeState.Ready, account: 'Signed in' }
+      return { ...base, state: RuntimeState.Ready, account: words.app.projects.startView.signedIn }
   }
 }
 
@@ -192,9 +188,9 @@ export function StartView({
   /** Signing the agents' accounts in, on the first screen. */
   accounts: AccountSignInModel
   onProject: (projectId: string) => void
-  /** The New project tab, its draft started: where an empty home's welcome goes in. */
+  /** The New project tab, its draft started: where an empty workspace's welcome goes in. */
   onNew: () => void
-  /** The home, once there are projects. */
+  /** The workspace, once there are projects. */
   home: () => ReactNode
 }) {
   const { client } = useServices()
@@ -204,34 +200,34 @@ export function StartView({
   const first = welcoming || (model.projects !== null && model.projects.length === 0) || (model.projects === null && model.error !== null)
 
   if (client.connection !== undefined) {
-    if (model.projects === null) return <HomePending />
+    if (model.projects === null) return <WorkspacePending />
     if (model.projects.length === 0) return <EmptyHome model={model} accounts={accounts} onNew={onNew} />
     return home()
   }
 
   if (first) return <FirstRun model={model} accounts={accounts} onProject={onProject} />
 
-  if (model.projects === null) return <HomePending />
+  if (model.projects === null) return <WorkspacePending />
 
   return home()
 }
 
 /**
- * A home on another computer with no projects yet: its welcome, under the window's bar, its ways in opening New project.
+ * A workspace on another computer with no projects yet: its welcome, under the window's bar, its ways in opening New project.
  * An agent signs in there, and a code host connects there, over the welcome, as each would in Settings.
  */
 function EmptyHome({ model, accounts, onNew }: { model: StartModel; accounts: AccountSignInModel; onNew: () => void }) {
   const connections = useConnections()
   const [connecting, setConnecting] = useState<Service | null>(null)
-  const welcome = useHomeWelcome(onNew, {
+  const welcome = useWorkspaceWelcome(onNew, {
     signIn: (agentId) => signInTo(model, accounts, agentId),
     connect: (service) => setConnecting(service as Service),
   })
-  if (welcome === null) return <HomePending />
+  if (welcome === null) return <WorkspacePending />
   return (
     <div className={s.window}>
       <BareBar />
-      <HomeWelcome {...welcome} />
+      <WorkspaceWelcome {...welcome} />
       {connecting !== null && <ConnectDialog model={connections} opening={{ service: connecting }} onClose={() => setConnecting(null)} />}
       <SigningIn model={model} accounts={accounts} home={welcome.name} />
     </div>
@@ -284,7 +280,7 @@ function Door({ onPassed }: { onPassed: () => void }) {
 }
 
 /**
- * A first run: the door before the welcome, until it has been passed on this computer, then the welcome. A first screen
+ * A first run: the door before the welcome, while accounts are on and until it has been passed on this computer, then the welcome. A first screen
  * shown again, or one with no projects read because the runtime didn't answer, goes straight to the welcome.
  */
 function FirstRun({
@@ -296,8 +292,12 @@ function FirstRun({
   accounts: AccountSignInModel
   onProject: (projectId: string) => void
 }) {
-  const [passed, setPassed] = useState(() => doorPassed() || model.projects === null || model.projects.length > 0)
-  if (!passed)
+  // The door is the person's Althar account's, behind its feature flag: off, a first run starts at the welcome, as before
+  // accounts, and the door isn't marked passed, so a first run with accounts on meets it. Turned on once the welcome
+  // shows, it waits for that first run; turned off at the door, the welcome goes on.
+  const accountsOn = useFeature('accounts')
+  const [passed, setPassed] = useState(() => !accountsOn || doorPassed() || model.projects === null || model.projects.length > 0)
+  if (!passed && accountsOn)
     return (
       <Door
         onPassed={() => {
@@ -468,7 +468,7 @@ function First({
       return service !== undefined && hostsCode(service)
     }) ?? false
   const trackersOffered = list === null || list.products.some((product) => !hostsCode(product.service))
-  const words = text.first()
+  const said = text.first()
   return (
     <div className={`${s.window} ${s.bare}`}>
       <BareBar className={s.over} />
@@ -479,14 +479,14 @@ function First({
         onToured={markToured}
         // Still asking until the runtime answers, or says it can't.
         runtimes={model.status === null && model.error === null ? null : runtimesOf(model, accounts)}
-        runtimesText={words.runtimes}
-        awayText={words.away}
+        runtimesText={said.runtimes}
+        awayText={said.away}
         onSignIn={(id) => signInTo(model, accounts, id)}
         onCheck={() => void model.recheck()}
         onInstall={(id) => void model.install(id)}
         onHelp={(id) => openGuide(model, id)}
         repositories={project.candidates}
-        repositoryText={words.repositories}
+        repositoryText={said.repositories}
         picked={
           folderWay
             ? project.picked
@@ -523,7 +523,7 @@ function First({
                   picked={project.picked}
                   onPick={project.toggle}
                   onAdd={() => void project.add()}
-                  text={words.repositories}
+                  text={said.repositories}
                 />
               }
             />
@@ -583,7 +583,7 @@ function First({
             />
           </>
         }
-        text={words.welcome}
+        text={said.welcome}
       />
       {model.unremoved !== null && <StartError model={model} />}
     </div>

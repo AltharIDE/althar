@@ -45,9 +45,16 @@
   color: var(--t-3);
 }
 /* the dot as far from what it follows as from what it leads */
-.todo::before {
+.todo::before,
+.act::before {
   content: '·';
   margin-right: 4px;
+}
+/* what puts it right, pressed there: the line's one action, after what it says */
+.act {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t-3);
 }
 
 /* waited on: a ring, quiet; not known: a question, quiet */

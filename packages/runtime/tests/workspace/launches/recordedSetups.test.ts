@@ -73,7 +73,7 @@ const setUpOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
@@ -150,7 +150,7 @@ describe('a setup the person changes in the project’s settings', () => {
       yield* callTool(first.lead, 'record_setup', { copy: ['.env'], commands: [step('one')] })
       const projects = yield* Projects
       const [repository] = yield* projects.repositories(first.project.projectId)
-      assert.deepStrictEqual(repository?.setup, { copy: ['.env'], commands: [step('one')], by: 'agent' })
+      assert.deepStrictEqual(repository?.setup, { copy: ['.env'], commands: [step('one')], teardown: [], by: 'agent' })
 
       yield* projects.setRepository({
         projectId: first.project.projectId,
@@ -163,7 +163,7 @@ describe('a setup the person changes in the project’s settings', () => {
         taskId: null,
       })
       const [read] = yield* projects.repositories(first.project.projectId)
-      assert.deepStrictEqual(read?.setup, { copy: ['.env'], commands: [step('two'), step('three')], by: 'person' })
+      assert.deepStrictEqual(read?.setup, { copy: ['.env'], commands: [step('two'), step('three')], teardown: [], by: 'person' })
 
       const later = yield* taskIn(path, 'Refund over budget')
       assert.deepInclude(yield* setUpOf(later.task.taskId), { code: 0 })

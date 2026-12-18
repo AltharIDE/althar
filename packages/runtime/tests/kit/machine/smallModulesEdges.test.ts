@@ -50,6 +50,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { makeTaskPlaces, placesWaiting, placingOf } from '../../../src/workspace/workers/taskPlaces'
+import { WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { repository, runtime, task, until } from '../../support/support'
 import {
   changeOf,
@@ -499,11 +500,11 @@ describe('moving a task between places', () => {
       const instance = yield* Instance
       const places = makeTaskPlaces({ sessions })
       const gone = yield* Effect.flip(
-        places.place({ taskId: 'task_00000000000000000000000000000000', to: 'home', actorId: instance.personId }),
+        places.place({ taskId: 'task_00000000000000000000000000000000', to: 'workspace', actorId: instance.personId }),
       )
       assert.strictEqual((gone as { _tag: string })._tag, 'NotFound')
       const { task: made } = yield* task('Move me')
-      const refused = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
+      const refused = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'workspace', actorId: instance.personId }))
       assert.include((refused as { message: string }).message, 'Only a task under way moves')
     }).pipe(Effect.provide(runtime())),
   )
@@ -520,12 +521,12 @@ describe('moving a task between places', () => {
         why: 'Moves once its lead’s turn ends.',
       })
       assert.strictEqual((yield* placesWaiting).length, 1)
-      const same = yield* places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId })
+      const same = yield* places.place({ taskId: made.taskId, to: 'workspace', actorId: instance.personId })
       assert.deepStrictEqual(same, { kind: 'same' })
       assert.isUndefined(yield* placingOf(made.taskId))
       assert.strictEqual((yield* placesWaiting).length, 0)
       // Already where it is with nothing waiting: nothing to rewrite.
-      assert.deepStrictEqual(yield* places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }), { kind: 'same' })
+      assert.deepStrictEqual(yield* places.place({ taskId: made.taskId, to: 'workspace', actorId: instance.personId }), { kind: 'same' })
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -533,8 +534,8 @@ describe('moving a task between places', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task: made } = yield* task('Words')
-      yield* accepted(made.taskId, { steps: STEPS, movingTo: { to: 'home' } })
-      assert.deepStrictEqual(yield* placingOf(made.taskId), { to: 'home', why: 'Moves once its lead’s turn ends.' })
+      yield* accepted(made.taskId, { steps: STEPS, movingTo: { to: 'workspace' } })
+      assert.deepStrictEqual(yield* placingOf(made.taskId), { to: 'workspace', why: 'Moves once its lead’s turn ends.' })
       yield* sql`UPDATE task_plans SET parameters = '{"movingTo":"{oops"}' WHERE task_id = ${made.taskId}`
       assert.isUndefined(yield* placingOf(made.taskId))
       assert.deepStrictEqual(yield* placesWaiting, [])
@@ -580,20 +581,25 @@ const workerOf = (workerId: string, name: string, models: ReadonlyArray<string>)
   readiness: READY(models),
 })
 
-/** What the fake workers do as a task is moved: their checkpoints and closings fail as a test says, and what they were told is kept. */
+/**
+ * What the fake workers do as a task is moved: their pushes of its branch and closings fail as a test says, and what they
+ * were told is kept.
+ */
 const wandering = {
   placedOn: [] as Array<string | null>,
   unbarred: [] as Array<string>,
-  checkpointFails: true,
+  pushFails: true,
   closing: 'stops' as 'stops' | 'fails' | 'dies',
+  /** Not connected to the home now, as where its connection dropped. */
+  away: false,
 }
 const workers = {
   open: () => Effect.die('No worker opens here.'),
-  list: () => [workerOf(RUNNER_1, 'runner-1', ['small', 'large']), workerOf(RUNNER_2, 'runner-2', ['small'])],
-  checkpointWorktree: () =>
-    wandering.checkpointFails
-      ? Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }))
-      : Effect.void,
+  list: () => [...(wandering.away ? [] : [workerOf(RUNNER_1, 'runner-1', ['small', 'large'])]), workerOf(RUNNER_2, 'runner-2', ['small'])],
+  pushFrom: () =>
+    wandering.pushFails
+      ? Effect.fail(new WorkerPushFailed({ why: 'refused', said: 'The worker is gone.' }))
+      : Effect.succeed('here' as const),
   closeFolder: () =>
     wandering.closing === 'stops'
       ? Effect.succeed({ stopped: 2 })
@@ -603,17 +609,36 @@ const workers = {
   placed: (input: { readonly workerId: string | null }) => void wandering.placedOn.push(input.workerId),
   unbar: (input: { readonly workerId: string }) => void wandering.unbarred.push(input.workerId),
 }
+/** Gives a project's repository a remote of its own, on disk: where its task's worker pushes the task's branch. */
+const withRemote = (projectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [root] = yield* sql<{ path: string }>`
+      SELECT l.path FROM repository_locations l JOIN repository_bindings b ON b.id = l.binding_id WHERE b.project_id = ${projectId}`
+    const origin = mkdtempSync(join(tmpdir(), 'althar-origin-'))
+    execFileSync('git', ['clone', '-q', '--bare', '--', root?.path ?? '', origin])
+    execFileSync('git', ['remote', 'add', 'origin', origin], { cwd: root?.path })
+  })
+
+/** The same, with what the workspace knows of each worker it enrolled, connected now or not. */
+const enrolledToo = {
+  ...workers,
+  enrolled: () => [
+    { workerId: RUNNER_1, name: 'runner-1', connected: !wandering.away, busy: false, providers: ['claude-code'], projectIds: [] },
+  ],
+}
 
 describe('moving a task to and from workers', () => {
-  it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work home as asked', () =>
+  it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work back as asked', () =>
     Effect.gen(function* () {
       // Each run starts from a fresh worker, as a repeated run does too.
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops' })
+      Object.assign(wandering, { placedOn: [], unbarred: [], pushFails: true, closing: 'stops', away: false })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
       const places = makeTaskPlaces({ sessions })
-      const { task: made } = yield* task('Wander')
+      const { project, task: made } = yield* task('Wander')
+      yield* withRemote(project.projectId)
       yield* accepted(made.taskId, { steps: STEPS })
       const move = (more: Partial<Parameters<typeof places.place>[0]> & { to: string }) =>
         places.place({ taskId: made.taskId, actorId: instance.personId, ...more })
@@ -635,26 +660,34 @@ describe('moving a task to and from workers', () => {
       assert.strictEqual(kept.steps[0]?.model, 'large')
       assert.strictEqual(kept.steps[0]?.effort, 'high')
 
-      // Back home, its checkpoint failing: it stays unless asked to move from its last turn.
-      assert.include(yield* refusal({ to: 'home' }), 'couldn’t bring its work home just now')
+      // Back on the workspace, its push failing while it is connected: its work there is the task's newest, so it stays, whatever is
+      // said of its last turn.
+      assert.include(yield* refusal({ to: 'workspace' }), 'runner-1 has work that hasn’t come back yet')
+      assert.include(yield* refusal({ to: 'workspace', fromLastTurn: true }), 'runner-1 has work that hasn’t come back yet')
+      // Gone from the workspace, it stays unless asked to move from its last turn.
+      wandering.away = true
+      assert.include(yield* refusal({ to: 'workspace' }), 'runner-1 couldn’t bring its work back just now')
       // A folder that can't be closed keeps it there, in the words it gave, or in ours where it gave none.
       wandering.closing = 'fails'
-      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'It was busy writing.')
+      assert.include(yield* refusal({ to: 'workspace', fromLastTurn: true }), 'It was busy writing.')
       wandering.closing = 'dies'
-      assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'runner-1 couldn’t bring its work home.')
+      assert.include(yield* refusal({ to: 'workspace', fromLastTurn: true }), 'runner-1 couldn’t push its work.')
       assert.isAbove(wandering.unbarred.length, 0)
       wandering.closing = 'stops'
-      const home = yield* move({ to: 'home', fromLastTurn: true })
+      const home = yield* move({ to: 'workspace', fromLastTurn: true })
       assert.strictEqual(home.kind, 'placed')
-      assert.include((home as { said: string }).said, 'Its work came along as its last turn on runner-1 brought it home, as asked.')
+      assert.include((home as { said: string }).said, 'Its work came along as its last turn on runner-1 brought it back, as asked.')
       assert.include((home as { said: string }).said, 'What it ran on runner-1 stopped with the move')
       assert.deepStrictEqual(wandering.placedOn.at(-1), null)
-    }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => (wandering.away = false))),
+      Effect.provide(runtime(':memory:', {}, { workers: enrolledToo })),
+    ),
   )
 
   it.live('ends the session of a helper kept to be asked more, which starts again where it runs now', () =>
     Effect.gen(function* () {
-      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: false, closing: 'stops' })
+      Object.assign(wandering, { placedOn: [], unbarred: [], pushFails: false, closing: 'stops' })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const projects = yield* Projects
@@ -698,7 +731,7 @@ describe('what a task changed, read from where it works', () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task: made } = yield* task('Read me')
-      const [place] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${made.taskId}`
+      const [place] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${made.taskId}`
       const folder = place?.path ?? assert.fail('no folder')
       const read = changeOf(made.taskId).pipe(Effect.map((change) => change.repositories[0] as RepositoryChange))
 
@@ -714,7 +747,7 @@ describe('what a task changed, read from where it works', () => {
       // Committed work is read from its branch where its folder is gone.
       sh(folder, 'add', '.')
       sh(folder, 'commit', '-q', '-m', 'Add fresh')
-      yield* sql`UPDATE workspaces SET state = 'cleaned' WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET state = 'cleaned' WHERE task_id = ${made.taskId}`
       const gone = yield* read
       assert.deepStrictEqual(gone.from, { kind: 'branch', why: 'gone' })
       assert.deepStrictEqual(
@@ -724,12 +757,12 @@ describe('what a task changed, read from where it works', () => {
       assert.isNotNull(gone.head)
 
       // The person's own checkout, switched off its branch since: its branch is read, with its folder still there.
-      yield* sql`UPDATE workspaces SET state = 'ready', kind = 'checkout', returned_at = ${new Date().toISOString()} WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET state = 'ready', kind = 'checkout', returned_at = ${new Date().toISOString()} WHERE task_id = ${made.taskId}`
       const away = yield* read
       assert.deepStrictEqual(away.from, { kind: 'branch', why: 'away' })
 
       // Held and on its branch: its folder, as the person's own checkout.
-      yield* sql`UPDATE workspaces SET returned_at = NULL WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET returned_at = NULL WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'folder', local: true })
 
       // On another branch since: its branch's commits are read.
@@ -738,26 +771,26 @@ describe('what a task changed, read from where it works', () => {
       sh(folder, 'checkout', '-q', place?.branch ?? '')
 
       // Its commits are read against where the branch started, or the commit it started at where that ref can't be found.
-      yield* sql`UPDATE workspaces SET state = 'cleaned', kind = NULL, base_ref = 'refs/heads/not-a-ref' WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET state = 'cleaned', kind = NULL, base_ref = 'refs/heads/not-a-ref' WHERE task_id = ${made.taskId}`
       const lost = yield* read
       assert.deepStrictEqual(lost.from, { kind: 'branch', why: 'gone' })
       assert.strictEqual(lost.base, sh(folder, 'rev-parse', `${lost.head ?? 'HEAD'}~1`))
 
       // Neither its folder nor its repository is there to read from.
       yield* sql`UPDATE repository_locations SET path = '/nowhere/at/all'`
-      yield* sql`UPDATE workspaces SET path = '/nowhere/at/all/folder' WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET path = '/nowhere/at/all/folder' WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'nothing', why: 'unbranched' })
-      yield* sql`UPDATE workspaces SET kind = 'checkout' WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET kind = 'checkout' WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'nothing', why: 'unstarted' })
-      yield* sql`UPDATE workspaces SET kind = NULL, path = ${folder} WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET kind = NULL, path = ${folder} WHERE task_id = ${made.taskId}`
       yield* sql`UPDATE repository_locations SET path = ${folder}`
 
       // A branch that is not there reads nothing; one never made, nothing either.
-      yield* sql`UPDATE workspaces SET state = 'cleaned', kind = NULL, branch = 'althar/never-made' WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET state = 'cleaned', kind = NULL, branch = 'althar/never-made' WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'nothing', why: 'unbranched' })
-      yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET branched_at = NULL WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'nothing', why: 'unbranched' })
-      yield* sql`UPDATE workspaces SET base_commit = NULL WHERE task_id = ${made.taskId}`
+      yield* sql`UPDATE folders SET base_commit = NULL WHERE task_id = ${made.taskId}`
       assert.deepStrictEqual((yield* read).from, { kind: 'nothing', why: 'unstarted' })
     }).pipe(Effect.provide(runtime())),
   )
@@ -846,7 +879,7 @@ describe('a plan once it has started', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 
-  it.live('starts at home where the start names no worker, though the person chose one while it counted down', () =>
+  it.live('starts on the workspace where the start names no worker, though the person chose one while it counted down', () =>
     Effect.gen(function* () {
       const one = yield* planned('Home start', { runsOn: RUNNER_1 })
       assert.strictEqual(yield* one.plans.start(one.planId, one.person, null), 'running')
@@ -865,38 +898,50 @@ describe('a plan once it has started', () => {
 })
 
 describe('a helper copied from a task on a worker', () => {
-  const onWorker = Effect.gen(function* () {
-    const one = yield* planned('Helped')
-    const sql = yield* SqlClient.SqlClient
-    assert.strictEqual(yield* one.plans.start(one.planId, one.person), 'running')
-    yield* until(
-      sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${one.taskId}`,
-      (rows) => rows.length > 0 && rows.every((row) => row.state === 'ready'),
-    )
-    yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.workerId', ${RUNNER_1}) WHERE task_id = ${one.taskId}`
-    const helpers = yield* Helpers
-    const asked = helpers.start({
-      taskId: one.taskId,
-      name: 'Copier',
-      brief: 'Look at it.',
-      agentId: 'claude-code',
-      model: null,
-      modelName: 'Fake model',
-      inCopy: true,
-    })
-    return yield* asked
-  })
-
-  it.live('says where its worker cannot make a copy of the change', () =>
+  /** A helper asked for a copy of a task's change on its worker, its project's repository with a remote (`remote`) or not. */
+  const onWorker = (remote = false) =>
     Effect.gen(function* () {
-      assert.strictEqual(yield* onWorker, 'This worker cannot make a separate helper checkout yet.')
+      const one = yield* planned('Helped')
+      const sql = yield* SqlClient.SqlClient
+      if (remote) {
+        const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${one.taskId}`
+        yield* withRemote(task?.projectId ?? '')
+      }
+      assert.strictEqual(yield* one.plans.start(one.planId, one.person), 'running')
+      yield* until(
+        sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${one.taskId}`,
+        (rows) => rows.length > 0 && rows.every((row) => row.state === 'ready'),
+      )
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.workerId', ${RUNNER_1}) WHERE task_id = ${one.taskId}`
+      const helpers = yield* Helpers
+      const asked = helpers.start({
+        taskId: one.taskId,
+        name: 'Copier',
+        brief: 'Look at it.',
+        agentId: 'claude-code',
+        model: null,
+        modelName: 'Fake model',
+        inCopy: true,
+      })
+      return yield* asked
+    })
+
+  it.live('says where its worker’s release can’t push the change for a copy', () =>
+    Effect.gen(function* () {
+      assert.strictEqual(
+        yield* onWorker(),
+        "Althar couldn't copy the task’s change for the helper: runner-1 runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.",
+      )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } }))),
   )
 
-  it.live('says where it could not save the worker’s work first', () =>
+  it.live('says where its worker couldn’t push the change first, in what it said', () =>
     Effect.gen(function* () {
-      wandering.checkpointFails = true
-      assert.include(yield* onWorker, "couldn't save the task’s change from the worker before copying it")
+      wandering.pushFails = true
+      assert.include(
+        yield* onWorker(true),
+        "Althar couldn't copy the task’s change for the helper: Couldn’t get the lead’s work from runner-1. The worker is gone.",
+      )
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 })
@@ -984,7 +1029,7 @@ describe('a session waiting on the person', () => {
   )
 })
 
-/** A task with a file committed on its branch, settled `days` ago as `state`: its worktree, repository and workspace. */
+/** A task with a file committed on its branch, settled `days` ago as `state`: its worktree, repository and folder. */
 const settled = (state: 'done' | 'abandoned', days: number, title: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects
@@ -996,21 +1041,21 @@ const settled = (state: 'done' | 'abandoned', days: number, title: string) =>
       projectId: project.projectId,
       title,
     })
-    const [workspace] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM workspaces WHERE task_id = ${made.taskId}`
-    const worktree = workspace?.path ?? assert.fail('no worktree')
+    const [folder] = yield* sql<{ id: string; path: string }>`SELECT id, path FROM folders WHERE task_id = ${made.taskId}`
+    const worktree = folder?.path ?? assert.fail('no worktree')
     writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
     sh(worktree, 'add', '.')
     sh(worktree, 'commit', '-q', '-m', 'Write retry')
     const at = new Date(Date.now() - days * 86_400_000).toISOString()
-    yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${made.taskId}`
+    yield* sql`UPDATE folders SET branched_at = ${at} WHERE task_id = ${made.taskId}`
     yield* sql`UPDATE tasks SET state = ${state}, settled_at = ${at} WHERE id = ${made.taskId}`
-    return { taskId: made.taskId, worktree, workspaceId: workspace?.id ?? '', person: (yield* Instance).personId }
+    return { taskId: made.taskId, worktree, folderId: folder?.id ?? '', person: (yield* Instance).personId }
   })
 
-const cleanedOf = (workspaceId: string) =>
+const cleanedOf = (folderId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ state: string }>`SELECT state FROM workspaces WHERE id = ${workspaceId}`
+    const [row] = yield* sql<{ state: string }>`SELECT state FROM folders WHERE id = ${folderId}`
     return row?.state
   })
 
@@ -1029,7 +1074,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
       yield* aWeek
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'cleaned')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'cleaned')
       assert.isFalse(existsSync(one.worktree))
     }).pipe(Effect.provide(runtime(':memory:', {}, { disk: () => Effect.succeed(LOW_DISK), device: () => Effect.succeed(7) }))),
   )
@@ -1039,7 +1084,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
       const one = yield* settled('done', 1, 'Unknown device')
       yield* aWeek
       yield* (yield* FolderCleanup).sweep
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'ready')
     }).pipe(Effect.provide(runtime(':memory:', {}, { disk: () => Effect.succeed(LOW_DISK), device: () => Effect.succeed(null) }))),
   )
 
@@ -1048,7 +1093,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
       const one = yield* settled('done', 1, 'Other disk')
       yield* aWeek
       yield* (yield* FolderCleanup).sweep
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'ready')
     }).pipe(
       Effect.provide(
         runtime(
@@ -1067,7 +1112,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
       yield* cleanup.setWait('never')
       assert.strictEqual(yield* cleanup.wait, 'never')
       yield* cleanup.sweep
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'ready')
       writeFileSync(join(one.worktree, 'unsaved.txt'), 'not committed\n')
       const folders = yield* cleanup.list
       assert.strictEqual(folders.folders.length, 1)
@@ -1084,10 +1129,10 @@ describe('finished tasks’ folders when the disk runs low', () => {
       writeFileSync(join(one.worktree, 'unsaved.txt'), 'not committed\n')
       const refused = yield* Effect.flip(cleanup.remove(one.taskId, null, one.person))
       assert.strictEqual((refused as { _tag: string })._tag, 'ChangedSinceSeen')
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'ready')
       const freed = yield* cleanup.remove(one.taskId, { why: 'uncommitted', count: 1 }, one.person)
       assert.strictEqual(freed.failed, 0)
-      assert.strictEqual(yield* cleanedOf(one.workspaceId), 'cleaned')
+      assert.strictEqual(yield* cleanedOf(one.folderId), 'cleaned')
     }).pipe(Effect.provide(runtime())),
   )
 })
@@ -1159,42 +1204,53 @@ describe('where waiting work stands', () => {
   })
 })
 
-describe('moving a task whose worker cannot checkpoint, or whose plan stays home', () => {
-  it.live('refuses a plan that runs only at home, wherever it is asked to go', () =>
+describe('moving a task whose worker cannot push, or whose plan stays workspace', () => {
+  it.live('refuses a plan that runs only on the workspace, wherever it is asked to go', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions
       const instance = yield* Instance
       const places = makeTaskPlaces({ sessions })
       const { task: made } = yield* task('Home only')
-      yield* accepted(made.taskId, { steps: STEPS, homeOnly: true })
+      yield* accepted(made.taskId, { steps: STEPS, workspaceOnly: true })
       const refused = yield* Effect.flip(places.place({ taskId: made.taskId, to: RUNNER_1, actorId: instance.personId }))
       assert.strictEqual((refused as { reason: string }).reason, 'Invalid')
       assert.isString((refused as { message: string }).message)
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers }))),
   )
 
-  it.live('stays on a worker that has no way to bring its work home, unless asked to move from its last turn', () =>
+  it.live('stays on a connected worker that can’t push its work, and moves from its last push off one that isn’t connected', () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions
       const instance = yield* Instance
       const places = makeTaskPlaces({ sessions })
-      const { task: made } = yield* task('No checkpoints')
+      const { task: made } = yield* task('No pushes')
       yield* accepted(made.taskId, {
         steps: [...STEPS, { key: 'review', agentId: 'claude-code', model: null, skipped: false }],
         workerId: RUNNER_1,
       })
-      const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
-      assert.include((stays as { message: string }).message, 'couldn’t bring its work home just now')
+      // Connected, its work there is the task's newest: it stays with it, whatever is said of its last turn, and says why.
+      const kept = 'runner-1 has work that hasn’t come back yet, so the task stays there with it: runner-1 runs an older release'
+      for (const fromLastTurn of [false, true]) {
+        const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'workspace', fromLastTurn, actorId: instance.personId }))
+        assert.include((stays as { message: string }).message, kept)
+      }
+      // Not connected, it stays unless asked to move from its last push.
+      wandering.away = true
+      const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'workspace', actorId: instance.personId }))
+      assert.include((stays as { message: string }).message, 'couldn’t bring its work back just now')
       const moved = yield* places.place({
         taskId: made.taskId,
-        to: 'home',
+        to: 'workspace',
         fromLastTurn: true,
         lead: { effort: 'high' },
         actorId: instance.personId,
       })
       assert.strictEqual(moved.kind, 'placed')
-      assert.include((moved as { said: string }).said, 'Moved to this home')
+      assert.include((moved as { said: string }).said, 'Moved to this workspace')
       assert.isUndefined(yield* placingOf(made.taskId))
-    }).pipe(Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } }))),
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => (wandering.away = false))),
+      Effect.provide(runtime(':memory:', {}, { workers: { open: workers.open, list: workers.list } })),
+    ),
   )
 })

@@ -1,6 +1,5 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../homes/identities'
 import { KnownArray } from '../versions/open'
 import { call, ClientAuthority, command } from './rpc'
 import { BoardCall, BoardTask, CheckoutAsk, Cursor, DraftLeft, TaskSummary, WorksIn } from './shared'
@@ -16,18 +15,18 @@ export const MoveOutcome = Schema.Union([
 ])
 export type MoveOutcome = typeof MoveOutcome.Type
 
-export const TaskList = Schema.Struct({ cursor: Cursor, position: Schema.optional(FeedPosition), tasks: Schema.Array(TaskSummary) })
+export const TaskList = Schema.Struct({ cursor: Cursor, tasks: Schema.Array(TaskSummary) })
 export type TaskList = typeof TaskList.Type
 
 /** What a press that settled a card in Needs you did (DEV-173). */
 export const OnePressAction = Schema.Literals(['merge', 'push', 'done', 'keep', 'resolve', 'carry_on', 'allow', 'reject'])
 export type OnePressAction = typeof OnePressAction.Type
 
-/** Where a running task moves to run: the home, or one of its workers. */
-export const TaskPlace = Schema.Union([Schema.Literal('home'), Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))])
+/** Where a running task moves to run: the workspace, or one of its workers. */
+export const TaskPlace = Schema.Union([Schema.Literal('workspace'), Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))])
 export type TaskPlace = typeof TaskPlace.Type
 
-/** What became of a move between the home and a worker: done, with what the thread says; waiting for the turn; already there. */
+/** What became of a move between the workspace and a worker: done, with what the thread says; waiting for the turn; already there. */
 export const PlaceOutcome = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('placed'), said: Schema.String }),
   Schema.Struct({ kind: Schema.Literal('waits'), why: Schema.String }),
@@ -42,7 +41,6 @@ export type PlaceOutcome = typeof PlaceOutcome.Type
  */
 export const BoardSnapshot = Schema.Struct({
   cursor: Cursor,
-  position: Schema.optional(FeedPosition),
   tasks: Schema.Array(BoardTask),
   calls: KnownArray('kind', [BoardCall]),
   /** How many tasks the project has settled (done or abandoned), in all: `tasks` holds only the most recent of them. */
@@ -96,7 +94,7 @@ export const TasksApi = RpcGroup.make(
   command('SeeTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * The person settled a card in Needs you with one press where it shows, the
-   * board or the home, not its task's screen (DEV-173): kept on this computer,
+   * board or the workspace, not its task's screen (DEV-173): kept on this computer,
    * with whether its task went unopened since the card came in. A call's,
    * by the call; else the task's.
    */
@@ -186,7 +184,7 @@ export const TasksApi = RpcGroup.make(
    */
   command('DropMove', { taskId: Schema.String }, Schema.Void),
   /**
-   * Moves a running task between the home and its workers, or between workers (ADR-103), from its ⋯ menu: between its
+   * Moves a running task between the workspace and its workers, or between workers (ADR-103), from its ⋯ menu: between its
    * lead's turns, with its work; its lead starts afresh there, on `lead`'s model where its own isn't offered there. Moved,
    * waiting for the turn under way, or already there; refused, with words, where it can't go.
    */
@@ -196,7 +194,7 @@ export const TasksApi = RpcGroup.make(
       taskId: Schema.String,
       to: TaskPlace,
       lead: Schema.optional(Schema.Struct({ model: Schema.optional(Schema.String), effort: Schema.optional(Schema.String) })),
-      /** Where the worker it runs on can't bring its work home now: move from what its last turn brought home. */
+      /** Where the worker it runs on can't bring its work back now: move from what its last turn brought back. */
       fromLastTurn: Schema.optional(Schema.Boolean),
     },
     PlaceOutcome,
@@ -209,4 +207,11 @@ export const TasksApi = RpcGroup.make(
    * its review, its ending, a worktree with its branch where it had none, and where it sits; its lead stays.
    */
   command('ShapeTask', { taskId: Schema.String, preset: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Pins a chat for the person who pins it, or unpins it: pinned, it heads their list and is never archived for its quiet.
+   * Each person's own, never a mark on the task others see.
+   */
+  command('PinTask', { taskId: Schema.String, pinned: Schema.Boolean }, Schema.Void, { socket: true }),
+  /** The tasks of a project the person asking has pinned, by id, the latest pinned first. */
+  call('GetPins', { projectId: Schema.String }, Schema.Array(Schema.String), { socket: true }),
 ).middleware(ClientAuthority)

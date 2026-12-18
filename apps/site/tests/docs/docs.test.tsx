@@ -50,6 +50,8 @@ describe('the docs', () => {
   it('has a page of the site’s for each docs page, kept in search', () => {
     for (const page of DOC_PAGES) expect(PAGE_META[page.path].index).toBe(true)
     expect(docPage('/docs/agents').title).toBe('Agents')
+    expect(docPage('/docs/asides').title).toBe('Asides')
+    expect(docPage('/docs/ship').title).toBe('Ship')
     expect(docPage('/docs')).toBe(DOC_PAGES[0])
   })
 
@@ -92,9 +94,12 @@ describe('the docs', () => {
 
   it('names every agent Althar runs, how it is paid for, and how it signs in', () => {
     const { words } = render('/docs/agents')
-    expect(AGENT_DOCS.map((doc) => doc.agent).sort()).toEqual(AGENTS.map((agent) => agent.id).sort())
-    for (const doc of AGENT_DOCS) {
-      expect(words).toContain(AGENTS.find((agent) => agent.id === doc.agent)!.name)
+    // An agent with two connections, as Copilot and its CLI, has a card for each, the second by a name of its own.
+    const cards = AGENT_DOCS.map((doc) => doc.name ?? AGENTS.find((agent) => agent.id === doc.agent)!.name)
+    expect(new Set(cards).size).toBe(cards.length)
+    expect([...new Set(AGENT_DOCS.map((doc) => doc.agent))].sort()).toEqual(AGENTS.map((agent) => agent.id).sort())
+    for (const [i, doc] of AGENT_DOCS.entries()) {
+      expect(words).toContain(cards[i])
       expect(words).toContain(doc.plan)
       if (doc.signIn.kind === 'terminal') expect(words).toContain(doc.signIn.line)
     }
