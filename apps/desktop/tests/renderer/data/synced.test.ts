@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Edit, KeptObject } from '@althar/client-store'
-import { makeFakeWorkspace } from '@althar/client-store/testing'
+import { boardTask, makeFakeWorkspace, taskCard } from '@althar/client-store/testing'
 import { ApiError, refusedAs } from '@althar/contracts'
 
 import { boardSnapshotOf, heldError, homeOf, UNREADABLE } from '../../../src/renderer/data/boards'
@@ -65,6 +65,28 @@ describe('the board in the window’s store', () => {
       ]),
     )
     await synced.stop()
+  })
+
+  it('names the task another waits for, for its checkout or a place, from that task’s own card, as the workspace names it by id', () => {
+    const read = { read: true, whole: true, stale: false, failed: false, missing: false }
+    const login = boardTask({ id: 'login', threadId: 'login-thread', title: 'Fix the login', createdAt: '2026-12-18T10:00:00.000Z' })
+    const holder = { taskId: 'login', title: '', threadId: null, kept: false, running: [] }
+    const waiting = {
+      ...boardTask({ id: 'dark', threadId: 'dark-thread', title: 'Dark mode', createdAt: '2026-12-18T10:01:00.000Z' }),
+      waitsForCheckout: { why: 'taken' as const, by: { taskId: 'login', title: '' } },
+      queued: { busy: 1, atOnce: 1, holders: [holder, { ...holder, taskId: 'elsewhere' }] },
+    }
+    const cards = [login, waiting].map((task, at) => taskCard({ projectId: 'kestrel', at, task }))
+    const shown = boardSnapshotOf({ own: undefined, open: cards, settled: [], settledTotal: 0, openHeld: read, settledHeld: read })
+    const dark = shown?.tasks.find((task) => task.taskId === 'dark')
+    expect(dark?.waitsForCheckout).toEqual({ why: 'taken', by: { taskId: 'login', title: 'Fix the login' } })
+    // One whose card isn't here stays unnamed.
+    expect(dark?.queued?.holders?.map((one) => one.title)).toEqual(['Fix the login', ''])
+    // Home names them from its own cards too.
+    const home = homeOf({ cards, calls: [], held: read })
+    expect(home?.tasks.find((task) => task.taskId === 'dark')?.waitsForCheckout).toEqual(dark?.waitsForCheckout)
+    // A task that names no one is shown as it came.
+    expect(shown?.tasks.find((task) => task.taskId === 'login')).toBe(login)
   })
 
   it('says why it doesn’t show: the workspace’s refusal, what it answered that can’t be read, or the project gone', () => {
