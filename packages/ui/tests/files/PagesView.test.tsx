@@ -80,6 +80,18 @@ describe('a document as pages', () => {
     expect(pageNumber()).toHaveValue('1')
   })
 
+  it('goes to the page typed where it is the one shown, though a move lands before Enter', async () => {
+    const { scrollTo } = shown(ten)
+    const field = pageNumber()
+    act(() => field.focus())
+    // Typed over the 1 it shows: the same value, which the field takes as the person's all the same.
+    fireEvent.input(field, { target: { value: '1' } })
+    scrollTo(2000)
+    expect(pageNumber()).toHaveValue('1')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(pageNumber()).toHaveValue('1'))
+  })
+
   it('zooms by steps about the same place, and back to the width', async () => {
     const user = userEvent.setup()
     const { desk, scrollTo, place } = shown(ten)

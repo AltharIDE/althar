@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 
-import type { KeptSetup, RepositorySetup } from '@althar/contracts'
+import type { KeptSetup, ProjectRepository, RepositorySetup } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -20,10 +20,15 @@ import { useServices } from '../../data/Services'
  * second line beside the first nor loses what is still on its way. And the
  * newest shows the moment it is made, so the next change, to the other
  * lines, is built on it.
+ *
+ * Once the last is read back, what is kept is the cache's read, never the
+ * screen's: the cache tells what reads it a moment after a read lands, and the
+ * screen would show the read before it for that moment, and a line added then
+ * built on it would undo what the person changed just before (#552).
  */
 
 export interface SetupsModel {
-  /** The setup to show for a repository: the person's newest change while it is on its way, else the one kept. */
+  /** The setup to show for a repository: the person's newest change while it is on its way, else the one kept, as the window last read it. */
   readonly shown: (repositoryId: string, kept: KeptSetup | null) => KeptSetup | null
   /** Keeps the person's edit of a repository's setup, or with null clears it for a lead to record again. */
   readonly change: (repositoryId: string, setup: RepositorySetup | null) => void
@@ -98,8 +103,14 @@ export const useSetups = (projectId: string): SetupsModel => {
     [cache, client, projectId, store],
   )
   const shown = useCallback(
-    (repositoryId: string, kept: KeptSetup | null) => (pending.has(repositoryId) ? (pending.get(repositoryId) ?? null) : kept),
-    [pending],
+    (repositoryId: string, kept: KeptSetup | null) => {
+      if (pending.has(repositoryId)) return pending.get(repositoryId) ?? null
+      const read = cache
+        .getQueryData<ReadonlyArray<ProjectRepository>>(keys.repositories(projectId))
+        ?.find((one) => one.id === repositoryId)
+      return read === undefined ? kept : read.setup
+    },
+    [cache, pending, projectId],
   )
   return { shown, change, failed }
 }
