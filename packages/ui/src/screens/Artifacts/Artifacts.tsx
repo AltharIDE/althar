@@ -14,6 +14,7 @@ import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
+import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../thread/Canvas/canvas'
@@ -278,7 +279,7 @@ export type ArtifactsProps = RootProps<
     onFilter?: (filter: ArtifactsFilter) => void
     /** The artifact open, drawn by the host: it takes the view. */
     open?: ReactNode
-    /** The read hasn't answered yet: with none to show, nothing is, rather than the empty state. */
+    /** The read hasn't answered yet: with none to show, placeholders show, rather than the empty state. */
     loading?: boolean
     error?: string
     headingLevel?: HeadingLevel
@@ -471,7 +472,13 @@ export function Artifacts({
           )}
         </header>
         {error !== undefined && <p className={s.error}>{error}</p>}
-        {none && loading ? null : none ? (
+        {none && loading ? (
+          <div className={s.cards} aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} shape="sheet" height={200} />
+            ))}
+          </div>
+        ) : none ? (
           <div className={s.empty}>
             <div className={s.wall} aria-hidden="true">
               {WALL.map((Drawing, i) => (
