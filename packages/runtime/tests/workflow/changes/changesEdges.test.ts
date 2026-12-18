@@ -1133,7 +1133,7 @@ describe('following what a lead does with git', () => {
           projectId: project.projectId,
           title: 'Add a retry',
         })
-        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
         const path = worktree?.path ?? assert.fail('no worktree')
         commit(path, 'retry.ts', 'retry')
         const branch = git(path, 'rev-parse', '--abbrev-ref', 'HEAD')
@@ -1141,7 +1141,7 @@ describe('following what a lead does with git', () => {
         git(path, 'push', '-q', bare, branch)
         github.addPullRequest({ path: ['meridian', 'api'], title: 'Add a retry', author: 'you', source: branch, target: 'main' })
         const taken = sql<{ n: number }>`
-        SELECT count(*) AS n FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+        SELECT count(*) AS n FROM repository_changes c JOIN folders w ON w.id = c.folder_id
         WHERE w.task_id = ${task.taskId} AND c.branch = ${branch}`
         const lookedAt = Effect.gen(function* () {
           yield* changes.askRemotes(task.taskId)

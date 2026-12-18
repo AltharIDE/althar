@@ -535,7 +535,7 @@ describe('connecting', () => {
           projectId: project.projectId,
           title: 'Add a retry',
         })
-        const [worktree] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${task.taskId}`
+        const [worktree] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
         const path = worktree?.path ?? assert.fail('no worktree')
         writeFileSync(join(path, 'retry.ts'), 'retry\n')
         execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'add', '.'], { cwd: path })
