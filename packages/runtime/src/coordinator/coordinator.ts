@@ -16,7 +16,7 @@ import {
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
 import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
-import type { SecureRandom } from 'effect/crypto'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from '../store/words/device'
@@ -24,7 +24,7 @@ import { Background } from '../kit/background/background'
 import { Busy } from '../workflow/busy/busy'
 import type { Connections } from '../connections/connections'
 import { Errands } from '../connections/errands/errands'
-import { postCard, touchCard } from '../store/threads/cards'
+import { cardIn, postCard, touchCard } from '../store/threads/cards'
 import { Changes } from '../workflow/changes/changes'
 import { endWords, modelNamer, teamOf, withEffort } from '../sessions/briefs/coordinatorNews'
 import { words } from '../store/words/words'
@@ -486,8 +486,8 @@ export class Coordinator extends Context.Service<
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
     }): Effect.Effect<void, unknown>
-    /** The person held a task while it was drafted, by its draft's key: its plan comes held, or is held where it came already. */
-    holdDraft(threadId: string, key: string, actorId: ActorId): Effect.Effect<void, unknown>
+    /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
+    holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/Coordinator') {
   static readonly layer: Layer.Layer<Coordinator, never, Store> = Layer.effect(
@@ -1273,7 +1273,8 @@ export class Coordinator extends Context.Service<
             const tool = call.althar
             if (tool !== 'draft_task' && tool !== 'propose_plan') return
             if ((yield* coordinatorProject(threadId)) === null) return
-            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool))
+            const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
+            yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
           const projectId = yield* coordinatorProject(threadId)
           if (projectId === null) return
@@ -1407,14 +1408,15 @@ export class Coordinator extends Context.Service<
       /** What keeps a plan just placed from starting there, where something does, in its card's words. */
       const placedProblem = (planId: string, placing: Placing | undefined) =>
         placing === undefined || placing.runsOn === null ? Effect.succeed(undefined) : plans.problem(planId)
-      const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
+      const holdDraft = (threadId: string, key: string, actorId: ActorId, task?: string) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
-          // Its task: the live draft's, or, its turn over, the one it became, which a window still showing it holds.
+          // Its task: the live draft's, or, its turn over, the one it became; or, the home past that, the window's, if its card is here.
           const live = draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)
-          const taskId =
-            (live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId) ?? (key.startsWith('task:') ? key.slice(5) : null)
-          if (taskId === null) return
+          const known = live === undefined ? draftedBy.get(threadId)?.get(key) : live.taskId
+          const taskId = known ?? (yield* cardIn(threadId, task ?? (key.startsWith('task:') ? key.slice(5) : undefined)))
+          // Nothing to hold, which the window is told, so it shows the card as it was.
+          if (taskId === null) return live === undefined ? yield* new NotFound({ kind: 'draft', id: key }) : undefined
           heldTasks.add(taskId)
           const sql = yield* SqlClient.SqlClient
           const proposed = yield* sql<{ id: string }>`
@@ -3982,7 +3984,7 @@ export class Coordinator extends Context.Service<
         thread: (projectId) => provide(thread(projectId)),
         suggested: (projectId) => provide(suggested(projectId)),
         say: (input) => provide(say(input)),
-        holdDraft: (threadId, key, actorId) => provide(holdDraft(threadId, key, actorId)),
+        holdDraft: (threadId, key, actorId, taskId) => provide(holdDraft(threadId, key, actorId, taskId)),
         reading: (read) =>
           Effect.sync(() => {
             pullRequests = read

@@ -25,6 +25,19 @@ const cardOf = (taskId: string) =>
     return card
   })
 
+/**
+ * The task, where this coordinator thread has its card: a Hold from a window names a task, and reaches only one of the
+ * thread it is pressed in.
+ */
+export const cardIn = (threadId: string, taskId: string | undefined) =>
+  Effect.gen(function* () {
+    if (taskId === undefined) return null
+    const sql = yield* SqlClient.SqlClient
+    const [card] = yield* sql<{ id: string }>`
+      SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'task' AND subject_id = ${taskId}`
+    return card === undefined ? null : taskId
+  })
+
 /** Posts the task's card in its project's coordinator thread, unless it is there already. */
 export const postCard = (projectId: ProjectId, taskId: string) =>
   Effect.gen(function* () {
