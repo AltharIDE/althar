@@ -4,7 +4,8 @@
  * test that fails one run in three, which is the kind that fails everyone's pull requests and the merge queue. At night
  * (nightly.yml), the tests main changed that day as Chromium runs a new test before it can land, twenty times for a few,
  * fewer for many, and a spec up to five times: what fails one run in ten, found within a day, not one run in ten on
- * main. A slow file runs only as many times as fit in its share of the time (three at least).
+ * main. A slow file runs only as many times as fit in its share of the time, and once the time is spent no package
+ * starts: a pull request that changes most tests, as a rename does, stresses what fits and says what it left.
  *
  * `bun stress.ts changed <base>` prints the paths changed since `base`; `bun stress.ts plan <changed> [nightly]` writes
  * the plan for the file of changed paths to GITHUB_OUTPUT; `bun stress.ts run` runs the part of it in PLAN.
@@ -120,54 +121,80 @@ export const plan = (changed: ReadonlyArray<string>, when: When = 'pull request'
   }
 }
 
-/** The fewest runs a changed test has, however slow. */
-const LEAST_RUNS = 3
-
 /**
  * How many more runs a package's tests get after a first that took `seconds`: what fits in its share of the budget,
- * but no more than planned and no fewer than LEAST_RUNS in all. The first run's time includes starting Vitest, so the
- * estimate errs short.
+ * no more than planned, and none where the first took all of it. The first run's time includes starting Vitest, so
+ * the estimate errs short.
  */
 export const moreRuns = (planned: number, seconds: number, share: number): number =>
-  Math.max(LEAST_RUNS - 1, Math.min(planned - 1, Math.floor(share / Math.max(seconds, 1)) - 1))
+  Math.max(0, Math.min(planned - 1, Math.floor(share / Math.max(seconds, 1)) - 1))
 
-/** Runs Bun with these arguments in a package's folder, and gives its exit status. */
-type RunsBun = (args: ReadonlyArray<string>, cwd: string) => number | null
+/**
+ * How long past its budget a run may go before what is running stops: a package's runs can't be cut short as they
+ * go, so one started late may run over, but never into the job's own limit (stress.yml: thirty minutes on a pull
+ * request, an hour at night, each with a few minutes of setup).
+ */
+const GRACE_SECONDS = 10 * 60
+
+/** Runs Bun with these arguments in a package's folder for at most `seconds`, and gives its exit status, or `late` where it was stopped. */
+type RunsBun = (args: ReadonlyArray<string>, cwd: string, seconds: number) => number | null | 'late'
 
 /**
  * Runs each package's changed tests once, timed, and then again as many times as planned or as fit in its share of
- * the plan's seconds, in an order shuffled by the run's number, with no retry: one failure in any run fails it. Every
- * package runs even when one before it fails, so a run says all that broke, and the seed it prints runs the same
- * order again (`--sequence.seed`). Whether every run passed.
+ * what is left of the plan's seconds, in an order shuffled by the run's number, with no retry: one failure in any run
+ * fails it. Every package runs even when one before it fails, so a run says all that broke, and the seed it prints
+ * runs the same order again (`--sequence.seed`). Once the seconds are spent no package starts, and one still running
+ * GRACE_SECONDS later is stopped: each is said as left, not failed, since the unit tests ran it once. Whether every
+ * run passed.
  */
-const run = ({ parts, runs, seconds }: Plan['linux'], seed: string, bun: RunsBun): boolean => {
+const run = ({ parts, runs, seconds }: Plan['linux'], seed: string, bun: RunsBun, now: () => number): boolean => {
   // A plan without its runs or its seconds would run each test NaN times, which is once more and checks nothing.
   if (!Number.isFinite(runs) || !Number.isFinite(seconds)) {
     process.stdout.write(`::error::The stress plan needs its runs and seconds, as numbers: ${JSON.stringify({ runs, seconds })}.\n`)
     return false
   }
-  const share = seconds / Math.max(parts.length, 1)
+  const began = now()
+  const spent = () => now() - began
   process.stdout.write(`Each test runs up to ${runs} times, shuffled with seed ${seed}.\n`)
   const vitest = (dir: string, files: ReadonlyArray<string>, repeats: number) =>
     bun(
       ['run', 'test', `--repeats=${repeats}`, '--retry=0', '--sequence.shuffle', `--sequence.seed=${seed}`, '--passWithNoTests', ...files],
       dir,
+      Math.max(1, seconds + GRACE_SECONDS - spent()),
     )
-  const failed = parts.filter(({ dir, files }) => {
+  const failed: Array<string> = []
+  const fewer: Array<string> = []
+  const left: Array<string> = []
+  parts.forEach(({ dir, files }, at) => {
+    if (spent() >= seconds) {
+      left.push(dir)
+      return
+    }
     process.stdout.write(`::group::${dir}: ${files.join(' ')}\n`)
-    const started = performance.now()
+    // What is left of the time, shared among the packages still to run: what one before didn't use goes to those after.
+    const share = (seconds - spent()) / (parts.length - at)
+    const started = now()
     let status = vitest(dir, files, 0)
     if (status === 0) {
-      const more = moreRuns(runs, (performance.now() - started) / 1000, share)
+      const more = moreRuns(runs, now() - started, share)
       process.stdout.write(`${dir}: ${more + 1} runs in all.\n`)
-      status = vitest(dir, files, more - 1)
+      if (more + 1 < Math.min(runs, 3)) fewer.push(`${dir} (${more + 1})`)
+      // `--repeats` counts the runs after the first: none more is none of them.
+      if (more > 0) status = vitest(dir, files, more - 1)
     }
     process.stdout.write('::endgroup::\n')
-    return status !== 0
+    if (status === 'late') left.push(dir)
+    else if (status !== 0) failed.push(dir)
   })
+  if (fewer.length > 0 || left.length > 0)
+    process.stdout.write(
+      `::warning::The stress run's ${seconds / 60} minutes went before every changed test had its runs.${
+        fewer.length > 0 ? ` Fewer runs: ${fewer.join(', ')}.` : ''
+      }${left.length > 0 ? ` Not run here: ${left.join(', ')}; their tests ran once in the unit tests.` : ''}\n`,
+    )
   if (failed.length > 0)
     process.stdout.write(
-      `::error::A changed test failed in one of its runs, in ${failed.map(({ dir }) => dir).join(', ')}. It fails sometimes: find why before it lands.\n`,
+      `::error::A changed test failed in one of its runs, in ${failed.join(', ')}. It fails sometimes: find why before it lands.\n`,
     )
   return failed.length === 0
 }
@@ -205,7 +232,11 @@ export const command = (
   [mode, list, when]: ReadonlyArray<string>,
   env = process.env,
   git?: (args: ReadonlyArray<string>) => string,
-  bun: RunsBun = (args, cwd) => spawnSync('bun', args, { cwd, stdio: 'inherit' }).status,
+  bun: RunsBun = (args, cwd, seconds) => {
+    const ran = spawnSync('bun', args, { cwd, stdio: 'inherit', timeout: seconds * 1000 })
+    return (ran.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? 'late' : ran.status
+  },
+  now = () => performance.now() / 1000,
 ): boolean => {
   if (mode === 'changed' && list !== undefined)
     process.stdout.write(
@@ -215,7 +246,7 @@ export const command = (
     )
   if (mode === 'plan' && list !== undefined && env.GITHUB_OUTPUT !== undefined)
     writePlan(list, when === 'nightly' ? 'nightly' : 'pull request', env.GITHUB_OUTPUT)
-  if (mode === 'run' && env.PLAN !== undefined) return run(JSON.parse(env.PLAN) as Plan['linux'], env.GITHUB_RUN_ID ?? '1', bun)
+  if (mode === 'run' && env.PLAN !== undefined) return run(JSON.parse(env.PLAN) as Plan['linux'], env.GITHUB_RUN_ID ?? '1', bun, now)
   return true
 }
 
