@@ -50,7 +50,7 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await page.getByRole('button', { name: /Open task/ }).click()
     await toConversation(page)
     const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
-    const { path } = store.prepare('SELECT path FROM workspaces LIMIT 1').get() as { path: string }
+    const { path } = store.prepare('SELECT path FROM folders LIMIT 1').get() as { path: string }
     store.close()
 
     const made: Record<string, string | Uint8Array> = {

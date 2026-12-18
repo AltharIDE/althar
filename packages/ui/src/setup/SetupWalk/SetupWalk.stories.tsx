@@ -5,7 +5,7 @@ import { SetupBoard, type SetupStage } from './SetupBoard'
 import { SetupField, SetupMethod } from './SetupFields'
 import { SetupCommand, SetupFailed, SetupHostKey, SetupSteps } from './SetupSteps'
 
-/** A setup walk as Connect a home and Add a worker draw it: the drawing, what it asks for, and its steps. */
+/** A setup walk as Connect a workspace and Add a worker draw it: the drawing, what it asks for, and its steps. */
 function Walk({ stage, found = false, steps = false }: { stage: SetupStage; found?: boolean; steps?: boolean }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, width: 612, padding: 24 }}>

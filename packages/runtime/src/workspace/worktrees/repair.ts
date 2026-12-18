@@ -21,7 +21,7 @@ import { addItem } from '../../store/threads/threads'
 import { type BrokenWhy, type Link, linkOf, type Taken, takenFrom, worktreeAt } from '../../kit/git/worktreeLinks'
 
 /*
- * Worktrees whose link to their repository broke, repaired (decisions: workspaces-and-runs, A worktree whose link broke). A
+ * Worktrees whose link to their repository broke, repaired (decisions: folders-and-runs, A worktree whose link broke). A
  * task's worktree, or the copy its reviews read, whose `.git` file names a
  * git directory that isn't there, or whose repository's record of it names
  * another place, as moving a profile from a Flatpak to a native build
@@ -55,7 +55,7 @@ interface Kept {
 
 /** A folder Althar repaired, or couldn't: the worktree it belongs to, whether it is the copy reviews read, and what git said. */
 export interface Repaired {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly taskId: string
   readonly folder: string
   readonly copy: boolean
@@ -135,7 +135,7 @@ export class WorktreeRepair extends Context.Service<
       const kept = Effect.flatMap(
         SqlClient.SqlClient,
         (sql) => sql<Kept>`
-          SELECT w.id, w.task_id, w.project_id, w.path, l.path AS root, w.branch FROM workspaces w
+          SELECT w.id, w.task_id, w.project_id, w.path, l.path AS root, w.branch FROM folders w
           JOIN repository_locations l ON l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}
           WHERE w.device_id = ${instance.deviceId} AND w.state <> 'cleaned' AND w.kind IS NULL
           ORDER BY w.created_at, w.rowid`,
@@ -148,7 +148,7 @@ export class WorktreeRepair extends Context.Service<
       ]
 
       /**
-       * Records a repair on its workspace, as a fact: whether it is news. One
+       * Records a repair on its folder, as a fact: whether it is news. One
        * that failed as the last one for that folder did, as a folder git
        * can't repair fails at each start, isn't recorded again, nor said.
        */
@@ -159,22 +159,22 @@ export class WorktreeRepair extends Context.Service<
             Effect.gen(function* () {
               const [last] = yield* sql<{ type: string; payload: string }>`
                 SELECT type, payload FROM record_events
-                WHERE aggregate_id = ${worktree.id} AND type IN ('workspace.repaired', 'workspace.repair_failed')
+                WHERE aggregate_id = ${worktree.id} AND type IN ('folder.repaired', 'folder.repair_failed')
                   AND json_extract(payload, '$.folder') = ${redacted(done.folder)}
                 ORDER BY rowid DESC LIMIT 1`
-              if (!done.repaired && last?.type === 'workspace.repair_failed') {
+              if (!done.repaired && last?.type === 'folder.repair_failed') {
                 const was = JSON.parse(last.payload) as { why?: string; said?: string }
                 if (was.why === done.why && was.said === redacted(done.said)) return false
               }
-              const [row] = yield* sql<{ revision: number }>`SELECT revision FROM workspaces WHERE id = ${worktree.id}`
+              const [row] = yield* sql<{ revision: number }>`SELECT revision FROM folders WHERE id = ${worktree.id}`
               if (row === undefined) return false
-              const revision = yield* bumpRevision('workspaces', worktree.id, row.revision)
+              const revision = yield* bumpRevision('folders', worktree.id, row.revision)
               yield* fact({
                 projectId: worktree.projectId,
-                aggregateType: 'workspace',
+                aggregateType: 'folder',
                 aggregateId: worktree.id,
                 revision,
-                type: done.repaired ? 'workspace.repaired' : 'workspace.repair_failed',
+                type: done.repaired ? 'folder.repaired' : 'folder.repair_failed',
                 payload: { folder: redacted(done.folder), copy: done.copy, why: done.why, said: redacted(done.said) },
                 actorId: instance.systemId,
               })
@@ -219,7 +219,7 @@ export class WorktreeRepair extends Context.Service<
       const refuse = (worktree: Kept, folder: string, copy: boolean, why: BrokenWhy, taken: Taken) =>
         Effect.gen(function* () {
           const done: Repaired = {
-            workspaceId: worktree.id,
+            folderId: worktree.id,
             taskId: worktree.taskId,
             folder,
             copy,
@@ -238,8 +238,8 @@ export class WorktreeRepair extends Context.Service<
             yield* Effect.logWarning('Did not repair a worktree’s link: the record it names is another worktree’s').pipe(
               Effect.annotateLogs({
                 task: worktree.taskId,
-                workspace: worktree.id,
-                folder: redacted(folder),
+                folder: worktree.id,
+                path: redacted(folder),
                 copy,
                 why,
                 repository: redacted(worktree.root),
@@ -276,7 +276,7 @@ export class WorktreeRepair extends Context.Service<
                   stderr: ran.success === '' ? 'fatal: the folder still doesn’t reach its repository' : ran.success,
                 })
           const done: Repaired = {
-            workspaceId: worktree.id,
+            folderId: worktree.id,
             taskId: worktree.taskId,
             folder,
             copy,
@@ -287,8 +287,8 @@ export class WorktreeRepair extends Context.Service<
           }
           const fields = {
             task: worktree.taskId,
-            workspace: worktree.id,
-            folder: redacted(folder),
+            folder: worktree.id,
+            path: redacted(folder),
             copy,
             why,
             repository: redacted(worktree.root),

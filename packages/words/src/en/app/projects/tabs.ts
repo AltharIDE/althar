@@ -9,7 +9,7 @@ const load = {
   althar: 'Althar',
   coordinator: 'Coordinator',
   defaultBranch: 'Default branch',
-  /** The meter's words for the home it reads, by its name. */
+  /** The meter's words for the workspace it reads, by its name. */
   meter: (machine: string) => ({ machine, peek: `${machine}’s load` }),
   /** Memory held, in the unit that fits it. */
   gigabytes: (amount: number) => `${amount} GB`,

@@ -15,7 +15,7 @@ export interface OwnApp {
 
 /**
  * Opens a thread's files in the app each kind has on this computer: undefined where they aren't here, in a window on another
- * computer's home or a task at work on a worker (`away`).
+ * computer's workspace or a task at work on a worker (`away`).
  */
 export const useOwnApp = (threadId: string | null, away = false): OwnApp | undefined => {
   const { client } = useServices()

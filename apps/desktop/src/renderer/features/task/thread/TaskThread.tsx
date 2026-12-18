@@ -4,9 +4,7 @@ import { inOrder } from '@althar/ui/lib'
 import { Verdict } from '@althar/ui/foundations'
 import { LinkButton, type ModelInfo } from '@althar/ui/primitives'
 import {
-  AltharLine,
   Checked,
-  logLines,
   Gallery,
   type GalleryShot,
   Markdown,
@@ -30,7 +28,6 @@ import { words } from '@althar/words'
 
 import { piecesOf, shotsOf } from '../../../shared/thread/evidence'
 import { handedBy } from '../../../shared/items/handed'
-import { linkedWords } from '../../../shared/thread/noteLinks'
 import { HandedBack } from '../../../shared/thread/HandedBack'
 import { useModelNames } from '../../../shared/models/modelNames'
 import {
@@ -44,7 +41,7 @@ import {
 import type { Block, StepResult } from '../../../shared/thread/thread'
 import { RuleReceipt } from '../../../shared/thread/RuleReceipt'
 import { SaidIn } from '../../../shared/code/codeHost'
-import { artifactsIn, CanvasLines, McpActs, PartView, ThreadBlocks } from '../../../shared/thread/ThreadBlocks'
+import { artifactsIn, CanvasLines, McpActs, NoticeLine, PartView, ThreadBlocks } from '../../../shared/thread/ThreadBlocks'
 import { NewestArtifacts, newestArtifacts } from '../../canvases/ArtifactInThread'
 import { FailedTurn } from '../../../shared/thread/WayOut'
 import { holdsItem, stopOf } from '../../../shared/thread/virtual'
@@ -528,21 +525,7 @@ export function TaskThread({
       case 'althar':
         if (block.task !== undefined && started !== undefined) return <Fragment key={block.id}>{started(block.task)}</Fragment>
         return (
-          <AltharLine
-            key={block.id}
-            tone={block.tone}
-            {...(block.details === undefined ? {} : { details: block.details })}
-            {...(block.logs === undefined
-              ? {}
-              : {
-                  logs: block.logs.map((log) => ({
-                    name: log.name,
-                    url: log.url,
-                    lines: log.log === null ? null : logLines(log.log),
-                    missing: log.missing,
-                  })),
-                })}
-          >
+          <NoticeLine key={block.id} notice={block}>
             {block.task !== undefined && onOpenTask !== undefined
               ? inOrder(
                   words.app.task.taskThread.started<ReactNode>(
@@ -551,8 +534,8 @@ export function TaskThread({
                     </LinkButton>,
                   ),
                 )
-              : linkedWords(block.text, block.links)}
-          </AltharLine>
+              : undefined}
+          </NoticeLine>
         )
       case 'folder':
         return (

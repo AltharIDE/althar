@@ -4,7 +4,7 @@ const foot = {
   drawer: 'Runs and terminals drawer',
   lower: 'Lower',
   open: (address: string) => `Open ${address}`,
-  /** A run on a worker answers through the home, at no address of its own to name. */
+  /** A run on a worker answers through the workspace, at no address of its own to name. */
   openPreview: 'Open its preview',
   terminalHere: 'Open a terminal where it ran',
   help: 'Help me fix it',

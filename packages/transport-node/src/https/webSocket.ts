@@ -2,22 +2,22 @@ import {
   API_VERSION,
   ApiError,
   ClientChallenge,
-  type HttpsHomeTarget,
+  type HttpsWorkspaceTarget,
   type PermissionApproval,
   clientChallengeMessage,
-  homeVersionWords,
+  workspaceVersionWords,
 } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws'
 
 import { AUTH_FRAME_LIMIT, Authenticated, readFrame } from '../stream/authentication'
-import { httpsJson, homeHttpsAgent, httpsOrigin, type HomeDial } from './https'
+import { httpsJson, workspaceHttpsAgent, httpsOrigin, type WorkspaceDial } from './https'
 import { streamPort, MAX_SOCKET_FRAME } from '../stream/streamPort'
 import { transportError, type TransportError } from '../stream/errors'
 
 export const webSocketServer = () =>
   new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_SOCKET_FRAME + 4 })
-export type HomeWebSocket = WebSocket
+export type WorkspaceWebSocket = WebSocket
 
 /** Reuse the socket codec, queue bounds and auth-to-RPC handoff over binary WebSocket byte streams. */
 export const webSocketPort = (socket: WebSocket) => {
@@ -30,30 +30,32 @@ export const webSocketPort = (socket: WebSocket) => {
 }
 
 const deviceProof = (
-  target: HttpsHomeTarget,
+  target: HttpsWorkspaceTarget,
   sign: (message: string) => Effect.Effect<string, ApiError | TransportError>,
-  dial?: HomeDial,
+  dial?: WorkspaceDial,
 ) =>
   Effect.gen(function* () {
     const origin = httpsOrigin(target.origin)
     if (target.tlsCertificate === undefined)
       return yield* transportError(
         'InvalidConnection',
-        'This saved connection needs the home’s certificate. Pair it again with a new code.',
+        'This saved connection needs the workspace’s certificate. Pair it again with a new code.',
       )
-    const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate }, dial)
+    const agent = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate }, dial)
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
-      yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.homeId, deviceId: target.deviceId }),
-    ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The home returned an invalid device challenge.')))
-    if (challenge.homeId !== target.homeId || challenge.deviceId !== target.deviceId)
-      return yield* transportError('AuthenticationFailed', 'The home returned another device or home identity.')
-    // The home says its API's major version first, so one of another is told apart from a home that isn't this one.
-    if (challenge.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(challenge.apiVersion))
-    const proof = { challenge, signature: yield* sign(clientChallengeMessage(challenge)) }
+      // Asked before the two agree on a version, as a workspace of another release reads it: its id under `homeId`.
+      yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.workspaceId, deviceId: target.deviceId }),
+    ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The workspace returned an invalid device challenge.')))
+    if (challenge.workspaceId !== target.workspaceId || challenge.deviceId !== target.deviceId)
+      return yield* transportError('AuthenticationFailed', 'The workspace returned another device or workspace identity.')
+    // The workspace says its API's major version first, so one of another is told apart from a workspace that isn't this one.
+    if (challenge.apiVersion !== API_VERSION)
+      return yield* transportError('ApiVersionMismatch', workspaceVersionWords(challenge.apiVersion))
+    const proof = { challenge: Schema.encodeSync(ClientChallenge)(challenge), signature: yield* sign(clientChallengeMessage(challenge)) }
     return { agent, origin, authorization: `Althar-Device ${Buffer.from(JSON.stringify(proof)).toString('base64url')}` }
   })
 
-export const prepareApprovalKeyEnrollment = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1]) =>
+export const prepareApprovalKeyEnrollment = (target: HttpsWorkspaceTarget, sign: Parameters<typeof deviceProof>[1]) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { agent, origin, authorization } = yield* deviceProof(target, sign)
@@ -63,13 +65,17 @@ export const prepareApprovalKeyEnrollment = (target: HttpsHomeTarget, sign: Para
       return new URL(path, origin).href
     }).pipe(
       Effect.mapError(() =>
-        transportError('ApprovalUnavailable', 'The home could not start security key setup. Check that the administrator enabled it.'),
+        transportError('ApprovalUnavailable', 'The workspace could not start security key setup. Check that the administrator enabled it.'),
       ),
     ),
   )
 
 /** Prepares the browser ceremony without granting the transport key authority to answer the request. */
-export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1], action: PermissionApproval) =>
+export const preparePermissionApproval = (
+  target: HttpsWorkspaceTarget,
+  sign: Parameters<typeof deviceProof>[1],
+  action: PermissionApproval,
+) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { origin, agent, authorization } = yield* deviceProof(target, sign)
@@ -80,15 +86,15 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
       const url = new URL(path, origin)
       const wait = Effect.scoped(
         Effect.gen(function* () {
-          if (target.tlsCertificate === undefined) return yield* transportError('ApprovalUnavailable', 'Pair this home again.')
-          const secure = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate })
+          if (target.tlsCertificate === undefined) return yield* transportError('ApprovalUnavailable', 'Pair this workspace again.')
+          const secure = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate })
           const code = url.hash.slice(1)
           for (;;) {
             const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ state: Schema.Literals(['pending', 'refused', 'accepted']) }))(
               yield* httpsJson(origin, '/v1/permission-approvals/result', secure, { code }),
             )
             if (result.state === 'accepted') return
-            if (result.state === 'refused') return yield* transportError('ApprovalUnavailable', 'The home refused this confirmation.')
+            if (result.state === 'refused') return yield* transportError('ApprovalUnavailable', 'The workspace refused this confirmation.')
             yield* Effect.sleep('2 seconds')
           }
         }),
@@ -99,11 +105,11 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
         ),
       )
       return { url: url.href, wait }
-    }).pipe(Effect.mapError(() => transportError('ApprovalUnavailable', 'This home could not open a security-key confirmation.'))),
+    }).pipe(Effect.mapError(() => transportError('ApprovalUnavailable', 'This workspace could not open a security-key confirmation.'))),
   )
 
-/** A connection to a home's API, at its origin, or through its relay with `dial` and the home's relay name as the origin. */
-export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1], dial?: HomeDial) =>
+/** A connection to a workspace's API, at its origin, or through its relay with `dial` and the workspace's relay name as the origin. */
+export const openHttpsConnection = (target: HttpsWorkspaceTarget, sign: Parameters<typeof deviceProof>[1], dial?: WorkspaceDial) =>
   Effect.gen(function* () {
     const { origin, agent, authorization } = yield* deviceProof(target, sign, dial)
     const opened = yield* Effect.acquireRelease(
@@ -138,7 +144,7 @@ export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<ty
         catch: () =>
           transportError(
             'AuthenticationFailed',
-            'The home refused this device connection. Check its certificate or pair the device again.',
+            'The workspace refused this device connection. Check its certificate or pair the device again.',
           ),
       }),
       (opened) => Effect.sync(() => opened.socket.terminate()),
@@ -148,18 +154,18 @@ export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<ty
     const ready = yield* readFrame(port).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Authenticated)),
       Effect.timeout('10 seconds'),
-      Effect.mapError(() => transportError('AuthenticationFailed', 'The home did not confirm the authenticated device.')),
+      Effect.mapError(() => transportError('AuthenticationFailed', 'The workspace did not confirm the authenticated device.')),
     )
     const identity = ready.identity
-    if (identity.homeId !== target.homeId || identity.deviceId !== target.deviceId || identity.role !== 'socket')
-      return yield* transportError('AuthenticationFailed', 'The home returned an unexpected identity or authority.')
-    if (ready.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(ready.apiVersion))
+    if (identity.workspaceId !== target.workspaceId || identity.deviceId !== target.deviceId || identity.role !== 'socket')
+      return yield* transportError('AuthenticationFailed', 'The workspace returned an unexpected identity or authority.')
+    if (ready.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', workspaceVersionWords(ready.apiVersion))
     port.setFrameLimit(MAX_SOCKET_FRAME)
     return { port, identity }
   })
 
 /** Owned, clock-driven keepalive on each endpoint; a half-open peer cannot retain a connection indefinitely. */
-export const webSocketHeartbeat = (socket: HomeWebSocket) =>
+export const webSocketHeartbeat = (socket: WorkspaceWebSocket) =>
   Effect.gen(function* () {
     let alive = true
     const pong = () => {
@@ -191,20 +197,20 @@ export const webSocketHeartbeat = (socket: HomeWebSocket) =>
     )
   })
 
-/** How long a home's own address has to answer before its relay names are tried, where it has some. */
+/** How long a workspace's own address has to answer before its relay names are tried, where it has some. */
 const OWN_ADDRESS_FIRST = '4 seconds'
 
 /**
- * A connection to a home paired by its code: at its own address first, then, where that doesn't answer in a few seconds,
+ * A connection to a workspace paired by its code: at its own address first, then, where that doesn't answer in a few seconds,
  * through Althar's relay by each of its relay names in turn (apps/relay/PROTOCOL.md, sections 1 and 9): TCP to the
- * region's nodes, the home's own name only in TLS and Host. Every route ends at the key this device pinned pairing, so
+ * region's nodes, the workspace's own name only in TLS and Host. Every route ends at the key this device pinned pairing, so
  * none is a downgrade: the relay is only another road.
  */
-export const openHomeConnection = (
-  target: HttpsHomeTarget,
+export const openWorkspaceConnection = (
+  target: HttpsWorkspaceTarget,
   sign: Parameters<typeof deviceProof>[1],
   /** Where a relay name's nodes are: its region's, by DNS, on 443; a test's relay elsewhere. */
-  nodes: (name: string) => HomeDial = (name) => ({ host: name.slice(name.indexOf('.') + 1), port: 443 }),
+  nodes: (name: string) => WorkspaceDial = (name) => ({ host: name.slice(name.indexOf('.') + 1), port: 443 }),
 ) => {
   const relays = target.relays ?? []
   const direct = openHttpsConnection(target, sign)
@@ -215,7 +221,7 @@ export const openHomeConnection = (
     direct.pipe(
       Effect.timeoutOrElse({
         duration: OWN_ADDRESS_FIRST,
-        orElse: () => Effect.fail(transportError('HostUnavailable', 'The home didn’t answer at its own address.')),
+        orElse: () => Effect.fail(transportError('HostUnavailable', 'The workspace didn’t answer at its own address.')),
       }),
     ),
   )

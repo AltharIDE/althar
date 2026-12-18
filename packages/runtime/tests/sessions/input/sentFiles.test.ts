@@ -175,7 +175,7 @@ describe('files sent with a message, asked of the runtime', () => {
         const threadId = made?.threadId ?? ''
         const taskId = made?.taskId ?? ''
         yield* until(client.GetThread({ threadId }), (value) => said(value.items).some((text) => text.includes('saw files')))
-        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces`
+        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders`
         const request = join(worktree?.path ?? '', '.althar', 'attachments', 'request')
 
         // Already in the task's folder, they are given as they are: the log with its words, the folder without.
@@ -203,7 +203,7 @@ describe('files sent with a message, asked of the runtime', () => {
 
         // With the task's folder removed, none of them can be. Marked so, as Althar's cleanup does: its lead still works in it,
         // which Windows won't let a folder be deleted from.
-        yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE path = ${worktree?.path ?? ''}`
+        yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE path = ${worktree?.path ?? ''}`
         assert.deepStrictEqual(yield* provided(setup, requestFilesForTurn(threadId, taskId)), { files: [], gone: 2 })
         assert.strictEqual(yield* refusal(setup, keepFiles(threadId, [{ grant: yield* grant(join(from, 'spec.pdf')) }])), 'nowhere')
       }),

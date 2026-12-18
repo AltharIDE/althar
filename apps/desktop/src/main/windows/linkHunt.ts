@@ -1,58 +1,58 @@
 import { taskLinkIn, taskLinkOf, type LinkHunt, type TaskLink } from '@althar/contracts'
 
 /*
- * A link to a task carries no home. Main numbers each look for one (`begin`), the window on this computer's home looks
- * first, and where it hasn't the task (or couldn't say), each other home is asked in turn: one with a window that shows,
- * then one parked, then a saved home with no window, whose window is opened for the look and closed again unless it has
+ * A link to a task carries no workspace. Main numbers each look for one (`begin`), the window on this computer's workspace looks
+ * first, and where it hasn't the task (or couldn't say), each other workspace is asked in turn: one with a window that shows,
+ * then one parked, then a saved workspace with no window, whose window is opened for the look and closed again unless it has
  * the task. The numbers keep an earlier link's answers from reaching a later one: a window's answer to a look that a newer
  * link replaced is let go, and its window isn't moved. A window asked stays as it is: only the one that has the task is
- * brought forward, as it says so (`found`). A home that doesn't answer in time (its connection failed, its release is
+ * brought forward, as it says so (`found`). A workspace that doesn't answer in time (its connection failed, its release is
  * another, its window closed) counts as one that couldn't say, and the hunt goes on to the next, so where none has the task
  * the person is told Althar couldn't look everywhere.
  */
 
-/** How long a window asked has to answer before the next home is asked: its connection may be made first. */
+/** How long a window asked has to answer before the next workspace is asked: its connection may be made first. */
 export const HUNT_WAIT = 20_000
 
-/** A window on a home, by the home's key (`local`, or the home's id), and whether it shows. */
-export interface HomeWindow<W> {
+/** A window on a workspace, by the workspace's key (`local`, or the workspace's id), and whether it shows. */
+export interface WorkspaceWindow<W> {
   readonly window: W
-  readonly home: string
+  readonly workspace: string
   readonly shown: boolean
 }
 
-/** A saved home, by its key, with how its window is opened, for a home that has none. */
-export interface SavedHome<W> {
-  readonly home: string
+/** A saved workspace, by its key, with how its window is opened, for a workspace that has none. */
+export interface SavedWorkspace<W> {
+  readonly workspace: string
   readonly open: () => W
 }
 
-/** The next home to ask: its window, or how to open one. */
-export type NextHome<W> = { readonly home: string; readonly window: W } | { readonly home: string; readonly open: () => W }
+/** The next workspace to ask: its window, or how to open one. */
+export type NextWorkspace<W> = { readonly workspace: string; readonly window: W } | { readonly workspace: string; readonly open: () => W }
 
-/** The first home not asked yet: one whose window shows, then one parked, then a saved home with no window; none where every home was asked. */
-export const nextHome = <W>(
-  windows: ReadonlyArray<HomeWindow<W>>,
-  saved: ReadonlyArray<SavedHome<W>>,
+/** The first workspace not asked yet: one whose window shows, then one parked, then a saved workspace with no window; none where every workspace was asked. */
+export const nextWorkspace = <W>(
+  windows: ReadonlyArray<WorkspaceWindow<W>>,
+  saved: ReadonlyArray<SavedWorkspace<W>>,
   asked: ReadonlyArray<string>,
-): NextHome<W> | undefined => {
-  const left = windows.filter((one) => !asked.includes(one.home))
+): NextWorkspace<W> | undefined => {
+  const left = windows.filter((one) => !asked.includes(one.workspace))
   const there = left.find((one) => one.shown) ?? left[0]
-  if (there !== undefined) return { home: there.home, window: there.window }
-  return saved.find((one) => !asked.includes(one.home) && !windows.some((window) => window.home === one.home))
+  if (there !== undefined) return { workspace: there.workspace, window: there.window }
+  return saved.find((one) => !asked.includes(one.workspace) && !windows.some((window) => window.workspace === one.workspace))
 }
 
 type TaskOf = Extract<TaskLink, { kind: 'task' }>
 
 /** What a hunt does to windows, said by main. */
 export interface Hunting<W> {
-  /** The windows that can answer, each with its home. */
-  readonly windows: () => ReadonlyArray<HomeWindow<W>>
-  /** The saved homes, those with a window too. */
-  readonly saved: () => Promise<ReadonlyArray<SavedHome<W>>>
+  /** The windows that can answer, each with its workspace. */
+  readonly windows: () => ReadonlyArray<WorkspaceWindow<W>>
+  /** The saved workspaces, those with a window too. */
+  readonly saved: () => Promise<ReadonlyArray<SavedWorkspace<W>>>
   /** A window is told to look, and stays as it is; `fresh` where it was opened for this, and has not loaded yet. */
   readonly tell: (window: W, link: TaskOf, hunt: LinkHunt, fresh: boolean) => void
-  /** This computer's window is brought forward and told no home has the task. */
+  /** This computer's window is brought forward and told no workspace has the task. */
   readonly nowhere: (link: TaskOf, hunt: LinkHunt) => void
   /** Hears the window close, once; says how to stop hearing. */
   readonly closing: (window: W, then: () => void) => () => void
@@ -84,22 +84,22 @@ export const linkHunts = <W>(hunting: Hunting<W>) => {
 
   const ask = async (id: number, link: TaskOf, tried: ReadonlyArray<string>, unreached: boolean, unsearched: boolean): Promise<void> => {
     leave(true)
-    const saved = await hunting.saved().catch((): ReadonlyArray<SavedHome<W>> => [])
+    const saved = await hunting.saved().catch((): ReadonlyArray<SavedWorkspace<W>> => [])
     if (current !== id) return
     const said = { hunt: id, tried, unreached, unsearched }
-    const next = nextHome(hunting.windows(), saved, tried)
+    const next = nextWorkspace(hunting.windows(), saved, tried)
     if (next === undefined) return hunting.nowhere(link, { ...said, nowhere: true })
     let window: W
     try {
       window = 'window' in next ? next.window : next.open()
     } catch {
-      return ask(id, link, [...tried, next.home], true, unsearched)
+      return ask(id, link, [...tried, next.workspace], true, unsearched)
     }
-    // It couldn't say in time, or went: the next home is asked, and the hunt keeps that one couldn't.
+    // It couldn't say in time, or went: the next workspace is asked, and the hunt keeps that one couldn't.
     const lost = () => {
       if (current !== id || waiting?.window !== window) return
       leave(true)
-      void ask(id, link, [...tried, next.home], true, unsearched)
+      void ask(id, link, [...tried, next.workspace], true, unsearched)
     }
     const off = hunting.closing(window, () => {
       // It is gone already: nothing is left to close.
@@ -112,21 +112,21 @@ export const linkHunts = <W>(hunting: Hunting<W>) => {
   }
 
   return {
-    /** A link to a task begins a look, and this is its number, for the window on this computer's home, which looks first. */
+    /** A link to a task begins a look, and this is its number, for the window on this computer's workspace, which looks first. */
     begin: (): LinkHunt => {
       current += 1
       leave(true)
       return { hunt: current, tried: [], nowhere: false, unreached: false, unsearched: false }
     },
     /**
-     * A window on the home `home` hasn't the task a link names (or couldn't say): its link is read again as main reads one
-     * from anywhere, and the next home is asked, or, where every home has been, this computer's window is told it is
-     * nowhere. What isn't the number of the look being made, the id of a task and a project, or a list of homes, is
+     * A window on the workspace `workspace` hasn't the task a link names (or couldn't say): its link is read again as main reads one
+     * from anywhere, and the next workspace is asked, or, where every workspace has been, this computer's window is told it is
+     * nowhere. What isn't the number of the look being made, the id of a task and a project, or a list of workspaces, is
      * ignored, as is an answer from a window that isn't the one asked.
      */
     missed: (
       from: W,
-      home: string,
+      workspace: string,
       id: unknown,
       task: unknown,
       project: unknown,
@@ -138,7 +138,7 @@ export const linkHunts = <W>(hunting: Hunting<W>) => {
       if (waiting !== undefined && waiting.window !== from) return
       const link = taskLinkIn(taskLinkOf(task, project))
       if (link === null || link.kind !== 'task') return
-      const asked = [...(Array.isArray(tried) ? tried.filter((one): one is string => typeof one === 'string') : []), home]
+      const asked = [...(Array.isArray(tried) ? tried.filter((one): one is string => typeof one === 'string') : []), workspace]
       void ask(current, link, asked, unreached === true, unsearched === true)
     },
     /** A window has the task: whether its look is still the one being made, and so whether the window is brought forward and opens it. */

@@ -35,7 +35,7 @@ import {
   NoRoom,
   NoChangeToOpen,
   NoSession,
-  NotHome,
+  NotInWorkspace,
   NotFound,
   NothingToClear,
   NothingToWaitFor,
@@ -99,14 +99,14 @@ const KINDS: ReadonlyArray<readonly [kind: string, what: Gone | undefined]> = [
   ['canvas', undefined],
 ]
 
-/** What the home says of a code a client has no words for: what another part of it said, as a carried code's home words. */
-const HOME_SAID = 'The home said it its own way.'
+/** What the workspace says of a code a client has no words for: what another part of it said, as a carried code's workspace words. */
+const WORKSPACE_SAID = 'The workspace said it its own way.'
 
 /** The codes only a handler or a client makes, of the code itself (`codedError`), and none of the runtime's errors. */
 const MADE = new Set([
   'ApiVersionMismatch',
-  'HomeLacks',
-  'HomeKeeps',
+  'WorkspaceLacks',
+  'WorkspaceKeeps',
   'PersonRequired',
   'Forbidden',
   'SnapshotRequired',
@@ -122,7 +122,7 @@ const MADE = new Set([
   'OpenElsewhere',
   'WorkersOff',
   'WorkerRefused',
-  'WorkspaceSnapshotRefused',
+  'FolderSnapshotRefused',
   'AgentConnectionRefused',
   'GoalRefused',
   'PresetRefused',
@@ -135,16 +135,16 @@ const MADE = new Set([
   'RelayRefused',
 ])
 
-/** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
+/** What a workspace's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
 const ASKED_ELSEWHERE = new Set(['worker', 'project_here', 'worker_file', 'task_file', 'terminal', 'picture', 'snapshot', 'preview'])
 
 const madeByHand = (code: SentCode) => MADE.has(code._tag) || (code._tag === 'NotFound' && ASKED_ELSEWHERE.has(code.what ?? ''))
 
 /**
- * The codes only a home of an earlier release sends, which none of this runtime's errors make: a task's last work on its
- * worker not copied home yet (`unsent`), as that home copied it, where this one has its worker push it.
+ * The codes only a workspace of an earlier release sends, which none of this runtime's errors make: a task's last work on its
+ * worker not copied workspace yet (`unsent`), as that workspace copied it, where this one has its worker push it.
  */
-const saidByAnOlderHome = (code: SentCode) => code._tag === 'NotHome' && code.why === 'unsent'
+const saidByAnOlderWorkspace = (code: SentCode) => code._tag === 'NotInWorkspace' && code.why === 'unsent'
 
 /** A product's id by its name, as a connection's error names it: none for The service. */
 const productId = (name: string) => Object.values(products).find((info) => info.name === name)?.product ?? 'nothing'
@@ -164,7 +164,7 @@ const CARRIES = [
 
 /** The runtime's errors a pinned code is sent for: none for those a handler makes of the code itself (`codedError`). */
 const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
-  if (CARRIES.includes(code._tag)) return [{ _tag: code._tag, code, message: saidOf(code, HOME_SAID) }]
+  if (CARRIES.includes(code._tag)) return [{ _tag: code._tag, code, message: saidOf(code, WORKSPACE_SAID) }]
   switch (code._tag) {
     case 'NotFound':
       return KINDS.filter(([, what]) => what === code.what).map(([kind]) => new NotFound({ kind, id: 'x' }))
@@ -182,10 +182,10 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           ...(code.into === undefined ? {} : { into: code.into }),
         }),
       ]
-    case 'NotHome':
+    case 'NotInWorkspace':
       return code.why === 'unsent'
         ? []
-        : [new NotHome({ taskId: 't', why: code.why, name: code.name, ...(code.said === undefined ? {} : { said: code.said }) })]
+        : [new NotInWorkspace({ taskId: 't', why: code.why, name: code.name, ...(code.said === undefined ? {} : { said: code.said }) })]
     case 'NoChangeToOpen':
       return [
         new NoChangeToOpen({
@@ -320,13 +320,13 @@ describe('an error with a code', () => {
   it('says each pinned sentence as a client released before codes read it, and sends its code with it', () => {
     // Each pinned code but those a handler or a client makes of the code itself is made of one of the runtime's errors.
     for (const { code } of PINNED_SENTENCES)
-      assert.strictEqual(errorsOf(code).length === 0, madeByHand(code) || saidByAnOlderHome(code), JSON.stringify(code))
+      assert.strictEqual(errorsOf(code).length === 0, madeByHand(code) || saidByAnOlderWorkspace(code), JSON.stringify(code))
     for (const { code, said: before } of PINNED_SENTENCES)
       for (const error of errorsOf(code)) {
         const name = JSON.stringify(error)
         // What only the runtime can say, naming its computer, it says itself: a branch missing here, a tool signed out
         // there, an account about to be removed; what git said, and whose sign-in a host refused, it has itself.
-        const homeSays = (): string => {
+        const workspaceSays = (): string => {
           switch (code._tag) {
             case 'CantMerge':
               return `${Device} has no ${code.detail} branch to merge into.`
@@ -347,10 +347,10 @@ describe('an error with a code', () => {
                 said: code.said ?? '',
               })
             default:
-              return HOME_SAID
+              return WORKSPACE_SAID
           }
         }
-        const message = before ?? homeSays()
+        const message = before ?? workspaceSays()
         assert.strictEqual(said(error), message, name)
         assert.deepStrictEqual(codeOf(error), code, name)
       }
@@ -361,7 +361,8 @@ describe('an error with a code', () => {
     for (const why of ShipRefused.fields.why.literals) assert.isDefined(codeOf(new ShipRefused({ taskId: 't', why })), why)
     for (const why of CantMerge.fields.why.literals) assert.isDefined(codeOf(new CantMerge({ taskId: 't', why, detail: '' })), why)
     for (const why of NoChangeToOpen.fields.why.literals) assert.isDefined(codeOf(new NoChangeToOpen({ taskId: 't', why })), why)
-    for (const why of NotHome.fields.why.literals) assert.isDefined(codeOf(new NotHome({ taskId: 't', why, name: 'hermes-box' })), why)
+    for (const why of NotInWorkspace.fields.why.literals)
+      assert.isDefined(codeOf(new NotInWorkspace({ taskId: 't', why, name: 'hermes-box' })), why)
     for (const what of literalsIn(ChangedSinceSeen.fields.what.ast) as ReadonlyArray<'branch'>)
       assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
     assert.isNotEmpty(literalsIn(ChangedSinceSeen.fields.what.ast))
@@ -395,7 +396,7 @@ describe('an error with a code', () => {
       'The pull request changed since you looked. Look again, then accept it.',
     )
     assert.isUndefined(codeOf({ _tag: 'SessionFailed', agentId: 'codex', reason: 'x', summary: 'It stopped.' }))
-    // What git said only the home has: its code says it was git, and its message what git said.
+    // What git said only the workspace has: its code says it was git, and its message what git said.
     assert.deepStrictEqual(codeOf({ _tag: 'GitFailed', args: ['fetch'], cwd: '/r', stderr: '' }), { _tag: 'GitFailed' })
     assert.isUndefined(codeOf(new Error('boom')))
   })
@@ -449,7 +450,7 @@ describe('an error over the API', () => {
         if (kept instanceof ApiError)
           assert.deepStrictEqual(
             [kept.reason, kept.message, kept.code],
-            ['PersonRequired', 'This home doesn’t take that from this connection yet.', { _tag: 'PersonRequired', why: 'socket' }],
+            ['PersonRequired', 'This workspace doesn’t take that from this connection yet.', { _tag: 'PersonRequired', why: 'socket' }],
           )
       }),
     ),

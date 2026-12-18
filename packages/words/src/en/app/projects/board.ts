@@ -56,6 +56,8 @@ const boardView = {
   cancelTurn: 'Cancel this turn',
   /** In a row held back while the computer lets fewer agents work than the number, where its line was: it starts now. */
   startAnyway: 'Start anyway',
+  /** Start anyway answered that nothing of the task waited any more: its press goes back, as one the workspace refused. */
+  nothingWaited: 'Nothing of it waited any more.',
   /** The divider over the rows after those held back: they would wait with the person's number too. */
   waitsAnyway: 'Waiting for an agent to finish',
   /** The quiet divider over work under way held for a usage limit or the connection: it goes on by itself once it can. */

@@ -47,7 +47,7 @@ describe('the fleet’s update, said', () => {
       line: 'Once Repair token refresh is done, before its next task.',
       cancel: 'wrk_hermes',
     })
-    // What it truly waits for, where its home says: what the person can do about it.
+    // What it truly waits for, where its workspace says: what the person can do about it.
     expect(
       fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0', waitsFor: [{ title: 'Repair token refresh', why: 'commands' }] }, refresh)]),
     ).toMatchObject({ state: 'waiting', line: 'Once what you run in Repair token refresh stops. Stop it to update now.' })
@@ -258,7 +258,7 @@ describe('Computers, with updates', () => {
     const onUpdate = vi.fn()
     render(
       <Computers
-        home={{ name: 'This Mac', load: LOAD_BUSY, agents: null }}
+        workspace={{ name: 'This Mac', load: LOAD_BUSY, agents: null }}
         workers={{ enabled: true, list }}
         opened={opened}
         onOpen={() => undefined}
@@ -295,10 +295,10 @@ describe('Computers, with updates', () => {
 })
 
 describe('the bar’s Updates', () => {
-  const rows = (over: Partial<Record<'app' | 'home' | 'workers', Partial<UpdateRow>>> = {}): UpdateRow[] => [
+  const rows = (over: Partial<Record<'app' | 'workspace' | 'workers', Partial<UpdateRow>>> = {}): UpdateRow[] => [
     { kind: 'workers', tone: 'offer', title: '3 workers can update to 0.3.0', who: '3 workers', hides: true, ...over.workers },
     { kind: 'app', tone: 'offer', title: 'Althar 0.10.1 is ready', who: 'Althar 0.10.1', hides: true, ...over.app },
-    { kind: 'home', tone: 'offer', title: 'runner-1 can update to 0.3.0', who: 'runner-1', hides: true, ...over.home },
+    { kind: 'workspace', tone: 'offer', title: 'runner-1 can update to 0.3.0', who: 'runner-1', hides: true, ...over.workspace },
   ]
 
   it('is one glyph, named by what’s under it, a dot while something can update; nothing with nothing to update', () => {
@@ -306,7 +306,7 @@ describe('the bar’s Updates', () => {
     const glyph = screen.getByRole('button', { name: 'Updates: Althar 0.10.1, runner-1 and 3 workers' })
     expect(glyph.getAttribute('data-tone')).toBe('offer')
     expect(glyph.className).toMatch(/marked/)
-    rerender(<Updates rows={rows({ home: { tone: 'failed' } })} />)
+    rerender(<Updates rows={rows({ workspace: { tone: 'failed' } })} />)
     expect(screen.getByRole('button', { name: 'Updates: runner-1, Althar 0.10.1 and 3 workers' }).getAttribute('data-tone')).toBe('failed')
     rerender(<Updates rows={[]} />)
     expect(container.textContent).toBe('')
@@ -330,7 +330,7 @@ describe('the bar’s Updates', () => {
     // What runs can't be put aside; what can update can.
     expect(within(items[0]!).queryByRole('button', { name: updatesText.hide })).toBeNull()
     await userEvent.click(within(items[2]!).getByRole('button', { name: updatesText.hide }))
-    expect(onHide).toHaveBeenCalledWith('home')
+    expect(onHide).toHaveBeenCalledWith('workspace')
   })
 
   it('asks first in the row, with Cancel, and says where they still are once none is left', async () => {
@@ -340,7 +340,7 @@ describe('the bar’s Updates', () => {
       <Updates
         rows={[
           {
-            kind: 'home',
+            kind: 'workspace',
             tone: 'asking',
             title: 'Stop 2 running tasks?',
             who: 'runner-1',

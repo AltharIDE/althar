@@ -366,14 +366,6 @@ interface InterruptedText {
 
 const interrupted: InterruptedText = { interrupted: 'Interrupted by you' }
 
-/** Where the agent compacted its context. */
-interface CompactedText {
-  summary: string
-  hide: string
-}
-
-const compacted: CompactedText = { summary: 'Show summary', hide: 'Hide summary' }
-
 /** Where Althar restarted while the task ran. */
 interface RestartedText {
   checking: string
@@ -449,7 +441,6 @@ export const conversation = {
   failedLogs,
   workbench,
   interrupted,
-  compacted,
   restarted,
   limitMoved,
   modelLine,

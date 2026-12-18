@@ -13,8 +13,8 @@ import {
 } from '@althar/transport-node'
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { bridgeHome, sshRuntime, type ConnectionPort } from './bridge'
-import { homeTarget, savedHome } from '../main/homes/store'
+import { bridgeWorkspace, sshRuntime, type ConnectionPort } from './bridge'
+import { workspaceTarget, savedWorkspace } from '../main/workspaces/store'
 
 /* What this process tells the window is in the language main chose. */
 setLocale(process.env.ALTHAR_LOCALE_IN_USE ?? 'en')
@@ -71,7 +71,7 @@ parent.on('message', ({ data, ports }) => {
       }
       if (data.type === 'inspect' && 'target' in data) {
         const result = await Effect.runPromiseExit(
-          inspectSshHost(homeTarget(data.target), sshRuntime()).pipe(Effect.provide(Logger.layer([]))),
+          inspectSshHost(workspaceTarget(data.target), sshRuntime()).pipe(Effect.provide(Logger.layer([]))),
           {
             signal: stop.signal,
           },
@@ -85,13 +85,13 @@ parent.on('message', ({ data, ports }) => {
         parent.postMessage({ type: 'disconnected', problem })
         process.exit(0)
       }
-      if (!('home' in data)) throw new Error('Missing home')
-      const home = savedHome(data.home)
+      if (!('workspace' in data)) throw new Error('Missing workspace')
+      const workspace = savedWorkspace(data.workspace)
       const port = ports[0]
       if (port === undefined) throw new Error('Missing connection port')
       const result = await Effect.runPromiseExit(
-        bridgeHome(
-          home,
+        bridgeWorkspace(
+          workspace,
           emitterPort(port),
           (identity) => parent.postMessage({ type: 'connected', identity }),
           'key' in data ? Schema.decodeUnknownSync(Key)(data.key) : undefined,

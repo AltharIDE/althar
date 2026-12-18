@@ -5,18 +5,18 @@ import { MARKED } from '../src/fixtures/world/marks'
 import { ProjectInk } from '../src/foundations/ProjectMark/drawing'
 import { TaskStatus } from '../src/foundations/vocabulary'
 import type { ProjectRef } from '../src/home/ProjectWord/ProjectWord'
-import type { HomeEvent, HomeProject, HomeRun } from '../src/screens/Home/Home'
+import type { HomeEvent, WorkspaceProject, HomeRun } from '../src/screens/Home/Home'
 
 /*
  * The computers the window works with: this one, with the demo projects, and
- * the person's homes, each with projects of its own, what waits on them there
- * and what runs. The crowded case adds a third home that dropped its
+ * the person's workspaces, each with projects of its own, what waits on them there
+ * and what runs. The crowded case adds a third workspace that dropped its
  * connection, and many more projects on each.
  */
 
 export type ComputerId = 'here' | 'runner-1' | 'studio' | 'build-box'
 
-/** A call waiting on the person, as the home's NeedLine is given it. */
+/** A call waiting on the person, as the workspace's NeedLine is given it. */
 export interface Need {
   readonly id: string
   readonly kind: string
@@ -115,7 +115,7 @@ const here = (crowded: boolean): Computer => ({
     : ['kestrel', 'halyard', 'tessera'],
 })
 
-/* ---- runner-1: a Linux home over SSH, where the long work runs ---- */
+/* ---- runner-1: a Linux workspace over SSH, where the long work runs ---- */
 
 const LEDGER = ref('ledger', 'Ledger', ProjectInk.Indigo)
 const INGEST = ref('ingest', 'Ingest', ProjectInk.Slate)
@@ -171,7 +171,7 @@ const runner = (crowded: boolean): Computer => ({
   open: crowded ? ['ledger', 'ingest', 'auth'] : ['ledger', 'ingest'],
 })
 
-/* ---- studio and build-box: two more homes, in the crowded case ---- */
+/* ---- studio and build-box: two more workspaces, in the crowded case ---- */
 
 const MOBILE = ref('mobile', 'Mobile', ProjectInk.Teal)
 const DOCS = ref('docs', 'Docs', ProjectInk.Ochre)
@@ -212,7 +212,7 @@ export const computersFor = (crowded: boolean): ReadonlyArray<Computer> =>
   crowded ? [here(true), runner(true), studio, buildBox] : [here(false), runner(false)]
 
 /** The Home screen's projects, as it lists them. */
-export const homeProjects = (computer: Computer): HomeProject[] =>
+export const workspaceProjects = (computer: Computer): WorkspaceProject[] =>
   computer.projects.map((p) => ({
     id: p.id,
     project: p.ref,

@@ -33,7 +33,7 @@ interface LoadPeekText {
   /** Of those at work, the ones on the home's workers rather than here. */
   onWorkers: (n: number) => string
   running: string
-  /** Over what runs here, where the home's workers are listed above it. */
+  /** Over what runs here, where the workspace's workers are listed above it. */
   runningOn: (machine: string) => string
   workers: string
   /** Where a worker stands, at its row's end. */

@@ -80,8 +80,8 @@ const ready = Effect.gen(function* () {
     (tasks) => tasks[0]?.phase === 'ready',
   )
   yield* until((yield* Sessions).busy(task.threadId), (busy) => !busy)
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
-  return { projectId: project.projectId, taskId: task.taskId, threadId: task.threadId, worktree: workspace?.path ?? '', root }
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
+  return { projectId: project.projectId, taskId: task.taskId, threadId: task.threadId, worktree: folder?.path ?? '', root }
 })
 
 /** The files a task changed, as its thread shows them. */
@@ -254,7 +254,7 @@ describe('what screens read from git', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live('lets go of what it read of a task once it is settled and the home is read', () =>
+  it.live('lets go of what it read of a task once it is settled and the workspace is read', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const queries = yield* Queries
@@ -266,12 +266,12 @@ describe('what screens read from git', () => {
       assert.isTrue((yield* queries.home()).tasks.some((task) => task.taskId === taskId))
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
 
-      // Settled, it is no longer the home's to list, but the board still shows it (it may be ready again with commits after a merge), so what was read is kept.
+      // Settled, it is no longer the workspace's to list, but the board still shows it (it may be ready again with commits after a merge), so what was read is kept.
       yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date(Date.now() - 60_000).toISOString()} WHERE id = ${taskId}`
       assert.isFalse((yield* queries.home()).tasks.some((task) => task.taskId === taskId))
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
 
-      // Thirty tasks settled since push it off the board: the home lets go of what was kept, and git is read afresh.
+      // Thirty tasks settled since push it off the board: the workspace lets go of what was kept, and git is read afresh.
       const now = new Date().toISOString()
       for (let n = 0; n < 30; n += 1)
         yield* sql`
