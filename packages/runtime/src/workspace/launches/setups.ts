@@ -391,6 +391,8 @@ interface Unset {
 
 interface WorkerSetupPlan {
   readonly spec?: WorkerSetupCommands
+  /** What undoes what it starts outside the folder, run on the worker just before the folder goes (ADR-023): none where none is recorded. */
+  readonly teardown?: WorkerSetupCommands
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
 }
 
@@ -928,12 +930,18 @@ export class Setups extends Context.Service<
               const inside = folder.within === null ? folder.worktree : join(folder.worktree, folder.within)
               const found = folder.kept ?? installIn(inside, folder.worktree)
               const setupPlan = recorded ?? (found === null ? undefined : { commands: [found], copy: [] })
-              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0)) return
+              const directory = (folder.within ?? '').split(sep).join('/')
+              // Its teardown goes with it, as recorded now: the worker keeps the latest it is sent.
+              const undo = recorded?.teardown ?? []
+              const teardown = undo.length === 0 ? {} : { teardown: { commands: undo, directory } }
+              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0))
+                return undo.length === 0 ? undefined : { ...teardown, record: () => Effect.void }
               const { commands, copy: missing } = setupPlan
               const command = shownOf(setupPlan)
               const startedAt = yield* timestamp
               return {
-                ...(commands.length === 0 ? {} : { spec: { commands, directory: (folder.within ?? '').split(sep).join('/') } }),
+                ...(commands.length === 0 ? {} : { spec: { commands, directory } }),
+                ...teardown,
                 record: (result) =>
                   provide(
                     Effect.gen(function* () {

@@ -8,6 +8,8 @@ import type {
   WorkerManagedCommand,
   WorkerManagedProcess,
   WorkerSetup,
+  WorkerTeardown,
+  WorkerTorn,
   WorkerSkillFile,
   WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
@@ -123,6 +125,8 @@ export interface WorkerOpening {
   readonly providerId: string
   readonly toolPort: number
   readonly setup?: WorkerSetup
+  /** What undoes its setup, kept by a worker that keeps the task's folder, run just before it lets it go. */
+  readonly teardown?: WorkerTeardown
   readonly repositories?: ReadonlyArray<AssignedRepository>
   /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
   readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
@@ -343,6 +347,11 @@ export interface WorkerExecutionPlatform {
    */
   readonly setAsideOn?: (tell: (kept: WorkerSetAside) => Promise<void>) => void
   /**
+   * Who hears how the teardowns a worker ran went, as it let task folders go: given once by the runtime, which says one that
+   * didn't go through in its task's thread. The folders went all the same.
+   */
+  readonly tornOn?: (tell: (workerId: string, torn: ReadonlyArray<WorkerTorn>) => Promise<void>) => void
+  /**
    * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
    * it (ADR-103), with the sign-in the workspace lends: its folder there opened for it where nothing of the task has it open, and
    * the commit brought there first where the workspace made it (its commits credited). `here` where that worker can't push from
@@ -483,6 +492,7 @@ export interface WorkerExecutionPlatform {
     readonly worktree: string
     readonly toolPort: number
     readonly setup?: WorkerSetup
+    readonly teardown?: WorkerTeardown
     readonly repositories?: ReadonlyArray<AssignedRepository>
     readonly skills?: ReadonlyArray<WorkerSkillFile>
   }) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>

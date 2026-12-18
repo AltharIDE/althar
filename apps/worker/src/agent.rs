@@ -45,11 +45,12 @@ use crate::{
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
+    agent_teardown::{COMPOSE, forget_teardown, keep_teardown, stack_of, tear_down},
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
-    cleanup::{forget_run, holds_folder, keep_task_folders, task_folder},
+    cleanup::{forget_run, holds_folder, let_go_task_folders, remove_task_folder, task_folder},
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     home_addresses::HomeAddresses,
@@ -61,10 +62,10 @@ use crate::{
         AgentRefsResult, AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted,
         AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunReconcile,
         AgentRunResume, AgentRunStart, AgentSetAside, AgentSkillFiles, AgentSnapshotIndex,
-        AgentSnapshotRequest, AgentSnapshotResult, AgentTaskFolder, AgentTaskFoldersKeep,
-        AgentTaskFoldersKept, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate,
-        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
+        AgentSnapshotRequest, AgentSnapshotResult, AgentTaskFolder, AgentTaskFolderTorn,
+        AgentTaskFoldersKeep, AgentTaskFoldersKept, AgentWorkerCapability, AgentWorkerFrame,
+        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
+        AgentWorkerUpdate, AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
         AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
         agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
@@ -847,19 +848,45 @@ impl Slot {
                 .map(|folder| (folder.project_id, folder.workspace_id))
                 .collect();
             let projects = keep.project_ids;
-            let dropped =
-                tokio::task::spawn_blocking(move || keep_task_folders(&root, &projects, &kept))
+            let found = root.clone();
+            let letting =
+                tokio::task::spawn_blocking(move || let_go_task_folders(&found, &projects, &kept))
                     .await
                     .unwrap_or_default();
+            // Each torn down first, side by side, held as it is: its teardown has two minutes, well within the time
+            // its home waits for this answer.
+            let torn = futures_util::future::join_all(letting.iter().map(|going| {
+                let project = root.join(&going.project_id);
+                let workspace = going.workspace_id.clone();
+                async move { tear_down(&project, &workspace).await }
+            }))
+            .await;
+            let mut dropped = Vec::new();
+            let mut said = Vec::new();
+            for (going, torn) in letting.into_iter().zip(torn) {
+                let folder = AgentTaskFolder {
+                    project_id: going.project_id.clone(),
+                    workspace_id: going.workspace_id.clone(),
+                };
+                let removed = tokio::task::spawn_blocking(move || remove_task_folder(going))
+                    .await
+                    .unwrap_or(false);
+                if let Some(result) = torn {
+                    said.push(AgentTaskFolderTorn {
+                        folder: Some(folder.clone()),
+                        result: Some(result),
+                    });
+                }
+                // Run once: the folder goes with it, or one left as it couldn't go isn't torn down again.
+                forget_teardown(&root.join(&folder.project_id), &folder.workspace_id);
+                if removed {
+                    dropped.push(folder);
+                }
+            }
             let answer = WorkerMessage::FoldersKept(AgentTaskFoldersKept {
                 keep_id: keep.keep_id,
-                dropped: dropped
-                    .into_iter()
-                    .map(|(project_id, workspace_id)| AgentTaskFolder {
-                        project_id,
-                        workspace_id,
-                    })
-                    .collect(),
+                dropped,
+                torn: said,
             });
             // Gone meanwhile, the stream takes no answer: what went went, and the home says what to keep again.
             let _ = send(&outgoing, answer).await;
@@ -972,6 +999,10 @@ impl AgentUnit {
         ]);
         if !tools.is_empty() {
             command.arg(format!("--setenv={TOOLS_VARIABLE}={}", tools.join(" ")));
+        }
+        // In a task's folder, its setup, agent, commands and terminals share its own Compose stack, as its teardown does.
+        if let Some(stack) = stack_of(cwd) {
+            command.arg(format!("--setenv={COMPOSE}={stack}"));
         }
         if let Some(parent) = parent {
             command.arg(format!("--property=Requisite={parent}"));
@@ -1651,6 +1682,7 @@ async fn watch_slot(
             more_detached: slots.more_detached(),
             // What a reconcile asks of a run's folder comes home before the folder goes (send_home).
             brings_home: true,
+            tears_down: true,
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(
@@ -2109,6 +2141,24 @@ async fn execute(
                 return Ok((AgentRunOutcome::StartFailed, None));
             }
         }
+    }
+    // Its teardown, as this start sends it: kept beside the folder for when it goes, in place of an earlier start's.
+    if run.task_folder
+        && let Err(error) = workspace
+            .root
+            .parent()
+            .ok_or_else(|| io::Error::other("A task's folder is in its project's"))
+            .and_then(|project| {
+                keep_teardown(
+                    project,
+                    &run.workspace_id,
+                    &workspace,
+                    run.teardown.as_ref(),
+                )
+            })
+    {
+        slot.problem = Some(failure("Could not keep the task's teardown", &error));
+        return Ok((AgentRunOutcome::StartFailed, None));
     }
     // Kept, its setup isn't run again where this same setup ran there to its end and passed: what it made is there still.
     // Else it runs, its record of having passed gone first, so a setup stopped halfway is run again by the next.

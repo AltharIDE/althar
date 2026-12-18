@@ -38,6 +38,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  tearsDown: false,
   bringsHome: false,
   sideBySide,
   detachedRuns: [],

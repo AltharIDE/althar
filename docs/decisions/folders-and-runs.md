@@ -302,8 +302,16 @@ first lead in a repository works it out, and Althar replays it.
   code 1, so what its setup started may still be running."), what it printed
   folded under it, and the folder goes all the same. One that went through
   says nothing. Never in a folder nothing set up (an aside's), another
-  tool's, or the person's checkout; on a worker it is kept with the worker's
-  setup but not run yet, as a run's folder there is its own. A teardown
+  tool's, or the person's checkout. On a worker that keeps each task's
+  folder, the worker runs it, as it lets the folder go: each start there
+  carries the teardown recorded then (the one a lead recorded on a worker,
+  else the repository's), which the worker keeps beside the folder, out of
+  reach of the agents at work in it, and runs as this computer does, for two
+  minutes at most, before the folder goes. One that didn't go through is said
+  in the task's thread the same way, naming the worker ("kestrel-api's
+  teardown on Hermes failed with exit code 1, so what its setup started there
+  may still be running."). An older worker, and a run's own folder there,
+  close without one. A teardown
   that reaches past this computer (`terraform destroy`, `kubectl delete`, a
   publish) is refused as it is recorded: those always ask
   ([what agents may do](what-agents-may-do.md)).
@@ -312,8 +320,10 @@ first lead in a repository works it out, and Althar replays it.
   agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
   and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
   one repository, and the person's own checkout, which Compose names after
-  its folder, never take each other's containers. A Local task, and a
-  worker's folder, which is named for its run, are left as they are.
+  its folder, never take each other's containers. A Local task, and a run's
+  own folder on a worker, are left as they are. A task's folder a worker
+  keeps names its stack after the folder's ID there (`ws_…`), unique on the
+  worker, for its setup, agent, commands, terminals and teardown alike.
 - **The person can see and change it** in the project's settings, under
   Running, "Setup and teardown": a tab per repository, its commands, the
   files copied and its teardown ("Teardown, as each task's folder goes",
@@ -809,3 +819,4 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
+- 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
