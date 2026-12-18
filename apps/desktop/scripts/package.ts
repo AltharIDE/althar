@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 import { build } from 'electron-builder'
 
-import { adapterPatchFor, applyAdapterPatch, assertAdapterPatched } from './adapterPatch.ts'
+import { applyPatch, assertPatched, CLAUDE_ADAPTER_PATCH, NODE_PTY_PATCH, patchFor } from './adapterPatch.ts'
 import { LIPO_ARCH, macBuild, wrongArchs } from './archs.ts'
 import { ADAPTERS, assertNoAgentPrograms, binariesFor, NATIVE, pruneAgentPrograms, prunePrebuilds, speechPackage } from './binaries.ts'
 import { entitlementsFor } from './entitlements.ts'
@@ -182,8 +182,13 @@ const folderOf = (stage: string, from: string, name: string) => {
   return found
 }
 
-/** The Claude adapter, in the staged and the packaged app. */
-const CLAUDE_ADAPTER = join('node_modules', '@agentclientprotocol', 'claude-agent-acp')
+/** What the repository patches that the app ships: each in the staged and the packaged app's node_modules. */
+const PATCHED = [CLAUDE_ADAPTER_PATCH, NODE_PTY_PATCH]
+
+/** Fails unless each package the repository patches is patched in this app. */
+const assertShipsPatched = (app: string) => {
+  for (const patched of PATCHED) assertPatched(join(app, 'node_modules', patched.name), patched)
+}
 
 rmSync(out, { recursive: true, force: true })
 
@@ -229,11 +234,14 @@ const stageFor = (arch: string) => {
     ['install', '--omit=dev', '--no-audit', '--no-fund', '--no-package-lock', `--os=${process.platform}`, `--cpu=${arch}`],
     { cwd: stage, stdio: 'inherit', shell: windows },
   )
-  // This install is npm's, which skips bun's patches: the Claude adapter's is applied here, or the app would not get plan usage before a turn's first figure.
-  applyAdapterPatch(
-    join(stage, CLAUDE_ADAPTER),
-    adapterPatchFor(join(desktop, '..', '..'), own.dependencies['@agentclientprotocol/claude-agent-acp']),
-  )
+  // This install is npm's, which skips bun's patches: they are applied here, or the app's Claude adapter would not say why a
+  // call was refused, and closing a terminal on Windows could kill another process by its shell's old pid.
+  for (const patched of PATCHED)
+    applyPatch(
+      join(stage, 'node_modules', patched.name),
+      patchFor(join(desktop, '..', '..'), patched, own.dependencies[patched.name]),
+      patched,
+    )
   prunePrebuilds(stage, process.platform, arch)
   // The agents' own programs, which npm installed with their adapters: they come on first use, pinned, and never ship.
   pruneAgentPrograms(stage)
@@ -392,7 +400,7 @@ for (const arch of arches) {
     for (const path of [app, dmg, join(dist, made.zip), feed]) if (!existsSync(path)) throw new Error(`The package is missing ${path}`)
     // What ships, not only what was staged.
     const packaged = join(app, 'Contents', 'Resources', 'app')
-    assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
+    assertShipsPatched(packaged)
     assertPlatformBinaries(packaged, arch)
     assertNoAgentPrograms(packaged)
     const { read, wrong } = wrongArchs(app, arch)
@@ -418,7 +426,7 @@ if (mac) {
     if (!existsSync(path)) throw new Error(`The package is missing ${path}`)
   // What ships, not only what was staged.
   const packaged = join(dist, 'win-unpacked', 'resources', 'app')
-  assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
+  assertShipsPatched(packaged)
   assertPlatformBinaries(packaged, 'x64')
   assertNoAgentPrograms(packaged)
   process.stdout.write(`\n${installer}\n${installer}.blockmap\n${join(dist, 'latest.yml')}\n`)
@@ -432,7 +440,7 @@ if (mac) {
   if (unpacked.length === 0) throw new Error(`The package is missing the unpacked app in ${dist}`)
   for (const name of unpacked) {
     const packaged = join(dist, name, 'resources', 'app')
-    assertAdapterPatched(join(packaged, CLAUDE_ADAPTER))
+    assertShipsPatched(packaged)
     assertPlatformBinaries(packaged, process.arch)
     assertNoAgentPrograms(packaged)
   }

@@ -6,7 +6,7 @@ import { dirname, join, relative, sep } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { ADAPTER_PATCH_MARKER, adapterPatchFor, applyAdapterPatch, assertAdapterPatched, PATCHED_FILE } from '../../scripts/adapterPatch'
+import { applyPatch, assertPatched, CLAUDE_ADAPTER_PATCH, NODE_PTY_PATCH, type Patched, patchFor } from '../../scripts/adapterPatch'
 import { isMachO, LIPO_ARCH, macBuild, machOFiles, wrongArchs } from '../../scripts/archs'
 import {
   ADAPTERS,
@@ -266,38 +266,43 @@ describe('the programs inside the packages every build gets', () => {
   })
 })
 
-describe('the patch to Claude Code’s adapter, in the packaged app', () => {
-  const version = (
+describe('the patches the packaged app ships, to Claude Code’s adapter and to node-pty', () => {
+  const versions = (
     JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as {
       readonly dependencies: Record<string, string>
     }
-  ).dependencies['@agentclientprotocol/claude-agent-acp']
-  const patch = adapterPatchFor(join(import.meta.dirname, '../../../..'), version)
+  ).dependencies
+  const repository = join(import.meta.dirname, '../../../..')
 
-  /** The adapter as npm installs it, unpatched, staged in a repository as apps/desktop/out is. */
-  const stagedInARepository = () => {
-    const repository = mkdtempSync(join(tmpdir(), 'althar-stage-'))
-    execFileSync('git', ['init', '-q'], { cwd: repository })
-    const adapter = join(repository, 'out', 'stage', 'node_modules', '@agentclientprotocol', 'claude-agent-acp')
-    const workspace = dirname(createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/package.json'))
+  /** The package as npm installs it, unpatched, staged in a repository as apps/desktop/out is. */
+  const stagedInARepository = (patched: Patched) => {
+    const patch = patchFor(repository, patched, versions[patched.name])
+    const staged = mkdtempSync(join(tmpdir(), 'althar-stage-'))
+    execFileSync('git', ['init', '-q'], { cwd: staged })
+    const folder = join(staged, 'out', 'stage', 'node_modules', patched.name)
+    const workspace = dirname(createRequire(import.meta.url).resolve(`${patched.name}/package.json`))
     // Each file the patch changes, as `git apply -R` needs them all.
     for (const [, file] of readFileSync(patch, 'utf8').matchAll(/^diff --git a\/(\S+) /gm)) {
-      mkdirSync(dirname(join(adapter, file!)), { recursive: true })
-      cpSync(join(workspace, file!), join(adapter, file!))
+      mkdirSync(dirname(join(folder, file!)), { recursive: true })
+      cpSync(join(workspace, file!), join(folder, file!))
     }
     // The workspace's copy is bun's, patched: undone outside any repository, it is npm's.
-    execFileSync('git', ['apply', '-R', patch], { cwd: adapter, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(adapter) } })
-    return adapter
+    execFileSync('git', ['apply', '-R', patch], { cwd: folder, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) } })
+    return { folder, patch }
   }
 
-  it('is applied to a copy staged inside a repository, where git apply would skip it and succeed', () => {
-    const adapter = stagedInARepository()
-    expect(() => assertAdapterPatched(adapter)).toThrow(/is not patched/)
-    applyAdapterPatch(adapter, patch)
-    expect(readFileSync(join(adapter, PATCHED_FILE), 'utf8')).toContain(ADAPTER_PATCH_MARKER)
-  })
+  for (const patched of [CLAUDE_ADAPTER_PATCH, NODE_PTY_PATCH])
+    it(`is applied to ${patched.what} staged inside a repository, where git apply would skip it and succeed`, () => {
+      const { folder, patch } = stagedInARepository(patched)
+      expect(() => assertPatched(folder, patched)).toThrow(/is not patched/)
+      applyPatch(folder, patch, patched)
+      for (const file of patched.files) expect(readFileSync(join(folder, file), 'utf8')).toContain(patched.marker)
+    })
 
-  it('stops packaging when the adapter has no patch for its version', () => {
-    expect(() => applyAdapterPatch(stagedInARepository(), adapterPatchFor(tmpdir(), '0.0.0'))).toThrow(/no patch for the Claude adapter/)
+  it('stops packaging when a package has no patch for its version', () => {
+    const { folder } = stagedInARepository(CLAUDE_ADAPTER_PATCH)
+    expect(() => applyPatch(folder, patchFor(tmpdir(), CLAUDE_ADAPTER_PATCH, '0.0.0'), CLAUDE_ADAPTER_PATCH)).toThrow(
+      /no patch for the Claude adapter/,
+    )
   })
 })

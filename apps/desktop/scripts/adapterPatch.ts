@@ -3,45 +3,68 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /*
- * The folder patches Claude Code's adapter (the repository's `patches/`,
- * applied by bun), so a refusal of a permission says why in the refused
- * call's own result. The packaged app's adapters are
- * npm's, which knows nothing of bun's patches, so packaging applies the same
- * patch to its copy, and checks that it took.
+ * The packages the repository patches (its `patches/`, applied by bun) that
+ * the packaged app ships: Claude Code's adapter, so a refusal of a permission
+ * says why in the refused call's own result, and node-pty, so closing a
+ * terminal on Windows never kills a process by a pid that may be another's by
+ * then. The packaged app's are npm's, which knows nothing of bun's patches, so
+ * packaging applies the same patch to its copy, and checks that it took.
  */
 
-/** A line the patch adds, by which a copy of the adapter is known to be patched. */
-export const ADAPTER_PATCH_MARKER = 'Althar: a refusal says why'
-
-/** The file of the adapter the patch changes, from the adapter's folder. */
-export const PATCHED_FILE = join('dist', 'permissions', 'response.js')
-
-/** The repository's patch for the adapter at this version. */
-export const adapterPatchFor = (repository: string, version: string | undefined) => {
-  if (version === undefined) throw new Error('The app does not depend on the Claude adapter, so there is nothing to patch')
-  return join(repository, 'patches', `@agentclientprotocol%2Fclaude-agent-acp@${version}.patch`)
+/** A package the repository patches, and how a copy of it is known to be patched. */
+export interface Patched {
+  /** Its name on npm. */
+  readonly name: string
+  /** What it is, as a sentence says it. */
+  readonly what: string
+  /** The files the patch changes, from the package's folder. */
+  readonly files: ReadonlyArray<string>
+  /** A line the patch adds to each of them. */
+  readonly marker: string
 }
 
-/** Fails unless the adapter in this folder has the patch. */
-export const assertAdapterPatched = (adapterDir: string) => {
-  const file = join(adapterDir, PATCHED_FILE)
-  if (!existsSync(file)) throw new Error(`The Claude adapter has no ${file}`)
-  if (!readFileSync(file, 'utf8').includes(ADAPTER_PATCH_MARKER))
-    throw new Error(`The Claude adapter at ${adapterDir} is not patched: ${file} lacks “${ADAPTER_PATCH_MARKER}”`)
+export const CLAUDE_ADAPTER_PATCH: Patched = {
+  name: '@agentclientprotocol/claude-agent-acp',
+  what: 'the Claude adapter',
+  files: [join('dist', 'permissions', 'response.js')],
+  marker: 'Althar: a refusal says why',
+}
+
+export const NODE_PTY_PATCH: Patched = {
+  name: 'node-pty',
+  what: 'node-pty',
+  files: [join('lib', 'windowsPtyAgent.js'), join('lib', 'conpty_console_list_agent.js')],
+  marker: 'Althar: nothing is killed by a pid once the console has closed',
+}
+
+/** The repository's patch for the package at this version. */
+export const patchFor = (repository: string, patched: Patched, version: string | undefined) => {
+  if (version === undefined) throw new Error(`The app does not depend on ${patched.what}, so there is nothing to patch`)
+  return join(repository, 'patches', `${patched.name.replace('/', '%2F')}@${version}.patch`)
+}
+
+/** Fails unless the package in this folder has the patch. */
+export const assertPatched = (folder: string, patched: Patched) => {
+  for (const name of patched.files) {
+    const file = join(folder, name)
+    if (!existsSync(file)) throw new Error(`${patched.what} has no ${file}`)
+    if (!readFileSync(file, 'utf8').includes(patched.marker))
+      throw new Error(`${patched.what} at ${folder} is not patched: ${file} lacks “${patched.marker}”`)
+  }
 }
 
 /**
- * Applies the patch to the adapter in this folder. Git is kept from finding
+ * Applies the patch to the package in this folder. Git is kept from finding
  * a repository above it: inside one, as the staged app is under
  * apps/desktop/out, `git apply` takes the patch's paths from that
  * repository's top, skips every file outside the folder it runs in, and
- * still succeeds, leaving the adapter as it was.
+ * still succeeds, leaving the package as it was.
  */
-export const applyAdapterPatch = (adapterDir: string, patch: string) => {
-  if (!existsSync(patch)) throw new Error(`There is no patch for the Claude adapter at ${patch}: make it again for this version`)
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(adapterDir) }
+export const applyPatch = (folder: string, patch: string, patched: Patched) => {
+  if (!existsSync(patch)) throw new Error(`There is no patch for ${patched.what} at ${patch}: make it again for this version`)
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(folder) }
   delete env.GIT_DIR
   delete env.GIT_WORK_TREE
-  execFileSync('git', ['apply', patch], { cwd: adapterDir, stdio: 'inherit', env })
-  assertAdapterPatched(adapterDir)
+  execFileSync('git', ['apply', patch], { cwd: folder, stdio: 'inherit', env })
+  assertPatched(folder, patched)
 }

@@ -1,15 +1,14 @@
 diff --git a/lib/conpty_console_list_agent.js b/lib/conpty_console_list_agent.js
-index 8c4fca9022a6d6f015bca87f61625cde2278f428..2a21f18e7d4b782c8b3ff1d60440f9172a00533c 100644
+index 8c4fca9022a6d6f015bca87f61625cde2278f428..89c298ba8eea42ecdc5193c9c0a5ef6210245c1c 100644
 --- a/lib/conpty_console_list_agent.js
 +++ b/lib/conpty_console_list_agent.js
-@@ -10,7 +10,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -10,7 +10,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
  var utils_1 = require("./utils");
  var getConsoleProcessList = utils_1.loadNativeModule('conpty_console_list').module.getConsoleProcessList;
  var shellPid = parseInt(process.argv[2], 10);
 -var consoleProcessList = getConsoleProcessList(shellPid);
-+// AttachConsole fails once the console has closed, as it has by the time pty.kill asks: with nothing sent back, the agent
-+// would answer the shell's pid after five seconds, which Windows may have given to another process by then, and kill it.
-+// As node-pty 1.2.0 does: nothing to kill.
++// Althar: nothing is killed by a pid once the console has closed. AttachConsole fails once it has, as it has by the time
++// kill() asks: as node-pty 1.2.0 does, the helper then says there is nothing to kill, rather than ending without an answer.
 +var consoleProcessList = [];
 +if (shellPid > 0) {
 +    try {
@@ -23,3 +22,26 @@ index 8c4fca9022a6d6f015bca87f61625cde2278f428..2a21f18e7d4b782c8b3ff1d60440f917
  process.exit(0);
  //# sourceMappingURL=conpty_console_list_agent.js.map
 \ No newline at end of file
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+index a358ffb177357e177661033c1b092f9c9d0e5f5a..6ba0b97e3b94eefb4bc466c09c84e3ed05296c9f 100644
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -186,10 +186,16 @@ var WindowsPtyAgent = /** @class */ (function () {
+                 clearTimeout(timeout);
+                 resolve(message.consoleProcessList);
+             });
++            // Althar: nothing is killed by a pid once the console has closed. kill() closes the console as it asks, and the
++            // shell's pid, free by the time an answer is missing, may be another process's by then: a helper that ended
++            // without answering, or answers too late, leaves nothing to kill. ('close' comes after every message it sent.)
++            agent.on('close', function () {
++                clearTimeout(timeout);
++                resolve([]);
++            });
+             var timeout = setTimeout(function () {
+-                // Something went wrong, just send back the shell PID
+                 agent.kill();
+-                resolve([_this._innerPid]);
++                resolve([]);
+             }, 5000);
+         });
+     };
