@@ -7,6 +7,7 @@ import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed, cleanUp } from '@althar/provider-adapters'
 import {
   acceptWorkerPatch,
+  heldCommits,
   changesIn,
   keepWorkerPatchAside,
   prepareWorkerRefs,
@@ -743,12 +744,15 @@ export const workerExecution = (
               ),
             ),
           )
+        // What the workspace holds of each stays out of what comes back, as the main its lead merged in there.
+        const holds = yield* Effect.forEach(asked, (entry) => heldCommits(entry.worktree))
         return {
-          asked: asked.map((entry) => ({
+          asked: asked.map((entry, at) => ({
             folderId: entry.folderId ?? '',
             directory: entry.directory,
             baseTree: entry.base.tree,
             baseHead: entry.base.head,
+            holds: holds[at] ?? [],
           })),
           ...(canvases ? { canvases: true } : {}),
           take,
@@ -1573,8 +1577,10 @@ export const workerExecution = (
                 Effect.gen(function* () {
                   const previous = baseline
                   if (previous === undefined || !owns()) return yield* Effect.fail('The worker no longer owns this helper checkout.')
+                  // What the workspace holds stays out of what comes, as the main a helper merged in.
+                  const holds = yield* heldCommits(copy)
                   const changed = yield* Effect.tryPromise({
-                    try: () => hold.agent.readPatch(previous.tree, previous.head, commandId),
+                    try: () => hold.agent.readPatch(previous.tree, previous.head, commandId, false, holds),
                     catch: unavailable,
                   })
                   const workspace = yield* acceptWorkerPatch(copy, previous, changed, owns).pipe(

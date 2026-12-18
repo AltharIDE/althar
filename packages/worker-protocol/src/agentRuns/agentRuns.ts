@@ -39,7 +39,9 @@ import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,
   MAX_WORKER_HISTORY_COMMITS,
+  commitsAgree,
   gitObjectId as objectId,
+  heldFor,
   sendLimitOf,
   sendSizeWords,
   SET_ASIDE_MOST,
@@ -193,6 +195,7 @@ export {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORY_BYTES,
   KNOWN_MOST,
+  MOST_HELD,
   REMOTE_FETCH_MS,
   sendLimitOf,
   SET_ASIDE_MOST,
@@ -430,7 +433,13 @@ export interface WorkerPatch {
   readonly tree: string
   readonly head: string
   readonly patch: WorkerBytes
+  /**
+   * Its commits the workspace lacked: none where its head is the base's, or a commit the workspace said it holds
+   * (`readPatch`'s `holds`), with all of its history.
+   */
   readonly commits: WorkerBytes
+  /** Its patch is against its head's tree, not the base's (`patch_from_head`): what its commits carry doesn't come twice. */
+  readonly fromHead?: boolean
   readonly index?: { readonly tree: string; readonly patch: WorkerBytes }
   /** Lets the files it was received into go, once taken in or not wanted: none where it holds none. */
   readonly release?: () => void
@@ -485,7 +494,17 @@ export interface WorkerAgentProcess {
    * worker that keeps them: settles once the host has it, or fails with git's words, to show.
    */
   readonly pushBranch?: (push: WorkerBranchPush) => Promise<void>
-  readonly readPatch: (baseTree: string, baseHead: string, folderId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
+  /**
+   * Its changes since `baseTree` and `baseHead`: its commits but what the workspace `holds` already, as the project's main
+   * a branch merged in, and its patch against its head's tree where that's a new commit (DEV-329).
+   */
+  readonly readPatch: (
+    baseTree: string,
+    baseHead: string,
+    folderId?: string,
+    captureIndex?: boolean,
+    holds?: ReadonlyArray<string>,
+  ) => Promise<WorkerPatch>
   /**
    * Its worker keeps it through a connection that drops, its helpers at work in it too, and no stream has it now: the
    * workspace takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
@@ -693,8 +712,17 @@ interface PendingSnapshot {
   readonly baseTree: string
   readonly folderId: string
   readonly captureIndex: boolean
+  /** It named commits it holds: the worker sends none where the workspace holds its head already. */
+  readonly holds: boolean
   /** Its patch, commits and, where asked, staged patch, as parts 0, 1 and 2, each received into a file of its own. */
-  transfer?: { readonly tree: string; readonly head: string; readonly indexTree?: string; readonly parts: ReceivingParts; finishing?: true }
+  transfer?: {
+    readonly tree: string
+    readonly head: string
+    readonly indexTree?: string
+    readonly fromHead: boolean
+    readonly parts: ReceivingParts
+    finishing?: true
+  }
 }
 
 interface Run {
@@ -1297,7 +1325,14 @@ export const makeAgentWorkerPool = (
       pending.transfer?.parts.discard()
       pending.result.reject(error)
     }
-    const readPatch = (current: Run, baseTree: string, baseHead: string, folderId = '', captureIndex = false): Promise<WorkerPatch> => {
+    const readPatch = (
+      current: Run,
+      baseTree: string,
+      baseHead: string,
+      folderId = '',
+      captureIndex = false,
+      holding?: ReadonlyArray<string>,
+    ): Promise<WorkerPatch> => {
       if (!ownsRun(current) || current.snapshot !== undefined || !objectId.test(baseTree) || !objectId.test(baseHead))
         return Promise.reject(new Error('The worker cannot check that folder now.'))
       const leasedHelper = current.managed.ownsCheckout(folderId)
@@ -1306,10 +1341,19 @@ export const makeAgentWorkerPool = (
       const result = deferred<WorkerPatch>()
       const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its folder changes.'), SNAPSHOT_TIMEOUT_MS)
       timer.unref()
-      current.snapshot = { result, timer, baseHead, baseTree, folderId, captureIndex }
+      const holds = heldFor(holding, baseHead)
+      current.snapshot = { result, timer, baseHead, baseTree, folderId, captureIndex, holds: holds.length > 0 }
       sendControl({
         case: 'snapshot',
-        value: create(AgentSnapshotRequestSchema, { runId: current.id, baseTree, baseHead, workspaceId: folderId, captureIndex }),
+        value: create(AgentSnapshotRequestSchema, {
+          runId: current.id,
+          baseTree,
+          baseHead,
+          workspaceId: folderId,
+          captureIndex,
+          holds,
+          patchFromHead: true,
+        }),
       })
       return result.promise
     }
@@ -1327,6 +1371,7 @@ export const makeAgentWorkerPool = (
             head: transfer.head,
             patch,
             commits,
+            ...(transfer.fromHead ? { fromHead: true } : {}),
             ...(transfer.indexTree === undefined || index === undefined ? {} : { index: { tree: transfer.indexTree, patch: index } }),
             release: transfer.parts.discard,
           })
@@ -1784,9 +1829,9 @@ export const makeAgentWorkerPool = (
             }
           : {}),
         startTerminal: (input) => current.managed.terminal(input),
-        readPatch: (baseTree, baseHead, folderId, captureIndex) => {
+        readPatch: (baseTree, baseHead, folderId, captureIndex, holds) => {
           if (captureIndex && !current.workspaceIndex) return Promise.reject(new Error('Update this worker to copy its staged files.'))
-          return readPatch(current, baseTree, baseHead, folderId, captureIndex)
+          return readPatch(current, baseTree, baseHead, folderId, captureIndex, holds)
         },
       }
     }
@@ -2519,7 +2564,7 @@ export const makeAgentWorkerPool = (
           const pending = current.snapshot
           if (pending === undefined) return fail(status.FAILED_PRECONDITION, 'There is no request for folder changes.')
           if (payload.case === 'snapshot') {
-            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem } = payload.value
+            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem, patchFromHead } = payload.value
             if (pending.transfer !== undefined) return fail(status.INVALID_ARGUMENT, 'The worker already sent its patch metadata.')
             if (payload.value.workspaceId !== pending.folderId)
               return fail(status.INVALID_ARGUMENT, 'The worker returned changes for a different repository.')
@@ -2539,7 +2584,7 @@ export const makeAgentWorkerPool = (
               !objectId.test(head) ||
               sha256.byteLength !== 32 ||
               commitsSha256.byteLength !== 32 ||
-              (head === pending.baseHead) !== (commitsSize === 0) ||
+              !commitsAgree(head, pending.baseHead, commitsSize, pending.holds) ||
               pending.captureIndex !== (index !== undefined) ||
               (index !== undefined &&
                 (!objectId.test(index.tree) ||
@@ -2562,7 +2607,7 @@ export const makeAgentWorkerPool = (
                 error instanceof Error ? error : new Error('The workspace couldn’t keep the worker’s changes.'),
               )
             }
-            pending.transfer = { tree, head, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
+            pending.transfer = { tree, head, fromHead: patchFromHead, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
             // Large changes have longer to arrive, at a slow link's pace.
             clearTimeout(pending.timer)
             pending.timer = setTimeout(
