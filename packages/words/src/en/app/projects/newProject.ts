@@ -36,7 +36,7 @@ const setupSide = {
   fresh: 'A new repository, on main',
   nameFirst: 'Name it first',
   chooseFresh: 'Choose where it goes…',
-  /** On another computer's home, where it goes is the home's usual place. */
+  /** On another computer's workspace, where it goes is the workspace's usual place. */
   freshOn: (home: string) => `Start it on ${home}`,
   connect: 'Connect',
   connectTracker: 'Connect a tracker',
@@ -46,7 +46,7 @@ const setupSide = {
   changeCloneWhere: 'Change: Where it’s cloned to',
   /** A folder’s button where there are several: it leaves this one out. */
   leaveOut: 'Leave out',
-  /** Under the way of taking a folder, on another computer’s home. */
+  /** Under the way of taking a folder, on another computer’s workspace. */
   folderNote: (home: string) => `On ${home}`,
   /** Where a host’s issues are: the repository or group. */
   issuesOn: (where: string) => `On ${where}`,
@@ -54,7 +54,7 @@ const setupSide = {
 
 /** The new project screen (features/newProject/NewProjectView.tsx). */
 const newProjectView = {
-  /** The kit's words, with the home's name and this computer's keys. */
+  /** The kit's words, with the workspace's name and this computer's keys. */
   page: (home: string, createKbd: string) => ({
     found: `On ${home}`,
     foundLike: (name: string) => `On ${home}, named like ${name}`,
@@ -64,7 +64,7 @@ const newProjectView = {
   }),
   access: 'Open Privacy & Security',
   chooseAnother: 'Choose another folder',
-  /** The repositories another computer's home found, to pick from. */
+  /** The repositories another computer's workspace found, to pick from. */
   onHome: (home: string) => ({
     label: `Repositories on ${home}`,
     find: `Find a repository on ${home}`,
@@ -78,7 +78,7 @@ const newProjectView = {
   signIn: 'Sign in',
 }
 
-/** Why a folder, a repository or a home couldn’t be taken (features/newProject/draft.ts). */
+/** Why a folder, a repository or a workspace couldn’t be taken (features/newProject/draft.ts). */
 const draft = {
   insideRepository: (name: string) => `That’s a folder inside ${name}. Add ${name} itself.`,
   notAFolder: (name: string) => `${name} isn’t a folder on this computer.`,

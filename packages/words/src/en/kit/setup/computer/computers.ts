@@ -1,4 +1,4 @@
-/* Settings › Computers: the home, its workers, and Althar Cloud. */
+/* Settings › Computers: the workspace, its workers, and Althar Cloud. */
 
 import { formats } from '../../../../formats'
 
@@ -21,10 +21,10 @@ interface Worker {
 /** Settings › Computers. */
 interface ComputersText {
   computers: string
-  home: string
-  /** Under the home's name: what a home is. */
-  homeLine: string
-  /** Over a worker opened out, as Home is over the home. */
+  workspace: string
+  /** Under the workspace's name: what a workspace is. */
+  workspaceLine: string
+  /** Over a worker opened out, as Home is over the workspace. */
   worker: string
   workers: string
   cloud: string
@@ -33,13 +33,13 @@ interface ComputersText {
   addLine: string
   reading: string
   state: Record<State, string>
-  /** In place of Offline, for one that has never connected to this home. */
+  /** In place of Offline, for one that has never connected to this workspace. */
   never: string
   /** Under where a worker stands: how busy it is against its number, or what is off. */
   stateLine: (worker: Worker) => string
   /** Over the tasks at work on it, opened out. */
   atWork: string
-  /** Its Agents at once, as the home's is, said of it. */
+  /** Its Agents at once, as the workspace's is, said of it. */
   atOnce: (name: string) => {
     note: (n: number, machine: { count: number; memory: number; cores: number }) => string
     mark: (machine: { count: number }) => string
@@ -104,7 +104,7 @@ interface ComputersText {
     checking: string
     notYet: string
   }
-  /** How many of the home's workers are connected. */
+  /** How many of the workspace's workers are connected. */
   connected: (connected: number, all: number) => string
   noWorkers: string
   remove: (name: string) => string
@@ -124,7 +124,7 @@ interface ComputersText {
   addTitle: (home: string) => string
   addNote: string
   steps: { listen: string; enroll: string; agents: string; start: string }
-  /** On a Linux home of its own: what differs, run there with althar-host. */
+  /** On a Linux workspace of its own: what differs, run there with althar-host. */
   hostSteps: { listen: string; enroll: string }
   addWaiting: string
   /** The drawing's worker, before there is one: set up by hand. */
@@ -135,13 +135,13 @@ interface ComputersText {
 
 const computers: ComputersText = {
   computers: 'Computers',
-  home: 'Home',
-  homeLine: 'Keeps your projects',
+  workspace: 'Workspace',
+  workspaceLine: 'Keeps your projects',
   worker: 'Worker',
   workers: 'Workers',
   cloud: 'Cloud',
   add: 'Add a worker',
-  addLine: 'A Linux computer this home runs tasks on',
+  addLine: 'A Linux computer this workspace runs tasks on',
   reading: 'Reading…',
   state: { working: 'At work', free: 'Free', unready: 'Not ready', full: 'Full', offline: 'Offline' },
   never: 'Never connected',
@@ -167,7 +167,7 @@ const computers: ComputersText = {
         return 'Out of memory or disk space'
       case 'offline': {
         const [held] = worker.tasks
-        return worker.stranded === true && held !== undefined ? `Went offline during ${held.title}` : 'Not connected to this home'
+        return worker.stranded === true && held !== undefined ? `Went offline during ${held.title}` : 'Not connected to this workspace'
       }
     }
   },
@@ -248,17 +248,17 @@ const computers: ComputersText = {
   cancel: 'Cancel',
   addTitle: (home) => `Add a worker to ${home}`,
   addNote:
-    'A worker is a Linux computer this home runs tasks on, several side by side. This home takes workers by its own certificates: set one up with Althar’s command line.',
+    'A worker is a Linux computer this workspace runs tasks on, several side by side. This workspace takes workers by its own certificates: set one up with Althar’s command line.',
   steps: {
-    listen: 'Let this home take workers, then restart Althar.',
+    listen: 'Let this workspace take workers, then restart Althar.',
     enroll: 'Enroll the worker’s certificate for each project it may work on.',
     agents: 'On the worker, sign in to the agent, install its ACP adapter, and say which project it works on.',
     start:
-      'Start the worker at a name the home’s certificate covers, with the home and worker IDs enrolling printed, and leave it running.',
+      'Start the worker at a name the workspace’s certificate covers, with the workspace and worker IDs enrolling printed, and leave it running.',
   },
   hostSteps: {
-    listen: 'On the home, let it take workers at a private address they reach, then restart it.',
-    enroll: 'On the home, enroll the worker’s certificate for each project it may work on, then read the home’s ID.',
+    listen: 'On the workspace, let it take workers at a private address they reach, then restart it.',
+    enroll: 'On the workspace, enroll the worker’s certificate for each project it may work on, then read the workspace’s ID.',
   },
   addWaiting: 'It shows here once it connects.',
   addNew: 'New worker',

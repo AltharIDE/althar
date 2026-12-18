@@ -31,12 +31,12 @@ export const general = {
   /** Said of an error with no words for it, where its home sent none either. */
   unsaid: 'Althar couldn’t do that.',
 
-  /** A home of another major version than this client: which of the two to update. */
+  /** A workspace of another major version than this client: which of the two to update. */
   version: {
-    /** The home says this client’s own version and refuses it all the same. */
-    split: 'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.',
-    newerHome: 'This home runs a newer Althar than this one. Update this one, then connect again.',
-    olderHome: 'This home runs an older Althar than this one. Update Althar on the home, then connect again.',
+    /** The workspace says this client’s own version and refuses it all the same. */
+    split: 'This workspace’s host and its runtime are different releases of Althar. Update Althar on the workspace, then connect again.',
+    newerWorkspace: 'This workspace runs a newer Althar than this one. Update this one, then connect again.',
+    olderWorkspace: 'This workspace runs an older Althar than this one. Update Althar on the workspace, then connect again.',
   },
 
   /** Files by their paths, five at most, the rest counted: a.ts, b.ts, c.ts, d.ts, e.ts and 2 more. */
@@ -47,17 +47,17 @@ export const general = {
   codes: {
     noClientVersion: (runtimeVersion: number) =>
       `This client didn’t say which API version it speaks; this runtime serves version ${runtimeVersion}.`,
-    homeLacks: 'This home runs an older Althar, without this yet. Update Althar on the home to use it.',
-    homeKeeps: 'This home doesn’t take that from a window on another computer yet.',
+    workspaceLacks: 'This workspace runs an older Althar, without this yet. Update Althar on the workspace to use it.',
+    workspaceKeeps: 'This workspace doesn’t take that from a window on another computer yet.',
     personRequired: {
-      socket: 'This home doesn’t take that from this connection yet.',
+      socket: 'This workspace doesn’t take that from this connection yet.',
       trackers: 'Connect or remove a tracker in the person’s own window.',
       unknown: undefined,
     },
     forbidden: {
-      admin: 'Pair and remove devices from a window over SSH, or on the home itself.',
-      goals: 'Set goals from Althar’s window on the home itself.',
-      network: 'This home’s HTTPS access is set on its host: run althar-host configure-network there.',
+      admin: 'Pair and remove devices from a window over SSH, or on the workspace itself.',
+      goals: 'Set goals from Althar’s window on the workspace itself.',
+      network: 'This workspace’s HTTPS access is set on its host: run althar-host configure-network there.',
       unknown: undefined,
     },
     /** Something looked at changed before the press: the branch, the task’s folder, or (unsaid which) the pull request. */
@@ -101,7 +101,7 @@ export const general = {
     /** `line` is the command that signs the account out. */
     signOutFailed: (line: string) => `Couldn't sign this account out. Try again, or run ${line} in Terminal.`,
     outwardUncertain: 'That may have gone through. Check on the host before trying again.',
-    /** A draft or changes that can’t change now, where the home doesn’t say where they stand. */
+    /** A draft or changes that can’t change now, where the workspace doesn’t say where they stand. */
     draftClosed: 'That issue draft can’t change now.',
     changesClosed: 'Those issue changes can’t change now.',
     reviewDraftClosed: 'That review draft can’t change now.',
@@ -125,7 +125,7 @@ export const general = {
     instructionsTooLong: (most: number) => `Instructions are at most ${number(most)} characters.`,
   },
 
-  /** What isn't there any more, by the noun the interface says; `thing` where the home doesn't say what. */
+  /** What isn't there any more, by the noun the interface says; `thing` where the workspace doesn't say what. */
   gone: {
     project: "That project isn't there any more.",
     task: "That task isn't there any more.",
@@ -148,18 +148,18 @@ export const general = {
     thing: "That thing isn't there any more.",
   },
 
-  /** What isn't there any more that is said its own way: what a home's workers and windows elsewhere ask of it, by its name where it has one. */
+  /** What isn't there any more that is said its own way: what a workspace's workers and windows elsewhere ask of it, by its name where it has one. */
   goneOwnWay: {
     remote: () => 'Its repositories have no remote to push to. Add one with git, then push again.',
     offered_model: () =>
       'No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.',
-    worker: () => 'This home has no such worker.',
-    project_here: () => 'That project isn’t on this home.',
+    worker: () => 'This workspace has no such worker.',
+    project_here: () => 'That project isn’t in this workspace.',
     worker_file: () => 'This worker file is unavailable.',
     task_file: (name: string) => `The task has no file at ${name}.`,
     terminal: (name: string) => `No terminal ${name}.`,
     picture: () => 'This picture isn’t kept here.',
-    snapshot: () => 'This workspace snapshot is unavailable.',
+    snapshot: () => 'This folder snapshot is unavailable.',
     preview: () => 'This worker preview connection is unavailable.',
   },
 
@@ -190,7 +190,7 @@ export const general = {
 
   /**
    * Why a task won't merge here, by why: in a few words, a couple of files by name. Where its default branch isn't on
-   * the home, the home says so itself, naming its computer as only it can (`missing`).
+   * the workspace, the workspace says so itself, naming its computer as only it can (`missing`).
    */
   cantMerge: {
     pull_request: () => 'The task has a pull request: merge it there.',
@@ -216,9 +216,9 @@ export const general = {
   },
 
   /** Why a task's work on its worker didn't reach its code host, by why, with the worker by its name; `said` is what git said there, led by a space, or nothing. */
-  notHome: {
-    // A home of the release before, which copied a task's work home.
-    unsent: (name: string) => `${name} hasn’t sent the task’s last work home yet. Try again in a moment.`,
+  notInWorkspace: {
+    // A workspace of the release before, which copied a task's work back.
+    unsent: (name: string) => `${name} hasn’t sent the task’s last work back yet. Try again in a moment.`,
     kept: (name: string) => `${name} isn’t connected, so the lead’s work there can’t be reached. Try again once it’s back.`,
     old: (name: string) => `${name} runs an older release, so the lead’s work there can’t be reached. Update it in Settings › Computers.`,
     sign_in: (name: string, said: string) =>

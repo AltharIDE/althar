@@ -86,7 +86,7 @@ export const boardRows = (projectId: string, deviceId: string, settled: number, 
     const columns = cached ? sql`v.view` : sql`w.path AS worktree, w.base_ref, w.base_commit`
     const joins = cached
       ? sql`LEFT JOIN board_card_views v ON v.task_id = k.id`
-      : sql`LEFT JOIN workspaces w ON w.id = (SELECT f.id FROM workspaces f JOIN repository_bindings fb ON fb.id = f.binding_id
+      : sql`LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id
           WHERE f.task_id = k.id AND f.device_id = ${deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)`
     const read = sql<BoardRow>`
       SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, ${columns} FROM tasks k ${joins}

@@ -69,6 +69,14 @@ jobs:
           name: desktop-e2e-${{ strategy.job-index }}
           path: apps/desktop/test-results
           retention-days: 7
+      # A test that failed and passed on its retry, or failed quarantined, fails no job, but its trace is what says why:
+      # only the traces of the attempts that failed (Playwright keeps no other), for the flaky issue's next reader.
+      - uses: actions/upload-artifact@v6
+        if: success() && hashFiles('apps/desktop/test-results/**/trace.zip') != ''
+        with:
+          name: desktop-e2e-traces-${{ strategy.job-index }}
+          path: apps/desktop/test-results/**/trace.zip
+          retention-days: 7
       # Tests that failed, then passed on their retry, filed as issues (packages/testing).
       - if: always()
         uses: ./.github/actions/flaky

@@ -116,7 +116,7 @@ describe('a quick plan changed before it starts', () => {
 })
 
 describe('what the loop dealt with, as the home shows it', () => {
-  it.live('keeps quota notices out of home and shows a step that went quiet', () =>
+  it.live('keeps quota notices out of workspace and shows a step that went quiet', () =>
     Effect.gen(function* () {
       const queries = yield* Queries
       const since = new Date(Date.now() - 1000).toISOString()

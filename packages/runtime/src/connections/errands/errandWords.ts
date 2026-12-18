@@ -1,12 +1,10 @@
 /**
- * What a task's card says of its open errands, in a few plain words
- * (DEV board cards): built from what Althar knows of each, its tool, its
- * waits and the pull request it acts on, never the record's own text. A
- * merge the person asked for reads "In the merge queue" or "Merges once
- * checks pass"; a wait the card's pull request chip and checks already say
- * reads nothing. Free text that still reaches the card, a tool or a wait
- * an agent named, is made plain: addresses become their
- * short form (#773) or go, "owner/repo branch" goes, and it keeps to one
+ * What a task's card in the coordinator's thread says of its open errands, in one plain line at most: built from what Althar
+ * knows of each, its tool, its waits and the pull request it acts on, never the record's own text. The board's card has no such
+ * line: its word carries where the task stands, and what stops a merge is said on the task's change card, beside Merge
+ * (`notMergedWords`). A merge the person asked for reads "In the merge queue" or "Merges once checks pass"; a wait the card's
+ * pull request chip and checks already say reads nothing, nor does a step only its tool's name could say. Free text that still
+ * reaches a card is made plain: addresses become their short form (#773) or go, "owner/repo branch" goes, and it keeps to one
  * short line, cut between words.
  *
  * The lead's own prompt keeps the full record (`errandLines`): this is the
@@ -14,6 +12,8 @@
  */
 
 import { type ChangeSummary, standingOf } from '@althar/contracts'
+
+import { knownWait, plainReason, stepWords, waitsWords } from './errandNotes'
 
 /** One open or paused errand's waiting step, as its records keep it. */
 export interface ErrandRecord {
@@ -28,7 +28,16 @@ export interface ErrandRecord {
    * queued, checks, automerge, merging, empty, wait. Absent until the line has read it.
    */
   readonly stands?: string | null | undefined
-  readonly waits: ReadonlyArray<{ readonly kind: string; readonly target: string }>
+  /** Why a merge can't go on, in a sentence for the person, as the line noted it with where it stands. */
+  readonly why?: string | null | undefined
+  /** Whether what it waits for of its task (a settled review, passing checks) has come; absent where it waits for nothing such. */
+  readonly due?: boolean | undefined
+  /** A step before it in its errand isn't a merge on its way (a tag, an approval, a merge held or stuck), so neither is this one. */
+  readonly blocked?: boolean | undefined
+  /** The step in a few plain words, as the agent that kept it put it, and its tool's arguments, where they name a tag. */
+  readonly says?: string | null | undefined
+  readonly request?: Readonly<Record<string, unknown>> | undefined
+  readonly waits: ReadonlyArray<{ readonly kind: string; readonly target: string; readonly says?: string | undefined }>
 }
 
 /** What the card already shows of a pull request: its chip names it, its foot says its checks. */
@@ -100,34 +109,8 @@ export const plainText = (text: string, most = LINE_MOST): string => {
   return oneLine(`${words.charAt(0).toUpperCase()}${words.slice(1)}`, most)
 }
 
-/** A wait's kind in words, where Althar knows it; else the kind made plain. */
-const waitWords = (kind: string): string => {
-  switch (kind) {
-    case 'checks':
-      return 'checks'
-    case 'review':
-    case 'approval':
-      return 'a review'
-    case 'merge_queue':
-      return 'the merge queue'
-    case 'merge_train':
-      return 'the merge train'
-    case 'merge_line':
-    case 'merge_in_flight':
-      return 'its turn to merge'
-    default:
-      return plainText(kind.replaceAll('_', ' ')).toLowerCase()
-  }
-}
-
-/** A tool's name as words to start a line with: publish_release → Publish release. */
-const toolWords = (tool: string): string => {
-  const words = tool
-    .replace(/^mcp__[^_]+__/, '')
-    .replaceAll('_', ' ')
-    .trim()
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
-}
+/** Tools whose steps Althar says in words of its own (`stepWords`); any other is said only as its agent put it, never by its name. */
+const SAID_TOOLS = new Set(['push_tag', 'approve_release_run', 'publish_release'])
 
 const sameUrl = (a: string, b: string) => a.replace(/\/+$/, '').toLowerCase() === b.replace(/\/+$/, '').toLowerCase()
 
@@ -179,6 +162,9 @@ const mergeLine = (errand: ErrandRecord, change: CardChange | undefined, named: 
       return `Merging${of}`
     case 'enqueue':
       return `Going into the ${queue}${of === '' ? '' : `:${of}`}`
+    // Landed: over, whoever its step's turn still has to say so to.
+    case 'merged':
+      return null
     case 'empty':
       return `No commits to merge${of}`
     case 'checks':
@@ -197,11 +183,49 @@ const mergeLine = (errand: ErrandRecord, change: CardChange | undefined, named: 
 }
 
 /** Where the merge line stands on a merge it carries on its own: waiting on checks, the queue, its turn, or merging. */
-const CARRIED = new Set(['queued', 'checks', 'automerge', 'merging', 'merge', 'auto', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
+const CARRIED = new Set([
+  'queued',
+  'checks',
+  'automerge',
+  'merging',
+  'merge',
+  'auto',
+  'enqueue',
+  'update',
+  'behind',
+  'ahead',
+  'wait',
+  'merged',
+])
+
+const standsGoing = (stands: string): boolean => CARRIED.has(stands)
 
 /**
- * Whether Althar carries a merge the person asked for of the card's own open pull request, with nothing in it theirs: not
- * on hold, its line waiting on checks, the queue or its turn, or merging, or not read yet; and nothing on the pull request
+ * Whether a kept merge goes on by itself: not on hold, what it waits for of its task come, no earlier step of its errand in
+ * the way, and the line waiting on checks, the queue or its turn, or merging, or not at it yet.
+ */
+export const mergeGoes = (errand: ErrandRecord): boolean =>
+  errand.tool === MERGE_TOOL &&
+  !errand.paused &&
+  errand.due !== false &&
+  errand.blocked !== true &&
+  (errand.stands == null || standsGoing(errand.stands))
+
+/**
+ * Why a kept merge of the pull request named (`#773`) can't go on, as its task's change card says it beside Merge: what holds
+ * it, or what the line found in its way. Null where it goes on, or where its card says what is missing already (a draft).
+ */
+export const notMergedWords = (errand: ErrandRecord, short: string): string | null => {
+  if (errand.tool !== MERGE_TOOL || mergeGoes(errand) || errand.blocked === true) return null
+  if (!errand.paused) return errand.why ?? null
+  const own = new RegExp(`(?:\\b(?:PR|MR|pull request) )?(?<![\\w#!])${short.replace(/[#!]/, '[#!]')}\\b`, 'g')
+  const why = plainReason(errand.reason ?? null).replace(own, 'it')
+  return why === '' ? 'Not merged: it’s on hold.' : `Not merged: ${why}.`
+}
+
+/**
+ * Whether Althar carries a merge the person asked for of the card's own open pull request, with nothing in it theirs: it
+ * goes on by itself (`mergeGoes`); and nothing on the pull request
  * itself before the person, whatever the line last read (it reads again only on its next sweep): its checks only running,
  * or its lead's commits going up on their own, or nothing at all. A conflict, a failed or cancelled check, a branch that
  * parted, or commits only the person pushes keep it theirs, as a pressed merge is held to the head they saw. Such a task is
@@ -213,47 +237,53 @@ export const carriesMerge = (errands: ReadonlyArray<ErrandRecord>, change: Chang
   standingOf(change).blockers.every((one) => one.kind === 'running' || one.kind === 'going') &&
   errands.some(
     (errand) =>
-      errand.tool === MERGE_TOOL &&
-      !errand.paused &&
+      mergeGoes(errand) &&
       // Its own pull request, by its address, or the task's, which is the card's (`task:<slug>`).
-      (sameUrl(errand.target, change.url) || errand.target.startsWith('task:')) &&
-      (errand.stands == null || CARRIED.has(errand.stands)),
+      (sameUrl(errand.target, change.url) || errand.target.startsWith('task:')),
   )
 
 /**
- * The card's line for each errand, from its records and the pull request the
- * card shows: nothing where it would only say what the chip and its checks
- * say, and never the same line twice. `queueShown` where the card's own word
- * says its pull request is in the merge queue already, as for one whose
- * steps are done (the window's `asMerging`).
+ * The one line a card has for its errands, or none: the merge of the pull request it shows first, then any other merge, then
+ * the next step kept after. Nothing where it would only say what the chip and its checks say, or only a tool's name could say
+ * it. `queueShown` where the card's own word says its pull request is in the merge queue already, as for one whose steps are
+ * done (the window's `asMerging`).
  */
 export const errandCardLines = (
   errands: ReadonlyArray<ErrandRecord>,
   change: CardChange | null,
   { queueShown = false }: { readonly queueShown?: boolean } = {},
 ): ReadonlyArray<string> => {
-  const lines = errands.flatMap((errand): ReadonlyArray<string> => {
-    const ours = change !== null && sameUrl(errand.target, change.url)
-    // Its own pull request goes unnamed, as the chip names it; another is named short, #773, and any other target not at all.
-    const named = ours ? '' : (shortOfUrl(errand.target) ?? '')
-    const found = ours ? change : undefined
-    if (errand.tool === MERGE_TOOL) {
-      const line = mergeLine(errand, found, named, queueShown)
-      return line === null ? [] : [line]
-    }
-    const tool = toolWords(errand.tool)
-    const what = named === '' ? tool : `${tool} ${named}`
-    if (errand.paused) return [plainText(`${what} on hold`)]
-    const waits = [...new Set(errand.waits.map((wait) => waitWords(wait.kind)).filter((words) => words !== ''))]
-    return [
-      plainText(
-        waits.length === 0
-          ? `${what} next`
-          : waits.length === 1 && waits[0] === 'checks'
-            ? `${what} once checks pass`
-            : `${what} waits for ${waits.join(' and ')}`,
-      ),
-    ]
-  })
-  return [...new Set(lines.filter((line) => line !== ''))]
+  // Its own pull request's, by its address, or its task's, while that names no pull request yet.
+  const isOurs = (errand: ErrandRecord) => change !== null && (sameUrl(errand.target, change.url) || errand.target.startsWith('task:'))
+  const rank = (errand: ErrandRecord) => (errand.tool !== MERGE_TOOL ? 2 : isOurs(errand) ? 0 : 1)
+  // One after a step that isn't done says nothing: that step does.
+  for (const errand of errands.filter((one) => one.tool !== MERGE_TOOL || one.blocked !== true).toSorted((a, b) => rank(a) - rank(b))) {
+    const stuck = isOurs(errand) && !errand.paused && !mergeGoes(errand) ? (errand.why ?? null) : null
+    const line =
+      stuck !== null
+        ? plainText(stuck.replace(/\.$/, ''))
+        : errand.tool === MERGE_TOOL
+          ? // Its own pull request goes unnamed, as the chip names it; another is named short, #773, and any other target not at all.
+            mergeLine(
+              errand,
+              isOurs(errand) ? (change ?? undefined) : undefined,
+              isOurs(errand) ? '' : (shortOfUrl(errand.target) ?? ''),
+              queueShown,
+            )
+          : otherLine(errand)
+    if (line !== null && line !== '') return [line]
+    // What the card shows of its own pull request says where its merge stands: no other line stands in for it.
+    if (errand.tool === MERGE_TOOL && isOurs(errand)) return []
+  }
+  return []
+}
+
+/** Any other step kept: what it does and what it waits for, in its agent's words or Althar's; nothing where neither has any. */
+const otherLine = (errand: ErrandRecord): string | null => {
+  if ((errand.says ?? '').trim() === '' && !SAID_TOOLS.has(errand.tool)) return null
+  const what = stepWords(errand)
+  if (errand.paused) return plainText(`${what} on hold`)
+  // A wait already over isn't said, nor one of a kind Althar has no words for.
+  const waits = errand.due === true ? '' : waitsWords({ ...errand, waits: errand.waits.filter(knownWait) })
+  return plainText(waits === '' ? `${what} next` : `${what} ${waits}`)
 }

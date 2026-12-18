@@ -17,7 +17,7 @@ import { withServices } from '../../../render'
 import { seenTheTour, toTheProject } from '../../../welcome'
 
 /*
- * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"): what was found,
+ * Bringing in other tools' work (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"): what was found,
  * as the kit's tiles show it, and the welcome's step that brings it in once the project is made, with nothing taken at
  * first and the welcome moving on at once.
  */

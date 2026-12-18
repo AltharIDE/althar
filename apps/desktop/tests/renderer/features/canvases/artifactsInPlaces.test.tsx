@@ -1,10 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { BoardCall, BoardSnapshot, BoardTask, CanvasSummary, ThreadItem } from '@althar/contracts'
 
-import { keys } from '../../../../src/renderer/data/reads'
+import { boardSnapshotOf } from '../../../../src/renderer/data/boards'
 import { lanesOf } from '../../../../src/renderer/features/board/lanes'
 import { askToOpen, takeAsked } from '../../../../src/renderer/features/canvases/opening'
 import { blocksOf } from '../../../../src/renderer/shared/thread/thread'
@@ -217,8 +217,9 @@ describe('an artifact in the thread that started it', () => {
 
 describe('an artifact’s own chat on the board', () => {
   const view = (snapshot: BoardSnapshot, client: ReturnType<typeof fakeClient>['client']) => {
+    // The board its store reads.
+    vi.mocked(client.getBoard).mockImplementation(async () => snapshot)
     const services = servicesFor(client)
-    services.cache.setQueryData(keys.board(PROJECT), snapshot)
     return render(
       <ServicesProvider value={services}>
         <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={vi.fn()} />
@@ -237,9 +238,11 @@ describe('an artifact’s own chat on the board', () => {
   it('asks on its tile once drawn, answered there at once and sent to its chat', async () => {
     const answerQuestion = vi.fn(async () => undefined)
     const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]), answerQuestion })
-    const services = servicesFor(client)
     const snapshot = board([chatOn('waiting')], [question])
-    services.cache.setQueryData(keys.board(PROJECT), snapshot)
+    vi.mocked(client.getBoard).mockImplementation(async () => snapshot)
+    const services = servicesFor(client)
+    // Its cards held in the store, as the board's screen holds them.
+    await act(() => services.synced.hold({ of: 'open', projectId: PROJECT }))
     render(
       <ServicesProvider value={services}>
         <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={vi.fn()} />
@@ -247,16 +250,20 @@ describe('an artifact’s own chat on the board', () => {
     )
     expect(await screen.findByText('Asks you')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Answer B' }))
-    expect(answerQuestion).toHaveBeenCalledWith({ attentionId: 'q_first', answers: { first: { values: ['b'] } } })
+    expect(answerQuestion).toHaveBeenCalledWith({
+      attentionId: 'q_first',
+      answers: { first: { values: ['b'] } },
+      commandId: expect.any(String),
+    })
     // At once, before the runtime says: its chat at work, its call gone.
-    const now = services.cache.getQueryData<BoardSnapshot>(keys.board(PROJECT))
+    const now = boardSnapshotOf(services.synced.screens.board(PROJECT).getSnapshot())
     expect(now?.tasks.find((one) => one.taskId === CHAT)?.phase).toBe('running')
     expect(now?.calls).toEqual([])
   })
 
   it('says so on its tile where the answer couldn’t go', async () => {
     const answerQuestion = vi.fn(async () => {
-      throw new Error('The home is offline.')
+      throw new Error('The workspace is offline.')
     })
     const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]), answerQuestion })
     view(board([chatOn('waiting')], [question]), client)
@@ -275,8 +282,9 @@ describe('an artifact’s own chat on the board', () => {
 
   const viewOf = (snapshot: BoardSnapshot, listCanvases: () => Promise<CanvasSummary[]>) => {
     const { client } = fakeClient({ listCanvases: vi.fn(listCanvases) })
+    // The board its store reads.
+    vi.mocked(client.getBoard).mockImplementation(async () => snapshot)
     const services = servicesFor(client)
-    services.cache.setQueryData(keys.board(PROJECT), snapshot)
     return render(
       <ServicesProvider value={services}>
         <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={vi.fn()} />

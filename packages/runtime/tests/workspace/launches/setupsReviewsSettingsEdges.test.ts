@@ -423,11 +423,11 @@ describe('settings an agent reads and changes', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  it.live('reads a home that takes no workers as it does, and a section by an old address of the Althar settings', () =>
+  it.live('reads a workspace that takes no workers as it does, and a section by an old address of the Althar settings', () =>
     Effect.gen(function* () {
       const { coordinator, turn } = yield* opened
       yield* turn(coordinator, 'news')
-      assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/computers' }), 'This home takes no workers.')
+      assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/computers' }), 'This workspace takes no workers.')
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -608,7 +608,7 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
       const sql = yield* SqlClient.SqlClient
       const { task, lead } = yield* taskIn(repository())
       yield* until(
-        sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${task.taskId}`,
+        sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
         (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
       )
       yield* onWorker(task.taskId)
@@ -617,16 +617,16 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
       assert.match(yield* callTool(lead, 'install_dependencies', {}), /^This task’s setup runs on its worker before the agent starts\./)
       assert.match(
         yield* callTool(lead, 'record_setup', { commands: ['bun install'], copy: ['.env'] }),
-        /^Recorded \S+'s setup for workers: every worker runs it before a later task's lead starts there\. The setup on the home stays as it was\. Files to copy aren’t taken to a worker: record them on the home\.$/,
+        /^Recorded \S+'s setup for workers: every worker runs it before a later task's lead starts there\. The setup on the workspace stays as it was\. Files to copy aren’t taken to a worker: record them on the workspace\.$/,
       )
       assert.match(
         yield* callTool(lead, 'record_setup', { commands: ['bun install'] }),
-        /^Recorded \S+'s setup for workers: every worker runs it before a later task's lead starts there\. The setup on the home stays as it was\.$/,
+        /^Recorded \S+'s setup for workers: every worker runs it before a later task's lead starts there\. The setup on the workspace stays as it was\.$/,
       )
       // Kept with it, though a worker's folder, its run's own there, closes without one yet.
       assert.match(
         yield* callTool(lead, 'record_setup', { commands: ['bun install'], teardown: ['docker compose down'] }),
-        /^Recorded \S+'s setup for workers: .+ The setup on the home stays as it was\. Its teardown is kept for workers, which don't run one yet\.$/,
+        /^Recorded \S+'s setup for workers: .+ The setup on the workspace stays as it was\. Its teardown is kept for workers, which don't run one yet\.$/,
       )
       assert.match(yield* callTool(lead, 'record_setup', { commands: [] }), /^Recorded that \S+ needs nothing more set up on a worker\.$/)
       const [kept] = yield* sql<{
@@ -640,7 +640,7 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task, lead } = yield* taskIn(repository())
-      yield* sql`UPDATE workspaces SET state = 'cleaned' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET state = 'cleaned' WHERE task_id = ${task.taskId}`
       assert.strictEqual(
         yield* callTool(lead, 'install_dependencies', {}),
         "The task's worktree isn't on this computer, so Althar can't set it up. Tell the person.",
@@ -657,7 +657,7 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task, lead } = yield* taskIn(repository())
-      yield* sql`UPDATE workspaces SET kind = 'checkout' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET kind = 'checkout' WHERE task_id = ${task.taskId}`
       assert.strictEqual(
         yield* callTool(lead, 'record_setup', { commands: ['make'] }),
         "The task works Local, in the person's own checkout, which they set up themselves: there is no setup to record from it.",
@@ -672,7 +672,7 @@ describe('a setup the person emptied', () => {
       const sql = yield* SqlClient.SqlClient
       const { project, task, lead } = yield* taskIn(repository())
       yield* until(
-        sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${task.taskId}`,
+        sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
         (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
       )
       const projects = yield* Projects

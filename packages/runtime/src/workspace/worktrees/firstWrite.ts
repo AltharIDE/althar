@@ -64,7 +64,7 @@ const unbranchedOf = (taskId: string) =>
     const instance = yield* Instance
     return yield* sql<Unbranched>`
       SELECT w.id, w.project_id, t.id AS thread_id, w.path, w.branch, w.base_commit, w.state
-      FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
       WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NULL
       ORDER BY b.created_at, b.rowid`
@@ -92,7 +92,7 @@ const changing = (taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
     const [one] = yield* sql<{ id: string }>`
-      SELECT id FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
+      SELECT id FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
         AND branched_at IS NOT NULL LIMIT 1`
     return one !== undefined
   })
@@ -106,7 +106,7 @@ const repositoriesOf = (ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const names = yield* sql<{ name: string }>`
-      SELECT b.display_name AS name FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+      SELECT b.display_name AS name FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.id IN ${sql.in(ids)} ORDER BY b.created_at, b.rowid`
     return repositoriesWords(names.map((one) => one.name))
   })
@@ -174,13 +174,13 @@ export const branchOnFirstWrite = (
       Effect.gen(function* () {
         const at = yield* timestamp
         for (const worktree of branched) {
-          const revision = yield* change('workspaces', worktree.id, { branchedAt: at, branch: worktree.name })
+          const revision = yield* change('folders', worktree.id, { branchedAt: at, branch: worktree.name })
           yield* fact({
             projectId: worktree.projectId,
-            aggregateType: 'workspace',
+            aggregateType: 'folder',
             aggregateId: worktree.id,
             revision,
-            type: 'workspace.branched',
+            type: 'folder.branched',
             // `later`: the task's work was on a branch already; `made`: as the task was made a change.
             payload: { from: null, to: worktree.name, ...(already ? { later: true } : {}), ...(made ? { made: true } : {}) },
             actorId: instance.systemId,

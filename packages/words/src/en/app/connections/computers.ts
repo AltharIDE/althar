@@ -1,4 +1,4 @@
-/* shared/computers: the home's workers, as Settings › Computers and the load popover show them. */
+/* shared/computers: the workspace's workers, as Settings › Computers and the load popover show them. */
 
 import { formats } from '../../../formats'
 
@@ -39,9 +39,9 @@ const workerCheck = {
   unsaid: (name: string) => `${name}’s release doesn’t say what its check found. Update it, then check again.`,
 }
 
-/** A worker that can't reach its home (workerReach). `name` is the worker, `home` its home, as the window names them. */
+/** A worker that can't reach its workspace (workerReach). `name` is the worker, `home` its workspace, as the window names them. */
 const workerReach = {
-  /** What an address of the home is, as the person knows it. */
+  /** What an address of the workspace is, as the person knows it. */
   via: { tailscale: 'Tailscale', local: 'Local network', ipv6: 'IPv6', name: 'Its name', internet: 'Internet' },
   /** What came back from an address, in a few words. */
   said: {
@@ -51,7 +51,7 @@ const workerReach = {
     noTailscale: (name: string) => `${name} isn’t on Tailscale`,
     noRoute: 'No way there',
     noName: 'Name not found',
-    notHome: 'Something else answers',
+    notInWorkspace: 'Something else answers',
     rejected: (name: string) => `Refused ${name}`,
     failed: 'Couldn’t try',
   },
@@ -62,14 +62,14 @@ const workerReach = {
     body: (home: string, machine: string) => `On ${home} and on ${machine}, signed in to the same tailnet. On ${machine}:`,
   },
   sameTailnetAs: (home: string, address: string) => `Signed in to the same tailnet as ${home}, which is on it already, at ${address}.`,
-  onHomesNetwork: (machine: string, home: string) => `Or put ${machine} on ${home}’s network`,
-  whereHomeIs: (network: string, home: string, address: string) => `${network}, where ${home} is at ${address}.`,
+  onWorkspacesNetwork: (machine: string, home: string) => `Or put ${machine} on ${home}’s network`,
+  whereWorkspaceIs: (network: string, home: string, address: string) => `${network}, where ${home} is at ${address}.`,
   sameTailnet: {
     title: 'Check both are in the same tailnet',
     body: (name: string, home: string, address: string) =>
       `Both are on Tailscale, but ${name} can’t reach ${home} at ${address}: Tailscale’s admin console should list both, and its access rules let ${name} reach ${home}.`,
   },
-  homeToo: {
+  workspaceToo: {
     title: (home: string) => `Run Tailscale on ${home} too`,
     body: (name: string) => `Signed in to the tailnet ${name} is on.`,
   },
@@ -78,7 +78,7 @@ const workerReach = {
   neverReached: (name: string, home: string) => `${name} has never reached ${home}`,
   cantReach: (name: string, home: string) => `${name} can’t reach ${home}`,
   rejected: {
-    /** `detail` is what the home said, where it did. */
+    /** `detail` is what the workspace said, where it did. */
     line: (home: string, host: string, name: string, detail: string | undefined) =>
       `${home} answered at ${host}, but didn’t take ${name}${detail === undefined ? '' : ` (${detail})`}.`,
     title: (name: string) => `Remove ${name}, then add it again`,
@@ -94,7 +94,7 @@ const workerReach = {
   notTaking: {
     line: (home: string) => `${home} is there, but Althar there isn’t taking workers.`,
     title: (home: string) => `Check Althar is running on ${home}`,
-    body: 'A home takes workers while it runs, on the port it gave them.',
+    body: 'A workspace takes workers while it runs, on the port it gave them.',
   },
   moved: {
     line: (home: string, before: string, now: string) => `${home} isn’t at ${before} any more: it’s at ${now} now, on another network.`,
@@ -110,11 +110,11 @@ const workerReach = {
   noLocalNetwork: (onTailscale: boolean) => `It’s ${onTailscale ? 'on Tailscale' : 'without Tailscale'}, and on no local network.`,
   anotherNetwork: (network: string, onTailscale: boolean) =>
     `It’s on another network, ${network}, ${onTailscale ? 'on Tailscale' : 'without Tailscale'}.`,
-  orOnHomesNetwork: (home: string) => `Or put it on ${home}’s network`,
+  orOnWorkspacesNetwork: (home: string) => `Or put it on ${home}’s network`,
   checkedAt: (time: string) => `Checked at ${time}`,
   elsewhere: {
-    title: (name: string) => `${name} belongs to another home now`,
-    line: (home: string) => `The computer at its SSH address was added to another home since, so it no longer connects to ${home}.`,
+    title: (name: string) => `${name} belongs to another workspace now`,
+    line: (home: string) => `The computer at its SSH address was added to another workspace since, so it no longer connects to ${home}.`,
     remove: (name: string) => `Remove ${name} here`,
     keeps: (home: string) => `${home} keeps it until you do.`,
   },
@@ -140,7 +140,7 @@ const workerReach = {
       way: (name: string) => `Update ${name}`,
       body: 'It updates itself within the hour, or the way it was set up, and connects once it has.',
     },
-    home: {
+    workspace: {
       title: (home: string) => `Althar on ${home} needs updating`,
       line: (name: string, home: string) => `${name} runs a newer Althar than ${home} can talk to.`,
       way: (home: string) => `Update Althar on ${home}`,
@@ -149,9 +149,9 @@ const workerReach = {
   },
   /** Under Never connected or Offline, on a worker's row. */
   row: {
-    elsewhere: 'Added to another home',
+    elsewhere: 'Added to another workspace',
     updateWorker: 'Update it to connect',
-    updateHome: (home: string) => `Update Althar on ${home} to connect`,
+    updateWorkspace: (home: string) => `Update Althar on ${home} to connect`,
     since: (time: string) => `Since ${time}`,
     sinceThen: (time: string, then: string) => `Since ${time} · ${then}`,
     cantReach: (home: string) => `Can’t reach ${home}`,

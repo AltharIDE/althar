@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
 
 /*
- * A self-signed TLS certificate for a home that phones reach directly, such as
+ * A self-signed TLS certificate for a workspace that phones reach directly, such as
  * This Mac on the same Wi-Fi. Nothing public vouches for it: a phone trusts it
  * by the key pin and the certificate its pairing code carries, so the key is
  * what stays. It is made once, valid into 2049, and kept with its key, so the
@@ -162,7 +162,7 @@ export const newKey = (): { readonly key: string; readonly publicKey: Buffer } =
   }
 }
 
-/** A new P-256 key, or the one kept, and a certificate for it naming the home's host names. */
+/** A new P-256 key, or the one kept, and a certificate for it naming the workspace's host names. */
 export const selfSignedCertificate = (name: string, hosts: ReadonlyArray<string>, now: number, keptKey?: string): SelfSigned => {
   const privateKey = keptKey === undefined ? generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey : createPrivateKey(keptKey)
   const key = keptKey ?? privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()

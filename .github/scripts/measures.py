@@ -6,8 +6,8 @@ that sleep on the real clock, the places that write a node attempt's, an attenti
 state or what an external link last saw, its forks that don't start by name through its registry of background work, its listeners on Live, the
 reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
 Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
-each other, the window's presses that still wait on an answer, the places the window and the command line decide by an
-error's words rather than its code, and the packages not yet moved into folders, whose
+each other, the window's presses that still wait on an answer, the window's decisions by a change's kind written out, the
+places the window and the command line decide by an error's words rather than its code, and the packages not yet moved into folders, whose
 structure tables are exempt (docs/decisions/foundations.md, "What CI gates" and "How the code is laid out").
 Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
 main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
@@ -68,26 +68,32 @@ UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(ST
 MADE = re.compile(r'\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+(%s)\b' % '|'.join(table for table in STATES if table != 'external_links'), re.I)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
 MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
-# The home's worker ledger, its own SQLite file (api/workerHome/store.ts), and an UPDATE of one of its tables with a
+# The workspace's worker ledger, its own SQLite file (api/workerWorkspace/store.ts), and an UPDATE of one of its tables with a
 # state, its attempts' and agent runs', by name or by a table given it as it is written (`${table}`).
-LEDGER = 'packages/runtime/src/api/workerHome/'
+LEDGER = 'packages/runtime/src/api/workerWorkspace/'
 LEDGER_UPDATE = re.compile(r'\bUPDATE\s+(?:diagnostic|project_attempt|agent_worker_run|\$\{\w+\})\s+SET\b(.*?)(?:\bWHERE\b|`)', re.S)
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# A decision by a change's kind written out in the window: its `aggregateType` compared, looked for among others or
+# switched on. What a change touches is the contract's one rule (`touches`, `collectionsTouched`), which the window asks.
+KIND_DECIDED = re.compile(
+    r'\baggregateType\s*[!=]==?|[!=]==?\s*[\w.?]*\baggregateType\b'
+    r'|\.(?:has|includes|indexOf)\(\s*[\w.?]*\baggregateType\s*\)'
+    r'|\bswitch\s*\(\s*[\w.?]*\baggregateType\s*\)')
 # A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
 WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\balthar/press-at-once\b')
 # The client's object of calls written by hand, in `connect`.
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
 PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
-# An error the home makes for a client itself; and where the runtime says its errors in words, and gives them their codes.
+# An error the workspace makes for a client itself; and where the runtime says its errors in words, and gives them their codes.
 API_ERROR = re.compile(r'\bnew\s+ApiError\(')
 EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
 # A runtime error words.ts says, by its tag: a case of its switches. ApiError, worded already, passes through as it is.
 WORDED_CASE = re.compile(r"\bcase\s+'([A-Z]\w*)'\s*:")
 # A tag errorCodes.ts gives a code: a case of what it makes of an error, or one of its lists of tags, comments apart.
 CODED_LIST = re.compile(r'\bconst\s+(?:BARE|CARRIED)\s*=\s*\[(.*?)\]', re.S)
-# The parts of the desktop app and the host that are the home's, and send its errors: the desktop's runtime process.
+# The parts of the desktop app and the host that are the workspace's, and send its errors: the desktop's runtime process.
 HOME_SIDE = ('apps/desktop/src/runtime', 'apps/host/src')
 # Each file and folder counted by name is named from the root, so the reorganization's mover rewrites it as it moves
 # (scripts/structure/move.ts).
@@ -285,10 +291,10 @@ def arguments(source, start):
     return source[start + 1:]
 
 
-def uncoded(sources, home=()):
-    """The ApiErrors the home makes with no code, and the runtime's errors it says in words that it gives none."""
+def uncoded(sources, workspace=()):
+    """The ApiErrors the workspace makes with no code, and the runtime's errors it says in words that it gives none."""
     made = 0
-    for source in [*sources.values(), *home]:
+    for source in [*sources.values(), *workspace]:
         # Strings and comments apart: `code` in words isn't a code given.
         bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
         made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))
@@ -390,6 +396,7 @@ def count(tree):
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
+    found['desktop-kinds-decided-by-hand'] = (sum(len(KIND_DECIDED.findall(source)) for source in tree.sources(WINDOW).values()), {})
     found['client-decisions-by-words'] = (sum(decisions(source) for folder in CLIENTS for source in tree.sources(folder).values()), {})
     unmoved = exempt(tree)
     found['structure-exempt-packages'] = (len(unmoved), {'packages': unmoved} if unmoved else {})

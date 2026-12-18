@@ -30,7 +30,7 @@ import { programOf } from '../../policy/rules/shellCommands'
  * kind so the app can keep to what the person wants told; and how many such
  * things wait, for the app's badge. Never for progress. What waits, and how
  * many things that is, is `waitingOn`'s (in contracts), the rule the board's
- * Needs you, the home, the edge and the tabs count by, over the cards the
+ * Needs you, the workspace, the edge and the tabs count by, over the cards the
  * card watcher keeps (Queries' `waiting`): so the badge, the menu bar and a
  * notification never say ready what the board shows under way, in its merge
  * queue or its checks running, and never leave out what is back in Needs
@@ -145,7 +145,7 @@ export class Nudges extends Context.Service<
         const found = new Map<string, Extract<NudgeEvent, { _tag: 'Nudge' }>>()
         const { tasks, calls } = yield* queries.waiting
         const on = waitingOn(tasks, calls)
-        // Each says its body in the home's words, and which sentence that is, so the app says it in its own (`NudgeCopy`).
+        // Each says its body in the workspace's words, and which sentence that is, so the app says it in its own (`NudgeCopy`).
         const nudge = (key: string, kind: NudgeKind, title: string, copy: NudgeCopy, threadId: string) =>
           found.set(key, { _tag: 'Nudge', kind, key, title, body: nudgeWords(copy), threadId, copy: nudgeCopyWire(copy) })
         for (const call of calls)
@@ -175,7 +175,7 @@ export class Nudges extends Context.Service<
       })
 
       /**
-       * Whether any work runs, as the home counts it: an agent on a task's
+       * Whether any work runs, as the workspace counts it: an agent on a task's
        * step, or on its way to one, a step held until a usage limit resets,
        * which starts again by itself, or a plan counting down to its start;
        * or an agent mid-turn on any thread, as when the person talks to a

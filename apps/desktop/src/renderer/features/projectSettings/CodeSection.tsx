@@ -20,7 +20,7 @@ import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { productBrand, productName } from '../../shared/words/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { serviceOfProduct } from '../connections/ways'
-import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
+import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { text as frontText, trackerIdOf, type Tracker } from '../project/front'
 import { useForkOffer } from '../repositories/ForkOffer'
 import { Repositories } from '../repositories/Repositories'
@@ -133,7 +133,7 @@ function ForkOfferNote({ offer: { offering, error, answer } }: { offer: ReturnTy
   )
 }
 
-/** Where a window on another computer's home can't show a part of this section: what isn't shown, and what still holds. */
+/** Where a window on another computer's workspace can't show a part of this section: what isn't shown, and what still holds. */
 const unshownText = {
   repositories: { icon: 'branch', title: w.unshownRepositories, line: farText('them') },
   trackers: { icon: 'plug', title: w.unshownTrackers, line: w.unshownTrackersLine(farText('them')) },
@@ -169,7 +169,7 @@ export function CodeSection({
   const repository = opened === null ? undefined : repositories.repositories?.find((one) => one.id === opened)
   if (repository !== undefined)
     return (
-      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+      <WorkspaceHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
         <Repositories
           model={repositories}
           connections={list}
@@ -184,12 +184,12 @@ export function CodeSection({
             },
           }}
         />
-      </HomeHolds>
+      </WorkspaceHolds>
     )
   return (
     <>
       <ForkOfferNote offer={offer} />
-      <HomeHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
+      <WorkspaceHolds changes={REPOSITORY_CHANGES} unshown={unshownText.repositories}>
         <Repositories
           model={repositories}
           connections={list}
@@ -197,8 +197,8 @@ export function CodeSection({
           onOpen={setOpened}
           {...(closed === undefined ? {} : { focused: closed })}
         />
-      </HomeHolds>
-      <HomeHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
+      </WorkspaceHolds>
+      <WorkspaceHolds reads={['GetProjectTracker']} unshown={unshownText.trackers}>
         <SettingGroup
           title={text.trackers}
           note={text.trackersNote}
@@ -255,7 +255,7 @@ export function CodeSection({
           )}
         </SettingGroup>
         <ArtifactsGroup projectId={projectId} />
-      </HomeHolds>
+      </WorkspaceHolds>
     </>
   )
 }

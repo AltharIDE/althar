@@ -9,7 +9,7 @@ import type { Queries } from './queries'
 /** How many days back a project's pulse reads, from the start of the day that many days ago: 26 weeks, and today. */
 export const PULSE_DAYS = 26 * 7
 
-/** A day as the home's clock has it, `YYYY-MM-DD`. */
+/** A day as the workspace's clock has it, `YYYY-MM-DD`. */
 const dayOf = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
 
 /** What a project's settings show of it that isn't a setting. */
@@ -17,7 +17,7 @@ export const projectSettingsReads = ({ run, onReaders }: QueriesKit) => {
   /**
    * When the project was made, and how many of its tasks merged each day since the start of the day `PULSE_DAYS` ago. A task
    * merged is one done (its `settled_at`, which the merge it was waiting for sets) with a pull request whose link's kept state
-   * is merged; one done by hand without one isn't. Days are counted here, not in SQL: the home's day is the runtime's own
+   * is merged; one done by hand without one isn't. Days are counted here, not in SQL: the workspace's day is the runtime's own
    * time zone, which SQLite's `localtime` may not read the same.
    */
   const pulse = (projectId: string) =>

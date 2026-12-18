@@ -54,7 +54,7 @@ import { addItem } from '../../../src/store/threads/threads'
 import { fakeConnectors, HOST, hosted, runtime, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
-/* Publication must serialize git and workspace updates with discovery of branches after a lead turn. */
+/* Publication must serialize git and folder updates with discovery of branches after a lead turn. */
 
 const git = (cwd: string, ...args: Array<string>) =>
   execFileSync('git', ['-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', ...args], { cwd })
@@ -152,8 +152,8 @@ const fixed = (working: string, bare: string, github: FakeService) =>
     )
     events.publish = emit
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
-    const path = workspace?.path ?? ''
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
+    const path = folder?.path ?? ''
     appendFileSync(join(path, 'timing.txt'), 'summed once\n')
     git(path, 'add', '-A')
     git(path, 'commit', '-q', '-m', FIX, '-m', 'Each snapshot added the task’s whole timing again.')
@@ -161,7 +161,7 @@ const fixed = (working: string, bare: string, github: FakeService) =>
   })
 
 describe('publication and branch discovery share the task git lock', () => {
-  it.live('keeps a delayed original turn from discovering the fresh branch before its workspace is updated', () => {
+  it.live('keeps a delayed original turn from discovering the fresh branch before its folder is updated', () => {
     gate.enabled = false
     gate.switched = false
     gate.followed = false
@@ -175,7 +175,7 @@ describe('publication and branch discovery share the task git lock', () => {
       const task = yield* fixed(working, bare, github)
       const sql = yield* SqlClient.SqlClient
       const [slug] = yield* sql<{ slug: string }>`
-        SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+        SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
       yield* addItem({ projectId: Schema.decodeUnknownSync(Ids.project.schema)(task.projectId), threadId: task.threadId }, 'step_result', {
         step: 'implement',
         summary: 'Fixed it.',
@@ -210,7 +210,7 @@ describe('publication and branch discovery share the task git lock', () => {
       )
       yield* Deferred.await(probeStarted)
       yield* Effect.yieldNow
-      assert.isFalse(probeAcquired, 'publication owns task git mutex while checkout and workspace row disagree')
+      assert.isFalse(probeAcquired, 'publication owns task git mutex while checkout and folder row disagree')
       gate.release!()
       yield* Fiber.join(probe)
       const progress = yield* until(
@@ -219,7 +219,7 @@ describe('publication and branch discovery share the task git lock', () => {
             changes: github.changes.length,
             runs: yield* sql`SELECT id,state,parameters FROM runs WHERE task_id=${task.taskId} ORDER BY created_at,rowid`,
             attention: yield* sql`SELECT kind,payload,state FROM attention_requests WHERE task_id=${task.taskId} AND state='open'`,
-            workspaces: yield* sql`SELECT path,branch,held_at FROM workspaces WHERE task_id=${task.taskId}`,
+            folders: yield* sql`SELECT path,branch,held_at FROM folders WHERE task_id=${task.taskId}`,
           }
         }),
         (value) => value.changes === 2 || value.attention.length > 0 || value.runs.at(-1)?.state === 'succeeded',
@@ -234,7 +234,7 @@ describe('publication and branch discovery share the task git lock', () => {
         (value) => value,
       )
       yield* (yield* Changes).exclusive(task.taskId, Effect.void)
-      const afterFollower = yield* sql`SELECT id,branch,state FROM workspaces WHERE task_id=${task.taskId}`
+      const afterFollower = yield* sql`SELECT id,branch,state FROM folders WHERE task_id=${task.taskId}`
       assert.lengthOf(afterFollower, 1, JSON.stringify(afterFollower))
       assert.strictEqual(afterFollower[0]?.branch, 'althar/add-a-retry-2')
       assert.strictEqual(afterFollower[0]?.state, 'ready')

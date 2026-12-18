@@ -4,6 +4,7 @@ import { chrome } from './chrome'
 import { composer } from './composer'
 import { coordinator } from './coordinator'
 import { dock } from './dock'
+import { files } from './files'
 import { foundations } from './foundations'
 import { home } from './home'
 import { lib } from './lib'
@@ -25,6 +26,7 @@ export const kit = {
   home,
   outputs,
   browser,
+  files,
   chrome,
   setup,
   screens,

@@ -72,7 +72,7 @@ export const BUILT_IN: Follows = {
   projects: ['project', 'card', 'task', 'run', 'provider_session', 'attention_request'],
   connections: ['connection', 'project'],
   rules: ['policy'],
-  cards: ['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'workspace'],
+  cards: ['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'folder'],
   automations: ['automation', 'automation_occurrence', 'attention_request'],
   offScreen: true,
   behind: false,

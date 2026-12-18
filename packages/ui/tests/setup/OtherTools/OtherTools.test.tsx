@@ -5,7 +5,7 @@ import { Brand } from '../../../src/foundations/brands/brands'
 import { OtherTools, type OtherToolTile } from '../../../src/setup/OtherTools/OtherTools'
 
 /*
- * What other tools left, a tile each (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"): a press
+ * What other tools left, a tile each (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"): a press
  * takes a whole tool or leaves it, its chevron opens what's in it to pick one by one, and Escape closes it.
  */
 
