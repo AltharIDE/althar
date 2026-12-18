@@ -722,6 +722,18 @@ fn enough_room(free: u64, needed: u64, what: &str) -> io::Result<()> {
     ))
 }
 
+/// The most commits a home names as holding (`AgentSnapshotRequest.holds`): its latest branches, not all it has.
+pub(crate) const MOST_HELD: usize = 64;
+
+/// What the home holds already, as it asks for a checkpoint (`AgentSnapshotRequest.holds`, `patch_from_head`): the
+/// commits it has with all their history, which the commits sent leave out, and whether it takes the patch against the
+/// head sent. An older home says neither, and takes everything since its base.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HomeHolds<'a> {
+    pub(crate) commits: &'a [String],
+    pub(crate) patch_from_head: bool,
+}
+
 /// A checkpoint, its parts in files of its scratch folder: they go with it once it is sent.
 pub(crate) struct WorkspacePatch {
     pub tree: String,
@@ -729,6 +741,8 @@ pub(crate) struct WorkspacePatch {
     pub patch: Written,
     pub commits: Written,
     pub index: Option<(String, Written)>,
+    /// Its patch is against its head's tree, as its home asked, not against the base.
+    pub from_head: bool,
     _scratch: TemporaryIndex,
 }
 
@@ -756,6 +770,10 @@ impl Drop for TemporaryIndex {
 }
 
 /// Build a binary patch without changing the provider's index or refs.
+///
+/// Its commits leave out what `home` holds, and where it asks, its patch is against the head's tree once the head is a
+/// new commit: a branch that merged its project's main in brings home the merge alone, not main's history again, in
+/// either part (DEV-329).
 pub(crate) async fn workspace_patch(
     directory: &Path,
     run_id: &str,
@@ -763,6 +781,7 @@ pub(crate) async fn workspace_patch(
     base_head: &str,
     capture_index: bool,
     limits: CheckpointLimits,
+    home: HomeHolds<'_>,
 ) -> io::Result<WorkspacePatch> {
     let object_id = |value: &str| {
         matches!(value.len(), 40 | 64)
@@ -883,9 +902,24 @@ pub(crate) async fn workspace_patch(
         .map_err(io::Error::other)?
         .trim()
         .to_owned();
+    // From its head's tree where the home takes it so and the head is new: what the commits carry, as a merge's, isn't
+    // sent twice.
+    let from_head = home.patch_from_head && head != base_head;
+    let head_tree = if from_head {
+        let found = run_git(directory, &["rev-parse", "--verify", &format!("{head}^{{tree}}")])
+            .await?
+            .trim()
+            .to_owned();
+        if !object_id(&found) || found.len() != head.len() {
+            return Err(invalid("Invalid worker checkout tree"));
+        }
+        Some(found)
+    } else {
+        None
+    };
     let patch = workspace_diff(
         checkpoint_git(),
-        base,
+        head_tree.as_deref().unwrap_or(base),
         &tree,
         &index.0.join("files.diff"),
         Part::Patch,
@@ -942,23 +976,42 @@ pub(crate) async fn workspace_patch(
         {
             return Err(invalid("Could not reference the worker's new commits"));
         }
-        let bundle = index.0.join("commits.bundle");
-        if !checkpoint_git()
-            .args(["bundle", "create"])
-            .arg(&bundle)
-            .arg(COMMITS_REF)
-            .arg(format!("^{base_head}"))
-            .status()
-            .await?
-            .success()
-        {
-            return Err(invalid("Could not package the worker's new commits"));
+        // Only what the home lacks: not its base, nor what it says it holds that this checkout has too, as the main
+        // branch a merge brought in.
+        let mut leave_out = vec![base_head.to_owned()];
+        leave_out.extend(held_here(checkpoint_git(), home.commits, head.len()).await?);
+        let not: Vec<String> = leave_out.iter().map(|commit| format!("^{commit}")).collect();
+        let counted = checkpoint_git()
+            .args(["rev-list", "--count", COMMITS_REF])
+            .args(&not)
+            .output()
+            .await?;
+        let count = String::from_utf8_lossy(&counted.stdout).trim().parse::<u64>();
+        if !counted.status.success() || count.is_err() {
+            return Err(invalid("Could not count the worker's new commits"));
         }
-        let size = fs::metadata(&bundle)?.len();
-        limits.check(Part::Commits, size)?;
-        Written {
-            path: Some(bundle),
-            size,
+        if count == Ok(0) {
+            // The home holds its head already, as where its lead moved to main itself: nothing to send.
+            Written::default()
+        } else {
+            let bundle = index.0.join("commits.bundle");
+            if !checkpoint_git()
+                .args(["bundle", "create"])
+                .arg(&bundle)
+                .arg(COMMITS_REF)
+                .args(&not)
+                .status()
+                .await?
+                .success()
+            {
+                return Err(invalid("Could not package the worker's new commits"));
+            }
+            let size = fs::metadata(&bundle)?.len();
+            limits.check(Part::Commits, size)?;
+            Written {
+                path: Some(bundle),
+                size,
+            }
         }
     };
     Ok(WorkspacePatch {
@@ -967,8 +1020,45 @@ pub(crate) async fn workspace_patch(
         patch,
         commits,
         index: staged,
+        from_head,
         _scratch: index,
     })
+}
+
+/// Of the commits the home says it holds, those this checkout has too, at most `MOST_HELD`: the rest it can't leave out
+/// of what it sends, and passes over.
+async fn held_here(mut git: Command, commits: &[String], length: usize) -> io::Result<Vec<String>> {
+    let named: Vec<&String> = commits
+        .iter()
+        .filter(|commit| commit.len() == length && crate::agent_history::object_id(commit))
+        .take(MOST_HELD)
+        .collect();
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut child = git
+        .args(["cat-file", "--batch-check=%(objecttype)"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| invalid("Could not ask Git which commits the worker has"))?;
+    let asked: String = named.iter().map(|commit| format!("{commit}\n")).collect();
+    tokio::io::AsyncWriteExt::write_all(&mut input, asked.as_bytes()).await?;
+    drop(input);
+    let output = child.wait_with_output().await?;
+    if !output.status.success() {
+        return Ok(Vec::new());
+    }
+    let types = String::from_utf8_lossy(&output.stdout);
+    Ok(named
+        .into_iter()
+        .zip(types.lines())
+        .filter(|(_, kind)| *kind == "commit")
+        .map(|(commit, _)| commit.clone())
+        .collect())
 }
 
 /// The patch from `base` to `tree`, written to `to`: none where they're the same.
