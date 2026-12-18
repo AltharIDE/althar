@@ -233,7 +233,7 @@ export const command = (
   env = process.env,
   git?: (args: ReadonlyArray<string>) => string,
   bun: RunsBun = (args, cwd, seconds) => {
-    const ran = spawnSync('bun', args, { cwd, stdio: 'inherit', timeout: seconds * 1000 })
+    const ran = spawnSync('bun', args, { cwd, stdio: 'inherit', timeout: Math.ceil(seconds * 1000) })
     return (ran.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? 'late' : ran.status
   },
   now = () => performance.now() / 1000,
