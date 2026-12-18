@@ -34,7 +34,7 @@ const free = (port: number) =>
   })
 
 /**
- * A free port for a server a test must name before it starts, as a home whose address is in its pairing codes, and may
+ * A free port for a server a test must name before it starts, as a workspace whose address is in its pairing codes, and may
  * start again on the same port. Never one the system hands out by itself (`ephemeralPorts`): a port it gave a listener on
  * port 0 and got back is soon given to another listener, or to a connection, before the test's server takes it, and that
  * server then fails to listen (#1488, #1114). Out of that range, only a server that names the port takes it.

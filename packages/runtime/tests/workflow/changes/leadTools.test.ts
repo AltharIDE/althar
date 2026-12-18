@@ -77,8 +77,8 @@ const withPullRequest = (working: string, opened = false) =>
       taskId,
     }
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-    return { lead, worktree: workspace?.path ?? '', taskId }
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+    return { lead, worktree: folder?.path ?? '', taskId }
   })
 
 /** Where a task stands. */
@@ -268,7 +268,7 @@ describe('a task’s pull request, as the person acts on it', () => {
       const changes = yield* Changes
       const sql = yield* SqlClient.SqlClient
       const [binding] = yield* sql<{ slug: string }>`
-        SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
+        SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${taskId}`
       const head = tip() ?? ''
       // It merges through its pull request, not here.
       const here = yield* Effect.flip(changes.mergeHere(taskId, [{ repository: binding?.slug ?? '', head }]))

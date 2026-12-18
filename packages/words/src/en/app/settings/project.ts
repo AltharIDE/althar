@@ -10,7 +10,7 @@ export const project = {
     label: 'Project settings',
     remove: 'Remove from Althar…',
     /**
-     * Each section, where a window on another computer's home can't show it: what isn't shown, and what still holds
+     * Each section, where a window on another computer's workspace can't show it: what isn't shown, and what still holds
      * there. `far` says that such a window can't show it yet.
      */
     unshown: {
@@ -69,7 +69,7 @@ export const project = {
     signIn: 'Sign in again',
     openOn: (product: string) => `Open on ${product}`,
     manage: 'Connections',
-    /* Where a window on another computer's home can't show a part of this section. */
+    /* Where a window on another computer's workspace can't show a part of this section. */
     unshownRepositories: (home: string) => `This project’s repositories stay on ${home} for now`,
     unshownTrackers: (home: string) => `This project’s tracker and artifacts stay on ${home} for now`,
     unshownTrackersLine: (far: string) => `${far} Its tasks there still use them.`,

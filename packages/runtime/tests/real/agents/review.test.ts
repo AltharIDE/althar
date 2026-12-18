@@ -92,7 +92,7 @@ const reviewed = (steps: { readonly agentId: string; readonly model: string }, d
       draft: true,
     })
     const [worktree] = yield* sql<{ path: string; baseCommit: string; baseRef: string }>`
-          SELECT path, base_commit, base_ref FROM workspaces WHERE task_id = ${task.taskId}`
+          SELECT path, base_commit, base_ref FROM folders WHERE task_id = ${task.taskId}`
     if (worktree === undefined) return assert.fail('no worktree')
     // Newer work lands on main, someone else's, and the branch brings it in: a review against where the task started would
     // read it as the task's.

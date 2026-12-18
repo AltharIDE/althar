@@ -22,7 +22,7 @@ For time-dependent reads that must not wake the runtime's background loops, obta
 
 For test folders, `realPath` canonicalizes an existing path (including Windows' short names), and `slashPath` formats paths for output that uses forward slashes on every OS. Use `removeTree` or `removeTreeSync` for recursive test cleanup: they retry Windows' transient busy/permission errors with Node's backoff, while persistent failures still fail the test. Stop processes using a folder before removing it.
 
-A server a test must name the port of before it starts, as a home whose address its pairing codes carry, takes `ownPort()`: a free port outside the range the system hands out by itself (`ephemeralPorts`), so no other listener on port 0 and no outgoing connection is given it in the meantime, and the same port is there again when the server restarts. Never a port taken by listening on port 0 and closing: the system soon gives that one out again.
+A server a test must name the port of before it starts, as a workspace whose address its pairing codes carry, takes `ownPort()`: a free port outside the range the system hands out by itself (`ephemeralPorts`), so no other listener on port 0 and no outgoing connection is given it in the meantime, and the same port is there again when the server restarts. Never a port taken by listening on port 0 and closing: the system soon gives that one out again.
 
 In CI the settings add `retry: 1` and the reporters `default`, `github-actions` and `@althar/testing/reporter`. A command that names its own reporters names this one too (`--reporter=@althar/testing/reporter`). Playwright takes `@althar/testing/playwright` as a reporter, with `retries: 1` in CI.
 

@@ -103,6 +103,8 @@ export interface MarkdownFile {
   readonly folder: string
   /** Draws an image the file names, by its path from the top of its repository; without it, an image's words stand in. */
   readonly image?: (image: { readonly path: string; readonly alt: string; readonly title?: string; readonly width?: string }) => ReactNode
+  /** Draws an image its words carry whole, as a `data:` address; without it, the image's words stand in. */
+  readonly carried?: (image: { readonly url: string; readonly alt: string }) => ReactNode
   /** Opens a file the file links to, by its path from the top of its repository; without it, such a link is only its words. */
   readonly open?: (path: string) => void
 }
@@ -637,6 +639,7 @@ function FileLink({ href, title, children }: { href: string; title: string | und
 /** An image the file names beside it, as the host draws it; otherwise its words. */
 function Picture({ href, alt, title, width }: { href: string; alt: string; title: string | undefined; width?: string | undefined }) {
   const file = useContext(FileContext)
+  if (file?.carried !== undefined && /^data:image\//i.test(href)) return <>{file.carried({ url: href, alt })}</>
   const path = file?.image === undefined || !isRelative(href) ? null : resolvePath(file.folder, href)
   if (path === null || file?.image === undefined) return alt
   return <>{file.image({ path, alt, ...(title === undefined ? {} : { title }), ...(width === undefined ? {} : { width }) })}</>

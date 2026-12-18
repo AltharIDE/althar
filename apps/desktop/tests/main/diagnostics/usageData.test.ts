@@ -84,11 +84,11 @@ describe('what usage data may carry', () => {
     ).toEqual({ name: 'task_first_turn_finished', properties: { agent: 'other', outcome: 'failed' } })
   })
 
-  it('keeps connection outcomes without carrying home or worker details', () => {
+  it('keeps connection outcomes without carrying workspace or worker details', () => {
     expect(
       usageEventOf({
         name: 'home_connection',
-        properties: { transport: 'ssh', outcome: 'failed', address: 'me@private.test', problem: 'bad key', homeId: 'private-home' },
+        properties: { transport: 'ssh', outcome: 'failed', address: 'me@private.test', problem: 'bad key', workspaceId: 'private-home' },
       }),
     ).toEqual({ name: 'home_connection', properties: { transport: 'ssh', outcome: 'failed' } })
     expect(

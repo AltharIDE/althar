@@ -28,6 +28,8 @@ export interface Windows {
   readonly burst: (at: number, method: string, payloads: ReadonlyArray<unknown>) => Effect.Effect<Answer>
   /** What each window read and heard since it was last reset, and reset, where asked. */
   readonly stats: (reset: boolean) => Effect.Effect<ReadonlyArray<WindowStats>>
+  /** Every window still, hearing the feed but reading nothing again for it, or reading again. */
+  readonly still: (still: boolean) => Effect.Effect<void>
 }
 
 /** The window's code, bundled as one file a worker can run: Bun builds it as the run starts. */
@@ -93,5 +95,6 @@ export const openWindows = (setups: ReadonlyArray<WindowSetup>) =>
         Effect.promise(() => at(index).ask({ op: 'call', id: 0, method, payload, ...(want === undefined ? {} : { want }) })),
       burst: (index, method, payloads) => Effect.promise(() => at(index).ask({ op: 'burst', id: 0, method, payloads })),
       stats: (reset) => Effect.promise(() => Promise.all(made.map(async (one) => (await one.ask({ op: 'stats', id: 0, reset })).stats!))),
+      still: (still) => Effect.promise(() => Promise.all(made.map((one) => one.ask({ op: 'still', id: 0, still })))).pipe(Effect.asVoid),
     } satisfies Windows
   })

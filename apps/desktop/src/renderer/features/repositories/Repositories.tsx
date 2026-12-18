@@ -13,7 +13,7 @@ import { PartPending, pendingText } from '../../shared/window/Pending'
 import { productBrand } from '../../shared/words/products'
 import type { WorkTowardModel } from '../../shared/repositories/useWorkToward'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
-import { useHomeName } from '../homes/useHomes'
+import { useWorkspaceName } from '../workspaces/useWorkspaces'
 import { HEADING, projectSectionText } from '../projectSettings/sections'
 import { CloneInto } from './CloneInto'
 import { RepositoryPage } from './RepositoryPage'
@@ -27,7 +27,7 @@ import type { RepositoriesModel } from './useRepositories'
  * work goes to is connected, or signed in to again, over the page, as the section connects a tracker.
  */
 
-/** Where a clone is, said of the home a window on another computer is on: on runner-1, not this Mac. */
+/** Where a clone is, said of the workspace a window on another computer is on: on runner-1, not this Mac. */
 export const placeOf = (home: { readonly remote: boolean; readonly name: string }) => (home.remote ? home.name : device.this)
 
 export const text = words.app.connections.repositories
@@ -113,7 +113,7 @@ export function Repositories({
   /** A repository's own page, open in place of the section's: which, the branch new tasks work toward, and the way back. */
   opened?: { readonly id: string; readonly toward: WorkTowardModel; readonly onBack: () => void }
 }) {
-  const home = useHomeName()
+  const home = useWorkspaceName()
   // A repository being chosen to clone into it.
   const [cloning, setCloning] = useState(false)
   const repositories = model.repositories

@@ -9,7 +9,7 @@ import { Effect, Exit } from 'effect'
 import { start } from './editors'
 
 /*
- * The device outside a Flatpak (docs/architecture/02): a Flatpak's home is a
+ * The device outside a Flatpak (docs/architecture/02): a Flatpak's workspace is a
  * fresh empty one, so the person's own agents and editors are not in it. The
  * app's manifest lets it talk to org.freedesktop.Flatpak, and through
  * `flatpak-spawn --host` they are found and run where they are installed —
@@ -61,7 +61,7 @@ const FROM_THE_EXECUTOR = [
   'GIT_CONFIG_KEY_2',
   'GIT_CONFIG_VALUE_2',
   'GIT_TERMINAL_PROMPT',
-  // The agents after the first three: each one's home, and what its launch sets to keep it asking, off its own and the repository's settings, and not updating itself.
+  // The agents after the first three: each one's workspace, and what its launch sets to keep it asking, off its own and the repository's settings, and not updating itself.
   'COPILOT_HOME',
   'COPILOT_AUTO_UPDATE',
   'COPILOT_DISABLE_LOGIN_SHELL_ENV',
