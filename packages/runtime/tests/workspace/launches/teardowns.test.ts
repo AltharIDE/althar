@@ -76,7 +76,7 @@ const setUpOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
@@ -87,7 +87,7 @@ const finish = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const at = new Date(Date.now() - 7 * 86_400_000).toISOString()
-    yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${taskId}`
+    yield* sql`UPDATE folders SET branched_at = ${at} WHERE task_id = ${taskId}`
     yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at} WHERE id = ${taskId}`
     yield* (yield* FolderCleanup).sweep
   })
@@ -97,7 +97,7 @@ const worktreesOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{ id: string; name: string | null; path: string; kind: string | null; state: string }>`
-      SELECT id, name, path, kind, state FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+      SELECT id, name, path, kind, state FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 /** The person moves the task, or one change of it, between a worktree and Local. */
@@ -231,7 +231,7 @@ describe('a stack the task’s other changes still work beside', () => {
       assert.include(yield* callTool(lead, 'join_changes', { change: 'Lane heights' }), 'Kept “Lane heights” together')
       assert.isFalse(existsSync(heights?.path ?? ''))
       assert.deepStrictEqual(tally(file), [])
-      assert.include(yield* callTool(lead, 'remove_part', { part: 'workspace', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
+      assert.include(yield* callTool(lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
       assert.isFalse(existsSync(docs?.path ?? ''))
       assert.deepStrictEqual(tally(file), [])
 

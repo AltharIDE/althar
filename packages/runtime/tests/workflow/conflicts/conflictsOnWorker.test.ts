@@ -16,7 +16,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
-import { prepareWorkerRefs } from '../../../src/api/workerHome/workerWorkspace'
+import { prepareWorkerRefs } from '../../../src/api/workerWorkspace/workerFolder'
 import { ask, cantOf, cards, git, mergeHere, moveMainOn, rounds, titled, worktreeOf } from '../../support/conflictsSupport'
 import { fakeConnectors, notices, runtime, until } from '../../support/support'
 import { pushedFrom, withOrigin, type WorkerPush } from '../../support/workerPushes'
@@ -24,11 +24,11 @@ import { pushedFrom, withOrigin, type WorkerPush } from '../../support/workerPus
 /*
  * A task on a worker, its lead asked to bring its branch up to date with
  * main, by the person's Resolve now or unasked, and fetching a branch for
- * itself. Its checkout there shares none of the home's refs, as a worker's
+ * itself. Its checkout there shares none of the workspace's refs, as a worker's
  * doesn't: what the lead is to merge, and what it fetched, is brought there
- * from the home, a bundle of only what the checkout lacks, as its start was;
+ * from the workspace, a bundle of only what the checkout lacks, as its start was;
  * and what it merged the worker pushes from there, to the project's remote,
- * and the home takes, before Althar looks at the branch.
+ * and the workspace takes, before Althar looks at the branch.
  */
 
 const workerId = 'wrk_' + '6'.repeat(32)
@@ -48,10 +48,10 @@ const ready: ProjectWorker = {
 }
 
 /**
- * A worker as the home reaches it: the task's checkout there a repository of its own, made from the home's copy of the
- * task as a start sends it, with none of the home's refs; refs brought into it from a bundle the home makes, at once
- * where its folder is open, else as it next opens; and what the lead did there pushed from there as the home asks, its
- * checkout the task's own copy of it. A lead's tool brings nothing of it home.
+ * A worker as the workspace reaches it: the task's checkout there a repository of its own, made from the workspace's copy of the
+ * task as a start sends it, with none of the workspace's refs; refs brought into it from a bundle the workspace makes, at once
+ * where its folder is open, else as it next opens; and what the lead did there pushed from there as the workspace asks, its
+ * checkout the task's own copy of it. A lead's tool brings nothing of it back.
  */
 const worker = (
   lead: Script,
@@ -79,7 +79,7 @@ const worker = (
     list: () => [ready],
     open: (input) =>
       Effect.gen(function* () {
-        // Sent the home's copy of the task, as its start is: its commit and history, and none of the home's refs.
+        // Sent the workspace's copy of the task, as its start is: its commit and history, and none of the workspace's refs.
         const there = realPath(mkdtempSync(join(tmpdir(), 'althar-worker-checkout-')))
         git(there, 'init', '-q')
         git(there, 'fetch', '-q', input.worktree, 'HEAD')
@@ -129,7 +129,7 @@ const worker = (
           )
         return checkout === undefined ? Effect.succeed('here' as const) : pushedFrom(checkout, input)
       }),
-    // Connected: its agent runs there, whether or not what it did can come home.
+    // Connected: its agent runs there, whether or not what it did can come back.
     enrolled: () => [{ workerId, connected: true, busy: false, providers: [], projectIds: [] }],
   }
   return { platform, took, checkout: () => checkout }
@@ -173,34 +173,37 @@ const onWorker = (working: string, resolveConflicts: boolean) =>
   })
 
 describe('a task on a worker bringing its branch up to date', () => {
-  it.live('has main brought to its checkout there when it is asked unasked to merge it, and what it merged looked at at home', () => {
-    const { working, origin } = withOrigin()
-    const lead = script({ lead: [[{ merge: 'main' }]] })
-    const { platform, took, checkout } = worker(lead)
-    return Effect.gen(function* () {
-      const { taskId, threadId } = yield* onWorker(working, true)
-      moveMainOn(working)
-      const main = git(working, 'rev-parse', 'main')
-      assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
-      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt')
-      // Brought as the lead's folder there opened, before it was asked: main, at the commit the home has it at.
-      assert.deepStrictEqual(took, [`refs/heads/main ${main}`])
-      assert.strictEqual(git(checkout() ?? '', 'rev-parse', 'main'), main)
-      // Its merge went up from there to Althar's own ref and came into the home's copy, and is what Althar looked at: one round,
-      // resolved the first time. The branch itself goes up from the home's copy, as a task's here does.
-      const { path } = yield* worktreeOf(taskId)
-      const merged = git(checkout() ?? '', 'rev-parse', 'HEAD')
-      assert.strictEqual(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/althar'), '')
-      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), merged)
-      assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
-      assert.deepStrictEqual(
-        (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
-        [['resolved', 1]],
-      )
-      assert.isFalse((yield* notices(threadId)).some((notice) => notice.title?.includes('couldn’t bring') === true))
-      played(lead)
-    }).pipe(Effect.provide(onRuntime(platform)))
-  })
+  it.live(
+    'has main brought to its checkout there when it is asked unasked to merge it, and what it merged looked at on the workspace',
+    () => {
+      const { working, origin } = withOrigin()
+      const lead = script({ lead: [[{ merge: 'main' }]] })
+      const { platform, took, checkout } = worker(lead)
+      return Effect.gen(function* () {
+        const { taskId, threadId } = yield* onWorker(working, true)
+        moveMainOn(working)
+        const main = git(working, 'rev-parse', 'main')
+        assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
+        yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt')
+        // Brought as the lead's folder there opened, before it was asked: main, at the commit the workspace has it at.
+        assert.deepStrictEqual(took, [`refs/heads/main ${main}`])
+        assert.strictEqual(git(checkout() ?? '', 'rev-parse', 'main'), main)
+        // Its merge went up from there to Althar's own ref and came into the workspace's copy, and is what Althar looked at: one round,
+        // resolved the first time. The branch itself goes up from the workspace's copy, as a task's here does.
+        const { path } = yield* worktreeOf(taskId)
+        const merged = git(checkout() ?? '', 'rev-parse', 'HEAD')
+        assert.strictEqual(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/althar'), '')
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), merged)
+        assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
+        assert.deepStrictEqual(
+          (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
+          [['resolved', 1]],
+        )
+        assert.isFalse((yield* notices(threadId)).some((notice) => notice.title?.includes('couldn’t bring') === true))
+        played(lead)
+      }).pipe(Effect.provide(onRuntime(platform)))
+    },
+  )
 
   it.live('has main brought there too when the person presses Resolve now', () => {
     const { working } = withOrigin()
@@ -222,8 +225,8 @@ describe('a task on a worker bringing its branch up to date', () => {
     }).pipe(Effect.provide(onRuntime(platform)))
   })
 
-  it.live('has a branch its lead fetches brought to its checkout there, as the home fetched it', () => {
-    // The project's remote, with a branch the task's lead wants and the home doesn't have yet.
+  it.live('has a branch its lead fetches brought to its checkout there, as the workspace fetched it', () => {
+    // The project's remote, with a branch the task's lead wants and the workspace doesn't have yet.
     const { working, origin } = withOrigin()
     const lead = script({ lead: [[{ call: 'fetch_from_remote', input: { branch: 'feature/rates' } }]] })
     const { platform, took, checkout } = worker(lead)
@@ -275,7 +278,7 @@ describe('a task on a worker bringing its branch up to date', () => {
     }).pipe(Effect.provide(onRuntime(platform)))
   })
 
-  // As #1380's did: its lead merged main on the worker, its work couldn't come home, and the lead was asked again and again,
+  // As #1380's did: its lead merged main on the worker, its work couldn't come back, and the lead was asked again and again,
   // each round failing, for work it had done.
   it.live('waits for the lead’s work on the worker to go up, said once, never asking it again, and settles once it has', () => {
     const { working } = withOrigin()
@@ -289,7 +292,7 @@ describe('a task on a worker bringing its branch up to date', () => {
       assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
       // Its lead asked, the worker drops out: what it merges there can't go up.
       pushes.now = 'fail'
-      // The home's copy has a merge of main of its own, made once the lead's folder opened there: it passes, but it isn't the
+      // The workspace's copy has a merge of main of its own, made once the lead's folder opened there: it passes, but it isn't the
       // branch as the worker has it.
       const { path } = yield* worktreeOf(taskId)
       yield* until(
@@ -303,7 +306,7 @@ describe('a task on a worker bringing its branch up to date', () => {
       const waits = (yield* notices(threadId)).filter((notice) => notice.title === waiting)
       assert.lengthOf(waits, 1)
       assert.include(waits[0]?.description, 'hermes-box isn’t connected.')
-      // Nothing settled on the home's copy, and its card says why, not that it is being resolved.
+      // Nothing settled on the workspace's copy, and its card says why, not that it is being resolved.
       assert.deepStrictEqual(
         (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
         [['resolving', 1]],
@@ -320,7 +323,7 @@ describe('a task on a worker bringing its branch up to date', () => {
         1,
       )
       assert.isFalse((yield* notices(threadId)).some((notice) => notice.title?.includes('trying once more') === true))
-      // Back: its work goes up and into the home's copy, which keeps its own merge aside, and the round is settled on the
+      // Back: its work goes up and into the workspace's copy, which keeps its own merge aside, and the round is settled on the
       // lead's at the next look.
       pushes.now = 'go'
       yield* (yield* Changes).resolveNow({ taskId }, true)
@@ -364,9 +367,9 @@ describe('a task on a worker bringing its branch up to date', () => {
         yield* Deferred.succeed(hold, undefined)
         pushes.hold = undefined
         yield* until(unchecked(), ([why]) => why?.startsWith(waiting) === true, 'its card saying again that the round waits')
-        // Back: its work comes home at the next look for it, and the round is settled on the lead's merge, with nothing pressed.
+        // Back: its work comes back at the next look for it, and the round is settled on the lead's merge, with nothing pressed.
         pushes.now = 'go'
-        yield* (yield* Background).tick('Changes.workComesHome')
+        yield* (yield* Background).tick('Changes.workComesBack')
         // Settled by that look, not a later one.
         assert.deepStrictEqual(
           (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
@@ -381,8 +384,8 @@ describe('a task on a worker bringing its branch up to date', () => {
           [['resolved', 1]],
         )
         yield* until(
-          Effect.map(cards(projectId), ([card]) => [card?.conflictUnchecked, card?.notHome]),
-          ([why, notHome]) => why === undefined && notHome === undefined,
+          Effect.map(cards(projectId), ([card]) => [card?.conflictUnchecked, card?.notInWorkspace]),
+          ([why, notInWorkspace]) => why === undefined && notInWorkspace === undefined,
           'its card saying nothing of its worker',
         )
         played(lead)

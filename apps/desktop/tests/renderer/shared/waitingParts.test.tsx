@@ -97,7 +97,7 @@ describe('what runs, and what waits', () => {
     const url = workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32))
     const [row] = pillOf([], [{ ...run, url, workerId, shown: 'hermes-box:5173' }], NOW)
     expect(row).toMatchObject({ url: 'hermes-box:5173', on: 'Linux worker 333333' })
-    // An older home doesn't say: its link says it is a preview.
+    // An older workspace doesn't say: its link says it is a preview.
     const [older] = pillOf([], [{ ...run, url, workerId }], NOW)
     expect(older).toMatchObject({ url: 'preview' })
   })

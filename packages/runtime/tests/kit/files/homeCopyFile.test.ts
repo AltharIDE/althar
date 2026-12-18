@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { homeCopyFile } from '../../../src/kit/files/homeCopyFile'
 import { workerTestDirectory as temporary } from '../../support/workerTestFiles'
 
-describe('a worker task’s file, read from the home’s copy', () => {
+describe('a worker task’s file, read from the workspace’s copy', () => {
   it('reads what the worker would send, and nothing beyond the folder', async () => {
     const root = temporary()
     const folder = join(root, 'task')

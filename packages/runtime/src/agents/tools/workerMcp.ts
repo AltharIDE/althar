@@ -39,7 +39,7 @@ const bodyOf = async (request: IncomingMessage) => {
   return Uint8Array.from(Buffer.concat(chunks, size))
 }
 
-/** The worker sees a session capability, and the selected MCP server's credential stays on the home. */
+/** The worker sees a session capability, and the selected MCP server's credential stays on the workspace. */
 export const workerMcpMounts = () => {
   const mounts = new Map<string, Mount>()
   return {

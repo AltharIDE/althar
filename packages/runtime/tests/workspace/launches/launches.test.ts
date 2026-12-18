@@ -634,7 +634,7 @@ describe('what a project runs', () => {
       )
       yield* sql`DELETE FROM runnables WHERE name = 'Kit B'`
       // Once its worktree went, Althar starting drops what its task kept, and nothing of a task still at work.
-      yield* sql`UPDATE workspaces SET state = 'cleaned' WHERE task_id = ${gone.taskId}`
+      yield* sql`UPDATE folders SET state = 'cleaned' WHERE task_id = ${gone.taskId}`
       assert.deepStrictEqual(yield* launches.dropCleanedUp(), ['Lab'])
       assert.deepStrictEqual(
         (yield* launches.runnables(projectId, null)).flatMap((one) => (one.own ? [] : [one.name])),
@@ -662,7 +662,7 @@ describe('what a project runs', () => {
         // Each names a file only the task's branch had: what is on the default branch has to be read to know.
         for (const name of ['Drafting lab', 'Search lab', 'Errand lab'])
           yield* callTool(lead, 'keep_run', { name, command: `node lab/${name.split(' ')[0]!.toLowerCase()}.js` })
-        yield* sql`UPDATE workspaces SET state = 'cleaned' WHERE task_id = ${gone.taskId}`
+        yield* sql`UPDATE folders SET state = 'cleaned' WHERE task_id = ${gone.taskId}`
         const tasksOf = sql<{ name: string; taskId: string | null }>`SELECT name, task_id FROM runnables WHERE name LIKE '% lab'`
         // Its default branch can't be read here now: nothing goes, and each is still its task's, for the next sweep.
         const [binding] = yield* sql<{

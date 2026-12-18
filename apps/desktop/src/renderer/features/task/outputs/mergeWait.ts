@@ -21,7 +21,7 @@ export const shipNow = (
 export const shipWaitsToMerge = (ship: ShipUnderWay | null): boolean => ship?.at === 'merge' && ship.route.far === 'merge'
 
 /**
- * Whether its Ship's merge stop waits on this pull request's checks: those it names (`waiting`). From an older home, which
+ * Whether its Ship's merge stop waits on this pull request's checks: those it names (`waiting`). From an older workspace, which
  * doesn't name them, only where it has one open pull request out of its host's queue, the one it can be: of several, none
  * is guessed at, and its wait is the task's (`shipWaitsUnnamed`).
  */
@@ -72,7 +72,7 @@ export const mergeWaitOf = (
       if (shipWaitsOn(change)) leaveShip()
     },
     shipMerges: ship !== null && ship.route.far === 'merge',
-    // Its Ship waits to merge, from a home that doesn't say on which of several: one wait for the task, none of them named.
+    // Its Ship waits to merge, from a workspace that doesn't say on which of several: one wait for the task, none of them named.
     shipWaitsUnnamed: shipWaitsToMerge(ship) && ship?.waiting === undefined && unqueued(changes).length > 1,
     onLeaveShip: leaveShip,
   }

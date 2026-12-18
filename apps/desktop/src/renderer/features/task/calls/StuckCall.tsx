@@ -15,7 +15,7 @@ import { device } from '../../../shared/words/device'
 import { clock } from '../../../shared/words/time'
 import { saysMore } from '../../../shared/thread/WayOut'
 import { LimitCall } from './LimitCall'
-import { useHomeName } from '../../../shared/words/homeName'
+import { useWorkspaceName } from '../../../shared/words/workspaceName'
 
 /*
  * A step of the task's plan that needs the person (docs/architecture/05):
@@ -100,7 +100,7 @@ export const waysFor = (stuck: StuckStep): Ways =>
 
 export const text = {
   ...words.app.task.stuck,
-  /** `where` is the computer the agent runs on, by the window's name for it: this Mac, or the home's. */
+  /** `where` is the computer the agent runs on, by the window's name for it: this Mac, or the workspace's. */
   what: (stuck: StuckStep, agent: string, where: string = device.this): string =>
     words.app.task.stuck.what(stuck, agent, where, stuck.limit?.resetsAt == null ? null : clock(stuck.limit.resetsAt)),
   /** What stops its agent on this computer, with the path in it as code (DEV-285). */
@@ -241,10 +241,10 @@ function StuckCard({
   const [asking, setAsking] = useState(false)
   const asked = asking || stuck.cause?.askedAt !== undefined
   const providerName = useProviderNames()
-  const { name: homeName } = useHomeName()
+  const { name: workspaceName } = useWorkspaceName()
   // A lead runs on its worker; a review and the pull request, always on the home.
   const onAWorker = worker !== undefined && stuck.step !== 'review' && stuck.step !== 'publish'
-  const where = onAWorker ? worker.name : homeName
+  const where = onAWorker ? worker.name : workspaceName
   const off = useAgentsOff()
   const agent = agentName(stuck.agentId) || text.theAgent
   // A provider within the agent refused it: said by its name and the model's, and signed in to by its name.

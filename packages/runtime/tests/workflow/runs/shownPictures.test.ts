@@ -35,8 +35,8 @@ const quick = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const { project, task: made } = yield* task('Show the retry')
   const lead: ToolAccess = { role: 'lead', projectId: project.projectId, threadId: made.threadId, sessionId: 'none', taskId: made.taskId }
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
-  return { lead, threadId: made.threadId, taskId: made.taskId, worktree: workspace?.path ?? '' }
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
+  return { lead, threadId: made.threadId, taskId: made.taskId, worktree: folder?.path ?? '' }
 })
 
 /** The pictures items of a thread, as a screen reads them. */
@@ -143,8 +143,8 @@ describe('pictures a lead shows in its thread', () => {
         sessionId: session?.id ?? '',
         taskId: created.taskId,
       }
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
-      const worktree = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
+      const worktree = folder?.path ?? ''
       // Not in the scratch folder, nor ignored: a picture shown is no work to commit.
       writeFileSync(join(worktree, 'retry.png'), PNG)
       assert.match(

@@ -151,9 +151,9 @@ describe('the coordinator’s composer', () => {
 })
 
 describe('a composer in a window on another computer', () => {
-  // Over SSH, as its home's operator: every call a socket may make, a goal among them, on a home that says what it has.
+  // Over SSH, as its home's operator: every call a socket may make, a goal among them, on a workspace that says what it has.
   const connection = remoteConnection(socketCallsOf(true), API_CALLS)
-  // A released home, as v0.11.0: it lists a goal for a socket, as its contract marked it, yet refuses it, and says no `has`.
+  // A released workspace, as v0.11.0: it lists a goal for a socket, as its contract marked it, yet refuses it, and says no `has`.
   const released = remoteConnection(socketCallsOf(true))
   // One built between, which refused a socket's goal and didn't list it.
   const between = remoteConnection(

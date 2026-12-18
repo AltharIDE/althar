@@ -1,5 +1,6 @@
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { type PictureType, pictureType } from '@althar/contracts'
 import { words } from '@althar/words'
@@ -13,8 +14,8 @@ import { pictureAsked } from './pictureAddress'
  * A picture in a thread saved on this computer (a screenshot the person sent,
  * one a lead showed): its full-size original, as the window draws it, by its
  * address (althar-picture://shot/<digest>). Main reads it through the
- * window's own session, so a window on another home has it as it draws it,
- * from what it fetched of that home's pictures. A picture the window holds
+ * window's own session, so a window on another workspace has it as it draws it,
+ * from what it fetched of that workspace's pictures. A picture the window holds
  * itself, with nothing kept behind it (the latest frame of a task's use of
  * this computer), comes as its own bytes, a `data:image/…;base64` address,
  * and is saved as it is. The save dialog opens in
@@ -74,11 +75,17 @@ export const savePicture = async (contents: WebContents, address: unknown, name:
   }
   const chosen = window === null ? await dialog.showSaveDialog(options) : await dialog.showSaveDialog(window, options)
   if (chosen.canceled || chosen.filePath === undefined || chosen.filePath === '') return { kind: 'cancelled' }
+  // Written aside in the same folder, then moved into place whole: the name chosen never holds half a picture, to the
+  // person's file manager or anything watching it, and a failed write leaves a picture already there as it was.
+  const aside = join(dirname(chosen.filePath), `.${basename(chosen.filePath)}.${randomUUID()}`)
   try {
-    await writeFile(chosen.filePath, bytes)
+    await writeFile(aside, bytes)
+    await rename(aside, chosen.filePath)
     return { kind: 'saved' }
   } catch {
     return failed(words.main.app.savePicture.failed)
+  } finally {
+    await rm(aside, { force: true }).catch(() => undefined)
   }
 }
 
