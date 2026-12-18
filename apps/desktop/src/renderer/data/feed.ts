@@ -71,8 +71,11 @@ export const HOME = new Set([...BOARD, 'decision'])
 /** What moves no more of the home than its count of permissions the rules answered, which comes with every edit an agent makes. */
 export const HOME_SHOWN = new Set(['decision'])
 
-/** What changes the projects as listed: a name, their tasks and runs, who is working, what waits on you. */
-export const PROJECTS = new Set(['project', 'card', 'task', 'run', 'provider_session', 'attention_request'])
+/**
+ * What changes the projects as listed: a name, their tasks and runs, who is working, what waits on you. A turn starting or
+ * ending says whether an agent is at work, which is what turns a project's ring.
+ */
+export const PROJECTS = new Set(['project', 'card', 'task', 'run', 'provider_session', 'turn_delivery', 'attention_request'])
 
 /** What changes a project's repositories as listed: the project itself, and its tasks, which count the ones they change; and, for every project, a connection. */
 export const REPOSITORIES = new Set(['project', 'task'])
