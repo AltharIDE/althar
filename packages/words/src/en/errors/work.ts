@@ -85,8 +85,8 @@ interface Launch {
 export const work = {
   /** A worker the person picked that has no name to say. */
   thatWorker: 'That worker',
-  /** The home, where it has no name to say. */
-  theHome: 'the home',
+  /** The workspace, where it has no name to say. */
+  theWorkspace: 'the workspace',
   /** A repository a worker can't fetch, where it has no name to say. */
   projectRepository: 'the project’s repository',
 
@@ -133,9 +133,9 @@ export const work = {
 
   /** Why no worker can take a task, whichever worker. */
   planUnfit: {
-    unknown: 'Update the home to run this task on a worker.',
-    home: (home: string) => `This task runs on ${home}.`,
-    review: (home: string) => `Reviews of pull requests run on ${home}.`,
+    unknown: 'Update the workspace to run this task on a worker.',
+    workspace: (workspace: string) => `This task runs on ${workspace}.`,
+    review: (workspace: string) => `Reviews of pull requests run on ${workspace}.`,
     local: 'Choose Worktree to run it on a worker.',
     lead: 'Choose a lead to run it on a worker.',
   },
@@ -173,17 +173,17 @@ export const work = {
 
   /** Where a task runs that can't be as asked, by why, beyond what a worker's check says. */
   placementRefused: {
-    aside: 'An aside runs on the home.',
+    aside: 'An aside runs on the workspace.',
     none_free: 'No worker is free for this task now.',
     started: 'This task has started already, so where it runs can’t change now.',
     not_under_way: 'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.',
-    not_brought_home: (name: string) =>
-      `${name} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
-    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes home.
+    not_brought_back: (name: string) =>
+      `${name} couldn’t bring its work back just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought back.`,
+    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes back.
     kept_there: (name: string, problem: string | undefined) =>
       problem === undefined
-        ? `${name} has work that hasn’t come home yet, so the task stays there with it. Try the move again in a moment.`
-        : `${name} has work that hasn’t come home yet, so the task stays there with it: ${problem}`,
+        ? `${name} has work that hasn’t come back yet, so the task stays there with it. Try the move again in a moment.`
+        : `${name} has work that hasn’t come back yet, so the task stays there with it: ${problem}`,
     on_worker: (name: string, home: string) => `This task runs on ${name}. Move it to ${home} first, then to Local.`,
   },
 
@@ -354,7 +354,7 @@ export const work = {
     unknown: () => undefined,
   },
 
-  /** Why it can't run as asked; what names the home's computer, and what a worker or a fetch said, the home says. */
+  /** Why it can't run as asked; what names the workspace's computer, and what a worker or a fetch said, the workspace says. */
   launchRefused: {
     no_repository_named: ({ repository, repositories: has, inTask }: Launch) =>
       `There's no repository called ${repository} ${inTask ? 'in the task' : 'in the project'}. Its repositories: ${has.join(', ') || 'none'}.`,
@@ -365,7 +365,7 @@ export const work = {
     task_repository_not_here: () => 'The task has no worktree of its repository here to run it in.',
     no_way_to_run: ({ repositories: asked, on }: Launch) =>
       `Althar can't tell how ${asked.join(' or ')} runs${on === undefined ? '' : ` on ${on}`}: it has no dev, start or serve script, Procfile or Makefile target. Ask the coordinator to keep how it runs.`,
-    worker_old: ({ worker }: Launch) => `This home can’t run commands on ${worker}: update Althar here.`,
+    worker_old: ({ worker }: Launch) => `This workspace can’t run commands on ${worker}: update Althar here.`,
     worker_taken: ({ worker }: Launch) =>
       `${worker} took another task just now, and its release works on one task at a time. Update it to run tasks side by side, or run this once that’s done.`,
     project_removed: () => 'This project has been removed.',
@@ -380,7 +380,7 @@ export const work = {
     worker_no_task: ({ worker }: Launch) =>
       `It runs on ${worker} for no task, where no terminal opens from here. Its output is in its run.`,
     no_worktree_for_worker: () => 'The task has no worktree on this computer to open on its worker.',
-    worker_no_terminals: ({ worker }: Launch) => `This home can’t open terminals on ${worker}: update Althar here.`,
+    worker_no_terminals: ({ worker }: Launch) => `This workspace can’t open terminals on ${worker}: update Althar here.`,
     project_off_computer: () => 'The project has no repository on this computer.',
     task_off_computer: () => 'The task has no worktree on this computer.',
   },
@@ -429,7 +429,7 @@ export const work = {
     mergeConflict: 'Merge conflict',
     /**
      * A pull request with a conflict or a failed check in its way, or a change whose lead's last work on its worker hasn't
-     * come home: not yet ready to accept.
+     * come back: not yet ready to accept.
      */
     blocked: 'Not ready to accept',
     /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */

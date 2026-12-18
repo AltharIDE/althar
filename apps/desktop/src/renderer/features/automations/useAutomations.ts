@@ -51,7 +51,7 @@ export interface AutomationsModel {
 export const useAutomations = (projectId: string): AutomationsModel => {
   const { client, cache } = useServices()
   // A project not known yet has none to read.
-  // Not asked of a home that keeps them from this window: its room says so instead.
+  // Not asked of a workspace that keeps them from this window: its room says so instead.
   const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' && canCall(client, 'GetAutomations') })
   const [error, setError] = useState<string | null>(null)
   // Those deleted here, gone from the press until a read without them lands.

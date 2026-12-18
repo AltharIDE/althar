@@ -97,6 +97,7 @@ export const LOAD_BUSY: LoadGlance = {
   memory: 0.61,
   workMemory: 0.21,
   memoryUsed: '19.5 GB',
+  swap: { share: 0.3, used: '1.2 GB', total: '4 GB' },
   rows: [
     row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Kestrel', 0.22, '2.8 GB', 18),
     row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.14, '2.1 GB', 14),
@@ -116,6 +117,7 @@ export const LOAD_NEAR_MAX: LoadGlance = {
   memory: 0.91,
   workMemory: 0.5,
   memoryUsed: '29.1 GB',
+  swap: { share: 0.81, used: '6.5 GB', total: '8 GB' },
   rows: [
     row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Kestrel', 0.31, '6.4 GB', 31),
     row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.21, '3.9 GB', 22),

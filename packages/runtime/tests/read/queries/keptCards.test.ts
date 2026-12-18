@@ -404,8 +404,8 @@ describe('a kept card', () => {
       const { taskId, cardOf } = yield* atWork(traced)
       assert.deepStrictEqual((yield* cardOf)?.changed, { files: 0, add: 0, del: 0 })
       // Committed by hand in its worktree, which no change says: the next read works its card out again, and says so.
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-      const worktree = workspace?.path ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      const worktree = folder?.path ?? ''
       writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
       const git = (...args: Array<string>) =>
         execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd: worktree })

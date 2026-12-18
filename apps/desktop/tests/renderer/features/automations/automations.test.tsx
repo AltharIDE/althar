@@ -191,7 +191,7 @@ describe('the Automations tab', () => {
     )
   })
 
-  it('says a schedule of a kind a newer home has as a newer kind, and the rest of its card as it is', async () => {
+  it('says a schedule of a kind a newer workspace has as a newer kind, and the rest of its card as it is', async () => {
     const { client } = fakeClient({
       getAutomations: vi.fn(async () =>
         automationsSnapshot({ automations: [automationSummary({ schedule: { every: 'unknown' }, nextAt: local(30, 9) })] }),
@@ -322,7 +322,7 @@ describe('an automation’s page', () => {
     expect(screen.queryByText('Open pull requests')).toBeNull()
   })
 
-  it('on a schedule of a kind a newer home has: says so, changes nothing of what it does, and still runs, pauses and posts', async () => {
+  it('on a schedule of a kind a newer workspace has: says so, changes nothing of what it does, and still runs, pauses and posts', async () => {
     const unknown = { every: 'unknown' } as const
     const { client } = fakeClient({
       getAutomation: vi.fn(async () => ({

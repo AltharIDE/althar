@@ -25,6 +25,19 @@ const cardOf = (taskId: string) =>
     return card
   })
 
+/**
+ * The task, where this coordinator thread has its card: a Hold from a window names a task, and reaches only one of the
+ * thread it is pressed in.
+ */
+export const cardIn = (threadId: string, taskId: string | undefined) =>
+  Effect.gen(function* () {
+    if (taskId === undefined) return null
+    const sql = yield* SqlClient.SqlClient
+    const [card] = yield* sql<{ id: string }>`
+      SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'task' AND subject_id = ${taskId}`
+    return card === undefined ? null : taskId
+  })
+
 /** Posts the task's card in its project's coordinator thread, unless it is there already. */
 export const postCard = (projectId: ProjectId, taskId: string) =>
   Effect.gen(function* () {
@@ -56,7 +69,7 @@ export const offScratch = (taskId: string) =>
         SELECT coalesce(max(e.occurred_at), '') AS at FROM record_events e
         WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.shelved')
       SELECT k.project_id, (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task') AS thread_id,
-        EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at > shelved.at) AS branched,
+        EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.access = 'write' AND w.branched_at > shelved.at) AS branched,
         EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind IN ('change', 'review') AND l.created_at > shelved.at) AS linked,
         EXISTS (SELECT 1 FROM review_drafts d WHERE d.task_id = k.id AND d.created_at > shelved.at) AS drafted
       FROM tasks k, shelved WHERE k.id = ${taskId} AND k.shelf = 'scratch'`

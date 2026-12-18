@@ -115,11 +115,15 @@ const newsSent = Effect.gen(function* () {
   return (yield* sql<{ body: string }>`SELECT body FROM user_inputs WHERE input_origin = 'news'`).map((row) => row.body)
 })
 
-/** Where its Change card says it stands. */
+/** Where its Change card says it stands, but for which errand it waits in, whose id is made anew. */
 const shown = (task: Task) =>
   Effect.gen(function* () {
     const read = yield* Effect.orDie((yield* Queries).thread(task.threadId))
-    return read.task?.changes.find((one) => one.url === task.url)?.whenGreen
+    const said = read.task?.changes.find((one) => one.url === task.url)?.whenGreen
+    if (said === undefined) return undefined
+    const { errand, ...rest } = said
+    if (errand !== undefined) assert.strictEqual(rest.state, 'waiting')
+    return rest
   })
 
 describe('Merge when checks pass', () => {

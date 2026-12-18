@@ -5,7 +5,7 @@ import { isBlocked, pushResolves, standingOf } from './standing'
 
 /*
  * What waits on the person, the one rule every place counts and says it by:
- * the board's Needs you and its tabs, the home, the edge of the screen, the
+ * the board's Needs you and its tabs, the workspace, the edge of the screen, the
  * bar's preview, a task's header, and the runtime's Dock badge, menu bar
  * count and notifications. A task's card says where it stands (its phase);
  * from its cards and the calls that wait, `waitingOn` places each task, and
@@ -128,7 +128,7 @@ export interface ReadyTask {
   readonly reviewing?: Reviewing
   readonly handedBack?: string | null | undefined
   readonly conflictUnsent?: string | null | undefined
-  readonly notHome?: string | null | undefined
+  readonly notInWorkspace?: string | null | undefined
   readonly unshipped?: unknown
   readonly nothingBuilt?: boolean | undefined
   readonly held?: unknown
@@ -137,11 +137,11 @@ export interface ReadyTask {
 }
 
 /**
- * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come home: a change, or commits
+ * Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come back: a change, or commits
  * held for Ship, whose card says it hasn't. A task with nothing to ship or merge waits on nothing.
  */
-export const waitsToComeHome = (task: Pick<ReadyTask, 'kind' | 'notHome' | 'held'>): boolean =>
-  task.notHome != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
+export const waitsToComeBack = (task: Pick<ReadyTask, 'kind' | 'notInWorkspace' | 'held'>): boolean =>
+  task.notInWorkspace != null && task.kind !== 'review' && (task.kind !== 'plain' || task.held !== undefined)
 
 /** Which word `readyWordOf` says, so a notification can say the same one in the window's language. */
 export type ReadyKind = { readonly key: 'found'; readonly findings: number } | { readonly key: Exclude<ReadyWord, 'found'> }
@@ -165,10 +165,10 @@ export const READY_WORDS = [
 export type ReadyWord = (typeof READY_WORDS)[number]
 
 /**
- * Which word a ready task is in, as its card, its header, the home, the edge, the
+ * Which word a ready task is in, as its card, its header, the workspace, the edge, the
  * bar and a notification all say it. What a review after a merge found
  * comes first; then a review drafted; a change, or what waits for Ship,
- * whose lead's last work on its worker hasn't come home; what waits for
+ * whose lead's last work on its worker hasn't come back; what waits for
  * Ship; a task that isn't a change, finished. A change: its lead's answer,
  * unread, where no open pull request says more; a conflict that is the
  * person's (its lead couldn't resolve it, or wasn't asked); nothing built;
@@ -181,8 +181,8 @@ export type ReadyWord = (typeof READY_WORDS)[number]
 export const readyKindOf = (task: ReadyTask): ReadyKind => {
   if (task.afterMerge?.state === 'found') return { key: 'found', findings: task.afterMerge.findings }
   if (task.kind === 'review' && !isAnswered(task.reviewing)) return { key: 'drafted' }
-  // Its lead's last work still on its worker: nothing of it ships or merges until it comes home.
-  if (waitsToComeHome(task)) return { key: 'blocked' }
+  // Its lead's last work still on its worker: nothing of it ships or merges until it comes back.
+  if (waitsToComeBack(task)) return { key: 'blocked' }
   if (task.held !== undefined) return { key: 'notShipped' }
   if (task.kind === 'plain' || task.kind === 'review') return { key: 'finished' }
   const latest = task.change ?? null
@@ -372,7 +372,7 @@ export const waitingOn = <T extends Placed, C extends Asked>(
   }
 }
 
-/** How many things wait on the person, each once: what the board's Needs you, its tab, the home, the edge and the Dock count. */
+/** How many things wait on the person, each once: what the board's Needs you, its tab, the workspace, the edge and the Dock count. */
 export const waitingCount = (on: Omit<WaitingOn<unknown, unknown>, 'unread'>): number =>
   on.waiting.length + on.issues.length + on.calls.length + on.ready.length + on.abandoned.length
 

@@ -28,8 +28,10 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * only calls on, as `const load = () => model.save()`, changes nothing the rule can see, so awaiting it waits. The
  * window's one way to show a press at once is `usePress` (apps/desktop/src/renderer/data/press.ts), whose `show` runs
  * before its call goes: a press is read by its `show`, and one that shows nothing, or only marks itself busy, waits for
- * its answer. A function that shows only what it is given, as `act(action, which, shows)` does where `shows` is there,
- * is read as it is called: `act(() => client.compactContext({ threadId }))` shows nothing.
+ * its answer. A press on what the window's store holds, `synced.press({ commandId, edits }, send)` (data/synced.ts),
+ * shows its `edits` before its send goes, and is read by them: one with none shows nothing. A function that shows only
+ * what it is given, as `act(action, which, shows)` does where `shows` is there, is read as it is called:
+ * `act(() => client.compactContext({ threadId }))` shows nothing.
  *
  * Where waiting is the point, as for a system dialog the person answers, a form whose answer only the runtime can check
  * and whose error goes at its field, long work shown under way from the press, or something only the answer can show (a
@@ -60,6 +62,8 @@ const HOOK = /^use[A-Z]/
 const DEEP = 6
 /** What a press does first where it is a change the rule sees, not a wait. */
 const CHANGES = Symbol('changes')
+/** A press on the window's store, `synced.press(press, send)`, which shows its edits before it sends. */
+const STORED = 'press'
 /** A press made with `usePress` whose `show` changes nothing: it waits for its answer. */
 const SHOWS_NOTHING = 'a press showing nothing'
 
@@ -333,6 +337,10 @@ export const pressAtOnce = defineRule({
       if (before !== undefined) return before
       if (marks(call, deep)) return undefined
       const name = calleeName(call)
+      if (callee.type === 'MemberExpression' && name === STORED) {
+        const shows = stored(call)
+        if (shows !== undefined) return shows
+      }
       if (callee.type === 'MemberExpression') return SHOWS.has(name) ? CHANGES : undefined
       if (callee.type !== 'Identifier') return undefined
       if (SHOWS.has(name)) return CHANGES
@@ -340,6 +348,20 @@ export const pressAtOnce = defineRule({
       const fn = declared(call, name)
       if (fn !== undefined) return firstOf(fn, call, scope, deep)
       return SETTER.test(name) ? CHANGES : undefined
+    }
+
+    /**
+     * What a press on the store does first, `synced.press({ commandId, edits }, send)`: it shows its edits, or nothing where
+     * it is given none; undefined for a `press` of something else, with no edits to read.
+     */
+    const stored = (call) => {
+      const [options] = call.arguments
+      if (options?.type !== 'ObjectExpression') return undefined
+      const edits = options.properties.find(
+        (one) => one.type === 'Property' && !one.computed && one.key.type === 'Identifier' && one.key.name === 'edits',
+      )
+      if (edits === undefined) return undefined
+      return edits.value.type === 'ArrayExpression' && edits.value.elements.length === 0 ? SHOWS_NOTHING : CHANGES
     }
 
     /** What a press made with `usePress` does first: what its `show` does, and if that is nothing, it waits. */

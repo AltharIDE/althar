@@ -25,15 +25,15 @@ import s from './LoadPeek.module.css'
 /*
  * What the load meter opens to: how hard this computer works, at more
  * length. Up to the last two minutes of CPU as a line, with Althar's work's
- * part under it, beginning where the readings do; CPU and memory as figures, each with Althar's part; what macOS
- * says of memory; its agents beside them, how many are at work of the number
+ * part under it, beginning where the readings do; CPU and memory as figures, each with Althar's part, and swap under
+ * memory where the computer has any; what macOS says of memory; its agents beside them, how many are at work of the number
  * it runs at once, fewer for now and why while it is under load, and what
- * waits; the home's workers, where it has any, each where it stands; each
+ * waits; the workspace's workers, where it has any, each where it stands; each
  * piece of Althar's work here, most first, across every project, and what the
  * rest of the computer's apps use; and a switch that takes the meter out of
  * the bar. Cobalt is always Althar's work, as it is wherever work in motion
  * shows; the rest is ink. The readings alone (`LoadReadings`) are Settings ›
- * Computers' too, for the home.
+ * Computers' too, for the workspace.
  */
 
 export type LoadPeekText = Words['kit']['chrome']['loadPeek'] & {
@@ -85,7 +85,7 @@ function Trace({ points, slots, width, height }: { points: readonly LoadPoint[];
   )
 }
 
-function Figure({ name, figure, total, ours, work }: { name: string; figure: string; total: number; ours: number | null; work: string }) {
+function Figure({ name, figure, total, ours, work }: { name: string; figure: string; total: number; ours: number | null; work?: string }) {
   return (
     <div className={s.row}>
       <span className={s.name}>{name}</span>
@@ -103,7 +103,7 @@ function Figure({ name, figure, total, ours, work }: { name: string; figure: str
 
 /**
  * The agents beside CPU and memory, in their form: how many work of the number, all of them Althar's; under it, how many
- * more run on the home's workers (the number counts only this computer's), fewer for now and why, and what waits.
+ * more run on the workspace's workers (the number counts only this computer's), fewer for now and why, and what waits.
  */
 function Agents({ agents, t }: { agents: LoadAgents; t: LoadPeekText }) {
   const share = agents.busy / Math.max(1, agents.configured)
@@ -146,7 +146,7 @@ export interface LoadReadingsProps {
   slots?: number | undefined
   /** The trace's width, in px, where it is drawn at a size; laid along, it takes its column's. */
   width?: number | undefined
-  /** Laid along a row, the trace and then a column a figure, as Settings › Computers has the home; else one under another. */
+  /** Laid along a row, the trace and then a column a figure, as Settings › Computers has the workspace; else one under another. */
   along?: boolean | undefined
   text?: Partial<LoadPeekText> | undefined
   className?: string | undefined
@@ -172,13 +172,19 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
           ours={load.work}
           work={t.work(percent(load.work ?? 0))}
         />
-        <Figure
-          name={t.memory}
-          figure={t.memoryFigure(load.memoryUsed, load.memoryTotal)}
-          total={load.memory}
-          ours={load.workMemory}
-          work={t.work(percent(load.workMemory ?? 0))}
-        />
+        {/* Swap goes with memory, under it, so laid along they share a column. */}
+        <div className={s.memory}>
+          <Figure
+            name={t.memory}
+            figure={t.memoryFigure(load.memoryUsed, load.memoryTotal)}
+            total={load.memory}
+            ours={load.workMemory}
+            work={t.work(percent(load.workMemory ?? 0))}
+          />
+          {load.swap !== undefined && (
+            <Figure name={t.swap} figure={t.memoryFigure(load.swap.used, load.swap.total)} total={load.swap.share} ours={null} />
+          )}
+        </div>
         {agents != null && <Agents agents={agents} t={t} />}
       </div>
     </div>
@@ -247,7 +253,7 @@ export type LoadPeekProps = RootProps<
     load: LoadGlance
     /** Its agents, as they stand; without them, CPU and memory alone. */
     agents?: LoadAgents | null
-    /** The home's workers, each where it stands; none listed where it has none. */
+    /** The workspace's workers, each where it stands; none listed where it has none. */
     workers?: readonly LoadWorker[] | null
     /** Opens a worker from its row, by its id, where it is in Settings. Without it, the rows say, but aren't ways in. */
     onWorker?: (id: string) => void

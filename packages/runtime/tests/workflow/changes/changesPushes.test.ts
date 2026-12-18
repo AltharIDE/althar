@@ -62,11 +62,11 @@ describe('the Push button', () => {
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
       const taskId = ready?.taskId ?? ''
-      const [workspace] = yield* (yield* SqlClient.SqlClient)<{
+      const [folder] = yield* (yield* SqlClient.SqlClient)<{
         path: string
         branch: string
-      }>`SELECT path, branch FROM workspaces WHERE task_id = ${taskId}`
-      return { projectId, taskId, here: workspace?.path ?? '', branch: workspace?.branch ?? '' }
+      }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
+      return { projectId, taskId, here: folder?.path ?? '', branch: folder?.branch ?? '' }
     })
     /** Once the host has been asked of the pull request twice more: a whole look of Althar's since. */
     const looked = Effect.gen(function* () {
@@ -280,18 +280,18 @@ describe('a push the lead asks the person for', () => {
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{
+      const [folder] = yield* sql<{
         path: string
         branch: string
-      }>`SELECT path, branch FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
+      }>`SELECT path, branch FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
       const taskId = ready?.taskId ?? ''
       const threadId = ready?.threadId ?? ''
       return {
         projectId,
         taskId,
         threadId,
-        path: workspace?.path ?? '',
-        branch: workspace?.branch ?? '',
+        path: folder?.path ?? '',
+        branch: folder?.branch ?? '',
         lead: { role: 'lead' as const, projectId, threadId, sessionId: 'none', taskId },
       }
     })
@@ -631,11 +631,11 @@ describe('what a lead commits after the person has looked', () => {
         rules,
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
-      const [workspace] = yield* (yield* SqlClient.SqlClient)<{
+      const [folder] = yield* (yield* SqlClient.SqlClient)<{
         path: string
         branch: string
-      }>`SELECT path, branch FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
-      return { projectId, threadId: ready?.threadId ?? '', path: workspace?.path ?? '', branch: workspace?.branch ?? '' }
+      }>`SELECT path, branch FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
+      return { projectId, threadId: ready?.threadId ?? '', path: folder?.path ?? '', branch: folder?.branch ?? '' }
     })
 
   /** What the person says on the task: speaking on it, the change is theirs (ADR-040). */

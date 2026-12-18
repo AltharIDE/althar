@@ -14,11 +14,11 @@ import {
   apiClient,
   completeDevicePairing,
   createDeviceKey,
-  type HomeDial,
-  homeHttpsAgent,
+  type WorkspaceDial,
+  workspaceHttpsAgent,
   issueCertificate,
   newKey,
-  openHomeConnection,
+  openWorkspaceConnection,
   openHttpsConnection,
   relayKey,
   type RelayLinkEvent,
@@ -38,9 +38,9 @@ import { passSigner, signedPass, testAuthority } from '../../../transport-node/t
 import { fakeAgents, fakeConnectors, ROOMY } from '../support/support'
 
 /*
- * The home and the real relay together. The relay's own tests and the home's
+ * The workspace and the real relay together. The relay's own tests and the workspace's
  * fake relay each check one side against PROTOCOL.md; these run the relay
- * (apps/relay, Rust) as its own process, the home's link and relayed door as
+ * (apps/relay, Rust) as its own process, the workspace's link and relayed door as
  * the runtime runs them, and a paired phone through both, so a difference in
  * how the two read the protocol fails here. `cargo build -p althar-relay`
  * first; ALTHAR_RELAY names another build.
@@ -252,7 +252,7 @@ const awaited = <A>(relay: Relay, wait: Promise<A>) =>
     }),
   )
 
-/** A phone paired on the home's own network, as on its Wi-Fi. */
+/** A phone paired on the workspace's own network, as on its Wi-Fi. */
 const paired = (scope: Scope.Scope) =>
   Effect.gen(function* () {
     const pairings = yield* DevicePairings
@@ -279,7 +279,7 @@ const paired = (scope: Scope.Scope) =>
     return { target: yield* completeDevicePairing(code, device, 'Phone'), device }
   })
 
-/** The home linked to the relay with a pass its trust root vouches for, and what its link told. */
+/** The workspace linked to the relay with a pass its trust root vouches for, and what its link told. */
 const linked = (relay: Relay, workers?: () => ((connection: Duplex, verified: () => void) => void) | null) =>
   Effect.gen(function* () {
     const instance = yield* Instance
@@ -290,7 +290,7 @@ const linked = (relay: Relay, workers?: () => ((connection: Duplex, verified: ()
       key,
       domain: DOMAIN,
       relayKey: relayed,
-      pass: signedPass(relay.signer, { home: instance.homeId, key: relayed.publicKey, regions: [REGION] }),
+      pass: signedPass(relay.signer, { home: instance.workspaceId, key: relayed.publicKey, regions: [REGION] }),
       software: 'althar interop',
       ca: relay.authority.certificate,
       nodes: () => Effect.succeed([{ address: relay.host, port: relay.port }]),
@@ -299,16 +299,16 @@ const linked = (relay: Relay, workers?: () => ((connection: Duplex, verified: ()
     })
     yield* awaited(
       relay,
-      waitFor(() => events.some((event) => event.type === 'linked'), Boolean, 'the home to link'),
+      waitFor(() => events.some((event) => event.type === 'linked'), Boolean, 'the workspace to link'),
     )
-    const dial: HomeDial = { host: relay.host, port: relay.port }
-    return { homeId: instance.homeId, name: relayHomeName(instance.homeId, REGION, DOMAIN), dial, events }
+    const dial: WorkspaceDial = { host: relay.host, port: relay.port }
+    return { workspaceId: instance.workspaceId, name: relayHomeName(instance.workspaceId, REGION, DOMAIN), dial, events }
   })
 
-/** The home's certificate, which a phone pins: a handshake that ends in it reached this home. */
-const homeCertificate = new X509Certificate(certificate).raw
+/** The workspace's certificate, which a phone pins: a handshake that ends in it reached this workspace. */
+const workspaceCertificate = new X509Certificate(certificate).raw
 
-/** Whether a TLS handshake for `name` through the relay reaches the home, by the certificate its phones pin. */
+/** Whether a TLS handshake for `name` through the relay reaches the workspace, by the certificate its phones pin. */
 const handshake = (relay: Relay, name: string) =>
   Effect.promise(
     () =>
@@ -319,7 +319,8 @@ const handshake = (relay: Relay, name: string) =>
           servername: name,
           ALPNProtocols: ['http/1.1'],
           ca: certificate,
-          checkServerIdentity: (_name, peer) => (peer.raw.equals(homeCertificate) ? undefined : new Error('Not the home’s certificate')),
+          checkServerIdentity: (_name, peer) =>
+            peer.raw.equals(workspaceCertificate) ? undefined : new Error('Not the workspace’s certificate'),
         })
         socket.once('secureConnect', () => {
           resolve(true)
@@ -330,7 +331,7 @@ const handshake = (relay: Relay, name: string) =>
       }),
   )
 
-describe('the home and the relay together', () => {
+describe('the workspace and the relay together', () => {
   it.live('take a paired phone through to its home’s API, and to nothing else', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -348,8 +349,8 @@ describe('the home and the relay together', () => {
         assert.deepStrictEqual(info.relays, [name])
         assert.strictEqual((yield* api.ListProjects()).projects.length, 0)
 
-        // Through the relay the home serves its challenge and its API alone.
-        const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }, dial)
+        // Through the relay the workspace serves its challenge and its API alone.
+        const agent = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }, dial)
         const status = yield* Effect.promise(
           () =>
             new Promise<number>((resolve) => {
@@ -363,7 +364,7 @@ describe('the home and the relay together', () => {
         )
         assert.strictEqual(status, 404)
 
-        // A home that isn't linked, or doesn't exist, reads as nothing there at all.
+        // A workspace that isn't linked, or doesn't exist, reads as nothing there at all.
         assert.isFalse(yield* handshake(relay, relayHomeName(`home_${'0'.repeat(32)}`, REGION, DOMAIN)))
         assert.isFalse(yield* handshake(relay, `h-${name.slice(2, 34)}.na.${DOMAIN}`))
         assert.isTrue(yield* handshake(relay, name))
@@ -372,22 +373,22 @@ describe('the home and the relay together', () => {
   )
 
   it.live(
-    'take a worker through to its home’s worker port by its w- name, with mutual TLS, and no one without a worker’s certificate',
+    'take a worker through to its workspace’s worker port by its w- name, with mutual TLS, and no one without a worker’s certificate',
     () =>
       Effect.scoped(
         Effect.gen(function* () {
           const relay = yield* aRelay
-          // The home's worker authority, its certificate on the worker port, and a worker's from it, as enrolling gives them.
+          // The workspace's worker authority, its certificate on the worker port, and a worker's from it, as enrolling gives them.
           const workerAuthority = testAuthority()
           const served = newKey()
           const enrolled = newKey()
           const now = Date.now()
-          const homeName = 'home.althar.invalid'
+          const workspaceName = 'home.althar.invalid'
           const port = createTls({
             cert: issueCertificate({
-              name: homeName,
+              name: workspaceName,
               publicKey: served.publicKey,
-              use: { kind: 'server', hosts: [homeName] },
+              use: { kind: 'server', hosts: [workspaceName] },
               issuer: workerAuthority,
               now,
             }),
@@ -398,7 +399,7 @@ describe('the home and the relay together', () => {
             ALPNProtocols: ['h2'],
           })
           const met: Array<string> = []
-          // As the home's worker listener does: the door hears a worker is through once its certificate is.
+          // As the workspace's worker listener does: the door hears a worker is through once its certificate is.
           const told: Array<() => void> = []
           port.on('secureConnection', (socket) => {
             told.shift()?.()
@@ -406,11 +407,11 @@ describe('the home and the relay together', () => {
             socket.end('the worker port')
           })
           port.on('tlsClientError', () => void told.shift())
-          const { homeId } = yield* linked(relay, () => (connection, verified) => {
+          const { workspaceId } = yield* linked(relay, () => (connection, verified) => {
             told.push(verified)
             port.emit('connection', connection)
           })
-          const name = relayWorkerName(homeId, REGION, DOMAIN)
+          const name = relayWorkerName(workspaceId, REGION, DOMAIN)
           const certificate = issueCertificate({
             name: 'worker_1',
             publicKey: enrolled.publicKey,
@@ -418,7 +419,7 @@ describe('the home and the relay together', () => {
             issuer: workerAuthority,
             now,
           })
-          /** A worker dialling the relay with the home's w- name, checking the home by the name it enrolled with: what it read. */
+          /** A worker dialling the relay with the workspace's w- name, checking the workspace by the name it enrolled with: what it read. */
           const worker = (withCertificate: boolean) =>
             Effect.promise(
               () =>
@@ -431,7 +432,7 @@ describe('the home and the relay together', () => {
                     ALPNProtocols: ['h2'],
                     ca: workerAuthority.certificate,
                     checkServerIdentity: (_given, peer) =>
-                      peer.subject.CN === homeName ? undefined : new Error('Not the home’s worker port'),
+                      peer.subject.CN === workspaceName ? undefined : new Error('Not the workspace’s worker port'),
                     ...(withCertificate ? { cert: certificate, key: enrolled.key } : {}),
                   })
                   socket.on('data', (data: Buffer) => (said += data.toString()))
@@ -446,7 +447,7 @@ describe('the home and the relay together', () => {
       ),
   )
 
-  it.live('take a window away from its home’s network to the home through the relay, once its own address doesn’t answer', () =>
+  it.live('take a window away from its workspace’s network to the home through the relay, once its own address doesn’t answer', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const lan = yield* Scope.make()
@@ -454,12 +455,12 @@ describe('the home and the relay together', () => {
         const relay = yield* aRelay
         const { name, dial } = yield* linked(relay)
         const sign = (message: string) => signDeviceMessage(device.privateKey, message)
-        // At home, its own address answers.
-        const near = yield* apiClient(yield* openHomeConnection({ ...target, relays: [name] }, sign, () => dial))
+        // On the workspace, its own address answers.
+        const near = yield* apiClient(yield* openWorkspaceConnection({ ...target, relays: [name] }, sign, () => dial))
         assert.strictEqual(near.info.identity.deviceId, target.deviceId)
         // Away: its own address answers no more, and the relay takes it there, to the same key.
         yield* Scope.close(lan, Exit.void)
-        const away = yield* apiClient(yield* openHomeConnection({ ...target, relays: [name] }, sign, () => dial))
+        const away = yield* apiClient(yield* openWorkspaceConnection({ ...target, relays: [name] }, sign, () => dial))
         assert.strictEqual(away.info.identity.deviceId, target.deviceId)
         assert.deepStrictEqual(away.info.relays, [name])
         assert.strictEqual((yield* away.api.ListProjects()).projects.length, 0)
@@ -467,19 +468,19 @@ describe('the home and the relay together', () => {
     ),
   )
 
-  it.live('let a home go as soon as a bundle revokes it, and the home waits for a new pass', () =>
+  it.live('let a workspace go as soon as a bundle revokes it, and the workspace waits for a new pass', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const relay = yield* aRelay
-        const { homeId, name, events } = yield* linked(relay)
+        const { workspaceId, name, events } = yield* linked(relay)
         assert.isTrue(yield* handshake(relay, name))
-        relay.publish({ homes: [homeId] })
+        relay.publish({ homes: [workspaceId] })
         yield* awaited(
           relay,
           waitFor(
             () => events.some((event) => event.type === 'refused' && event.reason === 'revoked'),
             Boolean,
-            'the home to hear its pass was revoked',
+            'the workspace to hear its pass was revoked',
           ),
         )
         // It asks for a new pass: told by the link's renewal, which wakes on the refusal a moment after it is said.
@@ -488,7 +489,7 @@ describe('the home and the relay together', () => {
           waitFor(
             () => events.some((event) => event.type === 'needs-pass' && event.why === 'revoked'),
             Boolean,
-            'the home to ask for a new pass',
+            'the workspace to ask for a new pass',
           ),
         )
         // It doesn't link again with that pass: when its backoff is up, it waits for a new one.
@@ -497,7 +498,7 @@ describe('the home and the relay together', () => {
           waitFor(
             () => events.some((event) => event.type === 'waiting' && event.why === 'revoked'),
             Boolean,
-            'the home to wait for a new pass',
+            'the workspace to wait for a new pass',
           ),
         )
         assert.strictEqual(events.filter((event) => event.type === 'linked').length, 1)
@@ -506,7 +507,7 @@ describe('the home and the relay together', () => {
     ),
   )
 
-  it.live('tell a home that its node is draining before the node goes', () =>
+  it.live('tell a workspace that its node is draining before the node goes', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const relay = yield* aRelay
@@ -517,7 +518,7 @@ describe('the home and the relay together', () => {
           waitFor(
             () => events.some((event) => event.type === 'draining' && event.node === 'eu-1'),
             Boolean,
-            'the home to hear the node is draining',
+            'the workspace to hear the node is draining',
           ),
         )
         // The reason came before the link ended: draining, never a bare loss.

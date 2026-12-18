@@ -17,7 +17,7 @@ import {
 } from '../../src/automations/schedules'
 
 const weekdays = { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' } as const
-/** A schedule of a kind a newer home has, and this client doesn't: the first of January each year, at 9:00. */
+/** A schedule of a kind a newer workspace has, and this client doesn't: the first of January each year, at 9:00. */
 const yearly = { every: 'year', on: { month: 1, day: 1 }, at: '09:00' }
 
 const definitionOn = (schedule: unknown) => ({
@@ -120,7 +120,7 @@ describe('schedules', () => {
   })
 })
 
-describe('a schedule of a kind a newer home has', () => {
+describe('a schedule of a kind a newer workspace has', () => {
   it('reads as unknown, and one this client knows as itself', () => {
     const decode = Schema.decodeUnknownSync(HeardSchedule)
     assert.deepStrictEqual(decode(yearly), { every: 'unknown' })
@@ -165,10 +165,10 @@ describe('a schedule of a kind a newer home has', () => {
     assert.deepStrictEqual(card.kind === 'automation' && card.content.was?.schedule, weekdays)
   })
 
-  it('is never sent, and a home takes only a kind it knows', () => {
+  it('is never sent, and a workspace takes only a kind it knows', () => {
     assert.throws(() => Schema.encodeUnknownSync(HeardSchedule)({ every: 'unknown' }))
     assert.deepStrictEqual(Schema.encodeUnknownSync(HeardSchedule)(weekdays), weekdays)
-    // What a client sends to make or change one is closed: a home refuses a kind it doesn't know rather than guessing.
+    // What a client sends to make or change one is closed: a workspace refuses a kind it doesn't know rather than guessing.
     assert.isTrue(Schema.decodeUnknownExit(Schedule)(yearly)._tag === 'Failure')
     const change = Api.requests.get('ChangeAutomation')
     assert.isDefined(change)

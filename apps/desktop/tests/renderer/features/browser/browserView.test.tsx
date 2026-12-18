@@ -827,7 +827,7 @@ describe('a page’s tab, the window reloaded on it', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([pageRoute, thread]),
       history: createMemoryHistory({ initialEntries: [`/pages/${OWNER}`] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
@@ -858,7 +858,7 @@ describe('a page’s tab, the window reloaded on it', () => {
     const router = createRouter({
       routeTree: rootRoute.addChildren([pageRoute]),
       history: createMemoryHistory({ initialEntries: [`/pages/${OWNER}`] }),
-      context: { client, cache: services.cache },
+      context: { client, cache: services.cache, synced: services.synced },
     })
     render(
       <ServicesProvider value={services}>
