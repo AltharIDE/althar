@@ -7,6 +7,7 @@ import {
   canvasAddressOf,
   canvasHost,
   canvasKindOf,
+  isFileEntry,
   canvasMediaTypeOf,
   canvasPartitionOf,
   isCanvasName,
@@ -40,6 +41,12 @@ describe('a canvas', () => {
     assert.strictEqual(canvasKindOf('index.htm'), 'html')
     assert.strictEqual(canvasKindOf('app.js'), null)
     assert.strictEqual(canvasKindOf('README'), null)
+    // A file the window shows in its viewer, as a picture to a client that knows no other kind.
+    for (const file of ['q3/Report.PDF', 'a.xlsx', 'a.ipynb', 'a.csv', 'a.mp4', 'a.heic']) {
+      assert.strictEqual(canvasKindOf(file), 'picture')
+      assert.isTrue(isFileEntry(file))
+    }
+    for (const other of ['a.png', 'logo.svg', 'index.html', 'README', 'a.zip']) assert.isFalse(isFileEntry(other))
   })
 
   it('serves its files by their extension, and anything else as bytes', () => {

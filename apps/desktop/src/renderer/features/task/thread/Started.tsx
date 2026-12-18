@@ -1,13 +1,12 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import type { AgentStatus, BoardSnapshot, BoardTask, ThreadSnapshot } from '@althar/contracts'
 import { type TaskPartModel } from '@althar/ui/chrome'
 import { TaskStatus } from '@althar/ui/foundations'
 import { StartedTask } from '@althar/ui/thread'
+import { words } from '@althar/words'
 
-import { useServices } from '../../../data/Services'
-import { reads } from '../../../data/reads'
+import { useStoredBoard } from '../../../data/boards'
 import { useModelNames } from '../../../shared/models/modelNames'
 import { type Stands, standsOf, startedText } from '../../board/started'
 
@@ -33,7 +32,6 @@ export const useStartedBoard = (
   taskId: string | undefined,
   started: ThreadSnapshot['started'],
 ): StartedBoard | null => {
-  const { client } = useServices()
   const threads = (started ?? []).map((one) => one.threadId).join(' ')
   const theirs = useCallback(
     (board: BoardSnapshot): StartedBoard => {
@@ -44,7 +42,8 @@ export const useStartedBoard = (
     },
     [taskId, threads],
   )
-  return useQuery({ ...reads(client).board(projectId ?? ''), enabled: projectId !== undefined, select: theirs }).data ?? null
+  const { board } = useStoredBoard(projectId ?? null)
+  return useMemo(() => (board === null ? null : theirs(board)), [board, theirs])
 }
 
 /** The tasks a task's lead started, oldest first, as the board has them. */
@@ -113,9 +112,7 @@ export function StartedOf({ threadId, title, reading }: { threadId: string; titl
   )
 }
 
-export const startedPartText = {
-  name: 'Tasks it started',
-}
+export const startedPartText = words.app.task.started
 
 /**
  * The tasks its lead started, as one of its parts: what they stand at, in a few words, and each as the chip its thread
@@ -129,7 +126,7 @@ export const startedPart = (tasks: ReadonlyArray<StartedEntry>, reading: Started
     id: 'started',
     icon: 'agents',
     name: startedPartText.name,
-    detail: [...new Set(stands.map((one) => one.word))].join(', '),
+    detail: startedPartText.stands([...new Set(stands.map((one) => one.word))]),
     ...(stands.some((one) => one.tone === TaskStatus.Yours)
       ? { tone: 'you' as const }
       : stands.some((one) => one.tone === TaskStatus.Running)

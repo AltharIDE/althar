@@ -1,5 +1,7 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Light } from '../../foundations/Light/Light'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { TaskStatus } from '../../foundations/vocabulary'
@@ -40,7 +42,7 @@ import s from './Home.module.css'
  * its title (`openChat`) and what can be done with it; the side stays.
  *
  * Over the middle, where the window gives it, what waits on the person in
- * their other homes (`elsewhere`, the home area's OtherHomes): a line at
+ * their other workspaces (`elsewhere`, the home area's OtherWorkspaces): a line at
  * the top that scrolls away with the page, and moves nothing under it.
  *
  * As the window opens, each piece arrives on its own, top to bottom
@@ -50,29 +52,14 @@ import s from './Home.module.css'
  * answered and gone (ListMotion). The window's bar is the consumer's.
  */
 
-export interface HomeText {
-  /** The page's name, for its outline. */
-  title: string
-  /** Over the calls that wait on you. */
-  needs: string
-  /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
-  since: (n: number, when: string) => string
+type HomeWords = Words['kit']['screens']['home']
+
+export interface HomeText extends HomeWords {
   /** The projects' list. */
   projects: Partial<ProjectListText>
-  /** Where the way back from an open chat goes. */
-  back: string
-  /** The key that goes back, said in the way back's tooltip. */
-  backKey: string
 }
 
-export const homeText: HomeText = {
-  title: 'Home',
-  needs: 'Needs you',
-  since: (n, when) => `${n === 1 ? '1 thing' : `${n} things`} since you looked, ${when}`,
-  projects: {},
-  back: 'Home',
-  backKey: 'Esc',
-}
+export const homeText: HomeText = { ...words.kit.screens.home, projects: {} }
 
 /** A task in progress, as the home is given it: a tick in its project's row; still, when held or waiting. */
 export interface HomeRun {
@@ -96,7 +83,7 @@ export interface HomeNeed {
 export type HomeEvent = Omit<SinceRowProps, 'onOpen' | 'text'> & { id: string }
 
 /** A project, as the home is given it. */
-export interface HomeProject {
+export interface WorkspaceProject {
   id: string
   project: ProjectRef
   /** Calls in it that wait on you. */
@@ -117,7 +104,7 @@ export interface HomeProps {
   since: readonly HomeEvent[]
   /** When you last looked: 3 h ago. */
   looked: string
-  projects: readonly HomeProject[]
+  projects: readonly WorkspaceProject[]
   /**
    * What stands in the middle of the page: an idea of what to ask (Ideas) over the composer. Each of its pieces is
    * centred, as wide as the middle up to the composer's width, and a composer there is lifted a little off the page.
@@ -138,7 +125,7 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
-  /** At the top of the middle, over what it holds: what waits on the person in their other homes. */
+  /** At the top of the middle, over what it holds: what waits on the person in their other workspaces. */
   elsewhere?: ReactNode
   /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
   onProjectSettings?: (id: string) => void

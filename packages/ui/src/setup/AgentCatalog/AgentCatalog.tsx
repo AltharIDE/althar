@@ -1,5 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import { Button } from '../../primitives/Button/Button'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -67,17 +69,7 @@ export interface AgentCatalogProps {
   children?: ReactNode
 }
 
-const text = {
-  intro: 'Install one of the agents Althar runs, or connect another from the ACP registry or by its own command.',
-  checks: 'A check sends short prompts on the agent’s own account, so sign in with its own tools first.',
-}
-
-const status = {
-  unchecked: 'Not checked',
-  checking: 'Checking compatibility…',
-  ready: 'Available for work',
-  failed: 'Compatibility check failed',
-}
+const said = words.kit.setup.agentCatalog
 
 /** Registry discovery and saved commands. The host owns execution and compatibility results. */
 export function AgentCatalog({
@@ -119,9 +111,9 @@ export function AgentCatalog({
   // Each saved command, as a module: how its check stands; checked, at its end, until it is ready for work.
   return (
     <SettingGroup
-      title="More agents"
+      title={said.title}
       headingLevel={headingLevel}
-      note={connections.length === 0 ? text.intro : `${text.intro} ${text.checks}`}
+      note={connections.length === 0 ? said.intro : said.introAndChecks}
       action={
         <>
           <Button
@@ -132,10 +124,10 @@ export function AgentCatalog({
               onRefresh()
             }}
           >
-            Browse agents
+            {said.browse}
           </Button>
           <Button size="small" variant="quiet" icon="plus" onClick={() => add()}>
-            Add command
+            {said.addCommand}
           </Button>
         </>
       }
@@ -143,12 +135,12 @@ export function AgentCatalog({
       {children}
       {error != null && <Problem>{error}</Problem>}
       {connections.length > 0 && (
-        <SettingItems label="Added agent connections">
+        <SettingItems label={said.added}>
           {connections.map((saved) => {
             const checking = saved.state === 'checking'
             const check = (
               <Button size="small" onClick={() => onCheck(saved.connection.id)}>
-                Check compatibility
+                {said.check}
               </Button>
             )
             return (
@@ -158,7 +150,7 @@ export function AgentCatalog({
                 name={saved.connection.name}
                 detail={
                   <span role={checking ? 'status' : undefined} className={saved.state === 'failed' ? s.failed : undefined}>
-                    {status[saved.state]}
+                    {said.state[saved.state]}
                     {saved.version === null ? '' : ` · ${saved.version}`}
                   </span>
                 }
@@ -167,11 +159,11 @@ export function AgentCatalog({
                     {saved.state === 'ready' && check}
                     {!checking && (
                       <Button size="small" variant="quiet" onClick={() => setDraft(saved.connection)}>
-                        Edit
+                        {said.edit}
                       </Button>
                     )}
                     <Button size="small" variant="quiet" onClick={() => onRemove(saved.connection.id)}>
-                      {checking ? 'Cancel and remove' : 'Remove'}
+                      {checking ? said.cancelAndRemove : said.remove}
                     </Button>
                   </>
                 }
@@ -188,7 +180,7 @@ export function AgentCatalog({
           ? []
           : [
               <Problem key={saved.connection.id} size="small">
-                {saved.connection.name}: {saved.reason}
+                {said.reason(saved.connection.name, saved.reason)}
               </Problem>,
             ],
       )}
@@ -250,11 +242,11 @@ function ConnectionForm({
       element?.focus()
     }
     if (draft.name.trim() === '') {
-      fail('name', 'Give this connection a name.')
+      fail('name', said.needsName)
       return
     }
     if (draft.command.trim() === '') {
-      fail('command', 'Enter the agent’s executable or its full path.')
+      fail('command', said.needsCommand)
       return
     }
     let argv: unknown
@@ -262,17 +254,17 @@ function ConnectionForm({
     try {
       argv = JSON.parse(args) as unknown
     } catch {
-      fail('args', 'Use a JSON array of arguments, such as ["acp"].')
+      fail('args', said.argsNotJson)
       return
     }
     if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === 'string')) {
-      fail('args', 'Each argument must be a string in a JSON array.')
+      fail('args', said.argNotString)
       return
     }
     try {
       holds = JSON.parse(held) as unknown
     } catch {
-      fail('held', 'Use a JSON object of options and their values.')
+      fail('held', said.heldNotJson)
       return
     }
     if (
@@ -281,7 +273,7 @@ function ConnectionForm({
       Array.isArray(holds) ||
       !Object.values(holds).every((value) => typeof value === 'string')
     ) {
-      fail('held', 'Each held option needs a string value.')
+      fail('held', said.heldNotString)
       return
     }
     setInvalid(null)
@@ -289,7 +281,7 @@ function ConnectionForm({
     try {
       env = JSON.parse(environment) as unknown
     } catch {
-      fail('env', 'Use a JSON object of environment variables and values.')
+      fail('env', said.envNotJson)
       return
     }
     if (
@@ -298,7 +290,7 @@ function ConnectionForm({
       Array.isArray(env) ||
       !Object.entries(env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === 'string')
     ) {
-      fail('env', 'Each environment variable needs a valid name and a string value.')
+      fail('env', said.envInvalid)
       return
     }
     onSave({
@@ -330,8 +322,8 @@ function ConnectionForm({
   if (!active) return null
   return (
     <Dialog
-      title={initial.name === '' ? 'Add an agent command' : `Connect ${initial.name}`}
-      description="Save the command, then check its compatibility before using it for work."
+      title={initial.name === '' ? said.addTitle : said.connectTitle(initial.name)}
+      description={said.formNote}
       width={560}
       tall
       onClose={onClose}
@@ -339,18 +331,18 @@ function ConnectionForm({
       actions={
         <>
           <Button variant="quiet" onClick={onClose}>
-            Close
+            {said.close}
           </Button>
           <Button type="submit" busy={saving}>
-            Save connection
+            {said.save}
           </Button>
         </>
       }
     >
-      {input('name', 'Name')}
-      {input('command', 'Executable')}
+      {input('name', said.name)}
+      {input('command', said.executable)}
       <label className={s.field} htmlFor={field('args')}>
-        Arguments
+        {said.arguments}
         <FieldArea
           id={field('args')}
           className={s.code}
@@ -362,15 +354,15 @@ function ConnectionForm({
         />
       </label>
       <div className={s.pair}>
-        {input('mode', 'Mode that asks before commands')}
-        {input('readerMode', 'Mode for reading')}
+        {input('mode', said.mode)}
+        {input('readerMode', said.readerMode)}
       </div>
-      <p className={s.note}>Use the agent’s mode identifiers. Leave a mode empty only if the agent exposes no modes.</p>
+      <p className={s.note}>{said.modeNote}</p>
       <details>
-        <summary>Session options</summary>
+        <summary>{said.sessionOptions}</summary>
         <div className={s.options}>
           <label className={s.field} htmlFor={field('env')}>
-            Environment variables
+            {said.environment}
             <FieldArea
               id={field('env')}
               className={s.code}
@@ -381,11 +373,11 @@ function ConnectionForm({
               onChange={(event) => setEnvironment(event.target.value)}
             />
           </label>
-          {input('modeOption', 'Mode option')}
-          {input('modelOption', 'Model option')}
-          {input('effortOption', 'Effort option')}
+          {input('modeOption', said.modeOption)}
+          {input('modelOption', said.modelOption)}
+          {input('effortOption', said.effortOption)}
           <label className={s.field} htmlFor={field('held')}>
-            Options to keep fixed
+            {said.held}
             <FieldArea
               id={field('held')}
               className={s.code}

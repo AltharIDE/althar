@@ -73,7 +73,7 @@ const setUpOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp

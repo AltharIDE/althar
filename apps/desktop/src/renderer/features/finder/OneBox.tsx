@@ -1,8 +1,10 @@
+import { words } from '@althar/words'
 import './morph.css'
 
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { FinderQuery, SearchDocument } from '@althar/contracts'
+import { inOrder } from '@althar/ui/lib'
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { Button, Kbd } from '@althar/ui/primitives'
 
@@ -52,18 +54,22 @@ interface Scope {
   readonly id: string
   readonly prefix: string
   readonly name: string
+  /** The field's words while narrowed to it. */
+  readonly search: string
   readonly icon: IconName
   readonly kinds: ReadonlyArray<Kind>
   readonly inside: number
 }
 
 /** What a first character narrows to, as typed scopes. */
+const boxText = words.app.projects.oneBox
+const ASK = boxText.ask
 const SCOPES: ReadonlyArray<Scope> = [
-  { id: 'numbers', prefix: '#', name: 'Pull requests and issues', icon: 'pr', kinds: ['pull', 'issue'], inside: 0.3 },
-  { id: 'files', prefix: '/', name: 'Files', icon: 'file', kinds: ['file'], inside: 0 },
-  { id: 'said', prefix: '"', name: 'What was said', icon: 'comment', kinds: ['said'], inside: 1 },
-  { id: 'notes', prefix: '!', name: 'Notes', icon: 'quote', kinds: ['note'], inside: 1 },
-  { id: 'actions', prefix: '>', name: 'Actions', icon: 'play', kinds: ['action', 'place'], inside: 0 },
+  { id: 'numbers', prefix: '#', ...boxText.scopes.numbers, icon: 'pr', kinds: ['pull', 'issue'], inside: 0.3 },
+  { id: 'files', prefix: '/', ...boxText.scopes.files, icon: 'file', kinds: ['file'], inside: 0 },
+  { id: 'said', prefix: '"', ...boxText.scopes.said, icon: 'comment', kinds: ['said'], inside: 1 },
+  { id: 'notes', prefix: '!', ...boxText.scopes.notes, icon: 'quote', kinds: ['note'], inside: 1 },
+  { id: 'actions', prefix: '>', ...boxText.scopes.actions, icon: 'play', kinds: ['action', 'place'], inside: 0 },
 ]
 const BY_PREFIX = new Map(SCOPES.map((one) => [one.prefix, one]))
 const DOCUMENT_KINDS = new Set<Kind>(['task', 'pull', 'issue', 'said', 'note', 'conversation'])
@@ -75,8 +81,6 @@ interface Section {
   readonly label: ReactNode
   readonly rows: ReadonlyArray<{ readonly item: Item; readonly node: (list: List) => ReactNode }>
 }
-
-const ASK = 'Ask the coordinator'
 
 export function OneBox({
   context,
@@ -101,7 +105,7 @@ export function OneBox({
   placing?: boolean
 }) {
   const [typed, setTyped] = useState('')
-  const words = { set: setTyped }
+  const typing = { set: setTyped }
   const [scope, setScope] = useState<{ scope: Scope; from: string | null } | null>(null)
   const [asking, setAsking] = useState(false)
   const [acting, setActing] = useState<{ entry: Entry; found?: Found } | null>(null)
@@ -161,7 +165,7 @@ export function OneBox({
     key: `${start ? 'start' : 'ask'}:${project}`,
     run: () =>
       intoField(field.current?.parentElement ?? null, onClose, () =>
-        run({ to: 'ask', project, text: start ? `Start a task: ${text}` : text }),
+        run({ to: 'ask', project, text: start ? boxText.startMessage(text) : text }),
       ),
   })
 
@@ -177,7 +181,7 @@ export function OneBox({
     }
     setScope({ scope: next, from })
     setAsking(false)
-    words.set('')
+    typing.set('')
   }
   const widen = () => {
     if (scope === null) return
@@ -242,7 +246,7 @@ export function OneBox({
     const prefixed = scope === null && !asking && acting === null ? BY_PREFIX.get(value.slice(0, 1)) : undefined
     if (prefixed === undefined) return false
     narrowTo(prefixed, null)
-    words.set(value.slice(1).trimStart())
+    typing.set(value.slice(1).trimStart())
     return true
   }
   useLayoutEffect(() => {
@@ -303,11 +307,7 @@ export function OneBox({
             list={list}
             item={item}
             icon={<Icon name="comment" size={14} />}
-            title={
-              <>
-                {ASK} <span className={o.quoted}>“{text}”</span>
-              </>
-            }
+            title={inOrder(boxText.askRow(<span className={o.quoted}>{boxText.quoted(text)}</span>))}
             {...(context.projects.length > 1 ? { facts: <span>{project.name}</span> } : {})}
             end={end}
           />
@@ -321,7 +321,7 @@ export function OneBox({
       const read = ranked.slice(0, 5)
       return [
         { key: 'ask', label: null, rows: askRows(query, <Kbd>{ENTER}</Kbd>) },
-        ...(read.length === 0 ? [] : [{ key: 'reads', label: 'Related passages', rows: read.map((one) => rowOf(one.entry, one)) }]),
+        ...(read.length === 0 ? [] : [{ key: 'reads', label: boxText.relatedPassages, rows: read.map((one) => rowOf(one.entry, one)) }]),
       ]
     }
 
@@ -337,8 +337,8 @@ export function OneBox({
         .filter((one) => one.kind === 'task')
         .slice(0, 5)
       return [
-        ...(projects.length === 0 ? [] : [{ key: 'projects', label: 'Projects', rows: projects.map((one) => rowOf(one)) }]),
-        ...(lately.length === 0 ? [] : [{ key: 'recent', label: 'Recent', rows: lately.map((one) => rowOf(one)) }]),
+        ...(projects.length === 0 ? [] : [{ key: 'projects', label: boxText.projects, rows: projects.map((one) => rowOf(one)) }]),
+        ...(lately.length === 0 ? [] : [{ key: 'recent', label: boxText.recent, rows: lately.map((one) => rowOf(one)) }]),
       ]
     }
 
@@ -367,11 +367,11 @@ export function OneBox({
         }
       })
       return [
-        ...(context.task === null ? [] : [{ key: 'task', label: 'This task', rows: here.slice(0, 5).map((one) => rowOf(one)) }]),
-        ...(needs.length === 0 ? [] : [{ key: 'needs', label: 'Needs you', rows: needs.slice(0, 3).map((one) => rowOf(one)) }]),
-        ...(lately.length === 0 ? [] : [{ key: 'recent', label: 'Recent', rows: lately.map((one) => rowOf(one)) }]),
-        ...(context.task === null ? [{ key: 'actions', label: 'Actions', rows: here.slice(0, 4).map((one) => rowOf(one)) }] : []),
-        { key: 'only', label: 'Search only', rows: only },
+        ...(context.task === null ? [] : [{ key: 'task', label: boxText.thisTask, rows: here.slice(0, 5).map((one) => rowOf(one)) }]),
+        ...(needs.length === 0 ? [] : [{ key: 'needs', label: boxText.needsYou, rows: needs.slice(0, 3).map((one) => rowOf(one)) }]),
+        ...(lately.length === 0 ? [] : [{ key: 'recent', label: boxText.recent, rows: lately.map((one) => rowOf(one)) }]),
+        ...(context.task === null ? [{ key: 'actions', label: boxText.actions, rows: here.slice(0, 4).map((one) => rowOf(one)) }] : []),
+        { key: 'only', label: boxText.searchOnly, rows: only },
       ]
     }
 
@@ -396,33 +396,29 @@ export function OneBox({
             list={list}
             item={item}
             icon={<Icon name="plus" size={14} />}
-            title={
-              <>
-                Start a task <span className={o.quoted}>“{query}”</span>
-              </>
-            }
+            title={inOrder(boxText.startRow(<span className={o.quoted}>{boxText.quoted(query)}</span>))}
             facts={<span>{project.name}</span>}
           />
         ),
       }
     })
-    const words_: Section = {
+    const coordinatorRows: Section = {
       key: 'words',
-      label: 'Use the words',
-      rows: [...askRows(query, <Kbd>Tab</Kbd>), ...starts],
+      label: boxText.useTheWords,
+      rows: [...askRows(query, <Kbd>{boxText.tabKey}</Kbd>), ...starts],
     }
     // Nothing is asked or started from where something is being placed.
-    if (top === undefined) return placing ? [] : [words_]
+    if (top === undefined) return placing ? [] : [coordinatorRows]
     const question = asksSomething(query) && !placing
     return [
-      ...(question ? [words_] : []),
-      { key: 'top', label: 'Top hit', rows: [rowOf(top.entry, top, o.top)] },
+      ...(question ? [coordinatorRows] : []),
+      { key: 'top', label: boxText.topHit, rows: [rowOf(top.entry, top, o.top)] },
       ...groups.map(([kind, list]) => ({
         key: `kind:${kind}`,
         label: KINDS_NAMED[kind],
         rows: list.slice(0, FEW[kind] ?? 3).map((one) => rowOf(one.entry, one)),
       })),
-      ...(question || placing ? [] : [words_]),
+      ...(question || placing ? [] : [coordinatorRows]),
     ]
     // choose and ask read the latest at the moment they run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -432,7 +428,7 @@ export function OneBox({
   const acts = useMemo((): ReadonlyArray<Act> => {
     if (acting === null) return []
     const current = entries.find((one) => one.id === acting.entry.id) ?? acting.entry
-    const all = current.acts ?? [{ id: 'open', title: 'Open', icon: 'arrow' as const, go: acting.entry.go }]
+    const all = current.acts ?? [{ id: 'open', title: boxText.open, icon: 'arrow' as const, go: acting.entry.go }]
     const by = wordsOf(filter)
     return all.filter((one) => by.every((word) => fold(one.title).includes(word)))
   }, [acting, filter, entries])
@@ -559,7 +555,7 @@ export function OneBox({
     ) : undefined
 
   return (
-    <Box label="Search" onClose={onClose} fit width={660} height={540} className={o.box}>
+    <Box label={boxText.label} onClose={onClose} fit width={660} height={540} className={o.box}>
       <Field
         bare
         className={o.field}
@@ -568,20 +564,20 @@ export function OneBox({
         onChange={(value) => {
           enterWhenReady.current = false
           if (acting !== null) setFilter(value)
-          else if (!take(value)) words.set(value)
+          else if (!take(value)) typing.set(value)
         }}
         onKeyDown={onKey}
         list={list}
         placeholder={
           acting !== null
-            ? 'Search actions…'
+            ? boxText.searchActions
             : asking
-              ? 'Ask about any task, decision or change…'
+              ? boxText.askAbout
               : scope !== null
-                ? `Search ${scope.scope.name.toLowerCase()}…`
+                ? scope.scope.search
                 : placing
-                  ? 'Place it in a project or a task…'
-                  : 'Search or do anything…'
+                  ? boxText.placeIt
+                  : boxText.searchOrDo
         }
         before={chip}
         after={
@@ -590,26 +586,24 @@ export function OneBox({
           !placing && (
             <span className={o.hint} data-hint="">
               <span data-chip-text="">{ASK}</span>
-              <Kbd>Tab</Kbd>
+              <Kbd>{boxText.tabKey}</Kbd>
             </span>
           )
         }
       />
-      <div ref={list.list} className={o.results} id={list.listId} role="listbox" aria-label="Results">
+      <div ref={list.list} className={o.results} id={list.listId} role="listbox" aria-label={boxText.results}>
         <div ref={results} className={o.within}>
           {status}
           {ranking.failed && (
             <output>
-              Search could not start.{' '}
+              {boxText.notStarted}{' '}
               <Button size="small" variant="quiet" onClick={ranking.again}>
-                Try again
+                {boxText.tryAgain}
               </Button>
             </output>
           )}
           <Glide />
-          {asking && query === '' && (
-            <p className={o.quiet}>Write a question for the coordinator. Enter opens its composer for you to send.</p>
-          )}
+          {asking && query === '' && <p className={o.quiet}>{boxText.writeQuestion}</p>}
           {acting !== null
             ? acts.map((act, n) => (
                 <Row

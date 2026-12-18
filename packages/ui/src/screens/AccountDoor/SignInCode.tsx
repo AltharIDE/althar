@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
@@ -15,30 +17,9 @@ import s from './AccountDoor.module.css'
  * one thing; set at the start inside a row of settings.
  */
 
-export interface SignInCodeText {
-  /** The code, read out a letter at a time. */
-  code: (code: string) => string
-  asking: string
-  waiting: string
-  left: (time: string) => string
-  copy: string
-  openPage: string
-  cancel: string
-  ranOut: string
-  newCode: string
-}
+export type SignInCodeText = Words['kit']['screens']['signInCode']
 
-export const signInCodeText: SignInCodeText = {
-  code: (code) => `Code ${code.replace(/-/g, '').split('').join(' ')}`,
-  asking: 'Asking Althar Cloud for a code',
-  waiting: 'Waiting for your browser',
-  left: (time) => `${time} left`,
-  copy: 'Copy',
-  openPage: 'Open the page again',
-  cancel: 'Cancel',
-  ranOut: 'That code ran out.',
-  newCode: 'Get a new code',
-}
+export const signInCodeText: SignInCodeText = words.kit.screens.signInCode
 
 export interface SignInCodeProps {
   /** The code, as the cloud gave it (KX4-27Q); null while it is asked for. */

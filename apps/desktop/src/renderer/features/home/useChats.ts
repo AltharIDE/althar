@@ -1,12 +1,14 @@
+import { words } from '@althar/words'
 import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { BoardTask, PlanStep, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import type { ChatListItem } from '@althar/ui/home'
 
+import { useStoredBoard } from '../../data/boards'
 import { canCall, messageOf, newTaskId } from '../../data/client'
 import { usePress } from '../../data/press'
-import { keys, reads } from '../../data/reads'
+import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { draftKey, draftOf, draftSent, setDraftText } from '../../shared/composer/drafts'
 import { sayToCoordinator } from '../../shared/composer/openCoordinator'
@@ -32,18 +34,7 @@ import { saidInChat, taskOfChat } from './handOff'
  * is back as it was, with a line saying why.
  */
 
-export const chatsText = {
-  untitled: 'New chat',
-  pinFailed: (title: string, why: string) => `Couldn’t pin ${title}. ${why}`,
-  unpinFailed: (title: string, why: string) => `Couldn’t unpin ${title}. ${why}`,
-  renameFailed: (title: string, why: string) => `Couldn’t rename ${title}. ${why}`,
-  archiveFailed: (title: string, why: string) => `Couldn’t archive ${title}. ${why}`,
-  startFailed: (why: string) => `Couldn’t start the chat. ${why}`,
-  handOffFailed: (title: string, project: string, why: string) => `Couldn’t hand ${title} to ${project}. ${why}`,
-  nothingSaid: 'Nothing you said in it was found to hand over.',
-  notTaken: 'Its coordinator didn’t take the message.',
-  notReached: 'The message didn’t reach its coordinator.',
-}
+export const chatsText = words.app.projects.chats
 
 /** Why a chat wasn't handed over, in its words: nothing of the person's in it, or the coordinator didn't take it. */
 class NotHandedOver extends Error {}
@@ -77,7 +68,7 @@ export type OpenChat =
     }
 
 /** A chat's title as its row and its moves say it, in quotes, or the chat where it has none. */
-const quoted = (title: string) => (title === '' ? 'the chat' : `“${title}”`)
+const quoted = (title: string) => chatsText.quoted(title)
 
 /** When a chat was last said to, or made, the latest first. */
 const lastAt = (task: BoardTask) => task.latest?.at ?? task.createdAt
@@ -100,8 +91,7 @@ export function useChats({
 }) {
   const { client, cache } = useServices()
   const read = reads(client)
-  const boardRead = useQuery({ ...read.board(place ?? ''), enabled: place !== null }).data ?? null
-  const board = place === null ? null : boardRead
+  const { board } = useStoredBoard(place)
   const pinsRead = useQuery({ ...read.pins(place ?? ''), enabled: place !== null && canCall(client, 'GetPins') }).data ?? NO_PINS
   // Pins and unpins made here, each until the pins are read again after its answer, by its place among the presses.
   const [pinning, setPinning] = useState<ReadonlyMap<string, { readonly pinned: boolean; readonly at: number }>>(new Map())
@@ -244,7 +234,6 @@ export function useChats({
     void press({
       show: () => setRenamed((now) => new Map([...now, [taskId, title]])),
       send: () => client.renameTask({ taskId, title }),
-      kept: () => void cache.invalidateQueries({ queryKey: keys.board(place) }),
       back: (error) => {
         drop()
         setFailed(chatsText.renameFailed(was, messageOf(error)))
@@ -360,7 +349,6 @@ export function useChats({
           const one = now.get(taskId)
           return one === undefined ? now : new Map([...now, [taskId, { ...one, threadId }]])
         })
-        void cache.invalidateQueries({ queryKey: keys.board(place) })
       },
       back: (error) => {
         releaseSending(optimistic.id)

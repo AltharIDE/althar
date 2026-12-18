@@ -1,6 +1,8 @@
 import { Dialog as D } from 'radix-ui'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { useModalExit } from '../../lib/motion/leaveBehind'
 import { SCALE } from '../../lib/motion/motion'
@@ -20,11 +22,9 @@ import s from './Dialog.module.css'
  * which Escape takes first, and its pages bring their own buttons.
  */
 
-export interface DialogText {
-  back: string
-}
+export type DialogText = Words['kit']['primitives']['dialog']
 
-export const dialogText: DialogText = { back: 'Back' }
+export const dialogText: DialogText = words.kit.primitives.dialog
 
 export interface DialogProps {
   title: string

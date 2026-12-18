@@ -8,7 +8,7 @@ import { useServices } from '../../data/Services'
 import { tabsStoreOf } from '../tabs/store'
 
 /*
- * Where each task was opened from, so back goes there: the home (its Needs
+ * Where each task was opened from, so back goes there: the workspace (its Needs
  * you), or a project (its conversation, board, Needs you, artifacts,
  * automations, or the window's search from there), on the view it was on
  * then, and the automation open where that was Automations, however long

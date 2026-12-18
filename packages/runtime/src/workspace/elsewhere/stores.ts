@@ -12,7 +12,7 @@ import type { Places, Roots } from './places'
 /*
  * What Orca, T3 Code and Paradev say of the worktrees they made: each one's
  * name, its pull request and whether it was archived, read from their own
- * stores as their code writes them (docs/decisions/workspaces-and-runs.md,
+ * stores as their code writes them (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"). Conductor's store isn't documented, so
  * its worktrees are known by their folders alone; Cursor keeps nothing of
  * its own.

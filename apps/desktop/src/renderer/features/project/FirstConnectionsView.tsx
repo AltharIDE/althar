@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 
@@ -26,7 +27,7 @@ import { hideCard, readHidden, subscribeHidden } from './hiddenCards'
  * Connect again in place: found here, not on a task's last step.
  */
 
-const text = { back: 'Back' }
+const text = words.app.projects.firstConnections
 
 const option = (service: Service): FirstConnectionsService => ({ id: service, name: serviceName(service), brand: serviceBrand(service) })
 const isService = (id: string): id is Service => (SERVICES as ReadonlyArray<string>).includes(id)
@@ -45,10 +46,11 @@ export const firstConnectionsOf = (
   const connected = list.connections.flatMap((connection) => serviceOf(list.products, connection.product) ?? [])
   const place = list.places.find((one) => one.project === project)
   const home = place === undefined ? undefined : serviceOf(list.products, place.product)
-  const homeConnected = place !== undefined && list.connections.some((one) => one.product === place.product && one.webUrl === place.webUrl)
+  const workspaceConnected =
+    place !== undefined && list.connections.some((one) => one.product === place.product && one.webUrl === place.webUrl)
   const anyHost = connected.some(hostsCode)
   return {
-    ...(may.hosts && home !== undefined && !homeConnected
+    ...(may.hosts && home !== undefined && !workspaceConnected
       ? { host: { service: option(home), ...(place?.repositories[0] === undefined ? {} : { where: place.repositories[0] }) } }
       : {}),
     hosts: may.hosts && home === undefined && !anyHost ? offered.filter(hostsCode).map(option) : [],
@@ -73,15 +75,13 @@ export const codeConnectionsOf = (list: ConnectionList, project: string) =>
 const cantPushWhy = (reason: AccessReason | null, service: string, login: string): string => {
   switch (reason?.kind) {
     case 'no_push':
-      return reason.url === null
-        ? `Althar’s ${service} app may not push there. Its owners can let it write, or connect again with a token that can push.`
-        : `${service} won’t take a push there with ${login}’s token. Give it write access on ${service}, or connect again with one that can push.`
+      return reason.url === null ? text.appMayNotPush(service) : text.noPush(service, login)
     case 'scope':
-      return `The token wasn’t given the ${reason.scope} scope. Connect again with one that has it.`
+      return text.scope(reason.scope)
     case 'role':
-      return `${login} may only read there: its owners can give the account write access, or connect again as one that can push.`
+      return text.role(login)
     default:
-      return `${service} won’t take a push from this sign-in there. Connect again with one that can push.`
+      return text.refused(service)
   }
 }
 

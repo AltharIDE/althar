@@ -27,17 +27,17 @@ const keep = (projectId: string, workers: ReadonlyArray<ProjectWorker>) => {
 export interface ProjectWorkers {
   /** As last read; null where this computer has never read them, its first read on its way or failed. */
   readonly workers: ReadonlyArray<ProjectWorker> | null
-  /** As the home said them since this view showed; until then the list is the one kept, which places nothing. */
+  /** As the workspace said them since this view showed; until then the list is the one kept, which places nothing. */
   readonly confirmed: boolean
   /** The latest read failed: it is tried again in a moment. */
   readonly failed: boolean
 }
 
 /**
- * The project's workers as the home lists them now (ADR-103), each with what its own check found and what the project
+ * The project's workers as the workspace lists them now (ADR-103), each with what its own check found and what the project
  * needs that it lacks: read every few seconds while shown, one read for every view of the project. What shows them, a
  * plan's Runs on above all, draws at once from the last list read, kept for the session and across launches, and the
- * home's own read confirms or replaces it as it lands: it never waits on the home to appear.
+ * workspace's own read confirms or replaces it as it lands: it never waits on the workspace to appear.
  */
 export const useProjectWorkersRead = (projectId: string | undefined): ProjectWorkers => {
   const { client } = useServices()
@@ -52,7 +52,7 @@ export const useProjectWorkersRead = (projectId: string | undefined): ProjectWor
     retry: false,
     refetchInterval: 5000,
     gcTime: Infinity,
-    // As last read, until the home says how they stand now: read again at once all the same, each time a view shows them.
+    // As last read, until the workspace says how they stand now: read again at once all the same, each time a view shows them.
     initialData: () => (projectId === undefined ? undefined : keptOf(projectId)),
     initialDataUpdatedAt: 0,
     staleTime: 0,

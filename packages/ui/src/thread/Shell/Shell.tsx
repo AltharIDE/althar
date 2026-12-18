@@ -25,6 +25,16 @@ export interface DocRef {
   table?: TableRef
 }
 
+/** A file the host shows as what it is: a PDF, a workbook, a picture, a film. */
+export interface ShownFile {
+  /** Where it is, as the person reads it; for one sent with a message, its name. */
+  readonly path: string
+  /** Where the host reads it from, where that isn't its path as shown. */
+  readonly source?: string
+  /** It was sent with a message: `source` is its copy there. */
+  readonly sent?: boolean
+}
+
 /** A table's rows as far as they were read: its head, the first row, and the rows after it. */
 export interface TableRef {
   readonly head: readonly string[]
@@ -102,6 +112,8 @@ export interface CodeShell {
 
 export interface ThreadShell {
   openDoc?: (doc: DocRef) => void
+  /** Opens a file beside the thread, shown as what it is: a PDF, a workbook, a picture, a film. */
+  openFile?: (file: ShownFile) => void
   /** Opens an image at full size; with the set it belongs to, such as a turn's screenshots, the others are a key away. */
   openImage?: (image: ImageRef, set?: readonly ImageRef[]) => void
   /**

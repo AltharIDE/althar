@@ -3,6 +3,7 @@ import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 import { type Brand, BrandMark, Icon, type IconName } from '@althar/ui/foundations'
 import { IconButton, Switch } from '@althar/ui/primitives'
 import { SettingInfo, SettingItem, SettingNote, type ToolAgentView, type ToolHereState, toolWordsText } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import c from './ToolSections.module.css'
 
@@ -14,37 +15,7 @@ import c from './ToolSections.module.css'
  * its own under its ⓘ.
  */
 
-export const toolText = {
-  servers: {
-    title: 'Your servers',
-    add: 'Add a server',
-    none: 'No MCP servers yet',
-    where: 'Add one here, or to any of your agents: Althar reads each one’s own file.',
-    whereLabel: 'Where your agents keep their servers',
-    file: '.mcp.json',
-    fileNote: 'Read from the .mcp.json at its root.',
-    back: 'MCP servers',
-    starters: 'Often added',
-    startersNote: 'Each fills the form in; you choose which agents get it.',
-    another: 'Another server',
-    addOne: 'Add',
-    sameNote: 'Each of your agents gets every server in its own settings, so it has them when you use it on its own too.',
-  },
-  skills: {
-    title: 'Your skills',
-    add: 'Add from GitHub',
-    none: 'No skills yet',
-    where: 'Add one from GitHub, or put a folder with a SKILL.md in any of your agents’ skill folders.',
-    whereLabel: 'Where your agents keep their skills',
-    fileNote: 'Read from its .claude/skills folder.',
-    back: 'Skills',
-    sameNote: 'Each of your agents gets every skill in its own skill folder, so it has them when you use it on its own too.',
-  },
-  /** Every agent the person has, at a module's end. */
-  every: 'Every agent',
-  remove: (name: string) => `Remove ${name}…`,
-  show: 'Show',
-}
+export const toolText = words.app.settings.toolItem
 
 const and = toolWordsText.and
 

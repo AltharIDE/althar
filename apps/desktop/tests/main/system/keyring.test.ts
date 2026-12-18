@@ -47,8 +47,8 @@ describe('sealing secrets by keyring', () => {
     expect(keyringUnavailable('linux')).toContain('gnome-keyring')
     expect(keyringUnavailable('linux')).toContain('KWallet')
     expect(keyringUnavailable('darwin')).toBe('The keychain Althar seals sign-ins with isn’t available.')
-    expect(portalKeyUnavailable).toContain('desktop Secret portal')
-    expect(portalSealUnavailable).toContain('Sign in again')
+    expect(portalKeyUnavailable()).toContain('desktop Secret portal')
+    expect(portalSealUnavailable()).toContain('Sign in again')
   })
 })
 
@@ -131,7 +131,7 @@ describe('the Secret portal and session fallback', () => {
 
     const openStore = storage()
     expect(await sealWithPortal(false, encoded('v10', 'credential'), openStore, 'linux')).toEqual({
-      error: portalSealUnavailable,
+      error: portalSealUnavailable(),
       keyring: true,
       unreadable: true,
     })
@@ -146,14 +146,14 @@ describe('the Secret portal and session fallback', () => {
       getSelectedStorageBackend: vi.fn(() => 'basic_text'),
       encryptStringAsync: vi.fn(async () => Buffer.from('v10fixed-fallback')),
     })
-    expect(await sealWithPortal(true, 'credential', noKeyring, 'linux')).toEqual({ error: portalKeyUnavailable, keyring: true })
+    expect(await sealWithPortal(true, 'credential', noKeyring, 'linux')).toEqual({ error: portalKeyUnavailable(), keyring: true })
     expect(vi.mocked(noKeyring.encryptString)).not.toHaveBeenCalled()
 
     const sharedKeyring = storage({
       getSelectedStorageBackend: vi.fn(() => 'kwallet6'),
       encryptStringAsync: vi.fn(async () => Buffer.from('v11shared-service')),
     })
-    expect(await sealWithPortal(true, 'credential', sharedKeyring, 'linux')).toEqual({ error: portalKeyUnavailable, keyring: true })
+    expect(await sealWithPortal(true, 'credential', sharedKeyring, 'linux')).toEqual({ error: portalKeyUnavailable(), keyring: true })
     expect(vi.mocked(sharedKeyring.encryptString)).not.toHaveBeenCalled()
   })
 
@@ -165,7 +165,7 @@ describe('the Secret portal and session fallback', () => {
 
     const failedPortal = storage({ decryptStringAsync: vi.fn(async () => Promise.reject(new Error('portal unavailable'))) })
     expect(await sealWithPortal(false, encoded('v12'), failedPortal, 'linux')).toEqual({
-      error: portalSealUnavailable,
+      error: portalSealUnavailable(),
       keyring: true,
       unreadable: true,
     })

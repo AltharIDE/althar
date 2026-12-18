@@ -1,5 +1,6 @@
 import type { ThreadSnapshot } from '@althar/contracts'
 import { NoOutputs } from '@althar/ui/outputs'
+import { words } from '@althar/words'
 
 /*
  * A task's outputs before it has made anything (its Outputs face is always
@@ -7,14 +8,7 @@ import { NoOutputs } from '@althar/ui/outputs'
  * and the files its lead has looked at, the latest first.
  */
 
-export const text = {
-  yet: 'Nothing changed yet',
-  none: 'Nothing changed',
-  working: (lead: string) => `What ${lead} changes shows here as it goes.`,
-  planned: 'It starts when its plan does. What its lead changes shows here.',
-  stopped: (lead: string) => `${lead} stopped before changing anything. Tell it to carry on in the conversation.`,
-  ended: 'It ended without changing a file. What it found is in the conversation.',
-}
+export const text = words.app.task.noOutputs
 
 /** Commands that read the files they are given, and those of theirs that take a value, which isn't a file. */
 const READERS: Readonly<Record<string, ReadonlySet<string>>> = {

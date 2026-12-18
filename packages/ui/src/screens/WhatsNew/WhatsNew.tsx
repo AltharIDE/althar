@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words as LocaleWords, words } from '@althar/words'
+
 import { Brand } from '../../foundations/brands/brands'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Icon } from '../../foundations/Icon/Icon'
@@ -13,12 +15,12 @@ import { Heading } from '../../primitives/Heading/Heading'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { FeatureArt, type FeatureArtKey } from './FeatureArt'
 import { dated, named, type ReleaseNotes } from './notes'
-import { Releases, type ReleasesText, Words } from './Releases'
+import { Releases, Words } from './Releases'
 import l from './WhatsNew.module.css'
 
 /*
  * What's new, after an update: the release on Althar's own light, the one
- * the launch and the home at rest stand on, with the mark coming up in
+ * the launch and the workspace at rest stand on, with the mark coming up in
  * halftone, the version the person came from, and the release's lead large
  * over it; no buttons. Then the lead drawn, where it has a picture; the rest
  * of what's new as tiles, each with its small picture where it has one; what
@@ -56,27 +58,9 @@ export interface FollowLink {
   handle: string
 }
 
-export interface WhatsNewText {
-  /** The jump this update made, for whoever can't see the arrow. */
-  jump: (from: string, to: string) => string
-  also: (version: string) => string
-  better: string
-  follow: string
-  followLine: string
-  follows: Record<FollowKind, string>
-  coming: string
-  releases?: Partial<ReleasesText>
-}
+export type WhatsNewText = LocaleWords['kit']['screens']['whatsNew']
 
-export const whatsNewText: WhatsNewText = {
-  jump: (from, to) => `Updated from ${from} to ${to}`,
-  also: (version) => `Also in ${version}`,
-  better: 'Better everywhere',
-  follow: 'Follow what’s next',
-  followLine: 'Althar is built in the open. New releases, and what’s coming, as they land.',
-  follows: { github: 'Star it on GitHub', discord: 'Join the Discord', x: 'Follow on X', linkedin: 'Follow on LinkedIn' },
-  coming: 'See what’s coming next',
-}
+export const whatsNewText: WhatsNewText = words.kit.screens.whatsNew
 
 export type WhatsNewProps = RootProps<
   'div',

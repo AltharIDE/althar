@@ -1,5 +1,7 @@
 import { type PointerEvent, useId, useState } from 'react'
 
+import { words } from '@althar/words'
+
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { cssVars } from '../../lib/dom/cssVars'
@@ -21,9 +23,9 @@ import s from './ProjectPulse.module.css'
  * nothing is counted. Each change goes out at once; the consumer shows it, and says when one didn't hold.
  */
 
-const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'short' })
-const MONTH_YEAR = new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric' })
-const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+const MONTH = new Intl.DateTimeFormat(words.tag, { month: 'short' })
+const MONTH_YEAR = new Intl.DateTimeFormat(words.tag, { month: 'short', year: 'numeric' })
+const DAY = new Intl.DateTimeFormat(words.tag, { weekday: 'short', day: 'numeric', month: 'short' })
 
 export interface ProjectPulseText extends InkStripText {
   name: string
@@ -43,21 +45,15 @@ export interface ProjectPulseText extends InkStripText {
   chart: (count: number | null, weeks: number) => string
 }
 
+const said = words.kit.setup.projectPulse
+
 export const projectPulseText: ProjectPulseText = {
-  name: 'Name',
-  empty: 'Give the project a name.',
-  colour: 'Colour',
+  ...said,
   inks: inkSwatchesText.inks,
   whose: inkSwatchesText.whose,
-  before: 'The ink before',
-  after: 'The ink after',
-  surprise: 'Surprise me',
-  merged: (count, since) => `${count} merged since ${since}`,
   since: (at, today) => (at.getFullYear() === today.getFullYear() ? MONTH : MONTH_YEAR).format(at),
   month: (at) => MONTH.format(at),
-  day: (at, merged) => `${DAY.format(at)} · ${merged === 0 ? 'nothing merged' : `${merged} merged`}`,
-  busiest: (day) => `Busiest: ${day}`,
-  chart: (count, weeks) => (count === null ? `Merged work over ${weeks} weeks` : `${count} merged over ${weeks} weeks`),
+  day: (at, merged) => said.day(DAY.format(at), merged),
 }
 
 export type ProjectPulseProps = RootProps<

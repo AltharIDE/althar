@@ -1,5 +1,6 @@
 import type { RelayReach } from '@althar/contracts'
 import type { RelayMissedView, RelayStage } from '@althar/ui/setup'
+import { datesIn, words } from '@althar/words'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
@@ -10,18 +11,20 @@ import { useFeature } from '../window/features'
 
 /*
  * Reach this computer from anywhere, as the window shows it (Settings › Your account, the head of Computers, Pair a
- * phone): how the home's relay stands, read again every few seconds while it connects and now and then otherwise, and
- * its switch and a new key, each shown at once and taken back with a line where the home refuses it. A home that runs
+ * phone): how the workspace's relay stands, read again every few seconds while it connects and now and then otherwise, and
+ * its switch and a new key, each shown at once and taken back with a line where the workspace refuses it. A workspace that runs
  * no relay of its own (a host's, or a build with no account) offers none: `view` is null.
  */
 
 export const RELAY = ['relay', 'reach'] as const
 
+const text = words.app.connections.relay
+
 /** How often it is read again: often while it connects, so On comes as it links. */
 const CONNECTING_EVERY = 1_500
 const RESTING_EVERY = 10_000
 
-/** How the home's relay stands, as the kit's relay parts show it. */
+/** How the workspace's relay stands, as the kit's relay parts show it. */
 export const stageOf = (reach: RelayReach): RelayStage => {
   switch (reach.state) {
     case 'on':
@@ -33,18 +36,18 @@ export const stageOf = (reach: RelayReach): RelayStage => {
     case 'copied':
       return { kind: 'copied' }
     case 'stopped':
-      return { kind: 'stopped', problem: reach.problem ?? 'Althar’s relay refused this computer.' }
+      return { kind: 'stopped', problem: reach.problem ?? text.refused }
     default:
       return { kind: 'off' }
   }
 }
 
-/** When a phone missed the home, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
+/** When a phone missed the workspace, as a person says it: "today at 8:12", or "on 5 Dec at 8:12". */
 export const missedWhen = (at: number, now: Date = new Date()): string => {
   const then = new Date(at)
-  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  if (then.toDateString() === now.toDateString()) return `today at ${time}`
-  return `on ${then.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`
+  const time = then.toLocaleTimeString(datesIn, { hour: 'numeric', minute: '2-digit' })
+  if (then.toDateString() === now.toDateString()) return text.missedToday(time)
+  return text.missedOn(then.toLocaleDateString(datesIn, { day: 'numeric', month: 'short' }), time)
 }
 
 export interface RelayView {
@@ -71,7 +74,7 @@ export function useRelay() {
   useEffect(() => {
     void queries.invalidateQueries({ queryKey: RELAY })
   }, [signedIn, queries])
-  // Shown as asked at once; the home's answer, or what it was before, once it comes.
+  // Shown as asked at once; the workspace's answer, or what it was before, once it comes.
   const optimistic = (next: (was: RelayReach) => RelayReach) => {
     setProblem(null)
     void queries.cancelQueries({ queryKey: RELAY })
@@ -106,7 +109,7 @@ export function useRelay() {
         }
   return {
     view,
-    /** What the home refused, said once under what was pressed. */
+    /** What the workspace refused, said once under what was pressed. */
     problem,
     set: (on: boolean) => switching.mutate(on),
     newKey: () => renewing.mutate(),

@@ -1,3 +1,6 @@
+// The language first: what the app and the kit read as their modules load is in it.
+import './shared/window/language'
+
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import '@althar/ui/styles.css'
@@ -7,14 +10,16 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { serveWorkersAt } from '@althar/documents/start'
 import { ApiError, errorWords, refusedAs } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
-import { hostForHome, receiveHomeConnection } from './data/homeConnection'
-import { HomeConnections } from './features/homes/HomeConnections'
-import { HomeOpening } from './features/homes/HomeOpening'
-import { HomeReport } from './features/homes/HomeReport'
-import { useHomeState } from './features/homes/useHomes'
+import { viewerCodeUrl } from '../main/files/fileAddress'
+import { hostForWorkspace, receiveWorkspaceConnection } from './data/workspaceConnection'
+import { WorkspaceConnections } from './features/workspaces/WorkspaceConnections'
+import { WorkspaceOpening } from './features/workspaces/WorkspaceOpening'
+import { WorkspaceReport } from './features/workspaces/WorkspaceReport'
+import { useWorkspaceState } from './features/workspaces/useWorkspaces'
 import { failedOpenWords, openWindow } from './data/open'
 import { ServicesProvider, type StoreFailure } from './data/Services'
 import { QuitDialog } from './features/quit/QuitDialog'
@@ -42,15 +47,18 @@ import { keepWindowErrors } from './shared/window/windowErrors'
 // Light or dark, before anything draws.
 followScheme()
 
+// The viewer's workers, from where the app serves their code: one started from a file would escape the page's policy.
+serveWorkersAt(viewerCodeUrl)
+
 // What the page doesn't handle goes to the app's log, and so does what made it slow.
 keepWindowErrors(window.althar)
 watchFrames(window.althar)
 
 // Listen before anything else: the port arrives once the page has loaded.
 window.althar.startup?.('renderer-entry')
-const opening = receiveHomeConnection(window.althar).then(({ port, home }) => {
+const opening = receiveWorkspaceConnection(window.althar).then(({ port, workspace }) => {
   window.althar.startup?.('port-received')
-  return openWindow(port, hostForHome(window.althar, home), home)
+  return openWindow(port, hostForWorkspace(window.althar, workspace), workspace)
 })
 
 /** The first-run welcome plays the full launch; returning profiles and reloads take its quick opening. */
@@ -76,7 +84,7 @@ function FailedOpen({ reason }: { reason: string }) {
 function Window() {
   return (
     <>
-      <HomeConnections host={window.althar} />
+      <WorkspaceConnections host={window.althar} />
       <WindowContent />
     </>
   )
@@ -87,7 +95,7 @@ function WindowContent() {
   const [failed, setFailed] = useState<string | null>(null)
   const [mismatch, setMismatch] = useState<ApiError | null>(null)
   const [storeFailure, setStoreFailure] = useState<StoreFailure | null>(null)
-  const home = useHomeState(window.althar.homes)
+  const workspace = useWorkspaceState(window.althar.workspaces)
   useEffect(() => window.althar.onStoreFailed(setStoreFailure), [])
   useEffect(
     () =>
@@ -103,14 +111,14 @@ function WindowContent() {
   )
   if (storeFailure?.stopped === 'held') return <ProfileInUseView failure={storeFailure} host={window.althar} />
   if (storeFailure !== null) return <UpdateStoppedView failure={storeFailure} host={window.althar} />
-  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
-  // A home of another major version says so there, and which to update, rather than as this computer's own runtime.
-  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
+  // A workspace's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
+  // A workspace of another major version says so there, and which to update, rather than as this computer's own runtime.
+  if (workspace !== null && workspace.current.kind !== 'local' && opened === null && window.althar.workspaces !== undefined)
     return (
-      <HomeOpening
+      <WorkspaceOpening
         host={window.althar}
-        homes={window.althar.homes}
-        home={home.current.home}
+        workspaces={window.althar.workspaces}
+        workspace={workspace.current.workspace}
         problem={mismatch === null ? failed : errorWords(mismatch)}
       />
     )
@@ -138,7 +146,7 @@ function WindowContent() {
         {opened !== null && (
           <ServicesProvider value={opened.services}>
             <SystemAccent />
-            <HomeReport />
+            <WorkspaceReport />
             <RouterProvider router={opened.router} />
           </ServicesProvider>
         )}

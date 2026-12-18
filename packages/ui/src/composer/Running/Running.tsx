@@ -1,3 +1,5 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -38,7 +40,7 @@ export interface RunningProcess {
   where?: string
   /** The branch or pull request it runs a copy of: named on the pill and its row, beside what runs. */
   branch?: string
-  /** Where it runs, on one of the home's workers: Linux worker 3f9a2c. Its address is then the home's, and says preview. */
+  /** Where it runs, on one of the workspace's workers: Linux worker 3f9a2c. Its address is then the workspace's, and says preview. */
   on?: string
   /** It exited on its own, with this code; null where the code isn't known. */
   exited?: number | null
@@ -49,43 +51,9 @@ export interface RunningProcess {
 /** What a process is called: its name, else its command at a glance, else the command. */
 const calledOf = (p: RunningProcess) => p.name ?? p.label ?? p.command
 
-export interface RunningText {
-  /** The pill's lead-in, and the list's name. */
-  title: string
-  /** The pill's lead-in when nothing is left running. */
-  ran: string
-  /** The pill, with more than one. */
-  count: (n: number) => string
-  exited: (code: number | null) => string
-  /** The pill, after what still runs: how many of the rest exited. */
-  someExited: (n: number) => string
-  stop: string
-  stopLabel: (command: string) => string
-  /** Clear one that exited from the list. */
-  dismiss: string
-  dismissLabel: (command: string) => string
-  output: string
-  outputLabel: (command: string) => string
-  openLabel: (url: string) => string
-  /** Where it runs, on a worker: on Linux worker 3f9a2c. */
-  on: (where: string) => string
-}
+export type RunningText = Words['kit']['composer']['running']
 
-export const runningText: RunningText = {
-  title: 'Running',
-  ran: 'Ran',
-  count: (n) => `${n} processes`,
-  exited: (code) => (code === null ? 'ended' : `exited ${code}`),
-  someExited: (n) => `${n} exited`,
-  stop: 'Stop',
-  stopLabel: (command) => `Stop ${command}`,
-  dismiss: 'Clear',
-  dismissLabel: (command) => `Clear ${command}`,
-  output: 'Output',
-  outputLabel: (command) => `Show the output of ${command}`,
-  openLabel: (url) => `Open ${url}`,
-  on: (where) => `on ${where}`,
-}
+export const runningText: RunningText = words.kit.composer.running
 
 export interface RunningProps {
   processes: readonly RunningProcess[]

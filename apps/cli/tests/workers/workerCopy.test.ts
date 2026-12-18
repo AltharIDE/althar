@@ -70,12 +70,12 @@ it.live('tests the actual worker files in a separate checkout and keeps the copy
     git('bundle', 'create', bundle, 'refs/althar/worker-index', 'refs/althar/worker-snapshot')
     const bytes = readFileSync(bundle)
     const input = { projectId: 'proj_' + '1'.repeat(32), taskId: 'task_' + '2'.repeat(32), source: 'worker' as const }
-    const workspaceId = 'ws_' + '3'.repeat(32)
+    const folderId = 'ws_' + '3'.repeat(32)
     const snapshot: WorkerSnapshot = {
       ...input,
       id: 'snap_' + '4'.repeat(32),
       repositories: [
-        { name: 'project', workspaceId, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), head, tree, index },
+        { name: 'project', folderId, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), head, tree, index },
       ],
     }
     let released = 0
@@ -94,13 +94,13 @@ it.live('tests the actual worker files in a separate checkout and keeps the copy
         api,
         input,
         into,
-        workspaceId,
+        folderId,
         program("const fs = require('node:fs'); fs.writeFileSync('result', fs.readFileSync('input', 'utf8') + ' tested')"),
       ),
     ) as { path: string }
     assert.strictEqual(readFileSync(join(saved.path, 'result'), 'utf8'), 'worker edit tested')
     assert.isFalse(existsSync(join(source, 'result')))
-    const failure = yield* Effect.flip(testWorkerCopy(api, input, into, workspaceId, program('process.exit(7)')))
+    const failure = yield* Effect.flip(testWorkerCopy(api, input, into, folderId, program('process.exit(7)')))
     assert.instanceOf(failure, Error)
     assert.include((failure as Error).message, 'exited with status 7')
     assert.strictEqual(released, 2)

@@ -12,7 +12,7 @@ const committed: Wire = JSON.parse(readFileSync(join(import.meta.dirname, '../..
 
 const REVIEW =
   'The wire changed. Run `bun run snapshot` in packages/contracts and review the diff of api.schema.json: ' +
-  'a changed snapshot is a change to what crosses between a home and its clients, which a reviewer approves. ' +
+  'a changed snapshot is a change to what crosses between a workspace and its clients, which a reviewer approves. ' +
   'Mind the clients already out there (docs/decisions/foundations.md, "Clients of another version").'
 
 const record = (value: unknown): value is Readonly<Record<string, unknown>> =>

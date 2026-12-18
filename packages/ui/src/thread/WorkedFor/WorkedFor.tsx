@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type Words, words } from '@althar/words'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { useControlled } from '../../lib/dom/controlled'
@@ -7,13 +8,9 @@ import { Rhythm } from '../../lib/dom/rhythm'
 import { Disclosure, DisclosureTrigger, Fold, Unfold, type Disclosable } from '../../primitives/Fold/Fold'
 import s from './WorkedFor.module.css'
 
-export interface WorkedForText {
-  took: (duration: string) => string
-  /** While the turn runs: how long it has worked so far. */
-  working: (duration: string) => string
-}
+export type WorkedForText = Words['kit']['thread']['workedFor']
 
-export const workedForText: WorkedForText = { took: (d) => `Worked for ${d}`, working: (d) => `Working for ${d}` }
+export const workedForText: WorkedForText = words.kit.thread.workedFor
 
 export interface WorkedForProps extends Disclosable {
   /** How long the turn took, or has taken so far. */
@@ -126,6 +123,20 @@ export function WorkedFor({
   )
 }
 
+/**
+ * What goes on now, its words shimmering: a light passes over them while it does. It comes in by a fade, so one that
+ * replaces another takes its words as its key.
+ */
+export function Shimmer({ children, className }: { children: string; className?: string | undefined }) {
+  return (
+    <span className={cx(s.doing, className)}>
+      {children}
+      {/* the light passing over them: their copy, drawn by its style, never read, found or copied twice */}
+      <span className={s.sheen} data-words={children} aria-hidden="true" />
+    </span>
+  )
+}
+
 export interface WorkNowProps {
   /** What kind of step it is, as its row in the work shows it: a file read, a search, a command. None for thinking. */
   icon?: IconName
@@ -142,11 +153,7 @@ export function WorkNow({ icon, children }: WorkNowProps) {
     <p className={s.now} title={children}>
       {icon !== undefined && <Icon name={icon} size={12} className={s.icon} />}
       {/* each step comes in by a fade, not a flip */}
-      <span key={children} className={s.doing}>
-        {children}
-        {/* the light passing over them: their copy, drawn by its style, never read, found or copied twice */}
-        <span className={s.sheen} data-words={children} aria-hidden="true" />
-      </span>
+      <Shimmer key={children}>{children}</Shimmer>
     </p>
   )
 }

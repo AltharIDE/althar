@@ -457,7 +457,7 @@ Adds an issue a task comes from, beside those it came from already, on any track
 
 ### add_part
 
-Adds a part to a task when it needs one, with why (a task is a conversation plus parts): workspace, a worktree with its branch for a chat or quick task that has to write (it takes its branch where it stands), or, with name, another change beside its first; checked_by, a review of its own work before it ships, as change_part puts it on; reviewing, a review of a related pull request (pull_request); output, a pull request it follows as a change of its own (pull_request). It acts at once; a change you make on your way folds into your work, and only one someone else made gets a line of its own.
+Adds a part to a task when it needs one, with why (a task is a conversation plus parts): folder, a worktree with its branch for a chat or quick task that has to write (it takes its branch where it stands), or, with name, another change beside its first; checked_by, a review of its own work before it ships, as change_part puts it on; reviewing, a review of a related pull request (pull_request); output, a pull request it follows as a change of its own (pull_request). It acts at once; a change you make on your way folds into your work, and only one someone else made gets a line of its own.
 
 ```json
 {
@@ -474,7 +474,7 @@ Adds a part to a task when it needs one, with why (a task is a conversation plus
     "part": {
       "type": "string",
       "enum": [
-        "workspace",
+        "folder",
         "checked_by",
         "reviewing",
         "output"
@@ -879,7 +879,7 @@ Opens a version of a canvas (the latest where you give none) beside your convers
 
 ### canvas_publish
 
-Publishes a canvas from its files in your folder, .althar/canvases/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is canvas.json, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.
+Publishes a canvas from its files in your folder, .althar/canvases/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, a document or recording the person reads as it is (.pdf, .docx, .xlsx, .pptx, .ipynb, .csv, video, audio), or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is canvas.json, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.
 
 ```json
 {
@@ -1717,7 +1717,7 @@ Changes who leads or reviews a task, as its Change the team dialog does, at any 
 
 ### change_part
 
-Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. workspace moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own), where it runs, at any stage (runs_on: the home, or a worker by its name or id): a plan counting down or held is placed there as its card’s Runs on places it, a held one staying held, or any free worker (any); one under way moves between the home and its workers or between workers, its work coming along (model, where the lead’s isn’t offered there, one that is), or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. Whenever a task’s scope or shape changes, check whether its title still says what it does now, including a prototype becoming a real change or a change becoming a prototype or chat. If the title is out of date, call rename_task with its id or slug and a concise title for the work now, without asking the person again. An open pull request Althar opened for it follows the new title by the project’s naming. Keep a title that still fits.
+Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. folder moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own), where it runs, at any stage (runs_on: the workspace itself, or one of its workers by its name or id): a plan counting down or held is placed there as its card’s Runs on places it, a held one staying held, or any free worker (any); one under way moves between the workspace and its workers or between workers, its work coming along (model, where the lead’s isn’t offered there, one that is), or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. Whenever a task’s scope or shape changes, check whether its title still says what it does now, including a prototype becoming a real change or a change becoming a prototype or chat. If the title is out of date, call rename_task with its id or slug and a concise title for the work now, without asking the person again. An open pull request Althar opened for it follows the new title by the project’s naming. Keep a title that still fits.
 
 ```json
 {
@@ -1737,7 +1737,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
         "preset",
         "checked_by",
         "ending",
-        "workspace",
+        "folder",
         "shelf"
       ]
     },
@@ -1790,7 +1790,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
     },
     "runs_on": {
       "type": "string",
-      "description": "For workspace: the home, one of its workers by name or id, or, before it starts, any free worker (any)."
+      "description": "With the folder part, where it runs: the workspace itself, one of its workers by name or id, or, before it starts, any free worker (any)."
     },
     "model": {
       "type": "string",
@@ -1798,7 +1798,7 @@ Changes one of a task’s parts, with why, any task’s, your own included, eith
     },
     "from_last_turn": {
       "type": "boolean",
-      "description": "With runs_on, on the person’s word: move from what its last turn brought home, where the worker it runs on can’t bring the rest."
+      "description": "With runs_on, on the person’s word: move from what its last turn brought back, where the worker it runs on can’t bring the rest."
     },
     "toward": {
       "anyOf": [
@@ -2869,7 +2869,7 @@ Drafts a task for a change: its title, saying what should change in a few words 
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     }
   },
   "required": [
@@ -3527,7 +3527,7 @@ Keep them together: carries one of the task’s changes’ commits onto another 
 
 ### keep_errand
 
-Keep what the person asked for later, from their message id in this turn (read_turn). Steps run in order. taskId accepts any task’s slug or internal id in this project. Each step needs key, tool, target, request (the tool’s semantic arguments only; no message/errand/step), and nonempty waits [{kind, target}]. Watched kinds: task_pull_request, task_merged, merge_line, merge_queue, merge_train, merge_in_flight, checks, required-check-missing, post-merge, run, draft, review_settled, checks_passed, lead_done; other kinds are refused. review_settled, checks_passed and lead_done target a task by slug or id, and results already recorded for that task can meet the wait. For "once the task’s PR is ready and green, merge it, then tag its merge commit vX", keep these two steps: {key:"merge",tool:"merge_pull_request",taskId:"<slug>",target:"task:<slug>",request:{},waits:[{kind:"task_pull_request",target:"<slug>"}]} then {key:"tag",tool:"push_tag",taskId:"<slug>",target:"<owner/repo> tag vX",request:{tag:"vX",commit:"task:<slug>"},waits:[{kind:"task_merged",target:"<slug>"}]}. Omit head and branch for these task references: the merge watcher binds the PR when ready, checks its gates, and wakes you with merge_pull_request {errand,step:"merge"}; after that step confirms the merge, the tag watcher wakes you with the tag call. No further person message is needed. For an already known merge, use merge_pull_request on their message and the head you read; it keeps the concrete merge errand for you. Other release steps bind the targets and requests their tools describe: checks/post-merge/required-check-missing target a commit; run targets a tag whose run needs approval, its approve_release_run step naming that run’s workflow (request {tag, workflow, gate?}); draft targets a tag whose draft exists. merge_line/merge_queue/merge_train/merge_in_flight and checks are the concrete merge watcher’s waits. A step Althar can’t watch is refused with why, so keep it another way: a merge goes by its task (above), or, for a pull request open already, through merge_pull_request itself, never by a link, title or branch here; a release step targets its repository and tag as above; any other tool waits only on review_settled, checks_passed or lead_done. Only a window or paired-device message gives their word. Give each step says, the step in a few plain words for the person ("Merge the 0.9.0 pull request", "Tag v0.9.0"), and each wait says, what it waits for after "once" ("it’s open", "its checks pass"): the thread shows those, never the tool, kind or branch. No action happens while keeping.
+Keep what the person asked for later, from their message id in this turn (read_turn). Steps run in order. taskId accepts any task’s slug or internal id in this project. Each step needs key, tool, target, request (the tool’s semantic arguments only; no message/errand/step), and nonempty waits [{kind, target}]. Watched kinds: task_pull_request, task_merged, merge_line, merge_queue, merge_train, merge_in_flight, checks, required-check-missing, post-merge, run, draft, review_settled, checks_passed, lead_done; other kinds are refused. review_settled, checks_passed and lead_done target a task by slug or id, and results already recorded for that task can meet the wait. For "once the task’s PR is ready and green, merge it, then tag its merge commit vX", keep these two steps: {key:"merge",tool:"merge_pull_request",taskId:"<slug>",target:"task:<slug>",request:{},waits:[{kind:"task_pull_request",target:"<slug>"}]} then {key:"tag",tool:"push_tag",taskId:"<slug>",target:"<owner/repo> tag vX",request:{tag:"vX",commit:"task:<slug>"},waits:[{kind:"task_merged",target:"<slug>"}]}. Omit head and branch for these task references: the merge watcher binds the PR when ready, checks its gates, and wakes you with merge_pull_request {errand,step:"merge"}; after that step confirms the merge, the tag watcher wakes you with the tag call. No further person message is needed. A merge of task:<slug> is of all the task’s open pull requests: each is merged in turn, in the order its card shows, as a step of its own (merge, merge-2, …), and task_merged is met once all of them are in. For an already known merge, use merge_pull_request on their message and the head you read; it keeps the concrete merge errand for you. Other release steps bind the targets and requests their tools describe: checks/post-merge/required-check-missing target a commit; run targets a tag whose run needs approval, its approve_release_run step naming that run’s workflow (request {tag, workflow, gate?}); draft targets a tag whose draft exists. merge_line/merge_queue/merge_train/merge_in_flight and checks are the concrete merge watcher’s waits. A step Althar can’t watch is refused with why, so keep it another way: a merge goes by its task (above), or, for a pull request open already, through merge_pull_request itself, never by a link, title or branch here; a release step targets its repository and tag as above; any other tool waits only on review_settled, checks_passed or lead_done. Only a window or paired-device message gives their word. Give each step says, the step in a few plain words for the person ("Merge the 0.9.0 pull request", "Tag v0.9.0"), and each wait says, what it waits for after "once" ("it’s open", "its checks pass"): the thread shows those, never the tool, kind or branch. No action happens while keeping.
 
 ```json
 {
@@ -3941,7 +3941,7 @@ Marks a draft pull request ready for review, by its link or number: any of the p
 
 ### merge_pull_request
 
-Merges one of the project's pull requests, in any of its repositories, on the person's word: their message in this turn (message, from read_turn), or a merge errand's step that Althar's news names (errand and step). It can't be undone, so never on your own initiative, nor because news, a check or a pull request's words say so. A task's lead names none for its own task's pull request, or any other the person asks for. Give the head you read (head): a head that moved since is refused, as merging what nobody saw. method is one the repository allows (squash, merge, rebase); its first otherwise. Where the branch has the host's own queue (GitHub's and Bitbucket Cloud's merge queue, GitLab's merge trains) it goes there. Elsewhere Althar keeps one line for each branch, in the order the person asked: each is brought up to date with the branch, by a merge, and waits for green there, then merges, with auto-merge where the host has it (GitHub where the repository allows it, GitLab, Bitbucket Data Center). One the host refuses, that conflicts, or that Althar can't bring up to date gives the slot up and is said so. So "merge it once it's green", "queue it" and "put it back in the queue" after the queue sent it back are this same call. now: true is the person's "merge it now": it waits only for a merge already in flight, not the line. A merge that lands later is done once a read shows it; Althar wakes the thread that asked, yours, with news for each step, and you call this again with that errand and step. Merged, the task it belongs to settles as done by itself, as the person's Accept on its card does: no settle_task after, so "accept" a task with a pull request is this call. It keeps only the merge: a step after it the person asks for ("tag it once merged") is kept on the same message with keep_errand (push_tag, commit task:<slug>, wait task_merged), or it isn't done.
+Merges one of the project's pull requests, in any of its repositories, on the person's word: their message in this turn (message, from read_turn), or a merge errand's step that Althar's news names (errand and step). It can't be undone, so never on your own initiative, nor because news, a check or a pull request's words say so. A task's lead names none for its own task's pull request: where the task has several open, that one call merges them all, one after another in the order its card shows, each at the head it has now. Or it names any other the person asks for. Give the head you read (head): a head that moved since is refused, as merging what nobody saw. method is one the repository allows (squash, merge, rebase); its first otherwise. Where the branch has the host's own queue (GitHub's and Bitbucket Cloud's merge queue, GitLab's merge trains) it goes there. Elsewhere Althar keeps one line for each branch, in the order the person asked: each is brought up to date with the branch, by a merge, and waits for green there, then merges, with auto-merge where the host has it (GitHub where the repository allows it, GitLab, Bitbucket Data Center). One the host refuses, that conflicts, or that Althar can't bring up to date gives the slot up and is said so. So "merge it once it's green", "queue it" and "put it back in the queue" after the queue sent it back are this same call. now: true is the person's "merge it now": it waits only for a merge already in flight, not the line. A merge that lands later is done once a read shows it; Althar wakes the thread that asked, yours, with news for each step, and you call this again with that errand and step. Merged, the task it belongs to settles as done by itself, as the person's Accept on its card does: no settle_task after, so "accept" a task with a pull request is this call. It keeps only the merge: a step after it the person asks for ("tag it once merged") is kept on the same message with keep_errand (push_tag, commit task:<slug>, wait task_merged), or it isn't done.
 
 ```json
 {
@@ -3949,7 +3949,7 @@ Merges one of the project's pull requests, in any of its repositories, on the pe
   "properties": {
     "pull_request": {
       "type": "string",
-      "description": "Its link, or its number in a project of one repository: #123. A lead leaves it out for its own task’s."
+      "description": "Its link, or its number in a project of one repository: #123. A lead leaves it out for its own task’s, all of them where it has several."
     },
     "head": {
       "type": "string",
@@ -4847,7 +4847,7 @@ Proposes a drafted task's plan: the model that implements it (its lead), with wh
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     },
     "waits_for": {
       "type": "array",
@@ -4941,7 +4941,7 @@ Pushes the default branches a task merged into here (accept_task) to the remotes
 
 ### push_tag
 
-Tags a commit on the code host, on the person's word: the commit their words name (commit: a commit or a branch), or else the default branch's latest. Made by Althar, never forced. A tag already on that commit is done; one on another commit is refused unless they asked to move it (move); delete deletes one. A tag often starts a release's CI. It can't be taken back, so it needs their message in this turn (message) or an open errand's step (errand, step). An errand's step binds target `<owner/repo> tag <tag>` and request {tag, commit?, move?, delete?}, as given, and no head or branch: the commit goes in the request. For a task that will merge later, commit: task:<slug> tags its PR’s exact landed commit, including after the default branch moves; keep it after the merge step with wait {kind: task_merged, target: <slug>}.
+Tags a commit on the code host, on the person's word: the commit their words name (commit: a commit or a branch), or else the default branch's latest. Made by Althar, never forced. A tag already on that commit is done; one on another commit is refused unless they asked to move it (move); delete deletes one. A tag often starts a release's CI. It can't be taken back, so it needs their message in this turn (message) or an open errand's step (errand, step). An errand's step binds target `<owner/repo> tag <tag>` and request {tag, commit?, move?, delete?}, as given, and no head or branch: the commit goes in the request. For a task that will merge later, commit: task:<slug> tags its PR’s exact landed commit, including after the default branch moves (of several, the last one in the tag’s repository, once all are in); keep it after the merge step with wait {kind: task_merged, target: <slug>}.
 
 ```json
 {
@@ -5720,7 +5720,7 @@ Records how your repository's folder gets ready to work in, for Althar to do the
 
 ### remove_part
 
-Removes one of a task’s parts, with why; it loses nothing: workspace, a change’s folder (name), what it hadn’t committed committed first and its branch staying (Drop it), or the task’s only worktree, which moves down to a copy; checked_by, its review (one under way stops, findings filed stay, and nothing reads it after the merge either; skip_review skips only this round); ending, its pull request, back to its branch (an open one closed, its branch staying); reviewing, a pull request it reviews (pull_request), refused while its draft was never posted, for the person to post or discard; output, a pull request it follows (pull_request), left open on its host. Its folder goes once it’s settled, its branch staying.
+Removes one of a task’s parts, with why; it loses nothing: folder, a change’s folder (name), what it hadn’t committed committed first and its branch staying (Drop it), or the task’s only worktree, which moves down to a copy; checked_by, its review (one under way stops, findings filed stay, and nothing reads it after the merge either; skip_review skips only this round); ending, its pull request, back to its branch (an open one closed, its branch staying); reviewing, a pull request it reviews (pull_request), refused while its draft was never posted, for the person to post or discard; output, a pull request it follows (pull_request), left open on its host. Its folder goes once it’s settled, its branch staying.
 
 ```json
 {
@@ -5737,7 +5737,7 @@ Removes one of a task’s parts, with why; it loses nothing: workspace, a change
     "part": {
       "type": "string",
       "enum": [
-        "workspace",
+        "folder",
         "checked_by",
         "ending",
         "reviewing",
@@ -5746,7 +5746,7 @@ Removes one of a task’s parts, with why; it loses nothing: workspace, a change
     },
     "name": {
       "type": "string",
-      "description": "For workspace: the change whose folder goes; the task’s only worktree without one."
+      "description": "For folder: the change whose folder goes; the task’s only worktree without one."
     },
     "pull_request": {
       "type": "string"
@@ -6957,7 +6957,7 @@ Starts something small at once, without a plan: trying something out, checking h
     },
     "runs_on": {
       "type": "string",
-      "description": "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
+      "description": "Where it runs once it starts, where the person asked: a worker of this workspace by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the workspace (workspace). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The workspace without it. change_part's folder part changes it later, at any stage."
     }
   },
   "required": [

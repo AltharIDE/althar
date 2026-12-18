@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { HomeWorkers } from '@althar/contracts'
+import type { WorkspaceWorkers } from '@althar/contracts'
 import type { WorkerCodeView, WorkerSetupView } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
-import type { SshHomeTarget } from '../../../../homes/homes'
-import { WORKER_STEPS, type WorkerCheck, type WorkerReleaseState, type WorkerSetup } from '../../../../homes/workers'
+import type { SshWorkspaceTarget } from '../../../../workspaces/workspaces'
+import { WORKER_STEPS, type WorkerCheck, type WorkerReleaseState, type WorkerSetup } from '../../../../workspaces/workers'
 import { useServices } from '../../../data/Services'
 import {
   awayViewOf,
@@ -19,51 +20,41 @@ import {
 
 /*
  * Add a worker, from Settings › Computers (ADR-103): an SSH address, and main installs the worker there
- * (`main/homes/workerSetup.ts`); once the worker has made its key, this window has its own home sign it (`AddWorker`)
- * and hands what the home gave back to main, which starts the worker as a service. Or a one-time code, and the line
+ * (`main/workspaces/workerSetup.ts`); once the worker has made its key, this window has its own workspace sign it (`AddWorker`)
+ * and hands what the workspace gave back to main, which starts the worker as a service. Or a one-time code, and the line
  * that takes it on a machine without SSH. Once the worker it added connects, the dialog closes onto its sheet, where
  * its projects are picked and its agents signed in. Its last step is that connection: where it hasn't come a while after
- * the worker started (`CONNECT_GRACE`), main asks the worker over SSH whether it reaches its home, and the step fails
+ * the worker started (`CONNECT_GRACE`), main asks the worker over SSH whether it reaches its workspace, and the step fails
  * there with what it found and what to do, rather than the dialog waiting for ever. With a code, a worker that
  * connects opens its sheet the same way; where nothing has used the code in a while (`CODE_GRACE`), it says the ways a
- * machine reaches its home.
+ * machine reaches its workspace.
  *
  * Pressing Add shows its first step at once; the steps follow as main says them.
  */
 
 /** How long after its check a worker has to connect before it is asked why not: its first round of addresses, and some. */
 export const CONNECT_GRACE = 10_000
-/** Asked and reaching its home, how long before it is asked again, where it still hasn't connected. */
+/** Asked and reaching its workspace, how long before it is asked again, where it still hasn't connected. */
 export const REACH_AGAIN = 20_000
 /**
- * Found reaching its home, how long it has to connect before the step fails saying it hasn't: its home takes its
+ * Found reaching its workspace, how long it has to connect before the step fails saying it hasn't: its workspace takes its
  * certificate there, so only its own service keeps it from connecting.
  */
 export const CONNECT_DEADLINE = 60_000
-/** How long a code waits unused before the dialog says the ways a machine reaches its home. */
+/** How long a code waits unused before the dialog says the ways a machine reaches its workspace. */
 export const CODE_GRACE = 60_000
 
 /** Where the code's line fetches the bootstrap from, where it's said: beside the newest host release that has it. */
 export const workerScript = (base: string) => `${base}/althar-worker.sh`
 
-const text = {
-  emptyAddress: 'Give its SSH address, as you would after ssh.',
-  badAddress: 'That isn’t an SSH address. Use a name from your SSH config, or user@host.',
-  codeFailed: 'The home couldn’t make a code.',
-  noRelease: 'There’s no Althar release with workers yet.',
-  newest: (newest: string | null) =>
-    newest === null
-      ? 'No host release is published. Check again once one is out.'
-      : `The newest host release, ${newest}, came before workers. Check again once a newer one is out.`,
-  releaseUnknown: 'Couldn’t find out which release to install from. Check your connection, then check again.',
-}
+const text = words.app.settings.addWorker
 
 /** Where no release can add a worker, in words: for both ways, before anything is pressed. */
 export const unavailableOf = (release: WorkerReleaseState | null) =>
   release?.kind === 'none' ? { title: text.noRelease, body: text.newest(release.newest) } : null
 
 /** An address as the person types it: `user@host`, `host`, or with `:port`. */
-export const sshTargetOf = (address: string): SshHomeTarget | null => {
+export const sshTargetOf = (address: string): SshWorkspaceTarget | null => {
   const value = address.trim().replace(/^ssh\s+/u, '')
   const match = /^((?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*|\[[a-fA-F0-9:]+\]))(?::(\d{1,5}))?$/u.exec(value)
   if (match === null) return null
@@ -71,7 +62,7 @@ export const sshTargetOf = (address: string): SshHomeTarget | null => {
   if (port !== undefined && (port < 1 || port > 65_535)) return null
   return { target: match[1]!, ...(port === undefined ? {} : { port }) }
 }
-const addressOf = (target: SshHomeTarget) => (target.port === undefined ? target.target : `${target.target}:${target.port}`)
+const addressOf = (target: SshWorkspaceTarget) => (target.port === undefined ? target.target : `${target.target}:${target.port}`)
 
 /** Where it stopped, in words: what happened, what to do, and whether trying again can help. */
 export const problemOf = (
@@ -83,28 +74,28 @@ export const problemOf = (
   switch (code) {
     case 'AuthFailed':
       return {
-        title: `Couldn’t sign in to ${name} over SSH.`,
-        body: 'Check that this works from here with your SSH key:',
+        title: text.authFailed.title(name),
+        body: text.authFailed.body,
         command: `ssh ${setup.target.target}`,
         retry: true,
       }
     case 'Unreachable':
-      return { title: `${name} couldn’t be reached.`, body: 'Check its address, and that it’s on and reachable from here.', retry: true }
+      return { title: text.unreachable.title(name), body: text.unreachable.body, retry: true }
     case 'HostKeyChanged':
       return {
-        title: `${name}’s SSH key isn’t the one you trusted before.`,
-        body: 'Where you expect that, as for a machine set up again, forget its old key, then try again:',
+        title: text.hostKeyChanged.title(name),
+        body: text.hostKeyChanged.body,
         command: `ssh-keygen -R ${name}`,
         retry: true,
       }
     case 'UnsupportedOS':
     case 'UnsupportedArchitecture':
-      return { title: 'A worker needs 64-bit Linux, on x64 or arm64.', retry: false }
+      return { title: text.unsupported, retry: false }
     case 'NoSystemd':
     case 'NoUserManager':
-      return { title: 'A worker needs systemd, with a service manager for its user.', retry: false }
+      return { title: text.noSystemd, retry: false }
     case 'NotEnoughDisk':
-      return { title: `${name} hasn’t the room for the worker.`, body: 'Free a gigabyte or so, then try again.', retry: true }
+      return { title: text.notEnoughDisk.title(name), body: text.notEnoughDisk.body, retry: true }
     // Found out as it starts, with the newest release's version; or the release it was given has no worker in it.
     case 'NoWorkerRelease':
       return { title: text.noRelease, body: text.newest(said ?? null), retry: true }
@@ -116,54 +107,48 @@ export const problemOf = (
       }
     case 'NoRelease':
       return {
-        title: 'There’s no Althar release to install yet.',
-        body: 'Set the worker up by hand for now, from the host’s README.',
+        title: text.noReleaseToInstall.title,
+        body: text.noReleaseToInstall.body,
         retry: false,
       }
     case 'ReleaseRejected':
-      return { title: 'The release didn’t pass its signature check.', body: 'Nothing was installed.', retry: true }
+      return { title: text.rejected.title, body: text.rejected.body, retry: true }
     case 'CannotDownload':
     case 'UploadFailed':
-      return { title: `The release couldn’t get to ${name}.`, retry: true }
+      return { title: text.notDownloaded(name), retry: true }
     case 'AccountConflict':
       return {
-        title: `${name} has a user named althar that Althar didn’t make.`,
-        body: 'Reach it as a user of your own instead.',
+        title: text.accountConflict.title(name),
+        body: text.accountConflict.body,
         retry: false,
       }
     case 'LingerOff':
       return {
-        title: `${name} would stop the worker whenever you log out.`,
-        body: 'Its login can’t keep services running on its own. Have its administrator run this, then try again:',
+        title: text.lingerOff.title(name),
+        body: text.lingerOff.body,
         ...(said === undefined ? {} : { command: said }),
         retry: true,
       }
     case 'NoPublicKey':
       return {
-        title: 'Althar couldn’t tell which of your SSH keys logged in, to make the worker’s user with it.',
-        body: 'Reach it as a user of your own rather than root, or load your key into ssh-agent.',
+        title: text.noPublicKey.title,
+        body: text.noPublicKey.body,
         retry: true,
       }
     case 'WorkerNotAdded':
-      return { title: said ?? 'The home couldn’t sign the worker’s key.', retry: true }
+      return { title: said ?? text.notSigned, retry: true }
     case 'Stopped':
-      return { title: 'Stopped.', retry: true }
+      return { title: text.stopped, retry: true }
     default:
       // What it said goes to Althar's log (main.log), not here: a short line only.
-      return { title: 'Adding the worker stopped.', retry: true }
+      return { title: text.stoppedAdding, retry: true }
   }
 }
-
-/** An agent's name list in words: Claude Code, or Claude Code and Codex. */
-const andList = (names: ReadonlyArray<string>) =>
-  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 /** What a worker's check found, in a line, where nothing stops a task there. */
 export const checkedLine = (check: WorkerCheck) => {
   const started = check.agents.filter((agent) => agent.started === true).map((agent) => agent.name)
-  return started.length === 0
-    ? 'Its sandbox starts. Sign its agents in on its sheet.'
-    : `Its sandbox starts, and ${andList(started)} started.`
+  return started.length === 0 ? text.sandboxStarts : text.sandboxStartsAnd(started)
 }
 
 /**
@@ -176,33 +161,33 @@ export const checkProblem = (check: WorkerCheck, name: string): NonNullable<Work
     switch (check.sandbox.problem) {
       case 'NoUserNamespaces':
         return {
-          title: `Its agents’ sandbox can’t start on ${name}.`,
+          title: text.sandboxCantStart(name),
           body:
             check.allowed === 'NeedsAdministrator'
-              ? 'Its login can’t use sudo without a password. Have its administrator run this once, then check again:'
+              ? text.needsAdministrator
               : check.allowed === 'SandboxStillFails'
-                ? 'It still can’t after that. Have its administrator look at this, then check again:'
+                ? text.stillFails
                 : fix === undefined
-                  ? 'This Linux keeps user namespaces off, which the sandbox needs. Have its administrator turn them on.'
-                  : 'This Linux lets only programs it names make the namespaces the sandbox needs. Allow the worker’s once, as an administrator:',
+                  ? text.namespacesOff
+                  : text.allowNamespaces,
           ...(fix === undefined ? {} : { command: fix }),
           retry: true,
         }
       case 'NoBubblewrap':
       case 'NoSocat':
         return {
-          title: `The worker on ${name} is missing what its sandbox needs.`,
-          body: 'Try again to install it afresh.',
+          title: text.sandboxMissing.title(name),
+          body: text.sandboxMissing.body,
           retry: true,
         }
       default:
-        return { title: `Its agents’ sandbox can’t start on ${name}.`, body: 'Althar’s log says what it found.', retry: true }
+        return { title: text.sandboxCantStart(name), body: text.logSays, retry: true }
     }
   }
   const failed = check.agents.find((agent) => agent.started === false)
   if (failed !== undefined)
     return {
-      title: `${failed.name} couldn’t start on ${name}.`,
+      title: text.agentCouldntStart(failed.name, name),
       ...(failed.message === undefined ? {} : { body: failed.message }),
       retry: true,
     }
@@ -214,37 +199,32 @@ export const checkPassed = (setup: Pick<WorkerSetup, 'phase' | 'at'>) => setup.p
 
 /**
  * Its last step, once checked: waiting for it to connect, finding out why not, or what it found. One that can't reach
- * its home fails the step; one that reaches it, connects in a moment.
+ * its workspace fails the step; one that reaches it, connects in a moment.
  */
-export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>, overdue = false): WorkerSetupView['connect'] => {
+export const connectOf = (setup: WorkerSetup, ways: Omit<ReachWords, 'name'>, overdue = false): WorkerSetupView['connect'] => {
   if (!checkPassed(setup)) return undefined
   const reaching = setup.reaching === true
   const found = setup.reach
-  const named = { ...words, name: setup.name }
+  const named = { ...ways, name: setup.name }
   if (found === undefined) return { reaching }
   if (found.kind === 'reach')
     return reaches(found.reach)
       ? overdue
-        ? { reaching, reach: unconnectedViewOf(named), failed: `It reaches ${words.home}, but hasn’t connected.` }
+        ? { reaching, reach: unconnectedViewOf(named), failed: text.reachesNotConnected(ways.workspace) }
         : { reaching, reach: reachViewOf(found.reach, named) }
-      : { reaching, reach: reachViewOf(found.reach, named), failed: `It can’t reach ${words.home}.` }
+      : { reaching, reach: reachViewOf(found.reach, named), failed: text.cantReach(ways.workspace) }
   return {
     reaching,
     reach: awayViewOf(named, { never: true, found }),
-    failed:
-      found.kind === 'off'
-        ? 'It doesn’t answer over SSH any more.'
-        : found.kind === 'elsewhere'
-          ? 'Its computer belongs to another home now.'
-          : `It hasn’t connected to ${words.home}.`,
+    failed: found.kind === 'off' ? text.noSsh : found.kind === 'elsewhere' ? text.elsewhere : text.notConnected(ways.workspace),
   }
 }
 
-/** A setup as the kit's dialog draws it; `words`, the home it joins, for its last step's. */
+/** A setup as the kit's dialog draws it; `ways`, the workspace it joins, for its last step's. */
 export const setupView = (
   setup: WorkerSetup,
-  words: Omit<ReachWords, 'name'> = { home: 'its home' },
-  /** Found reaching its home, it hasn't connected by its deadline (`CONNECT_DEADLINE`). */
+  ways: Omit<ReachWords, 'name'> = { workspace: text.itsWorkspace },
+  /** Found reaching its workspace, it hasn't connected by its deadline (`CONNECT_DEADLINE`). */
   overdue = false,
 ): WorkerSetupView => ({
   name: setup.name,
@@ -273,10 +253,10 @@ export const setupView = (
   // One press over SSH: sudo, where the login may; once it couldn't, the command stays to copy.
   canAllow:
     setup.check !== undefined && !setup.check.sandbox.starts && setup.check.sandbox.fix !== undefined && setup.check.allowed === undefined,
-  connect: connectOf(setup, words, overdue),
+  connect: connectOf(setup, ways, overdue),
 })
 
-/** The code's way as the dialog draws it: its line, being made, or why the home made none. */
+/** The code's way as the dialog draws it: its line, being made, or why the workspace made none. */
 export const codeView = (
   code: { readonly code: string; readonly expiresAt: number } | null,
   failed: string | null,
@@ -290,7 +270,7 @@ export const codeView = (
       ? { command: null }
       : { command: `curl -fsSL ${workerScript(base)} | ALTHAR_RELEASE_BASE=${base} sh -s -- join '${code.code}'` }
 
-/** The code's line, and once nothing has used it a while, the ways a machine reaches its home. */
+/** The code's line, and once nothing has used it a while, the ways a machine reaches its workspace. */
 const withWaited = (view: WorkerCodeView, waited: WorkerCodeView['waited']): WorkerCodeView =>
   view.command === null || waited === undefined ? view : { ...view, waited }
 
@@ -308,14 +288,14 @@ export interface AddWorkerModel {
   /** Its check again, once added; and allowing its sandbox with sudo over SSH. */
   readonly checkWorker: () => void
   readonly allow: () => void
-  /** Asks the worker again whether it reaches its home, where it hasn't connected. */
+  /** Asks the worker again whether it reaches its workspace, where it hasn't connected. */
   readonly reach: () => void
   readonly code: WorkerCodeView | null
   /** Where no release can add a worker: said in place of both ways. */
   readonly unavailable: { readonly title: string; readonly body: string } | null
   /** Check again is pressed and not yet answered. */
   readonly checking: boolean
-  /** Asks afresh whether a release can, and the home for a code where it made none. */
+  /** Asks afresh whether a release can, and the workspace for a code where it made none. */
   readonly check: () => void
   /** Closes it; a setup that went on stays as it is, and one that ended is put away. */
   readonly close: () => void
@@ -324,22 +304,22 @@ export interface AddWorkerModel {
 }
 
 /**
- * Adding a worker while the dialog is `open`. `here`: the window's home is this computer, so the address SSH came from
- * reaches it. `workers`: the home's, as read; `added` once the worker it added has connected.
+ * Adding a worker while the dialog is `open`. `here`: the window's workspace is this computer, so the address SSH came from
+ * reaches it. `workers`: the workspace's, as read; `added` once the worker it added has connected.
  */
 export const useAddWorker = ({
   open,
   here,
-  home = 'its home',
+  workspace = text.itsWorkspace,
   workers,
   onClose,
   added,
 }: {
   open: boolean
   here: boolean
-  /** The home it joins, as the window names it: This Mac, or the home's own name. */
-  home?: string
-  workers: HomeWorkers | null
+  /** The workspace it joins, as the window names it: This Mac, or the workspace's own name. */
+  workspace?: string
+  workers: WorkspaceWorkers | null
   onClose: () => void
   added: (workerId: string) => void
 }): AddWorkerModel => {
@@ -357,16 +337,16 @@ export const useAddWorker = ({
   const [checks, setChecks] = useState(0)
   // Check again pressed and not yet answered: what it said before stays meanwhile, its button saying it's checking.
   const [checking, setChecking] = useState(false)
-  // A code asked again by Check again, where the home made none: its error stays shown until this one is answered.
+  // A code asked again by Check again, where the workspace made none: its error stays shown until this one is answered.
   const [codeAsking, setCodeAsking] = useState(false)
   const codeAsked = useRef(0)
   const enrolled = useRef<string | null>(null)
   // The codes this dialog made, by their ids: the worker that joins with one of them is the one it added.
   const [codeIds, setCodeIds] = useState<ReadonlySet<string>>(new Set())
   const [codeMadeAt, setCodeMadeAt] = useState<number | null>(null)
-  // The home's hosts as the code was made: a code made before they changed sends a worker to where it isn't.
+  // The workspace's hosts as the code was made: a code made before they changed sends a worker to where it isn't.
   const [codeHosts, setCodeHosts] = useState<string | null>(null)
-  // Found reaching its home, and past its deadline to connect.
+  // Found reaching its workspace, and past its deadline to connect.
   const [overdue, setOverdue] = useState(false)
 
   useEffect(() => {
@@ -380,7 +360,7 @@ export const useAddWorker = ({
     }
   }, [bridge])
 
-  // Its key made: this window's own home signs it, and main hands that to the worker. Once a key.
+  // Its key made: this window's own workspace signs it, and main hands that to the worker. Once a key.
   useEffect(() => {
     if (bridge === undefined || setup?.phase !== 'enroll' || setup.publicKey === undefined || enrolled.current === setup.publicKey) return
     enrolled.current = setup.publicKey
@@ -434,7 +414,7 @@ export const useAddWorker = ({
     added(workerId)
   }, [added, bridge, connected, workerId])
 
-  // Checked and not connected a while after: the worker is asked why, over SSH. Asked and reaching its home, it is asked
+  // Checked and not connected a while after: the worker is asked why, over SSH. Asked and reaching its workspace, it is asked
   // again a while later where it still hasn't; one found unable waits for Check again, or connects by itself.
   const reachFound = setup?.reach
   const reachingNow = setup?.reaching === true
@@ -454,7 +434,7 @@ export const useAddWorker = ({
     )
     return () => clearTimeout(timer)
   }, [bridge, homeAddresses, overdue, reachFound, reachesNow, reachingNow, unconnected])
-  // Its home takes it, yet it hasn't connected by its deadline: the step fails saying so, rather than waiting for ever.
+  // Its workspace takes it, yet it hasn't connected by its deadline: the step fails saying so, rather than waiting for ever.
   useEffect(() => {
     if (!unconnected || !reachesNow || overdue) return
     // oxlint-disable-next-line althar/one-clock -- the window's own wait for a worker it added, not the runtime's.
@@ -462,7 +442,7 @@ export const useAddWorker = ({
     return () => clearTimeout(timer)
   }, [overdue, reachesNow, unconnected])
 
-  // The worker that joined with a code this dialog made, by the code's id as its home says it: never another worker added
+  // The worker that joined with a code this dialog made, by the code's id as its workspace says it: never another worker added
   // meanwhile from elsewhere. Once it connects, the dialog gives way to its sheet, as one added over SSH does.
   const joiner = way === 'code' ? workers?.workers.find((one) => one.joinedWith?.some((id) => codeIds.has(id)) === true) : undefined
   const joinerConnected = joiner?.connected === true ? joiner.workerId : undefined
@@ -475,13 +455,13 @@ export const useAddWorker = ({
     setCodeIds(new Set())
     added(joinerConnected)
   }, [added, joinerConnected, open])
-  // The home's addresses changed since the code was made (another network, Tailscale): a new code, which gives the new ones.
+  // The workspace's addresses changed since the code was made (another network, Tailscale): a new code, which gives the new ones.
   const hostsNow = homeAddresses === undefined ? null : homeAddresses.map(hostOf).join(' ')
   // Joined and not connected too: run again on the machine, the new code joins it as the same worker, with the new ones.
   const staleCode = code !== null && codeHosts !== null && hostsNow !== null && hostsNow !== codeHosts && joiner?.connected !== true
 
   // A code, once that way is chosen, and a new one once it has expired.
-  // A code made before the home's addresses changed is over too: a new one gives the new ones.
+  // A code made before the workspace's addresses changed is over too: a new one gives the new ones.
   const expired = code !== null && (code.expiresAt <= now || staleCode)
   useEffect(() => {
     if (!open || way !== 'code' || (code !== null && !expired) || codeFailed !== null) return
@@ -560,7 +540,7 @@ export const useAddWorker = ({
     },
     addressError,
     add,
-    setup: setup === null ? null : setupView(setup, { home, addresses: workers?.addresses }, overdue),
+    setup: setup === null ? null : setupView(setup, { workspace, addresses: workers?.addresses }, overdue),
     trust: () => {
       setSetup((was) => (was === null ? was : { ...was, phase: 'running' }))
       void bridge?.act({ kind: 'trust' })
@@ -598,9 +578,9 @@ export const useAddWorker = ({
             ),
             // Joined and not connected: its worker port is what's blocked. Else, a while unused: the ways back.
             joiner !== undefined && !joiner.connected
-              ? joinedViewOf({ name: joiner.name ?? 'The machine', home, addresses: workers?.addresses })
+              ? joinedViewOf({ name: joiner.name ?? text.theMachine, workspace, addresses: workers?.addresses })
               : codeMadeAt !== null && now - codeMadeAt >= CODE_GRACE
-                ? codeWaitedOf(home, workers?.addresses ?? [])
+                ? codeWaitedOf(workspace, workers?.addresses ?? [])
                 : undefined,
           )
         : null,
@@ -610,7 +590,7 @@ export const useAddWorker = ({
       setChecking(true)
       setChecks((count) => count + 1)
       if (codeFailed === null) return
-      // The home's code is asked again too, where it couldn't make one: its error and Checking… stay until it answers.
+      // The workspace's code is asked again too, where it couldn't make one: its error and Checking… stay until it answers.
       const asked = ++codeAsked.current
       setCodeAsking(true)
       client.createWorkerCode({ name: 'Worker' }).then(

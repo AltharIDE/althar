@@ -1,7 +1,7 @@
 import { ruleKindWords } from '@althar/contracts'
 
 /*
- * The page a home serves to confirm, with a security key, a permission
+ * The page a workspace serves to confirm, with a security key, a permission
  * answered from a device away from it, or to register that key: in the
  * browser, beside Althar, so drawn in Althar's own palette and type
  * (packages/ui's tokens, light and dark), one sheet on the page. It carries
@@ -59,7 +59,7 @@ export const permissionApprovalPage = (nonce: string, enrollment: boolean) => `<
 <main>
   <p class="brand">Althar</p>
   <h1>${enrollment ? 'Set up a security key' : 'Confirm with your security key'}</h1>
-  ${enrollment ? '<p class="about">Register a key you keep with you. It confirms each permission this device answers on the home.</p>' : ''}
+  ${enrollment ? '<p class="about">Register a key you keep with you. It confirms each permission this device answers on the workspace.</p>' : ''}
   <p id="request" hidden></p>
   <pre id="command" hidden></pre>
   <dl id="answer" hidden>
@@ -71,9 +71,9 @@ export const permissionApprovalPage = (nonce: string, enrollment: boolean) => `<
     <button id="confirm" type="button" hidden></button>
     <p role="status" id="status">Opening the request…</p>
   </div>
-  <p class="check" id="check" hidden>Before you install it on the home, check that its SHA-256 matches:</p>
+  <p class="check" id="check" hidden>Before you install it on the workspace, check that its SHA-256 matches:</p>
   <pre id="fingerprint" hidden></pre>
-  <p class="check" id="then" hidden>It confirms permissions once it’s installed and the home’s service has restarted.</p>
+  <p class="check" id="then" hidden>It confirms permissions once it’s installed and the workspace’s service has restarted.</p>
 </main>
 <script nonce="${nonce}">
   const enrollment = ${enrollment}
@@ -107,10 +107,10 @@ export const permissionApprovalPage = (nonce: string, enrollment: boolean) => `<
     return response.json()
   }
   const failed = () => {
-    say(enrollment ? 'Althar couldn’t register this key. Start again from Homes in Althar.' : 'Althar couldn’t confirm this. Answer it again in Althar.', 'bad')
+    say(enrollment ? 'Althar couldn’t register this key. Start again from Workspaces in Althar.' : 'Althar couldn’t confirm this. Answer it again in Althar.', 'bad')
     button.hidden = true
   }
-  // What an always (never, for a denial) keeps, as the home will keep it: this command or host exactly (a host and every
+  // What an always (never, for a denial) keeps, as the workspace will keep it: this command or host exactly (a host and every
   // host under it, for a never), commands that start the same way, or a kind of request in words. The subject and its
   // reach are the broker's, never the page's own reading.
   const kinds = ${JSON.stringify(ruleKindWords)}
@@ -171,7 +171,7 @@ export const permissionApprovalPage = (nonce: string, enrollment: boolean) => `<
           download.download = 'althar-approval-key.json'
           download.textContent = 'Download the public key'
           button.after(download)
-          // The download first, then what to check before installing it: the home doesn't compare the digest itself.
+          // The download first, then what to check before installing it: the workspace doesn't compare the digest itself.
           reveal('check')
           show('fingerprint', Array.from(new Uint8Array(sha256), (byte) => byte.toString(16).padStart(2, '0')).join(''))
           reveal('then')

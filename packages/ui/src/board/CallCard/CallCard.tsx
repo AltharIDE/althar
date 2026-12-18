@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
@@ -18,18 +20,9 @@ import s from './CallCard.module.css'
  * fixes it, where a press can.
  */
 
-export interface CallCardText {
-  /** The option's key: A, B. */
-  key: (i: number) => string
-  holds: string
-  decide: string
-}
+export type CallCardText = Words['kit']['board']['callCard']
 
-export const callCardText: CallCardText = {
-  key: (i) => String.fromCharCode(65 + i),
-  holds: 'Holds',
-  decide: 'Decide',
-}
+export const callCardText: CallCardText = words.kit.board.callCard
 
 export type CallCardProps = RootProps<
   'article',
