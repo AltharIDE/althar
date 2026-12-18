@@ -12,7 +12,7 @@ import { ago } from '../words/time'
 /** The repositories found, read once a window. */
 export const foundKey = ['found-repositories'] as const
 
-/** The repositories found; not looked for where `enabled` is false, as on a home too old to say. */
+/** The repositories found; not looked for where `enabled` is false, as on a workspace too old to say. */
 export const useFound = (enabled = true) => {
   const { host } = useServices()
   return useQuery({ queryKey: foundKey, queryFn: () => host.findRepositories(), staleTime: Infinity, enabled })

@@ -118,7 +118,7 @@ export const AllStates: Story = {
   ),
 }
 
-/** A task's folder whose link to its repository git couldn't repair: the fact, the way out, then what git said; the folder left as it was (decisions: workspaces-and-runs, A worktree whose link broke). */
+/** A task's folder whose link to its repository git couldn't repair: the fact, the way out, then what git said; the folder left as it was (decisions: folders-and-runs, A worktree whose link broke). */
 export const FolderNotRepaired: Story = {
   args: {
     tone: 'warning',
@@ -137,7 +137,7 @@ export const FolderLinkedElsewhere: Story = {
 export const FolderLinkedElsewhereDark: Story = { ...FolderLinkedElsewhere, globals: { theme: 'dark' } }
 export const FolderNotRepairedDark: Story = { ...FolderNotRepaired, globals: { theme: 'dark' } }
 /**
- * A teardown that didn't go through as its task's folder went (decisions: workspaces-and-runs, Setting up a task's
+ * A teardown that didn't go through as its task's folder went (decisions: folders-and-runs, Setting up a task's
  * folder): what may still be running, the teardown and the end of what it printed folded under Details; the folder went
  * all the same.
  */

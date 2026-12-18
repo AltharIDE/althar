@@ -84,10 +84,10 @@ void test('pairs only the two authorized roles, isolates routes, and allows reco
   const disconnected = once(aHome.ws, 'close', { signal: AbortSignal.timeout(5000) })
   aWorker.ws.close()
   await disconnected
-  const nextHome = await open(relay.socket(a, 'home', a.home))
+  const nextWorkspace = await open(relay.socket(a, 'home', a.home))
   const nextWorker = await open(relay.socket(a, 'worker', a.worker))
-  await Promise.all([checkReady(nextHome), checkReady(nextWorker)])
-  const dropped = once(nextHome.ws, 'close', { signal: AbortSignal.timeout(5000) })
+  await Promise.all([checkReady(nextWorkspace), checkReady(nextWorker)])
+  const dropped = once(nextWorkspace.ws, 'close', { signal: AbortSignal.timeout(5000) })
   nextWorker.ws.send(Buffer.alloc(RELAY_CHUNK_LIMIT + 1))
   await dropped
 })

@@ -73,7 +73,7 @@ const enrolledOf = (
 const connected = (
   workers: RuntimeOptions['workers'],
   more: {
-    /** A store on disk, and the project's folder, to open again as a home that restarted does. */
+    /** A store on disk, and the project's folder, to open again as a workspace that restarted does. */
     readonly database?: string
     readonly folder?: string
     readonly countdown?: Duration.Duration
@@ -177,7 +177,7 @@ describe('placing a task on a worker at every stage', () => {
           const counting = yield* planned('Counting down')
           // Counting down: placed, and it still counts down.
           assert.strictEqual(
-            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box', why: 'Asked.' }),
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'folder', runs_on: 'hermes-box', why: 'Asked.' }),
             'counting-down runs on hermes-box when its countdown ends.',
           )
           const placed = yield* card('Counting down')
@@ -187,28 +187,31 @@ describe('placing a task on a worker at every stage', () => {
           // Held: placed by id, and still held; only where it runs changed.
           yield* client.HoldPlan({ commandId: commandId(), planId: counting.planId })
           assert.strictEqual(
-            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: OTHER }),
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'folder', runs_on: OTHER }),
             'counting-down runs on runner-2 once it starts; it stays held until the person starts it.',
           )
           const held = yield* card('Counting down')
           assert.strictEqual(held?.phase, 'held')
           assert.strictEqual(held?.plan?.runsOn, OTHER)
           assert.strictEqual(held?.plan?.id, counting.planId)
-          // Back to the home, held still.
-          assert.include(yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'home' }), 'the home')
+          // Back to the workspace, held still.
+          assert.include(
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'folder', runs_on: 'workspace' }),
+            'the workspace',
+          )
           assert.isUndefined((yield* card('Counting down'))?.plan?.runsOn)
           assert.strictEqual((yield* card('Counting down'))?.phase, 'held')
           // Held on a worker at work on another task, picked by name: placed, held still, and nothing keeps it from starting
           // there: once started it waits in Up next for the worker, which runs one task at a time.
           hermesBusy = true
           assert.strictEqual(
-            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box' }),
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'folder', runs_on: 'hermes-box' }),
             'counting-down runs on hermes-box once it starts; it stays held until the person starts it.',
           )
           // Counting down onto that busy worker, picked by name: it still counts down, and waits for the worker once due.
           const other = yield* planned('Goes busy')
           assert.strictEqual(
-            yield* call(coordinator, 'change_part', { task: other.slug, part: 'workspace', runs_on: 'hermes-box' }),
+            yield* call(coordinator, 'change_part', { task: other.slug, part: 'folder', runs_on: 'hermes-box' }),
             'goes-busy runs on hermes-box when its countdown ends.',
           )
           assert.strictEqual((yield* card('Goes busy'))?.phase, 'planned')
@@ -231,7 +234,7 @@ describe('placing a task on a worker at every stage', () => {
         const task = yield* planned('Led elsewhere')
         const lead: ToolAccess = { ...coordinator, role: 'lead', taskId: task.taskId }
         assert.strictEqual(
-          yield* call(lead, 'change_part', { part: 'workspace', runs_on: 'hermes-box', why: 'The person asked.' }),
+          yield* call(lead, 'change_part', { part: 'folder', runs_on: 'hermes-box', why: 'The person asked.' }),
           'led-elsewhere runs on hermes-box when its countdown ends.',
         )
         assert.strictEqual((yield* card('Led elsewhere'))?.plan?.runsOn, HERMES)
@@ -247,7 +250,7 @@ describe('placing a task on a worker at every stage', () => {
         // A draft with no plan yet is placed by its plan.
         yield* call(coordinator, 'draft_task', { title: 'Not planned' })
         assert.strictEqual(
-          yield* call(coordinator, 'change_part', { task: 'not-planned', part: 'workspace', runs_on: 'hermes-box' }),
+          yield* call(coordinator, 'change_part', { task: 'not-planned', part: 'folder', runs_on: 'hermes-box' }),
           'not-planned has no plan yet: propose_plan with runs_on plans it to run there.',
         )
       }),
@@ -257,7 +260,7 @@ describe('placing a task on a worker at every stage', () => {
   it.live('says why a worker can’t be used, never that there are none while one is connected', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // The project's id, once it is opened: the home's ledger says which projects each worker may work on.
+        // The project's id, once it is opened: the workspace's ledger says which projects each worker may work on.
         let projectId = ''
         // hermes-box is connected and on the project, but hasn't said yet what it runs for it, so the project's list lacks it.
         const {
@@ -276,7 +279,7 @@ describe('placing a task on a worker at every stage', () => {
         })
         projectId = opened.id
         const task = yield* planned('Somewhere')
-        const runsOn = (where: string) => call(coordinator, 'change_part', { task: task.slug, part: 'workspace', runs_on: where })
+        const runsOn = (where: string) => call(coordinator, 'change_part', { task: task.slug, part: 'folder', runs_on: where })
         const name = opened.name
         assert.strictEqual(
           yield* runsOn('hermes-box'),
@@ -288,12 +291,12 @@ describe('placing a task on a worker at every stage', () => {
         )
         assert.strictEqual(
           yield* runsOn(AWAY),
-          'away-box isn’t connected to this home now. Once it is back (its card in Settings › Computers says so), try again; or place it on the home or another worker.',
+          'away-box isn’t connected to this workspace now. Once it is back (its card in Settings › Computers says so), try again; or place it on the workspace or another worker.',
         )
         const nowhere = yield* runsOn('nowhere')
         assert.strictEqual(
           nowhere,
-          `No worker is called nowhere. This home’s workers: hermes-box (connected), runner-2 (connected, not on ${name}), away-box (not connected); or the home.`,
+          `No worker is called nowhere. This workspace’s workers: hermes-box (connected), runner-2 (connected, not on ${name}), away-box (not connected); or the workspace.`,
         )
         assert.notInclude(nowhere, 'none connected')
         // propose_plan and draft_task say the same, and draft nothing.
@@ -344,7 +347,7 @@ describe('a task started at once, or drafted, on a worker', () => {
           (count) => count > 0,
         )
         assert.deepStrictEqual([...new Set(opened)], [HERMES])
-        // A plan the coordinator placed as it proposed it starts there too, when its countdown ends, and never on the home.
+        // A plan the coordinator placed as it proposed it starts there too, when its countdown ends, and never on the workspace.
         opened.length = 0
         yield* call(coordinator, 'draft_task', { title: 'Planned for the box' })
         assert.include(
@@ -373,7 +376,7 @@ describe('a task started at once, or drafted, on a worker', () => {
           )
         }),
       )
-      // The home restarted between the draft and its plan: the plan still runs where the draft said.
+      // The workspace restarted between the draft and its plan: the plan still runs where the draft said.
       yield* Effect.scoped(
         Effect.gen(function* () {
           const { client, call, coordinator, card } = yield* connected(workers, { database, folder })
@@ -383,7 +386,7 @@ describe('a task started at once, or drafted, on a worker', () => {
           )
           const first = yield* until(card('Across a restart'), (one) => one?.plan != null)
           assert.strictEqual(first?.plan?.runsOn, HERMES)
-          // The person moves it home on its card; planned again, it stays there rather than going back to the draft's worker.
+          // The person moves it to the workspace on its card; planned again, it stays there rather than going back to the draft's worker.
           yield* client.PlacePlan({ commandId: commandId(), planId: first?.plan?.id ?? '', workerId: null })
           yield* call(coordinator, 'propose_plan', { task: 'across-a-restart', lead: { agent: 'codex' }, review: null })
           const again = yield* until(card('Across a restart'), (one) => one?.plan != null && one.plan.id !== first?.plan?.id)
@@ -401,10 +404,10 @@ describe('a worker, as an agent names it (workerLookup.ts)', () => {
     open: () => Effect.die('unused'),
   })
 
-  it('finds the home, any free worker, and a worker by its name, id, window name or the end of its id', () => {
+  it('finds the workspace, any free worker, and a worker by its name, id, window name or the end of its id', () => {
     const workers = platform([worker(HERMES, 'hermes-box'), { workerId: OTHER, providers: ['codex'], busy: false }])
-    for (const home of ['home', 'This Mac', ' here ', 'local'])
-      assert.deepStrictEqual(whereaboutsOf(workers, 'p', home, 'p'), { kind: 'home' })
+    for (const workspace of ['workspace', 'the home', 'This Mac', ' here ', 'local'])
+      assert.deepStrictEqual(whereaboutsOf(workers, 'p', workspace, 'p'), { kind: 'workspace' })
     for (const any of ['auto', 'Any free worker', 'any']) assert.deepStrictEqual(whereaboutsOf(workers, 'p', any, 'p'), { kind: 'any' })
     const found = (said: string) => {
       const where = whereaboutsOf(workers, 'p', said, 'p')
@@ -418,32 +421,32 @@ describe('a worker, as an agent names it (workerLookup.ts)', () => {
     assert.strictEqual(found('222'), 'refused')
   })
 
-  it('names what there is where nobody has that name: none only where the home has no workers', () => {
+  it('names what there is where nobody has that name: none only where the workspace has no workers', () => {
     const said = (workers: ReturnType<typeof platform> | undefined) => {
       const where = whereaboutsOf(workers, 'p', 'ghost', 'althar')
       return where.kind === 'refused' ? where.message : where.kind
     }
     assert.strictEqual(
       said(undefined),
-      'No worker is called ghost: this home has no workers. Place it on the home, or add a worker in Settings › Computers.',
+      'No worker is called ghost: this workspace has no workers. Place it on the workspace, or add a worker in Settings › Computers.',
     )
     assert.strictEqual(
       said(platform([worker(HERMES, 'hermes-box')])),
-      'No worker is called ghost. This home’s workers: hermes-box; or the home.',
+      'No worker is called ghost. This workspace’s workers: hermes-box; or the workspace.',
     )
     assert.strictEqual(
       said(platform([worker(HERMES, 'hermes-box')], [enrolledOf(HERMES, 'hermes-box', { projectIds: ['p'] })])),
-      'No worker is called ghost. This home’s workers: hermes-box; or the home.',
+      'No worker is called ghost. This workspace’s workers: hermes-box; or the workspace.',
     )
   })
 
-  it('judges whether a worker may work on the project by the home’s grant, even one whose agents run for any project', () => {
+  it('judges whether a worker may work on the project by the workspace’s grant, even one whose agents run for any project', () => {
     const wildcard = { ...enrolledOf(OTHER, 'any-box'), anyProject: true }
     const answer = (enrolled: EnrolledWorkerState, said: string) => {
       const where = whereaboutsOf(platform([], [enrolled]), 'p', said, 'althar')
       return where.kind === 'refused' ? where.message : where.kind
     }
-    // Not granted this project: the home won't run it there, so it is said to be off it, by name and in the roster.
+    // Not granted this project: the workspace won't run it there, so it is said to be off it, by name and in the roster.
     assert.include(answer(wildcard, 'any-box'), 'any-box is connected, but isn’t allowed to work on althar.')
     assert.include(answer(wildcard, 'ghost'), 'any-box (connected, not on althar)')
     // Granted it, it may: it hasn't offered its agents for it yet.
@@ -466,7 +469,7 @@ describe('a worker, as an agent names it (workerLookup.ts)', () => {
       `More than one worker answers to box: box (${HERMES}), Box (${OTHER}). Name the one you mean by its id.`,
     )
     assert.strictEqual(where([worker(HERMES, 'box'), worker(OTHER, 'Box')], OTHER), OTHER)
-    // Nor two whose ids end alike, nor one in the project's list and one only in the home's ledger.
+    // Nor two whose ids end alike, nor one in the project's list and one only in the workspace's ledger.
     const ending = ['wrk_' + 'a'.repeat(26) + '123456', 'wrk_' + 'b'.repeat(26) + '123456']
     assert.include(
       where(

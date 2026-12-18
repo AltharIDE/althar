@@ -14,11 +14,12 @@ import { authenticateRelease, digest, httpsURL, releaseIdentity, type VerifiedRe
 export const Hash = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 export const Identifier = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
 const absolute = Schema.String.check(Schema.isPattern(/^\//))
+/** updates.json, which every release of the updater reads: the workspace's id keeps the key it was written with, `homeId`. */
 export const UpdateConfig = Schema.Struct({
   format: Schema.Literal(1),
   profile: absolute,
   worktrees: absolute,
-  homeId: Schema.String.check(Schema.isPattern(/^home_[a-f0-9]{32}$/)),
+  workspaceId: Schema.String.check(Schema.isPattern(/^home_[a-f0-9]{32}$/)),
   serviceName: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/)),
   keys: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
   feed: Schema.Union([
@@ -27,8 +28,10 @@ export const UpdateConfig = Schema.Struct({
   ]),
   automatic: Schema.Boolean,
   bootstrap: Hash,
-})
+}).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))
 export type UpdateConfig = typeof UpdateConfig.Type
+/** Writes updates.json as every release reads it. */
+export const writeConfig = (path: string, config: UpdateConfig) => writeJSON(path, Schema.encodeSync(UpdateConfig)(config))
 export const ProcessStamp = Schema.Struct({ pid: Schema.Int, boot: Schema.String, started: Schema.String })
 export type ProcessStamp = typeof ProcessStamp.Type
 export const Transaction = Schema.Struct({
@@ -94,7 +97,7 @@ const corrupt = () =>
     'The private update configuration or journal is invalid. Keep the service stopped and restore its update metadata before proceeding.',
   )
 export const newUpdateId = () => randomBytes(16).toString('hex')
-const read = async <A>(path: string, schema: Schema.Codec<A>, maximum = 131_072): Promise<A> => {
+const read = async <A, I>(path: string, schema: Schema.Codec<A, I>, maximum = 131_072): Promise<A> => {
   try {
     const bytes = await readPrivate(path, maximum)
     if (bytes === null) throw corrupt()
@@ -222,10 +225,14 @@ export const controllerAlive = async (stamp: ProcessStamp) => {
   const current = await processStamp(stamp.pid)
   return current !== null && current.boot === stamp.boot && current.started === stamp.started
 }
-export const readHomeId = (database: string): string => {
+export const readWorkspaceId = (database: string): string => {
   const db = new DatabaseSync(database, { readOnly: true })
   try {
-    const row = db.prepare('SELECT id FROM runtime_homes WHERE singleton = 1').get()
+    // A database not migrated yet past 0123 keeps its workspace's row where it was, in runtime_homes.
+    const table = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'runtime_workspaces'").get()
+      ? 'runtime_workspaces'
+      : 'runtime_homes'
+    const row = db.prepare(`SELECT id FROM ${table} WHERE singleton = 1`).get()
     if (typeof row?.id !== 'string' || !/^home_[a-f0-9]{32}$/.test(row.id)) throw corrupt()
     return row.id
   } finally {
@@ -237,7 +244,7 @@ export const snapshotDatabase = async (installation: Pick<Installation, 'root' |
   const path = join(installation.root, 'snapshots', `${id}.sqlite`)
   const db = new DatabaseSync(join(installation.config.profile, 'althar.sqlite'), { readOnly: true })
   try {
-    if (readHomeId(join(installation.config.profile, 'althar.sqlite')) !== installation.config.homeId) throw corrupt()
+    if (readWorkspaceId(join(installation.config.profile, 'althar.sqlite')) !== installation.config.workspaceId) throw corrupt()
     await backup(db, path)
   } finally {
     db.close()
@@ -255,7 +262,7 @@ export const snapshotDatabase = async (installation: Pick<Installation, 'root' |
 export const restoreSnapshot = async (installation: Pick<Installation, 'root' | 'config'>, transaction: Transaction) => {
   if (!['stopped', 'migrating'].includes(transaction.phase)) throw corrupt()
   const source = join(installation.root, 'snapshots', `${transaction.id}.sqlite`)
-  if (readHomeId(source) !== installation.config.homeId) throw corrupt()
+  if (readWorkspaceId(source) !== installation.config.workspaceId) throw corrupt()
   const database = join(installation.config.profile, 'althar.sqlite')
   const temporary = `${database}.${newUpdateId()}.restore`
   try {

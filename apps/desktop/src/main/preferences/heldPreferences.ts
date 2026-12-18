@@ -34,7 +34,7 @@ export const holdPreferences = ({ profile, read, changed }: PreferencesOptions) 
     read(kept)
   })
 
-  // Homes are still experimental: said once for the profile, claimed here so windows asking together never both say it.
+  // Workspaces are still experimental: said once for the profile, claimed here so windows asking together never both say it.
   const claimHomesExperimental = claimOnce(
     async () => {
       await reading

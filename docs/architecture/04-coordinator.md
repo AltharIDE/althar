@@ -117,7 +117,7 @@ flowchart LR
   W -->|no| P[Project rules and irreversible asks]
 ```
 
-Review workspaces and review-only tool lists remain with the task-as-parts work.
+Review folders and review-only tool lists remain with the task-as-parts work.
 An outside author's code still does not run without the person's word.
 
 ## Althar tools

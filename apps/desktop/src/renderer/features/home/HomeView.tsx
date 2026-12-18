@@ -4,16 +4,16 @@ import { type DragEvent, useEffect, useState } from 'react'
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
 import { RemoveProject } from '@althar/ui/chrome'
 import { type IconName, modKey } from '@althar/ui/foundations'
-import { ChatList, OtherHomes, type ProjectRef } from '@althar/ui/home'
+import { ChatList, OtherWorkspaces, type ProjectRef } from '@althar/ui/home'
 import { LinkButton, Problem } from '@althar/ui/primitives'
 import { PermissionAnswers } from '@althar/ui/thread'
 import {
   type ChatBarProject,
   Home,
-  type HomeEvent as HomeLine,
+  type HomeEvent as WorkspaceLine,
   type HomeNeed,
   type HomeOpenChat,
-  type HomeProject,
+  type WorkspaceProject,
   type HomeRun,
 } from '@althar/ui/screens'
 
@@ -36,7 +36,7 @@ import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
 import { useModelNames } from '../../shared/models/modelNames'
-import { useOtherHomes } from '../../shared/computers/otherHomes'
+import { useOtherWorkspaces } from '../../shared/computers/otherWorkspaces'
 import { placeRefs, useChatPlace } from '../../shared/computers/chatPlace'
 import { TITLE } from '../../shared/tasks/asideTitle'
 import { ChatOpen } from './ChatOpen'
@@ -83,7 +83,7 @@ export const lineOf = (
   event: HomeEvent,
   projects: ReadonlyMap<string, ProjectRef>,
   now: Date = new Date(),
-): Omit<HomeLine, 'id'> | undefined => {
+): Omit<WorkspaceLine, 'id'> | undefined => {
   const t = text.event
   if (event.kind === 'answered')
     return {
@@ -151,7 +151,7 @@ export function HomeView({
 }) {
   const { client, cache, host } = useServices()
   const off = useAgentsOff()
-  const elsewhere = useOtherHomes(host.homes)
+  const elsewhere = useOtherWorkspaces(host.workspaces)
   // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
   const [asking, setAsking] = useState<string | null>(null)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
@@ -295,14 +295,14 @@ export function HomeView({
     return first === undefined || said.size > 1 ? queuedCountWords(n) : queuedOfWords(n, first)
   }
 
-  const lines: ReadonlyArray<HomeLine> = (home?.events ?? []).flatMap((event) => {
+  const lines: ReadonlyArray<WorkspaceLine> = (home?.events ?? []).flatMap((event) => {
     const line = lineOf(event, refs, new Date(now))
     return line === undefined ? [] : [{ ...line, id: event.id }]
   })
 
   // What waits in each, as its board and its tab count it.
   const yours = home === null ? new Map<string, number>() : yoursByProject(home, model.merging)
-  const list: ReadonlyArray<HomeProject> = projects.map((project) => {
+  const list: ReadonlyArray<WorkspaceProject> = projects.map((project) => {
     return {
       id: project.id,
       project: refOf(project),
@@ -416,10 +416,10 @@ export function HomeView({
             onOpenProject={onProject}
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
-            // What waits on the person in their other homes, each a press away, in this window's place (features/homes).
+            // What waits on the person in their other workspaces, each a press away, in this window's place (features/homes).
             elsewhere={
-              <OtherHomes
-                homes={elsewhere.others.map((other) => ({
+              <OtherWorkspaces
+                workspaces={elsewhere.others.map((other) => ({
                   id: other.id,
                   name: other.name,
                   icon: other.local ? 'computer' : 'home',

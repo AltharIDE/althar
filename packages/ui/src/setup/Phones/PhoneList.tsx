@@ -10,10 +10,10 @@ import { AddTile } from '../ToolTiles/ToolParts'
 import s from './PhoneList.module.css'
 
 /*
- * The phones a home has paired, as rows: the name each gave itself pairing,
+ * The phones a workspace has paired, as rows: the name each gave itself pairing,
  * when it paired, and Remove on hover. Removing asks first, then takes the
- * phone off at once: the home no longer accepts its key, and it can't open
- * the home again until it pairs again.
+ * phone off at once: the workspace no longer accepts its key, and it can't open
+ * the workspace again until it pairs again.
  */
 
 export interface PairedPhone {
@@ -26,8 +26,8 @@ export interface PairedPhone {
 }
 
 export interface PhoneListProps {
-  /** The home, as the window names it. */
-  readonly home: string
+  /** The workspace, as the window names it. */
+  readonly workspace: string
   readonly phones: ReadonlyArray<PairedPhone>
   /** Takes a phone off; left out, the rows have no Remove. */
   readonly onRemove?: (id: string) => void
@@ -37,7 +37,7 @@ export interface PhoneListProps {
 const said = words.kit.setup.phoneList
 
 /**
- * Where a home has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
+ * Where a workspace has paired no phone yet: a tile to pair one, as Computers offers a worker where it has none, saying what
  * a phone is for.
  */
 export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: { title?: string; line?: string } }) {
@@ -55,12 +55,12 @@ export function PairPhoneTile({ onClick, text }: { onClick: () => void; text?: {
 
 /** Asks before a phone is taken off. */
 export function RemovePhone({
-  home,
+  workspace,
   phone,
   onClose,
   onRemove,
 }: {
-  home: string
+  workspace: string
   phone: PairedPhone
   onClose: () => void
   onRemove: () => void
@@ -68,7 +68,7 @@ export function RemovePhone({
   return (
     <Dialog
       title={said.removeTitle(phone.name)}
-      description={said.removeNote(home)}
+      description={said.removeNote(workspace)}
       onClose={onClose}
       actions={
         <>
@@ -88,7 +88,7 @@ export function RemovePhone({
   )
 }
 
-export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListProps) {
+export function PhoneList({ workspace, phones, onRemove, dense = false }: PhoneListProps) {
   const [asking, setAsking] = useState<PairedPhone | null>(null)
   return (
     <>
@@ -115,7 +115,7 @@ export function PhoneList({ home, phones, onRemove, dense = false }: PhoneListPr
         ))}
       </ul>
       {asking !== null && onRemove !== undefined && (
-        <RemovePhone home={home} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
+        <RemovePhone workspace={workspace} phone={asking} onClose={() => setAsking(null)} onRemove={() => onRemove(asking.id)} />
       )}
     </>
   )

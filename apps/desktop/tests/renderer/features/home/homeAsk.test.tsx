@@ -192,7 +192,7 @@ describe('the home’s ask, in the window', () => {
   it('takes the person to the project’s conversation, where its coordinator starts and is told the words', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
     const services = servicesFor(client)
-    const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+    const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
     render(
       <ServicesProvider value={services}>
         <RouterProvider router={router} />

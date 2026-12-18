@@ -17,7 +17,7 @@ import {
 } from '../../src/gen/althar/worker/v1/control_pb.ts'
 import {
   receiveBrought,
-  type BringingHome,
+  type BringingBack,
   type ReceivingBrought,
   type WorkerBrought,
   type WorkerCheckoutAsked,
@@ -31,23 +31,23 @@ const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const EMPTY = digest(new Uint8Array())
 const BASE_HEAD = 'a'.repeat(40)
 
-const asked = (workspaceId = ''): WorkerCheckoutAsked => ({
-  workspaceId,
-  directory: workspaceId,
+const asked = (folderId = ''): WorkerCheckoutAsked => ({
+  folderId,
+  directory: folderId,
   baseTree: 'b'.repeat(40),
   baseHead: BASE_HEAD,
 })
 
-/** A home that takes what came, keeping a copy of each checkout's bytes, and says all of it landed where it was whole. */
+/** A workspace that takes what came, keeping a copy of each checkout's bytes, and says all of it landed where it was whole. */
 const home = (checkouts: ReadonlyArray<WorkerCheckoutAsked>, options: { canvases?: boolean; refuses?: boolean } = {}) => {
   const took: Array<WorkerBrought> = []
   const patches: Array<string> = []
-  const bringing: BringingHome = {
+  const bringing: BringingBack = {
     asked: checkouts,
     ...(options.canvases === undefined ? {} : { canvases: options.canvases }),
     take: async (brought) => {
       took.push(brought)
-      if (options.refuses === true) throw new Error('The home’s disk is full.')
+      if (options.refuses === true) throw new Error('The workspace’s disk is full.')
       if (brought.kind !== 'whole') return brought.kind === 'older'
       for (const one of brought.checkouts) {
         patches.push(readBytes(one.patch).toString())
@@ -59,10 +59,10 @@ const home = (checkouts: ReadonlyArray<WorkerCheckoutAsked>, options: { canvases
   return { took, patches, receiving: receiveBrought(RUN, bringing) }
 }
 
-/** A home whose `take` is given, as is whether the worker's project still grants it the run. */
+/** A workspace whose `take` is given, as is whether the worker's project still grants it the run. */
 const receiveBroughtWith = (
   checkouts: ReadonlyArray<WorkerCheckoutAsked>,
-  take: BringingHome['take'],
+  take: BringingBack['take'],
   permitted: () => boolean,
   canvases = false,
 ) => ({
@@ -82,9 +82,9 @@ const snapshot = (fields: Partial<Omit<AgentSnapshotResult, '$typeName'>> = {}):
 })
 
 /** A checkout's snapshot and its patch and commits, as a worker sends them. */
-const checkout = (patch: Uint8Array, commits = new Uint8Array(), workspaceId = ''): ReadonlyArray<Frame> => [
+const checkout = (patch: Uint8Array, commits = new Uint8Array(), folderId = ''): ReadonlyArray<Frame> => [
   snapshot({
-    workspaceId,
+    workspaceId: folderId,
     size: patch.byteLength,
     sha256: digest(patch),
     commitsSize: commits.byteLength,
@@ -134,7 +134,7 @@ const whyOf = (took: ReadonlyArray<WorkerBrought>) => {
   return only?.kind === 'short' ? only.why : ''
 }
 
-describe('what a worker brings home of a run the home reconciles', () => {
+describe('what a worker brings back of a run the workspace reconciles', () => {
   it('asks for each checkout from its base, and takes each whole, with its commits', async () => {
     const { took, patches, receiving } = home([asked('ws_a'), asked('ws_b')])
     expect(receiving.canvases).toBeUndefined()
@@ -156,7 +156,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(took).toHaveLength(1)
   })
 
-  it('waits for the home’s disk where it is slower than the worker', async () => {
+  it('waits for the workspace’s disk where it is slower than the worker', async () => {
     const { patches, receiving } = home([asked()])
     const patch = randomBytes(256 * 1024)
     const [first] = checkout(patch)
@@ -266,7 +266,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(kept !== undefined && !(kept instanceof Uint8Array) && existsSync(kept.file)).toBe(false)
   })
 
-  it('keeps the run where changes arrived damaged, the home had no room, or some never came', async () => {
+  it('keeps the run where changes arrived damaged, the workspace had no room, or some never came', async () => {
     const damaged = home([asked()])
     const patch = Buffer.from('change')
     await feed(damaged.receiving, [
@@ -287,7 +287,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
       undefined,
     )
     expect(await roomless.receiving.end(true)).toBe(false)
-    expect(whyOf(roomless.took)).toMatch(/^The home had no room for the changes the worker sent\. .*didn’t send all/u)
+    expect(whyOf(roomless.took)).toMatch(/^The workspace had no room for the changes the worker sent\. .*didn’t send all/u)
 
     const cut = home([asked(), asked('ws_b')], { canvases: true })
     await feed(cut.receiving, [snapshot({ size: 10, sha256: EMPTY })])
@@ -311,7 +311,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
     const dropped = home([asked()])
     await feed(dropped.receiving, checkout(Buffer.from('change')))
     expect(await dropped.receiving.end(false)).toBe(false)
-    expect(whyOf(dropped.took)).toBe('The worker’s connection ended before the task’s last changes there came home.')
+    expect(whyOf(dropped.took)).toBe('The worker’s connection ended before the task’s last changes there came back.')
   })
 
   it('lands nothing once its project no longer grants the worker the run, and asks before each write where it still does', async () => {
@@ -340,7 +340,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
     expect(asking).toEqual([true, false])
   })
 
-  it('says nothing landed where the home couldn’t take it', async () => {
+  it('says nothing landed where the workspace couldn’t take it', async () => {
     for (const frames of [[], checkout(Buffer.from('change'))]) {
       const failing = home([asked()], { refuses: true })
       await feed(failing.receiving, frames)
@@ -369,7 +369,7 @@ describe('what a worker brings home of a run the home reconciles', () => {
       { commitsSize: 4 },
       { index: create(AgentSnapshotIndexSchema, { tree: 'c'.repeat(40), sha256: EMPTY }) },
     ])
-      // The home ends the stream on any of them, so each is asked of a receiver of its own.
+      // The workspace ends the stream on any of them, so each is asked of a receiver of its own.
       expect(home([asked('ws_a')]).receiving.frame(snapshot({ workspaceId: 'ws_a', ...wrong }))).toBe('invalid')
     // One checkout at a time, each no longer than it said.
     expect(receiving.frame(snapshot({ workspaceId: 'ws_a', size: 2, sha256: EMPTY }))).toBeUndefined()

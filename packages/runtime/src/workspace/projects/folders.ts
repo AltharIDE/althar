@@ -13,7 +13,7 @@ import { NotFound } from '../../kit/errors/errors'
  * the window the grant; the window opens the project by it. Grants last for
  * the launch.
  *
- * A home grants folders too, to a window on another computer that can't show
+ * A workspace grants folders too, to a window on another computer that can't show
  * its picker there: the repositories it finds and makes, and where new code
  * goes. Those grants open no more than that, whoever holds them.
  */
@@ -21,7 +21,7 @@ import { NotFound } from '../../kit/errors/errors'
 /**
  * What a grant opens:
  * - `chosen`: a folder the person chose, and anything in it.
- * - `repository`: a repository the home found, cloned or made: its root and nothing in it by another path, and only while
+ * - `repository`: a repository the workspace found, cloned or made: its root and nothing in it by another path, and only while
  *   it is still that repository where it was, links followed.
  * - `place`: where new code goes: a clone or a new repository is made in it, and nothing in it is read or opened.
  */
@@ -86,7 +86,7 @@ export class Folders extends Context.Service<
       allow: (path, kind = 'chosen') =>
         Effect.sync(() => {
           const grant = `grant_${randomBytes(16).toString('hex')}`
-          // A home's own grants are kept as the disk has them, so a link put in their place later doesn't move them.
+          // A workspace's own grants are kept as the disk has them, so a link put in their place later doesn't move them.
           grants.set(grant, { path: kind === 'chosen' ? path : realpathOf(path), kind })
           return grant
         }),

@@ -45,10 +45,10 @@ const updates = {
 const runtime = {
   stoppedTitle: 'Althar stopped',
   stopped: (code: number) => `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`,
-  startLocalFirst: 'Start the local home before connecting to the worker.',
+  startLocalFirst: 'Start the local workspace before connecting to the worker.',
 }
 
-/** What a window on another computer's home is told where it asks for something of this computer's. */
+/** What a window on another computer's workspace is told where it asks for something of this computer's. */
 const windows = {
   localServicesUnavailable: 'This connection cannot use files, previews or credentials on this computer. Use a local window for them.',
 }
@@ -165,97 +165,97 @@ const keyring = {
   portalUnopened: "Althar couldn't open this saved sign-in safely. Sign in again to replace it.",
   noKeyring: 'Althar has nowhere safe to keep sign-ins: install and start a keyring (gnome-keyring or KWallet), then try again.',
   noKeychain: 'The keychain Althar seals sign-ins with isn’t available.',
-  unlockToPair: 'Unlock the system keyring before pairing this home. Connection keys cannot be saved here safely yet.',
-  keyUnopened: 'This connection key could not be opened by the system keyring. Unlock it or pair the home again.',
+  unlockToPair: 'Unlock the system keyring before pairing this workspace. Connection keys cannot be saved here safely yet.',
+  keyUnopened: 'This connection key could not be opened by the system keyring. Unlock it or pair the workspace again.',
 }
 
-/** Connecting to homes on other computers: what the window is told where something stops it. */
-const homes = {
-  checkExpired: 'This home check expired or belongs to another window. Check the host again.',
-  notRestorable: 'This home can’t be put back now. Check its host to connect again.',
-  chooseProject: 'Choose a project on the home.',
-  closing: 'Althar is closing its home connections.',
-  chooseSaved: 'Choose a saved home.',
+/** Connecting to workspaces on other computers: what the window is told where something stops it. */
+const workspaces = {
+  checkExpired: 'This workspace check expired or belongs to another window. Check the host again.',
+  notRestorable: 'This workspace can’t be put back now. Check its host to connect again.',
+  chooseProject: 'Choose a project on the workspace.',
+  closing: 'Althar is closing its workspace connections.',
+  chooseSaved: 'Choose a saved workspace.',
   usePairingCode: 'Use a pairing code from the host in an open Althar window.',
-  severalPairing: 'Several homes are being connected. Try again shortly.',
+  severalPairing: 'Several workspaces are being connected. Try again shortly.',
   severalChecking: 'Several hosts are being checked. Try again shortly.',
   windowGone: 'This window is no longer open.',
-  forgotten: 'This saved home was forgotten. Check its host to connect again.',
-  otherHome: (host: string) => `${host} has a different home.`,
-  chooseForget: 'Choose a saved home to forget.',
-  unexpectedIdentity: 'The home returned an unexpected identity or authority.',
-  disconnected: 'The home disconnected. Reconnect to see its latest state.',
+  forgotten: 'This saved workspace was forgotten. Check its host to connect again.',
+  otherWorkspace: (host: string) => `${host} has a different workspace.`,
+  chooseForget: 'Choose a saved workspace to forget.',
+  unexpectedIdentity: 'The workspace returned an unexpected identity or authority.',
+  disconnected: 'The workspace disconnected. Reconnect to see its latest state.',
 }
 
-const homeConnections = {
-  /** What this computer is called on a home it pairs with, where it has no name. */
+const workspaceConnections = {
+  /** What this computer is called on a workspace it pairs with, where it has no name. */
   computerName: 'Althar desktop',
-  severalClosing: 'Several home connections are closing. Try again shortly.',
-  busy: 'Home connections are busy. Try again shortly.',
+  severalClosing: 'Several workspace connections are closing. Try again shortly.',
+  busy: 'Workspace connections are busy. Try again shortly.',
   codeExpired: 'This pairing code expired. Create a new one on the host.',
   pairingCancelled: 'Pairing was cancelled.',
   pasteCode: 'Paste a pairing code from the host.',
-  openPaired: 'Open the home through its paired HTTPS connection first.',
+  openPaired: 'Open the workspace through its paired HTTPS connection first.',
   confirmationOpen: 'Finish the security-key confirmation already open in your browser.',
-  connectionChanged: 'This home connection changed.',
-  chooseForget: 'Choose a saved home to forget.',
-  chooseRestore: 'Choose a saved home to restore.',
-  setUpByHand: 'Set the home up by hand, then connect to it over SSH or with a pairing code.',
+  connectionChanged: 'This workspace connection changed.',
+  chooseForget: 'Choose a saved workspace to forget.',
+  chooseRestore: 'Choose a saved workspace to restore.',
+  setUpByHand: 'Set the workspace up by hand, then connect to it over SSH or with a pairing code.',
   chooseSetupAction: 'Choose what to do with the setup.',
-  onlySsh: 'Only a home reached over SSH updates from its window.',
+  onlySsh: 'Only a workspace reached over SSH updates from its window.',
   releaseUnknown: 'Couldn’t find out the newest host release.',
-  couldNotStart: 'The connection could not start. Unlock the system keyring or pair this home again.',
-  reconnectForPreview: 'Reconnect to the home to open its preview.',
-  homeChanged: 'The home connection changed.',
-  previewElsewhere: 'The preview opened on a different home connection.',
+  couldNotStart: 'The connection could not start. Unlock the system keyring or pair this workspace again.',
+  reconnectForPreview: 'Reconnect to the workspace to open its preview.',
+  workspaceChanged: 'The workspace connection changed.',
+  previewElsewhere: 'The preview opened on a different workspace connection.',
 }
 
-/** The process that reaches a home, or checks a host. */
-const homeProcess = {
-  closed: 'The home connection closed. Check the host and reconnect.',
-  unexpectedIdentity: 'The home returned an unexpected identity or authority.',
-  cancelled: 'The home check was cancelled.',
+/** The process that reaches a workspace, or checks a host. */
+const workspaceProcess = {
+  closed: 'The workspace connection closed. Check the host and reconnect.',
+  unexpectedIdentity: 'The workspace returned an unexpected identity or authority.',
+  cancelled: 'The workspace check was cancelled.',
   noAnswer: 'The host did not answer its check. Check its SSH configuration and service.',
-  invalid: 'The home returned invalid connection information.',
+  invalid: 'The workspace returned invalid connection information.',
   couldNotStart: 'The host check could not start.',
 }
 
 const credentials = {
-  unsafe: 'Saved connection keys could not be opened safely. Unlock the system keyring or pair the home again.',
+  unsafe: 'Saved connection keys could not be opened safely. Unlock the system keyring or pair the workspace again.',
   busy: 'Connection keys are busy. Try again shortly.',
-  full: 'Forget an unused home before pairing another.',
+  full: 'Forget an unused workspace before pairing another.',
 }
 
-const homeStore = {
-  unsafe: 'Saved home connections could not be read safely. Check this app profile’s permissions.',
-  name: 'Give the home a name of at most 120 characters, without control characters.',
+const workspaceStore = {
+  unsafe: 'Saved workspace connections could not be read safely. Check this app profile’s permissions.',
+  name: 'Give the workspace a name of at most 120 characters, without control characters.',
   target: 'Use an SSH host or alias and absolute paths for optional connection settings.',
-  forgotten: 'This saved home was forgotten. Check its host to connect again.',
-  busy: 'Home connection settings are busy. Try again.',
-  full: 'Forget an unused home before saving another connection.',
+  forgotten: 'This saved workspace was forgotten. Check its host to connect again.',
+  busy: 'Workspace connection settings are busy. Try again.',
+  full: 'Forget an unused workspace before saving another connection.',
   newCode: 'Use a new pairing code to change a secure connection.',
 }
 
-/** A release that a home or a worker can't be set up from. */
+/** A release that a workspace or a worker can't be set up from. */
 const release = {
-  none: 'No althar-host release is published to set a home up from.',
+  none: 'No althar-host release is published to set a workspace up from.',
   rejected: 'The althar-host release failed its check.',
 }
 
-/** Setting a home up over SSH: the lines of What it ran. */
+/** Setting a workspace up over SSH: the lines of What it ran. */
 const setup = {
   quitPartway: '(Althar quit partway: the server keeps what it had)',
   facts: (arch: string, freeGb: number, git: boolean) => `Linux · ${arch} · ${number(freeGb)} GB free${git ? ' · git' : ''}`,
-  /** The command that gives the home a user of its own. */
+  /** The command that gives the workspace a user of its own. */
   makeUser: 'useradd --create-home althar · your SSH key to ~althar/.ssh/authorized_keys · loginctl enable-linger althar',
-  /** After the command that reaches it, once the home has a user of its own. */
-  asAlthar: "(from here on, the home is althar's)",
+  /** After the command that reaches it, once the workspace has a user of its own. */
+  asAlthar: "(from here on, the workspace is althar's)",
   checked: (version: string) => `althar-host ${version}: checked against Althar’s release key`,
   downloading: (version: string) => `althar-host ${version}: downloading on the server`,
   sending: (version: string) => `althar-host ${version}: sending from this computer`,
   followingTransfer: '(a transfer is under way on the server: following it)',
-  newHome: (homeId: string) => `althar-host init: a new home, ${homeId}`,
-  statusReady: (homeId: string) => `althar-host status: ready, ${homeId}`,
+  newWorkspace: (workspaceId: string) => `althar-host init: a new workspace, ${workspaceId}`,
+  statusReady: (workspaceId: string) => `althar-host status: ready, ${workspaceId}`,
   interrupted: '(it stopped on the server: picking up where it got to)',
   tryingFrom: (step: string) => `(trying again from: ${step})`,
   reconnecting: (host: string) => `Connection to ${host} closed. Reconnecting: the setup goes on there meanwhile.`,
@@ -272,24 +272,24 @@ const setup = {
   wrongDigest: 'The release did not match its signed digest.',
 }
 
-/** Adding this computer's MCP servers to a home: the system's dialog that asks, and what the window is told after. */
+/** Adding this computer's MCP servers to a workspace: the system's dialog that asks, and what the window is told after. */
 const servers = {
-  addOne: (name: string, home: string) => `Add ${name} to ${home}?`,
-  addSeveral: (count: number, home: string) => `Add ${number(count)} MCP servers to ${home}?`,
-  oneGoes: (home: string) =>
-    `It goes into ${home}’s agents’ settings as your agents keep it here, with any tokens written out in its settings.`,
-  severalGo: (names: ReadonlyArray<string>, home: string) =>
-    `${list(names, 'unit')} go into ${home}’s agents’ settings as your agents keep them here, with any tokens written out in their settings.`,
+  addOne: (name: string, workspace: string) => `Add ${name} to ${workspace}?`,
+  addSeveral: (count: number, workspace: string) => `Add ${number(count)} MCP servers to ${workspace}?`,
+  oneGoes: (workspace: string) =>
+    `It goes into ${workspace}’s agents’ settings as your agents keep it here, with any tokens written out in its settings.`,
+  severalGo: (names: ReadonlyArray<string>, workspace: string) =>
+    `${list(names, 'unit')} go into ${workspace}’s agents’ settings as your agents keep them here, with any tokens written out in their settings.`,
   add: 'Add',
   cancel: 'Cancel',
-  silent: 'The home didn’t answer, so nothing was added. Try again once it’s connected.',
+  silent: 'The workspace didn’t answer, so nothing was added. Try again once it’s connected.',
   silentOn: (name: string) =>
-    `The home didn’t answer about ${name}: it may have been added or not, and nothing after it was sent. Look at the home’s list before you add it again.`,
-  refused: 'The home didn’t take it.',
+    `The workspace didn’t answer about ${name}: it may have been added or not, and nothing after it was sent. Look at the home’s list before you add it again.`,
+  refused: 'The workspace didn’t take it.',
 }
 
-/** Updating a home from its window; `name` is the home's. */
-const homeUpdate = {
+/** Updating a workspace from its window; `name` is the workspace's. */
+const workspaceUpdate = {
   dns: (name: string, host: string) => `${name}’s DNS didn’t answer for ${host}.`,
   noConnection: (name: string, host: string) => `${name} couldn’t connect to ${host}.`,
   slow: (host: string, name: string) => `${host} took too long to answer ${name}.`,
@@ -316,10 +316,10 @@ const homeUpdate = {
 const workers = {
   releaseUnknown: 'Couldn’t find out whether a release can add a worker.',
   noSshKeys: 'This Althar can’t reach your SSH keys: add the worker with a code instead.',
-  pairedHome: 'A window on a home paired over the network can’t reach its workers over SSH.',
+  pairedWorkspace: 'A window on a workspace paired over the network can’t reach its workers over SSH.',
   giveAddress: 'Give the worker’s SSH address.',
   chooseAction: 'Choose what to do with the worker.',
-  chooseWorker: 'Choose one of the home’s workers.',
+  chooseWorker: 'Choose one of the workspace’s workers.',
   chooseAgent: 'Choose one of the worker’s agents.',
 }
 
@@ -335,10 +335,10 @@ const workerSetup = {
   sandbox: (problem: string) => `Sandbox: ${problem}`,
   /** `fingerprint` is null where it isn't known. */
   trusted: (fingerprint: string | null, file: string) => `Trusted ${fingerprint ?? 'its key'}: added to ${file}`,
-  signed: (workerId: string) => `Signed by the home as ${workerId}: starting the worker’s service`,
+  signed: (workerId: string) => `Signed by the workspace as ${workerId}: starting the worker’s service`,
   sandboxCommand: (name: string) => `$ sudo -n sh -c '…' on ${name}`,
   checkingAgain: (name: string) => `Checking ${name} again`,
-  checkingReach: (name: string) => `Checking whether ${name} reaches its home`,
+  checkingReach: (name: string) => `Checking whether ${name} reaches its workspace`,
   signInStopped: 'The sign-in stopped.',
   signInUnreachable: 'The worker couldn’t be reached over SSH.',
 }
@@ -348,12 +348,12 @@ const workerSnapshot = {
   title: 'Choose where the copy goes',
   message: 'Choose the folder the task’s files are copied into',
   copyHere: 'Copy here',
-  homeCopyTitle: 'Copy the home’s files instead?',
-  homeCopyDetail: 'The home has the task’s files as its last checkpoint brought them home.',
-  homeCopy: 'Copy the home’s files',
+  workspaceCopyTitle: 'Copy the workspace’s files instead?',
+  workspaceCopyDetail: 'The workspace has the task’s files as its last checkpoint brought them back.',
+  homeCopy: 'Copy the workspace’s files',
   cancel: 'Cancel',
   failed: 'Althar couldn’t copy the task’s files.',
-  failedDetail: 'Check that the home is connected, Git is installed and the folder has room, then try again.',
+  failedDetail: 'Check that the workspace is connected, Git is installed and the folder has room, then try again.',
 }
 
 export const app = {
@@ -371,15 +371,15 @@ export const app = {
   pagePermissions,
   elements,
   keyring,
-  homes,
-  homeConnections,
-  homeProcess,
+  workspaces,
+  workspaceConnections,
+  workspaceProcess,
   credentials,
-  homeStore,
+  workspaceStore,
   release,
   setup,
   servers,
-  homeUpdate,
+  workspaceUpdate,
   workers,
   workerSetup,
   workerSnapshot,

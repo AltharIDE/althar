@@ -1,5 +1,5 @@
 /*
- * Althar's light: the window opens in it (screens/Launch), and the home
+ * Althar's light: the window opens in it (screens/Launch), and the workspace
  * rests over it (Light). A row of tall columns standing off the window's
  * bottom, highest in the middle, Althar's cobalt there and paler
  * out to warm at the edges, as Dia's light is a rainbow. Each is a little
