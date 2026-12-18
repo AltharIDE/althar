@@ -12,7 +12,7 @@ import { RELAY_READY, relayPath } from '../../src/relay/relayProtocol.ts'
 import { bindWorkerRelay } from '../../src/relay/relayServer.ts'
 
 /*
- * The relay pairs a home and its worker where neither can reach the other: each dials out to it with its own token for
+ * The relay pairs a workspace and its worker where neither can reach the other: each dials out to it with its own token for
  * their route, and once both are there it passes what either sends to the other, untouched (their own TLS runs inside).
  * Here on localhost, with a certificate of its own (tests/fixtures/tls).
  */
@@ -67,7 +67,7 @@ describe('a relay route’s path', () => {
   })
 })
 
-describe('the home’s side of a route', () => {
+describe('the workspace’s side of a route', () => {
   const route = routeOf('a')
   const valid = { url: `wss://relay.example/v1/worker-relay/${route.settings.id}/home`, token: route.home, ca: certificate }
 
@@ -82,7 +82,7 @@ describe('the home’s side of a route', () => {
       { token: 'short' },
       { ca: Buffer.alloc(0) },
     ])
-      expect(() => validateHomeRelay({ ...valid, ...given })).toThrow('Invalid home relay endpoint or credential')
+      expect(() => validateHomeRelay({ ...valid, ...given })).toThrow('Invalid workspace relay endpoint or credential')
   })
 })
 
@@ -116,7 +116,7 @@ describe('the relay', () => {
     ).rejects.toThrow('EADDRINUSE')
   })
 
-  it('pairs a route’s home and worker, and passes what either sends to the other', async () => {
+  it('pairs a route’s workspace and worker, and passes what either sends to the other', async () => {
     const route = routeOf('a')
     const relay = await relayOf([route])
     const home = relay.peer(route, 'home', route.home)
@@ -168,7 +168,7 @@ describe('the relay', () => {
   })
 })
 
-describe('a home on a relay', () => {
+describe('a workspace on a relay', () => {
   it('reaches its own listener once its worker is there, and stops when told', async () => {
     const route = routeOf('a')
     const relay = await relayOf([route])

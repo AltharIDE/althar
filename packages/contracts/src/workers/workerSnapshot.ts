@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
 export const WorkerSnapshotId = Schema.String.check(Schema.isPattern(/^snap_[a-f0-9]{32}$/u))
-export const SnapshotWorkspaceId = Schema.String.check(Schema.isPattern(/^ws_[a-f0-9]{32}$/u))
+export const SnapshotFolderId = Schema.String.check(Schema.isPattern(/^ws_[a-f0-9]{32}$/u))
 export const MAX_SNAPSHOT_CHUNK = 128 * 1024
 const gitObject = Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u))
 
@@ -10,7 +10,7 @@ export const MAX_WORKER_FILE_BYTES = 16 * 1024 * 1024
 export const WorkerFileRequest = Schema.Struct({
   projectId: Schema.String.check(Schema.isPattern(/^proj_[a-f0-9]{32}$/u)),
   taskId: Schema.String.check(Schema.isPattern(/^task_[a-f0-9]{32}$/u)),
-  workspaceId: Schema.optional(SnapshotWorkspaceId),
+  folderId: Schema.optional(SnapshotFolderId),
   relativePath: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
 })
 export type WorkerFileRequest = typeof WorkerFileRequest.Type
@@ -28,7 +28,7 @@ export const WorkerSnapshotRequest = Schema.Struct({
 export type WorkerSnapshotRequest = typeof WorkerSnapshotRequest.Type
 
 export const WorkerSnapshotRepository = Schema.Struct({
-  workspaceId: SnapshotWorkspaceId,
+  folderId: SnapshotFolderId,
   name: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,63}$/u)),
   bytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 128 * 1024 * 1024 })),
   sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
@@ -47,7 +47,7 @@ export type WorkerSnapshot = typeof WorkerSnapshot.Type
 
 export const WorkerSnapshotChunkRequest = Schema.Struct({
   id: WorkerSnapshotId,
-  workspaceId: SnapshotWorkspaceId,
+  folderId: SnapshotFolderId,
   offset: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 128 * 1024 * 1024 })),
 })
 export type WorkerSnapshotChunkRequest = typeof WorkerSnapshotChunkRequest.Type

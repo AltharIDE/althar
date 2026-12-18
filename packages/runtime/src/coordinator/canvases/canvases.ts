@@ -294,8 +294,8 @@ export class Canvases extends Context.Service<
        * untouched; else beside it, at `<name>@<n>/`. What it did, in words.
        */
       /**
-       * On a task whose folder is on a worker, a version placed on the home goes to its lead's folder there too, with the
-       * `.gitignore` that keeps it out of the lead's commits: its lead changes it there, and its checkpoints bring it home
+       * On a task whose folder is on a worker, a version placed on the workspace goes to its lead's folder there too, with the
+       * `.gitignore` that keeps it out of the lead's commits: its lead changes it there, and its checkpoints bring it back
        * to publish. Nothing where the task works here.
        */
       const toWorker = (
@@ -310,13 +310,13 @@ export class Canvases extends Context.Service<
           const put = (yield* RuntimeConfig).workers?.putFiles
           if (workerId === null || put === undefined) return
           // A task of several repositories keeps its canvases above them, in its lead's own folder there, which no checkout
-          // carries: they go there as they are put here, and come home with its checkpoints (canvasMirror.ts).
+          // carries: they go there as they are put here, and come back with its checkpoints (canvasMirror.ts).
           const [repositories] = yield* sql<{ count: number }>`
-            SELECT count(*) AS count FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready'`
+            SELECT count(*) AS count FROM folders WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready'`
           const several = (repositories?.count ?? 0) > 1
           const [worktree] = several
             ? yield* sql<{ path: string }>`
-                SELECT path FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready' ORDER BY rowid LIMIT 1`
+                SELECT path FROM folders WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready' ORDER BY rowid LIMIT 1`
             : [{ path: folder }]
           yield* put({
             workerId,
@@ -327,7 +327,9 @@ export class Canvases extends Context.Service<
               { path: `${CANVASES_FOLDER}/.gitignore`, bytes: new TextEncoder().encode('*\n') },
               ...files.map((file) => ({ path: `${CANVASES_FOLDER}/${path}/${file.path}`, bytes: file.bytes })),
             ],
-          }).pipe(Effect.catch((error) => refuse(`The version is on the home, but not in your folder on the worker: ${error.message}`)))
+          }).pipe(
+            Effect.catch((error) => refuse(`The version is on the workspace, but not in your folder on the worker: ${error.message}`)),
+          )
         }).pipe(Effect.provideContext(context))
 
       const place = (canvas: CanvasRow, version: VersionRow, access: ToolAccess) =>

@@ -323,7 +323,7 @@ describe('a task that ends in a pull request', () => {
       )
       const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${waiting?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
       // Main moves on, and the task's branch takes it in without a commit of its own: behind main, not ahead of it.
       writeFileSync(join(working, 'moved.txt'), 'moved\n')
       git(working, 'add', '.')
@@ -359,7 +359,7 @@ describe('a task that ends in a pull request', () => {
       )
       const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${waiting?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
       // Main moves on on the host, by a commit this Mac's own main doesn't have.
       const tree = git(working, 'rev-parse', 'HEAD^{tree}')
       const moved = git(
@@ -381,7 +381,7 @@ describe('a task that ends in a pull request', () => {
         // Fetched here into origin/main, as the lead's own fetch does. The task started from origin/main, as one does where the
         // remote answers: the test's host is a fake address, so it started from main here, and is said to have started there.
         git(working, 'update-ref', 'refs/remotes/origin/main', moved)
-        yield* sql`UPDATE workspaces SET base_ref = 'origin/main' WHERE task_id = ${waiting?.taskId ?? ''}`
+        yield* sql`UPDATE folders SET base_ref = 'origin/main' WHERE task_id = ${waiting?.taskId ?? ''}`
       } else git(working, 'update-ref', 'refs/althar-test/moved', moved)
       git(worktree?.path ?? '', 'merge', '-q', '--ff-only', fetched ? 'refs/remotes/origin/main' : 'refs/althar-test/moved')
       assert.notStrictEqual(git(working, 'rev-parse', 'refs/heads/main'), moved)
@@ -460,7 +460,7 @@ describe('a task that ends in a pull request', () => {
       const board = Effect.map(Effect.orDie((yield* Queries).board(projectId)), ({ tasks }) => tasks.find((one) => one.taskId === taskId))
       assert.deepInclude(yield* board, { phase: 'ready', nothingBuilt: true })
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       const path = worktree?.path ?? ''
       git(path, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '--allow-empty', '-m', 'Later')
       assert.isFalse(yield* changes.nothingBuilt(taskId))
@@ -512,7 +512,7 @@ describe('a task that ends in a pull request', () => {
       )
       const [waiting] = yield* until(cards(projectId), (all) => all[0]?.phase === 'waiting')
       const sql = yield* SqlClient.SqlClient
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${waiting?.taskId ?? ''}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${waiting?.taskId ?? ''}`
       const path = worktree?.path ?? ''
       writeFileSync(join(path, 'retry.txt'), 'retry\n')
       git(path, 'add', 'retry.txt')

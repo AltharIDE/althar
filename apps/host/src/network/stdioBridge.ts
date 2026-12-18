@@ -33,7 +33,7 @@ const flush = (output: Writable) =>
   )
 
 /** An SSH account reaches the same socket authority it already has locally. This never opens a runtime or reveals its launch secret. */
-export const serveStdio = (profile: string, homeId: string, apiVersion: number, streams: BridgeStreams) =>
+export const serveStdio = (profile: string, workspaceId: string, apiVersion: number, streams: BridgeStreams) =>
   Effect.scoped(
     Effect.gen(function* () {
       if (streams.input.isTTY || streams.output.isTTY)
@@ -46,7 +46,7 @@ export const serveStdio = (profile: string, homeId: string, apiVersion: number, 
       let ready = false
       yield* Effect.gen(function* () {
         if (apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', 'The requested API version is incompatible.')
-        const local = yield* openLocalConnection(profile, homeId)
+        const local = yield* openLocalConnection(profile, workspaceId)
         if (local.identity.role !== 'socket')
           return yield* transportError('AuthenticationFailed', 'The host did not grant socket authority.')
         front.setFrameLimit(MAX_SOCKET_FRAME)
@@ -75,7 +75,7 @@ export const serveStdio = (profile: string, homeId: string, apiVersion: number, 
             const reason = error instanceof TransportError ? error.reason : 'HostUnavailable'
             if (!ready) {
               // The API version this host serves, so the client says which to update: where it is the client's own, the
-              // runtime's endpoint was of another, and the client says the home's own parts disagree.
+              // runtime's endpoint was of another, and the client says the workspace's own parts disagree.
               front.post({
                 type: 'BridgeRejected',
                 protocol: 1,
@@ -86,7 +86,7 @@ export const serveStdio = (profile: string, homeId: string, apiVersion: number, 
             }
             return yield* new HostError({
               code: 'HostUnavailable',
-              message: 'The host could not open this SSH API connection. Check its service, expected home and API version.',
+              message: 'The host could not open this SSH API connection. Check its service, expected workspace and API version.',
             })
           }),
         ),

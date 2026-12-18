@@ -99,8 +99,8 @@ const fixed = (working: string, bare: string, github: FakeService) =>
     const sent = yield* (yield* MergeReviews).fix(card.taskId, card.change?.url)
     yield* (yield* MergeReviews).afterTurnOf(sent.threadId, sent.inputId)
     yield* until((yield* Sessions).busy(card.threadId), (busy) => !busy)
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
-    const path = workspace?.path ?? ''
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
+    const path = folder?.path ?? ''
     appendFileSync(join(path, 'timing.txt'), 'summed once\n')
     git(path, 'add', '-A')
     git(path, 'commit', '-q', '-m', FIX, '-m', 'Each snapshot added the task’s whole timing again.')
@@ -196,7 +196,7 @@ describe('a task whose first pull request merged and whose follow-up is open wit
       const task = yield* fixed(working, bare, github)
       const sql = yield* SqlClient.SqlClient
       const [slug] = yield* sql<{ slug: string }>`
-        SELECT b.slug FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+        SELECT b.slug FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
       const [thread] = yield* sql<{ projectId: string }>`SELECT project_id FROM threads WHERE id = ${task.threadId}`
       yield* addItem({ projectId: thread?.projectId as never, threadId: task.threadId }, 'step_result', {
         step: 'implement',

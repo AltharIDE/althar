@@ -12,19 +12,19 @@ import { gitObjectId as objectId } from './agentCheckout.ts'
 import { MAX_WORKER_FILE_BYTES, MAX_WORKER_LISTED_FILES, validWorkerFilePath } from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
 
-/** A checkout of a run the home reconciles, asked for from what the home last took of it. */
+/** A checkout of a run the workspace reconciles, asked for from what the workspace last took of it. */
 export interface WorkerCheckoutAsked {
   /** The repository's ID in a repository set, or empty for a run of one repository. */
-  readonly workspaceId: string
+  readonly folderId: string
   /** Its folder in a repository set's, or empty for a run of one repository. */
   readonly directory: string
   readonly baseTree: string
   readonly baseHead: string
 }
 
-/** What came home of one checkout asked for: its changes since its base, as a snapshot brings them. */
+/** What came back of one checkout asked for: its changes since its base, as a snapshot brings them. */
 export interface WorkerCheckoutBrought {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly tree: string
   readonly head: string
   readonly patch: WorkerBytes
@@ -34,7 +34,7 @@ export interface WorkerCheckoutBrought {
 }
 
 /**
- * What came of a run the home reconciles, as its worker said how the run ended: all it asked for, whole, its canvases
+ * What came of a run the workspace reconciles, as its worker said how the run ended: all it asked for, whole, its canvases
  * by their paths beneath `.althar/canvases` where it asked for them, each in a file of its own until `release`; nothing,
  * from a worker of a release that sends none (`older`) or one whose project no longer grants it the run (`withdrawn`); or
  * less than that, and why: something unavailable, damaged or missing, or the stream ended first.
@@ -52,18 +52,18 @@ export type WorkerBrought =
   | { readonly kind: 'short'; readonly why: string }
 
 /**
- * What the home brings home of a run it reconciles, where it kept what it last took of its folder: as a worker comes back
- * without a run it kept, after it restarted, its folder there still holds what its lead did since the home's last
+ * What the workspace brings back of a run it reconciles, where it kept what it last took of its folder: as a worker comes back
+ * without a run it kept, after it restarted, its folder there still holds what its lead did since the workspace's last
  * checkpoint. The worker sends each checkout asked for, and the canvases above a repository set's repositories where
  * asked, before it lets the folder go (`AgentRunReconcile`).
  */
-export interface BringingHome {
+export interface BringingBack {
   readonly asked: ReadonlyArray<WorkerCheckoutAsked>
   /** It asks for the canvases above a repository set's repositories too. */
   readonly canvases?: boolean
   /**
    * Lands what came, before the run's end is recorded, as the worker removes its folder only then: true where all of it
-   * is home, and the end is recorded; false where not, the end isn't, the folder stays on the worker, and it is asked for
+   * is workspace, and the end is recorded; false where not, the end isn't, the folder stays on the worker, and it is asked for
    * again as the worker comes back. Called once, whatever happens; what it is given it releases. `permitted` says whether
    * the worker's project still grants it the run, asked before each write: where it no longer does, nothing more lands.
    */
@@ -79,7 +79,7 @@ interface Receiving {
   readonly asked: WorkerCheckoutAsked
   readonly tree: string
   readonly head: string
-  /** Its patch and commits, as parts 0 and 1; none where the home had no room for them, their bytes let go as they come. */
+  /** Its patch and commits, as parts 0 and 1; none where the workspace had no room for them, their bytes let go as they come. */
   readonly parts?: ReceivingParts
   /** Bytes of each part still to come, where they are let go. */
   readonly skipping: [number, number]
@@ -107,9 +107,9 @@ const SHOWN = /^[^\x00-\x1f\x7f]{1,600}$/u
  * Receives, on a stream reconciling a run, what it asked for, in order: each checkout's `snapshot` frame and the `patch`
  * and `commits` frames that follow, as a snapshot answers; then, where asked, the canvases' listing and each file listed.
  * Returns, for each frame, 'invalid' where the worker sent what it wasn't asked, or a promise to wait on before reading
- * more, where the home's disk is slower than the worker.
+ * more, where the workspace's disk is slower than the worker.
  */
-export const receiveBrought = (runId: string, bringing: BringingHome, permitted?: () => boolean) => {
+export const receiveBrought = (runId: string, bringing: BringingBack, permitted?: () => boolean) => {
   const canvases: AgentFileRef | undefined =
     bringing.canvases === true ? create(AgentFileRefSchema, { runId, fileId: 'wfl_' + randomBytes(16).toString('hex') }) : undefined
   let next = 0
@@ -120,11 +120,11 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
   const finishing: Array<Promise<Finished>> = []
   /** The canvases listed, each by its path beneath the canvases' folder, as they come. */
   let listed: ReadonlyArray<{ readonly path: string; readonly size: number }> | undefined
-  /** No canvases' folder there: the home's stay as they are, as a checkpoint leaves them. */
+  /** No canvases' folder there: the workspace's stay as they are, as a checkpoint leaves them. */
   let absent = false
   /** Each canvas received whole, by its path, into a file of its own: never held in memory, however many there are. */
   const canvasFiles: Array<Promise<CanvasCame | { readonly failed: string }>> = []
-  /** The canvas coming now: its bytes into a file as they arrive, or let go where the home had no room for them. */
+  /** The canvas coming now: its bytes into a file as they arrive, or let go where the workspace had no room for them. */
   let file: { readonly path: string; readonly size: number; readonly parts: ReceivingParts | undefined; got: number } | undefined
   /** Canvases answered so far, whether they came or not. */
   let answered = 0
@@ -135,7 +135,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
     finishing.push(
       parts.finish().then(
         ([patch = new Uint8Array(), commits = new Uint8Array()]): Finished => ({
-          workspaceId: receiving.asked.workspaceId,
+          folderId: receiving.asked.folderId,
           tree: receiving.tree,
           head: receiving.head,
           patch,
@@ -162,7 +162,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
       const { unavailable, files: names, problem } = payload.value
       if (unavailable) {
         listed = []
-        // None there: the home's stay as they are. One there it couldn't list whole stays on the worker, with the folder.
+        // None there: the workspace's stay as they are. One there it couldn't list whole stays on the worker, with the folder.
         if (problem === '') absent = true
         else short.push(SHOWN.test(problem) ? problem : 'The worker couldn’t list the task’s canvases there.')
         return undefined
@@ -191,7 +191,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
       try {
         parts = receiveParts([{ size, sha256 }])
       } catch {
-        short.push('The home had no room for the canvases the worker sent.')
+        short.push('The workspace had no room for the canvases the worker sent.')
       }
       file = { path: asked.path, size, parts, got: 0 }
     }
@@ -200,7 +200,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
       const { data } = payload.value
       if (file === undefined || data.byteLength === 0 || file.got + data.byteLength > file.size) return 'invalid'
       file.got += data.byteLength
-      // Never more than its size, as checked: written, or let go where the home had no room for it.
+      // Never more than its size, as checked: written, or let go where the workspace had no room for it.
       if (file.parts?.write(0, data) === 'wait') waits = file.parts.drained(0)
     }
     if (file !== undefined && file.got === file.size) {
@@ -226,8 +226,8 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
     if (payload.value.runId !== runId || payload.case === 'indexPatch') return 'invalid'
     if (payload.case === 'snapshot') {
       const asked = bringing.asked[next]
-      const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, workspaceId, problem } = payload.value
-      if (current !== undefined || asked === undefined || workspaceId !== asked.workspaceId) return 'invalid'
+      const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, workspaceId: folderId, problem } = payload.value
+      if (current !== undefined || asked === undefined || folderId !== asked.folderId) return 'invalid'
       next += 1
       // Not there, or not readable: it stays on the worker, with the folder.
       if (unavailable) {
@@ -251,7 +251,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
         ])
       } catch {
         // No room for them here: they stay on the worker until there is.
-        short.push('The home had no room for the changes the worker sent.')
+        short.push('The workspace had no room for the changes the worker sent.')
         parts = undefined
       }
       const receiving: Receiving = { asked, tree, head, ...(parts === undefined ? {} : { parts }), skipping: [size, commitsSize] }
@@ -318,7 +318,7 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
         () => false,
       )
     }
-    if (!said) return shortOf('The worker’s connection ended before the task’s last changes there came home.')
+    if (!said) return shortOf('The worker’s connection ended before the task’s last changes there came back.')
     const failed = [...came, ...drawn].flatMap((one) => ('failed' in one ? [one.failed] : []))
     const missing =
       next < bringing.asked.length || unfinished || (canvases !== undefined && (listed === undefined || answered < listed.length))
@@ -338,7 +338,9 @@ export const receiveBrought = (runId: string, bringing: BringingHome, permitted?
           }
     return bringing.take(brought, permitted).catch(() => false)
   }
-  const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map((one) => create(AgentReconcileCheckoutSchema, one))
+  const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map(({ folderId, ...one }) =>
+    create(AgentReconcileCheckoutSchema, { ...one, workspaceId: folderId }),
+  )
   return { checkouts, canvases, frame, end, withdraw }
 }
 

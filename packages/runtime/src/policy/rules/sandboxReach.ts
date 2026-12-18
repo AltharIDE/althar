@@ -352,7 +352,7 @@ export const workedOutReach = (projectId: string, taskId: string | null) =>
         ? new Map<string, string>()
         : new Map(
             (yield* sql<{ bindingId: string; path: string }>`
-              SELECT binding_id, path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`).map(
+              SELECT binding_id, path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`).map(
               (row) => [row.bindingId, row.path],
             ),
           )

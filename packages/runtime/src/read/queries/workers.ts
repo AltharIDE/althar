@@ -1,4 +1,4 @@
-import type { HomeWorkers, ProjectWorker } from '@althar/contracts'
+import type { WorkspaceWorkers, ProjectWorker } from '@althar/contracts'
 import { Database } from '@althar/persistence-sqlite'
 import { Clock, Effect } from 'effect'
 import type { SqlError } from 'effect/sql'
@@ -6,12 +6,12 @@ import type { SqlError } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { Busy } from '../../workflow/busy/busy'
 import { checkoutNeeds, type Need, withNeeds } from '../../workspace/launches/toolNeeds'
-import { homeWorkers, offlineWorkers, withLoads } from '../../workspace/workers/homeWorkers'
+import { workspaceWorkers, offlineWorkers, withLoads } from '../../workspace/workers/workspaceWorkers'
 import { WorkerFetches, withAccess } from '../../workspace/workers/workerFetch'
 import type { QueriesKit } from './kit'
 
 /*
- * The home's workers as Settings › Computers and the load popover list them, and a project's as Runs on does: what
+ * The workspace's workers as Settings › Computers and the load popover list them, and a project's as Runs on does: what
  * everything that shows workers reads again every few seconds. Each runs on the store's readers, how busy each worker is
  * among it (Busy's `workers`), so none waits for a write under way nor holds the thread that answers the person, as each
  * did on the writer. What a project's files need, for what each worker lacks of it, is read from its checkouts behind
@@ -74,7 +74,7 @@ export const workerReads = ({ run, onReaders, config }: QueriesKit) =>
       workers: run(
         onReaders(
           Effect.gen(function* () {
-            const listed = yield* homeWorkers(config.workers, yield* (yield* Busy).workers)
+            const listed = yield* workspaceWorkers(config.workers, yield* (yield* Busy).workers)
             // Of a worker that fetches its tasks' code itself (it has checked itself), whether it can fetch each project's.
             const workers = yield* Effect.forEach(listed.workers, (worker) =>
               !worker.connected || worker.readiness === undefined || worker.behind === 'worker'
@@ -116,7 +116,7 @@ export const workerReads = ({ run, onReaders, config }: QueriesKit) =>
           ),
         ),
     } satisfies {
-      readonly workers: Effect.Effect<HomeWorkers, SqlError.SqlError>
+      readonly workers: Effect.Effect<WorkspaceWorkers, SqlError.SqlError>
       readonly projectWorkers: (projectId: string) => Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
     }
   })

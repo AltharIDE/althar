@@ -93,12 +93,12 @@ describe('what keeps a command from a task’s worker', () => {
   })
 
   it('names what an older release works on instead, and says to update it', async () => {
-    const busy = platform([listed({ busy: true })], [enrolled({ busy: true, workspaceId: 'ws_other' })])
-    expect(await refusal(busy, [['FROM workspaces', [{ taskId: 'task_two', title: 'Retry uploads' }]]])).toBe(
+    const busy = platform([listed({ busy: true })], [enrolled({ busy: true, folderId: 'ws_other' })])
+    expect(await refusal(busy, [['FROM folders', [{ taskId: 'task_two', title: 'Retry uploads' }]]])).toBe(
       'hermes-box is working on “Retry uploads”, and its release runs one task at a time. Update it to run tasks side by side, or run this once that’s done.',
     )
     expect(await refusal(busy, [])).toContain('working on another task')
-    expect(await refusal(busy, [['FROM workspaces', [{ taskId, title: 'This one' }]]])).toContain('still stopping this task’s last run')
+    expect(await refusal(busy, [['FROM folders', [{ taskId, title: 'This one' }]]])).toContain('still stopping this task’s last run')
   })
 })
 
@@ -121,7 +121,7 @@ describe('how a task’s folder opens on its worker for a command', () => {
 
   it('says why no agent of an older release can start there, as a lead’s start would', async () => {
     const unready = listed({ readiness: { ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'signed out' }] } })
-    const answers = [['FROM workspaces w JOIN repository_bindings', [{ name: 'api', worktree, within: null }]]] as const
+    const answers = [['FROM folders w JOIN repository_bindings', [{ name: 'api', worktree, within: null }]]] as const
     expect((await opening(platform([unready]), answers)).reason).toContain('hermes-box')
   })
 
@@ -131,15 +131,15 @@ describe('how a task’s folder opens on its worker for a command', () => {
       readiness: { ...ready, agents: [{ providerId: 'codex', starts: false }] },
     })
     const answers = [
-      ['FROM workspaces w JOIN repository_bindings', [{ name: 'api', worktree, within: null }]],
+      ['FROM folders w JOIN repository_bindings', [{ name: 'api', worktree, within: null }]],
       ['provider_sessions', [{ agentId: 'codex' }]],
-      ['FROM workspaces WHERE task_id', [{ id: 'ws_' + '3'.repeat(32), path: worktree }]],
+      ['FROM folders WHERE task_id', [{ id: 'ws_' + '3'.repeat(32), path: worktree }]],
     ] as const
     const opened = await Effect.runPromise(
       database(answers)(
         workerRunOpening({ setups, platform: platform([unready]), projectId, taskId, workerId, toolPort: 3200, deviceId: 'dev' }),
       ),
     )
-    expect(opened).toMatchObject({ providerId: 'codex', worktree, toolPort: 3200, workspaceId: 'ws_' + '3'.repeat(32) })
+    expect(opened).toMatchObject({ providerId: 'codex', worktree, toolPort: 3200, folderId: 'ws_' + '3'.repeat(32) })
   })
 })

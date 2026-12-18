@@ -11,24 +11,25 @@ import {
   type ConnectionInfo,
   BACKGROUND,
   LANE_HEADER,
-  THREAD_ITEMS_AT_ONCE,
   ClientAuthority,
   Api,
   ApiError,
   type DomMessagePort,
   emitterPort,
   serverProtocol,
+  type FeedPositions,
+  isKnownEvent,
   type WatchEvent,
 } from '@althar/contracts'
 import { startHost } from '@althar/runtime/host'
-import { Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
-import { connect, messageOf, newCommandId, receivePort, refusedHere } from '../../../src/renderer/data/client'
+import { type Client, connect, messageOf, newCommandId, receivePort, refusedHere } from '../../../src/renderer/data/client'
 import { fakeAgents } from '../../../src/runtime/fakeAgents'
-import { items } from '../../fixtures'
+
 import { repository } from '../../repository'
 
 /*
@@ -56,7 +57,7 @@ const handling = (given: Partial<ApiHandlers>): ApiHandlers =>
       typeof tag === 'string' && Api.requests.has(tag) && !(tag in target) ? () => Effect.die('unused') : Reflect.get(target, tag),
   }) as ApiHandlers
 
-/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a home's. */
+/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a workspace's. */
 const standIn = async (given: Partial<ApiHandlers>, identity?: ClientIdentity) => {
   const channel = new MessageChannel()
   await serving(
@@ -100,6 +101,23 @@ const connected = async () => {
   return { client, grant }
 }
 
+/**
+ * Hears a client's workspace's logs from where they stood (`workspace.watchFrom`, as the window's store does) and what happens
+ * now (`watchLive`), until the returned function is called.
+ */
+const hearing = (client: Client, positions: FeedPositions, listener: (event: WatchEvent) => void) => {
+  const logs = Effect.runFork(
+    Stream.runForEach(client.workspace.watchFrom(positions, { kinds: [] }), (event) =>
+      Effect.sync(() => isKnownEvent(event) && listener(event)),
+    ),
+  )
+  const live = client.watchLive(listener)
+  return () => {
+    live()
+    Effect.runFork(Fiber.interrupt(logs))
+  }
+}
+
 describe('the client', () => {
   it('opens a project by its grant, starts a task, talks to its lead, and hears what changes', async () => {
     const { client, grant } = await connected()
@@ -112,7 +130,7 @@ describe('the client', () => {
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => events.push(event), listed.cursor)
+    const unwatch = hearing(client, listed.positions ?? { workspaceId: '', logs: [] }, (event) => events.push(event))
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
     expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
@@ -245,9 +263,14 @@ describe('the client', () => {
     await client.close()
   })
 
-  it('tries a command once more, under the same id, when the runtime gave no answer; and watches again from the last change', async () => {
+  it('tries a command once more, under the same id, when the runtime gave no answer; and listens again once its watch ends', async () => {
     const commands: Array<string> = []
-    const watches: Array<number | undefined> = []
+    let watches = 0
+    /** An agent's message, whole, as a watch sends it the first time. */
+    /** An agent's message as listeners have it, whole; sent from where it got to (`offset`). */
+    const whole = (itemId: string) =>
+      ({ _tag: 'Streaming', threadId: 'th1', itemId, sequence: 1, kind: 'agent_message', agentId: 'codex', text: 'Hello' }) as const
+    const said = (itemId: string) => ({ ...whole(itemId), offset: 0 }) as const
     const refuse = (): Effect.Effect<never, ApiError> =>
       Effect.fail(new ApiError({ reason: 'NoSession', message: 'No agent is working on this task.' }))
     const client = await standIn({
@@ -261,16 +284,10 @@ describe('the client', () => {
         commands.push(commandId)
         return refuse()
       },
-      Watch: ({ since }) => {
-        watches.push(since)
-        return Stream.make({
-          _tag: 'Changed' as const,
-          cursor: (since ?? 0) + 5,
-          aggregateType: 'task',
-          aggregateId: 't1',
-          projectId: 'p1',
-          threadId: 'th1',
-        })
+      // Each watch of what happens now hears an agent write a message, and ends.
+      WatchLive: () => {
+        watches += 1
+        return Stream.make(said(`i${watches}`))
       },
     })
 
@@ -282,22 +299,21 @@ describe('the client', () => {
     expect(commands).toHaveLength(3)
 
     const heard: Array<WatchEvent> = []
-    // Each time it starts listening, at first and again once it broke, it says so.
+    // Each time it starts listening, at first and again once it ended, it says so: what it missed is read again.
     let listening = 0
-    const unwatch = client.watch(
+    const unwatch = client.watchLive(
       (event) => heard.push(event),
-      10,
       () => {
         listening += 1
       },
     )
     await waitFor(
-      async () => [watches.length, listening],
+      async () => [watches, listening],
       ([seen, said]) => (seen ?? 0) >= 2 && (said ?? 0) >= 2,
     )
     unwatch()
-    expect(watches.slice(0, 2)).toEqual([10, 15])
-    expect(heard[0]?._tag === 'Changed' && heard[0].cursor).toBe(15)
+    // Each whole, as listeners have it.
+    expect(heard.slice(0, 2)).toEqual([whole('i1'), whole('i2')])
     await client.close()
   })
 
@@ -342,9 +358,9 @@ describe('the client', () => {
     await client.close()
   })
 
-  it('refuses on a home a call made from the contract that its connection may not make, before it goes', async () => {
+  it('refuses on a workspace a call made from the contract that its connection may not make, before it goes', async () => {
     const identity: ClientIdentity = {
-      homeId: `home_${'1'.repeat(32)}`,
+      workspaceId: `home_${'1'.repeat(32)}`,
       actorId: `act_${'2'.repeat(32)}`,
       deviceId: `dev_${'3'.repeat(32)}`,
       role: 'socket',
@@ -354,7 +370,7 @@ describe('the client', () => {
       hostDeviceId: identity.deviceId,
       apiVersion: API_VERSION,
       appVersion: 'fixture',
-      position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+      positions: { workspaceId: identity.workspaceId, logs: [{ log: identity.workspaceId, sequence: 0, checkpoint: null }] },
     }
     const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
     const heard: Array<string> = []
@@ -375,14 +391,14 @@ describe('the client', () => {
         },
         identity,
       )
-    // What this app's contract lets a socket make, where the home doesn't say.
+    // What this app's contract lets a socket make, where the workspace doesn't say.
     const home = await answering(info)
-    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
+    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'WorkspaceKeeps', detail: 'ListEditors' })
     expect((await home.getMachine()).cores).toBe(8)
     await home.close()
-    // What the home says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
+    // What the workspace says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
     const saying = await answering({ ...info, calls: ['ListEditors'] })
-    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeLacks', detail: 'GetMachine' })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'WorkspaceLacks', detail: 'GetMachine' })
     expect(await saying.listEditors()).toEqual([])
     await saying.close()
     expect(heard).toEqual(['GetMachine', 'ListEditors'])
@@ -555,17 +571,17 @@ describe('the client’s calls', () => {
   it('says a read nobody waits on goes behind, while what it starts runs; and nothing else', async () => {
     const { client, lanes } = await recording({
       ListProjects: { cursor: 1, projects: [] },
-      GetThreadItems: [],
+      GetSearchDocuments: { documents: [], next: null },
     })
     await client.listProjects()
-    // `getThreadItems` written by hand and `listProjects` made from the contract, alike.
-    const reading = client.behind(() => Promise.all([client.getThreadItems('th1', ['i1']), client.listProjects()]))
+    // `getSearchDocuments` written by hand and `listProjects` made from the contract, alike.
+    const reading = client.behind(() => Promise.all([client.getSearchDocuments(), client.listProjects()]))
     // Started after it returns, a read is the person's again.
-    await client.getThreadItems('th1', ['i1'])
+    await client.getSearchDocuments()
     await reading
     expect(lanes.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
-      ['GetThreadItems', BACKGROUND],
-      ['GetThreadItems', undefined],
+      ['GetSearchDocuments', BACKGROUND],
+      ['GetSearchDocuments', undefined],
       ['ListProjects', undefined],
       ['ListProjects', BACKGROUND],
     ])
@@ -576,29 +592,8 @@ describe('the client’s calls', () => {
         throw new Error('no')
       }),
     ).toThrow('no')
-    await client.getThreadItems('th1', ['i1'])
-    expect(lanes.at(-1)).toEqual(['GetThreadItems', undefined])
-    await client.close()
-  })
-
-  it('reads several items of a thread in as few calls as they take, each id once, null for one not shown', async () => {
-    const said = (id: string) => items.says(id, 'codex', id)
-    const { client, sent } = await recording({
-      // Every one it was asked for but the odd ones.
-      GetThreadItems: (payload: { readonly itemIds: ReadonlyArray<string> }) =>
-        Effect.succeed(payload.itemIds.filter((id) => Number(id.slice(1)) % 2 === 0).map(said)),
-    })
-    const ids = Array.from({ length: THREAD_ITEMS_AT_ONCE + 3 }, (_, at) => `i${at}`)
-    const read = await client.getThreadItems('th1', [...ids, 'i0'])
-    expect(sent.map(([tag, payload]) => [tag, (payload as { itemIds: ReadonlyArray<string> }).itemIds.length])).toEqual([
-      ['GetThreadItems', THREAD_ITEMS_AT_ONCE],
-      ['GetThreadItems', 3],
-    ])
-    expect(read.size).toBe(ids.length)
-    expect(read.get('i2')).toMatchObject({ id: 'i2' })
-    expect(read.get('i3')).toBeNull()
-    expect(await client.getThreadItems('th1', [])).toEqual(new Map())
-    expect(sent).toHaveLength(2)
+    await client.getSearchDocuments()
+    expect(lanes.at(-1)).toEqual(['GetSearchDocuments', undefined])
     await client.close()
   })
 
@@ -614,7 +609,7 @@ describe('the client’s calls', () => {
       offset,
     })
     const { client, sent } = await recording({
-      Watch: () =>
+      WatchLive: () =>
         Stream.make(
           streamed('Look', 0),
           streamed('ing at', 4),
@@ -623,24 +618,22 @@ describe('the client’s calls', () => {
           streamed(' it.', 10),
           // Sent whole again, as after the runtime forgot it.
           streamed('Looking at it. Done.', 0),
-          { _tag: 'Changed' as const, cursor: 9, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' },
         ),
     })
     const heard: Array<WatchEvent> = []
-    const unwatch = client.watch((event) => heard.push(event))
+    const unwatch = client.watchLive((event) => heard.push(event))
     await waitFor(
       async () => heard,
-      (events) => events.some((event) => event._tag === 'Changed'),
+      (events) => events.length >= 4,
     )
     unwatch()
-    expect(sent[0]).toEqual(['Watch', { deltas: true }])
-    expect(heard.slice(0, 5)).toEqual(
+    expect(sent[0]).toEqual(['WatchLive', { deltas: true }])
+    expect(heard.slice(0, 4)).toEqual(
       [
         { ...streamed('Look', 0), offset: undefined },
         { ...streamed('Looking at', 0), offset: undefined },
         { ...streamed('Looking at it.', 0), offset: undefined },
         { ...streamed('Looking at it. Done.', 0), offset: undefined },
-        { _tag: 'Changed', cursor: 9, aggregateType: 'task', aggregateId: 't1', projectId: 'p1', threadId: 'th1' },
       ].map((event) => Object.fromEntries(Object.entries(event).filter(([, value]) => value !== undefined))),
     )
     await client.close()
@@ -696,11 +689,11 @@ describe('messages', () => {
     )
   })
 
-  it('says a code in the window’s own words, whatever its home said, and one it has none for as the home said it', () => {
-    // A home of another release said it its own way: the window says what this release says of the code.
+  it('says a code in the window’s own words, whatever its home said, and one it has none for as the workspace said it', () => {
+    // A workspace of another release said it its own way: the window says what this release says of the code.
     const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
     expect(messageOf(merged)).toBe('The task is merged.')
-    // A code a newer home added, or a fact of one this window doesn't know: the home's words.
+    // A code a newer workspace added, or a fact of one this window doesn't know: the workspace's words.
     expect(messageOf(new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } }))).toBe(
       'That poll is closed.',
     )
@@ -711,16 +704,16 @@ describe('messages', () => {
     expect(messageOf(new ApiError({ reason: 'Other', message: '' }))).toBe('Althar couldn’t do that.')
     // Refused here before it went: its code, and the words it had before codes.
     expect(refusedHere('ListEditors')).toMatchObject({
-      reason: 'HomeKeeps',
+      reason: 'WorkspaceKeeps',
       detail: 'ListEditors',
-      message: 'This home doesn’t take that from a window on another computer yet.',
-      code: { _tag: 'HomeKeeps', call: 'ListEditors' },
+      message: 'This workspace doesn’t take that from a window on another computer yet.',
+      code: { _tag: 'WorkspaceKeeps', call: 'ListEditors' },
     })
-    // One only the person's own clients make, which no home takes from a window on another computer: where it's made.
+    // One only the person's own clients make, which no workspace takes from a window on another computer: where it's made.
     expect(refusedHere('GetPhoneAccess')).toMatchObject({
       reason: 'Forbidden',
       detail: 'GetPhoneAccess',
-      message: 'Pair and remove devices from a window over SSH, or on the home itself.',
+      message: 'Pair and remove devices from a window over SSH, or on the workspace itself.',
       code: { _tag: 'Forbidden', why: 'admin' },
     })
   })

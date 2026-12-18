@@ -236,7 +236,7 @@ describe('a large PDF', () => {
     expect(await openPdf(file, unhurried()).catch(failureOf)).toBe('changed')
   })
 
-  it('is away where the home goes away as its pages are read', async () => {
+  it('is away where the workspace goes away as its pages are read', async () => {
     const { answer } = app()
     let here = true
     const file = answer('a.pdf', (request) => (here ? partOf(large, request) : new Response(null, { status: 502 })))

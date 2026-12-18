@@ -22,6 +22,7 @@ import type { ApiKit } from './kit'
 export const threadsHandlers = ({
   sender,
   api,
+  positioned,
   envelope,
   keptFor,
   imagesSaid,
@@ -44,7 +45,7 @@ export const threadsHandlers = ({
     // A goal is set by a client: the person's own window, a device enrolled to give their word, or a socket, as it talks to
     // leads (foundations, 1 Dec 2026). It is kept as set by its sender, and a socket's drives the lead as its messages do,
     // never as the person's word: nothing on this computer tells the socket's client from an agent's. A connection of the
-    // home's own sets none.
+    // workspace's own sets none.
     const goalSetter: GoalSetter | undefined = sender.kind === 'internal' ? undefined : sender.kind
     const setThreadGoal = (
       threadId: string,
@@ -77,14 +78,15 @@ export const threadsHandlers = ({
         return result.goal
       })
     return {
-      GetThread: ({ threadId, before, limit, fresh }) =>
-        api(
-          queries.thread(threadId, {
-            ...(before === undefined ? {} : { before }),
-            ...(limit === undefined ? {} : { limit }),
-            ...(fresh === true ? { fresh } : {}),
-          }),
-        ),
+      GetThread: ({ threadId, before, limit, fresh }) => {
+        const read = queries.thread(threadId, {
+          ...(before === undefined ? {} : { before }),
+          ...(limit === undefined ? {} : { limit }),
+          ...(fresh === true ? { fresh } : {}),
+        })
+        // Read from its latest, with where each log stood, as a client watches from it; a page of what came earlier, without.
+        return api(before === undefined ? positioned(read) : read)
+      },
       GetThreadItem: ({ threadId, itemId }) => api(queries.shown(threadId, itemId)),
       // What a burst of changes touched, in one call: each as GetThreadItem reads it, the ones the thread shows. One gone
       // since is left out on its own, as one it keeps for Althar is, rather than failing the rest.

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { readinessOf } from '../../src/agentRuns/agentRuns.ts'
 import { AgentWorkerReadinessSchema } from '../../src/gen/althar/worker/v1/control_pb.ts'
 
-/* What a worker says its check found, kept by the home to what it can show and trust. */
+/* What a worker says its check found, kept by the workspace to what it can show and trust. */
 
 describe('a worker’s check, as its home keeps it', () => {
   it('keeps its sandbox, its fix to copy, its tools and its agents’ models', () => {

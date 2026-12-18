@@ -17,7 +17,7 @@ import { Projects } from '../../workspace/projects/projects'
 import { Tasks } from './tasks'
 
 /*
- * The person's chats with no project, on a home that is their own computer (`HostConfig.ownComputer`): a place of this
+ * The person's chats with no project, on a workspace that is their own computer (`HostConfig.ownComputer`): a place of this
  * device's, a project to the store, which is none of the person's projects. Its repository is one Althar makes in the
  * profile, an empty first commit on main and no remote, so each chat is an aside in a copy of it, a folder of its own
  * that nothing fetches into. Its rules allow everything (policy/policies.ts, `seedRules`), as the person works on their own
@@ -66,7 +66,7 @@ export const computerChats = (database: string) =>
       /**
        * Made once, where the computer is the person's own: its repository, unless it is there, and the place through
        * Projects.open, which finds it where an earlier launch made it. A folder the person took away is made again where it
-       * was, and a computer they renamed renames it. What fails is said in the log and starts nothing less: the home has no
+       * was, and a computer they renamed renames it. What fails is said in the log and starts nothing less: the workspace has no
        * place for chats until a launch makes it. Nor does it hold the start for long: what it waits on past a few seconds,
        * as git asking a remote waits for the window, which opens only once the runtime has started, leaves it for the next.
        */

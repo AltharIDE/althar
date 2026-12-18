@@ -70,7 +70,7 @@ index 0000000..0000000 100755
        threadId: request.sessionId,
        input: input2,
        // A live resume can keep old roots. Send the current set separately from persistent write grants.
-       runtimeWorkspaceRoots: [cwd, ...additionalDirectories],
+       runtimeFolderRoots: [cwd, ...additionalDirectories],
 -      ...agentMode && { approvalPolicy: agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
 -      ...agentMode?.sandboxPolicy && { sandboxPolicy: agentMode.sandboxPolicy },
 +      ...agentMode && { approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },

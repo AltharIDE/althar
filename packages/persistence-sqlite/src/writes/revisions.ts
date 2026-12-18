@@ -22,7 +22,7 @@ export const revisionedTables = [
   'task_plans',
   'runs',
   'run_attempts',
-  'workspaces',
+  'folders',
   'workflow_executions',
   'nodes',
   'node_attempts',
