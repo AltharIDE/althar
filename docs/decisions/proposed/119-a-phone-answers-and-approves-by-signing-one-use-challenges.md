@@ -1,4 +1,4 @@
-# ADR-119: A phone answers and approves by signing a one-use challenge, with a key enrolled by the workspace's owner
+# ADR-119: A phone approves anything the person's own window can, by signing a one-use challenge with a key enrolled by the workspace's owner
 
 - **Status:** Proposed
 - **Date:** 2026-12-18
@@ -15,7 +15,7 @@ What the workspace can check is a signature: a key it enrolled, under a signing 
 
 ## Decision
 
-A phone gets a second key, its **approval key**, apart from its connection key. The workspace's owner enrolls it. Each approval is a fresh one-use challenge from the workspace, bound to one command and the state it acts on. The phone signs it after the person unlocks the key with their face, finger or passcode. The workspace checks the signature and the state before it admits the command, and keeps who approved it and from where.
+A phone with an approver can do anything the person's own window can, each act approved on its own. It gets a second key, its **approval key**, apart from its connection key. The workspace's owner enrolls it. Each approval is a fresh one-use challenge from the workspace, bound to one command and the state it acts on. The phone signs it after the person unlocks the key with their face, finger or passcode. The workspace checks the signature and the state before it admits the command, and keeps who approved it and from where.
 
 ### The approval key on each phone
 
@@ -54,7 +54,7 @@ An approval key acts for the workspace's owner, the person the profile pins as o
 
 ### The challenge
 
-A phone that is about to answer asks for a challenge (`BeginApproval`, a call, never a command, so no receipt keeps it):
+A phone that is about to do something only the person may asks for a challenge (`BeginApproval`, a call, never a command, so no receipt keeps it):
 
 ```
 BeginApproval { call, commandId, payload }
@@ -68,55 +68,49 @@ BeginApproval { call, commandId, payload }
     }
 ```
 
-- **Bound to the exact command.** The call's name, the command id the phone will send, and the digest of its canonical payload. A different answer, option or scope is another challenge.
-- **Bound to the state it acts on.** `revision` is what the command would change, read at that moment. For a question or a permission, it is the attention request's id and its current revision. For a merge, it is the pull request's head commit and the checks the person saw. For a stuck step, it is the attempt and its state. The `facts` are what the phone shows on its approval screen: the question and the options picked, the command and folder a permission names, the pull request, its head and its checks. The phone draws the screen from the challenge it was given, not from what it read before, so what the person approves is what the workspace will check.
+- **Bound to the exact call.** The call's name, the command id the phone will send (empty for a call that isn't a command, as `CreatePairingCode`, where the challenge id alone binds it), and the digest of its canonical payload. A different answer, option or scope is another challenge.
+- **Bound to the state it acts on.** `revision` is what the command would change, read at that moment. For a question or a permission, it is the attention request's id and its current revision. For a merge, it is the pull request's head commit and the checks the person saw. For a stuck step, it is the attempt and its state. For a change to the project's rules, it is the rules' current version; for removing a project, a task's folder or a conversation, the thing as it stands; for a device, a worker or an approver, its row. The `facts` are what the phone shows on its approval screen: the question and the options picked, the command and folder a permission names, the pull request, its head and its checks, the rule as it is and as it will be, and what goes for good where it can't be undone. The phone draws the screen from the challenge it was given, not from what it read before, so what the person approves is what the workspace will check.
 - **Kept in memory, one use.** The workspace keeps outstanding challenges in memory, at most a few per device, and drops them on expiry, use, revocation or restart. A challenge is good for one command from the one device and approver it was issued to.
 
 The phone shows the approval screen and asks the OS to sign. On iOS, that is `SecKeyCreateSignature` with the Secure Enclave key, which brings up Face ID itself. On Android, it is a BiometricPrompt bound to the key's `Signature`. The signed message is the UTF-8 bytes of `althar-approval-v1\n` followed by the challenge's canonical JSON. The phone then sends the command with its proof beside its command id, `approval: { challengeId, signature }`. A cancelled prompt sends nothing, and the challenge expires.
 
 ### How the workspace checks it
 
-The runtime's call middleware checks the approval before any handler runs, where it already holds each call's rules. The proof never reaches the handler. A call that takes an approval says so where it is made (`approve: 'answer'` or `approve: 'merge'` in its rules, beside `socket` and `admin`), and the contract's snapshot records it. In this order, the middleware checks that:
+The runtime's call middleware checks the approval before any handler runs, where it already holds each call's rules. The proof never reaches the handler. No call needs a new rule: every call a socket may not make (no `socket: true`), and every `admin` call, takes an approval from a paired device, and with one it is made as the person's own window would make it. In this order, the middleware checks that:
 
 1. The connection is a paired device whose key is current, and it has an approver that isn't revoked.
 2. The challenge exists, hasn't been used, hasn't expired, and was issued to this device and this approver.
 3. The call, the command id and the payload's canonical digest are the challenge's.
-4. The approver's class covers the call (below).
-5. The signature verifies with the approver's public key.
-6. What the command acts on is still at the challenge's `revision`: the attention is open and unchanged, the pull request's head and checks are the same, and the step is where it was.
+4. The signature verifies with the approver's public key.
+5. What the call acts on is still at the challenge's `revision`: the attention is open and unchanged, the pull request's head and checks are the same, the step is where it was, and the rules, the row or the thing it removes are as the challenge read them.
 
 It then uses up the challenge in the same transaction that admits the command and keeps its receipt, so a replay, even of the same command id, finds it gone.
 
-Each refusal is a code in `ErrorCode`, with facts and no words. `ApprovalRequired` means the call needs an approval and none came. `ApprovalExpired` covers a challenge expired or unknown. `ApprovalStale` means what it acts on changed, and it carries the new revision so the phone can show the change and ask again. `ApprovalNotEnrolled` means the device has no current approver, and `ApprovalRefused` covers a signature or class that fails. A phone says them in its own words, and never retries a refusal unseen.
+Each refusal is a code in `ErrorCode`, with facts and no words. `ApprovalRequired` means the call needs an approval and none came. `ApprovalExpired` covers a challenge expired or unknown. `ApprovalStale` means what it acts on changed, and it carries the new revision so the phone can show the change and ask again. `ApprovalNotEnrolled` means the device has no current approver, and `ApprovalRefused` covers a signature that fails. A phone says them in its own words, and never retries a refusal unseen.
 
 An admitted command records its sender as `{ kind: 'paired_device', deviceId, approverId, challengeId }`. That is what DEV-126 and DEV-132 show: the answer reads as the person's, given from that phone. A turn the answer starts is the person's word, as a message from the window is.
 
 ### What a phone can approve
 
-Approvals come in two classes, enrolled together. The person can turn off **merge** for a phone and keep **answer**.
+Anything the person's own window can (18 Dec 2026). The phone is the person's, so it is not held to a lesser list. That includes:
 
-| Class | Calls | Bound to |
-| --- | --- | --- |
-| answer | `AnswerQuestion`; `Answer` to a permission, allowing once or denying; `AnswerStuck` (tell, retry on another agent or account, wait, abandon); `HandOverHeld` | The attention request, or the held step, at its revision |
-| merge | `Merge`, `MergeWhenGreen`; acting on a finished task's change: opening its pull request, pushing, shipping | The pull request's head commit and the checks the person saw, or the task's head commit |
+- answering questions and permissions, allow always included, a stuck step, a held step and a checkout;
+- merging, pushing, shipping, opening a pull request, skipping a review, and posting one;
+- the project's rules and allow everything, naming a program to run as an agent, automations, and every setting;
+- what can't be undone: forgetting a conversation, undoing a turn's files, removing a project or a task's folder, discarding drafts, publishing a repository and releases;
+- who reaches the workspace: pairing devices, workers, phone access, the relay, and enrolling or revoking approvers, the phone's own included.
 
-Each approval is one command. There is no batch approval, no approval for a while, and no approval from a notification's action. A notification opens the app on the request, and the phone asks for its challenge there.
+What keeps this safe is the approval, not a list:
 
-These stay with the person's own window, not offered on the phone at all:
+- **Each approval is one call.** There is no batch approval, no approval for a while, and no approval from a notification's action. A notification opens the app on the request, and the phone asks for its challenge there.
+- **The person sees what they approve.** The approval screen is drawn from the challenge's facts. Where an act can't be undone, or loosens what agents may do, the screen says so first, in the phone's own words, before the OS asks for a face, finger or passcode.
+- **An approver can't outlive the owner's word.** A phone that enrolls another approver, or revokes one, does it with an approval of its own, and every owner client is told. The owner can always revoke a phone from the window.
 
-- Anything that loosens what agents may do: allow everything, allow always (`Answer` with `always`), the project's rules, and naming a program to run as an agent.
-- What can't be undone: forgetting a conversation, undoing a turn's files, removing a project or a task's folder, and discarding drafts.
-- Publishing outside the task: publishing a repository, releases, and posting a review.
-- Skipping a review, and anything else that lets work go on unreviewed (`reviewOffTakesWord`).
-- `AnswerCheckout`, which switches the person's own checkout on that computer.
-- Who reaches the workspace: pairing, workers, phone access, the relay, enrolling or revoking approvers (except a phone's own), and the owner.
-- Turning an automation on or running one.
-
-A phone without an approver keeps what a paired device has now. The calls in both tables stay out of its reach, and the app shows where to answer.
+A phone without an approver keeps what a paired device has now, and the app shows where to approve instead.
 
 ### Clients and workspaces of other releases
 
-`BeginApproval`, the approver calls, `approve` in a call's rules, and the codes are new. `approval` is an optional field beside the command id, so an older workspace drops it and refuses the command as a socket's, as it does now ([clients of another version](../foundations.md#clients-of-another-version)). A phone offers answering only where its workspace's `GetConnectionInfo` lists `BeginApproval` among its calls and has an approver for it. An older phone never asks for a challenge, so it stays connection-only.
+`BeginApproval`, the approver calls and the codes are new. `approval` is an optional field beside the command id, so an older workspace drops it and refuses the command as a socket's, as it does now ([clients of another version](../foundations.md#clients-of-another-version)). A phone offers approving only where its workspace's `GetConnectionInfo` lists `BeginApproval` among its calls and has an approver for it. An older phone never asks for a challenge, so it stays connection-only.
 
 ## What this does not claim
 
@@ -127,13 +121,14 @@ The signature shows that a key the owner enrolled, under the policy enrollment r
 - **The connection key signs approvals.** It signs every connection with no unlock, and Ed25519 can't live in either phone's hardware.
 - **A biometric check in the app, sent as a flag.** The workspace can't check it.
 - **WebAuthn or passkeys.** They are a good fit for a browser, and the phone could use them through the platform's passkey APIs. But a passkey syncs across the person's devices through iCloud Keychain or Google Password Manager, so the workspace couldn't know which device approved, and a synced key is outside what enrollment saw. They may come back for a paired desktop window, where the next task decides how a window is the person.
+- **A list of what stays with the desktop.** The first draft kept rules, what can't be undone, publishing and who reaches the workspace off the phone. Turned down on 18 Dec 2026: the person wants the phone to do anything they can, and each act is approved on its own already, with what it does shown first.
 - **Approvals relayed through Althar Cloud.** The cloud would hold the person's word for a workspace it doesn't own, and the relay must stay blind ([cloud authority](../../architecture/07-persistence-security-and-cloud.md#cloud-authority)).
 
 ## Building it
 
-1. The contract: `packages/contracts/src/api/approvals.ts`, with `BeginApproval`, `EnrollApprover`, `ConfirmApprover`, `RevokeApprover` and `ListApprovers`; `approve` in a call's rules; `approval` beside the command id; and the codes.
+1. The contract: `packages/contracts/src/api/approvals.ts`, with `BeginApproval`, `EnrollApprover`, `ConfirmApprover`, `RevokeApprover` and `ListApprovers`; `approval` beside the command id; and the codes. The snapshot shows no call's rules changed.
 2. The runtime: the `approvers` migration; the attestation checks (Android's chain and Apple's App Attest, with their roots pinned); challenges in memory; and the middleware, with tests of each refusal, a replay, an expired and a stale challenge, and a revoked approver mid-flight.
 3. The window: approvers under each paired device in Settings, with their protection and unlock, Let this phone approve, and revoking.
 4. The host: `althar-host owner code`, `recover` and `reset`.
-5. The phone (Mobile 0.2): the approval key in `modules/device-key`, beside the connection key and checked twice as native code is; the approval screen drawn from the challenge; and the answer and merge flows. iOS and Android are each proved on physical devices, with a biometric change and a passcode removal.
+5. The phone (Mobile 0.2): the approval key in `modules/device-key`, beside the connection key and checked twice as native code is; the approval screen drawn from the challenge; answering and merging first, then the rest of what the window does. iOS and Android are each proved on physical devices, with a biometric change and a passcode removal.
 6. Fold into [foundations](../foundations.md#where-the-runtime-runs-and-who-may-reach-it) and [what agents may do](../what-agents-may-do.md#what-asks) once accepted.
