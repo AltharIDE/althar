@@ -42,19 +42,21 @@ export const homeReads = (
   { homeTasks }: Cards,
 ) => {
   /**
-   * The tasks one of whose agents is at work now, as Althar's own state of them says (Sessions), which the store's rows don't:
-   * in a turn, or its next turn waiting for its account's usage limit to reset. A session gone, or one between turns waiting
-   * on the person, is none.
+   * The agents at work now, as Althar's own state of them says (Sessions), which the store's rows don't: each session in a
+   * turn, by its task, which the store then keeps only while its turn can go on (not waiting on the person's answer to a
+   * question or a permission it asked in it); and the tasks whose next turn waits for its account's usage limit to reset.
+   * A session gone, or one between turns waiting on the person, is none.
    */
-  const tasksAtWork = Effect.gen(function* () {
+  const agentsAtWork = Effect.gen(function* () {
     const sessions = yield* Sessions
-    const at = new Set<string>()
+    const turning: Array<{ readonly taskId: string; readonly sessionId: string }> = []
+    const resetting = new Set<string>()
     for (const session of yield* sessions.onTasks) {
-      if (at.has(session.taskId)) continue
-      if (session.turnRunning) at.add(session.taskId)
-      else if (Option.exists(yield* sessions.running(session.threadId), (running) => running.usageOut !== undefined)) at.add(session.taskId)
+      if (session.turnRunning) turning.push({ taskId: session.taskId, sessionId: session.sessionId })
+      else if (Option.exists(yield* sessions.running(session.threadId), (running) => running.usageOut !== undefined))
+        resetting.add(session.taskId)
     }
-    return [...at]
+    return { turning: JSON.stringify(turning), resetting: JSON.stringify([...resetting]) }
   })
 
   /**
@@ -64,7 +66,7 @@ export const homeReads = (
   const projects = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const at = yield* cursor
-    const atWork = JSON.stringify(yield* tasksAtWork)
+    const { turning, resetting } = yield* agentsAtWork
     const rows = yield* sql<
       Omit<ProjectList['projects'][number], 'rotateAccounts' | 'onlyAccounts' | 'repositories' | 'worktrees' | 'yours'> & {
         readonly rotateAccounts: number
@@ -84,12 +86,14 @@ export const homeReads = (
           WHERE b.project_id = p.id AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid)) AS repositories,
         (SELECT count(*) FROM tasks t WHERE t.project_id = p.id) AS tasks,
         (SELECT count(*) FROM provider_sessions s WHERE s.project_id = p.id AND s.state IN (${sql.unsafe(live)})) AS running,
-        -- Its tasks at work: one of its agents in a turn, or waiting for its account's usage to reset (tasksAtWork), or a
-        -- step of its latest run held for a usage limit. Never a run that only says it runs: an idle chat or lead waiting on
-        -- the person, or a session that died or never answered, has no agent at work.
+        -- Its tasks at work: one of its agents in a turn that isn't waiting on the person's answer, or waiting for its
+        -- account's usage to reset (agentsAtWork), or a step of its latest run held for a usage limit. Never a run that only
+        -- says it runs: an idle chat or lead waiting on the person, or a session that died or never answered, has no agent at work.
         (SELECT count(*) FROM tasks k
           WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned')
-            AND (k.id IN (SELECT value FROM json_each(${atWork}))
+            AND (k.id IN (SELECT json_extract(j.value, '$.taskId') FROM json_each(${turning}) j
+                JOIN provider_sessions s ON s.id = json_extract(j.value, '$.sessionId') WHERE s.state <> 'waiting_approval')
+              OR k.id IN (SELECT value FROM json_each(${resetting}))
               OR EXISTS (SELECT 1 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
                 JOIN node_attempts a ON a.node_id = n.id
                 WHERE r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'
