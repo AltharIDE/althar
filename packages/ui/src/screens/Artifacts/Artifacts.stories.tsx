@@ -107,6 +107,7 @@ export const Some: Story = {
 export const Loading: Story = {
   args: { canvases: [], loading: true },
   play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector('[data-testid="artifacts-loading"]')?.children.length).toBe(4)
     await expect(within(canvasElement).queryByText('No artifacts yet')).toBeNull()
   },
 }

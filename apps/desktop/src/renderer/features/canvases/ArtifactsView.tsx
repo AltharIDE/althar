@@ -179,7 +179,8 @@ export function ArtifactsView({
         }}
         onDelete={(row) => remove(row.id)}
         // Empty only once both reads have answered: one still out, or one that failed, never says there are none.
-        loading={list.data === undefined || drawing.data === undefined}
+        loading={!list.isError && !drawing.isError && (list.data === undefined || drawing.data === undefined)}
+        unanswered={list.data === undefined || drawing.data === undefined}
         {...(gone !== null
           ? { error: gone }
           : list.isError
