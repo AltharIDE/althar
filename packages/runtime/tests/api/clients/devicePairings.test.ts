@@ -33,11 +33,11 @@ const envWith = (workers?: WorkerExecutionPlatform) =>
 const env = envWith()
 const token = () => randomBytes(32).toString('base64url')
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
-const request = (homeId: string, invitation: string) => {
+const request = (workspaceId: string, invitation: string) => {
   const keys = generateKeyPairSync('ed25519')
   const publicKey = keys.publicKey.export({ format: 'jwk' }).x
   if (publicKey === undefined) throw new Error('No public key')
-  const input = { homeId, token: invitation, name: 'Desktop', publicKey }
+  const input = { workspaceId, token: invitation, name: 'Desktop', publicKey }
   return { ...input, signature: sign(null, Buffer.from(pairingRegistrationMessage(input)), keys.privateKey).toString('base64url') }
 }
 
@@ -48,13 +48,13 @@ describe('device pairing invitations', () => {
       const identities = yield* ClientIdentities
       const secret = token()
       const invitation = yield* pairings.issue(hash(secret))
-      const input = request(invitation.homeId, secret)
+      const input = request(invitation.workspaceId, secret)
       const first = yield* pairings.complete(input)
       const retry = yield* pairings.complete(input)
       assert.strictEqual(first.deviceId, retry.deviceId)
       assert.strictEqual(first.role, 'socket')
       assert.strictEqual((yield* identities.list()).clients.length, 1)
-      assert.strictEqual((yield* Effect.flip(pairings.complete(request(invitation.homeId, secret)))).reason, 'PairingRefused')
+      assert.strictEqual((yield* Effect.flip(pairings.complete(request(invitation.workspaceId, secret)))).reason, 'PairingRefused')
     }).pipe(Effect.provide(env)),
   )
 
@@ -64,7 +64,7 @@ describe('device pairing invitations', () => {
       const secret = token()
       const invitation = yield* pairings.issue(hash(secret))
       const results = yield* Effect.all(
-        [request(invitation.homeId, secret), request(invitation.homeId, secret)].map((input) =>
+        [request(invitation.workspaceId, secret), request(invitation.workspaceId, secret)].map((input) =>
           pairings.complete(input).pipe(Effect.result),
         ),
         { concurrency: 'unbounded' },
@@ -74,14 +74,14 @@ describe('device pairing invitations', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('rejects expired, cross-home and forged claims without spending the valid invitation', () =>
+  it.effect('rejects expired, cross-workspace and forged claims without spending the valid invitation', () =>
     Effect.gen(function* () {
       const pairings = yield* DevicePairings
       const secret = token()
       const invitation = yield* pairings.issue(hash(secret))
-      const input = request(invitation.homeId, secret)
+      const input = request(invitation.workspaceId, secret)
       for (const invalid of [
-        { ...input, homeId: `home_${'0'.repeat(32)}` },
+        { ...input, workspaceId: `home_${'0'.repeat(32)}` },
         { ...input, name: 'Another device' },
         { ...input, token: token() },
       ])
@@ -98,11 +98,11 @@ describe('device pairing invitations', () => {
       const identities = yield* ClientIdentities
       const secret = token()
       const invitation = yield* pairings.issue(hash(secret))
-      const input = request(invitation.homeId, secret)
+      const input = request(invitation.workspaceId, secret)
       const device = yield* pairings.complete(input)
       yield* pairings.revokeConnection(device.deviceId)
       assert.strictEqual((yield* Effect.flip(pairings.complete(input))).reason, 'ClientAlreadyRegistered')
-      const trusted = yield* identities.register({ ...request(invitation.homeId, token()), role: 'paired_device' })
+      const trusted = yield* identities.register({ ...request(invitation.workspaceId, token()), role: 'paired_device' })
       assert.strictEqual((yield* Effect.flip(pairings.revokeConnection(trusted.deviceId))).reason, 'ClientNotFound')
       assert.strictEqual((yield* identities.list()).clients.find((client) => client.deviceId === trusted.deviceId)?.revokedAt, null)
     }).pipe(Effect.provide(env)),
@@ -119,12 +119,12 @@ describe('device pairing invitations', () => {
   )
 })
 
-describe('pairing codes the home makes for a window', () => {
+describe('pairing codes the workspace makes for a window', () => {
   const reach = { origin: 'https://mac.local:6769', tlsKeyPin: 'a'.repeat(64), tlsCertificate: 'Y2VydGlmaWNhdGU' }
   const bodyOf = (code: string) =>
     JSON.parse(Buffer.from(code.slice('althar-pairing1.'.length), 'base64url').toString('utf8')) as Record<string, unknown>
 
-  it.effect('refuses a code until phones can reach the home, then carries where they reach it', () =>
+  it.effect('refuses a code until phones can reach the workspace, then carries where they reach it', () =>
     Effect.gen(function* () {
       const pairings = yield* DevicePairings
       assert.strictEqual((yield* Effect.flip(pairings.create())).reason, 'PhonesCantReach')
@@ -176,7 +176,7 @@ describe('pairing codes the home makes for a window', () => {
     }).pipe(Effect.provide(env)),
   )
 
-  it.effect('switches phone access only where the home lets a window, and drops codes out as it turns off', () =>
+  it.effect('switches phone access only where the workspace lets a window, and drops codes out as it turns off', () =>
     Effect.gen(function* () {
       const pairings = yield* DevicePairings
       assert.strictEqual((yield* Effect.flip(pairings.setAccess(true))).reason, 'Forbidden')
@@ -191,7 +191,7 @@ describe('pairing codes the home makes for a window', () => {
   )
 })
 
-describe('relay names the home gives its workers', () => {
+describe('relay names the workspace gives its workers', () => {
   const names = [`h-${'a'.repeat(32)}.eu.althar-relay.net`, `h-${'a'.repeat(32)}.na.althar-relay.net`]
 
   it.effect('tells its workers its relay names as its door gives them, again as they change, and none once it closes', () => {

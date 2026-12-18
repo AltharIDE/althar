@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { tlsPublicKeyPin } from '../../src/https/https'
 import { issueCertificate, newKey, selfSignedCertificate } from '../../src/https/selfSigned'
 
-describe('a home’s self-signed certificate', () => {
+describe('a workspace’s self-signed certificate', () => {
   it('is a P-256 certificate signed by its own key, for the names given, into 2049', () => {
     const made = selfSignedCertificate('Althar on Studio Mac', ['studio-mac.local', 'localhost'], Date.now())
     const certificate = new X509Certificate(made.certificate)
@@ -22,7 +22,7 @@ describe('a home’s self-signed certificate', () => {
     expect(certificate.raw.length).toBeLessThan(600)
   })
 
-  it('names an unnamed home Althar, and cuts a long name to what a common name holds', () => {
+  it('names an unnamed workspace Althar, and cuts a long name to what a common name holds', () => {
     expect(new X509Certificate(selfSignedCertificate('', ['mac.local'], Date.now()).certificate).subject).toBe('CN=Althar')
     const long = new X509Certificate(selfSignedCertificate('A'.repeat(90), ['mac.local'], Date.now()).certificate)
     expect(long.subject).toBe(`CN=${'A'.repeat(64)}`)
@@ -53,11 +53,11 @@ describe('a home’s self-signed certificate', () => {
   })
 })
 
-describe('a home’s own certificate authority', () => {
+describe('a workspace’s own certificate authority', () => {
   const now = Date.now()
   const authority = newKey()
   const ca = issueCertificate({
-    name: 'Althar home workers',
+    name: 'Althar workspace workers',
     publicKey: authority.publicKey,
     use: { kind: 'authority' },
     selfKey: authority.key,
@@ -76,7 +76,7 @@ describe('a home’s own certificate authority', () => {
     )
     expect(client.ca).toBe(false)
     expect(client.subject).toBe('CN=wrk_0123')
-    expect(client.issuer).toBe('CN=Althar home workers')
+    expect(client.issuer).toBe('CN=Althar workspace workers')
     expect(client.checkIssued(made)).toBe(true)
     expect(client.verify(made.publicKey)).toBe(true)
     expect(client.keyUsage).toEqual(['1.3.6.1.5.5.7.3.2'])

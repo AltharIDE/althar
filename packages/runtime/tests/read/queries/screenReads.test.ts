@@ -141,7 +141,7 @@ const kept = (projectId: string, taskIds: ReadonlyArray<string>, cards: ReturnTy
   })
 
 /** `read`, while a transaction on the writer has renamed the task `Held` and not committed; it commits once `read` is done. */
-const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
+const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>, title = 'Held') =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const wrote = yield* Deferred.make<void>()
@@ -149,7 +149,7 @@ const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
     const holding = yield* Effect.forkChild(
       sql.withTransaction(
         Effect.gen(function* () {
-          yield* sql`UPDATE tasks SET title = 'Held' WHERE id = ${taskId}`
+          yield* sql`UPDATE tasks SET title = ${title} WHERE id = ${taskId}`
           yield* Deferred.succeed(wrote, undefined)
           yield* Deferred.await(commit)
         }),
@@ -377,7 +377,7 @@ describe('a screen’s reads', () => {
 
 /**
  * The runtime over a store on disk in `folder`, which has readers, keeping cards as Althar does, and a window's client of
- * its API: `store` runs what needs the runtime's services. With `workers`, where the home has them.
+ * its API: `store` runs what needs the runtime's services. With `workers`, where the workspace has them.
  */
 const windowOn = (folder: string, workers?: WorkerExecutionPlatform) =>
   Effect.gen(function* () {
@@ -398,7 +398,7 @@ const windowOn = (folder: string, workers?: WorkerExecutionPlatform) =>
         ...(workers === undefined ? {} : { workers }),
       }),
     )
-    /** A client of the API, as `sender` calls it: a window of this computer's, or a device the home registered as itself. */
+    /** A client of the API, as `sender` calls it: a window of this computer's, or a device the workspace registered as itself. */
     const connect = (sender: DecisionSender, authenticated?: ClientIdentity) =>
       Effect.gen(function* () {
         const channel = new MessageChannel()
@@ -453,8 +453,9 @@ describe('a screen’s reads, through the API', () => {
             [home, cachedHome].map((one) => one.projects.length),
             [1, 1],
           )
-          // Each says where it stands in the feed, as checked on the readers.
-          for (const answer of read) assert.match(answer.position?.checkpoint ?? '', /^[0-9a-f]{32}$/)
+          // The workspace, which a window watches from, says where each log stands, its project's among them, as checked on the readers.
+          for (const answer of [home, cachedHome])
+            assert.match(answer.positions?.logs.find((place) => place.log === projectId)?.checkpoint ?? '', /^[0-9a-f]{32}$/)
         }),
       ),
     ).pipe(Effect.provide(cards.layer))
@@ -465,19 +466,19 @@ describe('a screen’s reads, through the API', () => {
    * statement of its own and of how busy each worker is (Busy's `workers`) on the writer, on the thread that answers the
    * person, and waited for every write under way, so the window waited on them most of all its calls.
    */
-  it.live('list the home’s workers and a project’s while the writer is held, with what was committed', () =>
+  it.live('list the workspace’s workers and a project’s while the writer is held, with what was committed', () =>
     inFolder((folder) =>
       Effect.scoped(
         Effect.gen(function* () {
           let projectId = ''
-          let workspaceId = ''
+          let folderId = ''
           const { client, store, connect } = yield* windowOn(folder, {
             // One that runs tasks side by side and has checked itself, so what the project's files need is read for it.
             list: () => [{ workerId: 'worker-side', providers: ['codex'], busy: false, sideBySide: true, readiness: CHECKED }],
             enrolled: () => [
               { workerId: 'worker-side', connected: true, busy: false, sideBySide: true, providers: ['codex'], projectIds: [projectId] },
-              // An older release running the task whose workspace it holds, and one still being readied for a task.
-              { workerId: 'worker-old', connected: true, busy: true, providers: ['codex'], projectIds: [projectId], workspaceId },
+              // An older release running the task whose folder it holds, and one still being readied for a task.
+              { workerId: 'worker-old', connected: true, busy: true, providers: ['codex'], projectIds: [projectId], folderId },
               { workerId: 'worker-readying', connected: true, busy: true, providers: ['codex'], projectIds: [] },
               { workerId: 'worker-away', connected: false, busy: false, providers: [], projectIds: [projectId] },
             ],
@@ -486,9 +487,9 @@ describe('a screen’s reads, through the API', () => {
           const { projectId: made, made: tasksMade } = yield* store(tasks('Before'))
           const { taskId } = tasksMade[0]!
           projectId = made
-          workspaceId = yield* store(
+          folderId = yield* store(
             Effect.flatMap(SqlClient.SqlClient, (sql) =>
-              Effect.map(sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${taskId} LIMIT 1`, ([row]) => row?.id ?? ''),
+              Effect.map(sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${taskId} LIMIT 1`, ([row]) => row?.id ?? ''),
             ),
           )
           // Its checkout says which Node it needs, which the worker's own check found none of.
@@ -496,7 +497,7 @@ describe('a screen’s reads, through the API', () => {
             Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ path: string }>`SELECT path FROM repository_locations LIMIT 1`),
           )
           writeFileSync(join(checkout!.path, '.nvmrc'), '22\n')
-          // A phone the home paired, whose every call is checked against its record: committed, so it is read on the readers too.
+          // A phone the workspace paired, whose every call is checked against its record: committed, so it is read on the readers too.
           const instance = yield* store(Instance)
           const { deviceId } = yield* store(
             Effect.flatMap(ClientIdentities, (identities) =>
@@ -505,8 +506,21 @@ describe('a screen’s reads, through the API', () => {
           )
           const phone = yield* connect(
             { kind: 'paired_device', deviceId },
-            { homeId: instance.homeId, actorId: instance.personId, deviceId, role: 'paired_device' },
+            { workspaceId: instance.workspaceId, actorId: instance.personId, deviceId, role: 'paired_device' },
           )
+          // What the checkout needs is read behind the list, never on its way: the first list, the one read from nothing
+          // yet, answers while the writer is held too, with none, and a later one has it. Read before the lists below, so
+          // what each says of it is the same: the window's and the phone's run at once, and one that answered after the
+          // read behind them had landed would say what the other didn't. That hold writes what the task already says.
+          const first = yield* store(whileHeld(taskId, client.ListProjectWorkers({ projectId }), 'Before'))
+          assert.deepEqual(
+            first.map((one) => [one.workerId, one.offline === true, one.needs]),
+            [
+              ['worker-side', false, undefined],
+              ['worker-away', true, undefined],
+            ],
+          )
+          yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
           const [home, project, phoneHome, phoneProject] = yield* store(
             whileHeld(
               taskId,
@@ -523,7 +537,7 @@ describe('a screen’s reads, through the API', () => {
           )
           assert.deepEqual(phoneHome, home)
           assert.deepEqual(phoneProject, project)
-          // The task its workspace holds is named as it was committed, not as the write under way renamed it.
+          // The task its folder holds is named as it was committed, not as the write under way renamed it.
           assert.deepEqual(
             home.workers.map((one) => [one.workerId, one.connected, one.task?.title ?? null, one.projects.length]),
             [
@@ -540,10 +554,9 @@ describe('a screen’s reads, through the API', () => {
               ['worker-away', true],
             ],
           )
-          // What the checkout needs is read behind the list, never on its way: a later list says what the worker lacks.
-          const later = yield* until(client.ListProjectWorkers({ projectId }), (list) => list[0]?.needs !== undefined)
+          // What the worker lacks of what the checkout needs.
           assert.deepEqual(
-            later[0]?.needs?.map((need) => [need.name, need.version]),
+            project[0]?.needs?.map((need) => [need.name, need.version]),
             [['node', '22']],
           )
         }),

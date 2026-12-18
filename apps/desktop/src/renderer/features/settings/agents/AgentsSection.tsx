@@ -9,7 +9,7 @@ import { canCall } from '../../../data/client'
 import { useModels, useSetAgentOff } from '../../../data/models'
 import { useServices } from '../../../data/Services'
 import { agentLineOf, brandOf, pinnedOf } from '../../../shared/models/agents'
-import { useHomeName } from '../../../shared/words/homeName'
+import { useWorkspaceName } from '../../../shared/words/workspaceName'
 import { AgentAccounts } from '../../accounts/AgentAccounts'
 import { AgentProblem, openGuide, StartError } from '../../start/StartView'
 import type { Section } from '../setting/sections'
@@ -25,7 +25,7 @@ import { ModelsView } from './ModelsView'
 import { OwnSetupSection } from './ToolSections'
 
 /*
- * Settings › Agents: the agents of the home the window is on, a module each, as Computers lists its computers: its mark,
+ * Settings › Agents: the agents of the workspace the window is on, a module each, as Computers lists its computers: its mark,
  * its name, how its accounts stand in a line under it, how many of its models work may use, and whether Althar uses it
  * at all, as a switch at its end. One with an account to sign in again has a dot, unless the person turned it off. Pressed,
  * it opens in place of the page (SettingDrill): its accounts, a module each, where it is signed in; its models; and what of
@@ -81,15 +81,15 @@ export function AgentsSection({
 }: {
   start: StartModel
   accounts: AccountSignInModel
-  /** On a home too old to sign its agents in from here: its update, offered over them. */
+  /** On a workspace too old to sign its agents in from here: its update, offered over them. */
   behind?: ReactNode
   /** The agent open in place of the page, by its id; null for all of them. */
   opened: string | null
   onOpen: (id: string | null) => void
 }) {
-  // The agents of the home the window is on: this computer's, or another's, by its name; on an older one, shown only, with its
+  // The agents of the workspace the window is on: this computer's, or another's, by its name; on an older one, shown only, with its
   // update in place of signing them in.
-  const { name: where } = useHomeName()
+  const { name: where } = useWorkspaceName()
   const { client } = useServices()
   const signsIn = canCall(client, 'StartAccountSignIn')
   const installs = canCall(client, 'InstallAgent')
@@ -178,7 +178,7 @@ export function AgentsSection({
           <>
             <AgentAccounts agent={open} start={start} signIn={accounts} readOnly={!signsIn} />
             {open.installed && <ModelsView key={open.id} agent={open} />}
-            {/* What of the person's own setup it doesn't load, where the home reads their agents' tools at all. */}
+            {/* What of the person's own setup it doesn't load, where the workspace reads their agents' tools at all. */}
             {canCall(client, 'GetAgentTools') && <OwnSetupSection agentId={open.id} />}
           </>
         ) : (
@@ -195,7 +195,7 @@ export function AgentsSection({
                   ? { kind: 'idle' }
                   : { kind: 'failed', why: start.installFailed[open.id] ?? '' }
             }
-            // Downloaded where the home lets this window: another computer's home is told its guide instead.
+            // Downloaded where the workspace lets this window: another computer's workspace is told its guide instead.
             {...(installs ? { onInstall: () => void start.install(open.id) } : {})}
             {...(open.guide === null ? {} : { onHelp: () => openGuide(start, open.id) })}
             onCheck={checkAgain}
@@ -209,7 +209,7 @@ export function AgentsSection({
 
   return (
     <>
-      {/* Once, over every agent: an older home's agents show here, and sign in once it's updated. */}
+      {/* Once, over every agent: an older workspace's agents show here, and sign in once it's updated. */}
       {!signsIn && behind}
       <StartError model={start} />
       {agents.map((agent) => failed(agent))}
@@ -248,7 +248,7 @@ export function AgentsSection({
           })}
         </SettingItems>
       )}
-      {/* Where the home doesn't show its catalog to this window, More agents is only those to install, here. */}
+      {/* Where the workspace doesn't show its catalog to this window, More agents is only those to install, here. */}
       {!canCall(client, 'GetAgentCatalog') && (
         <AgentsToInstall start={start} onOpen={onOpen}>
           {(list) => <SettingGroup title={text.more}>{list}</SettingGroup>}

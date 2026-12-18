@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Client } from '../../../../src/renderer/data/client'
+import { API_VERSION } from '@althar/contracts'
 import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
 import { PlanGauge } from '@althar/ui/chrome'
@@ -791,7 +792,7 @@ describe('an account signed in again from its card in the bar’s peek', () => {
     // Codex as Settings reads it: two accounts signed out, the other one first, and Work signed in; its own login the one
     // way, so a sign-in starts at once.
     const codex: Status = {
-      apiVersion: 1,
+      apiVersion: API_VERSION,
       appVersion: '0.0.0',
       agents: [
         {

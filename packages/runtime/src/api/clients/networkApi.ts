@@ -10,8 +10,10 @@ import {
   ClientDeviceId,
   type ClientIdentity,
   ClientSignature,
-  HomeId,
+  WorkspaceId,
+  NetworkWorkspaceInfo,
   PairingRegistration,
+  PairingResult,
   codedError,
 } from '@althar/contracts'
 import { httpsOrigin, tlsPublicKeyPin, untilPortCloses, webSocketServer, webSocketPort, webSocketHeartbeat } from '@althar/transport-node'
@@ -27,7 +29,10 @@ import type { ApprovalCredentials } from './permissionApprovals'
 
 const MAX_CONNECTIONS = 32
 export const MAX_BODY = 16 * 1024
-const ChallengeRequest = Schema.Struct({ homeId: HomeId, deviceId: ClientDeviceId })
+/** Asked before a device and the workspace agree on a version: its id keeps the key `homeId` a device of another release sends. */
+const ChallengeRequest = Schema.Struct({ workspaceId: WorkspaceId, deviceId: ClientDeviceId }).pipe(
+  Schema.encodeKeys({ workspaceId: 'homeId' }),
+)
 const Proof = Schema.Struct({ challenge: ClientChallenge, signature: ClientSignature })
 export const rejected = () => codedError({ _tag: 'ConnectionRefused', why: 'refused' })
 export type Services = Layer.Services<ReturnType<typeof connection>> | DevicePairings
@@ -107,7 +112,7 @@ export interface Door {
   readonly upgraded?: (socket: Duplex) => void
   /** Requests it serves at once, before it turns more away: 16. */
   readonly inFlight?: number
-  /** What an upgrade to anything but the API answers: 403 on the home's own network, as it always has. */
+  /** What an upgrade to anything but the API answers: 403 on the workspace's own network, as it always has. */
   readonly elsewhere?: 403 | 404
 }
 
@@ -146,7 +151,7 @@ export const doorway = (door: Door) =>
         bucket.count++
         return bucket.count <= 60
       })
-    /** Turns a WebSocket upgrade down with a status rather than a dropped connection, which reads as an unreachable home. */
+    /** Turns a WebSocket upgrade down with a status rather than a dropped connection, which reads as an unreachable workspace. */
     const refuse = (socket: Duplex, status: 403 | 404 | 429 | 503) => {
       if (socket.destroyed || !socket.writable) return void socket.destroy()
       // Closed once it's written: a few bytes, so that is at once.
@@ -169,8 +174,8 @@ export const doorway = (door: Door) =>
     const challenge = (request: IncomingMessage, response: ServerResponse) =>
       Effect.gen(function* () {
         const input = yield* Schema.decodeUnknownEffect(ChallengeRequest)(yield* body(request))
-        if (input.homeId !== instance.homeId) return yield* rejected()
-        reply(response, 200, yield* identities.challenge(input.deviceId))
+        if (input.workspaceId !== instance.workspaceId) return yield* rejected()
+        reply(response, 200, Schema.encodeSync(ClientChallenge)(yield* identities.challenge(input.deviceId)))
       })
     const run = (effect: Effect.Effect<void, unknown, Services | Scope.Scope>) =>
       Effect.runFork(
@@ -287,7 +292,7 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
     const approvals =
       given.approvalCredentials === undefined ? undefined : yield* networkPermissionApprovals(origin, given.approvalCredentials)
     const sockets = new Set<Duplex>()
-    // The home's own network serves pairing, the home's info and the approval pages besides the challenge.
+    // The workspace's own network serves pairing, the workspace's info and the approval pages besides the challenge.
     const doors = yield* doorway({
       addressed: (request) =>
         request.headers.host?.toLowerCase() === origin.host &&
@@ -296,12 +301,16 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
       routes: (request, response, { challenge, authenticate }) =>
         Effect.gen(function* () {
           if (request.method === 'GET' && request.url === '/v1/info') {
-            reply(response, 200, {
-              homeId: instance.homeId,
-              hostDeviceId: instance.deviceId,
-              apiVersion: API_VERSION,
-              version: given.version,
-            })
+            reply(
+              response,
+              200,
+              Schema.encodeSync(NetworkWorkspaceInfo)({
+                workspaceId: instance.workspaceId,
+                hostDeviceId: instance.deviceId,
+                apiVersion: API_VERSION,
+                version: given.version,
+              }),
+            )
             return
           }
           if (
@@ -360,7 +369,7 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
           if (request.url === '/v1/pairing/complete') {
             const input = yield* Schema.decodeUnknownEffect(PairingRegistration)(yield* body(request))
             const device = yield* pairings.complete(input)
-            reply(response, 200, { homeId: instance.homeId, apiVersion: API_VERSION, device })
+            reply(response, 200, Schema.encodeSync(PairingResult)({ workspaceId: instance.workspaceId, apiVersion: API_VERSION, device }))
             return
           }
           reply(response, 404, { error: 'NotFound' })
@@ -414,7 +423,7 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
     const address = server.address()
     if (address === null || typeof address === 'string') return yield* rejected()
     if (given.port === 0 && origin.port === '0') origin.port = String(address.port)
-    // Pairing codes made from now carry where phones reach the home, and its certificate to pin.
+    // Pairing codes made from now carry where phones reach the workspace, and its certificate to pin.
     yield* pairings.reachable({
       origin: origin.origin,
       tlsKeyPin: tlsPublicKeyPin(given.certificate),

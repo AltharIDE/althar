@@ -58,7 +58,7 @@ export const planMade = (taskId: string) =>
   })
 
 /**
- * Tells every open board and home when a draft's moment is over if its plan
+ * Tells every open board and workspace when a draft's moment is over if its plan
  * still hasn't come: it is the person's then, and only a change to the task
  * makes them read it again. A task already past its moment is touched at once.
  */

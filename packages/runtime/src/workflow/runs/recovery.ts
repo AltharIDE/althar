@@ -557,7 +557,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           }),
         )
         if (!held) return
-        // The person's doing, so not one the home lists as the loop's.
+        // The person's doing, so not one the workspace lists as the loop's.
         yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
           source: 'runtime',
           severity: 'info',

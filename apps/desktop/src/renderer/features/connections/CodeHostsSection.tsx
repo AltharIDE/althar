@@ -27,11 +27,11 @@ import { hostOf, hostsCode, SERVICES } from './ways'
  * Settings › Code hosts and trackers: the code hosts, then the trackers, each a section whose ⓘ says what that kind is
  * for. What is connected comes first, a module for each connection, by where it reaches where that isn't the hosted
  * service, saying who Althar is there, or in violet that it is signed out, with Sign in again; Disconnect on hover. Then,
- * on a panel of their own, every other service the home can connect, as the list of its products says: its mark, its
+ * on a panel of their own, every other service the workspace can connect, as the list of its products says: its mark, its
  * name, where a project's code already is on it (those first), and Connect at its end. Adding another
  * of a connected service, a company's own server or another of Linear's workspaces, is the section's action. Connect,
  * Sign in again and Add open the service's walk in, in place of the page, as a module opens; it comes back as the walk
- * ends. On another computer's home they are that home's, connected there from here; an older home that can't connect
+ * ends. On another computer's workspace they are that workspace's, connected there from here; an older workspace that can't connect
  * one from here offers its update in their place.
  */
 

@@ -6,10 +6,10 @@ const { list, number, plural } = formats('en-GB')
 
 /** Pairing a phone (usePairing). */
 const pairing = {
-  noAnswer: 'The home didn’t answer. Try again.',
+  noAnswer: 'The workspace didn’t answer. Try again.',
   today: 'Today',
   yesterday: 'Yesterday',
-  /** Where phones reach the home; `anywhere` where the relay is on too. */
+  /** Where phones reach the workspace; `anywhere` where the relay is on too. */
   sameWifi: (host: string, anywhere: boolean) =>
     `Phones on the same Wi-Fi reach it, at ${host}${anywhere ? ', and from anywhere through Althar’s relay.' : '.'}`,
   reach: (host: string, anywhere: boolean) => `Phones reach it at ${host}${anywhere ? ', and from anywhere through Althar’s relay.' : '.'}`,
@@ -125,7 +125,7 @@ const useRepositories = {
 /** Reach this computer from anywhere (useRelay). */
 const relay = {
   refused: 'Althar’s relay refused this computer.',
-  /** When a phone missed the home, as a person says it. */
+  /** When a phone missed the workspace, as a person says it. */
   missedToday: (time: string) => `today at ${time}`,
   missedOn: (day: string, time: string) => `on ${day} at ${time}`,
 }

@@ -56,7 +56,7 @@ export const AgentModels = Schema.Struct({
   blocked: Schema.Array(Schema.String),
   /**
    * The person turned the agent off as a whole: no plan, fallback, hand-on, review or aside goes to it, and no picker offers
-   * its models, `blocked` aside. Left out by an older home, where no agent can be.
+   * its models, `blocked` aside. Left out by an older workspace, where no agent can be.
    */
   off: Schema.optional(Schema.Boolean),
   /** Every account of the agent is paused: it takes no new work, though its switch is on. Not given by a home that doesn't know pausing. */

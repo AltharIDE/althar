@@ -86,7 +86,7 @@ export const agents = {
     /** The button that shows a list, as a screen reader names it: the list's name. */
     showNamed: (name: string) => `Show ${name.toLowerCase()}`,
   },
-  /** At the head of a home's MCP servers and skills: what this computer has that the home hasn't. */
+  /** At the head of a workspace's MCP servers and skills: what this computer has that the workspace hasn't. */
   fromThisComputer: {
     missing: {
       /** `device` is this computer: this Mac. */
@@ -102,7 +102,7 @@ export const agents = {
         }),
     },
     adding: (home: string) => `Adding to ${home}…`,
-    /** A server that reads variables the home needs set too. */
+    /** A server that reads variables the workspace needs set too. */
     reads: (server: string, variables: ReadonlyArray<string>, home: string) =>
       plural(variables.length, {
         one: `${server} reads ${namesOf(variables)}: set it on ${home} too.`,

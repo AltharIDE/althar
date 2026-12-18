@@ -18,16 +18,16 @@ export {
   type SshConnectionOptions,
 } from './ssh/sshArguments'
 
-export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson, type HomeDial } from './https/https'
+export { httpsOrigin, tlsPublicKeyPin, workspaceHttpsAgent, httpsJson, type WorkspaceDial } from './https/https'
 export {
-  openHomeConnection,
+  openWorkspaceConnection,
   openHttpsConnection,
   prepareApprovalKeyEnrollment,
   preparePermissionApproval,
   webSocketServer,
   webSocketPort,
   webSocketHeartbeat,
-  type HomeWebSocket,
+  type WorkspaceWebSocket,
 } from './https/webSocket'
 
 export {
@@ -63,6 +63,6 @@ export {
 } from './relay/relayLink'
 export { RELAY_FRAME_LIMIT, relayKey, relayLinkProof, type RelayKey, type RelayRefusal } from './relay/relayFrames'
 
-export type { HttpsHomeTarget } from '@althar/contracts'
+export type { HttpsWorkspaceTarget } from '@althar/contracts'
 
 export { installWorkerSnapshot, workerCopyFolder } from './snapshots/workerSnapshot'
