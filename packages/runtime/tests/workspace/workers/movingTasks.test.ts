@@ -680,13 +680,13 @@ describe('removing a worker', () => {
         ],
       )
       yield* remove(RUNNER_1)
-      // The placed one came home with its work, as Move to the home brings it; the planned one plans to start on the home.
+      // The placed one came back with its work, as Move to the workspace brings it; the planned one plans to start on the workspace.
       assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
-      assert.includeMembers(asked, ['push runner-1', 'close runner-1', 'placed home'])
+      assert.includeMembers(asked, ['push runner-1', 'close runner-1', 'placed workspace'])
       assert.deepStrictEqual(yield* planOf(planned.planId), { state: 'proposed', workerId: undefined, runsOn: undefined })
       assert.deepStrictEqual(yield* tasksOnWorker(RUNNER_1), [])
       assert.isTrue(
-        (yield* notices(placed.threadId)).some((notice) => notice['title'] === 'Moved to this home: its lead carries on there.'),
+        (yield* notices(placed.threadId)).some((notice) => notice['title'] === 'Moved to this workspace: its lead carries on there.'),
       )
       // Only then taken out.
       assert.deepStrictEqual(revoked, [RUNNER_1])
@@ -704,7 +704,7 @@ describe('removing a worker', () => {
       const refused = yield* Effect.flip(remove(RUNNER_1))
       assert.strictEqual(
         (refused as { message: string }).message,
-        '“Wander” couldn’t come home from runner-1, so runner-1 stays: runner-1 has work that hasn’t come home yet, so the task stays there with it: Couldn’t get the lead’s work from runner-1. ! [rejected] HEAD -> althar/wander (fetch first).',
+        '“Wander” couldn’t come back from runner-1, so runner-1 stays: runner-1 has work that hasn’t come back yet, so the task stays there with it: Couldn’t get the lead’s work from runner-1. ! [rejected] HEAD -> althar/wander (fetch first).',
       )
       assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
       assert.deepStrictEqual(revoked, [])
