@@ -122,7 +122,7 @@ describe('a task’s diff since a point', () => {
       // The first turn's file put back to the base without a commit: in the range, not in the whole change, and still
       // said to be uncommitted, as only commits go up.
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId} AND access = 'write'`
       rmSync(join(workspace?.path ?? '', 'first.txt'))
       const reverted = (yield* queries.diffRanges(taskId)).seen ?? assert.fail('Since you looked is offered once a file changed since')
       assert.deepStrictEqual(
@@ -135,9 +135,9 @@ describe('a task’s diff since a point', () => {
       )
 
       // A second worktree of the task whose folder is gone: no point is whole, so none is offered or read, and a line says why.
-      yield* sql`INSERT INTO workspaces (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, kind)
+      yield* sql`INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, base_commit, branch, state, created_at, kind)
         SELECT 'ws_' || lower(hex(randomblob(16))), project_id, task_id, binding_id, device_id, access, path || '-gone', base_ref, base_commit,
-          branch || '-gone', state, created_at, kind FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`
+          branch || '-gone', state, created_at, kind FROM folders WHERE task_id = ${taskId} AND access = 'write'`
       assert.deepStrictEqual(yield* queries.diffRanges(taskId), { seen: null, rounds: [], answered: false, missing: 'gone' })
       assert.instanceOf(yield* Effect.flip(queries.changedSince(taskId, { kind: 'after', turn: reverted.turn })), NotFound)
       assert.instanceOf(yield* Effect.flip(queries.fileSince(taskId, 'first.txt', { kind: 'after', turn: reverted.turn })), NotFound)
@@ -157,7 +157,7 @@ describe('a task’s diff since a point', () => {
       yield* seeTaskDiff(taskId)
       yield* say(threadId, 'Add the second file too.')
       yield* idle(threadId, 2)
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId} AND access = 'write'`
       // Not committed yet, the file grows a line above: both diffs number its lines as the file has them now.
       writeFileSync(join(workspace?.path ?? '', 'second.txt'), 'above\nsecond\n')
       const after = { kind: 'after', turn: (yield* queries.diffRanges(taskId)).seen?.turn ?? '' } as const
