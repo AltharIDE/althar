@@ -10,17 +10,19 @@ import {
   isKnownSchedule,
   type Schedule,
   scheduleWords,
+  type TimedSchedule,
   type Weekday,
 } from '@althar/contracts'
 import { AutomationRunState } from '@althar/ui/foundations'
-import type { AutomationTone } from '@althar/ui/screens'
+import type { AutomationTone, AutomationTrigger } from '@althar/ui/screens'
 
 import { device } from '../../shared/words/device'
 
 /*
  * What every part says about an automation, the same wherever it shows: when
  * it can run and what it can end in, as the card's menus offer them; when it
- * runs next and when each run was, as the person reads a clock; what came of
+ * runs next and when each run was, as the person reads a clock, or that it
+ * runs as pull requests come in, a review of each; what came of
  * each run; where it stands; and its limits, in words. A schedule of a kind a
  * newer workspace has, which this window doesn't know, is said as a newer kind,
  * and nothing of its automation is changed here.
@@ -51,12 +53,27 @@ export const PRESETS: ReadonlyArray<{ readonly value: string; readonly label: st
 /** A schedule a new automation starts on: every weekday at 9:00. */
 export const FIRST_SCHEDULE: Schedule = { every: 'week', days: WEEKDAYS, at: '09:00' }
 
+/** Not at a time: each pull request as it comes in, each run a review of one. */
+export const AS_THEY_COME: Schedule = { every: 'pullRequest' }
+
+/** The When menu's choice after its times: as pull requests come in, saying that a run is then a review of each. */
+const COMING = { value: 'pullRequest', label: scheduleWords(AS_THEY_COME), hint: text.reviewsEach, schedule: AS_THEY_COME }
+
+/** Every choice the When menu offers. */
+const CHOICES = [...PRESETS, COMING]
+
+/** What starts it, as the kit's marks show it. */
+export const triggerOf = (schedule: HeardSchedule): AutomationTrigger => (schedule.every === 'pullRequest' ? 'pullRequests' : 'time')
+
+/** It runs as pull requests come in: only a review of each can. */
+export const comesIn = (schedule: HeardSchedule): boolean => schedule.every === 'pullRequest'
+
 /**
- * One schedule is the other: the same days, in any order, at the same time, or the same minute of every hour. Two this
- * window doesn't know it can't tell apart, so it takes them as the same.
+ * One schedule is the other: the same days, in any order, at the same time, the same minute of every hour, or both as
+ * pull requests come in. Two this window doesn't know it can't tell apart, so it takes them as the same.
  */
 export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
-  if (a.every === 'unknown' || b.every === 'unknown') return a.every === b.every
+  if (a.every === 'unknown' || b.every === 'unknown' || a.every === 'pullRequest' || b.every === 'pullRequest') return a.every === b.every
   if (a.every === 'hour') return b.every === 'hour' && a.minute === b.minute
   if (b.every === 'hour') return false
   const days = (days: ReadonlyArray<Weekday>) => [...new Set(days)].toSorted((x, y) => x - y).join()
@@ -65,18 +82,21 @@ export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
 
 /** The value of the menu's choice a schedule is: a preset's, or its own. */
 export const whenValueOf = (schedule: HeardSchedule): string =>
-  PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.value ?? 'own'
+  CHOICES.find((choice) => sameSchedule(choice.schedule, schedule))?.value ?? 'own'
 
 /** When it runs, in words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it; one it doesn't know, as a newer kind. */
 export const whenWords = (schedule: HeardSchedule): string =>
   isKnownSchedule(schedule)
-    ? (PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.label ?? scheduleWords(schedule))
+    ? (CHOICES.find((choice) => sameSchedule(choice.schedule, schedule))?.label ?? scheduleWords(schedule))
     : text.unknownSchedule
 
-/** The When menu's choices: the presets, and the one it is on where it is none of them. */
-export const whenChoices = (schedule: HeardSchedule): ReadonlyArray<{ readonly value: string; readonly label: string }> => [
+/** The When menu's choices: the presets, the one it is on where it is none of them, then as pull requests come in. */
+export const whenChoices = (
+  schedule: HeardSchedule,
+): ReadonlyArray<{ readonly value: string; readonly label: string; readonly hint?: string }> => [
   ...PRESETS.map(({ value, label }) => ({ value, label })),
   ...(whenValueOf(schedule) === 'own' ? [{ value: 'own', label: whenWords(schedule) }] : []),
+  { value: COMING.value, label: COMING.label, hint: COMING.hint },
 ]
 
 /** Its definition as the window sends it back, whole: none on a schedule it doesn't know, which a change would put another in place of. */
@@ -87,7 +107,7 @@ export const knownDefinition = (definition: HeardAutomationDefinition): Automati
 
 /** The schedule a choice of the menu is: a preset's, or the one it is on. */
 export const scheduleOf = (value: string, current: Schedule): Schedule =>
-  PRESETS.find((preset) => preset.value === value)?.schedule ?? current
+  CHOICES.find((choice) => choice.value === value)?.schedule ?? current
 
 /** Days and a time to start "Another time…" from: the schedule's own, or every weekday at 9:00 for one that runs every hour. */
 export const timeOf = (schedule: Schedule): { readonly days: ReadonlyArray<number>; readonly at: string } =>
@@ -111,7 +131,7 @@ const isoDay = (at: Date) => ((at.getDay() + 6) % 7) + 1
  * on yet. The runtime staggers a run a few minutes after it; this is the
  * time its rule says.
  */
-export const nextSlot = (schedule: Schedule, now: Date = new Date()): Date => {
+export const nextSlot = (schedule: TimedSchedule, now: Date = new Date()): Date => {
   if (schedule.every === 'hour') {
     const at = new Date(now)
     at.setSeconds(0, 0)
@@ -276,6 +296,7 @@ export const standingOf = (one: HeardAutomationSummary, allPaused: boolean, now:
       status: text.runsNext(dayAhead(new Date(one.nextAt), now), clockOf(new Date(one.nextAt))),
       dot: 'on',
     }
+  if (comesIn(one.schedule)) return { tone: 'quiet', paused: false, words: text.watching, status: text.watchingFor, dot: 'on' }
   return { tone: 'quiet', paused: false, words: text.on, status: text.on, dot: 'on' }
 }
 
@@ -345,7 +366,8 @@ export const limitWords = (definition: HeardAutomationDefinition): ReadonlyArray
   ...(definition.work.kind === 'review' ? [[text.reviewScope, REVIEW_SCOPE[definition.work.reviewRequested ? 1 : 0].label] as const] : []),
   [text.allowEverything, definition.allowEverything ? text.allowEverythingOn : text.allowEverythingOff],
   [text.stopsAfter, text.minutes(definition.minutes)],
-  [text.asleep, definition.late === 'once' ? text.lateOnce : text.lateSkip],
+  // One that runs as pull requests come in finds what came while the computer slept once it wakes.
+  ...(comesIn(definition.schedule) ? [] : [[text.asleep, definition.late === 'once' ? text.lateOnce : text.lateSkip] as const]),
   [text.places, text.placesWords],
   [text.fails, text.failsWords],
   ...(endsInPullRequest(definition.work) ? [[text.pullRequests, text.pullRequestsWords] as const] : []),
@@ -370,10 +392,10 @@ export const STARTERS: ReadonlyArray<Starter> = [
     work: { kind: 'task', review: null, end: 'draft' },
   },
   {
-    id: 'pullRequests',
-    ...text.starters.pullRequests,
-    schedule: { every: 'week', days: [1], at: '09:00' },
-    work: { kind: 'task', review: null, end: null },
+    id: 'reviews',
+    ...text.starters.reviews,
+    schedule: AS_THEY_COME,
+    work: { kind: 'review' },
   },
   {
     id: 'issues',

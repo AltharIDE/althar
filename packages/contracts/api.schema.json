@@ -15002,10 +15002,21 @@
           "additionalProperties": true,
           "properties": {
             "every": {
+              "enum": ["pullRequest"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
               "allOf": [
                 {
                   "not": {
-                    "enum": ["week", "hour"]
+                    "enum": ["week", "hour", "pullRequest"]
                   }
                 }
               ],
@@ -23625,6 +23636,17 @@
             }
           },
           "required": ["every", "minute"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequest"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
           "type": "object"
         }
       ]

@@ -20,6 +20,7 @@ import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
 import {
   activeRun,
+  comesIn,
   endsInPullRequest,
   inOrder,
   knownDefinition,
@@ -32,6 +33,7 @@ import {
   STARTERS,
   standingOf,
   text as automationText,
+  triggerOf,
   whenWords,
 } from './words'
 import s from './Automations.module.css'
@@ -57,7 +59,9 @@ const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): Aut
   return {
     id: one.id,
     name: one.name,
-    when: whenWords(one.schedule),
+    // Its group says it runs as pull requests come in; its card, which of them it reviews.
+    when: comesIn(one.schedule) ? REVIEW_SCOPE[one.reviewRequested ? 1 : 0].label : whenWords(one.schedule),
+    trigger: triggerOf(one.schedule),
     standing: standing.words,
     tone: standing.tone,
     paused: standing.paused,
@@ -119,15 +123,20 @@ const limitsOf = (
     options: minuteChoices(definition.minutes),
     onChange: (value) => change({ ...definition, minutes: Number(value) }),
   },
-  {
-    id: 'late',
-    kind: 'select',
-    title: automationText.asleep,
-    note: automationText.asleepNote,
-    value: definition.late,
-    options: LATE,
-    onChange: (value) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
-  },
+  // One that runs as pull requests come in finds what came while the computer slept once it wakes: nothing to choose.
+  ...(comesIn(definition.schedule)
+    ? []
+    : [
+        {
+          id: 'late',
+          kind: 'select' as const,
+          title: automationText.asleep,
+          note: automationText.asleepNote,
+          value: definition.late,
+          options: LATE,
+          onChange: (value: string) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
+        },
+      ]),
   { id: 'places', kind: 'words', title: automationText.places, words: automationText.placesWords },
   { id: 'fails', kind: 'words', title: automationText.fails, words: automationText.failsWords },
   ...(endsInPullRequest(definition.work)
@@ -164,7 +173,13 @@ function Tab({ model, onOpen, onNew }: { model: AutomationsModel; onOpen: (id: s
       automations={inOrder(snapshot.automations).map((one) => tileOf(one, snapshot.allPaused, now))}
       onOpen={onOpen}
       onNew={onNew}
-      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({ id, name, prompt, when: whenWords(schedule) }))}
+      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({
+        id,
+        name,
+        prompt,
+        when: whenWords(schedule),
+        trigger: triggerOf(schedule),
+      }))}
       allPaused={snapshot.allPaused}
       onPauseAll={model.setAllPaused}
       where={read && !preferences.openAtLogin}
@@ -220,6 +235,7 @@ function Page({
       statusTone={standing.dot}
       tone={standing.tone}
       paused={standing.paused}
+      trigger={triggerOf(definition.schedule)}
       proposed={view.state === 'proposed'}
       on={view.state === 'on'}
       onSwitch={(on) => (on ? model.turnOn() : model.pause())}
@@ -311,6 +327,7 @@ function New({
       statusTone="off"
       tone="quiet"
       paused={false}
+      trigger={triggerOf(definition.schedule)}
       proposed
       on={false}
       // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it.

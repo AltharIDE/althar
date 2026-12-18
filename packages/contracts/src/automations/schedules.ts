@@ -4,10 +4,12 @@ import { Schema } from 'effect'
 import { OpenUnion } from '../versions/open'
 
 /*
- * When an automation runs (docs/plans/automations.md, "Schedules"): on some
- * days of the week at a time, or every hour at a minute. Never more often
- * than once an hour. The runtime works out its slots in the computer's zone of the
- * moment; the window says it in words. Both read the same shape, so the card,
+ * When an automation runs (docs/plans/automations.md, "Schedules" and
+ * "Events"): on some days of the week at a time, or every hour at a minute,
+ * never more often than once an hour; or not at a time, as pull requests come
+ * in. The runtime works out a time's slots in the computer's zone of the
+ * moment, and looks for new pull requests every few minutes; the window says
+ * it in words. Both read the same shape, so the card,
  * the page and the coordinator say it the same way. A workspace sends and takes
  * only the kinds it knows; a client reads one a newer workspace has as `unknown`
  * (`HeardSchedule`), so a kind can be added.
@@ -25,8 +27,19 @@ export const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.Literal('week'), days: Schema.Array(Weekday).check(Schema.isMinLength(1)), at: TimeOfDay }),
   /** Every hour, at the minute past. */
   Schema.Struct({ every: Schema.Literal('hour'), minute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 })) }),
+  /**
+   * Each pull request as it comes in: one that opens, or comes to ask for review, after the automation was turned on,
+   * found within a few minutes while Althar runs. Only an automation that reviews pull requests runs so, one review each.
+   */
+  Schema.Struct({ every: Schema.Literal('pullRequest') }),
 ])
 export type Schedule = typeof Schedule.Type
+
+/** A schedule at a time: its days and a time, or every hour. */
+export type TimedSchedule = Exclude<Schedule, { readonly every: 'pullRequest' }>
+
+/** Whether a schedule runs at a time, rather than as something comes in. */
+export const isTimed = (schedule: Schedule): schedule is TimedSchedule => schedule.every !== 'pullRequest'
 
 /**
  * A schedule as a client reads it from its home: one of a kind a newer workspace
@@ -60,9 +73,10 @@ export const daysWords = (days: ReadonlyArray<Weekday>) => {
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
 export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
-/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15". */
+/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15", "As pull requests come in". */
 export const scheduleWords = (schedule: Schedule) => {
   const said = words.errors.work.schedule
+  if (schedule.every === 'pullRequest') return said.asPullRequestsComeIn
   if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'

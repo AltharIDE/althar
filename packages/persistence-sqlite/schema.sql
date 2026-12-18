@@ -258,6 +258,18 @@ CREATE INDEX automation_occurrences_by_project ON automation_occurrences (projec
 
 CREATE INDEX automation_occurrences_by_task ON automation_occurrences (task_id) WHERE task_id IS NOT NULL;
 
+CREATE TABLE automation_open_before (
+  automation_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  subject TEXT NOT NULL DEFAULT '',
+  since TEXT NOT NULL CHECK (since GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  listed_at TEXT NOT NULL CHECK (listed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  PRIMARY KEY (automation_id, subject),
+  FOREIGN KEY (automation_id, project_id) REFERENCES automations (id, project_id)
+) STRICT;
+
+CREATE INDEX automation_open_before_by_project ON automation_open_before (project_id);
+
 CREATE TABLE automations (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'auto_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
   project_id TEXT NOT NULL REFERENCES projects (id),

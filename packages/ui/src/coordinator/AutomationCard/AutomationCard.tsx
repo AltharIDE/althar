@@ -94,6 +94,8 @@ export type AutomationCardProps = RootProps<
     onWhenChange?: (value: string) => void
     /** When it runs next, in words: tomorrow at 9:00. */
     next?: string
+    /** When's note where it has no next time, as one that runs as pull requests come in: how soon it finds them. */
+    whenNote?: string
     whenWas?: string
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
@@ -414,6 +416,7 @@ export function AutomationCard({
   whenValue,
   onWhenChange,
   next,
+  whenNote,
   whenWas,
   time,
   onTimeChange,
@@ -477,7 +480,9 @@ export function AutomationCard({
               <Was value={whenWas} t={t} />
             ) : next !== undefined ? (
               t.next(t.untimed(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
-            ) : undefined
+            ) : (
+              whenNote
+            )
           }
         />
         {another && time !== undefined && onTimeChange !== undefined && (

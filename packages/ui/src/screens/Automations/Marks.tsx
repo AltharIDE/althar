@@ -14,6 +14,9 @@ import s from './Automations.module.css'
 /** Where an automation stands, as its colour says it: violet where it waits on you, cobalt while it runs, quiet once paused. */
 export type AutomationTone = 'yours' | 'paused' | 'live' | 'quiet'
 
+/** What starts it: a time, or pull requests as they come in. */
+export type AutomationTrigger = 'time' | 'pullRequests'
+
 /** One run, as its mark and its line show it. */
 export interface AutomationRunMark {
   id: string
@@ -31,12 +34,22 @@ const TONES: Readonly<Record<AutomationTone, string | undefined>> = {
   quiet: undefined,
 }
 
-/** Its mark in a round chip: a clock for a schedule; paused, the pause; a live dot while a run runs. */
-export function AutomationChip({ tone, paused, size = 28 }: { tone: AutomationTone; paused: boolean; size?: number }) {
+/** Its mark in a round chip: a clock for a schedule, a pull request for one that runs as they come in; paused, the pause; a live dot while a run runs. */
+export function AutomationChip({
+  tone,
+  paused,
+  trigger = 'time',
+  size = 28,
+}: {
+  tone: AutomationTone
+  paused: boolean
+  trigger?: AutomationTrigger
+  size?: number
+}) {
   const glyph = size >= 36 ? 16 : 13
   return (
     <span className={cx(s.chip, TONES[tone])} style={{ width: size, height: size }} aria-hidden="true">
-      <Icon name={paused ? 'hold' : 'clock'} size={glyph} />
+      <Icon name={paused ? 'hold' : trigger === 'pullRequests' ? 'pr' : 'clock'} size={glyph} />
       {tone === 'live' && (
         <span className={s.chipDot}>
           <LiveDot pulse />

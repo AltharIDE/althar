@@ -32,6 +32,13 @@ const automationWords = {
   paused: 'Paused',
   allPaused: 'All paused',
   on: 'On',
+  /** On, and running as pull requests come in: at a card's right, and under its name on its page. */
+  watching: 'Watching',
+  watchingFor: 'Watching for new pull requests',
+  /** When's note, on one that runs as pull requests come in. */
+  looks: 'found within a few minutes',
+  /** After its choice in the When menu: what a run is then. */
+  reviewsEach: 'Reviews each one',
   runningSince: (when: string) => `Running since ${when}`,
   /** When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00. */
   nextAt: (when: DayAhead, time: string) => `${dayAhead(when)} at ${time}`,
@@ -104,10 +111,10 @@ const automationWords = {
       prompt:
         'Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why.',
     },
-    pullRequests: {
-      name: 'Weekly pull request review',
+    reviews: {
+      name: 'Review pull requests as they come in',
       prompt:
-        'Go through the open pull requests: say which are ready to merge, which wait on someone and on whom, and which have gone stale.',
+        'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs. Keep to what matters.',
     },
     issues: {
       name: 'Triage new issues',

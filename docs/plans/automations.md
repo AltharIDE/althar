@@ -693,6 +693,16 @@ version waits on either.
    a label added, a pull request opened or merged; shared pollers with
    their cursors, ETags and answers kept on disk; who may trigger, for
    labels, from the issue's timeline.
+
+   **Built of it** ([ADR-061](../decisions/scheduling.md#automations)): a
+   review automation that runs as pull requests come in, a review of each
+   one opened, or asking the person's review, after it was turned on; what
+   was open before kept, and reviewed only by Run now; a listing the network
+   stopped waited out, one the host refused said once an hour. Each such
+   automation lists on its own, every five minutes, with the listing a
+   review at a time reads: not yet one poller a repository shared by every
+   automation, and its ETags are still in memory. **Still to build of it:**
+   the other events, and the shared pollers.
 3. **Carrying on the open one:** the follow-up round Althar opens, for a
    change automation set to carry on its pull request (call 4).
 4. **More trackers:** Linear and GitLab triggers.
