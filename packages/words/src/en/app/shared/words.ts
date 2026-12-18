@@ -1,4 +1,4 @@
-/* How times and homes are named across screens (shared/words). */
+/* How times and workspaces are named across screens (shared/words). */
 
 import { formats } from '../../../formats'
 
@@ -26,12 +26,12 @@ const time = {
   daysHours: (days: number, hours: number) => `${number(days)}d ${number(hours)}h`,
 }
 
-/** The home a window shows, where it has no name of its own yet (shared/words/homeName.ts). */
-const homeName = {
+/** The workspace a window shows, where it has no name of its own yet (shared/words/workspaceName.ts). */
+const workspaceName = {
   /** In a sentence. */
-  thisHome: 'this home',
+  thisWorkspace: 'this workspace',
   /** At the start of one, or alone. */
-  thisHomeTitle: 'This home',
+  thisWorkspaceTitle: 'This workspace',
 }
 
-export const naming = { time, homeName }
+export const naming = { time, workspaceName }

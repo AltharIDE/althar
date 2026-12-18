@@ -12,7 +12,7 @@ import { ago, running } from '../words/time'
  * itself (ADR-022, ADR-023).
  */
 
-/** A run on a worker from an older home, which doesn't say where it answers there: its link says this. */
+/** A run on a worker from an older workspace, which doesn't say where it answers there: its link says this. */
 export const PREVIEW = words.app.shared.running.preview
 
 /**
@@ -23,7 +23,7 @@ export const PREVIEW = words.app.shared.running.preview
 export const addressOf = (url: string, shown?: string) =>
   workerPreviewTarget(url) === null ? url.replace(/^https?:\/\//, '').replace(/\/$/, '') : (shown ?? PREVIEW)
 
-/** Where a run on one of the home's workers runs, by the worker's name. */
+/** Where a run on one of the workspace's workers runs, by the worker's name. */
 export const onOf = (workerId: string | undefined) => (workerId === undefined ? {} : { on: workerNameOf(workerId) })
 
 /** What runs, each with how long it has run, or when it ended by itself and how; with `where`, where each runs. */

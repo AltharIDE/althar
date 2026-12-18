@@ -72,7 +72,7 @@ describe('a done task of two repositories with commits after in each', () => {
         repositories: ['api', 'web'],
       })
       const worktrees = yield* sql<{ slug: string; path: string }>`
-          SELECT b.slug, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+          SELECT b.slug, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
           WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       const [api, web] = worktrees
       const card = Effect.map(queries.coordinator(project.projectId), (snapshot) =>

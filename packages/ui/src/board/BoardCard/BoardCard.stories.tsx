@@ -29,7 +29,7 @@ import {
   REVIEW_RUNNING,
 } from '../../fixtures/work/kinds'
 import { QUESTION_LONG } from '../../fixtures/home/home'
-import { States, statesOn } from '../../storybook/States'
+import { States, statesOn, statesParameters } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'
 import { SettleWays } from '../SettleWays/SettleWays'
 import { BoardCard } from './BoardCard'
@@ -100,7 +100,7 @@ export const ChangeRunningLocal: Story = {
 }
 export const ChangeRunningLocalDark: Story = { ...ChangeRunningLocal, globals: { theme: 'dark' } }
 /**
- * On one of the home's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
+ * On one of the workspace's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
  * the worker. Shown hovered here; a screen reader hears where it runs either way.
  */
 export const RunsOnAWorker: Story = {
@@ -268,8 +268,8 @@ export const FollowUpChecksRunning: Story = {
 }
 export const FollowUpChecksRunningDark: Story = { ...FollowUpChecksRunning, globals: { theme: 'dark' } }
 /**
- * Its merge asked for, Althar merges it once its checks pass: under way however long they run, its errand saying what it waits
- * on, never in Needs you (#1381).
+ * Its merge asked for, Althar merges it once its checks pass: under way however long they run, its word and
+ * its checks saying so, never in Needs you (#1381).
  */
 export const MergesOnceChecksPass: Story = {
   render: () => (
@@ -281,7 +281,6 @@ export const MergesOnceChecksPass: Story = {
         at="52m"
         title="A worker run's preview opens beside, with its link"
         object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
-        errands={['Merges once checks pass']}
         foot={
           <FactLine>
             <Fact tone="live">Checks running, 41 of 43 passed</Fact>
@@ -292,7 +291,8 @@ export const MergesOnceChecksPass: Story = {
   ),
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByText('Merges once checks pass')).toBeInTheDocument()
+    await expect(card.getByText('Checks running')).toBeInTheDocument()
+    await expect(card.queryByText('Merges once checks pass')).not.toBeInTheDocument()
     await expect(card.queryByText('Ready to accept')).not.toBeInTheDocument()
   },
 }
@@ -990,26 +990,37 @@ export const StartedByALeadOpensIt: Story = {
   },
 }
 
-/*
- * A merge the person asked for, in a few plain words under its title (the runtime's errandWords): never an address, a
- * repository or a branch, nor what the chip, its checks or the word say already, on one line.
+/**
+ * Merging, as Althar carries the merge the person asked for: its word says it, and nothing else does. No line under its title,
+ * and no checks that passed already.
  */
-/** Its checks running, the merge asked for: it merges once they pass. */
-export const ErrandChecksRunning: Story = {
-  args: { ...CHANGE_CHECKS_RUNNING, errands: ['Merges once checks pass'] },
+export const Merging: Story = {
+  args: { ...CHANGE_RUNNING_PR, word: 'Merging', foot: undefined },
   play: async ({ canvasElement }) => {
-    const line = within(canvasElement).getByText('Merges once checks pass')
-    await expect(line).toBeVisible()
-    await expect(canvasElement.textContent).not.toMatch(/https?:|AltharIDE/)
+    await expect(within(canvasElement).getByText('Merging')).toBeVisible()
+    await expect(canvasElement.textContent).not.toMatch(/checks pass|Code host api|merge queue/)
   },
 }
-/** In the merge queue while its lead still works on it: the word says the step, the line the queue. */
-export const ErrandInMergeQueue: Story = { args: { ...CHANGE_RUNNING_PR, errands: ['In the merge queue'] } }
-/** In the merge queue, its steps done: the word says it, so the line says nothing. */
-export const ErrandInMergeQueueSaid: Story = { args: { ...CHANGE_IN_MERGE_QUEUE, errands: [] } }
-/** At work, a merge asked for once its checks pass. */
-export const ErrandWorking: Story = { args: { ...CHANGE_RUNNING_PR, errands: ['Merges once checks pass'] } }
-export const ErrandPaused: Story = { args: { ...CHANGE_READY, errands: ['Merge on hold'] } }
+
+/** One merge of a task's two pull requests, as its card says it: both green, one in and the other queued, one refused. */
+export const OneMergeOfTwo: Story = {
+  parameters: statesParameters,
+  render: (args) => {
+    const title = 'Phone app ready for App Review: demo, privacy policy'
+    const object = <PullChip host={GITHUB} repo="althar" number={1565} add={412} del={37} />
+    const card = { ...CHANGE_IN_MERGE_QUEUE, title, object, foot: undefined, onOpen: args.onOpen }
+    return (
+      <States
+        size="wide"
+        cells={[
+          { state: 'both green', node: <BoardCard {...card} word="Merging" at="12m" /> },
+          { state: 'one merged, the other queued', node: <BoardCard {...card} at="16m" /> },
+          { state: 'one refused', node: <BoardCard {...CHANGE_READY} title={title} object={object} onOpen={args.onOpen} /> },
+        ]}
+      />
+    )
+  },
+}
 
 /** A branch and no pull request: its lead's pictures above the branch chip, not instead of it. */
 export const BranchWithPictures: Story = {

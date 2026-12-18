@@ -54,7 +54,7 @@ const decodeCheckpoints = Schema.decodeUnknownOption(TurnCheckpoints)
 export const keptAt = (
   turn: LeadTurn,
   side: 'before' | 'after',
-  worktrees: ReadonlyArray<Pick<Worktree, 'workspaceId' | 'path'>>,
+  worktrees: ReadonlyArray<Pick<Worktree, 'folderId' | 'path'>>,
 ): ReadonlyMap<string, string> | Missing => {
   if (turn.checkpoints === null) return 'unkept'
   let parsed: unknown
@@ -67,14 +67,14 @@ export const keptAt = (
   if (points._tag === 'None' || points.value.length === 0) return 'unkept'
   const refs = new Map<string, string>()
   for (const worktree of worktrees) {
-    const point = points.value.find((one) => one.id === worktree.workspaceId)
+    const point = points.value.find((one) => one.id === worktree.folderId)
     if (point === undefined) return 'unkept'
     if (point.path !== worktree.path) return 'moved'
     // An ended turn whose end wasn't kept was cut short as it was kept: its start isn't trusted either.
     if (turn.ended && point.after === undefined) return 'unkept'
     const snapshot = side === 'before' ? point.before : point.after
     if (snapshot === undefined) return 'unkept'
-    refs.set(worktree.workspaceId, snapshot.ref)
+    refs.set(worktree.folderId, snapshot.ref)
   }
   return refs
 }
@@ -137,7 +137,7 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
       const each = yield* Effect.forEach(
         worktrees,
         (worktree) =>
-          Effect.map(sinceIn(worktree, refs.get(worktree.workspaceId) ?? ''), (since) => ({
+          Effect.map(sinceIn(worktree, refs.get(worktree.folderId) ?? ''), (since) => ({
             files: since.files.map((file) => named(several, worktree.slug, file)),
             earlier: since.earlier,
           })),
@@ -186,7 +186,7 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
       const inside = several ? path.slice(slash + 1) : path
       const refs = yield* refsFor(taskId, worktrees, from)
       const now = yield* treeOf(worktree.path)
-      const diff = yield* fileDiff(worktree.path, refs.get(worktree.workspaceId) ?? '', inside, now)
+      const diff = yield* fileDiff(worktree.path, refs.get(worktree.folderId) ?? '', inside, now)
       return { ...diff, file: named(several, worktree.slug, diff.file) } satisfies FileDiff
     })
 
@@ -269,7 +269,7 @@ export const diffRangeReads = ({ run, onReaders, worktreesOf }: QueriesKit) => {
       if (rounds.length === 0 && seenAt === -1) return none
       // A folder of the person's own, where Althar keeps no turn's files.
       const [local] = yield* sql<{ one: number }>`
-        SELECT 1 AS one FROM workspaces WHERE task_id = ${taskId} AND access = 'write' AND coalesce(kind, 'worktree') <> 'worktree' LIMIT 1`
+        SELECT 1 AS one FROM folders WHERE task_id = ${taskId} AND access = 'write' AND coalesce(kind, 'worktree') <> 'worktree' LIMIT 1`
       if (local !== undefined) return { ...none, missing: 'local' } satisfies DiffRanges
       // A worktree gone, or never made from a base: what changed in it can't be read, so no point is whole.
       if (!worktrees.every(canRead)) return { ...none, missing: 'gone' } satisfies DiffRanges

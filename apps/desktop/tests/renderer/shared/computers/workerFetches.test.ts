@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { HomeWorker } from '@althar/contracts'
+import type { WorkspaceWorker } from '@althar/contracts'
 
 import { computerWorkerOf, loadWorkerOf, workerStateOf } from '../../../../src/renderer/shared/computers/useWorkers'
 
@@ -10,7 +10,7 @@ import { computerWorkerOf, loadWorkerOf, workerStateOf } from '../../../../src/r
  */
 
 const ready = { sandbox: { starts: true }, tools: [{ name: 'git', version: '2.47.0' }], models: [] } as const
-const box: HomeWorker = {
+const box: WorkspaceWorker = {
   workerId: `wrk_${'7'.repeat(32)}`,
   name: 'hermes-box',
   anyProject: true,
@@ -25,7 +25,7 @@ const problem = 'fatal: could not read Username for ‘https://github.com’: te
 
 describe('a worker that can’t fetch a project’s repository', () => {
   it('is not ready, with the repository, git’s words and the commands that sign it in', () => {
-    const worker: HomeWorker = {
+    const worker: WorkspaceWorker = {
       ...box,
       access: [
         { projectId: 'proj_m', repository: 'meridian/web', fetches: true },

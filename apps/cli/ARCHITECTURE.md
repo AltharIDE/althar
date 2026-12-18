@@ -3,11 +3,11 @@
 A thin in-process or attached client over the shared runtime API. The repository's [ARCHITECTURE.md](../../ARCHITECTURE.md) sets the general engineering target.
 
 - **Owner:** Repository maintainers
-- **Dependency direction:** depends on `@althar/contracts` and its API, on `@althar/runtime` only for its Host port (`@althar/runtime/host`), where a profile keeps things (`locations`, `workerHome`), the app's log file (`logFile`) and the name of its log line for a client's call that failed (`CALL_FAILED`, from its main entry), on `@althar/provider-adapters` for the agents' sign-in checks, and on the two bundled agent adapters, which it ships. It reaches no service inside the runtime.
+- **Dependency direction:** depends on `@althar/contracts` and its API, on `@althar/runtime` only for its Host port (`@althar/runtime/host`), where a profile keeps things (`locations`, `workerWorkspace`), the app's log file (`logFile`) and the name of its log line for a client's call that failed (`CALL_FAILED`, from its main entry), on `@althar/provider-adapters` for the agents' sign-in checks, and on the two bundled agent adapters, which it ships. It reaches no service inside the runtime.
 
 ## What it holds
 
-`src/` holds its entry, `main.ts`, and its code in four folders ([structure.js](structure.js) names them): the terminal it writes to (`terminal/`), its own task on a runtime it starts (`local/`), attaching to a home (`attachment/`), and workers (`workers/`). `local` and `attachment` read `terminal`, and `local` `attachment`'s types; `workers` reads `attachment` and `local`'s options.
+`src/` holds its entry, `main.ts`, and its code in four folders ([structure.js](structure.js) names them): the terminal it writes to (`terminal/`), its own task on a runtime it starts (`local/`), attaching to a workspace (`attachment/`), and workers (`workers/`). `local` and `attachment` read `terminal`, and `local` `attachment`'s types; `workers` reads `attachment` and `local`'s options.
 
 | Module | What it does |
 | --- | --- |
@@ -19,7 +19,7 @@ A thin in-process or attached client over the shared runtime API. The repository
 | `local/local.ts` | The task on a runtime this process starts through the Host port, as a client of the API over a port with the person's word, as the window is: opens the folder by the grant the host gives, starts the task and its agent, and turns each line into a call |
 | `local/options.ts` | Reads the command line, and where the profile and worktrees live by default |
 | `local/following.ts` | Follows the thread: what the watch hears and the thread read again after each change, told to the printer in the order they came; a watch that breaks watched again from its last change |
-| `attachment/` | Attaching to a running home: its commands, each durable and safe to retry (`attachment.ts`), its options (`attachmentOptions.ts`), its input a line at a time (`attachmentInput.ts`) and its printer (`attachmentPrinter.ts`) |
+| `attachment/` | Attaching to a running workspace: its commands, each durable and safe to retry (`attachment.ts`), its options (`attachmentOptions.ts`), its input a line at a time (`attachmentInput.ts`) and its printer (`attachmentPrinter.ts`) |
 | `workers/` | Workers from the command line (`workers.ts`), and a folder copied to one (`workerCopy.ts`) |
 
 ## Principles

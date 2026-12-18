@@ -61,7 +61,7 @@ export const carriedLine = (hunks: ReadonlyArray<Hunk>, line: number): { readonl
 export interface FindingsWorktree {
   readonly slug: string
   readonly path: string
-  readonly workspaceId: string
+  readonly folderId: string
   /** The paths the task changed there, as the Changes view lists them. */
   readonly changed: ReadonlySet<string>
 }
@@ -182,12 +182,12 @@ export const taskFindingsOf = (taskId: string, worktrees: ReadonlyArray<Findings
 
     // What each review read in each repository: the snapshot it was given.
     const snapshots = new Map<string, string | null>()
-    const snapshotOf = (attemptId: string, workspaceId: string) =>
+    const snapshotOf = (attemptId: string, folderId: string) =>
       Effect.gen(function* () {
-        const key = `${attemptId}\0${workspaceId}`
+        const key = `${attemptId}\0${folderId}`
         if (!snapshots.has(key)) {
           const [row] = yield* sql<{ commitSha: string | null }>`
-            SELECT commit_sha FROM workspace_snapshots WHERE node_attempt_id = ${attemptId} AND workspace_id = ${workspaceId}
+            SELECT commit_sha FROM folder_snapshots WHERE node_attempt_id = ${attemptId} AND folder_id = ${folderId}
             ORDER BY taken_at LIMIT 1`
           snapshots.set(key, row?.commitSha ?? null)
         }
@@ -240,7 +240,7 @@ export const taskFindingsOf = (taskId: string, worktrees: ReadonlyArray<Findings
       const worktree = placed === null ? undefined : worktrees[placed.index]
       let at: TaskFinding['at'] = null
       if (placed !== null && worktree !== undefined && existsSync(join(worktree.path, placed.inside))) {
-        const snapshot = yield* snapshotOf(row.attemptId, worktree.workspaceId)
+        const snapshot = yield* snapshotOf(row.attemptId, worktree.folderId)
         const hunks = snapshot === null ? null : yield* changedSince(worktree, snapshot, placed.inside)
         const carried = line === null || hunks === null ? { line, changed: false } : carriedLine(hunks, line)
         at = {

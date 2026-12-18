@@ -75,7 +75,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.any-linux == 'true'
     runs-on: ubuntu-24.04
-    # Each package's tests run as many times as fit in their share of fifteen minutes, or forty at night, three at least
+    # Each package's tests run as many times as fit in their share of what is left of fifteen minutes, or forty at night;
+    # once those are spent no package starts, and one still running ten minutes after is stopped, each said in a warning
     # (packages/testing/src/ci/stress.ts).
     timeout-minutes: ${{ inputs.nightly && 60 || 30 }}
     steps:

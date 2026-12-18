@@ -18,13 +18,13 @@ flowchart LR
     engine["The engine<br/>PDF.js or BetterOffice"]
   end
   main["The main process<br/>althar-file:// and althar-viewer://"]
-  home["The home<br/>reads the disk, git or a worker's copy"]
+  workspace["The workspace<br/>reads the disk, git or a worker's copy"]
   viewer --> readers
   readers -- "the bytes, and what to draw" --> engine
   engine -- "pages, cells, text" --> readers
   readers -- "reads the file" --> main
   engine -- "loads its own code and faces" --> main
-  main -- "2 MB at a time" --> home
+  main -- "2 MB at a time" --> workspace
 ```
 
 ## Principles

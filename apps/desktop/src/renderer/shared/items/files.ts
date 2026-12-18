@@ -26,7 +26,7 @@ export type Attached =
       /** A PNG, JPEG, GIF or WebP copied in the file manager and pasted: its bytes, read as an image would be dropped. */
       readonly picture?: { readonly type: string; readonly data: Uint8Array }
     }
-  /** `elsewhere`: the window is on another computer's home, which files and folders don't reach yet; pictures do. */
+  /** `elsewhere`: the window is on another computer's workspace, which files and folders don't reach yet; pictures do. */
   | { readonly ok: false; readonly name: string; readonly why: 'too_large' | 'too_many_files' | 'unreadable' | 'elsewhere' }
 
 const MB = 1024 * 1024

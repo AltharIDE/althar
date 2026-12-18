@@ -18,7 +18,7 @@ import s from './Launch.module.css'
  * piece by piece: whatever is marked `data-arrive`, and the children of
  * whatever is marked `data-arrive-each`, top to bottom. Those arrivals are
  * the compositor's animations, so they stay smooth while the window is busy.
- * The home and the first-run Start mark theirs; a new screen marks its own.
+ * The workspace and the first-run Start mark theirs; a new screen marks its own.
  * Once it starts to open, what is behind takes the pointer and the keys.
  *
  * It plays once a launch. `quick` opens at once, with the mark set and gone

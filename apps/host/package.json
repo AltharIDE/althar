@@ -2,7 +2,7 @@
   "name": "@althar/host",
   "version": "0.4.0",
   "private": true,
-  "description": "A persistent Althar home on a personal Linux host.",
+  "description": "A persistent Althar workspace on a personal Linux host.",
   "license": "Apache-2.0",
   "bin": {
     "althar-host": "./dist/althar-host.js"
@@ -19,8 +19,8 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.118.0",
-    "@agentclientprotocol/codex-acp": "2.16.0",
+    "@agentclientprotocol/claude-agent-acp": "0.118.1",
+    "@agentclientprotocol/codex-acp": "2.16.1",
     "@althar/contracts": "workspace:*",
     "@althar/persistence-sqlite": "workspace:*",
     "@althar/provider-adapters": "workspace:*",

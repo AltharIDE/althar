@@ -27,7 +27,7 @@ export const httpsOrigin = (given: string): string => {
       throw new Error('Invalid origin')
     return url.origin
   } catch {
-    throw transportError('InvalidConnection', 'Use an HTTPS home address without a path, credentials or query.')
+    throw transportError('InvalidConnection', 'Use an HTTPS workspace address without a path, credentials or query.')
   }
 }
 
@@ -42,25 +42,25 @@ export const pairedCertificate = (given: HomeTlsTrust): X509Certificate => {
   const trust = Schema.decodeUnknownSync(HomeTlsTrust)(given)
   const bytes = Buffer.from(trust.tlsCertificate, 'base64url')
   if (bytes.length > TLS_CERTIFICATE_MAX_BYTES || bytes.toString('base64url') !== trust.tlsCertificate)
-    throw new Error('Invalid home certificate')
+    throw new Error('Invalid workspace certificate')
   const certificate = new X509Certificate(bytes)
   if (!certificate.raw.equals(bytes) || !timingSafeEqual(keyPinOf(certificate), Buffer.from(trust.tlsKeyPin, 'hex')))
-    throw new Error('The home certificate does not match its key pin')
+    throw new Error('The workspace certificate does not match its key pin')
   return certificate
 }
 
 /**
  * Where a client dials when that isn't the origin's own address: its relay
- * region's, for a home reached through Althar's relay. TLS and Host still
- * name the origin, the home's relay name, and the pin still decides.
+ * region's, for a workspace reached through Althar's relay. TLS and Host still
+ * name the origin, the workspace's relay name, and the pin still decides.
  */
-export interface HomeDial {
+export interface WorkspaceDial {
   readonly host: string
   readonly port: number
 }
 
 /** Node's own connection, with its TLS options and the origin's server name, to another address. */
-const dialing = (agent: Agent, dial: HomeDial | undefined) => {
+const dialing = (agent: Agent, dial: WorkspaceDial | undefined) => {
   if (dial === undefined) return agent
   const connection = agent.createConnection.bind(agent)
   agent.createConnection = (options, made) => connection({ ...options, host: dial.host, port: dial.port }, made)
@@ -68,16 +68,19 @@ const dialing = (agent: Agent, dial: HomeDial | undefined) => {
 }
 
 /** The operator supplies the trust anchor and key pin in the pairing code. */
-export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: HomeDial) =>
+export const workspaceHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: WorkspaceDial) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
-      yield* Effect.try({ try: () => httpsOrigin(origin), catch: () => transportError('InvalidConnection', 'Use an HTTPS home address.') })
+      yield* Effect.try({
+        try: () => httpsOrigin(origin),
+        catch: () => transportError('InvalidConnection', 'Use an HTTPS workspace address.'),
+      })
       const options = { keepAlive: false, maxSockets: 4, maxTotalSockets: 4, minVersion: 'TLSv1.2', rejectUnauthorized: true } as const
       if (trust === undefined) return dialing(new Agent(options), dial)
       const clock = yield* Clock.Clock
       const certificate = yield* Effect.try({
         try: () => pairedCertificate(trust),
-        catch: () => transportError('InvalidConnection', 'This home certificate or pin is invalid. Pair the home again.'),
+        catch: () => transportError('InvalidConnection', 'This workspace certificate or pin is invalid. Pair the workspace again.'),
       })
       const pin = Buffer.from(trust.tlsKeyPin, 'hex')
       const agent = new Agent({
@@ -94,9 +97,9 @@ export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: Home
             if (Date.parse(leaf.validFrom) <= now && Date.parse(leaf.validTo) > now && timingSafeEqual(keyPinOf(leaf), pin))
               return undefined
           } catch {
-            // An unreadable peer certificate cannot authenticate the home.
+            // An unreadable peer certificate cannot authenticate the workspace.
           }
-          return new Error('The home certificate does not match this pairing.')
+          return new Error('The workspace certificate does not match this pairing.')
         },
       })
       return dialing(agent, dial)
@@ -144,7 +147,7 @@ export const httpsJson = (origin: string, path: string, agent: Agent, body?: unk
                   throw new Error('Rejected request')
                 resolve(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total))))
               } catch {
-                reject(new Error('Invalid home response'))
+                reject(new Error('Invalid workspace response'))
               }
             })
           },
@@ -153,10 +156,13 @@ export const httpsJson = (origin: string, path: string, agent: Agent, body?: unk
         req.end(bytes)
       }),
     catch: () =>
-      transportError('HostUnavailable', 'The home did not accept this secure request. Check its address, certificate and pairing code.'),
+      transportError(
+        'HostUnavailable',
+        'The workspace did not accept this secure request. Check its address, certificate and pairing code.',
+      ),
   }).pipe(
     Effect.timeoutOrElse({
       duration: '10 seconds',
-      orElse: () => Effect.fail(transportError('HostUnavailable', 'The home did not answer in time.')),
+      orElse: () => Effect.fail(transportError('HostUnavailable', 'The workspace did not answer in time.')),
     }),
   )

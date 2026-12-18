@@ -34,7 +34,7 @@ import { fakeAgents, fakeConnectors, HOST, hosted, repository, ROOMY, runtime } 
 
 /*
  * The rarer paths of the API, projects, following and what other tools left, as the window meets them: a thing that isn't
- * there any more, a home that takes no workers, an editor that isn't set up, a project with nothing bound to it.
+ * there any more, a workspace that takes no workers, an editor that isn't set up, a project with nothing bound to it.
  */
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
@@ -151,7 +151,7 @@ describe('what the API says of things that are not there', () => {
   )
 })
 
-describe('workers a home takes none of', () => {
+describe('workers a workspace takes none of', () => {
   it.live('says so to updating, cancelling an update, adding, a code and choosing projects', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -224,8 +224,8 @@ describe('workers a home takes none of', () => {
   )
 })
 
-describe('an editor and a storage reading a home hasn’t set up', () => {
-  it.live('opens no file where the home has no editor, and reads a storage size as failed where it measures none', () =>
+describe('an editor and a storage reading a workspace hasn’t set up', () => {
+  it.live('opens no file where the workspace has no editor, and reads a storage size as failed where it measures none', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, project } = yield* opened
@@ -265,7 +265,7 @@ describe('an editor and a storage reading a home hasn’t set up', () => {
 })
 
 describe('starting a task where a worker is asked for', () => {
-  it.live('refuses an automatic or named worker the home hasn’t, and an aside on one', () =>
+  it.live('refuses an automatic or named worker the workspace hasn’t, and an aside on one', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, project } = yield* opened
@@ -695,7 +695,7 @@ describe('a project’s repositories', () => {
   )
 })
 
-/** A window on a runtime whose home has what other tools left, and a project in the repository they worked in. */
+/** A window on a runtime whose workspace has what other tools left, and a project in the repository they worked in. */
 const withMachine = Effect.gen(function* () {
   const machine = computer(repository())
   const context = yield* Layer.build(
@@ -747,7 +747,7 @@ describe('bringing in what other tools left, where it can’t come in whole', ()
         const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Lima, already' })
         yield* sql(
           (sql) =>
-            sql`UPDATE workspaces SET branch = ${lima?.branch ?? ''}, branched_at = ${'2026-11-10T09:00:00.000Z'} WHERE task_id = ${task.id}`,
+            sql`UPDATE folders SET branch = ${lima?.branch ?? ''}, branched_at = ${'2026-11-10T09:00:00.000Z'} WHERE task_id = ${task.id}`,
         )
         yield* sql((sql) => sql`UPDATE repository_bindings SET default_base_ref = NULL`)
         const brought = yield* client.BringIn({
@@ -765,10 +765,10 @@ describe('bringing in what other tools left, where it can’t come in whole', ()
         assert.strictEqual(brought.tasks.length, 1)
         assert.strictEqual(brought.asides.length, 1)
         // Orca's worktree came in as itself, on the default base.
-        const [workspace] = yield* sql(
-          (sql) => sql<{ baseRef: string; path: string }>`SELECT base_ref, path FROM workspaces WHERE task_id = ${brought.tasks[0] ?? ''}`,
+        const [folder] = yield* sql(
+          (sql) => sql<{ baseRef: string; path: string }>`SELECT base_ref, path FROM folders WHERE task_id = ${brought.tasks[0] ?? ''}`,
         )
-        assert.deepStrictEqual(workspace, { baseRef: 'main', path: orca?.path })
+        assert.deepStrictEqual(folder, { baseRef: 'main', path: orca?.path })
       }),
     ),
   )
@@ -793,7 +793,7 @@ describe('bringing in what other tools left, where it can’t come in whole', ()
           (sql) =>
             sql<{
               baseCommit: string | null
-            }>`SELECT base_commit FROM workspaces WHERE task_id IN ${sql.in([...brought.tasks, ...brought.asides])}`,
+            }>`SELECT base_commit FROM folders WHERE task_id IN ${sql.in([...brought.tasks, ...brought.asides])}`,
         )
         assert.strictEqual(rows.length, 2)
         assert.isTrue(rows.every((row) => row.baseCommit === null))
@@ -860,7 +860,7 @@ describe('calls that name something that is gone, as each says it', () => {
         yield* client.SettledWithOnePress({ commandId: commandId(), taskId: 'task_gone', action: 'done' })
         yield* client.SettledWithOnePress({ commandId: commandId(), attentionId: 'attn_gone', action: 'keep' })
         const calls = [
-          Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: 'task_gone', to: 'home' })),
+          Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: 'task_gone', to: 'workspace' })),
           Effect.flip(
             client.MoveTaskTo({
               commandId: commandId(),
@@ -870,7 +870,7 @@ describe('calls that name something that is gone, as each says it', () => {
               fromLastTurn: true,
             }),
           ),
-          Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: 'task_gone', to: 'home', lead: {} })),
+          Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: 'task_gone', to: 'workspace', lead: {} })),
           Effect.flip(client.StartAccountSignIn({ commandId: commandId(), accountId: 'acct_gone', way: 'browser' })),
           Effect.flip(client.StartAccountSignIn({ commandId: commandId(), accountId: 'acct_gone', way: 'device', host: 'example.test' })),
           Effect.flip(client.RunProject({ commandId: commandId(), projectId: GONE, taskId: null, threadId: null })),

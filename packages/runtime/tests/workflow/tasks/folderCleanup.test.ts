@@ -87,12 +87,12 @@ const finished = (state: 'done' | 'abandoned', days: number, title = 'Add a retr
     before?.(root)
     const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
     const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId: project.projectId, title })
-    const [workspace] = yield* sql<{ id: string; path: string; branch: string }>`
-      SELECT id, path, branch FROM workspaces WHERE task_id = ${task.taskId}`
-    const worktree = workspace?.path ?? ''
+    const [folder] = yield* sql<{ id: string; path: string; branch: string }>`
+      SELECT id, path, branch FROM folders WHERE task_id = ${task.taskId}`
+    const worktree = folder?.path ?? ''
     const head = commit(worktree, 'retry.ts', 'retry\n')
     const at = new Date(Date.now() - days * DAY).toISOString()
-    yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${task.taskId}`
+    yield* sql`UPDATE folders SET branched_at = ${at} WHERE task_id = ${task.taskId}`
     yield* sql`UPDATE tasks SET state = ${state}, settled_at = ${at} WHERE id = ${task.taskId}`
     return {
       root,
@@ -100,19 +100,19 @@ const finished = (state: 'done' | 'abandoned', days: number, title = 'Add a retr
       taskId: task.taskId,
       threadId: task.threadId,
       worktree,
-      workspaceId: workspace?.id ?? '',
-      branch: workspace?.branch ?? '',
+      folderId: folder?.id ?? '',
+      branch: folder?.branch ?? '',
       head,
     }
   })
 
-const stateOf = (workspaceId: string) =>
+const stateOf = (folderId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{
       state: string
       cleanedAt: string | null
-    }>`SELECT state, cleaned_at FROM workspaces WHERE id = ${workspaceId}`
+    }>`SELECT state, cleaned_at FROM folders WHERE id = ${folderId}`
     return row
   })
 
@@ -146,9 +146,9 @@ describe('finished tasks’ folders', () => {
       yield* (yield* FolderCleanup).sweep
       assert.isFalse(existsSync(task.worktree))
       assert.isFalse(existsSync(dirname(task.worktree)))
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
       assert.strictEqual(git(task.root, 'rev-parse', `refs/heads/${task.branch}`), task.head)
-      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
       const [line] = yield* folderLines(task.threadId)
       assert.match(line?.title ?? '', /^Folder removed as the task finished/)
       // What it changed still reads, from its repository.
@@ -281,7 +281,7 @@ describe('finished tasks’ folders', () => {
       yield* (yield* FolderCleanup).sweep
       assert.isFalse(existsSync(task.worktree))
       assert.strictEqual(git(task.root, 'rev-parse', `refs/heads/${task.branch}`), task.head)
-      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -326,7 +326,7 @@ describe('finished tasks’ folders', () => {
       rmSync(join(task.worktree, 'walkthrough.gif'))
       yield* cleanup.sweep
       assert.isFalse(existsSync(task.worktree))
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -365,7 +365,7 @@ describe('finished tasks’ folders', () => {
       const task = yield* finished('done', 0)
       git(task.root, 'worktree', 'remove', '--force', task.worktree)
       yield* (yield* FolderCleanup).sweep
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
       assert.deepStrictEqual(yield* folderLines(task.threadId), [])
     }).pipe(Effect.provide(withCleanup())),
   )
@@ -378,7 +378,7 @@ describe('finished tasks’ folders', () => {
       // One an Althar from before left: its worktree went, marked so, and its folder stayed with its tools' state in it.
       const old = yield* finished('done', 0, 'Gone long since')
       git(old.root, 'worktree', 'remove', '--force', old.worktree)
-      yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${old.workspaceId}`
+      yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${old.folderId}`
       // Agents started in the task's folder, around its worktree: their tools left their state there.
       const tools = (folder: string) => {
         mkdirSync(join(folder, '.claude'), { recursive: true })
@@ -500,8 +500,8 @@ describe('finished tasks’ folders', () => {
       assert.strictEqual(result.failed, 0)
       assert.isFalse(existsSync(copy))
       assert.isFalse(existsSync(task.worktree))
-      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
-      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}-review`), reviewHead)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}-review`), reviewHead)
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -515,7 +515,7 @@ describe('finished tasks’ folders', () => {
       const [folder] = (yield* measured).folders
       assert.deepInclude(folder, { taskId: task.taskId, bytes: 0, held: null })
       assert.deepStrictEqual(yield* cleanup.remove(task.taskId, null, yield* person), { freed: 0, failed: 0 })
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
       assert.deepStrictEqual(
         (yield* folderLines(task.threadId)).map((line) => line.title),
         ['You removed its folder'],
@@ -585,7 +585,7 @@ describe('finished tasks’ folders', () => {
       yield* (yield* Tasks).reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: task.taskId })
       assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), task.head)
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'ready')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
       assert.deepStrictEqual(
         (yield* folderLines(task.threadId)).map((line) => line.title.split(' · ')[0]),
         ['You removed its folder', 'Folder back from its branch'],
@@ -675,16 +675,16 @@ describe('a folder going, asked again as it goes', () => {
       // Another git holds the ref it would be kept under.
       const refs = join(task.root, '.git', 'refs', 'althar', 'kept')
       mkdirSync(refs, { recursive: true })
-      const lock = join(refs, `${task.workspaceId}.lock`)
+      const lock = join(refs, `${task.folderId}.lock`)
       writeFileSync(lock, '')
       assert.strictEqual((yield* cleanup.cleanUp(yield* person)).failed, 1)
       assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'ready')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
       assert.deepStrictEqual(yield* folderLines(task.threadId), [])
       rmSync(lock)
       yield* cleanup.sweep
       assert.isFalse(existsSync(task.worktree))
-      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -701,19 +701,19 @@ describe('a folder going, asked again as it goes', () => {
         const freed = yield* cleanup.cleanUp(yield* person).pipe(Effect.ensuring(Effect.sync(() => chmodSync(locked, 0o755))))
         assert.strictEqual(freed.failed, 1)
         assert.isTrue(existsSync(join(locked, 'kept.txt')))
-        assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'ready')
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
         assert.deepStrictEqual(yield* folderLines(task.threadId), [])
         // Still listed, as whatever is left of it: removed by hand, it goes.
         const [left] = (yield* measured).folders
         yield* cleanup.remove(task.taskId, left?.held ?? null, yield* person)
         assert.isFalse(existsSync(task.worktree))
-        assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
         // Something else where its folder goes isn't taken for it, nor removed.
         mkdirSync(task.worktree, { recursive: true })
         writeFileSync(join(task.worktree, 'mine.txt'), 'mine\n')
         assert.deepInclude(yield* Effect.flip(bringBack(task.taskId, yield* person)), { _tag: 'TaskRefused', why: 'folder_in_way' })
         assert.isTrue(existsSync(join(task.worktree, 'mine.txt')))
-        assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
       }).pipe(Effect.provide(withCleanup())),
   )
 })
@@ -858,7 +858,7 @@ describe('a removed folder put back', () => {
       mkdirSync(task.worktree, { recursive: true })
       git(task.worktree, 'init', '-q')
       assert.isTrue(yield* bringBack(task.taskId, yield* person))
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'ready')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -880,20 +880,20 @@ describe('a removed folder put back', () => {
       assert.isFalse(yield* bringBack(task.taskId, yield* person))
       yield* (yield* FolderCleanup).sweep
       git(task.root, 'branch', '-D', task.branch)
-      git(task.root, 'update-ref', '-d', `${KEPT}${task.workspaceId}`)
+      git(task.root, 'update-ref', '-d', `${KEPT}${task.folderId}`)
       const [{ base } = { base: '' }] = yield* sql<{
         base: string
-      }>`SELECT base_commit AS base FROM workspaces WHERE id = ${task.workspaceId}`
+      }>`SELECT base_commit AS base FROM folders WHERE id = ${task.folderId}`
       assert.isTrue(yield* bringBack(task.taskId, yield* person))
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), base)
       // Removed again with nothing at all left to start it from: refused, and still removed.
       yield* (yield* FolderCleanup).sweep
-      yield* sql`UPDATE workspaces SET state = 'cleaned', base_commit = NULL WHERE id = ${task.workspaceId}`
+      yield* sql`UPDATE folders SET state = 'cleaned', base_commit = NULL WHERE id = ${task.folderId}`
       removeTreeSync(task.worktree)
       git(task.root, 'worktree', 'prune')
-      git(task.root, 'update-ref', '-d', `${KEPT}${task.workspaceId}`)
+      git(task.root, 'update-ref', '-d', `${KEPT}${task.folderId}`)
       assert.deepInclude(yield* Effect.flip(bringBack(task.taskId, yield* person)), { _tag: 'TaskRefused', why: 'branch_gone' })
-      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
     }).pipe(Effect.provide(withCleanup())),
   )
 })
@@ -919,7 +919,7 @@ describe('a task of several repositories whose folders were removed', () => {
         repositories: ['api', 'web'],
       })
       const [api, web] = yield* sql<{ id: string; path: string }>`
-        SELECT w.id, w.path FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
+        SELECT w.id, w.path FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId} ORDER BY b.created_at, b.rowid`
       commit(web?.path ?? '', 'NOTES.md', '# Web notes\n')
       const at = new Date(Date.now() - 4 * DAY).toISOString()
       yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at} WHERE id = ${task.taskId}`
@@ -930,7 +930,7 @@ describe('a task of several repositories whose folders were removed', () => {
       assert.strictEqual((yield* Effect.flip(queries.document(task.threadId, 'NOTES.md')))._tag, 'NotFound')
       // Api's folder back by itself: its documents read from it, web's still from its kept commit.
       git(join(folder, 'api'), 'worktree', 'add', '-q', '--detach', api?.path ?? '', `${KEPT}${api?.id ?? ''}`)
-      yield* sql`UPDATE workspaces SET state = 'ready' WHERE id = ${api?.id ?? ''}`
+      yield* sql`UPDATE folders SET state = 'ready' WHERE id = ${api?.id ?? ''}`
       writeFileSync(join(api?.path ?? '', 'PLAN.md'), '# Api plan\n')
       assert.strictEqual((yield* queries.document(task.threadId, 'PLAN.md')).body, '# Api plan\n')
       assert.strictEqual((yield* queries.document(task.threadId, join(api?.path ?? '', 'README.md'))).body, '# api\n')
@@ -1000,7 +1000,7 @@ describe('a removed folder set up again', () => {
       assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
       writeFileSync(go, '')
       const started = yield* Fiber.join(running)
-      const [setUp] = yield* sql<{ setup: string }>`SELECT setup FROM workspaces WHERE id = ${task.workspaceId}`
+      const [setUp] = yield* sql<{ setup: string }>`SELECT setup FROM folders WHERE id = ${task.folderId}`
       const [launched] = yield* sql<{ launchedAt: string }>`SELECT launched_at FROM processes WHERE id = ${started.id}`
       assert.isTrue((JSON.parse(setUp?.setup ?? '{}') as { at: string }).at <= (launched?.launchedAt ?? ''))
       assert.isUndefined(yield* folderOf(task.taskId))

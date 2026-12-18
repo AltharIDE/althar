@@ -283,7 +283,7 @@ describe('a run on a worker', () => {
   })
 
   it('says it didn’t answer where its tunnel can’t be made', async () => {
-    const { pages, options } = started({ tunnels: tunnels(async () => Promise.reject(new Error('no home'))) })
+    const { pages, options } = started({ tunnels: tunnels(async () => Promise.reject(new Error('no workspace'))) })
     const id = owner(901)
     pages.open(id, ADDRESS)
     await vi.waitFor(() =>

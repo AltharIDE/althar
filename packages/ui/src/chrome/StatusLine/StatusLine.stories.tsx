@@ -54,7 +54,7 @@ type Story = StoryObj<typeof meta>
 export const AtRest: Story = {}
 
 /** One run, the person's: what shows as soon as Run is pressed. */
-/** A run on one of the home's workers: where it runs, in place of an address of Althar's own that says nothing. */
+/** A run on one of the workspace's workers: where it runs, in place of an address of Althar's own that says nothing. */
 export const OnAWorker: Story = {
   args: {
     items: [

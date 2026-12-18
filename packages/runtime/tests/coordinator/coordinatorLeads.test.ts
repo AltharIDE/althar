@@ -58,7 +58,7 @@ describe('a quick task’s lead making it a change', () => {
       )
       const [task] = yield* sql<{ taskId: string; threadId: string; path: string }>`
         SELECT k.id AS task_id, t.id AS thread_id, w.path FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-        JOIN workspaces w ON w.task_id = k.id WHERE k.project_id = ${project.projectId}`
+        JOIN folders w ON w.task_id = k.id WHERE k.project_id = ${project.projectId}`
       yield* until(
         turns(task?.threadId ?? ''),
         (rows) => rows.length >= 1 && rows.every((row) => !['pending', 'delivered'].includes(row.state)),

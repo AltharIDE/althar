@@ -12,7 +12,7 @@ import { attachmentPrinter, terminalText } from '../../src/attachment/attachment
 import { messageOf, startFailure } from '../../src/local/local'
 import { exitWhenWritten, terminalWrite } from '../../src/terminal/terminalWrite'
 
-const homeId = `home_${'1'.repeat(32)}`
+const workspaceId = `home_${'1'.repeat(32)}`
 const threadId = `thr_${'2'.repeat(32)}`
 const projectId = `proj_${'3'.repeat(32)}`
 const commandId = `cmd_${'4'.repeat(32)}`
@@ -20,7 +20,13 @@ const snapshot = (overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot =>
   ({
     threadId,
     cursor: 0,
-    position: { homeId, cursor: 0, checkpoint: null },
+    positions: {
+      workspaceId,
+      logs: [
+        { log: workspaceId, sequence: 0, checkpoint: null },
+        { log: projectId, sequence: 2, checkpoint: '2'.repeat(32) },
+      ],
+    },
     conversationVersion: 1,
     session: null,
     attention: [],
@@ -58,11 +64,11 @@ const fixture = (changes: Readonly<Record<string, unknown>> = {}) => {
 }
 
 describe('attached CLI', () => {
-  it('requires an explicit target, pinned remote home and one task selection', () => {
-    const remote = ['--ssh', 'fixture', '--home', homeId]
+  it('requires an explicit target, pinned remote workspace and one task selection', () => {
+    const remote = ['--ssh', 'fixture', '--workspace', workspaceId]
     assert.deepStrictEqual(parseAttachmentOptions(['attach', ...remote, '--thread', threadId]), {
       command: 'attach',
-      target: { kind: 'ssh', ssh: { target: 'fixture' }, homeId },
+      target: { kind: 'ssh', ssh: { target: 'fixture' }, workspaceId },
       selection: { threadId },
     })
     const local = parseAttachmentOptions([
@@ -99,11 +105,24 @@ describe('attached CLI', () => {
         '--remote-profile',
         '/p',
       ]).target,
-      { kind: 'ssh', homeId, ssh: { target: 'fixture', configFile: '/config', port: 2222, launcher: '/launcher', profile: '/p' } },
+      { kind: 'ssh', workspaceId, ssh: { target: 'fixture', configFile: '/config', port: 2222, launcher: '/launcher', profile: '/p' } },
     )
     assert.strictEqual(
-      parseAttachmentOptions(['attach', '--profile', '/profile', '--home', homeId, '--project', projectId, '--task', 'x']).command,
+      parseAttachmentOptions(['attach', '--profile', '/profile', '--workspace', workspaceId, '--project', projectId, '--task', 'x'])
+        .command,
       'attach',
+    )
+    // --home, its name before 0.13, as a script of then gives it; given beside --workspace, it is one too many.
+    assert.deepStrictEqual(parseAttachmentOptions(['attach', '--ssh', 'fixture', '--home', workspaceId, '--thread', threadId]).target, {
+      kind: 'ssh',
+      ssh: { target: 'fixture' },
+      workspaceId,
+    })
+    assert.throws(() => parseAttachmentOptions(['inspect', ...remote, '--home', workspaceId]), /--home is its old name/)
+    // A task's folder's id, which was --workspace then: pointed at --folder.
+    assert.throws(
+      () => parseAttachmentOptions(['inspect', '--ssh', 'h', '--workspace', `ws_${'3'.repeat(32)}`]),
+      /A ws_ id is a task’s folder: give it with --folder\./,
     )
     for (const args of [
       [],
@@ -118,7 +137,7 @@ describe('attached CLI', () => {
       ['inspect', '--ssh', 'h', '--unknown', 'x'],
       ['inspect', 'oops'],
       ['inspect', '--profile', '/p', '--ssh-config', '/c'],
-      ['inspect', '--ssh', 'h', '--home', 'wrong'],
+      ['inspect', '--ssh', 'h', '--workspace', 'wrong'],
       ['inspect', '--ssh', 'h', '--task', 'x'],
       ['attach', '--ssh', 'h', '--thread', threadId],
       ['attach', ...remote, '--json', '--thread', threadId],
@@ -134,7 +153,7 @@ describe('attached CLI', () => {
     Effect.gen(function* () {
       const at = fixture()
       at.input.end('hello\n/interrupt now\n/model m\n/agent codex m\n/agent codex\n/allow\n/reject\n/help\n/wrong\n\n/quit\n/stop\n')
-      yield* attachedSession(at.api, homeId, { projectId, title: 'Work', agentId: 'codex', model: 'm', commandId }, at.io)
+      yield* attachedSession(at.api, workspaceId, { projectId, title: 'Work', agentId: 'codex', model: 'm', commandId }, at.io)
       assert.deepStrictEqual(
         at.calls.map((call) => call.method),
         ['CreateTask', 'StartSession', 'Send', 'Send', 'SetModel', 'SwitchAgent', 'SwitchAgent'],
@@ -146,12 +165,12 @@ describe('attached CLI', () => {
       assert.isTrue(at.input.destroyed)
       const generated = fixture()
       generated.input.end('/quit\n')
-      yield* attachedSession(generated.api, homeId, { projectId, title: 'Work', agentId: 'codex' }, generated.io)
+      yield* attachedSession(generated.api, workspaceId, { projectId, title: 'Work', agentId: 'codex' }, generated.io)
       assert.match((generated.calls[0]!.payload as { commandId: string }).commandId, /^cmd_[a-f0-9]{32}$/)
     }),
   )
-  it('says an API error by its reason and this release’s words for its code, else by the home’s words', () => {
-    // A home of another release said it its own way: the terminal says what this release says of the code.
+  it('says an API error by its reason and this release’s words for its code, else by the workspace’s words', () => {
+    // A workspace of another release said it its own way: the terminal says what this release says of the code.
     const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
     assert.strictEqual(attachmentFailure(merged), 'TaskRefused: The task is merged.')
     assert.strictEqual(messageOf(Cause.fail(merged)), 'TaskRefused: The task is merged.')
@@ -172,7 +191,7 @@ describe('attached CLI', () => {
     Effect.gen(function* () {
       const at = fixture({ Send: () => Effect.fail(new ApiError({ reason: 'Rejected', message: 'Try again' })) })
       at.input.end('hello\n/stop\n')
-      yield* attachedSession(at.api, homeId, { threadId }, at.io)
+      yield* attachedSession(at.api, workspaceId, { threadId }, at.io)
       assert.deepStrictEqual(
         at.calls.map((call) => call.method),
         ['StopSession'],
@@ -192,19 +211,27 @@ describe('attached CLI', () => {
             return Stream.fail(new ApiError({ reason: 'SnapshotRequired', message: 'restored' }))
           },
         })
-        const result = yield* Effect.flip(attachedSession(at.api, homeId, { threadId }, at.io))
+        const result = yield* Effect.flip(attachedSession(at.api, workspaceId, { threadId }, at.io))
         assert.strictEqual((result as ApiError).reason, 'SnapshotRequired')
         assert.strictEqual(watches, 2)
         const closed = fixture({ WatchFrom: () => Stream.empty })
         assert.strictEqual(
-          ((yield* Effect.flip(attachedSession(closed.api, homeId, { threadId }, closed.io))) as ApiError).reason,
+          ((yield* Effect.flip(attachedSession(closed.api, workspaceId, { threadId }, closed.io))) as ApiError).reason,
           'ConnectionClosed',
         )
         const wrong = fixture({
-          GetThread: () => Effect.succeed(snapshot({ position: { homeId: `home_${'9'.repeat(32)}`, cursor: 0, checkpoint: null } })),
+          GetThread: () =>
+            Effect.succeed(
+              snapshot({
+                positions: {
+                  workspaceId: `home_${'9'.repeat(32)}`,
+                  logs: [{ log: `home_${'9'.repeat(32)}`, sequence: 0, checkpoint: null }],
+                },
+              }),
+            ),
         })
         assert.strictEqual(
-          ((yield* Effect.flip(attachedSession(wrong.api, homeId, { threadId }, wrong.io))) as ApiError).reason,
+          ((yield* Effect.flip(attachedSession(wrong.api, workspaceId, { threadId }, wrong.io))) as ApiError).reason,
           'HomeMismatch',
         )
       }),
@@ -244,6 +271,8 @@ describe('attached CLI', () => {
                 {
                   _tag: 'Changed' as const,
                   cursor: 1,
+                  log: workspaceId,
+                  sequence: 1,
                   checkpoint: 'a'.repeat(32),
                   threadId,
                   projectId: null,
@@ -253,6 +282,8 @@ describe('attached CLI', () => {
                 {
                   _tag: 'Changed' as const,
                   cursor: 2,
+                  log: workspaceId,
+                  sequence: 2,
                   checkpoint: 'b'.repeat(32),
                   threadId: null,
                   projectId: null,
@@ -263,7 +294,7 @@ describe('attached CLI', () => {
               Stream.never,
             ),
         })
-        const running = yield* Effect.forkScoped(attachedSession(at.api, homeId, { threadId }, at.io))
+        const running = yield* Effect.forkScoped(attachedSession(at.api, workspaceId, { threadId }, at.io))
         yield* until(
           Effect.sync(() => read),
           (count) => count === 2,
@@ -272,6 +303,46 @@ describe('attached CLI', () => {
         assert.include(at.output(), 'hello')
         assert.notInclude(at.output(), 'hidden')
         assert.isTrue(at.input.destroyed)
+      }),
+    ),
+  )
+  it.live('watches each log from its own place, and reads the thread again for a log the workspace can’t go on with or that skipped', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let read = 0
+        const watched: Array<unknown> = []
+        const other = { threadId: null, projectId: null, aggregateType: 'other', aggregateId: 'other' }
+        const at = fixture({
+          GetThread: () =>
+            Effect.sync(() => {
+              read++
+              return snapshot()
+            }),
+          WatchFrom: (payload: unknown) => {
+            watched.push(payload)
+            return Stream.concat(
+              Stream.fromIterable([
+                // The project's log, read again from its fifth change; then the workspace's next, and one past the one after.
+                {
+                  _tag: 'SnapshotRequired' as const,
+                  log: projectId,
+                  why: 'too_old' as const,
+                  position: { log: projectId, sequence: 5, checkpoint: '5'.repeat(32) },
+                },
+                { _tag: 'Changed' as const, cursor: 6, log: workspaceId, sequence: 1, checkpoint: '6'.repeat(32), ...other },
+                { _tag: 'Changed' as const, cursor: 8, log: workspaceId, sequence: 3, checkpoint: '8'.repeat(32), ...other },
+              ]),
+              Stream.never,
+            )
+          },
+        })
+        const running = yield* Effect.forkScoped(attachedSession(at.api, workspaceId, { threadId }, at.io))
+        yield* until(
+          Effect.sync(() => read),
+          (count) => count === 3,
+        )
+        yield* Fiber.interrupt(running)
+        assert.deepStrictEqual(watched, [{ positions: snapshot().positions }])
       }),
     ),
   )

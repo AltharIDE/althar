@@ -768,6 +768,8 @@ interface ChecksWaitText {
   toGo: (n: number) => string
   /** Where it can't say how many: its host doesn't say what merging requires. */
   waiting: string
+  /** Its checks done already: what is left is its turn, or the merge itself. */
+  next: string
   /** The ticks, as a screen reader hears the lot: as many done of as many required. */
   passed: (passed: number, total: number) => string
   /** A tick, said on hover: its check's name and how it stands. */
@@ -779,6 +781,7 @@ interface ChecksWaitText {
 const checksWait: ChecksWaitText = {
   toGo: (n) => plural(n, { one: '1 check to go', other: `${n} checks to go` }),
   waiting: 'Merges once checks pass',
+  next: 'Merges next',
   passed: (passed, total) => `${passed} of ${total} passed`,
   tick: (name, state) => `${name}: ${tickStates[state]}`,
   leave: 'Don’t merge',

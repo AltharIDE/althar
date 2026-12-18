@@ -1,12 +1,12 @@
 import type { FileSide } from '@althar/contracts'
 
-import type { FileNamed } from '../homes/pictures'
+import type { FileNamed } from '../workspaces/pictures'
 
 /*
  * How the window's viewer asks for a file a thread shows: at an address of
- * Althar's own that the main process answers from the window's home, a piece
+ * Althar's own that the main process answers from the window's workspace, a piece
  * at a time (serveFile.ts). It names the thread and the path as the window
- * knows them, or a canvas's version; the home says whether there is such a
+ * knows them, or a canvas's version; the workspace says whether there is such a
  * file. Pure, so the window and the main process share it.
  */
 

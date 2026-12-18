@@ -5,7 +5,7 @@
 export type FailureCode =
   /** It isn't where it was. */
   | 'gone'
-  /** The home it is on can't be reached. */
+  /** The workspace it is on can't be reached. */
   | 'away'
   /** It is past what can be held to show it. */
   | 'too-large'
