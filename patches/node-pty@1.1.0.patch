@@ -1,0 +1,25 @@
+diff --git a/lib/conpty_console_list_agent.js b/lib/conpty_console_list_agent.js
+index 8c4fca9022a6d6f015bca87f61625cde2278f428..2a21f18e7d4b782c8b3ff1d60440f9172a00533c 100644
+--- a/lib/conpty_console_list_agent.js
++++ b/lib/conpty_console_list_agent.js
+@@ -10,7 +10,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
+ var utils_1 = require("./utils");
+ var getConsoleProcessList = utils_1.loadNativeModule('conpty_console_list').module.getConsoleProcessList;
+ var shellPid = parseInt(process.argv[2], 10);
+-var consoleProcessList = getConsoleProcessList(shellPid);
++// AttachConsole fails once the console has closed, as it has by the time pty.kill asks: with nothing sent back, the agent
++// would answer the shell's pid after five seconds, which Windows may have given to another process by then, and kill it.
++// As node-pty 1.2.0 does: nothing to kill.
++var consoleProcessList = [];
++if (shellPid > 0) {
++    try {
++        consoleProcessList = getConsoleProcessList(shellPid);
++    }
++    catch (_a) {
++        consoleProcessList = [];
++    }
++}
+ process.send({ consoleProcessList: consoleProcessList });
+ process.exit(0);
+ //# sourceMappingURL=conpty_console_list_agent.js.map
+\ No newline at end of file

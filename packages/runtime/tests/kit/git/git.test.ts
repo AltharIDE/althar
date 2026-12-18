@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, it as effect } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -392,6 +392,24 @@ describe('a branch fetched from a remote by its URL', () => {
       assert.strictEqual(run(path, 'rev-parse', 'refs/althar/base/main'), remote.head)
       assert.strictEqual(yield* fetchInto(path, { url: remote.path, header: null }, 'main', 'refs/althar/other'), remote.head)
       assert.isNull(yield* fetchInto(path, signed, 'nope', 'refs/althar/nope'))
+    }),
+  )
+})
+
+describe('a git command its caller leaves', () => {
+  // A scope that closes as its git is stopped, a runtime's at its end, goes on only once git has gone: what closes next may
+  // remove the folder git ran in, which Windows refuses while git, told to end, is still ending there. Not on Windows itself,
+  // where the shell an alias runs in says a pid of its own for git's, and outlives git, which alone is stopped there.
+  effect.live.skipIf(process.platform === 'win32')('has ended once the caller has, not only been told to', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      const said = join(path, 'git-pid')
+      // An alias git runs in a shell of its own: it says git's pid, and waits.
+      const read = yield* Effect.forkChild(git(path, '-c', `alias.hold=!echo $PPID > '${said}'; sleep 30`, 'hold'))
+      while (!existsSync(said) || readFileSync(said, 'utf8').trim() === '') yield* Effect.sleep('10 millis')
+      const pid = Number(readFileSync(said, 'utf8').trim())
+      yield* Fiber.interrupt(read)
+      assert.throws(() => process.kill(pid, 0), /ESRCH/)
     }),
   )
 })

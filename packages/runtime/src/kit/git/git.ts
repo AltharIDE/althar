@@ -5,7 +5,7 @@ import { dirname, join, posix, resolve, sep } from 'node:path'
 
 import type { ChangeTarget } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
-import { Cause, Context, Deferred, Duration, Effect } from 'effect'
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit } from 'effect'
 
 import { afterOpen, startup } from '../background/startup'
 import { GitFailed } from '../errors/errors'
@@ -120,6 +120,8 @@ const spawnGit = (
   readonly result: Effect.Effect<GitProcessResult>
   readonly timeout: (milliseconds: number) => GitProcessResult
   readonly stop: () => void
+  /** Stops it and waits until it has ended, for a caller that leaves: up to `STOPPED`, should the runner never answer. */
+  readonly stopped: Effect.Effect<void>
 } => {
   const at = gitIn(cwd, ['-c', 'core.hooksPath=/dev/null', ...args])
   // Windows has no sessions to leave, and a detached child there gets a console of its own.
@@ -192,8 +194,23 @@ const spawnGit = (
     stop: () => {
       if (!ended) started.stop()
     },
+    // Windows ends a process a while after it is told to, and until it has, the folder it ran in can't be removed: a
+    // scope that closes as its git is stopped, as a runtime's does, goes on only once git has gone. Timed by the
+    // computer's own clock, so a test's clock that stands still can't hold it.
+    stopped: Effect.suspend(() => {
+      if (ended) return Effect.void
+      started.stop()
+      return Effect.promise(() => started.result).pipe(
+        Effect.timeoutOption(STOPPED),
+        Effect.asVoid,
+        Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+      )
+    }),
   }
 }
+
+/** How long a caller that leaves waits for its git to end, once stopped: git ends at once, so only a runner that never answers takes it. */
+const STOPPED = Duration.seconds(2)
 
 /** As much output as Althar reads from one git command. */
 const MAX_OUTPUT = 16 * 1024 * 1024
@@ -404,7 +421,9 @@ const runProcess = (
           running.result,
           Effect.sleep(Duration.millis(timeout)).pipe(Effect.andThen(Effect.sync(() => running.timeout(timeout)))),
         ),
-      (running) => Effect.sync(running.stop),
+      // A caller that leaves, as a scope closing does, waits for its git to have ended, not only to be told to: what closes
+      // the scope next may remove the folder git ran in. One that timed out has its answer already, and waits on nothing.
+      (running, exit) => (Exit.hasInterrupts(exit) ? running.stopped : Effect.sync(running.stop)),
     ),
   )
 
