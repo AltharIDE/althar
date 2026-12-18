@@ -103,6 +103,14 @@ export const Some: Story = {
   },
 }
 
+/** The reads haven't answered: card-shaped placeholders, never the empty state. */
+export const Loading: Story = {
+  args: { canvases: [], loading: true },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByText('No artifacts yet')).toBeNull()
+  },
+}
+
 /** A kind chosen, then words searched for, then sorted by name, and words that match nothing. */
 export const Narrowed: Story = {
   play: async ({ canvasElement }) => {
