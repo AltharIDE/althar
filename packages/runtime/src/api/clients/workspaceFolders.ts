@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
-import { readFile, realpath, statfs } from 'node:fs/promises'
+import { readFile, realpath, stat, statfs } from 'node:fs/promises'
 import { cpus, release, totalmem } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import type { WorkspaceFolders, Machine } from '@althar/contracts'
 import { Effect } from 'effect'
+
+import { NotFound } from '../../kit/errors/errors'
 
 import type { GrantKind } from '../../workspace/projects/folders'
 import { git } from '../../kit/git/git'
@@ -66,6 +68,26 @@ export const workspaceFolders = (
     } satisfies WorkspaceFolders
   })
 }
+
+/**
+ * A folder the person chose on another computer that reaches this one's disk, by its path here: a WSL distro's, picked
+ * through Windows. Granted as a folder chosen is, as the disk has it, where it is a folder; refused as not found otherwise,
+ * so a path says nothing of what else is there.
+ */
+export const grantedFolder = (allow: (path: string) => Effect.Effect<string>, path: string, given: string) =>
+  Effect.gen(function* () {
+    const missing = new NotFound({ kind: 'folder', id: path })
+    if (!isAbsolute(path)) return yield* missing
+    const at = yield* Effect.promise(() =>
+      realpath(path).then(
+        async (real) => ((await stat(real)).isDirectory() ? real : null),
+        () => null,
+      ),
+    )
+    if (at === null) return yield* missing
+    const home = yield* Effect.promise(() => realpath(given).catch(() => given))
+    return { grant: yield* allow(at), where: shownAt(at, home) }
+  })
 
 /** The system's own name for itself: os-release's on Linux (Ubuntu 24.04.1 LTS), the product's on a Mac. */
 const systemName = (platform: NodeJS.Platform): Effect.Effect<string> => {

@@ -4,7 +4,7 @@ import type { DeviceKey } from '@althar/transport-node'
 import { HttpsWorkspaceTarget } from '@althar/contracts'
 import { Effect, Option } from 'effect'
 
-import type { RemoteWorkspace, SshWorkspaceTarget } from '../../workspaces/workspaces'
+import type { RemoteWorkspace, SetupTarget } from '../../workspaces/workspaces'
 import type { HostStatus } from './controller'
 
 export interface WorkspaceProcess {
@@ -48,7 +48,7 @@ export const relayedDials = () => {
   }
 }
 
-/** One SSH process owner per window, independent of the local runtime's lifecycle. */
+/** One process owner per window, over SSH, the network or WSL, independent of the local runtime's lifecycle. */
 export const connectWorkspaceProcess = (
   fork: ForkWorkspaceProcess,
   workspace: RemoteWorkspace,
@@ -176,7 +176,7 @@ const requestWorkspaceProcess = <A>(
     }
   })
 
-export const inspectWorkspaceProcess = (fork: ForkWorkspaceProcess, target: SshWorkspaceTarget, signal: AbortSignal): Promise<HostStatus> =>
+export const inspectWorkspaceProcess = (fork: ForkWorkspaceProcess, target: SetupTarget, signal: AbortSignal): Promise<HostStatus> =>
   requestWorkspaceProcess(
     fork,
     { type: 'inspect', target },

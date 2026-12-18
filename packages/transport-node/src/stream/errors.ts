@@ -12,6 +12,9 @@ export const TransportReason = Schema.Literals([
   'SshUnavailable',
   'SshHostKeyRejected',
   'SshAuthenticationFailed',
+  'WslNotInstalled',
+  'WslWontStart',
+  'WslDistroMissing',
 ])
 export class TransportError extends Schema.TaggedError<TransportError>()('TransportError', {
   reason: TransportReason,
