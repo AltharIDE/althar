@@ -23,14 +23,16 @@ const setup = async () => {
   })
   const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
   const services = servicesFor(client, host)
-  const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+  const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
   render(
     <ServicesProvider value={services}>
       <RouterProvider router={router} />
     </ServicesProvider>,
   )
   await screen.findByRole('complementary', { name: 'Projects' })
-  return { router, open: (threadId: string, asked: boolean) => act(() => open(threadId, asked)) }
+  // There once the thread's reads have landed and it shows: what the router loads lands within the test, not after it.
+  const at = (path: string) => vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(path))
+  return { router, at, open: (threadId: string, asked: boolean) => act(() => open(threadId, asked)) }
 }
 
 describe('a prompt a thread raises', () => {
@@ -46,22 +48,22 @@ describe('a prompt a thread raises', () => {
 
   it('goes to the thread when no window shows that aside, so the prompt is seen', async () => {
     stops.push(showingAside('th2'))
-    const { router, open } = await setup()
+    const { at, open } = await setup()
     open('th1', true)
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/threads/th1'))
+    await at('/threads/th1')
   })
 
   it('goes to the thread once its aside is no longer shown', async () => {
     showingAside('th1')()
-    const { router, open } = await setup()
+    const { at, open } = await setup()
     open('th1', true)
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/threads/th1'))
+    await at('/threads/th1')
   })
 
   it('still opens a thread the person clicked a notification of', async () => {
     stops.push(showingAside('th1'))
-    const { router, open } = await setup()
+    const { at, open } = await setup()
     open('th1', false)
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/threads/th1'))
+    await at('/threads/th1')
   })
 })

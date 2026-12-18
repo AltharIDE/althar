@@ -4,13 +4,13 @@
 const pairPhone = {
   /** The QR's name, read out. */
   qr: 'Pairing code',
-  tooLong: 'This home’s code is too long for a QR. Paste it in Althar on your phone instead.',
+  tooLong: 'This workspace’s code is too long for a QR. Paste it in Althar on your phone instead.',
   letIn: (home: string) => `Let phones in to ${home}`,
   letInNote: 'Phones on the same Wi-Fi reach it while this Mac is awake. Each one pairs with a code from here before it can open anything.',
   letInPress: 'Let phones in',
   shutOut: 'Stop letting phones in',
   closed: (home: string) => `${home} doesn’t take phones yet`,
-  closedNote: 'A phone reaches a home over HTTPS. Run this on it, restart its host, and the code shows here.',
+  closedNote: 'A phone reaches a workspace over HTTPS. Run this on it, restart its host, and the code shows here.',
   failed: 'No code this time',
   tryAgain: 'Try again',
   paired: (phone: string) => `${phone} is paired`,
@@ -28,7 +28,7 @@ const pairPhone = {
   paste: 'Or paste the code in Althar on your phone',
 }
 
-/** The phones a home has paired. */
+/** The phones a workspace has paired. */
 const phoneList = {
   /** The tile that pairs the first, and what a phone is for. */
   pair: 'Pair a phone',

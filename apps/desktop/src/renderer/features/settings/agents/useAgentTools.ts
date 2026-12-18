@@ -67,7 +67,7 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
 
   // What of the person's own setup their agents load: read again each time the skills or the agents open, so a file
   // they fixed shows fixed. The runtime asks the agents themselves at most every few minutes, off the thread that
-  // answers; what was there shows meanwhile, and the marks change once it is back. A home from before it has no check.
+  // answers; what was there shows meanwhile, and the marks change once it is back. A workspace from before it has no check.
   const setupChecked = useRef(false)
   useEffect(() => {
     if (options.setup !== true || !enabled || setupChecked.current || !canCall(client, 'CheckSetup')) return

@@ -1,0 +1,151 @@
+.line {
+  display: block;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--t-3);
+}
+/* as wide as its words, so only they answer the pointer; as tall as a target must be */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  color: var(--t-3);
+  text-align: left;
+  transition: color var(--fast) var(--ease);
+}
+/* it doesn't open: the same line, wrapping where it must */
+.plain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-height: 24px;
+}
+.plain > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.words {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* short of room, what is over gives way first */
+.words ~ .now {
+  flex-shrink: 0.2;
+}
+.chevron {
+  flex: none;
+  color: var(--t-4);
+  transition:
+    color var(--fast) var(--ease),
+    transform var(--fold) var(--ease-fold);
+}
+[data-state='open'] > :is(.head, .row) > .chevron {
+  transform: rotate(90deg);
+}
+[data-state='open'] > .head {
+  color: var(--t-2);
+}
+:is(.head, .row):focus-visible {
+  border-radius: var(--r-sm);
+}
+
+/* opened to several: one list, its edge a border of its own, which nothing a row does can paint over */
+.rows {
+  margin: 6px 0 2px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--n-1);
+  list-style: none;
+}
+.rows > li + li {
+  border-top: 1px solid var(--line);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  color: var(--t-2);
+  text-align: left;
+}
+/* a tint of the ink over the list's own paper, past the shade of the page behind: that shade would read as a hole in the list */
+.opens {
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+[data-state='open'] > .row {
+  color: var(--t-1);
+}
+/* its ring stays inside the list, which clips */
+.row:focus-visible {
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+.when {
+  flex: none;
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 11.5px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+.body {
+  padding: 0 12px 10px;
+}
+
+/* opened to one: down a hairline, as a turn's work is */
+.detail {
+  margin: 4px 0 2px 5px;
+  padding: 2px 0 2px 12px;
+  box-shadow: -1px 0 0 var(--line-2);
+}
+
+.line a {
+  color: var(--t-2);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .head:hover {
+    color: var(--t-1);
+  }
+  .opens:hover {
+    background-color: color-mix(in srgb, var(--t-1) 6%, transparent);
+    color: var(--t-1);
+  }
+  :is(.head, .opens):hover > .chevron {
+    color: var(--t-2);
+  }
+  .line a:hover {
+    text-decoration: underline;
+  }
+}
+/* pressed, it answers before it has opened */
+.head:active {
+  color: var(--t-1);
+}
+.opens:active {
+  background-color: color-mix(in srgb, var(--t-1) 10%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .head,
+  .opens,
+  .chevron {
+    transition: none;
+  }
+}

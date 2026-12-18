@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { canvasFileUrl, fileAsked, fileUrl } from '../../../src/main/files/fileAddress'
 import { PHOTO_BYTES, rangeOf, serveFile } from '../../../src/main/files/serveFile'
-import type { FileNamed, PieceWanted } from '../../../src/main/homes/pictures'
+import type { FileNamed, PieceWanted } from '../../../src/main/workspaces/pictures'
 
 /*
  * A file a thread shows, served to the window's viewer from its home a piece
@@ -14,7 +14,7 @@ import type { FileNamed, PieceWanted } from '../../../src/main/homes/pictures'
 const THREAD = `thr_${'a'.repeat(32)}`
 const CANVAS = `cnv_${'b'.repeat(32)}`
 
-/** A home with one file of these bytes, saying what it was asked. */
+/** A workspace with one file of these bytes, saying what it was asked. */
 const home = (bytes: Uint8Array, version: (asked: number) => string = () => 'one') => {
   const asked: Array<PieceWanted & { readonly file: FileNamed }> = []
   const read = vi.fn(async (file: FileNamed, wanted: PieceWanted) => {
@@ -158,7 +158,7 @@ describe('serving a file', () => {
     const coded = (code: ApiError['code']) => new ApiError({ reason: 'x', message: 'x', code })
     expect((await failing(coded({ _tag: 'NotFound' }))).status).toBe(404)
     expect((await failing(coded({ _tag: 'DocumentRefused', why: 'too_large' }))).status).toBe(413)
-    expect((await failing(new Error('No window is connected to this home.'))).status).toBe(502)
+    expect((await failing(new Error('No window is connected to this workspace.'))).status).toBe(502)
     const serve = serveFile(home(LONG).read, async () => null)
     expect((await serve(get('althar-file://thread/x/y'))).status).toBe(404)
     expect((await serve(new Request(fileUrl({ threadId: THREAD, path: 'a.pdf' }), { method: 'POST' }))).status).toBe(404)

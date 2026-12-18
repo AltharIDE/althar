@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    // What every client runs it in: the web's globals, as the window and the phone have them, and none of Node's.
+    "lib": ["ES2023", "DOM"],
+    "types": []
+  },
+  "include": ["."]
+}

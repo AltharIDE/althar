@@ -11,7 +11,7 @@ const w = words.app.settings.setting
 
 export const text = {
   ...w,
-  /** Under Phones, in a window that may not pair one with its home (one paired over the network): where it's done, as the home says. */
+  /** Under Phones, in a window that may not pair one with its workspace (one paired over the network): where it's done, as the workspace says. */
   phonesElsewhere: codeWords({ _tag: 'Forbidden', why: 'admin' }),
   kbd: modKey(','),
   allKbd: chord(keys.mod, keys.shift, ','),

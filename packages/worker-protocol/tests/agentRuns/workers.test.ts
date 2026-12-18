@@ -10,7 +10,7 @@ import {
   current,
   ended,
   home,
-  homeId,
+  workspaceId,
   kinds,
   last,
   memoryLedger,
@@ -21,8 +21,8 @@ import {
 } from './worker.ts'
 
 /*
- * A worker as its home's pool knows it: its stream opens with a hello that says what it runs and what it is, the home
- * answers, lists it for the projects it may work on, and hears from it every few seconds. A hello the home can't trust,
+ * A worker as its home's pool knows it: its stream opens with a hello that says what it runs and what it is, the workspace
+ * answers, lists it for the projects it may work on, and hears from it every few seconds. A hello the workspace can't trust,
  * from a certificate it didn't enroll or with words it can't keep, ends the stream with why; nothing else does.
  */
 
@@ -45,7 +45,7 @@ describe('a worker’s hello', () => {
       updatesOnRequest: true,
     })
     // Its runs have no lease: they're its own.
-    expect(last(call, 'hello').value).toMatchObject({ homeId, workerId, version: 2, leaseMs: 0, keepsHelpers: true })
+    expect(last(call, 'hello').value).toMatchObject({ homeId: workspaceId, workerId, version: 2, leaseMs: 0, keepsHelpers: true })
     expect(connections).toEqual([['connected', workerId]])
     expect(pool.list(projectId)).toEqual([
       {
@@ -77,7 +77,7 @@ describe('a worker’s hello', () => {
     expect(ended(call)).toEqual([])
   })
 
-  it('offers a worker its home set up for any project the home grants it', () => {
+  it('offers a worker its home set up for any project the workspace grants it', () => {
     const { pool } = home({ permits: (_worker, project) => project === otherProject })
     connect(pool, { anyProject: true, capabilities: [{ projectId: ANY_PROJECT, providerId: 'codex' }] })
     expect(pool.list(otherProject).map((one) => one.capabilities)).toEqual([[expect.objectContaining({ projectId: otherProject })]])
@@ -91,13 +91,13 @@ describe('a worker’s hello', () => {
     expect(pool.list(projectId)[0]).not.toHaveProperty('capacity')
   })
 
-  it('says an older worker whose account another home holds is busy, for its lease', () => {
+  it('says an older worker whose account another workspace holds is busy, for its lease', () => {
     const { pool } = home()
     connect(pool, { capacity: { ...capacity, accountReserved: true } })
     expect(pool.list(projectId)[0]?.busy).toBe(true)
   })
 
-  it('is refused for what the home can’t trust, saying why', () => {
+  it('is refused for what the workspace can’t trust, saying why', () => {
     const refused = (hello: Hello, enrolled: () => string | undefined = () => workerId) => {
       const { pool, connections } = home()
       const call = connect(pool, hello, enrolled)
@@ -109,8 +109,8 @@ describe('a worker’s hello', () => {
     const invalid = [{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid agent capabilities.' }]
     expect(refused({}, () => undefined)).toEqual([{ code: status.UNAUTHENTICATED, message: 'The worker certificate is not enrolled.' }])
     expect(refused({ workerId: `wrk_${'8'.repeat(32)}` })).toEqual(identity)
-    // A worker ahead of its home is told the home is the one to update (versions.test.ts says the rest).
-    expect(refused({ version: 3 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
+    // A worker ahead of its home is told the workspace is the one to update (versions.test.ts says the rest).
+    expect(refused({ version: 3 })).toEqual([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.workspace }])
     // From version 2 it names its connection, as no older one does.
     expect(refused({ ...current, connectionId: 'wcn_1' })).toEqual(invalid)
     expect(refused({ connectionId })).toEqual(invalid)
@@ -153,7 +153,7 @@ describe('a worker’s hello', () => {
   it('must come first', () => {
     const { pool } = home()
     const call = new Call()
-    pool.connect(call as never, homeId, () => workerId)
+    pool.connect(call as never, workspaceId, () => workerId)
     send(call, { case: 'heartbeat', value: { sequence: 1 } })
     expect(ended(call)).toEqual([{ code: status.PERMISSION_DENIED, message: 'The worker identity did not match.' }])
   })
@@ -210,18 +210,18 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.wantedAgents).toEqual(['codex', 'claude-code'])
   })
 
-  it('tells every worker the home’s names at the relay, in order, each once, and only names of the relay’s form', () => {
+  it('tells every worker the workspace’s names at the relay, in order, each once, and only names of the relay’s form', () => {
     const { pool } = home()
     const name = (n: number) => `w-${n.toString(16).padStart(32, '0')}.eu.relay.example`
     const tooLong = `w-${'a'.repeat(32)}.eu.${`${'b'.repeat(60)}.`.repeat(4)}example`
     pool.relayNames([name(1), name(1), 'w-not-a-home.eu.relay.example', tooLong, ...Array.from({ length: 9 }, (_, n) => name(n + 2))])
-    // A worker at work on one project hears them too: any stream may be the one that loses the home's own addresses.
+    // A worker at work on one project hears them too: any stream may be the one that loses the workspace's own addresses.
     const call = connect(pool)
     send(call, { case: 'heartbeat', value: { sequence: 1 } })
     expect(last(call, 'heartbeat').value.relayNames).toEqual(Array.from({ length: 8 }, (_, n) => name(n + 1)))
   })
 
-  it('tells every worker where the home may be reached now, each address once and only an address, read again in a while', () => {
+  it('tells every worker where the workspace may be reached now, each address once and only an address, read again in a while', () => {
     const { pool } = home()
     let addresses = ['192.168.1.2:6770', '192.168.1.2:6770', 'not/an address:1', '[2a02:6b6f:e3be::1]:6770', 'studio.local:6770']
     let reads = 0
@@ -283,7 +283,7 @@ describe('a worker’s stream', () => {
     try {
       const { pool, connections } = home()
       const run = connect(pool, { sideBySide: true })
-      // A run's stream ended by the home's refusal, as a request of it that timed out did: the worker opens another at once.
+      // A run's stream ended by the workspace's refusal, as a request of it that timed out did: the worker opens another at once.
       run.emit('close')
       expect(pool.connected()).toEqual([])
       vi.advanceTimersByTime(1_000)

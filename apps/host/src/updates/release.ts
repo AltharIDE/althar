@@ -31,7 +31,7 @@ export const ReleaseManifest = Schema.Struct({
   archive: Schema.Struct({ url: Schema.String, sha256: Hash, bytes: Natural.check(Schema.isLessThanOrEqualTo(MAX_ARCHIVE_BYTES)) }),
   unpackedBytes: Natural.check(Schema.isLessThanOrEqualTo(MAX_UNPACKED_BYTES)),
   files: Natural.check(Schema.isLessThanOrEqualTo(50_000)),
-  /** What it is: a home's release, or a worker's own. A manifest from before workers had their own is a home's. */
+  /** What it is: a workspace's release, or a worker's own. A manifest from before workers had their own is a workspace's. */
   product: Schema.optional(Schema.Literals(['host', 'worker'])),
   /**
    * A worker's release without the agents' own programs, which come on first use (docs/plans/agents-on-first-use.md):
@@ -40,8 +40,8 @@ export const ReleaseManifest = Schema.Struct({
    */
   base: Schema.optional(Schema.Struct(Counted)),
   /**
-   * The protocol a worker's release speaks to its home (`@althar/worker-protocol`'s `WORKER_PROTOCOL_VERSION`): a worker's
-   * updater takes none past the one its home speaks, which would refuse it. None in a manifest from before it was said.
+   * The protocol a worker's release speaks to its workspace (`@althar/worker-protocol`'s `WORKER_PROTOCOL_VERSION`): a worker's
+   * updater takes none past the one its workspace speaks, which would refuse it. None in a manifest from before it was said.
    */
   workerProtocol: Schema.optional(Natural),
 })
@@ -101,10 +101,10 @@ export interface ReleasePolicy {
   readonly arch: 'x64' | 'arm64'
   readonly minimumSequence: number
   readonly installedVersion: string
-  /** What it must be: a home's release unless said. */
+  /** What it must be: a workspace's release unless said. */
   readonly product?: 'host' | 'worker'
   /**
-   * The same release may do: a worker installed from a home's release moving to the worker's own of that release, signed
+   * The same release may do: a worker installed from a workspace's release moving to the worker's own of that release, signed
    * in the same run, so with the same sequence and version.
    */
   readonly sameRelease?: boolean

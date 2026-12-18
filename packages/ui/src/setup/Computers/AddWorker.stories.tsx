@@ -11,7 +11,7 @@ function Held(props: Partial<AddWorkerDialogProps>) {
   const [address, setAddress] = useState(props.address ?? '')
   return (
     <AddWorkerDialog
-      home="This Mac"
+      workspace="This Mac"
       setup={null}
       code={null}
       onAdd={fn()}
@@ -38,7 +38,7 @@ type Story = StoryObj<typeof meta>
 
 const RUNNING = { name: 'build-box', phase: 'running' as const }
 
-/** An SSH address, as for a home: Althar installs the worker there. */
+/** An SSH address, as for a workspace: Althar installs the worker there. */
 export const OverSsh: Story = {
   args: { onAdd: fn() },
   play: async ({ canvasElement, args }) => {
@@ -74,16 +74,16 @@ export const StartedWaiting: Story = {
   },
 }
 
-/** Not connected a while after starting: the worker is asked over SSH whether it reaches its home. */
+/** Not connected a while after starting: the worker is asked over SSH whether it reaches its workspace. */
 export const CheckingTheWayBack: Story = {
   args: { setup: { ...RUNNING, phase: 'done', at: 6, connect: { reaching: true } } },
 }
 
 /**
- * It can't reach its home: the last step fails there, rather than ending done, with what the worker found, the likelier
+ * It can't reach its workspace: the last step fails there, rather than ending done, with what the worker found, the likelier
  * fix first, what it tried folded away; Check again, and it stays added.
  */
-export const CantReachItsHome: Story = {
+export const CantReachItsWorkspace: Story = {
   args: {
     setup: {
       ...RUNNING,
@@ -104,7 +104,7 @@ export const CantReachItsHome: Story = {
     await expect(args.onReach).toHaveBeenCalled()
   },
 }
-export const CantReachItsHomeDark: Story = { ...CantReachItsHome, play: undefined, globals: { theme: 'dark' } }
+export const CantReachItsWorkspaceDark: Story = { ...CantReachItsWorkspace, play: undefined, globals: { theme: 'dark' } }
 
 /** Checked: its sandbox started and its agents did, so it can run a task; waiting for it to connect, its last step. */
 export const Checked: Story = {
@@ -245,7 +245,7 @@ export const WithACode: Story = {
 }
 
 /**
- * Nothing has used the code in a while: the ways a machine reaches its home, quiet, as nothing is known wrong yet. The
+ * Nothing has used the code in a while: the ways a machine reaches its workspace, quiet, as nothing is known wrong yet. The
  * line itself says on the machine why, where it can't.
  */
 export const CodeNotUsedYet: Story = {

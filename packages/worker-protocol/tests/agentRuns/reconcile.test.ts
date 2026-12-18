@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto'
 import { status } from '@grpc/grpc-js'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { BringingHome, WorkerBrought } from '../../src/agentRuns/agentBrought.ts'
+import type { BringingBack, WorkerBrought } from '../../src/agentRuns/agentBrought.ts'
 import type { AgentRunLedger } from '../../src/agentRuns/agentRuns.ts'
 import { AgentRunOutcome } from '../../src/index.ts'
-import { connect, ended, home, last, projectId, send, workspaceId, type Call } from './worker.ts'
+import { connect, ended, home, last, projectId, send, folderId, type Call } from './worker.ts'
 
 /*
- * A run the worker came back without, as its home reconciles it: where the home kept what it last took of the run's
+ * A run the worker came back without, as its home reconciles it: where the workspace kept what it last took of the run's
  * folder, the worker sends what the folder holds since, and its end is recorded, so the folder goes, only once all of it
  * landed. A worker that doesn't say it sends that is asked for nothing; one whose project no longer grants it the run
  * lands nothing, its stop recorded all the same.
@@ -19,23 +19,23 @@ const base = 'a'.repeat(40)
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
 const patch = Buffer.from('diff --git a/notes.md b/notes.md\n')
 
-/** A home that kept the run's folder, asking for its one checkout, and what each try handed it. */
+/** A workspace that kept the run's folder, asking for its one checkout, and what each try handed it. */
 const reconciling = (
   given: Partial<AgentRunLedger> = {},
   lands: (brought: WorkerBrought, permitted?: () => boolean) => boolean = (brought) => brought.kind === 'whole',
-  asks: (bringing: BringingHome) => Promise<BringingHome | undefined> | BringingHome | undefined = (bringing) => bringing,
+  asks: (bringing: BringingBack) => Promise<BringingBack | undefined> | BringingBack | undefined = (bringing) => bringing,
 ) => {
   const memory = home(given)
-  memory.outstanding.push({ projectId, providerId: 'codex', workspaceId, runId })
+  memory.outstanding.push({ projectId, providerId: 'codex', folderId, runId })
   const taken: Array<WorkerBrought['kind']> = []
   const lost: Array<string> = []
   memory.pool.keepRuns({
     wants: () => undefined,
     taken: () => undefined,
     lost: (_worker, run) => void lost.push(run),
-    bringHome: () =>
+    bringBack: () =>
       asks({
-        asked: [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+        asked: [{ folderId: '', directory: '', baseTree: base, baseHead: base }],
         take: async (brought, permitted) => {
           taken.push(brought.kind)
           return lands(brought, permitted)
@@ -65,7 +65,7 @@ const snapshot = (call: Call) =>
 const exit = (call: Call) => send(call, { case: 'exit', value: { runId, outcome: AgentRunOutcome.STOPPED } })
 
 describe('a run its worker came back without', () => {
-  it('has what its folder holds since the home’s last checkpoint come home before its end is recorded', async () => {
+  it('has what its folder holds since the workspace’s last checkpoint come back before its end is recorded', async () => {
     const { pool, finished, taken } = reconciling()
     const call = connect(pool, { bringsHome: true })
     expect(last(call, 'reconcile').value.checkouts).toMatchObject([{ baseTree: base, baseHead: base }])
@@ -88,7 +88,7 @@ describe('a run its worker came back without', () => {
     }
   })
 
-  it('asks a worker that doesn’t say it sends its folder home for nothing, its end recorded as it says it', () => {
+  it('asks a worker that doesn’t say it sends its folder back for nothing, its end recorded as it says it', () => {
     const { pool, finished, taken } = reconciling()
     const call = connect(pool)
     expect(last(call, 'reconcile').value.checkouts).toEqual([])
@@ -121,11 +121,13 @@ describe('a run its worker came back without', () => {
     const { pool, finished } = reconciling()
     const call = connect(pool, { bringsHome: true })
     send(call, { case: 'fileListing', value: { file: { runId, fileId: `wfl_${'9'.repeat(32)}` } } })
-    expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent changes of its run the home didn’t ask for.' }])
+    expect(ended(call)).toEqual([
+      { code: status.INVALID_ARGUMENT, message: 'The worker sent changes of its run the workspace didn’t ask for.' },
+    ])
     expect(finished).toEqual([])
   })
 
-  it('is asked once the home knows where its copy stands, and again later where it couldn’t read that', async () => {
+  it('is asked once the workspace knows where its copy stands, and again later where it couldn’t read that', async () => {
     const later = reconciling({}, undefined, (bringing) => Promise.resolve(bringing))
     const call = connect(later.pool, { bringsHome: true })
     await vi.waitFor(() => expect(last(call, 'reconcile').value.checkouts).toHaveLength(1))
@@ -136,7 +138,7 @@ describe('a run its worker came back without', () => {
       expect(ended(second)).toEqual([
         {
           code: status.UNAVAILABLE,
-          message: 'The home couldn’t read what it has of the task’s folder: it asks again as the worker comes back.',
+          message: 'The workspace couldn’t read what it has of the task’s folder: it asks again as the worker comes back.',
         },
       ]),
     )

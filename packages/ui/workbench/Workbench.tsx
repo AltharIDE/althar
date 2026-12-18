@@ -13,7 +13,7 @@ import s from './workbench.module.css'
 /*
  * The prototype's page: the window, and a bar at its foot that swaps the
  * three directions in place (A, B, C, or 1, 2, 3), with the crowded case
- * (m), the narrowest window (n) and the window on a home (h). Its address
+ * (m), the narrowest window (n) and the window on a workspace (h). Its address
  * says the same (`?d=B&m=1&n=1&on=runner-1&menu=1`), so a screenshot is
  * taken of a state by its address; `shot=1` leaves the bar out.
  */
@@ -22,7 +22,7 @@ type Direction = 'A' | 'B' | 'C'
 
 const ABOUT: Readonly<Record<Direction, string>> = {
   A: 'Switch in place: one switcher at the start of the bar; a computer at a time, each with its own tabs.',
-  B: 'Every home in one window: every computer’s projects side by side, each on a home marked on its tab.',
+  B: 'Every workspace in one window: every computer’s projects side by side, each on a workspace marked on its tab.',
   C: 'Computers as tab groups: each computer’s Home tab, then its projects; its Home tab again folds them away.',
 }
 
@@ -100,14 +100,14 @@ export function Workbench() {
             label="Direction"
             options={[
               { value: 'A', label: 'A  Switch in place', kbd: 'A' },
-              { value: 'B', label: 'B  Every home', kbd: 'B' },
+              { value: 'B', label: 'B  Every workspace', kbd: 'B' },
               { value: 'C', label: 'C  Tab groups', kbd: 'C' },
             ]}
             value={direction}
             onChange={setDirection}
           />
           <span className={s.about}>{ABOUT[direction]}</span>
-          <Toggle label="On a home" kbd="H" checked={here !== 'here'} onChange={(to) => setOn(to ? 'runner-1' : 'here')} />
+          <Toggle label="On a workspace" kbd="H" checked={here !== 'here'} onChange={(to) => setOn(to ? 'runner-1' : 'here')} />
           <Toggle label="Crowded" kbd="M" checked={crowded} onChange={setCrowded} />
           <Toggle label="Narrow" kbd="N" checked={narrow} onChange={setNarrow} />
         </footer>

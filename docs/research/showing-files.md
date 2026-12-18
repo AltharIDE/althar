@@ -49,7 +49,7 @@ Each engine alone, in a window of its own: until the first page shows, and the m
 | PowerPoint, 25 slides | 0.26 s | |
 | PowerPoint, 34 slides, 28 MB | 0.78 s | +0.38 GB |
 
-In the finished app, from the press on View, with the panel opening and the file read from the home. Twice each, the engine's first load in the first:
+In the finished app, from the press on View, with the panel opening and the file read from the workspace. Twice each, the engine's first load in the first:
 
 | File | First | Again | Memory while open, first and again |
 | --- | ---: | ---: | ---: |

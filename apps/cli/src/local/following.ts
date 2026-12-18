@@ -1,4 +1,12 @@
-import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
+import {
+  type FeedPosition,
+  type FeedPositions,
+  type HeardEvent,
+  isKnownEvent,
+  refusedAs,
+  type ThreadSnapshot,
+  type WatchEvent,
+} from '@althar/contracts'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
 
 import type { Printer } from '../terminal/printer'
@@ -160,26 +168,37 @@ export const inOrder = (
 export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30), steady: Duration.seconds(30) }
 
 /**
- * The thread watched from `since`, told step by step: a change to it as a change, the rest as heard. A watch that breaks,
- * or ends, is watched again from the last change it heard, so nothing in between is missed, after a pause that doubles
- * while it keeps breaking. It is back once it hears a change, or stays up a while: a watch replays what is being drafted as
- * it starts, which says nothing of whether the changes come. The person is told once that it broke, and once it is back.
+ * The thread watched from `from`, where it was read in each of the workspace's logs, told step by step: a change to it as a
+ * change, the rest as heard; and as a change too, a log the workspace can't go on with from where the watch stood
+ * (`SnapshotRequired`), or one that went on without it, as anything of the thread may have been missed there. A watch
+ * that breaks, or ends, is watched again from the last change it heard in each log, so nothing in between is missed,
+ * after a pause that doubles while it keeps breaking. It is back once it hears a change, or stays up a while: a watch
+ * replays what is being drafted as it starts, which says nothing of whether the changes come. The person is told once
+ * that it broke, and once it is back. A watch the workspace refuses whole, none of its places the workspace's now (its store
+ * replaced, or another workspace there), is watched again from where each log stands as `afresh` reads it, and the thread read
+ * again: at once the first time, and after the pause where the workspace refuses those too.
  */
 export const watching = (
-  watch: (since: number) => Stream.Stream<HeardEvent, unknown>,
-  since: number,
+  watch: (from: FeedPositions) => Stream.Stream<HeardEvent, unknown>,
+  from: FeedPositions,
+  afresh: Effect.Effect<FeedPositions, unknown>,
   threadId: string,
   tell: (step: Step) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
   pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration; readonly steady: Duration.Duration } = REWATCH,
 ) =>
   Effect.gen(function* () {
-    let cursor = since
+    // Each log's place, the workspace's own among them.
+    const places = new Map<string, FeedPosition>(from.logs.map((place) => [place.log, place]))
+    let workspaceId = from.workspaceId
     let pause = pauses.first
     let broken = false
+    // Whether the places were read afresh since the watch was last back.
+    let refreshed = false
     /** The watch is back: the next break waits the least again, and the person hears it, if they heard it broke. */
     const back = () => {
       pause = pauses.first
+      refreshed = false
       if (!broken) return
       broken = false
       tell({ _tag: 'Said', text: '● Watching the thread again.' })
@@ -187,21 +206,43 @@ export const watching = (
     for (;;) {
       const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
-        watch(cursor).pipe(
+        watch({ workspaceId, logs: [...places.values()] }).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
+              if (event._tag === 'SnapshotRequired') {
+                if (event.position === null) places.delete(event.log)
+                else places.set(event.log, event.position)
+                tell({ _tag: 'Changed' })
+              } else if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
               else {
                 back()
-                cursor = event.cursor
-                if (event.threadId === threadId) tell({ _tag: 'Changed' })
+                const held = places.get(event.log)
+                if (held !== undefined && event.sequence <= held.sequence) return
+                places.set(event.log, { log: event.log, sequence: event.sequence, checkpoint: event.checkpoint })
+                // A log that went on without the watch may have said anything of the thread. One it held no place in
+                // begins here: a project made meanwhile, from its start, or an archived one's, which the workspace only follows.
+                const skipped = held !== undefined && event.sequence > held.sequence + 1
+                if (event.threadId === threadId || skipped) tell({ _tag: 'Changed' })
               }
             }),
           ),
         ),
       )
       yield* Fiber.interrupt(steady)
+      if (Exit.isFailure(exit) && refusedAs(Cause.squash(exit.cause), 'SnapshotRequired')) {
+        const read = yield* Effect.exit(afresh)
+        if (Exit.isSuccess(read)) {
+          workspaceId = read.value.workspaceId
+          places.clear()
+          for (const place of read.value.logs) places.set(place.log, place)
+          tell({ _tag: 'Changed' })
+          if (!refreshed) {
+            refreshed = true
+            continue
+          }
+        }
+      }
       if (!broken) {
         broken = true
         const why = Exit.isFailure(exit) ? failed(exit.cause) : 'it ended'

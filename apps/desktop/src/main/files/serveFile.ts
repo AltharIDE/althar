@@ -1,6 +1,6 @@
 import { FILE_PIECE, type FilePiece, refusedAs } from '@althar/contracts'
 
-import type { FileNamed, PieceWanted } from '../homes/pictures'
+import type { FileNamed, PieceWanted } from '../workspaces/pictures'
 import { fileAsked } from './fileAddress'
 
 /*
@@ -11,7 +11,7 @@ import { fileAsked } from './fileAddress'
  * from its name and is never a page: nothing served here runs in the window.
  */
 
-/** A piece of a file's bytes, from the window's home; failing with the home's own error. */
+/** A piece of a file's bytes, from the window's workspace; failing with the workspace's own error. */
 export type ReadPiece = (file: FileNamed, wanted: PieceWanted, signal: AbortSignal) => Promise<FilePiece>
 
 /** Makes a JPEG of a photo only the system can read; null where this computer can't. */
@@ -58,7 +58,7 @@ const HEADERS = {
 
 const refusal = (status: number) => new Response(null, { status, headers: HEADERS })
 
-/** Why a home gave nothing, as a status the viewer says in words: not there, too large to read, or not to be reached. */
+/** Why a workspace gave nothing, as a status the viewer says in words: not there, too large to read, or not to be reached. */
 const statusOf = (error: unknown) => (refusedAs(error, 'NotFound') ? 404 : refusedAs(error, 'DocumentRefused') ? 413 : 502)
 
 /** The bytes a range asks for, of a file `size` long: null for none asked, 'none' where the file has none of them. */

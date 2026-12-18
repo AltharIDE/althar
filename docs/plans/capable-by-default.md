@@ -38,11 +38,11 @@ inferred; where a file says otherwise than the docs, the file's is given.
 | Default | Full access (`agentPermissionDefault: 'full-access'`): Claude with `--dangerously-skip-permissions`, Codex with `--dangerously-bypass-approvals-and-sandbox` | Full access for every new thread (`docs/user/permission-modes.md`, `DEFAULT_RUNTIME_MODE`) | Asks for six kinds of thing by default; only Allow everything reduces that to what can't be undone |
 | Modes | Per agent: its own, Ask, Accept edits, Approve for me (Auto), Full access (its docs still say Yolo and Manual) | Supervised, Auto-accept edits, Auto, Full access, per thread; an admin can cap it (`maxRuntimeMode`) | Rules, judge, Allow everything |
 | Sandbox | None: "a worktree is an isolated checkout, not a security sandbox". Docker is experimental | None. A Docker pull request is open | OS sandbox for Claude leads: writes only the worktree, reads everything but secrets |
-| The person's MCP servers | Yes: Claude's user, project and local settings; Codex's `~/.codex` copied, its servers with it. The app can start an empty `.mcp.json`, not add a server | Yes, and its own server beside them. Claude threads set neither `settingSources` nor `strictMcpConfig` (`ClaudeAdapterV2.ts`, `makeClaudeQueryOptions`), and the Agent SDK it locks (0.3.316) loads every source when `settingSources` is omitted, in `~/.claude` unless the person picks another home; only its capabilities probe and its text generation run strict. Codex keeps its own config. Antigravity's are kept out | None, for every role (`strictMcpConfig`; switched off by name for Codex and OpenCode). Copilot, Kimi Code and Mistral Vibe load them already |
+| The person's MCP servers | Yes: Claude's user, project and local settings; Codex's `~/.codex` copied, its servers with it. The app can start an empty `.mcp.json`, not add a server | Yes, and its own server beside them. Claude threads set neither `settingSources` nor `strictMcpConfig` (`ClaudeAdapterV2.ts`, `makeClaudeQueryOptions`), and the Agent SDK it locks (0.3.316) loads every source when `settingSources` is omitted, in `~/.claude` unless the person picks another workspace; only its capabilities probe and its text generation run strict. Codex keeps its own config. Antigravity's are kept out | None, for every role (`strictMcpConfig`; switched off by name for Codex and OpenCode). Copilot, Kimi Code and Mistral Vibe load them already |
 | The person's skills and plugins | Yes | Yes, offered in the composer | What the person added from GitHub, task leads only, each off until turned on |
 | Code host | The app pushes, opens, stacks and merges pull requests; agents inherit the person's environment, `gh` and git's cached credentials included | The same: agents inherit the host's environment and open pull requests with `gh` themselves, which the app spots and links | No sign-in for agents; Althar's tools, reaching only the task's own pull request |
 | Someone else's PR | A worktree at its head, forks included | "Work on PR" (in its mobile app): a thread on its branch, at the thread's mode | Read-only copy, runs nothing, no skills or MCP, draft only |
-| A task's shape | A workspace links many pull requests and issues | A thread holds several pull requests and can move to a new worktree mid-thread | Three kinds with one-way paths between them |
+| A task's shape | A folder links many pull requests and issues | A thread holds several pull requests and can move to a new worktree mid-thread | Three kinds with one-way paths between them |
 
 Neither has a flow where an agent reviews a pull request and posts the
 review itself: in both, the person submits. Neither puts pictures in a PR
@@ -374,7 +374,7 @@ The remaining host-tool changes below build on it.
 
 > **Superseded** by
 > [a task is a conversation plus parts](../decisions/tasks.md#changing-parts)
-> where they differ. It has five parts, not three: Workspace, Checked by
+> where they differ. It has five parts, not three: Folder, Checked by
 > (who reviews the task's own work), Reviewing (the pull requests it
 > reviews, which this list puts in Outputs), Outputs and Access. Each
 > changes at any time, by the person, the lead or the coordinator, and
@@ -385,7 +385,7 @@ ADR-035 already reads a task's kind from what it has. The next step is
 letting it have any mix of parts, each added or dropped on the person's
 word. Then no kind needs a hand-written path to another.
 
-- **Workspace:** none, a read-only copy, or a worktree. Any can become the
+- **Folder:** none, a read-only copy, or a worktree. Any can become the
   next.
 - **Outputs:** any number of pull requests (opened, attached or reviewed),
   in one repository or several; drafted reviews; pictures and files.
@@ -404,7 +404,7 @@ This phase is the largest. It changes ADR-035, ADR-052 and the change sets
 model (`change_sets`, `repository_changes`), so it gets an ADR of its own:
 [a task is a conversation plus parts](../decisions/tasks.md#changing-parts),
 proposed on 8 November. It takes in phase 4: a review that runs code is a
-review whose workspace moved up. It also makes talking to a lead quick: a
+review whose folder moved up. It also makes talking to a lead quick: a
 message is a turn with no review, and a tweak is reviewed once, when the
 person ships it. And a task holds as many changes as it needs, each with
 its own branch, worktree and pull request. Once that ADR is accepted, all

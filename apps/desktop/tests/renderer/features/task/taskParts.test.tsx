@@ -69,7 +69,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client, fakeHost({ saveWorkerSnapshot }))
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: /^Worktree/ }))
-    // Where it works is the worker, not the home's copy of its folder.
+    // Where it works is the worker, not the workspace's copy of its folder.
     expect(popover.getByText('Linux worker 111111')).toBeTruthy()
     await userEvent.click(await popover.findByRole('button', { name: 'Copy to this Mac…' }))
     expect(saveWorkerSnapshot).toHaveBeenCalledWith({ projectId: base.project.id, taskId: base.task.id })
@@ -310,7 +310,7 @@ describe('a task’s parts', () => {
     await waitFor(() => expect(client.dropChange).toHaveBeenCalledWith({ taskId: base.task.id, change: 'spike' }))
   })
 
-  it('draws a step of a kind a newer home has as Althar’s own line, not a row it can’t stamp', async () => {
+  it('draws a step of a kind a newer workspace has as Althar’s own line, not a row it can’t stamp', async () => {
     const newer = items.notice(
       { source: 'runtime', title: 'Rebased · lanes', step: { kind: 'unknown', name: 'lanes', branch: 'althar/lanes', toward: null } },
       null,

@@ -39,7 +39,7 @@ describe('what a task works toward', () => {
     Effect.gen(function* () {
       const { taskId } = yield* task
       const sql = yield* SqlClient.SqlClient
-      const facts = sql<{ count: number }>`SELECT count(*) AS count FROM record_events WHERE type = 'workspace.toward_set'`
+      const facts = sql<{ count: number }>`SELECT count(*) AS count FROM record_events WHERE type = 'folder.toward_set'`
       yield* setToward(taskId, null)
       assert.strictEqual((yield* facts)[0]?.count, 0)
     }).pipe(Effect.provide(runtime())),
