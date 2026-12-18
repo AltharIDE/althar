@@ -1,10 +1,11 @@
 import { join } from 'node:path'
 
 import { NEW_PROJECT_DEFAULTS, type HomeEvent, type HomeSnapshot, type ProjectList, waitingIn } from '@althar/contracts'
-import { Clock, Deferred, Effect } from 'effect'
+import { Clock, Deferred, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { parse, text } from '../../connections/codeHosts/changeSnapshot'
+import { Sessions } from '../../sessions/sessions'
 import type { Queries } from './queries'
 import { callRows, callsIn } from './calls'
 import type { Cards } from './cards'
@@ -41,12 +42,29 @@ export const homeReads = (
   { homeTasks }: Cards,
 ) => {
   /**
+   * The tasks one of whose agents is at work now, as Althar's own state of them says (Sessions), which the store's rows don't:
+   * in a turn, or its next turn waiting for its account's usage limit to reset. A session gone, or one between turns waiting
+   * on the person, is none.
+   */
+  const tasksAtWork = Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const at = new Set<string>()
+    for (const session of yield* sessions.onTasks) {
+      if (at.has(session.taskId)) continue
+      if (session.turnRunning) at.add(session.taskId)
+      else if (Option.exists(yield* sessions.running(session.threadId), (running) => running.usageOut !== undefined)) at.add(session.taskId)
+    }
+    return [...at]
+  })
+
+  /**
    * Every project not archived, newest first: its work, its rules for accounts, and how much waits on the person in it. This
    * computer's place for chats with no project is none of the person's projects, so it isn't one of them (`computerPlace`).
    */
   const projects = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const at = yield* cursor
+    const atWork = JSON.stringify(yield* tasksAtWork)
     const rows = yield* sql<
       Omit<ProjectList['projects'][number], 'rotateAccounts' | 'onlyAccounts' | 'repositories' | 'worktrees' | 'yours'> & {
         readonly rotateAccounts: number
@@ -66,11 +84,16 @@ export const homeReads = (
           WHERE b.project_id = p.id AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid)) AS repositories,
         (SELECT count(*) FROM tasks t WHERE t.project_id = p.id) AS tasks,
         (SELECT count(*) FROM provider_sessions s WHERE s.project_id = p.id AND s.state IN (${sql.unsafe(live)})) AS running,
-        -- Its tasks under way, worked out from the store alone.
-        (SELECT count(*) FROM tasks k JOIN runs r ON r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
-          WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned') AND r.state = 'running'
-            AND EXISTS (SELECT 1 FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
-              WHERE e.run_id = r.id AND a.state IN ('admitted', 'running', 'held'))) AS working,
+        -- Its tasks at work: one of its agents in a turn, or waiting for its account's usage to reset (tasksAtWork), or a
+        -- step of its latest run held for a usage limit. Never a run that only says it runs: an idle chat or lead waiting on
+        -- the person, or a session that died or never answered, has no agent at work.
+        (SELECT count(*) FROM tasks k
+          WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned')
+            AND (k.id IN (SELECT value FROM json_each(${atWork}))
+              OR EXISTS (SELECT 1 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
+                JOIN node_attempts a ON a.node_id = n.id
+                WHERE r.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AND r.state = 'running'
+                  AND a.state = 'held' AND a.hold_reason = 'usage_limit'))) AS working,
         coalesce((SELECT json_extract(r.rules, '$.usageLimit') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1), 'move') AS usage_limit,
         coalesce((SELECT json_extract(r.rules, '$.accounts.rotate') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1), ${NEW_PROJECT_DEFAULTS.rotateAccounts ? 1 : 0}) AS rotate_accounts,
         (SELECT json_extract(r.rules, '$.accounts.only') FROM policies r WHERE r.project_id = p.id ORDER BY r.revision DESC LIMIT 1) AS only_accounts,
