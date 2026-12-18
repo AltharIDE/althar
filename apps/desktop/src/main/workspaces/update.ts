@@ -1,13 +1,22 @@
 import { API_VERSION } from '@althar/contracts'
-import { sshReleaseInfoArguments, sshUpdateArguments } from '@althar/transport-node'
+import {
+  sshReleaseInfoArguments,
+  sshUpdateArguments,
+  wslEnvironment,
+  wslReleaseInfoArguments,
+  wslUpdateArguments,
+} from '@althar/transport-node'
 import { words } from '@althar/words'
 
-import type { WorkspaceUpdateCheck, WorkspaceUpdated, SshRemoteWorkspace } from '../../workspaces/workspaces'
+import type { WorkspaceUpdateCheck, WorkspaceUpdated, SshRemoteWorkspace, WslRemoteWorkspace } from '../../workspaces/workspaces'
 import type { HostRelease } from './release'
 import type { Ran, RunOptions } from './setup'
 
+/** A workspace its window updates: one reached over SSH, or in a WSL distro on this PC through wsl.exe. */
+export type UpdatableWorkspace = SshRemoteWorkspace | WslRemoteWorkspace
+
 /*
- * Updating a workspace from its window, over the SSH it's reached by: the workspace's own managed update (apps/host/README.md,
+ * Updating a workspace from its window, over the SSH it's reached by (or wsl.exe, for a distro's): the workspace's own managed update (apps/host/README.md,
  * Managed releases and updates), run by the launcher and profile its connection runs, so it's the very installation
  * the window talks to. It checks for a release, applies it, restarting the workspace, and waits until the new one answers.
  * The window's own connection drops meanwhile and comes back once it's done.
@@ -163,6 +172,7 @@ const downloadFailed = (ran: Ran) =>
 export const workspaceUpdates = ({
   run,
   program,
+  wsl,
   latest,
   signal,
   log,
@@ -172,6 +182,8 @@ export const workspaceUpdates = ({
   readonly run: (program: string, args: ReadonlyArray<string>, options: RunOptions) => Promise<Ran>
   /** The ssh the window's own connection runs (transport-node's sshProgram), so the update reaches the workspace as it does. */
   readonly program: string
+  /** wsl.exe, for a workspace in a distro: none off Windows. */
+  readonly wsl?: string
   /** The newest host release for an architecture, authenticated under the pinned keys (release.ts's findRelease). */
   readonly latest: (arch: 'x64' | 'arm64', signal: AbortSignal) => Promise<HostRelease>
   readonly signal: AbortSignal
@@ -193,21 +205,48 @@ export const workspaceUpdates = ({
     })
     return release
   }
+  /** How the workspace is reached to update it: its program, arguments and environment. */
+  const through = (workspace: UpdatableWorkspace) => {
+    if (workspace.wsl === undefined)
+      return {
+        program,
+        info: sshReleaseInfoArguments(workspace.ssh),
+        update: (allow: boolean) => sshUpdateArguments(workspace.ssh, allow),
+        environment: undefined,
+      }
+    if (wsl === undefined) throw new Error(words.main.app.workspaceUpdate.unreachable(workspace.name))
+    return {
+      program: wsl,
+      info: wslReleaseInfoArguments(workspace.wsl),
+      update: (allow: boolean) => wslUpdateArguments(workspace.wsl, allow),
+      environment: wslEnvironment(process.env),
+    }
+  }
   /** What updating the workspace changes, with the newest release's API version, for saying why where it's another. */
-  const look = async (workspace: SshRemoteWorkspace) => {
-    const ran = await run(program, sshReleaseInfoArguments(workspace.ssh), { signal, timeout: 60_000 })
+  const look = async (workspace: UpdatableWorkspace) => {
+    const way = through(workspace)
+    const ran = await run(way.program, way.info, {
+      signal,
+      timeout: 60_000,
+      ...(way.environment === undefined ? {} : { environment: way.environment }),
+    })
     const installed = ran.code === 0 ? installedIn(ran.stdout) : undefined
     if (installed === undefined) throw new Error(unasked(ran, workspace.name))
     const release = await newestFor(installed.arch)
     return { check: changeOf(installed, release, apiVersion), api: release.apiVersion }
   }
   return {
-    check: async (workspace: SshRemoteWorkspace): Promise<WorkspaceUpdateCheck> => (await look(workspace)).check,
-    update: (workspace: SshRemoteWorkspace, accept?: string): Promise<WorkspaceUpdated> => {
+    check: async (workspace: UpdatableWorkspace): Promise<WorkspaceUpdateCheck> => (await look(workspace)).check,
+    update: (workspace: UpdatableWorkspace, accept?: string): Promise<WorkspaceUpdated> => {
       const under = running.get(workspace.workspaceId)
       if (under !== undefined) return under
+      const way = through(workspace)
       const attempt = async (args: ReadonlyArray<string>, tried: number): Promise<WorkspaceUpdated> => {
-        const ran = await run(program, args, { signal, timeout: LONGEST })
+        const ran = await run(way.program, args, {
+          signal,
+          timeout: LONGEST,
+          ...(way.environment === undefined ? {} : { environment: way.environment }),
+        })
         if (ran.code !== 0)
           log?.(`Updating ${workspace.name} stopped (exit ${ran.code ?? 'timed out'}): ${ran.stderr.trim().slice(-2_000)}`)
         if (downloadFailed(ran) && tried < TRIES && !signal.aborted) return attempt(args, tried + 1)
@@ -222,7 +261,7 @@ export const workspaceUpdates = ({
         const check = looked?.check
         if (looked !== undefined && check?.change === 'api') throw new Error(apiLine(looked.check, looked.api, workspace.name, apiVersion))
         if (check?.change === 'data' && accept !== check.to) return { state: 'confirm', check }
-        return attempt(sshUpdateArguments(workspace.ssh, check?.change === 'data'), 1)
+        return attempt(way.update(check?.change === 'data'), 1)
       })().finally(() => running.delete(workspace.workspaceId))
       running.set(workspace.workspaceId, one)
       return one

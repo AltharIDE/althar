@@ -18,12 +18,19 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
-import { sshEnvironment, sshProgram } from '@althar/transport-node'
+import { sshEnvironment, sshProgram, wslProgram } from '@althar/transport-node'
 
-import type { WorkspaceState, WindowWorkspace } from '../../workspaces/workspaces'
+import {
+  isWslTarget,
+  SETUP_ACTIONS,
+  type SetupAction,
+  type WorkspaceState,
+  type WindowWorkspace,
+  type WslLook,
+} from '../../workspaces/workspaces'
 import { answer, handPort, hear, tell } from '../ipc/ipc'
 import { workspaceController, type WorkspaceUsageEvent } from './controller'
-import { editorsOverSsh, isWorkspacePlace, linksOverSsh } from './editors'
+import { editorsInWsl, editorsOverSsh, isWorkspacePlace, linksInWsl, linksOverSsh } from './editors'
 import { workspaceGlances } from './glances'
 import { workspaceAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
@@ -32,10 +39,13 @@ import { connectWorkspaceProcess, dialed, inspectWorkspaceProcess, pairWorkspace
 import { workspacePartition, workspaceWindowAllows } from '../ipc/policy'
 import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, workerRelease } from './release'
 import { canSetUp, workspaceSetups, nativeSetupSystem, runProgram } from './setup'
-import { workspaceStore, workspaceTarget, savedWorkspace } from './store'
+import { setupTarget, workspaceStore, savedWorkspace } from './store'
 import { workspaceUpdates } from './update'
 import { startWorkerSetups } from './workerMain'
 import type { WorkerLog } from './workerSetup'
+import { lookAtWsl } from './wsl/distros'
+import { wslKeepers } from './wsl/keeper'
+import type { WslFolders } from './wsl/paths'
 
 /**
  * Where a new workspace's release comes from: the pinned keys, and in a build from source, a release of your own to try
@@ -70,7 +80,10 @@ export const startWorkspaceConnections = ({
   attention: told,
   thisComputer,
   relayed,
+  wslFolders,
 }: {
+  /** The WSL folders picked or dropped on New project in this run, by the ids their windows hold them by (places/folders.ts). */
+  readonly wslFolders: WslFolders
   /** Whether a workspace is reached through Althar's relay too, where its own address doesn't answer: the Accounts flag (dialed). */
   readonly relayed: () => boolean
   /** What each workspace with a window open says needs the person, for main's notifications and count (attention.ts). */
@@ -87,7 +100,14 @@ export const startWorkspaceConnections = ({
   readonly entry: string
   readonly mine: (contents: WebContents) => boolean
   /** A workspace's window, in the place of the window that asked or apart (windows/windows.ts, `openWorkspace`). */
-  readonly open: (workspace: WindowWorkspace, projectId: string | undefined, fresh: boolean, from: number, apart: boolean) => void
+  readonly open: (
+    workspace: WindowWorkspace,
+    projectId: string | undefined,
+    fresh: boolean,
+    from: number,
+    apart: boolean,
+    folder?: string,
+  ) => void
   readonly log: (message: string) => void
   readonly usage: (event: WorkspaceUsageEvent) => void
 }) => {
@@ -131,6 +151,8 @@ export const startWorkspaceConnections = ({
     if (contents !== undefined && !contents.isDestroyed()) tell(contents, 'althar:workspace-state', state)
   }
   const store = workspaceStore(profile)
+  // The distros with a workspace Althar set up or opened in this run, kept running while it's open (wsl/keeper.ts).
+  const keepers = wslKeepers()
   const credentials = connectionCredentials(profile, protect)
   const forgottenKeys = new Map<string, { restore: () => Promise<void>; timer: ReturnType<typeof setTimeout> }>()
   let keyChanges: Promise<unknown> = Promise.resolve()
@@ -185,6 +207,10 @@ export const startWorkspaceConnections = ({
     },
     inspect: (target, signal) => inspectWorkspaceProcess(fork, target, signal),
     open,
+    wslFolder: (id, distro) => {
+      const folder = wslFolders.of(id)
+      return folder?.distro === distro ? folder.path : undefined
+    },
     changed: tellState,
     overviewChanged,
     glances,
@@ -193,7 +219,7 @@ export const startWorkspaceConnections = ({
   // A workspace being set up over SSH: one for the whole app, told to every window as it goes.
   const source = releaseSource()
   const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal), source.tools)
-  const setups = workspaceSetups(system, (setup) => {
+  const setups = workspaceSetups({ ...system, keep: keepers.keep, letGo: keepers.release }, (setup) => {
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:workspace-setup', setup)
   })
@@ -203,7 +229,11 @@ export const startWorkspaceConnections = ({
     tools: source.tools,
     mine,
     // A workspace reached over the network gives no SSH address this computer's SSH goes to: only its own, or one over SSH.
-    reachesOwnWorkspace: (id) => controller.state(id).current.kind !== 'https',
+    // One in a WSL distro is behind this PC's own network, where no other computer reaches it.
+    reachesOwnWorkspace: (id) => {
+      const { kind } = controller.state(id).current
+      return kind === 'local' || kind === 'ssh'
+    },
     log: logs,
     release: (signal) => workerRelease(source, signal),
   })
@@ -273,14 +303,29 @@ export const startWorkspaceConnections = ({
     })),
   )
   answer('althar:workspaces-inspect', (event, target: unknown) => controller.inspect(owner(event), target))
-  answer('althar:workspaces-connect', (event, check: unknown, name: unknown) => controller.connect(owner(event), check, name))
+  answer('althar:workspaces-connect', (event, check: unknown, name: unknown, folder: unknown) =>
+    controller.connect(owner(event), check, name, folder),
+  )
+  // WSL on this PC and its distros, read a few seconds apart at most, or afresh on Look again: Windows' alone.
+  let seen: { readonly at: number; readonly look: Promise<WslLook> } | undefined
+  answer('althar:workspaces-wsl', async (event, fresh: unknown) => {
+    owner(event)
+    if (fresh === true || seen === undefined || Date.now() - seen.at > 5_000) {
+      const look = lookAtWsl(runProgram, AbortSignal.any([quitting.signal, AbortSignal.timeout(20_000)])).catch((): WslLook => ({
+        installed: false,
+        distros: [],
+      }))
+      seen = { at: Date.now(), look }
+    }
+    return seen.look
+  })
   answer('althar:workspaces-overview', (event) => {
     owner(event)
     return controller.overview()
   })
   answer('althar:workspaces-save', (event, check: unknown, name: unknown) => controller.save(owner(event), check, name))
-  answer('althar:workspaces-open', (event, id: unknown, projectId: unknown, fresh: unknown, apart: unknown) =>
-    controller.open(owner(event), id, projectId, fresh, apart),
+  answer('althar:workspaces-open', (event, id: unknown, projectId: unknown, fresh: unknown, apart: unknown, folder: unknown) =>
+    controller.open(owner(event), id, projectId, fresh, apart, folder),
   )
   answer('althar:workspaces-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
   // The window's workspace's relay names, as it said them: only its own, and only names a relay would read.
@@ -295,8 +340,12 @@ export const startWorkspaceConnections = ({
     const caller = owner(event)
     if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error(words.main.app.workspaceConnections.chooseForget)
     return changingKey(async () => {
-      const workspace = (await store.list()).find((one) => one.id === id)
+      const workspaces = await store.list()
+      const workspace = workspaces.find((one) => one.id === id)
       await controller.forget(caller, id)
+      // Its distro isn't kept running for it any more, unless another saved workspace is there.
+      const distro = workspace?.wsl?.distro
+      if (distro !== undefined && !workspaces.some((one) => one.id !== id && one.wsl?.distro === distro)) keepers.release(distro)
       if (workspace?.https === undefined) return
       let restore: (() => Promise<void>) | undefined
       try {
@@ -346,13 +395,15 @@ export const startWorkspaceConnections = ({
   answer('althar:workspaces-set-up', (event, target: unknown) => {
     owner(event)
     if (!canSetUp()) throw new Error(words.main.app.workspaceConnections.setUpByHand)
-    setups.start(workspaceTarget(target))
+    const where = setupTarget(target)
+    // A distro is WSL's, on Windows alone.
+    if (isWslTarget(where) && process.platform !== 'win32') throw new Error(words.main.app.workspaceStore.distro)
+    setups.start(where)
   })
   answer('althar:workspaces-setup-act', (event, action: unknown) => {
     owner(event)
-    if (action !== 'trust' && action !== 'stop' && action !== 'resume' && action !== 'upload' && action !== 'dismiss')
-      throw new Error(words.main.app.workspaceConnections.chooseSetupAction)
-    void setups.act(action).catch(() => undefined)
+    if (!SETUP_ACTIONS.includes(action as SetupAction)) throw new Error(words.main.app.workspaceConnections.chooseSetupAction)
+    void setups.act(action as SetupAction).catch(() => undefined)
   })
   // A window's workspace, over SSH, updated by its own updater; the window reconnects once it answers.
   const quitting = new AbortController()
@@ -361,19 +412,22 @@ export const startWorkspaceConnections = ({
   const updates = workspaceUpdates({
     run: runProgram,
     program: sshProgram(tools === undefined || tools === '' ? undefined : join(tools, 'ssh')),
+    ...(process.platform === 'win32' ? { wsl: wslProgram() } : {}),
     latest: (arch, signal) => findRelease(arch, source, signal),
     signal: quitting.signal,
     log,
   })
-  const sshWorkspace = (event: IpcMainInvokeEvent) => {
-    const { current } = controller.state(owner(event))
-    if (current.kind !== 'ssh' || current.workspace.ssh === undefined) throw new Error(words.main.app.workspaceConnections.onlySsh)
-    return current.workspace
+  /** The window's workspace, where its window updates it: over SSH, or in a WSL distro. */
+  const updatable = (event: IpcMainInvokeEvent) => {
+    const workspace = workspaceOf(event)
+    if (workspace?.ssh !== undefined) return { ...workspace, ssh: workspace.ssh }
+    if (workspace?.wsl !== undefined) return { ...workspace, wsl: workspace.wsl }
+    throw new Error(words.main.app.workspaceConnections.onlySsh)
   }
   answer('althar:workspaces-update', (event, accept: unknown) =>
-    updates.update(sshWorkspace(event), typeof accept === 'string' ? accept : undefined),
+    updates.update(updatable(event), typeof accept === 'string' ? accept : undefined),
   )
-  answer('althar:workspaces-update-check', (event) => updates.check(sshWorkspace(event)))
+  answer('althar:workspaces-update-check', (event) => updates.check(updatable(event)))
   // The newest host release, for an older workspace's welcome to offer its update by: asked of GitHub a few minutes apart at
   // most, from here rather than over the workspace's own network, and afresh on Check again.
   let news: { readonly at: number; readonly newest: Promise<string | null> } | undefined
@@ -395,6 +449,18 @@ export const startWorkspaceConnections = ({
     }
   })
   answer('althar:workspaces-cancel', (event) => controller.cancel(owner(event)))
+  // A distro already running with a saved workspace in it is kept running as Althar starts, so its tasks go on; a stopped
+  // one is left stopped until the person opens its workspace.
+  if (process.platform === 'win32')
+    void store
+      .list()
+      .then(async (saved) => {
+        const distros = new Set(saved.flatMap((one) => (one.wsl === undefined ? [] : [one.wsl.distro])))
+        if (distros.size === 0) return
+        const look = await lookAtWsl(runProgram, AbortSignal.any([quitting.signal, AbortSignal.timeout(20_000)]))
+        for (const one of look.distros) if (one.running && distros.has(one.name)) keepers.keep(one.name)
+      })
+      .catch(() => undefined)
   const stop = (id: number) => {
     approvals.get(id)?.abort()
     approvals.delete(id)
@@ -435,6 +501,8 @@ export const startWorkspaceConnections = ({
               if (!window.isDestroyed() && controller.connected(id, generation, identity)) {
                 handed = true
                 handPort(window.webContents, port2)
+                // Its distro runs while Althar is open, so its tasks go on with no window on it.
+                if (workspace.wsl !== undefined) keepers.keep(workspace.wsl.distro)
                 // Its workspace's calls on the person notify and count here, as this computer's do.
                 attention.watch(workspace.workspaceId)
               } else {
@@ -563,13 +631,18 @@ export const startWorkspaceConnections = ({
    * again here as a path on the workspace, and each link is the editor's own.
    */
   const sshOf = (event: IpcMainInvokeEvent) => workspaceOf(event)?.ssh ?? null
-  answer('althar:workspaces-editors', (event) => (sshOf(event) === null ? [] : editorsOverSsh()))
+  const wslOf = (event: IpcMainInvokeEvent) => workspaceOf(event)?.wsl ?? null
+  answer('althar:workspaces-editors', (event) => (sshOf(event) !== null ? editorsOverSsh() : wslOf(event) !== null ? editorsInWsl() : []))
   answer('althar:workspaces-open-in-editor', async (event, editor: unknown, folder: unknown, file: unknown, line: unknown) => {
     const ssh = sshOf(event)
-    if (ssh === null || typeof editor !== 'string' || !isWorkspacePlace(folder, file)) return false
-    if (!editorsOverSsh().some((one) => one.id === editor)) return false
+    const wsl = wslOf(event)
+    if ((ssh === null && wsl === null) || typeof editor !== 'string' || !isWorkspacePlace(folder, file)) return false
+    if (!(ssh !== null ? editorsOverSsh() : editorsInWsl()).some((one) => one.id === editor)) return false
     const at = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null
-    const links = linksOverSsh(editor, ssh, folder, file as string | null, at)
+    const links =
+      ssh !== null
+        ? linksOverSsh(editor, ssh, folder, file as string | null, at)
+        : linksInWsl(editor, wsl!, folder, file as string | null, at)
     for (const link of links) {
       const went = await shell.openExternal(link).then(
         () => true,
@@ -668,6 +741,7 @@ export const startWorkspaceConnections = ({
       attention.stop()
       workers.stop()
       quitting.abort()
+      keepers.stop()
       await setups.stop()
       await keyChanges
       for (const held of forgottenKeys.values()) clearTimeout(held.timer)

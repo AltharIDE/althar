@@ -79,6 +79,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a distro's: in words (WSL on this PC), not as an address */
+.host[data-words] {
+  font: 400 12px/15px var(--font);
+}
 .status {
   display: inline-flex;
   align-items: center;

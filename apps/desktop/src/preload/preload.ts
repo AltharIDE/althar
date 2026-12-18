@@ -10,6 +10,7 @@ import {
   type WorkspacesOverview,
   type WorkspaceState,
   type SetupAction,
+  type SetupTarget,
   type SshWorkspaceTarget,
 } from '../workspaces/workspaces'
 import { contextBridge, webUtils } from 'electron'
@@ -243,12 +244,16 @@ hear('althar:workspaces-project', (_event, projectId: unknown) => {
   if (projectShown.size === 0) pendingProject = projectId
   for (const listener of projectShown) listener(projectId)
 })
-/* New project, asked from another window's Manage workspaces: held as a project to show is. */
-let pendingNew = false
-const newShown = new Set<() => void>()
-hear('althar:workspaces-new-project', () => {
-  if (newShown.size === 0) pendingNew = true
-  for (const listener of newShown) listener()
+/*
+ * New project, asked from another window's Manage workspaces, or by a WSL folder picked on this PC's: held as a project to
+ * show is, with that folder's path in the distro where it came with one.
+ */
+let pendingNew: { readonly folder?: string } | undefined
+const newShown = new Set<(folder?: string) => void>()
+hear('althar:workspaces-new-project', (_event, folder: unknown) => {
+  const asked = typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? folder : undefined
+  if (newShown.size === 0) pendingNew = asked === undefined ? {} : { folder: asked }
+  for (const listener of newShown) listener(asked)
 })
 
 contextBridge.exposeInMainWorld('althar', {
@@ -283,12 +288,14 @@ contextBridge.exposeInMainWorld('althar', {
     answerPermission: (answer: PermissionApproval) => ask('althar:workspaces-answer-permission', answer),
     enrollApprovalKey: () => ask('althar:workspaces-enroll-approval-key'),
     overview: () => ask('althar:workspaces-overview'),
-    inspect: (target: SshWorkspaceTarget) => ask('althar:workspaces-inspect', target),
-    connect: (checkId: string, name: string) => ask('althar:workspaces-connect', checkId, name),
+    inspect: (target: SetupTarget) => ask('althar:workspaces-inspect', target),
+    connect: (checkId: string, name: string, folder?: string) => ask('althar:workspaces-connect', checkId, name, folder),
+    // WSL, and its distros: on Windows alone, where a workspace in Linux is a distro away.
+    ...(process.platform === 'win32' ? { wsl: (fresh?: boolean) => ask('althar:workspaces-wsl', fresh === true) } : {}),
     save: (checkId: string, name: string) => ask('althar:workspaces-save', checkId, name),
     open: (id: string, projectId?: string) => ask('althar:workspaces-open', id, projectId),
     openApart: (id: string) => ask('althar:workspaces-open', id, undefined, false, true),
-    openNew: (id: string) => ask('althar:workspaces-open', id, undefined, true),
+    openNew: (id: string, folder?: string) => ask('althar:workspaces-open', id, undefined, true, false, folder),
     rename: (id: string, name: string) => ask('althar:workspaces-rename', id, name),
     relays: (names: ReadonlyArray<string>) => ask('althar:workspaces-relays', names),
     change: (id: string, checkId: string) => ask('althar:workspaces-change', id, checkId),
@@ -305,7 +312,7 @@ contextBridge.exposeInMainWorld('althar', {
     cancelCheck: () => ask('althar:workspaces-cancel'),
     setup: () => ask('althar:workspaces-setup'),
     // Not where this build can't set a workspace up (the Flatpak): the dialog offers setting it up by hand instead.
-    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SshWorkspaceTarget) => ask('althar:workspaces-set-up', target) }),
+    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SetupTarget) => ask('althar:workspaces-set-up', target) }),
     setupAct: (action: SetupAction) => ask('althar:workspaces-setup-act', action),
     onSetup: (listener: (setup: WorkspaceSetup | null) => void) => {
       setups.add(listener)
@@ -345,11 +352,11 @@ contextBridge.exposeInMainWorld('althar', {
         projectShown.delete(listener)
       }
     },
-    onNewProject: (listener: () => void) => {
+    onNewProject: (listener: (folder?: string) => void) => {
       newShown.add(listener)
-      if (pendingNew) {
-        listener()
-        pendingNew = false
+      if (pendingNew !== undefined) {
+        listener(pendingNew.folder)
+        pendingNew = undefined
       }
       return () => {
         newShown.delete(listener)
@@ -408,6 +415,8 @@ contextBridge.exposeInMainWorld('althar', {
     const path = webUtils.getPathForFile(file)
     return path === '' ? Promise.resolve(null) : ask('althar:grant-dropped', path)
   },
+  // Which of the folders granted is in a WSL distro: on Windows alone, where Windows reaches the distros' files.
+  ...(process.platform === 'win32' ? { wslFolder: (grant: string) => ask('althar:wsl-folder', grant) } : {}),
   // A file or folder added to a message: measured and granted by main; one the page made, as a pasted picture, has no path, and gets null.
   attach: (file: File) => {
     const path = webUtils.getPathForFile(file)

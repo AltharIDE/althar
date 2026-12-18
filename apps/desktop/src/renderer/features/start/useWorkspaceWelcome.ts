@@ -19,7 +19,7 @@ import { useProjectsHere } from '../../shared/repositories/projectsHere'
 import { hostsCode, serviceBrand, serviceName, serviceOfProduct } from '../connections/ways'
 import { type Draft, draftsOf } from '../newProject/draft'
 import { LAST_WITHOUT_MAKING_PROJECTS, LAST_WITHOUT_SETTING_UP } from '../../../workspaces/workspaces'
-import { useWorkspaceState, useWorkspaceUpdating } from '../workspaces/useWorkspaces'
+import { useWorkspaceState, useWorkspaceUpdating, whereOf } from '../workspaces/useWorkspaces'
 
 /*
  * A workspace with no projects, on another computer: what its welcome reads from
@@ -161,7 +161,7 @@ export const useWorkspaceWelcome = (
   if (host.workspaces !== undefined && here === null) return null
   return {
     name: workspace?.name ?? words.app.projects.workspaceWelcome.thisWorkspace,
-    at: workspace === null ? '' : workspace.ssh !== undefined ? workspace.ssh.target : new URL(workspace.https.origin).host,
+    at: workspace === null ? '' : workspace.https !== undefined ? new URL(workspace.https.origin).host : whereOf(workspace),
     machine,
     ...(machine === null ? {} : { git: machine.git }),
     needs: needsOf(status, machine, list, connects, off),

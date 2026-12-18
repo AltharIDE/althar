@@ -283,8 +283,8 @@ const workspaceMenu = {
   thisMac: 'This Mac',
   reconnecting: 'Reconnecting…',
   /** The chip's name for a screen reader: the workspace, and how it is connected. */
-  chip: (name: string, state: 'disconnected' | 'reconnecting' | 'ssh' | 'connected' | null, menu: string) =>
-    `${name}${state === null ? '' : { disconnected: ', disconnected', reconnecting: ', reconnecting', ssh: ', over SSH', connected: ', connected' }[state]}. ${menu}`,
+  chip: (name: string, state: 'disconnected' | 'reconnecting' | 'ssh' | 'wsl' | 'connected' | null, menu: string) =>
+    `${name}${state === null ? '' : { disconnected: ', disconnected', reconnecting: ', reconnecting', ssh: ', over SSH', wsl: ', through WSL', connected: ', connected' }[state]}. ${menu}`,
 }
 
 /** Manage workspaces (ManageWorkspaces). */
