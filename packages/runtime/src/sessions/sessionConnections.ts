@@ -843,6 +843,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 copy: copy.worktree,
                 directory,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
@@ -882,6 +883,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 worktree: thread.worktree,
                 toolPort: toolServer.port,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })

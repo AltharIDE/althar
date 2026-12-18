@@ -151,7 +151,7 @@ const workerThere = () => {
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,
-    keepFolders: async () => [],
+    keepFolders: async () => ({ dropped: [], torn: [] }),
     checkRepository: () => Promise.reject(new Error('Not asked here.')),
     remove: () => false,
     update: () => false,

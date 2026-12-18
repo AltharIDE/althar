@@ -212,7 +212,19 @@ it.live('plans setup per worker repository and records the worker result without
     const mixed = yield* plan()
     if (mixed === undefined) return assert.fail('The worker should get the recorded commands')
     assert.deepStrictEqual(mixed.spec, { commands: ['make lint', 'make prepare'], directory: 'packages/api' })
+    assert.isUndefined(mixed.teardown)
     yield* mixed.record({ code: 0, timedOut: false, output: '' })
+    // Its teardown goes with it, from the same folder; one with nothing else to set up still goes, and records nothing.
+    const torn = (commands: ReadonlyArray<string>) =>
+      sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ taskId: null, at: '2026-11-22T07:00:00Z', commands, copy: [], teardown: ['docker compose down'] })}
+        WHERE id = ${folder.binding}`
+    yield* torn(['docker compose up -d'])
+    assert.deepStrictEqual((yield* plan())?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    yield* torn([])
+    const teardownOnly = yield* plan()
+    assert.deepStrictEqual(teardownOnly?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    assert.isUndefined(teardownOnly?.spec)
+    yield* teardownOnly!.record({ code: 0, timedOut: false, output: '' })
     const setup = yield* setupItems(task.threadId)
     assert.lengthOf(setup, 3)
     assert.include(JSON.stringify(setup[0]), 'timed out on worker')
