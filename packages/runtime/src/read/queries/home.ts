@@ -43,16 +43,16 @@ export const homeReads = (
 ) => {
   /**
    * The agents at work now, as Althar's own state of them says (Sessions), which the store's rows don't: each session in a
-   * turn, by its task, which the store then keeps only while its turn can go on (not waiting on the person's answer to a
+   * turn, which the store then keeps, by its thread's task, only while its turn can go on (not waiting on the person's answer to a
    * question or a permission it asked in it); and the tasks whose next turn waits for its account's usage limit to reset.
    * A session gone, or one between turns waiting on the person, is none.
    */
   const agentsAtWork = Effect.gen(function* () {
     const sessions = yield* Sessions
-    const turning: Array<{ readonly taskId: string; readonly sessionId: string }> = []
+    const turning: Array<string> = []
     const resetting = new Set<string>()
     for (const session of yield* sessions.onTasks) {
-      if (session.turnRunning) turning.push({ taskId: session.taskId, sessionId: session.sessionId })
+      if (session.turnRunning) turning.push(session.sessionId)
       else if (Option.exists(yield* sessions.running(session.threadId), (running) => running.usageOut !== undefined))
         resetting.add(session.taskId)
     }
@@ -91,8 +91,8 @@ export const homeReads = (
         -- says it runs: an idle chat or lead waiting on the person, or a session that died or never answered, has no agent at work.
         (SELECT count(*) FROM tasks k
           WHERE k.project_id = p.id AND k.state NOT IN ('done', 'abandoned')
-            AND (k.id IN (SELECT json_extract(j.value, '$.taskId') FROM json_each(${turning}) j
-                JOIN provider_sessions s ON s.id = json_extract(j.value, '$.sessionId') WHERE s.state <> 'waiting_approval')
+            AND (k.id IN (SELECT h.task_id FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
+                WHERE s.id IN (SELECT value FROM json_each(${turning})) AND s.state <> 'waiting_approval')
               OR k.id IN (SELECT value FROM json_each(${resetting}))
               OR EXISTS (SELECT 1 FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
                 JOIN node_attempts a ON a.node_id = n.id
