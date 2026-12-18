@@ -268,6 +268,10 @@ describe('an aside opened with +', () => {
         yield* client.Send({ commandId: commandId(), threadId: aside.threadId, body: '[lead:wait]', disposition: 'after_current' })
         yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning === true)
         assert.strictEqual(yield* working, 1)
+        // Its turn over, its lead waiting on the person again: it isn't.
+        yield* client.Interrupt({ commandId: commandId(), threadId: aside.threadId })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning !== true)
+        assert.strictEqual(yield* working, 0)
       }),
     ),
   )
