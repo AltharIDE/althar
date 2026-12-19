@@ -1,4 +1,4 @@
-import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { AppLink, CanvasDownload, CanvasDownloaded, LinkHunt, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type {
@@ -117,6 +117,12 @@ export interface Asks {
    */
   'althar:workspaces-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
   'althar:workspaces-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
+
+  /**
+   * A window has the task a link names, in the look numbered `hunt`: whether that look is still the one being made, and so the
+   * window is brought forward and opens it. A newer link's look has taken over where it isn't.
+   */
+  'althar:link-found': (hunt: number) => boolean
 
   // The window itself.
   'althar:maximized': () => boolean
@@ -248,6 +254,15 @@ export interface Says {
   /** A terminal's paste key: the clipboard pasted where the window's focus is. */
   'althar:paste': () => void
   'althar:workspaces-report': (projects: ReadonlyArray<WorkspaceProject>) => void
+  /** A task a link names isn't on the workspace the window is on: main asks the window of the next workspace, with the workspaces already asked. */
+  'althar:link-missed': (
+    hunt: number,
+    task: string,
+    project: string | null,
+    tried: ReadonlyArray<string>,
+    unreached: boolean,
+    unsearched: boolean,
+  ) => void
   // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
   'althar:edge-drawn': (rect: Rect) => void
   'althar:edge-size': (height: number) => void
@@ -277,8 +292,11 @@ export interface Tells {
   'althar:store-failed': (failure: StoreFailure) => void
   /** A thread to open: a notification clicked, or a prompt it raised itself (`asked`). */
   'althar:open': (threadId: string, asked: boolean) => void
-  /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
-  'althar:draft-link': (link: DraftLink) => void
+  /**
+   * A link that opens Althar, as main read it, or why it can't be opened: a project with a task drafted (althar://new), or a
+   * task (althar://task). A task's, on a home, comes with where it has been looked for.
+   */
+  'althar:link': (link: AppLink, hunt?: LinkHunt) => void
   'althar:maximized': (maximized: boolean) => void
   'althar:full-screen': (full: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */

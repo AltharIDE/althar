@@ -4,7 +4,7 @@ import type { WorkersHost } from '../../workspaces/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
 
-import type { CanvasDownload, CanvasDownloaded, DraftLink, WatchEvent } from '@althar/contracts'
+import type { AppLink, CanvasDownload, CanvasDownloaded, LinkHunt, WatchEvent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/preferences/appPreferences'
@@ -326,11 +326,26 @@ export interface Host {
    */
   readonly onOpen: (listener: (threadId: string, asked: boolean) => void) => () => void
   /**
-   * Calls `listener` with each link that drafts a task in a project (althar://new), as main read it, or why it can't be
-   * followed, until the returned function is called: one that came before, as the window opened on it, too. Left out where
-   * no link reaches the window, as on the edge's pages and in a test's.
+   * Calls `listener` with each link that opens Althar (althar://new drafts a task in a project, althar://task opens a task), as
+   * main read it, or why it can't be followed, until the returned function is called: one that came before, as the window
+   * opened on it, too. A task's comes with where it was looked for, once another home's window is asked. Left out where no
+   * link reaches the window, as on the edge's pages and in a test's.
    */
-  readonly onDraftLink?: (listener: (link: DraftLink) => void) => () => void
+  readonly onLink?: (listener: (link: AppLink, hunt?: LinkHunt) => void) => () => void
+  /**
+   * The task a link names isn't on this window's home (or it couldn't say, or this home can't look a task up): main asks the
+   * window of the next home, or says it is nowhere. `hunt` numbers the look, as main gave it.
+   */
+  readonly linkMissed?: (
+    hunt: number,
+    task: string,
+    project: string | null,
+    tried: ReadonlyArray<string>,
+    unreached: boolean,
+    unsearched: boolean,
+  ) => void
+  /** This window has the task a link names: whether main has it as the look being made, and so brings the window forward. */
+  readonly linkFound?: (hunt: number) => Promise<boolean>
   /**
    * Where Althar shows while the person is in another app (`shared/edge`): the place chosen, whether a screen has a notch to
    * choose the island by, the system, and whether it has a tray to put the mark in; null before the main process knows.

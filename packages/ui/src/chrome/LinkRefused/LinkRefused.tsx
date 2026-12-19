@@ -11,10 +11,12 @@ import { Dialog } from '../../primitives/Dialog/Dialog'
 import s from './LinkRefused.module.css'
 
 /*
- * A link that opens Althar on a project with a task drafted (althar://new)
- * that the window can't follow as it is: it names a project Althar doesn't
- * have, it names several, it says no project or too much, its task starts
- * with a command, or Althar couldn't look. Said over the window, with the way
+ * A link that opens Althar (althar://new, a project with a task drafted, or
+ * althar://task, a task) that the window can't follow as it is: it names a
+ * project Althar doesn't have, it names several, it says no project or too
+ * much, its task starts with a command, it names a task Althar hasn't (with
+ * its project's board instead, where the project is there), it isn't a link to
+ * a task Althar can read, or Althar couldn't look. Said over the window, with the way
  * on where there is one: New project, the project the person means, or Try
  * again, the dialog staying up while Althar looks. Nothing in the link is
  * drafted until it has its project.
@@ -35,6 +37,20 @@ export type LinkRefusal =
   | { readonly kind: 'no-project' }
   | { readonly kind: 'too-long'; readonly most: number }
   | { readonly kind: 'command' }
+  /**
+   * A task Althar has on no home it's connected to; its project's board is the way on where the project is here. `unreached`
+   * where a home couldn't be looked on, so the task may be there: Try again looks again, `looking` while it does. `unsearched`
+   * where a home runs an older release that can't look a task up, so it may be there too: it is updated there, and not tried again.
+   */
+  | {
+      readonly kind: 'task-gone'
+      readonly board: LinkProject | null
+      readonly unreached?: boolean
+      readonly unsearched?: boolean
+      readonly looking?: boolean
+    }
+  /** A link to a task that holds more than its task and project, or less, or is too long. */
+  | { readonly kind: 'task-unread' }
   /** `looking` while Althar looks again, as Try again asked. */
   | { readonly kind: 'failed'; readonly why: string; readonly looking?: boolean }
 
@@ -59,10 +75,12 @@ export interface LinkRefusedProps {
   onProject: (projectId: string) => void
   /** Looking for its project again, where Althar couldn't. */
   onTryAgain: () => void
+  /** The board of the project a link to a task names, where the task isn't found and the project is here. */
+  onBoard?: (projectId: string) => void
   text?: Partial<LinkRefusedText>
 }
 
-export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAgain, text }: LinkRefusedProps) {
+export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAgain, onBoard, text }: LinkRefusedProps) {
   const t = { ...linkRefusedText, ...text }
   const close = (
     <Button variant="quiet" onClick={onClose}>
@@ -100,6 +118,30 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
           </ul>
         </Dialog>
       )
+    case 'task-gone':
+      return (
+        <Dialog
+          title={t.taskGone}
+          description={
+            refusal.unreached === true ? t.taskGoneUnreached : refusal.unsearched === true ? t.taskGoneUnsearched : t.taskGoneWhat
+          }
+          onClose={onClose}
+          width={440}
+          actions={
+            <>
+              {close}
+              {refusal.unreached === true && (
+                <Button variant="quiet" onClick={onTryAgain} busy={refusal.looking}>
+                  {t.tryAgain}
+                </Button>
+              )}
+              {refusal.board !== null && onBoard !== undefined && <Button onClick={() => onBoard(refusal.board!.id)}>{t.board}</Button>}
+            </>
+          }
+        />
+      )
+    case 'task-unread':
+      return <Dialog title={t.unread} description={t.taskUnreadWhat} onClose={onClose} width={440} actions={close} />
     case 'failed':
       return (
         <Dialog

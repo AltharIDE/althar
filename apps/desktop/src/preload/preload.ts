@@ -16,7 +16,7 @@ import {
 import { contextBridge, webUtils } from 'electron'
 import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../workspaces/workers'
 
-import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { AppLink, CanvasDownload, CanvasDownloaded, LinkHunt, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { AppPreferences, PreferenceKey } from '../main/preferences/appPreferences'
@@ -127,18 +127,27 @@ hear('althar:open', (_event, threadId: unknown, asked: unknown) => {
   for (const listener of opening) listener(threadId, asked === true)
 })
 
-/* A link that drafts a task in a project (althar://new), as main read it: held until the page listens, as a window just opened on one doesn't yet. */
-const linksHeld: Array<DraftLink> = []
-const linking = new Set<(link: DraftLink) => void>()
-const isDraftLink = (value: unknown): value is DraftLink => {
+/* A link that opens Althar (althar://new, althar://task), as main read it: held until the page listens, as a window just opened on one doesn't yet. */
+const linksHeld: Array<[AppLink, LinkHunt | undefined]> = []
+const linking = new Set<(link: AppLink, hunt?: LinkHunt) => void>()
+const isAppLink = (value: unknown): value is AppLink => {
   if (typeof value !== 'object' || value === null) return false
   const link = value as Record<string, unknown>
-  return link.kind === 'draft' ? typeof link.project === 'string' && typeof link.text === 'string' : link.kind === 'refused'
+  if (link.kind === 'draft') return typeof link.project === 'string' && typeof link.text === 'string'
+  if (link.kind === 'task') return typeof link.task === 'string' && (link.project === null || typeof link.project === 'string')
+  return link.kind === 'refused' || link.kind === 'task-refused'
 }
-hear('althar:draft-link', (_event, link: unknown) => {
-  if (!isDraftLink(link)) return
-  if (linking.size === 0) linksHeld.push(link)
-  for (const listener of linking) listener(link)
+const huntOf = (value: unknown): LinkHunt | undefined => {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { hunt, tried, nowhere, unreached, unsearched } = value as Record<string, unknown>
+  return typeof hunt === 'number' && Array.isArray(tried) && tried.every((one) => typeof one === 'string')
+    ? { hunt, tried, nowhere: nowhere === true, unreached: unreached === true, unsearched: unsearched === true }
+    : undefined
+}
+hear('althar:link', (_event, link: unknown, hunt: unknown) => {
+  if (!isAppLink(link)) return
+  if (linking.size === 0) linksHeld.push([link, huntOf(hunt)])
+  for (const listener of linking) listener(link, huntOf(hunt))
 })
 
 /* A store the runtime can't serve (an update that couldn't move it, a profile in use), as the main process says: held for a page that listens later. */
@@ -603,9 +612,18 @@ contextBridge.exposeInMainWorld('althar', {
     }
     return () => void opening.delete(listener)
   },
-  onDraftLink: (listener: (link: DraftLink) => void): (() => void) => {
+  onLink: (listener: (link: AppLink, hunt?: LinkHunt) => void): (() => void) => {
     linking.add(listener)
-    for (const link of linksHeld.splice(0)) listener(link)
+    for (const [link, hunt] of linksHeld.splice(0)) listener(link, hunt)
     return () => void linking.delete(listener)
   },
+  linkMissed: (
+    hunt: number,
+    task: string,
+    project: string | null,
+    tried: ReadonlyArray<string>,
+    unreached: boolean,
+    unsearched: boolean,
+  ): void => say('althar:link-missed', hunt, task, project, tried, unreached, unsearched),
+  linkFound: (hunt: number): Promise<boolean> => ask('althar:link-found', hunt),
 } satisfies Host)

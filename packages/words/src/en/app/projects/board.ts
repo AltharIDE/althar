@@ -48,6 +48,10 @@ const boardView = {
   /** Over Up next once the person put it in an order of their own, and at its end, the way back. */
   yourOrder: 'In your order',
   oldestFirst: 'Back to oldest first',
+  /** A card's menu, in its corner: its button, what it is for, and Copy link, which copies a link that opens Althar on the task. */
+  cardMenu: 'Card options',
+  cardMenuLabel: 'This task',
+  copyLink: 'Copy link',
   /** In a row's menu, where Althar asked its agent a turn that waits for a place: let it go, read with the agent's next turn. */
   cancelTurn: 'Cancel this turn',
   /** In a row held back while the computer lets fewer agents work than the number, where its line was: it starts now. */

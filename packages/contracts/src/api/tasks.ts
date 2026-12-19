@@ -54,6 +54,11 @@ export type BoardSnapshot = typeof BoardSnapshot.Type
  */
 export const TasksApi = RpcGroup.make(
   call('ListTasks', { projectId: Schema.String }, TaskList, { socket: true }),
+  /**
+   * One task, by its id: where a link to it (`althar://task`) is followed, to find its thread, or to find the home has no
+   * such task, which says `NotFound` of a `task`. It reads; the link changes nothing.
+   */
+  call('GetTask', { taskId: Schema.String }, TaskSummary, { socket: true }),
   command(
     'CreateTask',
     {

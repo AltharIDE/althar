@@ -700,6 +700,8 @@ export const startWorkspaceConnections = ({
       }
     },
     state: controller.state,
+    /** The workspaces the person has saved, whether a window is open on them or not. */
+    saved: () => store.list(),
     register: (window: BrowserWindow, workspace: WindowWorkspace) => {
       const id = window.webContents.id
       controller.register(id, workspace)

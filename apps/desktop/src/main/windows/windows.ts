@@ -1,10 +1,10 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { type DraftLink, THREAD_LINK_FEATURE } from '@althar/contracts'
+import { type AppLink, THREAD_LINK_FEATURE } from '@althar/contracts'
 import { app, BrowserWindow, nativeImage, nativeTheme, protocol, shell, systemPreferences, type WebContents } from 'electron'
 
-import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowWorkspace } from '../../workspaces/workspaces'
+import { APP_VERSION_ARG, NO_SETUP_ARG, type RemoteWorkspace, type WindowWorkspace } from '../../workspaces/workspaces'
 import { availableWindows, bringForward, focusedLast } from './bringForward'
 import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
 import { chromeOf, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
@@ -18,6 +18,7 @@ import { type ReadPiece, serveFile } from '../files/serveFile'
 import { serveViewerCode } from '../files/viewerCode'
 import { PICTURE_SCHEME } from '../places/pictureAddress'
 import { type FetchPicture, type Resize, servePicture } from '../places/pictures'
+import { linkHunts } from './linkHunt'
 import { PAGE, windowOptions } from './windowOptions'
 import { takePlace, windowPlaces } from './windowPlaces'
 
@@ -44,6 +45,8 @@ export interface WindowsOptions {
   readonly profile: () => string
   /** The workspace a window is on, by its web contents' id (main/workspaces/main.ts). */
   readonly workspaceOf: (id: number) => WindowWorkspace
+  /** The workspaces the person has saved, those with a window open or not: a link to a task looks for it on each. */
+  readonly savedWorkspaces: () => Promise<ReadonlyArray<RemoteWorkspace>>
   /** Puts a new window on its workspace. */
   readonly register: (window: BrowserWindow, workspace: WindowWorkspace) => void
   /** A picture a workspace keeps, by its digest. */
@@ -367,6 +370,58 @@ export const startWindows = (options: WindowsOptions) => {
     if (mine(event.sender)) event.sender.paste()
   })
 
+  // A task a link names isn't on the workspace a window is on (or it couldn't say): the next workspace is asked, as it is, a saved one with no
+  // window in a window opened for it, and this computer's, once none is left, says so (linkHunt.ts).
+  const workspaceKey = (contents: WebContents) => {
+    const workspace = options.workspaceOf(contents.id)
+    return workspace.kind === 'local' ? 'local' : workspace.workspace.workspaceId
+  }
+  const hunts = linkHunts<BrowserWindow>({
+    windows: () =>
+      [...availableWindows(windows, closingWindows)].map((window) => ({
+        window,
+        workspace: workspaceKey(window.webContents),
+        shown: places.isShown(window),
+      })),
+    saved: async () =>
+      (await options.savedWorkspaces()).map((workspace) => ({
+        workspace: workspace.workspaceId,
+        open: () => open({ kind: workspace.https === undefined ? 'ssh' : 'https', workspace }),
+      })),
+    tell: (window, link, hunt, fresh) => {
+      const send = () => tell(window.webContents, 'althar:link', link, hunt)
+      if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
+      else send()
+    },
+    nowhere: (link, hunt) => forwardTelling((contents) => tell(contents, 'althar:link', link, hunt)),
+    closing: (window, then) => {
+      window.once('closed', then)
+      return () => void window.off('closed', then)
+    },
+    close: (window) => {
+      if (standing(window)) window.close()
+    },
+    later: (ms, then) => {
+      const timer = setTimeout(then, ms)
+      return () => clearTimeout(timer)
+    },
+  })
+  hear(
+    'althar:link-missed',
+    (event, hunt: unknown, task: unknown, project: unknown, tried: unknown, unreached: unknown, unsearched: unknown) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      if (window !== null && mine(event.sender))
+        hunts.missed(window, workspaceKey(event.sender), hunt, task, project, tried, unreached, unsearched)
+    },
+  )
+  // The window a link was passed on to has the task: it comes forward, and nothing before it did, unless a newer link has taken over.
+  answer('althar:link-found', (event, hunt: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window === null || !mine(event.sender) || !hunts.found(window, hunt)) return false
+    reveal(window)
+    return true
+  })
+
   // The window's own buttons, from its strip: close, minimize, or maximize and back (windowOptions.ts names the chrome).
   hear('althar:window', (event, action: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -473,8 +528,12 @@ export const startWindows = (options: WindowsOptions) => {
      * window comes forward, but stays where it was where the thread is an aside, whose prompt shows in place.
      */
     openThread: (threadId: string, asked = false) => forwardTelling((contents) => tell(contents, 'althar:open', threadId, asked)),
-    /** Brings the window forward on a link that drafts a task in a project, or on why it can't be followed (appLinks.ts). */
-    openDraft: (link: DraftLink) => forwardTelling((contents) => tell(contents, 'althar:draft-link', link)),
+    /** Brings the window forward on a link that drafts a task in a project or opens a task, or on why it can't be followed (appLinks.ts). */
+    openLink: (link: AppLink) => {
+      // A task's link begins a look for it, this computer's window first; any other link has none.
+      const hunt = link.kind === 'task' ? hunts.begin() : undefined
+      forwardTelling((contents) => tell(contents, 'althar:link', link, hunt))
+    },
     /** A workspace's name, as the person keeps it, by its identity: from a window open on it, where one is. */
     workspaceName: (workspaceId: string) => {
       for (const window of windows) {

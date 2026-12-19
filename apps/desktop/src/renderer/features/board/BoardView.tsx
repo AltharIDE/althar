@@ -39,7 +39,17 @@ import {
 } from '@althar/ui/board'
 import { AbandonTask, heldBackWords } from '@althar/ui/chrome'
 import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, Wait } from '@althar/ui/foundations'
-import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
+import {
+  Button,
+  IconButton,
+  LinkButton,
+  Menu,
+  MenuItem,
+  MergeButton,
+  NextStep,
+  trackOf as trackItems,
+  Problem,
+} from '@althar/ui/primitives'
 import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
@@ -91,6 +101,7 @@ import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords 
 import { useTaskTitle } from '../../shared/tasks/taskTitle'
 import { ago, clock, runningCalmly } from '../../shared/words/time'
 import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
+import { useCopyTaskLink } from '../../shared/links/useCopyTaskLink'
 import { text as stuckText } from '../task/calls/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
 import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
@@ -326,11 +337,34 @@ const findingsOf = (reviewing: ReviewBrief) => {
  */
 function BoardCard({ taskId, workerId, ...props }: BoardCardProps & { taskId: string; workerId?: string | undefined }) {
   const runsOn = runsOnOf(useContext(Workers), workerId)
-  return <KitBoardCard {...props} title={useTaskTitle(taskId, props.title)} runsOn={runsOn} />
+  const projectId = useContext(BoardOf)
+  const copyLink = useCopyTaskLink()
+  return (
+    <KitBoardCard
+      {...props}
+      title={useTaskTitle(taskId, props.title)}
+      runsOn={runsOn}
+      // Copy link: a link that opens Althar on this task, said at once.
+      {...(projectId === undefined
+        ? {}
+        : {
+            menu: (
+              <Menu trigger={<IconButton icon="more" size="small" label={text.cardMenu} />} label={text.cardMenuLabel} align="end">
+                <MenuItem icon="copy" onSelect={() => copyLink(taskId, projectId)}>
+                  {text.copyLink}
+                </MenuItem>
+              </Menu>
+            ),
+          })}
+    />
+  )
 }
 
 /** The home's workers, read once for the whole board, for each card to name the one its task runs on. */
 const Workers = createContext<WorkspaceWorkers | null>(null)
+
+/** The project the board is of, for a card to make its task's link: none where the board isn't one project's. */
+const BoardOf = createContext<string | undefined>(undefined)
 
 /** The kit's settled and kept rows, typed in the same way. */
 function SettledRow({ taskId, ...props }: ComponentProps<typeof KitSettledRow> & { taskId: string }) {
@@ -1150,7 +1184,7 @@ const readyOf = (work: BoardTask, change: ChangeSummary, actions: CardActions | 
   }
 }
 
-export function BoardView({
+function ProjectBoard({
   projectId,
   lanes,
   agents,
@@ -1765,6 +1799,15 @@ export function BoardView({
         )}
       </Board>
     </Workers.Provider>
+  )
+}
+
+/** The board of a project, its cards able to make their task's link (`BoardOf`). */
+export function BoardView(props: ComponentProps<typeof ProjectBoard>) {
+  return (
+    <BoardOf.Provider value={props.projectId}>
+      <ProjectBoard {...props} />
+    </BoardOf.Provider>
   )
 }
 

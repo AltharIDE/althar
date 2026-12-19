@@ -162,7 +162,7 @@ const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 const links = holdLinks(
   app,
   { argv: primary ? process.argv : [], platform: process.platform },
-  (link) => windows.openDraft(link),
+  (link) => windows.openLink(link),
   () => void windows.bringForward(),
 )
 
@@ -297,6 +297,7 @@ const windows = startWindows({
   quiet,
   profile: () => locations().profile,
   workspaceOf: (id) => workspaces.state(id).current,
+  savedWorkspaces: () => workspaces.saved(),
   register: (window, workspace) => workspaces.register(window, workspace),
   readPicture: (workspaceId, digest) => workspaces.readPicture(workspaceId, digest),
   readFile: (workspaceId, ...asked) => (workspaceId === null ? filesHere.piece('', ...asked) : workspaces.readPiece(workspaceId, ...asked)),

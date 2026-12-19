@@ -57,6 +57,8 @@ export interface TaskMenuProps {
   toward?: string
   /** Renames it, in any state: the consumer turns its title into a field. */
   onRename?: () => void
+  /** Copies a link that opens Althar on the task: the consumer copies it and says so at once. */
+  onCopyLink?: () => void
   /** Opens the task's folder in `editor`, the one its files open in. */
   onOpen?: () => void
   /** The editor it opens in, by name. */
@@ -113,6 +115,7 @@ const present = (item: ReactElement | false | undefined | null): item is ReactEl
 export function TaskMenu({
   toward,
   onRename,
+  onCopyLink,
   onOpen,
   editor,
   onStartNow,
@@ -196,6 +199,11 @@ export function TaskMenu({
         }}
       >
         {t.rename}
+      </MenuItem>
+    ),
+    onCopyLink && (
+      <MenuItem key="copy-link" icon="copy" onSelect={onCopyLink}>
+        {t.copyLink}
       </MenuItem>
     ),
     onOpen && editor !== undefined && (
