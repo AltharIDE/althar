@@ -599,6 +599,26 @@ Where a run answers is read from the first local address it prints. One that
 answers nowhere (an app's window, a watcher) is taken as starting for ten
 seconds, then as running with no address.
 
+**A run that stopped comes back in one press.** No run outlives Althar, so
+once it restarts a prototype's link in its lead's message, or its page beside
+the conversation, points at nothing. Althar knows the run by its own record,
+never a port probed: the conversation's runs and its thread's run cards, by
+the port it answered at on this computer (not a branch's or a pull request's
+run, which fetches afresh). The link pressed opens the page beside the
+conversation and runs it again where it ran, with no agent, its card in the
+thread; the page that doesn't answer says "This run has stopped, so
+localhost:5173 doesn't answer." with Run again, as a worker's run already
+did; and `p` brings back the task's last run. From the press the page says
+"Starting the run again…", then goes on to the new run at the path, query and
+fragment it was at, so a prototype's direction picked in its address comes
+back, and one in the page's storage too where the run gets its port back.
+Where it can't (refused, or ended before it answered) the page says "The run
+didn't start again." and a task's offers Ask the lead to start it, which
+sends the lead as the person's message "The page at localhost:5173 has
+stopped. Start it again and send me its link."; a page on this computer that
+none of the conversation's runs answered at, one the lead served some other
+way, offers it beside Reload. Model usage is spent only on that press.
+
 ### Terminals
 
 The person's own shell, in a pseudo-terminal, as an editor's terminal is:
@@ -820,3 +840,4 @@ in its editor's storage.
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
 - 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
+- 19 Dec 2026: a run that stopped, as a prototype's is once Althar restarts, comes back in one press of its link or its page's Run again, with no agent, the page going back where it was on it; where Althar can't run it, the page asks the lead to, on the person's press ([Where runs show](#where-runs-show), DEV-190).
