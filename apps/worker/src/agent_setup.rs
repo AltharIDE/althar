@@ -26,7 +26,7 @@ pub(crate) const OUTPUT_BYTES: usize = 2_048;
 pub(crate) const DESCRIPTOR_BYTES: usize = 128 * 1024;
 const COMMANDS: usize = 20;
 const COMMAND_BYTES: usize = 8_000;
-const GROUP_OUTPUT_BYTES: usize = 192;
+pub(crate) const GROUP_OUTPUT_BYTES: usize = 192;
 const TOOLS: usize = 8;
 /// The tools a worker installs for a project itself, into its own folder, without root.
 const KNOWN_TOOLS: [&str; 4] = ["bun", "node", "pnpm", "uv"];
@@ -302,12 +302,14 @@ pub(crate) fn worker_path() -> OsString {
 
 pub(crate) fn worker_environment(command: &mut Command) -> &mut Command {
     command.env_clear().env("PATH", worker_path());
+    // A unit in a task's folder is given the folder's Compose stack (`AgentUnit::open_with`), for all it runs.
     for name in [
         "HOME",
         "LANG",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_CACHE_HOME",
+        crate::agent_teardown::COMPOSE,
     ] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -316,7 +318,7 @@ pub(crate) fn worker_environment(command: &mut Command) -> &mut Command {
     command
 }
 
-fn append_tail(tail: &mut Vec<u8>, data: &[u8]) {
+pub(crate) fn append_tail(tail: &mut Vec<u8>, data: &[u8]) {
     let data = &data[data.len().saturating_sub(OUTPUT_BYTES)..];
     let remove = tail
         .len()

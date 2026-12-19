@@ -28,6 +28,7 @@ type NotPassedOn =
   | 'ownedOn'
   | 'openingOn'
   | 'setAsideOn'
+  | 'tornOn'
   | 'pushBranch'
   | 'checkRepository'
   | 'bar'

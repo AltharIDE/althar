@@ -9,13 +9,61 @@ export interface SshWorkspaceTarget {
   readonly configFile?: string
   readonly port?: number
 }
+/**
+ * A workspace in a WSL distro on this PC: the distro, by its name, and the Linux user it runs as where that isn't the
+ * distro's default (`althar`, which setup makes where the default is root). WSL itself is the way in: no key, no address.
+ */
+export interface WslWorkspaceTarget {
+  readonly distro: string
+  readonly user?: string
+}
 export type RemoteWorkspace = {
   readonly id: string
   readonly name: string
   readonly workspaceId: string
-} & ({ readonly ssh: SshWorkspaceTarget; readonly https?: never } | { readonly https: HttpsWorkspaceTarget; readonly ssh?: never })
+} & (
+  | { readonly ssh: SshWorkspaceTarget; readonly https?: never; readonly wsl?: never }
+  | { readonly https: HttpsWorkspaceTarget; readonly ssh?: never; readonly wsl?: never }
+  | { readonly wsl: WslWorkspaceTarget; readonly ssh?: never; readonly https?: never }
+)
 export type SshRemoteWorkspace = Extract<RemoteWorkspace, { readonly ssh: SshWorkspaceTarget }>
-export type WindowWorkspace = { readonly kind: 'local' } | { readonly kind: 'ssh' | 'https'; readonly workspace: RemoteWorkspace }
+export type WslRemoteWorkspace = Extract<RemoteWorkspace, { readonly wsl: WslWorkspaceTarget }>
+/** How a window reaches its workspace: this computer's own runtime, or another's over SSH, the network or WSL. */
+export type WorkspaceKind = 'ssh' | 'https' | 'wsl'
+export type WindowWorkspace = { readonly kind: 'local' } | { readonly kind: WorkspaceKind; readonly workspace: RemoteWorkspace }
+/** How a saved workspace is reached, by which of its connections it has. */
+export const kindOf = (workspace: RemoteWorkspace): WorkspaceKind =>
+  workspace.wsl !== undefined ? 'wsl' : workspace.https !== undefined ? 'https' : 'ssh'
+/** Where a workspace is set up or checked: a server over SSH, or a distro in WSL. */
+export type SetupTarget = SshWorkspaceTarget | WslWorkspaceTarget
+export const isWslTarget = (target: SetupTarget): target is WslWorkspaceTarget => 'distro' in target
+/** What a setup or a check says it is at: the SSH target as typed, or the distro's name. */
+export const targetName = (target: SetupTarget) => (isWslTarget(target) ? target.distro : target.target)
+/**
+ * A distro WSL has on this PC, as main reads it from the registry: its name, its WSL version (a workspace needs 2),
+ * whether it's running now, and whether it's the one `wsl` opens.
+ */
+export interface WslDistro {
+  readonly name: string
+  readonly version: 1 | 2
+  readonly running: boolean
+  readonly default: boolean
+}
+/** WSL on this PC: whether it's installed, and its distros, the default first; tools' own (Docker's, Rancher's) left out. */
+export interface WslLook {
+  readonly installed: boolean
+  readonly distros: ReadonlyArray<WslDistro>
+}
+/**
+ * A folder the person picked or dropped that is in a WSL distro, reached through Windows (\\wsl.localhost\Ubuntu\…):
+ * by an id main holds its path by, the distro, its name, and where it is in the distro as the person knows the place.
+ */
+export interface WslFolder {
+  readonly id: string
+  readonly distro: string
+  readonly name: string
+  readonly where: string
+}
 export interface WorkspaceState {
   readonly current: WindowWorkspace
   readonly connection: 'local' | 'connecting' | 'connected' | 'disconnected'
@@ -36,6 +84,7 @@ export interface CheckedWorkspace {
   readonly hostDeviceId: string
   readonly apiVersion: number
   readonly version: string
+  /** Where it was found: the SSH target as typed, or the distro's name. */
   readonly target: string
 }
 /** One of this computer's MCP servers, as a window on a workspace is told of it: its name, and the variables it reads where it runs. */
@@ -97,16 +146,19 @@ export interface WorkspacesOverview {
   readonly opened: Readonly<Record<string, number>>
 }
 /**
- * Setting a workspace up over SSH, as main runs it ([bootstrap/README.md](../../../host/bootstrap/README.md)): its steps in
- * order, each said as it goes. One at a time for the whole app, kept across a restart of Althar.
+ * Setting a workspace up over SSH, or in a WSL distro, as main runs it ([bootstrap/README.md](../../../host/bootstrap/README.md)):
+ * its steps in order, each said as it goes. One at a time for the whole app, kept across a restart of Althar.
  */
 export const SETUP_STEPS = ['reach', 'look', 'get', 'setup', 'start', 'identity'] as const
 export type SetupStep = (typeof SETUP_STEPS)[number]
 /** Going, waiting on the person's word for its host key, stopped on a trouble, paused, reconnecting, or set up. */
 export type SetupPhase = 'running' | 'trust' | 'failed' | 'stopped' | 'reconnecting' | 'done'
 export interface WorkspaceSetup {
-  /** Where it's being set up, now: `althar@host` once Althar made that user for a root login. */
-  readonly target: SshWorkspaceTarget
+  /**
+   * Where it's being set up, now: `althar@host` once Althar made that user for a root login, or a distro, with `althar` as
+   * its user once Althar made that user where the distro's default is root.
+   */
+  readonly target: SetupTarget
   readonly phase: SetupPhase
   /** The step it's on, by its index in SETUP_STEPS: those before it are done. */
   readonly at: number
@@ -124,6 +176,8 @@ export interface WorkspaceSetup {
   readonly madeUser: boolean
   /** The command that keeps it running after the last logout, where lingering is off and needs the server's administrator. */
   readonly linger?: string
+  /** The distro was restarted with systemd on, as the person asked: told once, in What it ran. */
+  readonly systemd?: boolean
   /** The release it installs, once found. */
   readonly version?: string
   /** The workspace it made, as the server said once it was done: what the window's own check must find there. */
@@ -131,7 +185,12 @@ export interface WorkspaceSetup {
   /** What it ran and what the server said, to show. */
   readonly log: ReadonlyArray<string>
 }
-export type SetupAction = 'trust' | 'stop' | 'resume' | 'upload' | 'dismiss'
+/**
+ * What the person does to a setup: trust a server's key, stop, resume, send althar-host from here, dismiss it, or, in a
+ * distro without systemd, turn systemd on and start the distro again.
+ */
+export type SetupAction = 'trust' | 'stop' | 'resume' | 'upload' | 'dismiss' | 'systemd'
+export const SETUP_ACTIONS: ReadonlyArray<SetupAction> = ['trust', 'stop', 'resume', 'upload', 'dismiss', 'systemd']
 /** Handed to a window that can't set a workspace up (the Flatpak: main/workspaces/setup.ts's canSetUp), so it doesn't offer it. */
 export const NO_SETUP_ARG = '--althar-no-home-setup'
 /**
@@ -150,7 +209,8 @@ export const isWorkspaceSetup = (value: unknown): value is WorkspaceSetup | null
   if (typeof value !== 'object') return false
   const setup = value as Partial<WorkspaceSetup>
   return (
-    typeof setup.target?.target === 'string' &&
+    (typeof (setup.target as Partial<SshWorkspaceTarget> | undefined)?.target === 'string' ||
+      typeof (setup.target as Partial<WslWorkspaceTarget> | undefined)?.distro === 'string') &&
     typeof setup.at === 'number' &&
     Array.isArray(setup.log) &&
     ['running', 'trust', 'failed', 'stopped', 'reconnecting', 'done'].includes(setup.phase ?? '')
@@ -232,17 +292,17 @@ export interface WorkspacesHost {
    */
   readonly release?: (fresh?: boolean) => Promise<HostReleaseNews>
   /**
-   * The window's workspace, reached over SSH, updated by its own managed updater: answers once the new release runs, or
+   * The window's workspace, reached over SSH or through WSL, updated by its own managed updater: answers once the new release runs, or
    * fails with a line saying why. The window's connection drops while the workspace restarts. Where the newest release
    * moves the workspace's data to a new format, it goes only once `accept` names that release's version; otherwise it
    * answers `confirm`, having done nothing.
    */
   readonly update?: (accept?: string) => Promise<WorkspaceUpdated>
-  /** What updating the window's workspace, over SSH, would change: asked before it's offered, so a data change is asked about at once. */
+  /** What updating the window's workspace, over SSH or through WSL, would change: asked before it's offered, so a data change is asked about at once. */
   readonly updateCheck?: () => Promise<WorkspaceUpdateCheck>
-  /** A workspace being set up over SSH, or none; with the calls that start and steer it. */
+  /** A workspace being set up over SSH or in WSL, or none; with the calls that start and steer it. */
   readonly setup?: () => Promise<WorkspaceSetup | null>
-  readonly setUp?: (target: SshWorkspaceTarget) => Promise<void>
+  readonly setUp?: (target: SetupTarget) => Promise<void>
   readonly setupAct?: (action: SetupAction) => Promise<void>
   readonly onSetup?: (listener: (setup: WorkspaceSetup | null) => void) => () => void
   readonly state: () => Promise<WorkspaceState>
@@ -252,8 +312,14 @@ export interface WorkspacesHost {
   readonly answerPermission?: (answer: PermissionApproval) => Promise<void>
   readonly enrollApprovalKey?: () => Promise<void>
   readonly overview: () => Promise<WorkspacesOverview>
-  readonly inspect: (target: SshWorkspaceTarget) => Promise<CheckedWorkspace>
-  readonly connect: (checkId: string, name: string) => Promise<void>
+  /**
+   * WSL on this PC and its distros, as main last read them, or afresh where `fresh`: on Windows only, where it's the
+   * quickest way to a workspace in Linux.
+   */
+  readonly wsl?: (fresh?: boolean) => Promise<WslLook>
+  readonly inspect: (target: SetupTarget) => Promise<CheckedWorkspace>
+  /** A checked workspace saved and opened in this window's place: on New project with a WSL folder picked there, where one is given. */
+  readonly connect: (checkId: string, name: string, folder?: string) => Promise<void>
   /** A checked workspace saved beside the others, without opening it. */
   readonly save: (checkId: string, name: string) => Promise<void>
   /**
@@ -263,8 +329,8 @@ export interface WorkspacesHost {
   readonly open: (id: string, projectId?: string) => Promise<void>
   /** The workspace in a window of its own, beside this one: opened, or brought forward. */
   readonly openApart?: (id: string) => Promise<void>
-  /** The workspace in this window's place, on New project. */
-  readonly openNew: (id: string) => Promise<void>
+  /** The workspace in this window's place, on New project: with a WSL folder picked there, by its id, where one is given. */
+  readonly openNew: (id: string, folder?: string) => Promise<void>
   readonly rename: (id: string, name: string) => Promise<void>
   /** The window's workspace's relay names, as it said them connecting: kept with it, so it's reached from anywhere next time. */
   readonly relays?: (names: ReadonlyArray<string>) => Promise<void>
@@ -294,8 +360,9 @@ export interface WorkspacesHost {
   /** And the skills the person added here from GitHub, each at the commit they approved, the same way. */
   readonly thisComputerSkills?: () => Promise<ReadonlyArray<OwnSkill>>
   /**
-   * This computer's editors that open a folder on the window's workspace over SSH (VS Code, Cursor, Windsurf, Zed), where the
-   * window reaches it over SSH; none otherwise, nor in this computer's own window.
+   * This computer's editors that open a folder on the window's workspace (VS Code, Cursor, Windsurf, Zed over SSH; the VS
+   * Code family's own WSL remote in a distro), where the window reaches it over SSH or through WSL; none otherwise, nor in
+   * this computer's own window.
    */
   readonly editors?: () => Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
   /** Opens a folder on the window's workspace, then a file in it at a line, in one of those: whether it went. */
@@ -305,8 +372,11 @@ export interface WorkspacesHost {
   readonly onOpen: (listener: () => void) => () => void
   /** A project to show, asked from another window's Manage workspaces: held until the window listens. */
   readonly onProject: (listener: (projectId: string) => void) => () => void
-  /** New project, asked from another window's Manage workspaces: held until the window listens. */
-  readonly onNewProject: (listener: () => void) => () => void
+  /**
+   * New project, asked from another window's Manage workspaces, or by a WSL folder picked on this computer's New project:
+   * with that folder's path in the distro, for the window to ask its workspace for. Held until the window listens.
+   */
+  readonly onNewProject: (listener: (folder?: string) => void) => () => void
 }
 
 export const isWorkspaceState = (value: unknown): value is WorkspaceState => {
@@ -315,7 +385,8 @@ export const isWorkspaceState = (value: unknown): value is WorkspaceState => {
   return (
     state.current !== undefined &&
     (state.current.kind === 'local' ||
-      ((state.current.kind === 'ssh' || state.current.kind === 'https') && typeof state.current.workspace?.workspaceId === 'string')) &&
+      ((state.current.kind === 'ssh' || state.current.kind === 'https' || state.current.kind === 'wsl') &&
+        typeof state.current.workspace?.workspaceId === 'string')) &&
     ['local', 'connecting', 'connected', 'disconnected'].includes(state.connection ?? '')
   )
 }

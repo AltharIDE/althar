@@ -182,6 +182,11 @@ message AgentWorkerHello {
   // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
   // the folder goes. A worker that doesn't say so is asked for none, as before.
   bool brings_home = 22;
+  // It tears a task's folder down before it lets it go: it keeps the teardown the latest start of the task's folder sent
+  // (AgentRunStart.teardown) and runs it just before the folder goes (folders_keep), saying how one that ran went
+  // (AgentTaskFoldersKept.torn). Each of its runs in a task's folder has the folder's own Compose stack
+  // (COMPOSE_PROJECT_NAME), its teardown too. One that doesn't say so is sent no teardown, and lets folders go as before.
+  bool tears_down = 23;
 }
 
 // A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
@@ -203,6 +208,14 @@ message AgentTaskFoldersKept {
   string keep_id = 1;
   // Those it let go.
   repeated AgentTaskFolder dropped = 2;
+  // How the teardown of each it let go with one kept went, as a setup's result says it (each repository's of a set
+  // too): the folder went whatever it says.
+  repeated AgentTaskFolderTorn torn = 3;
+}
+
+message AgentTaskFolderTorn {
+  AgentTaskFolder folder = 1;
+  AgentWorkspaceSetupResult result = 2;
 }
 
 // A commit pushed to a branch of a code host from a repository of the run's task folder (the task's own, by an empty
@@ -371,6 +384,10 @@ message AgentRunStart {
   // source in place (what Git ignores there, as what its setup made, kept as it is, and no setup run again), and made
   // from the source only where it hasn't. A run of the task alone has it open at a time.
   bool task_folder = 11;
+  // To a worker that tears down (tears_down), with a task's folder: what undoes what its setup started outside it, such
+  // as a Compose stack, run just before the folder goes. Each start of the folder sends it, and the worker keeps the
+  // latest, outside the folder, where no agent there reaches it; one with none leaves none kept.
+  AgentWorkspaceTeardown teardown = 12;
 }
 
 message AgentRunResume {
@@ -433,6 +450,15 @@ message AgentRepositorySetup {
   string workspace_id = 1;
   string directory = 2;
   repeated string commands = 3;
+}
+
+// A task folder's teardown, as its setup is laid out: the commands of its one repository, run in its project folder
+// (`directory`, empty for its root), or each repository's of a set, in order. Commands run one after another, each in
+// its own shell, until one fails, as a setup's do; a repository of a set whose teardown fails doesn't stop the next's.
+message AgentWorkspaceTeardown {
+  string directory = 1;
+  repeated string commands = 2;
+  repeated AgentRepositorySetup repositories = 3;
 }
 
 // A single Git bundle with one scoped snapshot ref, staged before launch. To a

@@ -15,6 +15,7 @@ import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
 import { startDictation } from './system/dictation'
 import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
+import { wslFolders } from './workspaces/wsl/paths'
 import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
 import { languagesOffered, putLanguageInUse, reloadWindowsForLanguage } from './preferences/language'
@@ -312,7 +313,10 @@ const windows = startWindows({
   preview: (window, url) => worker.preview(window, url),
 })
 
+/* The WSL folders picked or dropped on New project, held for connecting their distro's workspace (workspaces/wsl/paths.ts). */
+const wslPicked = wslFolders()
 const workspaces = startWorkspaceConnections({
+  wslFolders: wslPicked,
   // Through Althar's relay too only while the person's Althar account is on (its feature flag), as everything of it.
   relayed: () => features.on('accounts'),
   // Each workspace a window is open on says what needs the person here, as this computer's runtime does.
@@ -377,7 +381,7 @@ const worker = workerWorkspace({
 })
 
 /* Folders and files the window hands the runtime, each as a grant (places/folders.ts). */
-answerFolders({ onThisComputer, allow: runtime.allowFolder })
+answerFolders({ onThisComputer, allow: runtime.allowFolder, wsl: wslPicked })
 
 /* Where Althar keeps its data, and where new tasks' folders go (places/places.ts). */
 answerPlaces({
