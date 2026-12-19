@@ -55,7 +55,7 @@ export const useDifferingProjects = (defaults: NewProjectDefaults | null): Diffe
   const { client, cache } = useServices()
   const listed = useQuery(reads(client).projects()).data?.projects
   const projects = useMemo(() => listed ?? [], [listed])
-  // Each project's own rules, where the window's home shows them to it.
+  // Each project's own rules, where the window's workspace shows them to it.
   const rules = useQueries({
     queries: projects.map((project) => ({ ...reads(client).rules(project.id), enabled: canCall(client, 'GetProjectRules') })),
   })

@@ -11,12 +11,12 @@ import { vi } from 'vitest'
 import { workersForProfile } from '../../src/runtime/workers'
 
 /*
- * A file of a task on a worker, as this computer's home reads it for a viewer: through what it gives the runtime for its
+ * A file of a task on a worker, as this computer's workspace reads it for a viewer: through what it gives the runtime for its
  * workers, which passes the part asked for on to them.
  */
 
 const asked = vi.hoisted(() => [] as Array<unknown>)
-vi.mock('@althar/runtime/workerHome', async () => {
+vi.mock('@althar/runtime/workerWorkspace', async () => {
   const { Effect: E } = await import('effect')
   return {
     workerExecution: () => ({
@@ -33,13 +33,13 @@ vi.mock('@althar/runtime/workerHome', async () => {
 
 const part = { workerId: 'wrk_1', projectId: 'proj_1', worktree: '/w/kestrel', path: 'talk.mp4', offset: 4_000_000_000, length: 2 }
 
-it.effect('asks the worker for the part of a file wanted, and fails where no worker is the home’s', () =>
+it.effect('asks the worker for the part of a file wanted, and fails where no worker is the workspace’s', () =>
   Effect.scoped(
     Effect.gen(function* () {
       asked.length = 0
       const profile = mkdtempSync(join(tmpdir(), 'althar-desktop-files-'))
       const paths = { profile, worktrees: join(profile, 'worktrees') }
-      // None yet: nothing is open on a worker, so the runtime reads the home's own.
+      // None yet: nothing is open on a worker, so the runtime reads the workspace's own.
       const none: WorkerExecutionPlatform = (yield* workersForProfile(paths)).execution
       assert.isFalse(none.holds?.(part))
       assert.instanceOf(yield* Effect.flip(none.readFilePart!(part)), AgentRequestFailed)

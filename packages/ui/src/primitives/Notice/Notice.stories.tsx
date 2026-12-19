@@ -10,7 +10,7 @@ const meta = {
   decorators: [(Story) => <div style={{ maxWidth: 560, padding: 24 }}>{Story()}</div>],
   args: {
     icon: 'flask',
-    title: 'Homes are still experimental',
+    title: 'Workspaces are still experimental',
     children: 'Expect rough edges, and keep your work pushed while you try them.',
   },
 } satisfies Meta<typeof Notice>
@@ -19,7 +19,7 @@ type Story = StoryObj<typeof meta>
 
 export const Shown: Story = {
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('note')).toHaveTextContent('Homes are still experimental')
+    await expect(within(canvasElement).getByRole('note')).toHaveTextContent('Workspaces are still experimental')
   },
 }
 /** A line alone, where it says all there is. */

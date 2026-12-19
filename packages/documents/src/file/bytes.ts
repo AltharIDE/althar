@@ -37,7 +37,7 @@ export const readWhole = async (source: FileSource, most: number, signal: AbortS
   for (;;) {
     const next = await reader.read().catch((error: unknown) => {
       if (signal.aborted) throw error
-      // The file changed under it, or the home went away part way.
+      // The file changed under it, or the workspace went away part way.
       throw new DocumentError('changed')
     })
     if (next.done) break

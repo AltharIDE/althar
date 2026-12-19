@@ -275,7 +275,7 @@ const files = {
   tooLarge: (name: string, megabytes: number) => `${name} is larger than ${number(megabytes)} MB, so it can’t be sent.`,
   tooManyFiles: (name: string, most: number) => `${name} holds more than ${number(most)} files, so it can’t be sent.`,
   unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
+  elsewhere: (name: string) => `${name} wasn’t added: a message to a workspace on another computer carries pictures, not files, for now.`,
   tooMany: (most: number) => `A message can carry at most ${number(most)} files and folders.`,
   /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
   noRoom: (most: number) =>

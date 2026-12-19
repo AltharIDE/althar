@@ -19,7 +19,8 @@ const unavailable = () =>
     'SshUnavailable',
     'Althar could not run OpenSSH. Check that it is installed and the host can be reached with your SSH configuration.',
   )
-export const sshFailure = (diagnostics: string) => {
+export const sshFailure = (output: Buffer | string) => {
+  const diagnostics = typeof output === 'string' ? output : output.toString('utf8')
   if (/HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .*host key is known/i.test(diagnostics))
     return transportError(
       'SshHostKeyRejected',
@@ -79,8 +80,8 @@ export const stopSsh = (resource: SshProcess) =>
   })
 
 /**
- * The ssh a home is reached by: one given (a build from source's own tools), the Flatpak's way out to the device's own
- * ssh, with its config, agent and known hosts, or the system's. Anything else that runs ssh against a home the window
+ * The ssh a workspace is reached by: one given (a build from source's own tools), the Flatpak's way out to the device's own
+ * ssh, with its config, agent and known hosts, or the system's. Anything else that runs ssh against a workspace the window
  * reaches, such as its update, runs this same one.
  */
 export const sshProgram = (executable?: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform) =>
@@ -92,14 +93,30 @@ export const sshProgram = (executable?: string, env: NodeJS.ProcessEnv = process
       : '/usr/bin/ssh')
 
 /** Own the dedicated SSH child and bounded diagnostics; none of its output becomes an exception message. */
-export const startSsh = (target: SshTarget, homeId: string | undefined, runtime: SshRuntime = {}) =>
+export const startSsh = (target: SshTarget, workspaceId: string | undefined, runtime: SshRuntime = {}) =>
+  startProgram(
+    () => ({ program: sshProgram(runtime.executable), args: sshArguments(target, workspaceId) }),
+    sshFailure,
+    unavailable,
+    runtime,
+  )
+
+/**
+ * A program a workspace is reached through (OpenSSH, or WSL's wsl.exe), as its own child: given the SSH transport's
+ * environment, its stderr kept bounded for `failure` to read, and stopped with the scope, its process tree with it.
+ */
+export const startProgram = (
+  command: () => { readonly program: string; readonly args: ReadonlyArray<string>; readonly environment?: NodeJS.ProcessEnv },
+  failure: (diagnostics: Buffer) => TransportError,
+  unreachable: () => TransportError,
+  runtime: SshRuntime = {},
+) =>
   Effect.acquireRelease(
     Effect.try({
-      try: () => {
-        const args = sshArguments(target, homeId)
-        const environment = sshEnvironment(runtime.environment ?? process.env)
-        const program = sshProgram(runtime.executable)
-        if (!isAbsolute(program)) throw unavailable()
+      try: (): SshProcess => {
+        const { program, args, environment: given } = command()
+        const environment = given ?? sshEnvironment(runtime.environment ?? process.env)
+        if (!isAbsolute(program)) throw unreachable()
         const child = (runtime.spawn ?? nativeSpawn)(program, args, {
           env: environment,
           windowsHide: true,
@@ -122,9 +139,9 @@ export const startSsh = (target: SshTarget, homeId: string | undefined, runtime:
         child.stdin.on('error', () => undefined)
         child.stdout.on('error', () => undefined)
         child.stderr.on('error', () => undefined)
-        return { child, closed, ended: () => ended, failure: () => sshFailure(diagnostics.toString('utf8')) }
+        return { child, closed, ended: () => ended, failure: () => failure(diagnostics) }
       },
-      catch: (error) => (error instanceof TransportError ? error : unavailable()),
+      catch: (error) => (error instanceof TransportError ? error : unreachable()),
     }),
     stopSsh,
   )

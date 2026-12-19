@@ -43,6 +43,12 @@ impl AgentWorkspace {
         }
     }
 
+    /// A set's, by each repository's workspace and its checkout in the set's folder, as a test lays one out.
+    #[cfg(test)]
+    pub(crate) fn set(root: PathBuf, repositories: BTreeMap<String, PathBuf>) -> Self {
+        Self { root, repositories }
+    }
+
     pub(crate) fn checkout(&self, workspace: &str) -> Option<&Path> {
         if self.repositories.is_empty() && workspace.is_empty() {
             return Some(&self.root);

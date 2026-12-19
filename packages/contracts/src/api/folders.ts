@@ -12,7 +12,7 @@ export type FolderKind = typeof FolderKind.Type
  * up: changes in it not committed, something running from it, opened in an
  * editor from Althar within the day, or git couldn't say what is in it. The
  * person can still remove it by hand, but while something runs from it.
- * `unpushed`, a change's commits pushed nowhere, is a home's from before
+ * `unpushed`, a change's commits pushed nowhere, is a workspace's from before
  * those stopped holding a folder (they stay on its branch): read, never sent.
  */
 export const FolderHold = Schema.Literals(['uncommitted', 'unpushed', 'running', 'opened', 'unreadable'])

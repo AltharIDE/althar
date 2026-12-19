@@ -53,7 +53,7 @@ export const fileReads = (
         // Its folder went as it finished: what it committed is in the commit kept as it did.
         if (owner.state !== 'cleaned' || owner.root === null) return yield* gone(asked)
         const [kept = null, branch = null, base = null] = yield* commitsOf(owner.root, [
-          `${KEPT}${owner.workspaceId}`,
+          `${KEPT}${owner.folderId}`,
           `refs/heads/${owner.branch}`,
           owner.baseRef ?? '',
         ])
@@ -69,7 +69,7 @@ export const fileReads = (
         if (owner.baseCommit === null) return yield* gone(asked)
         return yield* blobPiece(held, owner.path, yield* baseOf(owner.path, owner.baseRef, owner.baseCommit), path, piece)
       }
-      // On a worker, and its folder open there: the home's copy may be behind it, so what the worker can't give is never taken from it.
+      // On a worker, and its folder open there: the workspace's copy may be behind it, so what the worker can't give is never taken from it.
       const workerId = yield* taskWorker(taskId)
       const at = { workerId: workerId ?? '', projectId: owner.projectId, worktree: owner.path }
       const read = config.workers?.readFilePart

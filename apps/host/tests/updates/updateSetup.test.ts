@@ -14,7 +14,7 @@ import { configureUpdates, renderLauncher, renderUpdateUnits } from '../../src/u
 import { releaseInfo } from '../../src/updates/info'
 import { loadInstallation } from '../../src/updates/store'
 import { initializeVault } from '../../src/service/vault'
-import { fixtureFiles, HOME_ID } from './updateFixture'
+import { fixtureFiles, WORKSPACE_ID } from './updateFixture'
 import { temporary } from '../support'
 
 const fixture = async () => {
@@ -40,7 +40,9 @@ const fixture = async () => {
   const configured = await Effect.runPromise(configuredHome(options, true))
   await Effect.runPromise(initializeVault(configured))
   const db = new DatabaseSync(join(options.profile, 'althar.sqlite'))
-  db.exec(`CREATE TABLE runtime_homes(singleton INTEGER PRIMARY KEY,id TEXT); INSERT INTO runtime_homes VALUES(1,'${HOME_ID}')`)
+  db.exec(
+    `CREATE TABLE runtime_workspaces(singleton INTEGER PRIMARY KEY,id TEXT); INSERT INTO runtime_workspaces VALUES(1,'${WORKSPACE_ID}')`,
+  )
   db.close()
   const entry = join(root, 'entry.js')
   writeFileSync(entry, 'fixture source')
@@ -81,9 +83,11 @@ describe('managed update setup', () => {
       at.dependencies,
     )
     expect((await loadInstallation(at.options.updateRoot)).config.keys).toHaveLength(2)
-    await expect(configureUpdates({ ...at.options, serviceName: 'another-home' }, at.commands, at.dependencies)).rejects.toMatchObject({
-      code: 'UpdateFailed',
-    })
+    await expect(configureUpdates({ ...at.options, serviceName: 'another-workspace' }, at.commands, at.dependencies)).rejects.toMatchObject(
+      {
+        code: 'UpdateFailed',
+      },
+    )
     await expect(configureUpdates({ ...at.options, releaseKeys: keys.slice(1) }, at.commands, at.dependencies)).rejects.toMatchObject({
       code: 'UpdateFailed',
     })
@@ -148,7 +152,7 @@ describe('managed update setup', () => {
     expect((await loadInstallation(at.options.updateRoot)).config.automatic).toBe(false)
   })
 
-  it('refuses running homes, missing trust keys, overlapping data roots and unrelated unit files', async () => {
+  it('refuses running workspaces, missing trust keys, overlapping data roots and unrelated unit files', async () => {
     const at = await fixture()
     await expect(configureUpdates({ ...at.options, releaseKeys: [] }, at.commands, at.dependencies)).rejects.toMatchObject({
       code: 'UpdateNotConfigured',

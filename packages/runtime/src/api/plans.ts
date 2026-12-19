@@ -8,7 +8,7 @@ import { Changes } from '../workflow/changes/changes'
 import { NotFound } from '../kit/errors/errors'
 import { Busy } from '../workflow/busy/busy'
 import { RuntimeConfig } from '../store/instance/config'
-import { withLoads } from '../workspace/workers/homeWorkers'
+import { withLoads } from '../workspace/workers/workspaceWorkers'
 import { placementRefused, workerRefusalOf, type Placement } from '../workspace/workers/taskPlaces'
 import { Instance } from '../store/instance/instance'
 import { Issues } from '../connections/issues/issues'
@@ -153,7 +153,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
       StartPlan: ({ planId, workerId }) => api(Effect.asVoid(plans.start(planId, actorId, workerId))),
       HoldPlan: ({ planId }) => api(plans.hold(planId, actorId)),
       PlacePlan: ({ planId, workerId, chosenAt }) => api(plans.place(planId, workerId, actorId, chosenAt)),
-      HoldDraft: ({ threadId, key }) => api(coordinator.holdDraft(threadId, key, actorId)),
+      HoldDraft: ({ threadId, key, taskId }) => api(coordinator.holdDraft(threadId, key, actorId, taskId)),
       ChangePlan: ({ planId, steps, end, worksIn, toward }) => api(plans.change(planId, steps, actorId, end, worksIn, toward)),
       ChangeIssueDraft: ({ draftId, title, body, labels, priority }) =>
         api(

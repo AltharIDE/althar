@@ -40,7 +40,7 @@ describe('the packaged app', () => {
   })
 
   it('builds every process that runs on Node as a package, leaving out the test hooks: main, the runtime and a connection', () => {
-    // Main and a home's connection are built apart from the runtime (vite.node.config.ts): each build is told it packages.
+    // Main and a workspace's connection are built apart from the runtime (vite.node.config.ts): each build is told it packages.
     const { scripts } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as {
       scripts: Record<string, string>
     }

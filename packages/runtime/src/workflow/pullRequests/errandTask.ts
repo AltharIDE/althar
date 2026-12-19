@@ -47,7 +47,7 @@ export const errandTaskPulls = (projectId: string, reference: string, errand?: s
       changeId: string | null
       slug: string | null
     }>`
-      SELECT l.url, l.listening, l.state, c.workspace_id AS change_id, b.slug FROM external_links l
+      SELECT l.url, l.listening, l.state, c.folder_id AS change_id, b.slug FROM external_links l
       LEFT JOIN repository_changes c ON c.id = (SELECT o.id FROM repository_changes o WHERE o.pull_request_url = l.url
         ORDER BY o.updated_at DESC LIMIT 1)
       LEFT JOIN repository_bindings b ON b.id = c.binding_id

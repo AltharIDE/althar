@@ -7,7 +7,7 @@ import { oneByte } from './scripts/oneByte'
 /*
  * The parts that run on Electron's Node, as ES modules: the runtime's utility
  * process, dictation's speech process and the computer's worker here, and the
- * main process (vite.main.config.ts) and a home's connection
+ * main process (vite.main.config.ts) and a workspace's connection
  * (vite.connection.config.ts) each in a build of its own. Everything is
  * inlined but Electron and Node's own modules, since Node can't run the
  * workspace's TypeScript as it is. The agent adapters stay packages: they run
@@ -19,7 +19,7 @@ import { oneByte } from './scripts/oneByte'
  * A process reads whole every chunk its entry imports: its text stays in V8's
  * heap and every module in it runs. Built with the runtime, main shared a chunk
  * with it and carried the runtime's code it never called, about two thirds of
- * what it loaded, and a home's connection did the same. And every chunk is
+ * what it loaded, and a workspace's connection did the same. And every chunk is
  * written in ASCII and without JSDoc: one character past Latin-1 (a ’ or a …)
  * makes V8 keep a chunk's whole text at two bytes a character, and the source
  * maps keep the comments.

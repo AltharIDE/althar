@@ -10,7 +10,7 @@ import { AgentPreviewRequestSchema, AgentPreviewResponseSchema } from '../../src
 import { Call, ended, workerId } from './worker.ts'
 
 /*
- * A preview of a port on a worker, tunnelled to the home: the home opens it for a command the worker runs, gives the
+ * A preview of a port on a worker, tunnelled to the home: the workspace opens it for a command the worker runs, gives the
  * worker its ticket, and the worker attaches a stream of its own with it. What goes either way, and what ends it.
  */
 
@@ -21,10 +21,10 @@ const busy = (error: unknown) => error === busyError
 /** A frame from the worker on its preview stream. */
 const send = (call: Call, payload: NonNullable<MessageInitShape<typeof AgentPreviewRequestSchema>['payload']>) =>
   void call.emit('data', Buffer.from(toBinary(AgentPreviewRequestSchema, create(AgentPreviewRequestSchema, { payload }))))
-/** The bytes the home sent the worker, in order. */
+/** The bytes the workspace sent the worker, in order. */
 const received = (call: Call) => Buffer.concat(call.written.map((bytes) => fromBinary(AgentPreviewResponseSchema, bytes).data))
 
-/** A preview the home opened for the command, and the worker's stream attached to it by its ticket. */
+/** A preview the workspace opened for the command, and the worker's stream attached to it by its ticket. */
 const opened = async ({ active = (): boolean => true, enrolled = (): string | undefined => workerId } = {}) => {
   const tunnels = makePreviewTunnels(busy)
   let ticket = ''
@@ -70,7 +70,7 @@ describe('a worker’s preview', () => {
     call.emit('drain')
     await nextTurn()
     expect(call.written).toHaveLength(2)
-    // Nobody reads the preview: the worker's stream waits once the home holds what it can.
+    // Nobody reads the preview: the worker's stream waits once the workspace holds what it can.
     for (let at = 0; at < 100 && !call.paused; at++) send(call, { case: 'data', value: Buffer.alloc(2_048) })
     expect(call.paused).toBe(true)
     duplex.resume()
@@ -169,7 +169,7 @@ describe('a worker’s preview stream', () => {
     return { tunnels, call, ticket, opening }
   }
 
-  it('starts with a ticket the home gave this worker, for a preview still open', async () => {
+  it('starts with a ticket the workspace gave this worker, for a preview still open', async () => {
     const first = stream()
     send(first.call, { case: 'data', value: Buffer.from('x') })
     expect(ended(first.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The first preview frame needs its ticket.' }])
@@ -215,7 +215,7 @@ describe('a worker’s preview stream', () => {
     expect(ended(early.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker did not attach its preview.' }])
   })
 
-  it('ends, not the home, where the ledger is busy past its wait or can’t be read', async () => {
+  it('ends, not the workspace, where the ledger is busy past its wait or can’t be read', async () => {
     let answer: () => boolean = () => true
     const { call, duplex } = await opened({ active: () => answer() })
     answer = () => {
@@ -231,6 +231,6 @@ describe('a worker’s preview stream', () => {
     }
     broken.duplex.write(Buffer.from('x'))
     await nextTurn()
-    expect(ended(broken.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The home couldn’t check the preview.' }])
+    expect(ended(broken.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The workspace couldn’t check the preview.' }])
   })
 })

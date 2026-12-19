@@ -137,7 +137,7 @@ export const needsAcross = async (
       if (known.version !== undefined && !agree(known.version, need.version)) {
         const tool = TOOL_WORDS[need.name] ?? need.name
         return {
-          conflict: `${pinnedBy.get(need.name)} pins ${tool} ${known.version} (${known.why}) and ${name} pins ${tool} ${need.version} (${need.why}): a worker runs a task with one of each. Run it on the home, or pin the same version in both.`,
+          conflict: `${pinnedBy.get(need.name)} pins ${tool} ${known.version} (${known.why}) and ${name} pins ${tool} ${need.version} (${need.why}): a worker runs a task with one of each. Run it on the workspace, or pin the same version in both.`,
         }
       }
       // The closer pin stands: 24.11.0 over 24, either over none.

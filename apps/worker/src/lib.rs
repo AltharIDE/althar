@@ -34,6 +34,8 @@ mod agent_skills;
 #[cfg(target_os = "linux")]
 pub mod agent_slots;
 #[cfg(target_os = "linux")]
+mod agent_teardown;
+#[cfg(target_os = "linux")]
 pub mod agent_terminal;
 #[cfg(target_os = "linux")]
 mod agent_tools;

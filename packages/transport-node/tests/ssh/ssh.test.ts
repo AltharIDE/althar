@@ -9,8 +9,8 @@ import { inspectSshHost, openSshConnection } from '../../src/ssh/ssh'
 import { socketReady } from '../../src/ssh/bridgeProtocol'
 import { sshProgram, type SshRuntime, type SshSpawn } from '../../src/ssh/sshProcess'
 
-const homeId = `home_${'1'.repeat(32)}`
-const identity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' as const }
+const workspaceId = `home_${'1'.repeat(32)}`
+const identity = { workspaceId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' as const }
 const frame = (value: unknown) => {
   const body = Buffer.from(encodeWire(value))
   const header = Buffer.alloc(4)
@@ -38,7 +38,7 @@ describe('owned SSH API connections', () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const connection = yield* openSshConnection({ target: 'fixture-host', homeId }, at.runtime)
+          const connection = yield* openSshConnection({ target: 'fixture-host', workspaceId }, at.runtime)
           expect(connection.identity).toEqual(identity)
           expect(at.calls[0]?.args).toContain('-oStrictHostKeyChecking=yes')
           expect(at.calls[0]?.env?.ANTHROPIC_API_KEY).toBeUndefined()
@@ -49,8 +49,10 @@ describe('owned SSH API connections', () => {
     expect(at.children.every((child) => child.exitCode !== null || child.signalCode !== null)).toBe(true)
   })
   it('does read-only bounded status discovery and refuses malformed or excessive output', async () => {
-    const status = { state: 'ready', homeId, hostDeviceId: identity.deviceId, apiVersion: API_VERSION, version: '0.1.0' }
-    const at = fixture(`process.stdout.write(${JSON.stringify(JSON.stringify(status))})`)
+    const status = { state: 'ready', workspaceId, hostDeviceId: identity.deviceId, apiVersion: API_VERSION, version: '0.1.0' }
+    // As every host release prints it: the workspace's id under its key from before, `homeId`.
+    const printed = { state: 'ready', homeId: workspaceId, hostDeviceId: identity.deviceId, apiVersion: API_VERSION, version: '0.1.0' }
+    const at = fixture(`process.stdout.write(${JSON.stringify(JSON.stringify(printed))})`)
     expect(await Effect.runPromise(inspectSshHost({ target: 'fixture-host' }, at.runtime))).toEqual(status)
     expect(at.calls[0]?.args.at(-1)).toContain('status --json')
     for (const script of ['process.stdout.write("invalid private content")', 'process.stdout.write("x".repeat(20000))']) {
@@ -66,23 +68,27 @@ describe('owned SSH API connections', () => {
       ['Host key verification failed. private token', 'SshHostKeyRejected'],
     ] as const) {
       const at = fixture(`process.stderr.write(${JSON.stringify(diagnostic)});process.exit(255)`)
-      const error = await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'fixture-host', homeId }, at.runtime))))
+      const error = await Effect.runPromise(
+        Effect.scoped(Effect.flip(openSshConnection({ target: 'fixture-host', workspaceId }, at.runtime))),
+      )
       expect(error.reason).toBe(reason)
       expect(JSON.stringify(error)).not.toContain('private token')
     }
   })
-  it('refuses a different home and stops an unresponsive handshake when cancelled', async () => {
+  it('refuses a different workspace and stops an unresponsive handshake when cancelled', async () => {
     const wrong = fixture(
-      `process.stdout.write(Buffer.from(${JSON.stringify(frame(socketReady({ ...identity, homeId: `home_${'4'.repeat(32)}` })))}, 'hex'));process.stdin.resume()`,
+      `process.stdout.write(Buffer.from(${JSON.stringify(frame(socketReady({ ...identity, workspaceId: `home_${'4'.repeat(32)}` })))}, 'hex'));process.stdin.resume()`,
     )
     expect(
-      await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'fixture-host', homeId }, wrong.runtime)))),
+      await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'fixture-host', workspaceId }, wrong.runtime)))),
     ).toMatchObject({ reason: 'HomeMismatch' })
     const held = fixture('process.stdin.resume()')
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const connecting = yield* Effect.forkScoped(Effect.scoped(openSshConnection({ target: 'fixture-host', homeId }, held.runtime)))
+          const connecting = yield* Effect.forkScoped(
+            Effect.scoped(openSshConnection({ target: 'fixture-host', workspaceId }, held.runtime)),
+          )
           yield* until(
             Effect.sync(() => held.children.length),
             (count) => count === 1,
@@ -95,11 +101,11 @@ describe('owned SSH API connections', () => {
   })
   it('reports unavailable executables and invalid arguments without starting a process', async () => {
     const at = fixture('process.exit(1)')
-    const error = await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: '-bad', homeId }, at.runtime))))
+    const error = await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: '-bad', workspaceId }, at.runtime))))
     expect(error).toMatchObject({ reason: 'InvalidConnection' })
     expect(at.children).toHaveLength(0)
     expect(
-      await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'host', homeId }, { executable: 'relative' })))),
+      await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'host', workspaceId }, { executable: 'relative' })))),
     ).toMatchObject({ reason: 'SshUnavailable' })
   })
 

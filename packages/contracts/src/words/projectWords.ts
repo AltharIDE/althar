@@ -55,7 +55,7 @@ export const fileRefused = ({ why, name }: CodeOf<'FileRefused'>): string | unde
     total: MESSAGE_FILES.total / MB,
   })
 
-/** Why a note isn't kept, by why: the home's limit, where it says it. */
+/** Why a note isn't kept, by why: the workspace's limit, where it says it. */
 export const noteRefused = ({ why, most }: CodeOf<'NoteRefused'>): string | undefined => {
   const said = words.errors.project.noteRefused
   return why === 'empty' ? said.empty : most === undefined || why === 'unknown' ? undefined : said[why](most)

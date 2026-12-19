@@ -118,7 +118,7 @@ const RUNTIME_PARTS = ['packages/runtime 1/4', 'packages/runtime 2/4', 'packages
 
 describe('the merge queue’s selection', () => {
   it('runs only the tests that both an entry and what landed beneath it reach', () => {
-    // A runtime change beneath a UI change: the app's home test reaches both, the runtime's own tests only one.
+    // A runtime change beneath a UI change: the app's workspace test reaches both, the runtime's own tests only one.
     const entries = [
       { pr: 2, changes: ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx'], since: ['apps/desktop/src/renderer/features/home.tsx'] },
     ]

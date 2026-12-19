@@ -22,7 +22,7 @@ import s from './SetupTimeline.module.css'
 export interface FolderSetup {
   readonly copy: ReadonlyArray<string>
   readonly commands: ReadonlyArray<string>
-  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older home. */
+  /** What undoes what the commands started outside the folder, run in it just before it goes; absent from an older workspace. */
   readonly teardown?: ReadonlyArray<string> | undefined
   /** Who has it as it is: an agent that recorded it, or the person who changed it. */
   readonly by?: 'agent' | 'person'

@@ -55,7 +55,7 @@ export function RepositoryPage({
   connections: ConnectionList | null
   /** Connects its host, or another to put it on, over the page. */
   onConnect: (opening: ReturnType<typeof openingOfHost>) => void
-  /** Where it is: This Mac, or the home a window on another computer is on. */
+  /** Where it is: This Mac, or the workspace a window on another computer is on. */
   place: string
   /** The page the way back goes to, by its name, and the page's heading's rank. */
   back: string
@@ -63,7 +63,7 @@ export function RepositoryPage({
   onBack: () => void
 }) {
   const { client } = useServices()
-  // Put on a host only where this window may: an older home doesn't let a window on another computer.
+  // Put on a host only where this window may: an older workspace doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   // The connection it is being put on, once one is chosen.
   const [putting, setPutting] = useState<string | null>(null)
