@@ -6,6 +6,7 @@ import { SqlClient } from 'effect/sql'
 import { moveAttention } from '../records/attentionRequests'
 import { currentBranch, git } from '../../kit/git/git'
 import { change, fact, timestamp } from '../records/records'
+import { lookAtPlaces, sweepPlaces } from './sandboxLeftovers'
 
 /*
  * What an earlier launch of the runtime left unfinished, settled before
@@ -53,6 +54,8 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
   const processes = yield* sql<StaleProcess>`
     SELECT id, pid, os_started_at FROM processes
     WHERE state IN ('launching', 'running') AND device_id = ${instance.deviceId} AND runtime_instance_id <> ${instance.id}`
+  // What their sandboxes are mounted on, before they are stopped: what may be taken away once they have gone (sandboxLeftovers.ts).
+  if (processes.length > 0) yield* lookAtPlaces()
   let processesStopped = 0
   for (const stale of processes) {
     let stop: StopReport | undefined
@@ -77,6 +80,8 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
       endedAt: yield* timestamp,
     })
   }
+  // What the sandboxes of processes that have gone left in the person's repositories, a crash's included (sandboxLeftovers.ts).
+  yield* sweepPlaces()
 
   // A worktree a crash interrupted: ready if git finished adding it, on its branch or, a plain task's, on none; failed otherwise.
   // A Local task's checkout waiting to be taken is the person's, and waits on (ADR-091).
