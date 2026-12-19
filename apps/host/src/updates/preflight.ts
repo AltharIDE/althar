@@ -72,7 +72,7 @@ export const verifyBundledPrograms = async (
   const require = createRequire(entry)
   const probe = await fs.mkdtemp(join(tmpdir(), 'althar-release-probe-'))
   try {
-    // A home's terminals: node-pty from the release, for this machine, starting a shell; one missing or built elsewhere can't.
+    // A workspace's terminals: node-pty from the release, for this machine, starting a shell; one missing or built elsewhere can't.
     await startsAShell(start, probe)
     for (const name of ['@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp'] as const) {
       const bytes = await readPrivate(require.resolve(`${name}/package.json`), 65_536)

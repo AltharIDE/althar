@@ -99,16 +99,79 @@ describe('an `awk` program', () => {
   })
 })
 
+describe('a read a reviewer ran, as Codex reviewers ran them in the week of 2 December', () => {
+  // Each was refused, and each refusal ended its reviewer's turn: a refusal beyond the irreversible list is a bug.
+  it('is let through wherever it only prints', () => {
+    for (const command of [
+      "sed -n '1850,1885p;2035,2060p;2720,2758p' packages/worker-protocol/src/agentRuns/agentRuns.ts",
+      "sed -n '455,535{=;p;}' apps/host/src/setup/workerSetup.ts",
+      "sed -n '/^## The UI is instant/,/^## /p' docs/decisions/foundations.md",
+      "nl -ba apps/desktop/src/renderer/features/project/Card.tsx | sed -n '270,420p;485,550p'",
+      "git tag --list 'host-v*' --sort=-version:refname",
+      'git merge-tree --trivial-merge 4e890c0 33eda3b origin/claude/awesome-archimedes-vr31en',
+      "rg -n 'outside|worktrees' packages/runtime/src/{irreversible,ruleContext,rules}.ts",
+      "rg -n 'const (start|placeOn)' packages/runtime/src/session*.ts",
+      'rg -n placed apps/host packages/worker*',
+      'file ../.evidence/*.png',
+      'cmp ../.evidence/5-christmas-dock-cocoa.png apps/desktop/resources/icons/cocoa.png',
+      'shasum ../.evidence/4-christmas-dock-fireside.png apps/desktop/resources/icons/fireside.png',
+      'git worktree list',
+    ])
+      assert.strictEqual(reader(command), 'allowed', command)
+  })
+
+  it('is still refused where it would write or run what it was handed', () => {
+    for (const [command, said] of [
+      ["sed -n '1,4p;5w out.txt' f", '`sed` may only print lines'],
+      ["sed -n '1p;e date' f", '`sed` may only print lines'],
+      ["sed -n '1,4{p;s/a/b/w out}' f", '`sed` may only print lines'],
+      ["sed -n '1p;' f; sed 'r /etc/passwd' f", '`sed` may only print lines'],
+      ['rg x *', 'The shell would expand'],
+      ['rg x {--pre=./run.sh,a}', 'The shell would expand'],
+      ['git tag -d v1', '`git tag -d`'],
+      ['git worktree add ../x', '`git worktree` can change'],
+      // Its modern mode, and `--write-tree`, write the merge's objects into the repository.
+      ['git merge-tree main feature', '`git merge-tree` writes'],
+      ['git merge-tree --write-tree main feature', '`git merge-tree` writes'],
+      ['git merge-tree --write-tree base main feature', '`git merge-tree` writes'],
+      // A word that looks like a listing flag, as a flag's value or after `--`, still makes a branch or a tag.
+      ['git branch -- --list', '`git branch` with a name makes a branch'],
+      ['git branch --sort --list topic', '`git branch` with a name makes a branch'],
+      ['git branch --format --contains topic', '`git branch` with a name makes a branch'],
+      ['git tag --sort --list v9', '`git tag` with a name makes a tag'],
+    ] as const)
+      refusedWith(reader(command), said)
+  })
+
+  it('reads a commit after a flag that takes one as its value, never as a branch to make', () => {
+    for (const command of [
+      'git branch --contains HEAD~3',
+      'git branch --merged main',
+      'git tag --no-contains v1.2',
+      'git branch -r --merged',
+    ])
+      assert.strictEqual(reader(command), 'allowed', command)
+    assert.strictEqual(reader('git merge-tree base main feature'), 'allowed')
+  })
+})
+
 describe('git as a reader runs it', () => {
   it('may take `-C` and a branch listing, and refuses `-c` and a branch or remote named `show`', () => {
     assert.strictEqual(reader('git -C . log'), 'allowed')
     assert.strictEqual(reader('git branch -a'), 'allowed')
     refusedWith(reader('git -c a=b log'), '`git -c` can set git')
-    refusedWith(reader('git branch show'), '`git branch` can change the repository')
+    refusedWith(reader('git branch show'), '`git branch` with a name makes a branch')
     refusedWith(reader('git remote show origin'), '`git remote` can change the repository')
   })
 
-  it('lists tags for the coordinator, with a pattern or a sort, and refuses one that would make or remove a tag', () => {
+  it('lists tags and branches for any reader, with a pattern or a sort, and refuses one that would make or remove one', () => {
+    // A review's lead lists them as the coordinator does: `git tag --list 'host-v*'` only reads.
+    assert.strictEqual(reader("git tag --list 'host-v*' --sort=-version:refname"), 'allowed')
+    assert.strictEqual(reader("git branch --list 'althar/*'"), 'allowed')
+    assert.strictEqual(reader("git branch --contains HEAD~3 '--format=%(refname:short)'"), 'allowed')
+    refusedWith(reader('git branch topic'), '`git branch` with a name makes a branch')
+    refusedWith(reader('git branch -D topic'), '`git branch -D` makes, moves or removes a branch')
+    refusedWith(reader('git tag v1'), '`git tag` with a name makes a tag')
     assert.strictEqual(coordinator('git tag'), 'allowed')
     assert.strictEqual(coordinator('git tag -l "v*"'), 'allowed')
     assert.strictEqual(coordinator('git tag --sort=-v:refname'), 'allowed')

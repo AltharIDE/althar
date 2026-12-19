@@ -9,13 +9,13 @@ import { AgentHomeFrameSchema, AgentWorkerFrameSchema, WORKER_VERSION_REFUSED } 
 /*
  * A worker's hello, as its home takes it by the protocol version it speaks: its own, and one behind it, which it serves
  * all the same and says the worker is the one to update; any further apart refused, in words that say which of the two
- * to update, which the home keeps for its list of its workers until a hello it takes.
+ * to update, which the workspace keeps for its list of its workers until a hello it takes.
  */
 
 const workerId = `wrk_${'1'.repeat(32)}`
 const projectId = `proj_${'2'.repeat(32)}`
 
-/** The worker's side of the gRPC stream, as the home's side of it sees it. */
+/** The worker's side of the gRPC stream, as the workspace's side of it sees it. */
 class Call extends EventEmitter {
   readonly errors: Array<Error & { code?: status }> = []
   readonly written: Buffer[] = []
@@ -51,7 +51,7 @@ const ledger: AgentRunLedger = {
   finish: () => true,
 }
 
-/** A home that speaks `home` (its own, where none is said), and a stream of its worker's that says hello in `version`. */
+/** A workspace that speaks `workspace` (its own, where none is said), and a stream of its worker's that says hello in `version`. */
 const hello = (
   home: number | undefined,
   version: number,
@@ -62,7 +62,14 @@ const hello = (
   const frame = create(AgentWorkerFrameSchema, {
     payload: {
       case: 'hello',
-      value: { version, workerId, journalId: `wjn_${'4'.repeat(32)}`, capabilities: [{ projectId, providerId: 'codex' }] },
+      value: {
+        version,
+        workerId,
+        journalId: `wjn_${'4'.repeat(32)}`,
+        capabilities: [{ projectId, providerId: 'codex' }],
+        // From version 2, the connection its streams share.
+        ...(version >= 2 ? { connectionId: `wcn_${'5'.repeat(32)}` } : {}),
+      },
     },
   })
   call.emit('data', Buffer.from(toBinary(AgentWorkerFrameSchema, frame)))
@@ -74,16 +81,16 @@ describe('a worker’s protocol, as its home takes it', () => {
   it('serves a worker a version behind it in that worker’s version, and says the worker is the one to update', () => {
     const { pool, call, answer } = hello(2, 1)
     expect(call.errors).toEqual([])
-    // Its home's hello names the version they speak, which the worker checks is its own, and the home's own, past which
-    // the worker's updater takes no release.
-    expect(answer?.value).toMatchObject({ workerId, version: 1, homeVersion: 2 })
+    // Its home's hello names the version they speak, which the worker checks is its own, and the workspace's own; and its
+    // stream's lease, which its version renews with each heartbeat.
+    expect(answer?.value).toMatchObject({ workerId, version: 1, homeVersion: 2, leaseMs: 8_000 })
     expect(pool.connected()).toMatchObject([{ workerId, behind: true }])
     expect(pool.refusedFor(workerId)).toBeUndefined()
   })
 
-  it('serves its own version as it always did, behind nothing', () => {
-    const { pool, answer } = hello(undefined, 1)
-    expect(answer?.value).toMatchObject({ version: 1, homeVersion: 1 })
+  it('serves its own version as it always did, behind nothing, its runs with no lease', () => {
+    const { pool, answer } = hello(undefined, 2)
+    expect(answer?.value).toMatchObject({ version: 2, homeVersion: 2, leaseMs: 0 })
     expect(pool.connected()[0]).not.toHaveProperty('behind')
   })
 
@@ -93,13 +100,13 @@ describe('a worker’s protocol, as its home takes it', () => {
     expect(behind.call.errors).toMatchObject([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.worker }])
     expect(behind.pool.refusedFor(workerId)).toBe('worker')
     expect(behind.pool.connected()).toEqual([])
-    const ahead = hello(undefined, 2)
-    expect(ahead.call.errors).toMatchObject([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.home }])
-    expect(ahead.pool.refusedFor(workerId)).toBe('home')
+    const ahead = hello(undefined, 3)
+    expect(ahead.call.errors).toMatchObject([{ code: status.PERMISSION_DENIED, message: WORKER_VERSION_REFUSED.workspace }])
+    expect(ahead.pool.refusedFor(workerId)).toBe('workspace')
     // One that says no version at all is no newer than its home.
     expect(hello(undefined, 0).pool.refusedFor(workerId)).toBe('worker')
     // Updated, it's taken, and nothing is said of its version any more.
-    hello(undefined, 1, ahead.pool)
+    hello(undefined, 2, ahead.pool)
     expect(ahead.pool.refusedFor(workerId)).toBeUndefined()
     expect(ahead.pool.connected()).toMatchObject([{ workerId }])
   })

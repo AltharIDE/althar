@@ -1,3 +1,5 @@
+import { words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { MemoryPressure, unreachable } from '../../foundations/vocabulary'
 
@@ -50,6 +52,8 @@ export interface LoadGlance {
   /** Memory in use and all of it, formatted: 21.4 GB, 32 GB. */
   memoryUsed: string
   memoryTotal: string
+  /** Swap, where the computer has any: how much of it is in use, 0 to 1, and that and all of it, formatted. */
+  swap?: { share: number; used: string; total: string } | undefined
   /** Null where the system doesn't say. */
   pressure: MemoryPressure | null
   /** Althar's work, most CPU first; empty when none runs, null where it can't be known. */
@@ -75,25 +79,35 @@ export interface LoadAgents {
   /** Why fewer, while it is. */
   why: AgentsWhy | null
   waiting: number
-  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
+  /** Besides `busy`, the agents at work on the workspace's workers: they take none of this computer's places. */
   onWorkers?: number | undefined
 }
 
 /**
- * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
+ * Where one of the workspace's workers stands: at work, on as many tasks as its own number lets, free for the next, not ready
  * for one (its own check found its agents' sandbox, or every agent signed in there, can't start), out of memory or disk
  * space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'unready' | 'full' | 'offline'
 
-/** One of the home's workers, as the peek lists it under the home's own readings. */
+/** One of the workspace's workers, as the peek lists it under the workspace's own readings. */
 export interface LoadWorker {
   id: string
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
-  state: WorkerState
-  /** Under the name: how busy it is against its own number, and what it has free. */
-  detail: string
+  state: WorkerState | 'updating'
+  /** How busy it is against its own number, where it says: the workspace's tasks at work there, and how many it takes at once. */
+  agents?: { running: number; atOnce: number }
+  /** Its CPU in use, 0 to 1, where it reports it. */
+  cpu?: number
+  /** Its memory in use, 0 to 1, where it reports it. */
+  memory?: number
+  /** Offline: since when, in words (12m ago). */
+  away?: string
+  /** Not ready: why, in words (Claude Code couldn’t start). */
+  why?: string
+  /** An update waits to start there, once its tasks are done: it takes no new task meanwhile. */
+  updateNext?: true
 }
 
 /** Fewer than the number may work for now, and why; null while as many may as it says. */
@@ -101,13 +115,13 @@ export const fewerOf = ({ atOnce, configured, why }: Pick<LoadAgents, 'atOnce' |
   why !== null && atOnce < configured ? { atOnce, why } : null
 
 /** Until when fewer may work: “until memory frees up”. */
-export const freesUpWords = (why: AgentsWhy) => `until ${why === 'memory' ? 'memory' : 'the CPU'} frees up`
+export const freesUpWords = (why: AgentsWhy) => words.kit.chrome.load.freesUp(why)
 
 /** Fewer for now, and until when, as the peek and the slider say it: “1 at a time until memory frees up”. */
-export const fewerWords = (atOnce: number, why: AgentsWhy) => `${atOnce} at a time ${freesUpWords(why)}`
+export const fewerWords = (atOnce: number, why: AgentsWhy) => words.kit.chrome.load.fewer(atOnce, why)
 
 /** A task held back by it, as Up next and the task say it: “Held back until memory frees up”. */
-export const heldBackWords = (why: AgentsWhy) => `Held back ${freesUpWords(why)}`
+export const heldBackWords = (why: AgentsWhy) => words.kit.chrome.load.heldBack(why)
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 

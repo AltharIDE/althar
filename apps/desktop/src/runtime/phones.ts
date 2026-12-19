@@ -7,9 +7,10 @@ import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
 import { Clock, Effect, Exit, Scope } from 'effect'
+import { said } from '../startup/language'
 
 /*
- * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
+ * Letting phones in to This Mac's workspace (Settings › Computers, Pair a phone):
  * the runtime's HTTPS listener, the one althar-host opens on a server, on the
  * Mac's own Bonjour name on the local network, with a certificate the Mac
  * makes itself. A phone trusts it by the pin and the certificate its pairing
@@ -103,7 +104,7 @@ export const tlsFor = (profile: string, name: string) =>
 export const tlsHere = (profile: string) => Effect.flatMap(hostHere, (name) => tlsFor(profile, name))
 
 /**
- * Lets a window switch phones in and out of the runtime's home, and opens the
+ * Lets a window switch phones in and out of the runtime's workspace, and opens the
  * listener at once where the person had let them in before.
  */
 export const phonesIn = (profile: string, host: Host) =>
@@ -132,12 +133,7 @@ export const phonesIn = (profile: string, host: Host) =>
         .pipe(
           Scope.provide(scope),
           Effect.tapError(() => Scope.close(scope, Exit.void)),
-          Effect.mapError(() =>
-            failed(
-              'port_taken',
-              `Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`,
-            ),
-          ),
+          Effect.mapError(() => failed('port_taken', said().phones.portTaken(port))),
         )
       open = scope
     })

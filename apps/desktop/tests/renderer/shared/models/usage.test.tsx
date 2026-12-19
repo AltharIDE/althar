@@ -65,7 +65,6 @@ const show = (snap: ThreadSnapshot) =>
       onOpenFile={vi.fn()}
       onPushBranch={vi.fn()}
       onConnect={vi.fn()}
-      onReplace={vi.fn()}
       onBringIn={vi.fn()}
     />,
     fakeClient().client,

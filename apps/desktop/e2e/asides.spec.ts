@@ -48,7 +48,8 @@ const watchPills = (page: Page) =>
         seen.loading = true
       for (const bar of document.querySelectorAll<HTMLElement>('[role="tablist"][aria-label="Conversations"]')) {
         if (bar.offsetParent === null) continue
-        const asides = [...bar.querySelectorAll('[role="tab"]')].filter((tab) => tab.textContent?.trim() !== 'Coordinator')
+        // An aside's pill by its own marker: the coordinator's shows the count of asides beside its name, never an aside's id.
+        const asides = [...bar.querySelectorAll('[role="tab"][data-aside]')]
         seen.most = Math.max(seen.most, asides.length)
         for (const pill of asides) seen.pills.add(pill)
       }
@@ -267,7 +268,8 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
       Object.assign(window, { clearedBack: () => back.seen, clearedBackDetails: () => back.first })
       return {
         pill: showing(pill) === undefined,
-        coordinator: showing('[role="tab"][aria-selected="true"]')?.textContent?.trim() === 'Coordinator',
+        // The pill shows the coordinator again: no aside's marker on it (its words carry the count of asides too).
+        coordinator: showing('[role="tab"][aria-selected="true"]')?.hasAttribute('data-aside') === false,
       }
     }, id)
     expect(gone).toEqual({ pill: true, coordinator: true })
@@ -354,14 +356,14 @@ test('a new aside’s picker is its own: its first words go on what it shows, an
 
     // Its first words went on High: its lead says so in its own conversation, and its composer shows it.
     await expect(pills.getByRole('tab', { name: 'Hi', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(shown(page, 'Effort changed to high.')).toBeVisible()
+    await expect(shown(page, 'Changed the effort to high')).toBeVisible()
     await expect(page.getByRole('button', { name: /^Lead:/ }).filter({ visible: true })).toHaveAttribute('aria-label', /High$/)
 
     // The coordinator's own pick is as it was, and nothing changed in its conversation.
     await coordinator.click()
     await expect(coordinator).toHaveAttribute('aria-selected', 'true')
     await expect(coordinatorPick).toHaveAttribute('aria-label', before)
-    await expect(shown(page, 'Effort changed to high.')).toHaveCount(0)
+    await expect(shown(page, 'Changed the effort to high')).toHaveCount(0)
     await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0)
   } finally {
     await electronApp.close()

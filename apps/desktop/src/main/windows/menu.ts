@@ -1,3 +1,4 @@
+import { words } from '@althar/words'
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 
 import { appMenu } from './windowOptions'
@@ -10,22 +11,23 @@ import { appMenu } from './windowOptions'
  * is in.
  */
 
-// A Mac's menus are in title case; elsewhere, as the window's words are.
 export const menuText = {
-  checkForUpdates: 'Check for Updates…',
-  report: (mac: boolean) => (mac ? 'Report a Problem…' : 'Report a problem…'),
+  get checkForUpdates() {
+    return words.main.app.menu.checkForUpdates
+  },
+  report: (mac: boolean) => words.main.app.menu.report(mac),
 }
 
 export const setAppMenu = ({
   name,
   checkForUpdates,
   report,
-  homes,
+  workspaces,
 }: {
   readonly name: string
   readonly checkForUpdates?: () => void
   readonly report: () => void
-  readonly homes?: () => void
+  readonly workspaces?: () => void
 }) => {
   const mac = process.platform === 'darwin'
   const check: ReadonlyArray<MenuItemConstructorOptions> =
@@ -50,12 +52,12 @@ export const setAppMenu = ({
           },
         ]
       : []),
-    homes === undefined
+    workspaces === undefined
       ? { role: 'fileMenu' }
       : {
           role: 'fileMenu',
           submenu: [
-            { id: 'homes', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: homes },
+            { id: 'workspaces', label: words.main.app.menu.computers, accelerator: 'CommandOrControl+Shift+H', click: workspaces },
             { type: 'separator' },
             { role: 'close' },
           ],
@@ -79,19 +81,19 @@ export const showMenu = ({
   dev,
   checkForUpdates,
   report,
-  homes,
+  workspaces,
 }: {
   readonly name: string
   /** A build from source, not a packaged app: its menu keeps reload and dev tools. */
   readonly dev: boolean
   readonly checkForUpdates: (() => void) | undefined
   readonly report: () => void
-  readonly homes: () => void
+  readonly workspaces: () => void
 }) => {
   if (process.platform === 'darwin') {
-    setAppMenu({ name, ...(checkForUpdates === undefined ? {} : { checkForUpdates }), report, homes })
+    setAppMenu({ name, ...(checkForUpdates === undefined ? {} : { checkForUpdates }), report, workspaces })
   } else {
-    const menu = appMenu(process.platform, dev, homes)
+    const menu = appMenu(process.platform, dev, workspaces)
     if (menu !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
   }
 }

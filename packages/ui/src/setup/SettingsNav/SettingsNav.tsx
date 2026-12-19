@@ -1,5 +1,7 @@
 import { useId } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
@@ -14,7 +16,7 @@ import s from './SettingsNav.module.css'
  * under a rule, can go one thing to do rather than a section to open, such
  * as taking a project out of Althar, in red where it takes something away.
  * A group can carry a heading, where the sections are of different things:
- * in a window on another computer's home, that home's by its name and what
+ * in a window on another computer's workspace, that workspace's by its name and what
  * it runs, and this computer's.
  */
 
@@ -26,10 +28,10 @@ export interface SettingsSection<V extends string> {
   yours?: boolean
 }
 
-/** Sections under a heading of their own: what they are all about, such as the home they change, and a quieter note. */
+/** Sections under a heading of their own: what they are all about, such as the workspace they change, and a quieter note. */
 export interface SettingsGroup<V extends string> {
   title: string
-  /** Beside the title, quieter: what the home runs (Ubuntu 24.04). */
+  /** Beside the title, quieter: what the workspace runs (Ubuntu 24.04). */
   note?: string
   sections: readonly SettingsSection<V>[]
 }
@@ -43,11 +45,9 @@ export interface SettingsNavAction {
   danger?: boolean
 }
 
-export interface SettingsNavText {
-  yours: string
-}
+export type SettingsNavText = Words['kit']['setup']['settingsNav']
 
-export const settingsNavText: SettingsNavText = { yours: 'needs you' }
+export const settingsNavText: SettingsNavText = words.kit.setup.settingsNav
 
 export interface SettingsNavProps<V extends string> {
   /** What the list is, for a screen reader: Settings. */

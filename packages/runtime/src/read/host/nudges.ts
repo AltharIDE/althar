@@ -1,12 +1,13 @@
 import {
   type AttentionEvent,
+  type NudgeCopy,
   type NudgeKind,
-  kindWords,
+  nudgeCopyWire,
+  nudgeWords,
   plainTitle,
   type ReadyTask,
-  readyWordOf,
+  readyKindOf,
   type ReviewBrief,
-  type StuckStep,
   waitingCount,
   waitingOn,
 } from '@althar/contracts'
@@ -17,7 +18,6 @@ import { SqlClient } from 'effect/sql'
 import { Background } from '../../kit/background/background'
 import { field, text } from '../../connections/codeHosts/changeSnapshot'
 import { Agents } from '../../store/instance/config'
-import { outStep } from '../../agents/accounts/limits'
 import { Queries } from '../queries/queries'
 import { stuckOf } from '../queries/calls'
 import { Sessions } from '../../sessions/sessions'
@@ -30,7 +30,7 @@ import { programOf } from '../../policy/rules/shellCommands'
  * kind so the app can keep to what the person wants told; and how many such
  * things wait, for the app's badge. Never for progress. What waits, and how
  * many things that is, is `waitingOn`'s (in contracts), the rule the board's
- * Needs you, the home, the edge and the tabs count by, over the cards the
+ * Needs you, the workspace, the edge and the tabs count by, over the cards the
  * card watcher keeps (Queries' `waiting`): so the badge, the menu bar and a
  * notification never say ready what the board shows under way, in its merge
  * queue or its checks running, and never leave out what is back in Needs
@@ -46,80 +46,72 @@ const GATHER = Duration.millis(250)
 
 export type NudgeEvent = AttentionEvent
 
-/** What a step that needs the person is called in a nudge. */
-const STEPS: Readonly<Record<StuckStep['step'], string>> = {
-  implement: 'Implement',
-  review: 'Review',
-  settle: 'Settling the review',
-  publish: 'Opening the pull request',
-}
+const clip = (asked: string) => (asked.length > 140 ? `${asked.slice(0, 139)}…` : asked)
+const oneLine = (said: string) => said.replace(/\s+/g, ' ').trim()
 
 /**
- * A call, in the words a nudge says it: which step stopped, or what the agent
- * asks to do. A notification can show on a locked screen, so a command is
- * named only by what it runs (`vercel deploy`); its arguments, which may hold
- * a secret, stay in the window.
+ * A call, in the sentence a nudge says it: which step stopped, or what the
+ * agent asks to do. A notification can show on a locked screen, so a command
+ * is named only by what it runs (`vercel deploy`); its arguments, which may
+ * hold a secret, stay in the window.
  */
-export const callWords = (
+export const callCopy = (
   call: { readonly kind: string; readonly payload: unknown },
   agents: ReadonlyArray<{ readonly definition: { readonly id: string; readonly name: string } }>,
-): string => {
+): NudgeCopy => {
   if (call.kind === 'stuck') {
     const stuck = stuckOf(call.payload)
     if (stuck.why === 'usage_limit' && stuck.agentId !== null) {
       const agent = agents.find((entry) => entry.definition.id === stuck.agentId)?.definition.name ?? stuck.agentId
-      return `Needs you: ${agent} ran out of usage${stuck.step === 'publish' ? '' : ` ${outStep[stuck.step].during}`}`
+      return { key: 'usage', agent, step: stuck.step }
     }
     // The lead asks, and waits for the answer: the question is what the person sees first.
-    if (stuck.why === 'waiting_on_person') {
-      const asked = (stuck.detail ?? '').replace(/\s+/g, ' ').trim()
-      return asked === ''
-        ? 'Needs you: A step waits on your answer'
-        : `Needs you: ${asked.length > 140 ? `${asked.slice(0, 139)}…` : asked}`
-    }
-    return `Needs you: ${STEPS[stuck.step]} is stuck`
+    if (stuck.why === 'waiting_on_person') return { key: 'waiting', asked: clip(oneLine(stuck.detail ?? '')) }
+    return { key: 'stuck', step: stuck.step }
   }
   if (call.kind === 'question') {
     const fields = field(call.payload, 'fields')
     const asks: ReadonlyArray<unknown> = Array.isArray(fields) ? fields : []
-    const asked = (text(asks[0], 'question') || text(call.payload, 'message')).replace(/\s+/g, ' ').trim()
-    const more = asks.length > 1 ? ` (and ${asks.length - 1} more)` : ''
-    return asked === '' ? 'Question' : `Question: ${asked.length > 140 ? `${asked.slice(0, 139)}…` : asked}${more}`
+    const asked = clip(oneLine(text(asks[0], 'question') || text(call.payload, 'message')))
+    return { key: 'question', asked, more: Math.max(0, asks.length - 1) }
   }
   const program = text(call.payload, 'kind') === 'execute' ? programOf(text(call.payload, 'command')) : undefined
-  if (program !== undefined) return `Needs you: ${program}`
-  const reason = text(call.payload, 'reason')
-  return reason === '' ? 'Needs you: An agent asks first' : `Needs you: ${reason}`
+  if (program !== undefined) return { key: 'command', program }
+  return { key: 'reason', reason: text(call.payload, 'reason') }
 }
+
+/** A call, in the words a nudge says it. */
+export const callWords = (
+  call: { readonly kind: string; readonly payload: unknown },
+  agents: ReadonlyArray<{ readonly definition: { readonly id: string; readonly name: string } }>,
+): string => nudgeWords(callCopy(call, agents))
 
 /** A task ready to accept, in the words a nudge says it: what its lead last said it did. */
-export const readyWords = (summary: string): string => {
-  const said = summary.trim().split('\n', 1).join('').trim()
-  return said === '' ? 'Ready to look at' : `Ready: ${said}`
-}
+export const readyWords = (summary: string): string => nudgeWords({ key: 'ready', said: summary.trim().split('\n', 1).join('').trim() })
 
 /** What a lead left for the person on a tracker, in the words a nudge says it: issues to file, else changes to its issue. */
-export const issuesWords = (issues: { readonly drafts: number; readonly changes: number } | undefined): string => {
-  const drafts = issues?.drafts ?? 0
-  const changes = issues?.changes ?? 0
-  if (drafts > 0) return drafts === 1 ? 'An issue to file' : `${drafts} issues to file`
-  return changes === 1 ? 'An issue change to apply' : `${changes} issue changes to apply`
-}
-
-/** A review drafted, in the words a nudge says it: whose pull request waits for the person to post its review. */
-export const draftedWords = (number: number, author: string): string => `Review drafted: #${number} by ${author}`
+export const issuesWords = (issues: { readonly drafts: number; readonly changes: number } | undefined): string =>
+  nudgeWords({ key: 'issues', drafts: issues?.drafts ?? 0, changes: issues?.changes ?? 0 })
 
 /**
- * A ready task, in the words its nudge says it: its card's word (`readyWordOf`), so a notification never says ready what
- * its card says isn't; where that is plainly ready, or finished, what its lead last said it did; a review drafted, whose.
+ * A ready task, in the sentence its nudge says it: its card's word (`readyKindOf`), so a notification never says ready
+ * what its card says isn't; where that is plainly ready, or finished, what its lead last said it did; a review drafted, whose.
  */
+export const readyCopy = (
+  task: ReadyTask & { readonly summary: string | null; readonly reviewing?: ReviewBrief | null | undefined },
+): NudgeCopy => {
+  const word = readyKindOf(task)
+  if (word.key === 'drafted' && task.reviewing != null)
+    return { key: 'drafted', number: task.reviewing.number, author: task.reviewing.author }
+  if (word.key === 'ready' || word.key === 'finished')
+    return { key: 'ready', said: (task.summary ?? '').trim().split('\n', 1).join('').trim() }
+  return { key: 'word', word }
+}
+
+/** A ready task, in the words its nudge says it. */
 export const readyBody = (
   task: ReadyTask & { readonly summary: string | null; readonly reviewing?: ReviewBrief | null | undefined },
-): string => {
-  const word = readyWordOf(task)
-  if (word === kindWords.drafted && task.reviewing != null) return draftedWords(task.reviewing.number, task.reviewing.author)
-  return word === kindWords.ready || word === kindWords.finished ? readyWords(task.summary ?? '') : word
-}
+): string => nudgeWords(readyCopy(task))
 
 export class Nudges extends Context.Service<
   Nudges,
@@ -153,29 +145,37 @@ export class Nudges extends Context.Service<
         const found = new Map<string, Extract<NudgeEvent, { _tag: 'Nudge' }>>()
         const { tasks, calls } = yield* queries.waiting
         const on = waitingOn(tasks, calls)
-        const nudge = (key: string, kind: NudgeKind, title: string, body: string, threadId: string) =>
-          found.set(key, { _tag: 'Nudge', kind, key, title, body, threadId })
+        // Each says its body in the workspace's words, and which sentence that is, so the app says it in its own (`NudgeCopy`).
+        const nudge = (key: string, kind: NudgeKind, title: string, copy: NudgeCopy, threadId: string) =>
+          found.set(key, { _tag: 'Nudge', kind, key, title, body: nudgeWords(copy), threadId, copy: nudgeCopyWire(copy) })
         for (const call of calls)
           nudge(
             `call:${call.id}`,
             call.kind === 'stuck' ? 'stopped' : 'call',
             plainTitle(call.title),
-            callWords({ kind: call.kind, payload: call.payload }, agents.list),
+            callCopy({ kind: call.kind, payload: call.payload }, agents.list),
             call.threadId,
           )
         // Issues a lead drafted, or changes it proposed to its issue, for the person: one nudge for a task, whatever the number.
-        for (const task of on.issues) nudge(`issues:${task.threadId}`, 'call', task.title, issuesWords(task.issues), task.threadId)
+        for (const task of on.issues)
+          nudge(
+            `issues:${task.threadId}`,
+            'call',
+            task.title,
+            { key: 'issues', drafts: task.issues?.drafts ?? 0, changes: task.issues?.changes ?? 0 },
+            task.threadId,
+          )
         // A plan that waits for a task that was abandoned: the person's to start anyway, reopen it, or stop waiting.
         for (const task of on.abandoned) {
           const gone = task.waitsFor?.find((one) => one.stands === 'abandoned')
-          nudge(`abandoned:${task.taskId}`, 'call', task.title, `${gone?.title ?? 'A task it waits for'} was abandoned`, task.threadId)
+          nudge(`abandoned:${task.taskId}`, 'call', task.title, { key: 'abandoned', title: gone?.title }, task.threadId)
         }
-        for (const task of on.ready) nudge(`ready:${task.taskId}`, 'ready', task.title, readyBody(task), task.threadId)
+        for (const task of on.ready) nudge(`ready:${task.taskId}`, 'ready', task.title, readyCopy(task), task.threadId)
         return { found, count: waitingCount(on) }
       })
 
       /**
-       * Whether any work runs, as the home counts it: an agent on a task's
+       * Whether any work runs, as the workspace counts it: an agent on a task's
        * step, or on its way to one, a step held until a usage limit resets,
        * which starts again by itself, or a plan counting down to its start;
        * or an agent mid-turn on any thread, as when the person talks to a

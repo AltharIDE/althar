@@ -475,7 +475,16 @@ const fileName = (name: string) => basename(name).replace(/[^\w.-]+/g, '-') || '
  * picture from the store, and each output whole as it was kept, written to
  * `folder` (made again each time), and in words, with where each is.
  */
-export const evidenceForReview = (taskThreadId: string, folder: string) =>
+/** What of an output a brief says itself: its last lines, as many as fit. */
+const clipped = (whole: string, most = 4_000) =>
+  (whole.length <= most ? whole : `…${whole.slice(whole.length - most)}`).replaceAll('```', "'''")
+
+export const evidenceForReview = (
+  taskThreadId: string,
+  folder: string,
+  /** Where the reviewer may run on the task's worker, which can't open what is written here: each output said in the brief. */
+  away = false,
+) =>
   Effect.gen(function* () {
     const artifacts = yield* Artifacts
     const { evidence, unverified } = yield* taskShown(taskThreadId)
@@ -492,7 +501,7 @@ export const evidenceForReview = (taskThreadId: string, folder: string) =>
       if (bytes !== null) {
         const path = join(folder, `${n}-${fileName(piece.picture?.name ?? 'screenshot.png')}`)
         yield* Effect.promise(() => writeFile(path, bytes))
-        at = `: ${path}`
+        at = away ? `: ${path}, on the workspace (where you run on the task's worker, you can't open it)` : `: ${path}`
       } else if (piece.text !== null) {
         const path = join(folder, `${n}-${piece.kind}.txt`)
         const whole = [
@@ -502,7 +511,7 @@ export const evidenceForReview = (taskThreadId: string, folder: string) =>
           ...(piece.exit === null ? [] : [`(exit ${piece.exit})`]),
         ].join('\n')
         yield* Effect.promise(() => writeFile(path, whole))
-        at = `: ${path}`
+        at = away ? `:\n\n\`\`\`\n${clipped(whole)}\n\`\`\`\n` : `: ${path}`
       } else if (piece.picture !== null) at = ' (not kept)'
       lines.push(`- ${KIND_WORDS[piece.kind]}: ${piece.caption}${ran}${at}`)
     }

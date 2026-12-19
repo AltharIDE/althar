@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { words } from '@althar/words'
+
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
@@ -25,6 +27,9 @@ export function McpServer({ name, brand, className }: { name: string; brand?: Br
   )
 }
 
+/* The component's own `words` are what it posted, so its words are read here. */
+const mcpActText = words.kit.thread.mcpAct
+
 export interface McpActProps {
   server: string
   brand?: Brand | undefined
@@ -39,7 +44,7 @@ export interface McpActProps {
   className?: string
 }
 
-export function McpAct({ server, brand, did, words, link, open = 'Open', className }: McpActProps) {
+export function McpAct({ server, brand, did, words, link, open = mcpActText.open, className }: McpActProps) {
   return (
     <div className={cx(s.card, className)} data-rhythm={Rhythm.Card}>
       <p className={s.head}>

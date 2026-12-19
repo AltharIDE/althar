@@ -192,14 +192,13 @@ describe('what needs the person', () => {
 
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ tasks: [...tasks], calls: [...calls], projects: [project] })) })
     withServices(<Home />, client)
-    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const needs = await screen.findByRole('region', { name: 'Needs you' })
     const lines = within(needs)
       .getAllByRole('article')
       .map((line) => line.getAttribute('aria-label') ?? line.querySelector('h3, h4, button')?.textContent ?? '')
       .toSorted()
     expect(lines).toEqual(wanted)
-    // The count at the head of the home, and the project's line, say the same number.
-    expect(screen.getByRole('heading', { level: 2, name: new RegExp(`^${wanted.length} `) })).toBeTruthy()
+    // The project's line says the same number.
     expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByText(String(wanted.length))).toBeTruthy()
 
     // Each line says what to do: merge, fix, push, open a new pull request, or take over a conflict.

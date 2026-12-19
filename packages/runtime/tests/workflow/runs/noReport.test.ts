@@ -187,6 +187,53 @@ describe('a step that ends without its report', () => {
     }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
   })
 
+  it.live('takes a Codex reviewer’s report after Althar refuses one of its commands: the refusal never ends its turn', () => {
+    // Codex offers only its `cancel`, which ends its turn, for most commands: Althar answers `decline`, which its patch of
+    // codex-acp takes, and the reviewer carries on to its report. On 9 Dec a refused `sed` ended a review with its `cancel`,
+    // and the review was said to be the person's interruption.
+    const reviewer = script({
+      reviewer: [
+        [
+          { run: 'touch notes.md', refused: true },
+          { call: 'report_review', input: { verdict: 'pass', summary: 'The heading holds.' } },
+        ],
+        // Codex can't read a refusal's reason in the refused call, so it is told it after its turn.
+        [{ say: 'Noted.' }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, task } = yield* planned('Fix the heading. [lead:commit] [lead:finish]', [
+        { key: 'implement', agentId: 'claude-code' },
+        { key: 'review', agentId: 'codex' },
+      ])
+      yield* until(
+        Effect.map((yield* Queries).board(projectId), (board) => board.tasks),
+        (cards) => cards[0]?.phase === 'ready',
+      )
+      played(reviewer)
+      // Refused with the option that carries on: the turn it was refused in went on to its report.
+      assert.deepStrictEqual(
+        reviewer.answered.map((one) => [one.call, one.refused]),
+        [
+          ['touch notes.md', true],
+          ['report_review', false],
+        ],
+      )
+      assert.strictEqual(reviewer.answered[0]?.answer, 'decline')
+      assert.lengthOf(reviewer.given, 2)
+      assert.include(reviewer.given[1]?.prompt, "Althar's rules refused this (touch notes.md)")
+      const reviews = yield* sql<{ agentId: string; verdict: string | null }>`
+        SELECT s.agent_id, json_extract(a.output, '$.verdict') AS verdict FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+        JOIN provider_sessions s ON s.id = a.provider_session_id JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND n.node_key = 'review' ORDER BY a.admitted_at`
+      assert.deepStrictEqual(
+        reviews.map((one) => [one.agentId, one.verdict]),
+        [['codex', 'pass']],
+      )
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
+  })
+
   it.live('needs the person, as before, where no other model is free', () =>
     Effect.gen(function* () {
       const { task } = yield* planned('Fix the heading. [lead:finish]', [{ key: 'implement', agentId: 'claude-code' }])

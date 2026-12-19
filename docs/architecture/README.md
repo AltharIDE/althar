@@ -2,7 +2,7 @@
 
 > **Status:** Working architecture baseline
 > **Date:** 2026-09-20, harness decisions added 2026-09-28
-> **Scope:** Local-first MVP with explicit seams for homes on servers and in the cloud
+> **Scope:** Local-first MVP with explicit seams for workspaces on servers and in the cloud
 > **Audience:** Product engineers familiar with web or mobile development
 
 ## What Althar is
@@ -94,7 +94,7 @@ Consider a task that changes a web application and its API:
 2. Althar records two shared repository bindings and this computer's local
    paths separately.
 3. The user creates a task that may write the frontend and read/write the API.
-4. Althar prepares managed workspaces without changing either selected
+4. Althar prepares managed folders without changing either selected
    working copy.
 5. A workflow invokes one coding-agent runtime with the required repositories,
    skills, tools, and policy.
@@ -177,7 +177,7 @@ The detailed documents build the architecture in the order a reader encounters
 the concepts:
 
 1. [Concepts and project model](01-concepts-and-project-model.md)
-   explains projects, multi-repository identity, tasks, runs, workspaces,
+   explains projects, multi-repository identity, tasks, runs, folders,
    collaboration, chat queuing, and scope.
 
 2. [Desktop application and local runtime](02-desktop-runtime.md)
@@ -204,7 +204,7 @@ the concepts:
 
 7. [Persistence, security, scale, and cloud](07-persistence-security-and-cloud.md)
    explains SQLite, artifacts, trust boundaries, performance constraints,
-   local authority, and where a project's home runs: locally, on a server or
+   local authority, and where a project's workspace runs: locally, on a server or
    in the cloud.
 
 8. [Precedents and architecture validation](08-precedents-and-validation.md)
@@ -223,7 +223,7 @@ These rules matter more than the eventual class or folder names:
 
 1. One accepted writer advances an aggregate revision; retried commands are
    idempotent.
-2. Task, run, workflow execution, node attempt, provider session, workspace,
+2. Task, run, workflow execution, node attempt, provider session, folder,
    integration connection, and skill version are different identities.
 3. Display states such as “working” and “needs you” are derived from durable
    facts.
@@ -249,7 +249,7 @@ These rules matter more than the eventual class or folder names:
     agent's own memory is the only record of a task.
 18. Every permission request reaches Althar. No session starts in a bypass
     mode.
-19. Switching model or agent never loses the task's workspace or record.
+19. Switching model or agent never loses the task's folder or record.
 
 ## MVP architecture boundary
 
@@ -310,7 +310,7 @@ Decided:
 | Shell | Electron, with the runtime in a utility process | [ADR-003](../decisions/foundations.md#the-shell-and-the-runtime) |
 | Coordinator | An ordinary agent session with Althar's tools and read-only access | [ADR-004](../decisions/coordinator.md#always-on) |
 | Starting context | Althar briefs every agent; switching agent hands over everything in the MVP | [ADR-005](../decisions/agents.md#briefs-and-switching-agent-or-model) |
-| Workspaces | A git worktree per task, in `~/Althar/<project>/<task>/<repository>`; plain branches maybe later | [ADR-006](../decisions/workspaces-and-runs.md#worktree) |
+| Folders | A git worktree per task, in `~/Althar/<project>/<task>/<repository>`; plain branches maybe later | [ADR-006](../decisions/folders-and-runs.md#worktree) |
 | Permissions | Every request reaches Althar and is answered from the project rules | [ADR-007](../decisions/what-agents-may-do.md#how-a-request-reaches-althar) |
 | Build standard | Shortcuts in behaviour, never in recorded facts or data shapes | [ADR-008](../decisions/foundations.md#recorded-facts-are-complete-behaviour-may-start-simple) |
 | Runtime-side code | Effect 4, pinned; never in the UI kit | [ADR-009](../decisions/foundations.md#effect-on-the-runtime-side) |

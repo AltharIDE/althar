@@ -79,6 +79,10 @@
     var(--lift-2);
   transition: none;
 }
+/* Held, it stays on paper, however the row under it was pressed. */
+.sorting > .lifted .body > :last-child {
+  background: none;
+}
 /* Let go: it settles into its place. */
 .sorting > .settling {
   transition: transform var(--base) var(--ease);

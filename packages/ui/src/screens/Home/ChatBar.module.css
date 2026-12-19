@@ -1,0 +1,32 @@
+/*
+ * The bar over a chat open: as wide as its conversation and on its edges (the thread's measure), the way back and
+ * the title at its start, Pin and the menu at its end. The arrow and the last glyph stand on the column's edges, the
+ * buttons round them reaching past.
+ */
+.bar {
+  flex: none;
+  position: relative;
+  z-index: 1;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 52px;
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 0 calc(32px * var(--sp));
+}
+.crumb {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  margin-left: -4px;
+}
+.moves {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -7px;
+}

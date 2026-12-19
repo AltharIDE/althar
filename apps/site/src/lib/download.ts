@@ -27,6 +27,15 @@ export type Arch = 'arm' | 'x86' | null
 export interface Asset {
   name: string
   browser_download_url: string
+  /** In bytes. */
+  size?: number
+}
+
+/** The latest release, as GitHub's API gives it: its tag (v0.12.1), when it was published, and its files. */
+export interface LatestRelease {
+  tag_name?: string
+  published_at?: string
+  assets?: Asset[]
 }
 
 type Chip = Exclude<Arch, null>
@@ -57,13 +66,16 @@ export function otherMac(os: Os | null, arch: Arch, assets: readonly Asset[]): (
   return asset && { ...asset, chip }
 }
 
-let release: Promise<Asset[]> | undefined
+let release: Promise<LatestRelease | null> | undefined
 
-/** The latest published release's files, fetched once per page; none where the API doesn't answer. */
-const assetsOnce = () =>
+/** The latest published release, fetched once per page; null where the API doesn't answer. */
+export const releaseOnce = () =>
   (release ??= fetch(LATEST_RELEASE)
-    .then(async (r) => (r.ok ? (((await r.json()) as { assets?: Asset[] }).assets ?? []) : []))
-    .catch((): Asset[] => []))
+    .then(async (r) => (r.ok ? ((await r.json()) as LatestRelease) : null))
+    .catch(() => null))
+
+/** The latest published release's files; none where the API doesn't answer. */
+const assetsOnce = () => releaseOnce().then((r) => r?.assets ?? [])
 
 /** What Chromium calls `navigator.userAgentData`; other browsers have none. */
 interface UaData {

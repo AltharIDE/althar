@@ -119,10 +119,10 @@ export interface BundleSource {
   readonly license?: string
   /**
    * The native worker, built for this release's system. A worker installs from a release of its own (`workerEntry`);
-   * the home's carries it too, for workers installed from a home's release before they had their own, until they move.
+   * the workspace's carries it too, for workers installed from a workspace's release before they had their own, until they move.
    */
   readonly worker?: string
-  /** The worker's own release's JavaScript (`dist/worker/althar-worker.js`): its setup's commands, without the home. */
+  /** The worker's own release's JavaScript (`dist/worker/althar-worker.js`): its setup's commands, without the workspace. */
   readonly workerEntry?: string
   /**
    * What the worker's agents' sandbox needs beside what Codex's package carries (scripts/worker-sandbox-tools.sh): its
@@ -192,7 +192,7 @@ const AGENT_ADAPTERS = ['@agentclientprotocol/claude-agent-acp', '@agentclientpr
 
 /**
  * node-pty, which the runtime loads as a terminal first opens: only this machine's build of it. Its package carries
- * every platform's prebuilds and Windows' ConPTY; a Linux home has none of those, as npm compiles it into `build/`.
+ * every platform's prebuilds and Windows' ConPTY; a Linux workspace has none of those, as npm compiles it into `build/`.
  */
 export const keepOwnPty = async (destination: string) => {
   const folder = join(destination, 'node_modules', 'node-pty')
@@ -220,8 +220,8 @@ const emptyDestination = async (destination: string) => {
 }
 
 /**
- * A home's release: its runtime and the adapters, and none of the agents' own programs, which come on first use
- * (docs/plans/agents-on-first-use.md). Where it carries the worker too, for workers installed from a home's release,
+ * A workspace's release: its runtime and the adapters, and none of the agents' own programs, which come on first use
+ * (docs/plans/agents-on-first-use.md). Where it carries the worker too, for workers installed from a workspace's release,
  * it carries the sandbox's bubblewrap and ripgrep in its own `tools/bin`, from Codex's package, before that goes.
  */
 export const assembleBundle = async (source: BundleSource, destination: string) => {
@@ -282,7 +282,7 @@ const sandboxFromCodex = async (folder: string, destination: string) => {
 
 /**
  * A worker's own release: its native program, Node, its setup's commands (`dist/althar-worker.js`), the agents' adapters
- * and their own programs, and its sandbox's tools. None of the home: no runtime, store or pictures. Says where its agents'
+ * and their own programs, and its sandbox's tools. None of the workspace: no runtime, store or pictures. Says where its agents'
  * own programs are: the release's parts, which a worker downloads only for the agents signed in on it (parts.ts).
  */
 export const assembleWorkerBundle = async (

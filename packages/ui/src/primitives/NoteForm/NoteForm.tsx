@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { type Words, words } from '@althar/words'
+
 import { cx } from '../../lib/dom/cx'
 import { Button } from '../Button/Button'
 import { Field, FieldError } from '../Field/Field'
@@ -12,22 +14,9 @@ import s from './NoteForm.module.css'
  * Cancel, from anywhere in the form, puts it away.
  */
 
-export interface NoteFormText {
-  /** What to write, as the field's placeholder and name. */
-  placeholder: string
-  /** The button that sends it: Send to the lead. */
-  submit: string
-  cancel: string
-  /** Said when it is sent empty. */
-  empty: string
-}
+export type NoteFormText = Words['kit']['primitives']['noteForm']
 
-export const noteFormText: NoteFormText = {
-  placeholder: 'Add a note',
-  submit: 'Send',
-  cancel: 'Cancel',
-  empty: 'Write a note first',
-}
+export const noteFormText: NoteFormText = words.kit.primitives.noteForm
 
 export interface NoteFormProps {
   onSubmit: (note: string) => void

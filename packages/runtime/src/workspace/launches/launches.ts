@@ -42,6 +42,7 @@ import { endedHow, installedAsLocked, runSpec } from './runProcess'
 import { originsOf, shotOf, shotWords, VIEWPORT } from '../../store/artifacts/screenshots'
 import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { Setups } from './setups'
+import { workerTornDown } from './teardowns'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -135,7 +136,7 @@ interface Launch {
   readonly directory: { readonly dev: number; readonly ino: number }
   readonly startedAt: string
   readonly close: Effect.Effect<void>
-  /** The leader of its local process group, if it runs on this home. */
+  /** The leader of its local process group, if it runs on this workspace. */
   readonly pid: number | null
   readonly workerId: string | null
   readonly preview?: {
@@ -179,7 +180,7 @@ const kinds: Partial<Record<Carried<'LaunchRefused'>['why'], LaunchRefused['why'
   unfetched: 'fetch',
 }
 
-/** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the home's (`said`). */
+/** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the workspace's (`said`). */
 const launchRefused = (code: Omit<Carried<'LaunchRefused'>, '_tag'>, said?: string) => {
   const full: Carried<'LaunchRefused'> = { _tag: 'LaunchRefused', ...code }
   return new LaunchRefused({ why: kinds[code.why] ?? 'elsewhere', code: full, message: saidOf(full, said) })
@@ -354,6 +355,59 @@ export class Launches extends Context.Service<
       const config = yield* RuntimeConfig
       const toolServer = yield* ToolServer
       const fetches = yield* Fetches
+      // How a task's folder opens on its worker for its branch to go up from there (ADR-103), as a command's would.
+      config.workers?.openingOn?.((worktree) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [task] = yield* sql<{ taskId: string; projectId: string }>`
+              SELECT w.task_id, t.project_id FROM folders w JOIN tasks t ON t.id = w.task_id
+              WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (task === undefined) return null
+            const workerId = yield* taskWorker(task.taskId)
+            if (workerId === null) return null
+            return yield* workerRunOpening({
+              setups,
+              platform: config.workers,
+              projectId: task.projectId,
+              taskId: task.taskId,
+              workerId,
+              toolPort: toolServer.port,
+              deviceId: instance.deviceId,
+            })
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            provide,
+          ),
+        ),
+      )
+      // A teardown a worker ran as it let a task's folder go that didn't go through: said in its thread, as one here is.
+      config.workers?.tornOn?.((workerId, torn) => Effect.runPromise(workerTornDown(workerId, torn).pipe(provide)))
+      // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
+      config.workers?.setAsideOn?.((kept) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [lead] = yield* sql<{ threadId: string; projectId: string }>`
+              SELECT h.id AS thread_id, t.project_id FROM folders w JOIN tasks t ON t.id = w.task_id
+              JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
+              WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
+            if (lead === undefined) return
+            const name = workerCalled(config.workers, lead.projectId, kept.workerId)
+            const folder = kept.directory === '' ? 'task’s folder' : `task’s ${kept.directory} folder`
+            const had = `The ${folder} there had changes that never came here, as after a crash or a forced stop.`
+            yield* addItem({ projectId: lead.projectId as ProjectId, threadId: lead.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Work only ${name} had was set aside`,
+              description:
+                kept.came === true
+                  ? `${had} All of them are kept, here and there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} to bring them back.`
+                  : `${had} All of them are kept there, at ${kept.ref}: run git stash apply ${kept.ref} in the ${folder} on ${name} to bring them back. They couldn’t come here: ${kept.came.why}`,
+            })
+          }).pipe(Effect.ignore, provide),
+        ),
+      )
       // Every run lives in this scope: closed, as Althar stops, each run's process group is stopped.
       const launchesScope = yield* Scope.fork(yield* Effect.scope, 'parallel')
       const launches = new Map<string, Launch>()
@@ -436,7 +490,7 @@ export class Launches extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const rows = yield* sql<{ bindingId: string; path: string }>`
-            SELECT binding_id, path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`
+            SELECT binding_id, path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`
           return new Map(rows.map((row) => [row.bindingId, row.path]))
         })
 
@@ -759,11 +813,39 @@ export class Launches extends Context.Service<
           if (taskId === null) return {}
           const sql = yield* SqlClient.SqlClient
           const own = yield* sql<{ path: string }>`
-            SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
+            SELECT path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
               AND made_by IS NULL AND state = 'ready'`
           const found = own.find(({ path }) => folder === path || folder.startsWith(path + sep))
           return found === undefined ? {} : composeEnvOf(dirname(found.path))
         })
+
+      /**
+       * A run on a worker that didn't start there, as its card says it in the thread it was asked for in: failed, with why as
+       * its last line, beside Run again, rather than said only once where the person pressed Run.
+       */
+      const refusedOnWorker = (
+        input: { readonly id: string; readonly projectId: string; readonly taskId: string | null; readonly threadId: string | null },
+        shown: { readonly kept: Kept; readonly where: string; readonly command: string },
+        error: unknown,
+      ) =>
+        input.threadId === null || !(error instanceof LaunchRefused) || !error.code.why.startsWith('worker')
+          ? Effect.void
+          : Effect.gen(function* () {
+              const at = yield* timestamp
+              yield* addItem({ projectId: input.projectId as ProjectId, threadId: input.threadId! }, 'run', {
+                launchId: input.id,
+                taskId: input.taskId,
+                branch: null,
+                ref: null,
+                runnableId: shown.kept.id,
+                name: shown.kept.name ?? shortCommand(shown.command),
+                where: shown.where,
+                command: shown.command,
+                url: null,
+                startedAt: at,
+                ended: { at, code: null, stopped: false, last: error.message },
+              })
+            }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not post a run’s card', cause)))
 
       /**
        * Starts a run in a folder, Althar's own process: recorded before it is
@@ -1008,7 +1090,10 @@ export class Launches extends Context.Service<
                     }),
               ),
             )
-          }),
+          }).pipe(
+            // Refused on its worker: its card says why, failed, beside Run again.
+            Effect.tapError((error) => refusedOnWorker(input, { kept: input.kept, where: input.where, command: input.run.command }, error)),
+          ),
         )
 
       /**
@@ -1421,8 +1506,8 @@ export class Launches extends Context.Service<
               r.dropped_at IS NULL AND r.task_id IS NOT NULL AND r.command IS NOT NULL
                 AND (${one} IS NULL OR r.task_id = ${one})
                 AND coalesce((SELECT a.kind FROM actors a WHERE a.id = r.kept_by_actor_id), '') <> 'person'
-                AND EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM workspaces w
+                AND EXISTS (SELECT 1 FROM folders w WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM folders w
                   WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL AND w.state <> 'cleaned')`
             const gone = yield* sql<{
               id: string
@@ -1813,6 +1898,7 @@ export class Launches extends Context.Service<
         name: 'screenshot',
         roles: POOL,
         inHelper: true,
+        inChat: true,
         description: `Takes a screenshot of any HTTP or HTTPS web page, including a dev server or Storybook on localhost, and gives it back to you as a picture, at 1×. Althar draws it itself, headless, outside your sandbox, so use it rather than starting a browser yourself. The viewport is ${VIEWPORT.width}×${VIEWPORT.height} without width and height; full_page takes the whole page, as tall as it is; selector takes only the first element a CSS selector finds. It waits for the page to load, not for what it fetches after: for a page that fills in later, take it again. Each picture stays in your context, so take only what you need to see.`,
         input: {
           type: 'object',

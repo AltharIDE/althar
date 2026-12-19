@@ -213,7 +213,12 @@
   width: 22px;
   height: 22px;
   opacity: 0;
-  transition: opacity var(--fast) var(--ease);
+  /* the button's own hover and press kept beside the fade */
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .tab:hover .close,
 .close:focus-visible {
@@ -242,7 +247,11 @@
     transform var(--exit) var(--ease-out);
 }
 .tab:has(.yours) .close {
-  transition: opacity var(--exit) var(--ease-out);
+  transition:
+    opacity var(--exit) var(--ease-out),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--press) var(--ease-out);
 }
 .tab:has(.yours) .close svg {
   transform: rotate(-90deg) scale(0.4);
@@ -253,9 +262,13 @@
   transform: scale(1.8);
   transition-duration: var(--enter);
 }
-.tab:is(:hover, :has(.close:focus-visible)):has(.yours) :is(.close, .close svg) {
+.tab:is(:hover, :has(.close:focus-visible)):has(.yours) .close svg {
   transform: none;
   transition-duration: var(--enter);
+}
+/* the × itself only fades in; left untransformed, it still gives under the pointer as a kit button does */
+.tab:is(:hover, :has(.close:focus-visible)):has(.yours) .close {
+  transition-duration: var(--enter), var(--fast), var(--fast), var(--press);
 }
 
 .plus {

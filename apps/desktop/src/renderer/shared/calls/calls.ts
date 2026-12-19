@@ -1,8 +1,9 @@
 import { type AnsweredFrom, type ClientIdentity, kindWords, type Reviewing, isAnswered, isUndrafted } from '@althar/contracts'
+import { words } from '@althar/words'
 
 /*
  * What waits on the person, by kind, in the words every place uses for it:
- * the board's cards, the dock, the bar's preview and the home
+ * the board's cards, the dock, the bar's preview and the workspace
  * (docs/glossary.md). One word a kind (`kindWords`, in contracts, which the
  * runtime's notifications say too), so the same call never reads two ways.
  */
@@ -24,12 +25,12 @@ export const callKindOf = (call: { readonly kind: string; readonly stuck: { read
             : kindWords.stuck
 
 /** Where an answer was given at the command line, said in place of the computer's name. */
-export const COMMAND_LINE = 'the command line'
+export const COMMAND_LINE: string = words.app.conversation.calls.commandLine
 
 /**
  * Where the person answered a call or a question, where it wasn't in this window: the device they answered on, by the
- * name it was paired by, or the command line. This window is the home's own (`here` none), or one on another computer's
- * home, its connection that device's; nothing for an answer given here, or from before Althar kept where.
+ * name it was paired by, or the command line. This window is the workspace's own (`here` none), or one on another computer's
+ * workspace, its connection that device's; nothing for an answer given here, or from before Althar kept where.
  */
 export const answeredElsewhere = (from: AnsweredFrom | undefined, here: ClientIdentity | undefined): string | undefined => {
   if (from === undefined) return undefined
@@ -38,7 +39,7 @@ export const answeredElsewhere = (from: AnsweredFrom | undefined, here: ClientId
 }
 
 /** Where a call waits, in words: its task, or the conversation with the coordinator, for a question the coordinator asks. */
-export const whereOf = (call: { readonly taskTitle: string | null }): string => call.taskTitle ?? 'Coordinator'
+export const whereOf = (call: { readonly taskTitle: string | null }): string => call.taskTitle ?? words.app.conversation.calls.coordinator
 
 /**
  * A plain task that finished (DEV-96), or a review answered, or one that
@@ -73,11 +74,7 @@ export const takesKeep = (task: { readonly phase: string; readonly state?: strin
   task.phase === 'ready' && task.state !== 'done' && task.state !== 'abandoned' && !task.pullOpen
 
 /** What the window says where Done or Keep for later was answered and the task didn't move, by why it didn't. */
-export const unmovedText = {
-  pullOpen: 'Its pull request is open, so it waits there: merge or close it first.',
-  waits: 'Something of it waits on you, so it stays as it was.',
-  other: 'Althar couldn’t move it, so it stays as it was.',
-}
+export const unmovedText = words.app.conversation.calls.unmoved
 
 /**
  * Why a task Done or Keep for later didn't move, as it reads now, where that says so: its pull request open, or a call of it

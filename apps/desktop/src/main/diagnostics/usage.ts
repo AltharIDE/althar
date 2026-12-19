@@ -22,7 +22,7 @@ export interface UsageOptions {
   readonly profile: () => string
   readonly ready: Promise<void>
   readonly preferences: Pick<HeldPreferences, 'read' | 'usage' | 'usageSince'>
-  /** Whether web contents are one of Althar's own windows on this computer's home: only they say the welcome's steps. */
+  /** Whether web contents are one of Althar's own windows on this computer's workspace: only they say the welcome's steps. */
   readonly mineLocal: (contents: WebContents) => boolean
 }
 

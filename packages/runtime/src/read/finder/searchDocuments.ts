@@ -12,6 +12,11 @@ import { phaseRead, phasesNow } from '../../workspace/tasks/search'
 export const SAID_KEPT = 5000
 const PASSAGE_BATCH = 128
 const PASSAGE_KINDS = "('user_message', 'agent_message', 'step_result', 'arrival')"
+/**
+ * After a project's name, its coordinator's conversation's title: given as a value, so the query's text stays ASCII and
+ * the build doesn't keep the runtime's whole chunk at two bytes a character (apps/desktop/vite.node.config.ts).
+ */
+const CONVERSATION_OF = '\u2019s conversation'
 
 export const searchDocuments = Effect.fn('Search.documents')(function* (
   after = '',
@@ -31,9 +36,9 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
     rows.push(
       ...(yield* read(sql<SearchDocument>`
       SELECT 'conversation:' || t.id AS id, 'conversation' AS kind, t.project_id, t.id AS thread_id, NULL AS task_id, NULL AS item_id,
-        p.name || '’s conversation' AS title, '' AS body, '' AS ref, NULL AS url, t.created_at AS changed_at, '' AS state
+        p.name || ${CONVERSATION_OF} AS title, '' AS body, '' AS ref, NULL AS url, t.created_at AS changed_at, '' AS state
       FROM threads t JOIN projects p ON p.id = t.project_id
-      WHERE t.kind = 'coordinator' AND p.archived_at IS NULL AND t.id > ${conversation}
+      WHERE t.kind = 'coordinator' AND p.archived_at IS NULL AND p.kind = 'repository' AND t.id > ${conversation}
       ORDER BY t.id LIMIT ${room()}`)),
     )
   const link = cursor('link:')

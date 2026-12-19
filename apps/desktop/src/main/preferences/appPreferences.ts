@@ -13,6 +13,8 @@
  * defaults and keys too.
  */
 
+import { locales } from '@althar/words'
+
 import { type CookieKeep, isCookieKeep } from '../browser/cookies'
 
 interface Kind<T> {
@@ -40,6 +42,16 @@ export type Appearance = 'light' | 'dark' | 'system'
 const appearance: Kind<Appearance> = {
   starts: 'light',
   holds: (value): value is Appearance => value === 'light' || value === 'dark' || value === 'system',
+}
+
+/**
+ * The language Althar's words are in: `system` follows the system's, else a locale's tag (@althar/words). `pseudo` is
+ * kept too: a build with the tests' hooks offers it, and one that doesn't follows the system as for `system`
+ * (preferences/language.ts).
+ */
+const language: Kind<string> = {
+  starts: 'system',
+  holds: (value): value is string => value === 'system' || value === 'pseudo' || (locales as ReadonlyArray<unknown>).includes(value),
 }
 
 /** Which accent the window's focus rings, chosen fills and selection take: Althar's violet, or the system's where it keeps them legible. */
@@ -76,6 +88,8 @@ const folders: Kind<ReadonlyArray<string>> = {
 }
 
 export const PREFERENCES = {
+  /** Settings › Appearance's Language, shown once there is more than one. */
+  language,
   /** Keeps the Mac from sleeping while any work runs or waits; the display may still sleep. */
   keepAwake: onOff(true),
   /** And on battery too; otherwise only while it is plugged in. */
@@ -107,7 +121,7 @@ export const PREFERENCES = {
   /** Althar opens at login, in the background, with no window, so automations run after a restart (loginItem.ts). */
   openAtLogin: onOff(false),
   /**
-   * The command line, and anything else running as the person, reaches this computer's home while Althar is open, over
+   * The command line, and anything else running as the person, reaches this computer's workspace while Althar is open, over
    * its private local socket (runtime/localSocket.ts), with a socket's authority, which never speaks for them (ADR-048). On
    * unless they turned it off: a profile kept before the switch was there has no value for it, and so starts on too.
    */
@@ -124,7 +138,7 @@ export const PREFERENCES = {
   taskFolders: folder,
   /** Where they went before, which may still hold tasks' folders: the row says how many are left in each. */
   taskFoldersEarlier: folders,
-  /** Homes are still experimental, said once, the first time a home is connected or managed, in whichever window: every window's (experimental.tsx). */
+  /** Workspaces are still experimental, said once, the first time a workspace is connected or managed, in whichever window: every window's (experimental.tsx). */
   homesExperimentalSaid: onOff(false),
 } as const
 
@@ -145,10 +159,6 @@ export const holds = <K extends PreferenceKey>(key: K, value: unknown): value is
 /** The preferences in what a file held: each key's own value where it is one that key can hold, else where it starts. */
 export const preferencesIn = (kept: Readonly<Record<string, unknown>>): AppPreferences =>
   Object.fromEntries(PREFERENCE_KEYS.map((key) => [key, holds(key, kept[key]) ? kept[key] : PREFERENCES[key].starts])) as AppPreferences
-
-/** Whether the person asked every tool on this computer to send nothing, as consoledonottrack.com has it: usage data and crash reports are off, whatever their switches say. */
-export const doNotTrack = (env: Readonly<Record<string, string | undefined>>): boolean =>
-  ['1', 'true', 'yes'].includes((env.DO_NOT_TRACK ?? '').trim().toLowerCase())
 
 /** The keys only their own controls change, never Settings' generic set (main/places/taskFolders.ts checks a folder before it is kept). */
 export const OWN_CONTROL: ReadonlyArray<PreferenceKey> = ['taskFolders', 'taskFoldersEarlier']

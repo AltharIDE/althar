@@ -7,6 +7,7 @@ import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from '../../store/words/device'
 import { errandLines } from '../../connections/errands/errands'
 import { evidenceForReview } from '../../store/artifacts/evidence'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
@@ -51,6 +52,7 @@ import {
   localBrief,
 } from '../state'
 import { transcript } from '../../store/threads/threads'
+import { askedSince } from './askedSince'
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
 const CANVAS_BRIEF =
@@ -116,11 +118,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const review = yield* reviewOf(taskId)
       if (review === null) return { review: null, trust: null }
       const [own] = yield* sql<{ n: number }>`
-            SELECT count(*) AS n FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
+            SELECT count(*) AS n FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
               AND state = 'ready'`
       if ((own?.n ?? 0) > 0) return { review: null, trust: null }
       const [trusted] = yield* sql<{ trust: 'safe' | 'full' | null }>`
-            SELECT trust FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read'
+            SELECT trust FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'read'
             ORDER BY created_at LIMIT 1`
       return { review, trust: trusted?.trust ?? null }
     })
@@ -178,6 +180,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         // The person's own, as every lead has them: how they like to be talked with and worked for, whoever's change it is.
         ...(yield* personsInstructions(thread.projectId)),
         ...askedFor(thread),
+        // What they asked since, kept whole and first, ahead of the thread's replay, which the prompt's budget may cut.
+        ...(yield* askedSince(thread)),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
@@ -205,7 +209,14 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const shown =
         taskThread === undefined || first === undefined
           ? ''
-          : yield* evidenceForReview(taskThread.id, evidenceFolderOf(first.worktree)).pipe(Effect.orElseSucceed(() => ''))
+          : yield* evidenceForReview(
+              taskThread.id,
+              evidenceFolderOf(first.worktree),
+              // A task's reviewer runs on its worker where it can, and reads nothing written here.
+              thread.merged === undefined && (yield* taskWorker(thread.taskId)) !== null,
+            ).pipe(Effect.orElseSucceed(() => ''))
+      // What the person asked for after the task started, which a reviewer reads the work against as much as its first ask.
+      const since = yield* askedSince(thread)
       // A review after a merge reads what merged, for the person, who decides what becomes of it.
       if (thread.merged !== undefined) {
         const [copy] = thread.repositories
@@ -213,6 +224,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           `You are reviewing a change that merged already, as ${thread.merged.words}, in Althar. You only read: you may read files, search, and run commands that only look, such as git diff. You change nothing; the person reads what you find and decides whether the task's lead fixes it, in a change after this one.`,
           `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
           ...askedFor(thread),
+          ...since,
           `What merged is in ${copy?.worktree ?? thread.cwd}: a copy at the merged head, which Althar throws away after. See what merged that no review read before with \`git diff ${copy?.baseCommit ?? 'HEAD~1'}\` there.`,
           ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
           ...(thread.merged.bringsBack === 'major'
@@ -221,7 +233,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               ]
             : []),
           ...instructed,
-          "Look for what would make the change wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
+          "Start from what the task asks: what it asks that the change misses or does only in part. Then try to break what it does, and look for what would make it wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
           LAST_MESSAGE_REVIEWER,
           ...(yield* threadSoFar(thread.threadId)),
         ].join('\n\n')
@@ -230,13 +242,15 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "You are reviewing another agent's change, in Althar. You only read: you may read files, search, and run commands that only look, such as git diff. You change nothing; the task's lead settles what you find.",
         `The task: ${thread.title}${thread.description === '' ? '' : `\n\n${thread.description}`}`,
         ...askedFor(thread),
+        ...since,
         thread.repositories.length === 1
-          ? `The change is in ${thread.repositories[0]?.worktree ?? thread.cwd}: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
+          ? // Named by no path: it starts in its copy, on the workspace or, its review on the task's worker, in one of its own there.
+            `The change is in the repository you start in: a copy of the lead's work as it stood when this round began, which Althar throws away after; nothing you do there reaches the lead. See the change with \`git diff ${thread.repositories[0]?.baseCommit ?? 'HEAD~1'}\` there; new files are in it.`
           : `The change spans several repositories, each copied as the lead's work stood when this round began, side by side in ${thread.cwd}; Althar throws them away after, and nothing you do there reaches the lead. See each one's change with git diff there; new files are in it:\n${thread.repositories.map((repository) => `- ${repository.name}: ${repository.worktree}, \`git diff ${repository.baseCommit ?? 'HEAD~1'}\``).join('\n')}`,
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),
         ...instructed,
-        "Look for what would make the change wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
+        "Start from what the task asks: what it asks that the change misses or does only in part. Then try to break what it does, and look for what would make it wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
         LAST_MESSAGE_REVIEWER,
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
@@ -275,6 +289,28 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           ? ['This conversation was brought in from another tool, where the person had it: carry it on from where it stands.']
           : []),
         ...(why.kind === 'compaction' || (why.kind === 'start' && !brought) ? [] : yield* threadSoFar(thread.threadId)),
+      ].join('\n\n')
+    })
+
+  /**
+   * A chat with no project's brief, on the person's own computer (workflow/tasks/computerChats.ts): lighter than an aside's,
+   * as it is of no project. Who it is, that its reply is the answer, where it starts and what of the computer it may do, and
+   * the person's own instructions; no coordinator, board or project to speak of. Its own thread where a fresh session
+   * carries it on.
+   */
+  const chatBrief = (thread: TaskThread, why: Why) =>
+    Effect.gen(function* () {
+      const [first] = thread.repositories
+      return [
+        why.kind === 'start' || why.kind === 'compaction'
+          ? `You are a quick chat in Althar, which the person opened from Althar's workspace, on their own computer, ${thisDevice()}, about no project of theirs. Answer what they ask, in your reply, as briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to finish, no report, and no finish_step or evidence to give.`
+          : `You are carrying on a quick chat in Althar, which the person opened from Althar's workspace on their own computer, ${thisDevice()}, about no project of theirs: Althar started you afresh ${why.kind === 'handover' ? (why.lost === true ? 'because the session before was lost' : 'because its folder moved') : 'to carry on the conversation'}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
+        ...askedFor(thread),
+        `You start in a folder of your own, ${first?.worktree ?? thread.cwd}, empty but for what you put there: use it for what you make or work out. The person's files are on this computer, outside it: read them where they are to answer, and change them where they ask you to. Deleting or moving away what isn't your own asks them first, as does anything that can't be undone; their keys and sign-ins are never read.`,
+        "Althar's tools here are those about no project: screenshot and the page tools to look at a web page and use it beside the chat, show_pictures to show the person pictures, and computer to use this computer's apps as they would.",
+        ...(yield* personsInstructions(thread.projectId)),
+        STANDING_DICTATED,
+        ...(why.kind === 'compaction' || why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
 
@@ -324,9 +360,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null }>`
-        SELECT artifact_chat, artifact_canvas_id FROM tasks WHERE id = ${thread.taskId}`
+      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null; kind: string }>`
+        SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${thread.taskId}`
       if (artifact?.artifactChat === 1) return yield* artifactBrief(thread, why, artifact.artifactCanvasId)
+      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
+      if (artifact?.kind === 'computer') return yield* chatBrief(thread, why)
       // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
       if (replayed && (yield* asideState(thread.taskId)).aside) return yield* asideBrief(thread, why)
       // The project's repositories the task doesn't change, which it may read where the person keeps them.
@@ -334,7 +372,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             SELECT b.display_name AS name, b.role, l.path FROM repository_bindings b
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE b.project_id = ${thread.projectId} AND b.detached_at IS NULL
-              AND b.id NOT IN (SELECT w.binding_id FROM workspaces w WHERE w.task_id = ${thread.taskId})
+              AND b.id NOT IN (SELECT w.binding_id FROM folders w WHERE w.task_id = ${thread.taskId})
             ORDER BY b.created_at, b.rowid`
       const [plan] = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'plan' ORDER BY sequence DESC LIMIT 1`
@@ -379,7 +417,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                   (SELECT json_extract(l.snapshot, '$.headSha') FROM external_links l
                     WHERE l.task_id = ${thread.taskId} AND l.kind = 'change' AND l.url = c.pull_request_url),
                   c.head_commit) AS at
-                FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+                FROM repository_changes c JOIN folders w ON w.id = c.folder_id
                 WHERE w.task_id = ${thread.taskId} AND w.path = ${repository.worktree} AND c.pull_request_url IS NOT NULL
                 ORDER BY c.updated_at DESC LIMIT 1`
           const named = several ? `${repository.name}'s branch ${repository.branch}` : `the branch ${repository.branch}`
@@ -468,9 +506,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...(yield* Effect.map(
           sql<{ id: string; name: string; state: string; change: string | null; copy: number; asks: number; scratch: string | null }>`
                 SELECT h.id, h.name, h.state, w.name AS change, h.copy_path IS NOT NULL AS copy, h.asks,
-                  (SELECT l.path FROM workspaces l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
+                  (SELECT l.path FROM folders l WHERE l.task_id = h.task_id AND l.access = 'write' AND l.state = 'ready'
                     ORDER BY l.created_at LIMIT 1) AS scratch
-                FROM helpers h LEFT JOIN workspaces w ON w.id = h.workspace_id
+                FROM helpers h LEFT JOIN folders w ON w.id = h.folder_id
                 WHERE h.task_id = ${thread.taskId} AND (h.state = 'working' OR h.state = 'done' AND h.let_go_at IS NULL)
                 ORDER BY h.started_at`,
           (helpers) => {

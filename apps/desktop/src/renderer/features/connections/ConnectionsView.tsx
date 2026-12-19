@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { ConnectionList, ConnectPlace, Service } from '@althar/contracts'
 import { Heading, LinkButton, Problem } from '@althar/ui/primitives'
 import { Connections, type ServiceConnection, type ServiceOption } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { PartPending } from '../../shared/window/Pending'
 import { ReadFailed } from '../../shared/window/ReadFailed'
@@ -15,29 +16,15 @@ import { hostOf, hostsCode, SERVICES, serviceBrand, serviceName, serviceOf } fro
 /*
  * The code hosts and trackers Althar reaches for the person, drawn by the
  * kit: each service, who they are signed in as there, or the one press that
- * connects it. Connect, Sign in again, Add a server and Add a workspace
+ * connects it. Connect, Sign in again, Add a server and Add another Linear workspace
  * (another of Linear's, beside the first, ADR-059) open the service's walk
  * in: where the host has a place for it (a dialog over a project holds
- * it at the card's width), it opens there; otherwise, as on the Settings
- * tab, here, in place of the list.
+ * it at the card's width), it opens there; otherwise, as on the welcome's
+ * steps, here, in place of the list. Settings draws them as modules of its
+ * own (CodeHostsSection), on the same model and walk.
  */
 
-export const text = {
-  label: 'Code hosts and trackers',
-  /** Side by side, as settings shows them: what each kind is for. */
-  columns: {
-    hosts: { title: 'Code hosts', note: 'Pull requests, their checks and review comments' },
-    trackers: { title: 'Trackers', note: 'Issues become tasks, and tasks move their issues' },
-  },
-  what: { host: 'Pull requests', tracker: 'Issues' },
-  /** Where a project's code is, on a service not connected. */
-  here: (project: string) => `${project}’s code is here`,
-  on: (project: string, host: string) => `${project}’s code is on ${host}`,
-  reading: 'Reading the connections',
-  backToList: 'Back to code hosts and trackers',
-  /** Back from a walk in, to one kind's list. */
-  backTo: { hosts: 'Back to code hosts', trackers: 'Back to trackers' },
-}
+export const text = words.app.connections.connectionsView
 
 /** One kind of service: the code hosts, or the trackers. */
 export type ServiceKind = 'hosts' | 'trackers'

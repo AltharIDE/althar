@@ -39,6 +39,9 @@ ul.windows {
 .agent:hover {
   background: var(--line);
 }
+.agent:active {
+  background: var(--line-2);
+}
 /* an agent a sign-in stops: its button beside the row, where the figure would be; the detail below them both */
 .withAction {
   display: grid;

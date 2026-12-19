@@ -117,11 +117,12 @@ ul.lines {
   font-weight: 600;
   color: var(--t-1);
   font-variant-numeric: tabular-nums;
-  transition: opacity 160ms var(--ease);
+  transition: opacity var(--enter) var(--ease-out);
 }
-/* open, the lines under it say the same */
+/* open, the lines under it say the same; it goes quicker than it comes back */
 .card[data-state='open'] .glance {
   opacity: 0;
+  transition-duration: var(--exit);
 }
 .glance > span {
   display: inline-flex;

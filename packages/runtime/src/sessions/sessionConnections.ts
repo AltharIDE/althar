@@ -4,6 +4,7 @@ import { dirname, join, posix, relative, sep } from 'node:path'
 import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
+import { REMOTE_FETCH_MS } from '@althar/worker-protocol/agent-runs'
 import {
   AgentRequestFailed,
   AgentExited,
@@ -77,6 +78,18 @@ import { workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
 import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
+
+/**
+ * How long an agent may take to start on a worker: a quarter of an hour, and the hour the worker gives a fetch from the
+ * code host (`REMOTE_FETCH_MS`) for each that may run first: each of the task's repositories as its folder opens there, and
+ * a reviewer's own copy of each besides. Never shorter than the worker's own deadlines, so a fetch still within them, on a
+ * connection that is well, never times the start out here.
+ */
+export const workerStartWithin = (thread: { readonly role: string; readonly repositories?: ReadonlyArray<unknown> }) => {
+  const repositories = Math.max(1, thread.repositories?.length ?? 1)
+  const fetches = thread.role === 'reviewer' ? 2 * repositories : repositories
+  return Duration.millis(15 * 60_000 + fetches * REMOTE_FETCH_MS)
+}
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -437,11 +450,30 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // Trusted fully, by the person's word or as the team's, it runs as the team's code does: no longer untrusted or offline.
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
-      const selectedWorker = thread.role !== 'task' ? null : yield* taskWorker(thread.taskId)
+      const taskOn = thread.role === 'coordinator' ? null : yield* taskWorker(thread.taskId)
       // The worker as it is now, with what its own check found: whether its agents' sandbox starts there, and its tools.
-      const placedOn =
-        selectedWorker === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === selectedWorker)
-      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
+      const placedOn = taskOn === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === taskOn)
+      // A task's reviewer reads its work where the work is, on its worker; where it can't there, on the workspace, saying why.
+      const reviewsWorkspace =
+        thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
+          ? undefined
+          : runtimeConfig.workers?.openReviewer === undefined
+            ? 'This workspace can’t start a reviewer on a worker.'
+            : thread.leads?.length !== 1
+              ? 'A task of several repositories is reviewed on the workspace.'
+              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+      const selectedWorker =
+        thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsWorkspace === undefined)
+          ? taskOn
+          : null
+      if (taskOn !== null && reviewsWorkspace !== undefined)
+        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: `Reviewing on the workspace, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
+          description: reviewsWorkspace,
+        })
+      const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
       // The session's own scope, from here, so whatever it is given goes with it.
@@ -457,7 +489,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.provideService(SqlClient.SqlClient, sessionsSql),
       )
       const heldSkills = turnedOff.agent.length === 0 ? {} : { heldSkills: turnedOff.agent }
-      const workerCanLoadSkills = thread.role === 'task' && definition.skills?.via.kind !== 'env'
+      const workerCanLoadSkills = thread.role !== 'coordinator' && definition.skills?.via.kind !== 'env'
       const setUp: { readonly skills: RunSkills | undefined; readonly failed?: string } =
         !offline && skillsConfig !== undefined && definition.skills !== null
           ? yield* runSkills(skillsConfig, definition, sessionId, foldersOf(thread), turnedOff.names).pipe(
@@ -686,7 +718,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let held: RequestContext = hold === undefined ? requestContext : { ...requestContext, sandbox: hold }
       // Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
       let remote: WorkerExecution | undefined
-      /** What the thread was last told kept the worker's work from coming home before a tool: said once until it does. */
+      /** What the thread was last told kept the worker's work from coming back before a tool: said once until it does. */
       let unsynced: string | undefined
       const noticeServices = yield* Effect.context<Effect.Services<ReturnType<typeof addItem>>>()
       const tools = yield* toolServer.grant(
@@ -697,13 +729,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           sessionId,
           taskId: thread.role === 'coordinator' ? null : thread.taskId,
         },
-        selectedWorker === null
+        // A reviewer's copy is its own: nothing of the task's work comes back before its tools.
+        selectedWorker === null || thread.role === 'reviewer'
           ? undefined
           : Effect.suspend(() =>
               remote === undefined
                 ? Effect.fail(new ToolRefused({ message: 'The worker is disconnected.' }))
-                : // Its work brought home before each tool, so the tool acts on it. Where it can't be, the tool still runs, on
-                  // the home's copy as its last checkpoint left it, and the thread says why, once: a sync that fails never
+                : // Its work brought back before each tool, so the tool acts on it. Where it can't be, the tool still runs, on
+                  // the workspace's copy as its last checkpoint left it, and the thread says why, once: a sync that fails never
                   // leaves the lead's tools refused.
                   remote.checkpoint.pipe(
                     Effect.tap(() =>
@@ -719,8 +752,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                             yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
                               source: 'runtime',
                               severity: 'warning',
-                              title: `The home’s copy of this task may be behind ${placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)}.`,
-                              description: `${error.message} Althar’s tools act on the home’s copy as its last checkpoint left it.`,
+                              title: `The workspace’s copy of this task may be behind ${placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)}.`,
+                              description: `${error.message} Althar’s tools act on the workspace’s copy as its last checkpoint left it.`,
                             }).pipe(Effect.provideContext(noticeServices), Effect.ignore)
                           }),
                     ),
@@ -758,18 +791,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
           let agentCwd = cwdOf(thread)
-          let homeWorktree: string | undefined
+          let workspaceWorktree: string | undefined
           if (selectedWorker !== null) {
             const refuse = (reason: string) => new AgentStartFailed({ command: definition.name, reason })
             const platform = runtimeConfig.workers
             if (
               platform === undefined ||
-              thread.role !== 'task' ||
-              thread.review !== null ||
+              thread.role === 'coordinator' ||
+              (thread.role === 'task' && thread.review !== null) ||
               (transport._tag === 'InProcess' && definition.source !== 'bundled')
             )
               return yield* refuse('This agent or task can’t run on a worker.')
-            if (thread.repositories.length === 0 || thread.repositories.some((repository) => repository.local === 1))
+            const leads = thread.role === 'reviewer' ? (thread.leads ?? []) : thread.repositories
+            if (leads.length === 0 || leads.some((repository) => repository.local === 1))
               return yield* refuse('A worker needs the task in a worktree of its own, not Local.')
             // It takes work only where its own check found its agents' sandbox starts, and this agent started there once;
             // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
@@ -784,8 +818,40 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                     try: () => workerSkillFiles(skills.folder),
                     catch: () => refuse('Althar couldn’t read the skills chosen for it.'),
                   })
-            if (thread.helper !== undefined) {
-              if (platform.openHelper === undefined) return yield* refuse('This home can’t start helpers on a worker.')
+            const [lead] = leads
+            const [copy] = thread.repositories
+            if (thread.role === 'reviewer') {
+              if (platform.openReviewer === undefined || lead === undefined || copy === undefined)
+                return yield* refuse('This workspace can’t start a reviewer on a worker.')
+              // Beside the task's folder there, opened as its lead's start opens it, in a copy of what this round reads.
+              const opening = yield* workerOpeningOf({
+                setups,
+                taskId: thread.taskId,
+                worktree: lead.worktree,
+                repositories: leads,
+                readiness: placedOn?.readiness,
+                worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
+              const directory = relative(copy.worktree, agentCwd).split(sep).join('/')
+              remote = yield* platform.openReviewer({
+                workerId: selectedWorker,
+                projectId: thread.projectId,
+                folderId: opening.folderId,
+                providerId: definition.id,
+                worktree: lead.worktree,
+                toolPort: toolServer.port,
+                copy: copy.worktree,
+                directory,
+                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
+                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
+                ...(assets.length === 0 ? {} : { skills: assets }),
+              })
+              if (remote.joined !== true) yield* opening.record(remote)
+              workspaceWorktree = copy.worktree
+              agentCwd = posix.join(remote.path, directory)
+            } else if (thread.helper !== undefined) {
+              if (platform.openHelper === undefined) return yield* refuse('This workspace can’t start helpers on a worker.')
               const directory = relative(thread.worktree, agentCwd).split(sep).join('/')
               remote = yield* platform.openHelper({
                 workerId: selectedWorker,
@@ -797,7 +863,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 directory,
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
-              homeWorktree = thread.worktree
+              workspaceWorktree = thread.worktree
               agentCwd = posix.join(remote.path, directory)
             } else {
               const opening = yield* workerOpeningOf({
@@ -812,22 +878,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,
-                workspaceId: opening.workspaceId,
+                folderId: opening.folderId,
                 providerId: definition.id,
                 worktree: thread.worktree,
                 toolPort: toolServer.port,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
               // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
               if (remote.joined !== true) yield* opening.record(remote)
-              homeWorktree = root
+              workspaceWorktree = root
               agentCwd = posix.join(remote.path, ...relative(root, agentCwd).split(sep))
             }
           }
           const activeWorker = remote
-          const localRoot = homeWorktree
+          const localRoot = workspaceWorktree
           const connection = yield* connect({
             transport: activeWorker?.transport ?? transport,
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
@@ -889,7 +956,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 )).flat()
           const localTools = tools.server
           if (activeWorker !== undefined && localTools.type !== 'http')
-            return yield* new AgentStartFailed({ command: definition.name, reason: 'The home couldn’t give the worker Althar’s tools.' })
+            return yield* new AgentStartFailed({
+              command: definition.name,
+              reason: 'The workspace couldn’t give the worker Althar’s tools.',
+            })
           const mcp =
             activeWorker === undefined || localTools.type !== 'http'
               ? localTools
@@ -1069,7 +1139,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: `${definition.name} started without its skills.`,
           // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
           description:
-            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the home, or choose another lead.',
+            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
         })
       }
       // A skill this agent can't use is shown as a difference from the others, not hidden.
@@ -1384,7 +1454,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopping: false,
         context: null,
         recording: undefined,
-        stoppedByPerson: false,
+        stoppedBy: undefined,
         settleBetween: Effect.void,
         listeningBefore: yield* Deferred.make<ReadonlySet<number>>().pipe(
           Effect.tap((before) => Deferred.succeed(before, new Set<number>())),
@@ -1428,6 +1498,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         projectId: thread.projectId,
         threadId: thread.threadId,
         sessionId,
+        trail: (running.contextTrail ??= {}),
         folders: foldersOf(thread),
         sandboxed: requestContext.sandbox !== undefined,
         ...(thread.role === 'task' ? { lead: definition.name, leadId: definition.id } : {}),
@@ -1436,7 +1507,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       running.settleBetween = heard.close
       // A turn that already started records itself; between turns, this one does.
       running.recording ??= between
-      // An agent that doesn't say what it could see: read where it reads, out on the device as a Flatpak's home is the device's by path (ADR-027). A review's lead loads none of the repository's.
+      // An agent that doesn't say what it could see: read where it reads, out on the device as a Flatpak's workspace is the device's by path (ADR-027). A review's lead loads none of the repository's.
       if (thread.role === 'task' && thread.review === null && definition.skillFolders !== undefined) {
         const launched = definition.launch(adapterNode())
         yield* between

@@ -1,4 +1,4 @@
-import { API_VERSION, HomeId, homeVersionWords, type ClientIdentity } from '@althar/contracts'
+import { API_VERSION, WorkspaceId, workspaceVersionWords, type ClientIdentity } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
 import { Authenticated, readFrame } from '../stream/authentication'
@@ -19,8 +19,8 @@ export const socketReady = (identity: ClientIdentity) => ({ type: 'Authenticated
 /** `apiVersion` is the one this client speaks, as the SSH command told the host: this release's, but in a test. */
 export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string, apiVersion = API_VERSION) =>
   Effect.gen(function* () {
-    yield* Schema.decodeUnknownEffect(HomeId)(expectedHome).pipe(
-      Effect.mapError(() => transportError('InvalidConnection', 'Name the expected Althar home before connecting.')),
+    yield* Schema.decodeUnknownEffect(WorkspaceId)(expectedHome).pipe(
+      Effect.mapError(() => transportError('InvalidConnection', 'Name the expected Althar workspace before connecting.')),
     )
     const reply = yield* Schema.decodeUnknownEffect(Reply)(yield* readFrame(port)).pipe(
       Effect.mapError(() => transportError('AuthenticationFailed', 'The remote host did not return a valid authenticated connection.')),
@@ -29,15 +29,16 @@ export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string, ap
       return yield* transportError(
         reply.reason,
         reply.reason === 'ApiVersionMismatch' && reply.apiVersion !== undefined
-          ? homeVersionWords(reply.apiVersion, apiVersion)
-          : 'The remote host refused this connection. Check its service, expected home and API version.',
+          ? workspaceVersionWords(reply.apiVersion, apiVersion)
+          : 'The remote host refused this connection. Check its service, expected workspace and API version.',
       )
-    if (reply.identity.homeId !== expectedHome)
+    if (reply.identity.workspaceId !== expectedHome)
       return yield* transportError(
         'HomeMismatch',
-        'This server is running a different Althar home. Check its identity before reconnecting.',
+        'This server is running a different Althar workspace. Check its identity before reconnecting.',
       )
-    if (reply.apiVersion !== apiVersion) return yield* transportError('ApiVersionMismatch', homeVersionWords(reply.apiVersion, apiVersion))
+    if (reply.apiVersion !== apiVersion)
+      return yield* transportError('ApiVersionMismatch', workspaceVersionWords(reply.apiVersion, apiVersion))
     if (reply.identity.role !== 'socket')
       return yield* transportError('AuthenticationFailed', 'An SSH bridge cannot grant paired-client or window authority.')
     port.setFrameLimit(MAX_SOCKET_FRAME)

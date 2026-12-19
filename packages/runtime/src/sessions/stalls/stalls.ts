@@ -113,7 +113,7 @@ export const watchStalls = <R>(
           quiet: true,
         })
         // An agent that doesn't stop is started afresh once the grace is over, so this waits no longer than that.
-        yield* Effect.ignore(sessions.interrupt(threadId).pipe(Effect.timeout(Duration.sum(cancelGrace, cancelGrace))))
+        yield* Effect.ignore(sessions.interrupt(threadId, 'stall').pipe(Effect.timeout(Duration.sum(cancelGrace, cancelGrace))))
       })
 
     const giveUp = (action: GiveUp, place: NonNullable<Effect.Success<ReturnType<typeof placeOf>>>) =>
@@ -140,7 +140,7 @@ export const watchStalls = <R>(
             `${place.name} kept repeating a command. Stopped its turn.`,
             'Say what to do instead.',
           )
-        const stopped = yield* sessions.interrupt(action.threadId).pipe(Effect.timeoutOption(cancelGrace), Effect.option)
+        const stopped = yield* sessions.interrupt(action.threadId, 'loop').pipe(Effect.timeoutOption(cancelGrace), Effect.option)
         if (Option.isNone(stopped) || Option.isNone(stopped.value)) yield* Effect.ignore(sessions.stop(action.threadId))
       })
 

@@ -1,9 +1,18 @@
 import { emitterPort, type ClientIdentity, type PortLike } from '@althar/contracts'
 import { join } from 'node:path'
-import { openHomeConnection, openSshConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
+import {
+  openWorkspaceConnection,
+  openSshConnection,
+  openWslConnection,
+  signDeviceMessage,
+  type DeviceKey,
+  type SshRuntime,
+} from '@althar/transport-node'
 import { Deferred, Effect } from 'effect'
+import { words } from '@althar/words'
+import type { TransportError } from '@althar/transport-node'
 
-import type { RemoteHome } from '../homes/homes'
+import type { RemoteWorkspace } from '../workspaces/workspaces'
 
 /** The system's ssh, or, in a build from source given one (ALTHAR_SSH_TOOLS, set only by main there), that folder's. */
 export const sshRuntime = (): SshRuntime => {
@@ -11,16 +20,32 @@ export const sshRuntime = (): SshRuntime => {
   return tools === undefined || tools === '' ? {} : { executable: join(tools, 'ssh') }
 }
 
+/** A WSL distro's failures, by the transport's code: in words of the app's own, naming the distro. */
+const IN_WSL: Partial<Record<TransportError['reason'], (distro: string) => string>> = {
+  WslDistroMissing: (distro) => words.main.processes.connection.wsl.missing(distro),
+  WslNotInstalled: () => words.main.processes.connection.wsl.notInstalled,
+  WslWontStart: (distro) => words.main.processes.connection.wsl.wontStart(distro),
+  HostUnavailable: (distro) => words.main.processes.connection.wsl.silent(distro),
+}
+
+/** Says a transport's failure as the window shows it: a WSL distro's by its code, a server's in the transport's own message. */
+export const problemOf = (error: TransportError, distro?: string) => {
+  const said = distro === undefined ? undefined : IN_WSL[error.reason]
+  return said === undefined || distro === undefined ? error.message : said(distro)
+}
+
 /** Runs in a utility process: decoding and copying remote RPC frames never occupies the desktop's main thread. */
-export const bridgeHome = (home: RemoteHome, front: PortLike, ready: (identity: ClientIdentity) => void, key?: DeviceKey) =>
+export const bridgeWorkspace = (workspace: RemoteWorkspace, front: PortLike, ready: (identity: ClientIdentity) => void, key?: DeviceKey) =>
   Effect.scoped(
     Effect.gen(function* () {
-      if (home.https !== undefined && key === undefined)
-        return yield* Effect.fail(new Error('Pair this home again to create a connection key.'))
+      if (workspace.https !== undefined && key === undefined)
+        return yield* Effect.fail(new Error('Pair this workspace again to create a connection key.'))
       const connection =
-        home.https === undefined
-          ? yield* openSshConnection({ ...home.ssh, homeId: home.homeId }, sshRuntime())
-          : yield* openHomeConnection(home.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
+        workspace.wsl !== undefined
+          ? yield* openWslConnection({ ...workspace.wsl, workspaceId: workspace.workspaceId })
+          : workspace.https === undefined
+            ? yield* openSshConnection({ ...workspace.ssh, workspaceId: workspace.workspaceId }, sshRuntime())
+            : yield* openWorkspaceConnection(workspace.https, (message) => signDeviceMessage(key?.privateKey ?? '', message))
       const done = yield* Deferred.make<void>()
       const end = () => {
         Deferred.doneUnsafe(done, Effect.void)

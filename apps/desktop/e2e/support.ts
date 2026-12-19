@@ -1,5 +1,16 @@
 import type { ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -316,7 +327,7 @@ export const reveal = async (page: Page, what: Locator) => {
   }).toPass({ timeout: budget.medium })
 }
 
-/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+/** Althar's own windows shown now, by their ids: a workspace's window parked behind another isn't (main/windows/windowPlaces.ts). */
 export const shownWindows = (electronApp: ElectronApplication) =>
   electronApp.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
@@ -392,7 +403,7 @@ export const pickLayout = async (page: Page, name: LayoutItem) => {
   await expect(moreMenu(page)).toHaveCount(0)
 }
 
-/** The project's home with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
+/** The project's workspace with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
 export const showPanes = async (page: Page, want: { conversation: boolean; board: boolean }) => {
   const panes = [['Conversation', want.conversation] as const, ['Board', want.board] as const]
   for (const [name, on] of [...panes.filter(([, on]) => on), ...panes.filter(([, on]) => !on)]) {
@@ -406,7 +417,7 @@ export const showPanes = async (page: Page, want: { conversation: boolean; board
   await expectPanes(page, want)
 }
 
-/** The home's panes showing are these, as ⋯ says. */
+/** The workspace's panes showing are these, as ⋯ says. */
 export const expectPanes = async (page: Page, shown: { conversation: boolean; board: boolean }) => {
   await openLayout(page)
   await expect(layoutItem(page, 'Conversation')).toHaveAttribute('aria-checked', String(shown.conversation))
@@ -423,6 +434,20 @@ export const say = async (page: Page, words: string) => {
 }
 
 /**
+ * Opens an aside beside the coordinator's conversation, as the person does: from the pill floating over it, whose menu lists
+ * every conversation; one open already is left as it is.
+ */
+export const openAside = async (page: Page, title: string | RegExp) => {
+  const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
+  const named = typeof title === 'string' ? new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) : title
+  const pill = pills.getByRole('tab', { selected: true })
+  if (named.test((await pill.textContent()) ?? '')) return
+  await pill.click()
+  await page.getByRole('option', { name: named }).click()
+  await expect(pills.getByRole('tab', { name: title, selected: true })).toBeVisible()
+}
+
+/**
  * Moves a chat the coordinator started at once off Scratch and onto the board, as the person does (a task is a
  * conversation plus parts, "Asides"): beside the conversation, from its pill over it, then Make it a task; the board alone,
  * from the chip heading Up next, its row, then More for this task, and back.
@@ -431,7 +456,7 @@ export const toBoard = async (page: Page, title: string) => {
   const work = page.getByRole('region', { name: 'The project’s work' })
   const asides = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
   if ((await asides.count()) > 0) {
-    await asides.getByRole('tab', { name: title }).click()
+    await openAside(page, title)
     await page.getByRole('button', { name: 'Make it a task' }).click()
     // It opens as the task it is now.
     await page.getByRole('button', { name: /^Back to / }).click()
@@ -529,27 +554,27 @@ export const projectSettings = async (page: Page, section: 'General' | 'Code and
 }
 
 /**
- * From the project's settings back to its work: home, its conversation with its coordinator alone, as from anywhere in the
+ * From the project's settings back to its work: workspace, its conversation with its coordinator alone, as from anywhere in the
  * project; ⋯ picks only what isn't so already.
  */
 export const backToWork = (page: Page) => showPanes(page, { conversation: true, board: false })
 
 /**
  * Has the project ask about more than what can't be undone, as it did before
- * allowing everything was the default (ADR-097): from its Rules' What asks;
+ * allowing everything was the default (ADR-097): its Rules' Do anything without asking, switched off;
  * then back to the conversation.
  */
 export const askAboutMore = async (page: Page) => {
   await projectSettings(page, 'Rules')
-  await page.getByRole('button', { name: 'Ask about more' }).click()
-  await page.getByRole('listitem', { name: 'The rest' }).waitFor()
+  await page.getByRole('switch', { name: 'Do anything without asking' }).click()
+  await page.getByRole('combobox', { name: 'Anything else', exact: true }).waitFor()
   await backToWork(page)
 }
 
 /** Leaves what the lead commits for the person's Push, as before it went up on its own (ADR-072); then back to the conversation. */
 export const pushByHand = async (page: Page) => {
   await projectSettings(page, 'Tasks')
-  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits automatically' })
+  const pushes = page.getByRole('switch', { name: 'Push the lead’s commits as it works' })
   await pushes.click()
   await expect(pushes).not.toBeChecked()
   await backToWork(page)
@@ -583,4 +608,20 @@ export const toConversation = async (page: Page) => {
     .getByRole('radiogroup', { name: 'Face' })
     .getByRole('radio', { name: /Conversation/ })
     .click()
+}
+
+/** The worktree Althar made for a repository of a task, by the task's slug and the repository's name: a folder with its `.git`, under the task's folder. */
+export const worktreeOf = (home: string, task: string, name: string): string => {
+  const look = (path: string, depth: number, inTask: boolean): string | undefined => {
+    if (depth > 6 || !existsSync(path)) return undefined
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const inside = join(path, entry.name)
+      if (inTask && entry.name === name && existsSync(join(inside, '.git')) && statSync(join(inside, '.git')).isFile()) return inside
+      const found = look(inside, depth + 1, inTask || entry.name === task)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return look(join(home, 'worktrees'), 0, false) ?? ''
 }

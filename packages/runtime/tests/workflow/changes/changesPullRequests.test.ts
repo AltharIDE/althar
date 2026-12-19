@@ -343,22 +343,22 @@ describe('a pull request, by the person and the lead', () => {
       assert.include(yield* changes.read(taskId), '- you, through Althar:\n> Renamed it.')
 
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${taskId}`
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
       // What the lead commits after waits for the person: the card says how many, and they push what they saw.
-      const commit = (message: string) => execFileSync('git', ['commit', '-q', '--allow-empty', '-m', message], { cwd: workspace?.path })
+      const commit = (message: string) => execFileSync('git', ['commit', '-q', '--allow-empty', '-m', message], { cwd: folder?.path })
       commit('More')
       const [seen] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       const head = seen?.change?.localHead ?? ''
-      assert.strictEqual(head, git(workspace?.path ?? '', 'rev-parse', 'HEAD').trim())
+      assert.strictEqual(head, git(folder?.path ?? '', 'rev-parse', 'HEAD').trim())
       commit('Later')
       yield* changes.push(taskId, head)
-      const pushed = git(bare, 'log', '--format=%s', workspace?.branch ?? '')
+      const pushed = git(bare, 'log', '--format=%s', folder?.branch ?? '')
       assert.include(pushed, 'More')
       assert.notInclude(pushed, 'Later')
       // Only what came after is left to push.
       yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1 && all[0]?.change?.localHead !== head)
       // The earlier push credited More and moved the branch onto it, Later on top: that is what is left, and it goes as it is.
-      assert.notStrictEqual(git(bare, 'rev-parse', workspace?.branch ?? ''), head)
+      assert.notStrictEqual(git(bare, 'rev-parse', folder?.branch ?? ''), head)
       yield* setCoAuthor(true)
       const [later] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       yield* changes.push(taskId, later?.change?.localHead ?? '')
@@ -372,7 +372,7 @@ describe('a pull request, by the person and the lead', () => {
       const [afterCredited] = yield* cards(projectId)
       assert.strictEqual(afterCredited?.change?.unpushed, 0)
       assert.notStrictEqual(tip(), seenFresh)
-      assert.strictEqual(tip(), git(workspace?.path ?? '', 'rev-parse', 'HEAD'))
+      assert.strictEqual(tip(), git(folder?.path ?? '', 'rev-parse', 'HEAD'))
       assert.strictEqual(afterCredited?.change?.localHead, tip())
       // The same where nothing is rewritten: the commit goes up as it is.
       yield* setCoAuthor(false)
@@ -595,12 +595,12 @@ describe('a branch that parted from its pull request', () => {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
       const threadId = ready?.threadId ?? ''
-      const [workspace] = yield* (yield* SqlClient.SqlClient)<{
+      const [folder] = yield* (yield* SqlClient.SqlClient)<{
         branch: string
         path: string
-      }>`SELECT branch, path FROM workspaces WHERE task_id = ${ready?.taskId ?? ''}`
+      }>`SELECT branch, path FROM folders WHERE task_id = ${ready?.taskId ?? ''}`
       yield* until((yield* Sessions).busy(threadId), (busy) => !busy)
-      const head = git(workspace?.path ?? '', 'rev-parse', 'HEAD')
+      const head = git(folder?.path ?? '', 'rev-parse', 'HEAD')
       yield* until(cards(projectId), (all) => all[0]?.change?.head === head)
       const before = (yield* turns(threadId)).length
       yield* (yield* Sessions).switchAgent({ threadId, agentId: 'opencode' })
@@ -610,7 +610,7 @@ describe('a branch that parted from its pull request', () => {
       )
       assert.include(
         briefed.at(before)?.prompt ?? '',
-        `The branch ${workspace?.branch ?? ''} is published: its pull request, ${ready?.change?.url ?? ''}, has it at ${head.slice(0, 12)}.`,
+        `The branch ${folder?.branch ?? ''} is published: its pull request, ${ready?.change?.url ?? ''}, has it at ${head.slice(0, 12)}.`,
       )
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
@@ -629,14 +629,19 @@ describe('a branch that parted from its pull request', () => {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const taskId = ready?.taskId ?? ''
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${taskId}`
-      const here = workspace?.path ?? ''
-      const branch = workspace?.branch ?? ''
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
+      const here = folder?.path ?? ''
+      const branch = folder?.branch ?? ''
       const at = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
       const refused = (error: unknown) => (error instanceof Error && 'why' in error ? `${error.name}:${String(error.why)}` : String(error))
 
+      const commit = (file: string, text: string, ...args: Array<string>) => {
+        writeFileSync(join(here, file), text)
+        at(here, 'add', file)
+        at(here, 'commit', '-q', ...args)
+      }
       // A commit on top: a plain fast-forward, as it always was.
-      at(here, 'commit', '-q', '--allow-empty', '-m', 'More')
+      commit('more.txt', 'more\n', '-m', 'More')
       const [ahead] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       assert.isNull(ahead?.change?.diverged)
       yield* changes.push(taskId, ahead?.change?.localHead ?? '')
@@ -646,8 +651,8 @@ describe('a branch that parted from its pull request', () => {
 
       // The lead rewrites what was pushed: the card says so, with nothing to push plainly.
       const published = tip() ?? ''
-      at(here, 'commit', '-q', '--amend', '--allow-empty', '-m', 'More, reworded')
-      at(here, 'commit', '-q', '--allow-empty', '-m', 'Then this')
+      commit('more.txt', 'more, reworked\n', '--amend', '-m', 'More, reworked')
+      commit('then.txt', 'then\n', '-m', 'Then this')
       const [rewritten] = yield* until(cards(projectId), (all) => all[0]?.change?.diverged != null)
       assert.deepStrictEqual(rewritten?.change?.diverged, { kind: 'rewritten', local: 2, onPullRequest: 1 })
       assert.strictEqual(rewritten?.change?.unpushed, 0)
@@ -706,7 +711,11 @@ describe('a branch that parted from its pull request', () => {
       yield* until(cards(projectId), (all) => all[0]?.change?.diverged === null && all[0]?.change?.unpushed === 0)
 
       // Someone pushes to the pull request from elsewhere: it moved, and a plain push is refused the same way.
-      const tree = at(bare, 'rev-parse', `${local}^{tree}`)
+      const index = { ...process.env, GIT_INDEX_FILE: join(mkdtempSync(join(tmpdir(), 'althar-index-')), 'index') }
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: bare, input: 'theirs\n' }).toString().trim()
+      execFileSync('git', ['read-tree', local], { cwd: bare, env: index })
+      execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},theirs.txt`], { cwd: bare, env: index })
+      const tree = execFileSync('git', ['write-tree'], { cwd: bare, env: index }).toString().trim()
       const theirs = execFileSync('git', ['commit-tree', tree, '-p', local, '-m', 'Update branch'], {
         cwd: bare,
         env: {
@@ -758,6 +767,116 @@ describe('a branch that parted from its pull request', () => {
       const never = yield* Effect.flip(changes.replace(taskId, at(here, 'rev-parse', 'HEAD'), before))
       assert.strictEqual(refused(never), 'PushRefused:never')
       assert.strictEqual(tip(), before)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('reads a branch left on what a squash-merge replaced as the same work: only its new commit, which goes up plainly', () => {
+    const { working, bare } = hosted()
+    const tip = tipOf(bare)
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tip })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      yield* setCoAuthor(false)
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const taskId = ready?.taskId ?? ''
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
+      const here = folder?.path ?? ''
+      const branch = folder?.branch ?? ''
+      const at = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+      const commit = (file: string, text: string, message: string) => {
+        writeFileSync(join(here, file), text)
+        at(here, 'add', file)
+        at(here, 'commit', '-q', '-m', message)
+        return at(here, 'rev-parse', 'HEAD')
+      }
+      // The pull request that merged wrote load.txt; the next one changes it again.
+      commit('load.txt', 'its load\n', 'A worker’s row shows its load')
+      const honest = commit('load.txt', 'its load\nread honestly\n', 'A worker’s load reads honestly')
+      const [first] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 2)
+      yield* changes.push(taskId, first?.change?.localHead ?? '')
+      const main = at(working, 'rev-parse', 'HEAD')
+      // #1500: the pull request built on the squash of what merged before it, with the last commit made again there,
+      // while the branch here is still on the history the squash replaced, one commit past it.
+      const squash = at(here, 'commit-tree', `${honest}~1^{tree}`, '-p', main, '-m', 'A worker’s row shows its load (#1380)')
+      const built = at(here, 'commit-tree', `${honest}^{tree}`, '-p', squash, '-m', 'A worker’s load reads honestly')
+      at(here, 'push', '-q', '--force', bare, `${built}:refs/heads/${branch}`)
+      yield* sql`UPDATE folders SET base_commit = ${squash} WHERE task_id = ${taskId}`
+      const waiting = commit('update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      const [clean] = yield* until(cards(projectId), (all) => all[0]?.change?.head === built && all[0]?.change?.localHead === waiting)
+      // Not parted: one commit to push, and the change counted from the pull request's own base, its two files alone.
+      assert.isNull(clean?.change?.diverged)
+      assert.strictEqual(clean?.change?.unpushed, 1)
+      const thread = yield* (yield* Queries).thread(ready?.threadId ?? '')
+      assert.deepStrictEqual(
+        thread.task.files.map((file) => file.path),
+        ['load.txt', 'update.txt'],
+      )
+      // The file both sides of the squash touched opens as the pull request has it: only what came after the squash.
+      const opened = yield* (yield* Queries).fileDiff(taskId, 'load.txt')
+      assert.deepStrictEqual(
+        opened.lines.flatMap((line) => (line.kind === 'added' || line.kind === 'removed' ? [`${line.kind} ${line.text}`] : [])),
+        ['added read honestly'],
+      )
+      // A plain push takes it: the branch moves onto the pull request's head first, its files as they were.
+      yield* changes.push(taskId, waiting)
+      assert.strictEqual(at(bare, 'rev-parse', `${tip()}~1`), built)
+      assert.strictEqual(at(here, 'rev-parse', 'HEAD'), tip())
+      assert.strictEqual(at(here, 'rev-parse', 'HEAD^{tree}'), at(here, 'rev-parse', `${waiting}^{tree}`))
+      assert.strictEqual(at(here, 'status', '--porcelain'), '')
+      yield* until(cards(projectId), (all) => all[0]?.change?.diverged === null && all[0]?.change?.unpushed === 0)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+  it.live('reads a branch moved onto main by hand, a copy changed in its whitespace alone, as parted: a push takes nothing of it', () => {
+    const { working, bare } = hosted()
+    const tip = tipOf(bare)
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tip })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      yield* setCoAuthor(false)
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const taskId = ready?.taskId ?? ''
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      const here = folder?.path ?? ''
+      const at = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
+      const commit = (file: string, text: string, message: string) => {
+        writeFileSync(join(here, file), text)
+        at(here, 'add', file)
+        at(here, 'commit', '-q', '-m', message)
+        return at(here, 'rev-parse', 'HEAD')
+      }
+      const started = at(working, 'rev-parse', 'HEAD')
+      commit('load.txt', 'CPU load\n', 'A worker’s row shows its load')
+      const [first] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
+      yield* changes.push(taskId, first?.change?.localHead ?? '')
+      const published = tip() ?? ''
+      // Main moves on, and the branch here is moved onto it by hand, its last copy changed in its whitespace alone.
+      writeFileSync(join(working, 'theirs.txt'), 'someone else’s\n')
+      at(working, 'add', 'theirs.txt')
+      at(working, 'commit', '-q', '-m', 'Someone else’s change')
+      at(working, 'push', '-q', bare, 'main')
+      at(here, 'fetch', '-q', bare, 'main')
+      at(here, 'rebase', '-q', '--onto', 'FETCH_HEAD', started)
+      writeFileSync(join(here, 'load.txt'), 'CPUload\n')
+      at(here, 'commit', '-q', '--amend', '-a', '--no-edit')
+      const waiting = commit('update.txt', 'waiting\n', 'A worker with an update waiting says so')
+      // Not the pull request's work: its copy differs, so the card says it parted rather than one commit to push.
+      const [card] = yield* until(cards(projectId), (all) => all[0]?.change?.localHead === waiting && all[0]?.change?.diverged != null)
+      assert.notStrictEqual(card?.change?.unpushed, 1)
+      // And a plain push neither moves the branch onto the pull request's head nor puts its string back.
+      yield* Effect.flip(changes.push(taskId, waiting))
+      assert.strictEqual(tip(), published)
+      assert.strictEqual(at(here, 'rev-parse', 'HEAD'), waiting)
+      assert.strictEqual(at(here, 'show', 'HEAD:load.txt'), 'CPUload')
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 })

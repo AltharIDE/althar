@@ -296,7 +296,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           if (ahead === 0) continue
           const [open] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
-              WHERE c.workspace_id = ${worktree.id} AND l.state = 'open'`
+              WHERE c.folder_id = ${worktree.id} AND l.state = 'open'`
           if ((open?.n ?? 0) > 0) continue
           const [before] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
@@ -632,9 +632,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         if ((end === 'draft' || end === 'ready') && !quiet && !answered) {
           // A round's work after its task's pull request merged or closed goes in a new one, described from what came since.
           const after = round === undefined ? [] : yield* changes.unshipped(current.taskId).pipe(Effect.orElseSucceed(() => []))
-          const since = Object.fromEntries(
-            after.flatMap((one) => (one.openedAt === null ? [] : [[one.workspaceId, one.openedAt] as const])),
-          )
+          const since = Object.fromEntries(after.flatMap((one) => (one.openedAt === null ? [] : [[one.folderId, one.openedAt] as const])))
           const undescribed = yield* undescribedOf(access.threadId, worktrees, kept, since)
           if (undescribed.length > 0) {
             givenBefore.delete(access.threadId)
@@ -1160,6 +1158,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         defineTool({
           name: 'show_pictures',
           roles: POOL,
+          inChat: true,
           failed,
           description: `Shows the person pictures in your thread, at any time, with a step open or none: when they ask to see something, show it this way rather than naming the files. Each is a PNG, JPEG, GIF or WebP file in your folder (a lead's worktree and its scratch folder; the coordinator's copies), by its path, with a caption saying what it shows; up to ${SHOWN_MOST} at once, in the order given, each up to 20 MB. Althar keeps a copy, so they stay once the worktree is gone; the files needn't be committed. What shows your step's work still goes in finish_step's evidence when you finish it.`,
           input: {

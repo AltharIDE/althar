@@ -2,7 +2,6 @@ import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstac
 
 import type { CoordinatorSnapshot, TablePlace, ThreadSnapshot } from '@althar/contracts'
 
-import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
 import { readModelsAgain } from './models'
 
@@ -23,14 +22,24 @@ export const keys = {
   places: ['places'] as const,
   /** The home's workers, as they stand (`useWorkers`). */
   workers: ['workers'] as const,
-  board: (projectId: string) => ['board', projectId] as const,
+  /** This computer as its home says it: what it runs on, and where the person's chats with no project go. */
+  machine: ['machine'] as const,
+  /** The chats of a place the person pinned, by task, the latest pinned first. */
+  pins: (projectId: string) => ['pins', projectId] as const,
   coordinator: (projectId: string) => ['coordinator', projectId] as const,
   thread: (threadId: string) => ['thread', threadId] as const,
+  /**
+   * The skills and commands an agent has in a thread, for its composer's `/`, as its session `sessionId` (null: none yet)
+   * said them or the runtime found them: read again as a session starts, and as its agent says them again (`usePicks`).
+   */
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) => ['agentCommands', threadId, agentId, sessionId] as const,
   /** A task's head alone, as the board stood at `version` (`headVersion`): what the dock shows of a ready task. */
   head: (threadId: string, version: string) => ['head', threadId, version] as const,
   rules: (projectId: string) => ['rules', projectId] as const,
   /** A project's notes, as its coordinator keeps them. */
   notes: (projectId: string) => ['notes', projectId] as const,
+  /** A project's merged work by day, for the head of its settings: read again as a card changes, while it shows. */
+  pulse: (projectId: string) => ['pulse', projectId] as const,
   /** The person's instructions: every project's, then the project's where one is named. */
   instructions: (projectId: string | null) => ['instructions', projectId] as const,
   vocabulary: (projectId: string) => ['vocabulary', projectId] as const,
@@ -111,22 +120,16 @@ export const makeQueryClient = () =>
   })
 
 /**
- * A thread read again keeps the earlier pages already read, as long as the
- * new page meets them and nothing in them could have moved since: a tool
- * call still running, a message still queued, a task not yet settled. One
- * that doesn't meet them (many items came since), or whose earlier pages
- * hold something unsettled, starts over from the new page, and "Show
- * earlier" reads the rest again.
+ * A thread read again over what the window holds of it: its head as read, and the items it holds, which are the store's
+ * once a screen shows it (shared/conversation), and the window's copies of what is on their way. The conversation
+ * rewritten since (cleared, opened, restored or forgotten, or undone), the items held are of another thread: the read's
+ * own stand, until the store reads the new one.
  */
 export const continued = <S extends ThreadSnapshot | CoordinatorSnapshot>(was: S | undefined, fresh: S): S => {
-  const first = fresh.items[0]
-  const last = was?.items.at(-1)
-  if (was === undefined || first === undefined || last === undefined || first.sequence > last.sequence + 1) return fresh
-  if (was.items.some((item) => item.sequence < first.sequence && !settled(item))) return fresh
-  // The view was cleared, opened or restored, or the conversation forgotten, since the pages held were read: they are of another thread.
+  if (was === undefined) return fresh
   if ('view' in was && 'view' in fresh && was.view.version !== fresh.view.version) return fresh
   if ('conversationVersion' in was && 'conversationVersion' in fresh && was.conversationVersion !== fresh.conversationVersion) return fresh
-  return { ...fresh, items: mergeItems(was.items, fresh.items), earlier: was.earlier }
+  return { ...fresh, items: was.items, earlier: was.earlier }
 }
 
 /*
@@ -157,8 +160,11 @@ export const reads = (client: Client) => ({
         return client.getHome({ ...(since === undefined ? {} : { since }), cached: true })
       },
     }),
-  board: (projectId: string) =>
-    queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
+  // Its disk and git change slowly, and where its chats go never: read once a minute at most, and kept for the window's life.
+  machine: () =>
+    queryOptions({ queryKey: keys.machine, queryFn: () => client.getMachine(), staleTime: 60_000, gcTime: Number.POSITIVE_INFINITY }),
+  // Nothing on the feed says another window pinned one: read as the home opens, and again after a pin of this window's.
+  pins: (projectId: string) => queryOptions({ queryKey: keys.pins(projectId), queryFn: () => client.getPins({ projectId }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
@@ -169,14 +175,21 @@ export const reads = (client: Client) => ({
   thread: (threadId: string) =>
     queryOptions({
       queryKey: keys.thread(threadId),
-      queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread({ threadId })),
+      queryFn: async ({ client: cache }) => {
+        const was = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
+        if (was === undefined) return client.getThread({ threadId })
+        // Held already, its items are the store's, kept over it as it moves: only its head is read again, and the thread
+        // whole where it was rewritten since, as its items held are of another thread.
+        const head = await client.getThread({ threadId, limit: 0 })
+        return head.conversationVersion === was.conversationVersion ? continued(was, head) : client.getThread({ threadId })
+      },
       gcTime: 10 * 60_000,
     }),
   head: (threadId: string, version: string) =>
     queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
   rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
+  pulse: (projectId: string) => queryOptions({ queryKey: keys.pulse(projectId), queryFn: () => client.getProjectPulse({ projectId }) }),
   instructions: (projectId: string | null) =>
     queryOptions({
       queryKey: keys.instructions(projectId),
@@ -228,6 +241,11 @@ export const reads = (client: Client) => ({
   automation: (automationId: string) =>
     queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
+  agentCommands: (threadId: string, agentId: string, sessionId: string | null) =>
+    queryOptions({
+      queryKey: keys.agentCommands(threadId, agentId, sessionId),
+      queryFn: () => client.listAgentCommands({ threadId, agentId }),
+    }),
   agentTools: (projectId: string | null) =>
     queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>
@@ -328,7 +346,6 @@ export type Read = EnsureQueryDataOptions<any, any, any, any>
 export const projectReads = (read: Reads, projectId: string): ReadonlyArray<Read> => [
   read.projects(),
   read.coordinator(projectId),
-  read.board(projectId),
   // What the window's home keeps from it isn't asked: the screens that would show it say so instead.
   ...(read.allows('GetProjectRules') ? [read.rules(projectId)] : []),
   read.connections(),

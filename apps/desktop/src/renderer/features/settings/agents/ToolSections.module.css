@@ -1,0 +1,145 @@
+/* Settings › MCP servers and Skills: a module's letter, its line's tones, the places under an ⓘ, the sync's dialogs and changes. */
+
+.failedLoad {
+  margin: 0;
+}
+
+/* the page's sections as the page lays them out, kept together only so focus finds the module it came back to */
+.root {
+  display: contents;
+}
+
+/* a server with no mark of its own: its first letter, on the module's round of paper */
+.letter {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--t-2);
+}
+
+/* the fact under a name, where who gets it comes first: the code after it in mono */
+.code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+/* what waits first, under the name: failed in the danger colour, the person's to act on in violet, each with its dot */
+.failed,
+.yours {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.failed {
+  color: var(--danger);
+}
+.yours {
+  color: var(--signal);
+}
+.failed::before,
+.yours::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+/* where each agent keeps its own, under the ⓘ of none yet: the agent, and its file under it */
+.places {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+.place {
+  display: grid;
+  gap: 2px;
+}
+.place dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.place dd {
+  min-width: 0;
+  margin: 0 0 0 18px;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+
+/* a change sync made, undone: struck through */
+.struck {
+  text-decoration: line-through;
+}
+
+/* turning sync on: what each agent gets, then what it leaves alone */
+.asked {
+  display: grid;
+  gap: 16px;
+}
+.targets {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.target {
+  display: grid;
+  grid-template-columns: 16px max-content minmax(0, 1fr);
+  grid-template-areas:
+    'mark name where'
+    '. adds adds';
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  font-size: 12.5px;
+}
+.targetMark {
+  grid-area: mark;
+  display: inline-flex;
+}
+.targetName {
+  grid-area: name;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.targetWhere {
+  grid-area: where;
+  overflow: hidden;
+  font: 11px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+.targetAdds {
+  grid-area: adds;
+  color: var(--t-2);
+}
+.leaves {
+  display: grid;
+  gap: 6px;
+}
+.leavesLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.leaveList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+.quiet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+}

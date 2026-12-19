@@ -1,18 +1,20 @@
-import { type ProjectWorker, type WorkerGrant, type WorkerReadiness, type WorkerUpdate, workerName, workerNameOf } from '@althar/contracts'
+import type { ProjectWorker, WorkerGrant, WorkerReadiness, WorkerUpdate } from '@althar/contracts'
 import type { AgentRequestFailed, AgentStartFailed, Transport } from '@althar/provider-adapters'
 import type {
   AgentKeptRuns,
   WorkerFile,
+  WorkerFilePart,
   WorkerLocalMcpCommand,
   WorkerManagedCommand,
   WorkerManagedProcess,
   WorkerSetup,
+  WorkerTeardown,
+  WorkerTorn,
   WorkerSkillFile,
   WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
-import { Cause, Effect, Option, type Scope } from 'effect'
+import { Data, Effect, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
-import { NotHome } from '../../kit/errors/errors'
 import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../instance/config'
 
@@ -28,30 +30,7 @@ export const taskWorker = (taskId: string) =>
   })
 
 /**
- * Brings what a task's lead did on its worker home now, in each of its folders: null where it came, or the task works here;
- * else why not, as the worker said. What reads or pushes the branch reads it first, so it never goes on the home's older copy.
- */
-export const workHomeNow = (taskId: string) =>
-  Effect.gen(function* () {
-    const workerId = yield* taskWorker(taskId)
-    const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
-    if (workerId === null || checkpoint === undefined) return null
-    const sql = yield* SqlClient.SqlClient
-    const folders = yield* sql<{ path: string; projectId: string }>`
-      SELECT w.path, k.project_id FROM workspaces w JOIN tasks k ON k.id = w.task_id
-      WHERE w.task_id = ${taskId} AND w.access = 'write' AND w.state <> 'cleaned'`
-    for (const folder of folders) {
-      const came = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
-      if (came._tag === 'Failure') {
-        const why = Cause.findErrorOption(came.cause)
-        return Option.isSome(why) ? why.value.message : 'The worker didn’t answer.'
-      }
-    }
-    return null
-  })
-
-/**
- * Brings refs the home fetched for a task (`refs/remotes/origin/main` at a commit) into its checkout on its worker, where
+ * Brings refs the workspace fetched for a task (`refs/remotes/origin/main` at a commit) into its checkout on its worker, where
  * it works on one: at once where its folder is open there, else as it next opens. None where it works here, as its
  * worktree shares the repository's refs already. Fails with words to show, as for a worker too old to take them.
  */
@@ -62,92 +41,9 @@ export const bringToWorker = (taskId: string, worktree: string, refs: ReadonlyAr
     const sql = yield* SqlClient.SqlClient
     const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
     const bring = (yield* RuntimeConfig).workers?.bringRefs
-    if (bring === undefined || task === undefined) return yield* Effect.fail('This home can’t reach its workers now.')
+    if (bring === undefined || task === undefined) return yield* Effect.fail('This workspace can’t reach its workers now.')
     return yield* bring({ workerId, projectId: task.projectId, worktree, refs }).pipe(Effect.mapError((error) => error.message))
   }).pipe(Effect.mapError((error) => (typeof error === 'string' ? error : 'Althar couldn’t read where the task works.')))
-
-/**
- * A task's work its worker still has and hasn't sent home, by the worker's name: its folder open there and its last
- * changes not sent (`unsent`), or kept there while the worker isn't connected (`kept`).
- */
-export interface NotHomeYet {
-  readonly name: string
-  readonly why: 'unsent' | 'kept'
-}
-
-/**
- * What a worker still has of a task's work that hasn't come home, by the worker's name: null where it all came, or what
- * didn't won't, its worker no longer having it (its thread says so), when the home's copy is all of its work there is.
- */
-const notHomeOf = (workers: WorkerExecutionPlatform, projectId: string, away: WorkerAway): NotHomeYet | null => {
-  if (away.why === 'offline' || away.why === 'lost' || away.why === 'stopped') return null
-  const worker = workers.list(projectId).find((one) => one.workerId === away.workerId)
-  return {
-    name: worker === undefined ? workerNameOf(away.workerId) : workerName(worker),
-    why: away.why === 'kept' ? 'kept' : 'unsent',
-  }
-}
-
-/**
- * What of a task's work its worker still has, as things stand in its folders here, without asking the worker: for what
- * reads it often or mustn't wait on it, as its card and the sweep of finished folders. A folder open there counts only
- * with `open`, as what it changed last may not have come yet; most of the time it has.
- */
-export const notHomeAt = (
-  workers: WorkerExecutionPlatform | undefined,
-  folders: ReadonlyArray<{ readonly path: string; readonly projectId: string }>,
-  open: boolean,
-): NotHomeYet | null => {
-  if (workers?.away === undefined) return null
-  for (const folder of folders) {
-    const away = workers.away(folder.path)
-    if (away === undefined || (away.why === 'open' && !open)) continue
-    const said = notHomeOf(workers, folder.projectId, away)
-    if (said !== null) return said
-  }
-  return null
-}
-
-/** A task's folders here its lead writes in, each by its project. */
-const foldersOf = (taskId: string) =>
-  Effect.flatMap(
-    SqlClient.SqlClient,
-    (sql) =>
-      sql<{ path: string; projectId: string }>`SELECT path, project_id FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`,
-  )
-
-/** The same of a task, by its id (`notHomeAt`). */
-export const notHomeNow = (taskId: string, open: boolean) =>
-  Effect.gen(function* () {
-    const workers = (yield* RuntimeConfig).workers
-    if (workers?.away === undefined) return null
-    return notHomeAt(workers, yield* foldersOf(taskId), open)
-  })
-
-/**
- * Brings what a task's lead did on its worker home before the home acts on its copy, as it ships, merges or pushes it:
- * where some couldn't come and its worker still has it, whose and why (`notHomeOf`), so nothing goes out of the home's
- * copy behind it; null where it all came or the task works here.
- */
-export const workHome = (taskId: string) =>
-  Effect.gen(function* () {
-    const workerId = yield* taskWorker(taskId)
-    const workers = (yield* RuntimeConfig).workers
-    const checkpoint = workers?.checkpointWorktree
-    if (workerId === null || workers === undefined || checkpoint === undefined) return null
-    for (const folder of yield* foldersOf(taskId)) {
-      const came = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
-      if (came._tag === 'Success') continue
-      const away = workers.away?.(folder.path)
-      const said = away === undefined ? null : notHomeOf(workers, folder.projectId, away)
-      if (said !== null) return said
-    }
-    return null
-  })
-
-/** Refused where a task's worker still has work of it that hasn't come home (`workHome`): what goes out is all of it. */
-export const homeFirst = (taskId: string) =>
-  Effect.flatMap(workHome(taskId), (away) => (away === null ? Effect.void : Effect.fail(new NotHome({ taskId, ...away }))))
 
 export interface WorkerSetupOutcome {
   readonly code: number
@@ -165,7 +61,7 @@ export interface WorkerExecution {
   readonly localMcp?: ReadonlyArray<WorkerLocalMcpCommand>
   readonly checkpoint: Effect.Effect<void, AgentRequestFailed>
   /**
-   * What the home sent the worker of the task's repositories, all together: its size, and whether it carried only what the
+   * What the workspace sent the worker of the task's repositories, all together: its size, and whether it carried only what the
    * worker's copy of the history lacked (`thin`) or the history too. None where it sent no checkout.
    */
   readonly sent?: WorkerSent
@@ -209,38 +105,82 @@ export interface WorkerTerminal {
 }
 
 /** What a task's folder on a worker opens with: the folder, its repositories and setup, and the agent it is opened for. */
+/**
+ * What a task's folder on its worker had that the workspace never did, set aside there as it opened again: by the workspace's worktree
+ * of the repository, the folder there (`''` for the task's own), and the ref it is under, in the folder there and, where it
+ * `came`, here too; else why it didn't.
+ */
+export interface WorkerSetAside {
+  readonly workerId: string
+  readonly worktree: string
+  readonly directory: string
+  readonly ref: string
+  readonly came: true | { readonly why: string }
+}
+
 export interface WorkerOpening {
-  readonly workspaceId: string
+  readonly folderId: string
   /** The task's own folder, the first repository's where it has several. */
   readonly worktree: string
   readonly providerId: string
   readonly toolPort: number
   readonly setup?: WorkerSetup
+  /** What undoes its setup, kept by a worker that keeps the task's folder, run just before it lets it go. */
+  readonly teardown?: WorkerTeardown
   readonly repositories?: ReadonlyArray<AssignedRepository>
   /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
   readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
 }
 
 /**
- * A worktree's task with work on its worker that the home's copy may not have, and why: its folder open there (`open`),
- * its last changes not sent (`unsent`); kept there while the worker isn't connected (`kept`), which come home once it's
- * back; or gone with it, the home's copy from its last checkpoint for good, as the worker went offline before they came
+ * A worktree's task with work on its worker that the workspace's copy may not have, and why: its folder open there (`open`),
+ * its last changes not sent (`unsent`); kept there while the worker isn't connected (`kept`), which come back once it's
+ * back; or gone with it, the workspace's copy from its last checkpoint for good, as the worker went offline before they came
  * (`offline`), stopped keeping them (`lost`), or its folder was let go while the worker was away (`stopped`).
  */
 export interface WorkerAway {
   readonly workerId: string
-  readonly why: 'open' | 'unsent' | 'kept' | 'offline' | 'lost' | 'stopped'
+  readonly why: 'open' | 'kept' | 'offline' | 'lost' | 'stopped'
 }
 
 /** What holds a task's folder on a worker now: its leads and helpers, and the commands and terminals run there, each counted. */
 export interface WorkerHeld {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly agents: number
   readonly commands: number
 }
 
+/**
+ * Where a worker fetches a repository from: its code host's address (HTTPS, as the workspace's connection to it names it, which
+ * `gh auth setup-git` signs git in for; or the remote's own, where no connection knows it), the remote here whose branches
+ * say what the host has, the repository as the host names it, the host as a person calls it, and the commands that sign a
+ * computer's git in to it, in order, where it has them.
+ */
+export interface WorkerFetchSource {
+  readonly url: string
+  readonly remote: string
+  readonly repository: string
+  readonly host?: string
+  readonly signIn?: ReadonlyArray<string>
+  /**
+   * The sign-in the workspace lends the worker's git for each fetch and check, as git sends it (`http.extraHeader`): its code
+   * host connection's, or its own git's. None where it has none for that address: the worker fetches with its own.
+   */
+  readonly header?: string
+}
+
+/**
+ * The task folders a worker is to keep, as the runtime finds them: its tasks placed there that haven't settled, each by its
+ * project and folder, and the projects whose other task folders there it lets go (the workspace's; another workspace's beside it
+ * on the same computer aren't named).
+ */
+export interface WorkerOwned {
+  readonly projectIds: ReadonlyArray<string>
+  readonly folders: ReadonlyArray<{ readonly projectId: string; readonly folderId: string }>
+}
+
 export interface AssignedRepository {
-  readonly workspaceId: string
+  readonly folderId: string
   readonly worktree: string
   readonly directory: string
 }
@@ -256,6 +196,16 @@ interface AssignedHelper {
   readonly directory: string
 }
 
+/**
+ * Why a worker didn't push a task's branch: it isn't connected (`away`), its release can't run a command in the task's
+ * folder (`old`), it isn't signed in to the code host for git (`sign_in`), or the host refused the push (`refused`); what
+ * git said there (`said`), the host's own words where it gave them.
+ */
+export class WorkerPushFailed extends Data.TaggedError('WorkerPushFailed')<{
+  readonly why: 'away' | 'old' | 'sign_in' | 'refused'
+  readonly said: string
+}> {}
+
 /** The runtime owns a task and its permissions. The platform supplies an enrolled execution location. */
 export interface CapturedWorkerCheckout {
   readonly head: string
@@ -263,11 +213,11 @@ export interface CapturedWorkerCheckout {
   readonly index: string
 }
 
-/** A worker the home enrolled, as the home's own list of them has it: connected now or not, what it runs and reported. */
+/** A worker the workspace enrolled, as the workspace's own list of them has it: connected now or not, what it runs and reported. */
 export interface EnrolledWorkerState {
   readonly workerId: string
   readonly connected: boolean
-  /** Running a task, or holding one's workspace after dropping out mid-run. */
+  /** Running a task, or holding one's folder after dropping out mid-run. */
   readonly busy: boolean
   /** It runs tasks side by side: busy with one, it takes another. An older release runs one at a time. */
   readonly sideBySide?: boolean
@@ -282,8 +232,8 @@ export interface EnrolledWorkerState {
   readonly providers: ReadonlyArray<string>
   /** The projects it may work on. */
   readonly projectIds: ReadonlyArray<string>
-  /** The task workspace its run holds, connected or not, from its start until it says that run ended. */
-  readonly workspaceId?: string
+  /** The task folder its run holds, connected or not, from its start until it says that run ended. */
+  readonly folderId?: string
   /** As the person added it, and the SSH address it was set up at, where it was. */
   readonly name?: string
   readonly ssh?: string
@@ -291,28 +241,30 @@ export interface EnrolledWorkerState {
   readonly signedIn?: ReadonlyArray<string>
   /** The Althar release it runs, where it says. */
   readonly release?: string
-  /** It updates when its home asks, where it says. */
+  /** It updates when its workspace asks, where it says. */
   readonly updatesOnRequest?: boolean
+  /** Its updater takes its workspace's release, and moves anyway where asked; one of 0.3.4 or before doesn't. */
+  readonly takesNamedRelease?: boolean
   /**
-   * Of it and its home, the one to update for the protocol they speak: connected, the worker, a version behind its home,
+   * Of it and its workspace, the one to update for the protocol they speak: connected, the worker, a version behind its workspace,
    * which serves it all the same; not, the one whose version kept it from connecting.
    */
-  readonly behind?: 'worker' | 'home'
+  readonly behind?: 'worker' | 'workspace'
   /** Where an update asked of it stands, where one was. */
   readonly update?: WorkerUpdate
   /**
-   * Of an update that waits, what of this home's it waits for, by the task folder's worktree there: an agent's work, a
-   * command the person runs, or the folder's last changes, which haven't come home. None where nothing of the home's holds
+   * Of an update that waits, what of this workspace's it waits for, by the task folder's worktree there: an agent's work, a
+   * command the person runs, or the folder's last changes, which haven't come back. None where nothing of the workspace's holds
    * it, as when the worker said it waits for something of its own.
    */
   readonly updateWaitsFor?: ReadonlyArray<{ readonly worktree: string; readonly why: 'work' | 'commands' | 'unsent' }>
   /** What its own check found, where it has checked. */
   readonly readiness?: WorkerReadiness
-  /** It works on whatever project it is given: the home's grants say which. */
+  /** It works on whatever project it is given: the workspace's grants say which. */
   readonly anyProject?: boolean
   /**
-   * When it was last connected, by the home's clock: since `connectedAt`, until `leftAt` where it left since. Null for one
-   * that has never connected; none where the home can't say.
+   * When it was last connected, by the workspace's clock: since `connectedAt`, until `leftAt` where it left since. Null for one
+   * that has never connected; none where the workspace can't say.
    */
   readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
   /** The ids of the one-time codes it joined with, while each is kept. */
@@ -320,8 +272,8 @@ export interface EnrolledWorkerState {
 }
 
 /**
- * Adding workers, where the home is its own authority for them (ADR-103): signing a worker's own key, a one-time code
- * for a machine without SSH, and the projects each works on. Each opens the home's worker port first where it isn't
+ * Adding workers, where the workspace is its own authority for them (ADR-103): signing a worker's own key, a one-time code
+ * for a machine without SSH, and the projects each works on. Each opens the workspace's worker port first where it isn't
  * open yet, without a restart. Fails with words to show.
  */
 export interface WorkerAdmin {
@@ -335,26 +287,31 @@ export interface WorkerAdmin {
 }
 
 export interface WorkerExecutionPlatform {
-  /** Agent programs installed on the home, for the workers it manages. */
+  /** Agent programs installed on the workspace, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
   /**
-   * The home's names at Althar's relay (`h-…`), in order, none without one, given as they change: its workers hear its
+   * The workspace's names at Althar's relay (`h-…`), in order, none without one, given as they change: its workers hear its
    * names for them there (`w-…`), to reach it through the relay where its own addresses don't answer (apps/relay/PROTOCOL.md,
    * section 9). A worker port it opens later is given the last as it opens; a host that opens its own opens it before the
    * relay's door, so it is there to be given them.
    */
   readonly relayNames?: (names: ReadonlyArray<string>) => void
   readonly list: (projectId: string) => ReadonlyArray<ProjectWorker>
-  /** Every worker the home enrolled, connected or not, in the order they were; null while it isn't listening for workers. */
+  /** Every worker the workspace enrolled, connected or not, in the order they were; null while it isn't listening for workers. */
   readonly enrolled?: () => ReadonlyArray<EnrolledWorkerState> | null
-  /** Where a worker may reach the home now, `host:port`, best first; null where it takes no workers yet. */
+  /** Where a worker may reach the workspace now, `host:port`, best first; null where it takes no workers yet. */
   readonly addresses?: () => ReadonlyArray<string> | null
-  /** Takes a worker out of this home for good: its certificate is no longer accepted. Fails with words to show. */
+  /** The worker release the workspace brings its workers to as they connect; none where it names none. */
+  readonly release?: () => string | undefined
+  /** Takes a worker out of this workspace for good: its certificate is no longer accepted. Fails with words to show. */
   readonly revoke?: (workerId: string) => Effect.Effect<void, string>
-  /** Asks a worker to update now, or takes that back while it hasn't started. Fails with words to show. */
-  readonly update?: (workerId: string) => Effect.Effect<void, string>
+  /**
+   * Asks a worker to update to the workspace's release now (between its runs, or `anyway`, whatever runs there), or takes that
+   * back while it hasn't started. Fails with words to show.
+   */
+  readonly update?: (workerId: string, anyway?: boolean) => Effect.Effect<void, string>
   readonly cancelUpdate?: (workerId: string) => Effect.Effect<void, string>
-  /** Adding workers, where the home does that itself; none where an operator enrolls them by command. */
+  /** Adding workers, where the workspace does that itself; none where an operator enrolls them by command. */
   readonly admin?: WorkerAdmin
   /** Whether it adds workers itself now: it listens as its own authority, or doesn't listen yet. */
   readonly adds?: () => boolean
@@ -362,18 +319,72 @@ export interface WorkerExecutionPlatform {
   /** A terminal in a task's folder on its worker, the folder opened for it where nothing of the task holds it there now. */
   readonly openTerminal?: (input: AssignedTerminal) => Effect.Effect<WorkerTerminal, AgentStartFailed | WorkerTaken, Scope.Scope>
   /**
-   * What takes up the runs a worker kept going after its home's stream for them ended, as when the home restarts: the
+   * What takes up the runs a worker kept going after its workspace's stream for them ended, as when the workspace restarts: the
    * task folders it had open there, taken up again with what they hold, for its worker pool to be given as it opens.
    */
   readonly kept?: AgentKeptRuns
-  /** The home's own tools' port, which a task's folder taken up again after a restart reaches its tools by. */
-  readonly homeTools?: (port: number) => void
+  /** The workspace's own tools' port, which a task's folder taken up again after a restart reaches its tools by. */
+  readonly workspaceTools?: (port: number) => void
   /**
-   * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds
-   * it there, when the home's copy is all of its work (`behind` says where its last changes didn't come home).
+   * Where a worker fetches a task's repository from, by the workspace's worktree of it: given once by the runtime, which knows
+   * the code hosts the workspace is connected to. Without it, or where it finds none, the worker takes all of it from the workspace.
+   */
+  readonly fetchesFrom?: (find: (worktree: string) => Promise<WorkerFetchSource | null>) => void
+  /**
+   * Which task folders a worker keeps for the workspace, by worker: given once by the runtime, which knows where each task is
+   * placed and whether it settled. The workspace tells each worker that keeps task folders, and it lets the rest go.
+   */
+  readonly ownedOn?: (find: (workerId: string) => Promise<WorkerOwned>) => void
+  /**
+   * How a task's folder opens on its worker, by the workspace's worktree of it, as a command's would: given once by the runtime,
+   * which knows the task's repositories and setup. None where the worktree is no task's on a worker.
+   */
+  readonly openingOn?: (find: (worktree: string) => Promise<WorkerOpening | null>) => void
+  /**
+   * Who hears that a task's folder on its worker opened again with work the workspace never had (as after a crash, or a stop
+   * before its work came back), which the worker set aside there before bringing the folder to the workspace's send: given once by
+   * the runtime, which says so in the task's thread. `came` where it came back too, under the same ref; else why not.
+   */
+  readonly setAsideOn?: (tell: (kept: WorkerSetAside) => Promise<void>) => void
+  /**
+   * Who hears how the teardowns a worker ran went, as it let task folders go: given once by the runtime, which says one that
+   * didn't go through in its task's thread. The folders went all the same.
+   */
+  readonly tornOn?: (tell: (workerId: string, torn: ReadonlyArray<WorkerTorn>) => Promise<void>) => void
+  /**
+   * Pushes a commit of a task's repository to its code host as its branch, from the task's folder on the worker that owns
+   * it (ADR-103), with the sign-in the workspace lends: its folder there opened for it where nothing of the task has it open, and
+   * the commit brought there first where the workspace made it (its commits credited). `here` where that worker can't push from
+   * a folder of the task's own (an older release): the workspace pushes its own copy. Fails with git's words there (`refused`),
+   * or as the worker isn't connected (`away`).
+   */
+  readonly pushBranch?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly url: string
+      readonly header?: string
+      readonly commit: string
+      /** The branch there. */
+      readonly branch: string
+      /** The commit the branch must still be on there for this to replace it (empty: it mustn't be there yet); none, never forced. */
+      readonly lease?: string
+    },
+  ) => Effect.Effect<'pushed' | 'here', WorkerPushFailed>
+  /**
+   * Whether a connected worker can fetch a repository from its code host, with the sign-in the workspace lends it (`header`) or
+   * else its own, as it finds now: its check of a project. Fails with words where it can't be asked (not connected, or a
+   * release that takes its code from its workspace).
+   */
+  readonly checkRepository?: (
+    workerId: string,
+    url: string,
+    header?: string,
+  ) => Effect.Effect<{ readonly fetches: boolean; readonly problem?: string }, string>
+  /**
+   * What holds the task folder a worker has open for this workspace now, where it has one: none where nothing of a task holds
+   * it there, when the workspace's copy is all of its work (`behind` says where its last changes didn't come back).
    */
   readonly held?: (workerId: string) => WorkerHeld | undefined
-  /** Whether the task folder of a worktree is open on its worker now: where it isn't, the home's copy is its work. */
+  /** Whether the task folder of a worktree is open on its worker now: where it isn't, the workspace's copy is its work. */
   readonly holds?: (input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>) => boolean
   /**
    * Puts files beneath the task's folder's .althar folder on its worker, where it is open there (as a canvas's version, for
@@ -387,64 +398,101 @@ export interface WorkerExecutionPlatform {
     },
   ) => Effect.Effect<void, AgentRequestFailed>
   /**
-   * Closes a task's folder on a worker as the task moves off it: what runs there stops, its last work comes home as best it
+   * Closes a task's folder on a worker as the task moves off it: what runs there stops, its last work comes back as best it
    * can, and nothing opens it there again until `unbar`. How many commands it stopped.
    */
   readonly closeFolder?: (
     input: Pick<AssignedCommand, 'workerId' | 'worktree'> & {
-      /** The person said to move from what its last checkpoint brought home: it closes even where its last work can't come. */
+      /** The person said to move from what its last checkpoint brought back: it closes even where its last work can't come. */
       readonly fromLastCheckpoint?: boolean
     },
-  ) => Effect.Effect<{ readonly stopped: number }, AgentRequestFailed>
+  ) => Effect.Effect<
+    {
+      readonly stopped: number
+      /**
+       * What it stopped ran there after its work was last pushed: the folder stays open, nothing running in it, for its work
+       * to be pushed once more, and closes as it is asked again.
+       */
+      readonly again?: boolean
+    },
+    AgentRequestFailed
+  >
   /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
   readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
   /** A task's folder on a worker opens there no more from now, as its task moves off it, until `unbar`. */
   readonly bar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
   readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
-  /** A move placed a task's worktrees on a worker, or on the home (none): a start that read its place before then doesn't open it there. */
+  /** A move placed a task's worktrees on a worker, or on the workspace (none): a start that read its place before then doesn't open it there. */
   readonly placed?: (input: { readonly worktrees: ReadonlyArray<string>; readonly workerId: string | null }) => void
-  /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
+  /** Where a worker's folder closed before its last changes came back: the workspace's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined
-  /** Whose work of a worktree's task hasn't all come home, and why, as things stand, without asking the worker. */
+  /** Whose work of a worktree's task hasn't all come back, and why, as things stand, without asking the worker. */
   readonly away?: (worktree: string) => WorkerAway | undefined
   readonly readFile?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & { readonly path: string },
   ) => Effect.Effect<WorkerFile, AgentRequestFailed>
-  readonly captureCheckouts?: (
-    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>,
-  ) => Effect.Effect<ReadonlyMap<string, CapturedWorkerCheckout>, AgentRequestFailed>
   /**
-   * Brings refs the home fetched for a task into its checkout on its worker (`refs/remotes/origin/main` at a commit): at
+   * A part of a file of a task's folder open on its worker, however large the file: null where the folder has no such file,
+   * and failing where its worker can't be asked.
+   */
+  readonly readFilePart?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly path: string
+      readonly offset: number
+      readonly length: number
+    },
+  ) => Effect.Effect<WorkerFilePart | null, AgentRequestFailed>
+  /**
+   * Brings refs the workspace fetched for a task into its checkout on its worker (`refs/remotes/origin/main` at a commit): at
    * once where its folder is open there (`brought`), else as it next opens there (`later`), so its lead finds them as the
-   * home has them. Fails with words to show, as for a worker too old to take them.
+   * workspace has them. Fails with words to show, as for a worker too old to take them.
    */
   readonly bringRefs?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
       readonly refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>
     },
   ) => Effect.Effect<'brought' | 'later', AgentRequestFailed>
-  readonly checkpointWorktree?: (
-    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>,
-  ) => Effect.Effect<void, AgentRequestFailed>
+  /**
+   * Has a task's folder on its worker send its work back, where its work is (the worker's checkout is the task's own copy of
+   * it): its HEAD, with the commits of it the workspace doesn't have (`known` are commits it has) as a git bundle over the
+   * worker's own connection, in a file here (`bundle`, null where the workspace has the head already). Nothing goes to the code
+   * host. Whether anything there isn't committed (`dirty`), which stays there; `here` where nothing of the task is on the
+   * worker, the workspace's copy then being all of it. Fails with why, in git's words there.
+   */
+  readonly pushFrom?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly known: ReadonlyArray<string>
+    },
+  ) => Effect.Effect<{ readonly commit: string; readonly dirty: boolean; readonly bundle: string | null } | 'here', WorkerPushFailed>
   readonly openHelper?: (input: AssignedHelper) => Effect.Effect<WorkerExecution, AgentStartFailed, Scope.Scope>
   /**
-   * Holds a free worker for a task's workspace while its lead starts there, so no other start takes it in between: let go
+   * A task's reviewer on its worker, where the task's work is: the task's folder there opened as its lead's start opens it, or
+   * joined where it is open, and the reviewer started beside it in a copy of its own, made there of the workspace's review copy
+   * (`copy`) from the code host and what the host lacks, as a helper's copy is. It reads the work where it runs, and nothing
+   * it does reaches the task's folder.
+   */
+  readonly openReviewer?: (
+    input: Parameters<WorkerExecutionPlatform['open']>[0] & { readonly copy: string; readonly directory: string },
+  ) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>
+  /**
+   * Holds a free worker for a task's folder while its lead starts there, so no other start takes it in between: let go
    * by what it gives back. None where another run holds it or is being readied there.
    */
-  readonly reserve?: (workerId: string, workspaceId: string) => (() => void) | undefined
+  readonly reserve?: (workerId: string, folderId: string) => (() => void) | undefined
   /**
-   * Where a connected worker holds a run no lead of this home holds any more, stops it, as the worker is asked to: true
+   * Where a connected worker holds a run no lead of this workspace holds any more, stops it, as the worker is asked to: true
    * where it asked. A run the worker can't confirm stopped stays outstanding, for it to reconcile when it reconnects.
    */
   readonly settle?: (workerId: string) => boolean
   readonly open: (input: {
     readonly workerId: string
     readonly projectId: string
-    readonly workspaceId: string
+    readonly folderId: string
     readonly providerId: string
     readonly worktree: string
     readonly toolPort: number
     readonly setup?: WorkerSetup
+    readonly teardown?: WorkerTeardown
     readonly repositories?: ReadonlyArray<AssignedRepository>
     readonly skills?: ReadonlyArray<WorkerSkillFile>
   }) => Effect.Effect<WorkerExecution, AgentStartFailed | WorkerTaken, Scope.Scope>

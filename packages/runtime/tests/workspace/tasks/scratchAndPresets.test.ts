@@ -91,10 +91,7 @@ describe('a chat on Scratch', () => {
         sessionId: lead?.id ?? '',
         taskId: chat?.taskId ?? '',
       }
-      assert.match(
-        yield* callTool(access, 'add_part', { part: 'workspace', why: 'To write the fix.' }),
-        /^Took a worktree: .* is on althar\//,
-      )
+      assert.match(yield* callTool(access, 'add_part', { part: 'folder', why: 'To write the fix.' }), /^Took a worktree: .* is on althar\//)
       const [moved] = yield* until(cards(projectId), (all) => all[0]?.scratch !== true)
       assert.isUndefined(moved?.scratch)
       assert.isTrue(
@@ -163,7 +160,7 @@ describe('a chat’s copy', () => {
       const [chat] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       // Started by the coordinator, it was made on Scratch: its setup, begun as it was made, never ran.
       assert.isTrue(chat?.scratch === true)
-      const setupOf = sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${chat?.taskId ?? ''}`
+      const setupOf = sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${chat?.taskId ?? ''}`
       assert.isNull((yield* setupOf)[0]?.setup ?? null)
       // Its lead runs something, and its turn ends: still nothing set up, then or before the turn after.
       const sessions = yield* Sessions
@@ -211,7 +208,7 @@ describe('presets', () => {
       const instance = yield* Instance
       const { parts } = yield* partsOfTask(first?.taskId ?? '')
       // It ended as the project does (a draft, where it says nothing), so its preset leaves its ending to the project.
-      assert.deepInclude(parts, { workspace: 'worktree', checked: 'none', shelf: 'board' })
+      assert.deepInclude(parts, { folder: 'worktree', checked: 'none', shelf: 'board' })
       assert.isUndefined(parts.end)
       yield* savePreset({ name: 'Quick change', parts, projectId: null, fromTaskId: first?.taskId ?? null, actorId: instance.personId })
       assert.include(

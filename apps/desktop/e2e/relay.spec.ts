@@ -23,7 +23,7 @@ import { launch, openFirstProject, sizeWindow, still, withFeatures } from './sup
 
 /** This computer as the window names it where the spec runs: this Mac, this PC or this computer. */
 const here = deviceWords(process.platform)
-/** Pair a phone, from the homes menu or Settings, whichever way the window names this computer there. */
+/** Pair a phone, from the workspaces menu or Settings, whichever way the window names this computer there. */
 const PAIR = /^Pair a phone with This (Mac|PC|computer)$/
 
 const MARA = { id: 'act_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev' }
@@ -101,7 +101,10 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
 
     // Off, this computer still pairs a phone on its own network, and the line under it offers the relay again.
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
-    await main.getByRole('region', { name: 'Phones' }).getByRole('button', { name: 'Pair a phone…' }).click()
+    await main
+      .getByRole('region', { name: 'Phones' })
+      .getByRole('button', { name: /^Pair a phone/ })
+      .click()
     dialog = page.getByRole('dialog', { name: PAIR })
     await dialog.getByRole('button', { name: 'Let phones in' }).click()
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()

@@ -1,10 +1,11 @@
 import type { AccountStatus, AgentStatus } from '@althar/contracts'
 import { type AccountEntry, Accounts, AccountSignIn } from '@althar/ui/setup'
+import { words } from '@althar/words'
 
 import { signInCautionOf, signInWordsOf, waysFrom } from '../../shared/models/agents'
 import { shortFolder } from '../../shared/words/folders'
 import { clock } from '../../shared/words/time'
-import { useHomeName } from '../homes/useHomes'
+import { useWorkspaceName } from '../workspaces/useWorkspaces'
 import type { StartModel } from '../start/useStart'
 import type { AccountSignInModel } from './useAccountSignIn'
 import { useAccountRemoval } from './useAccountRemoval'
@@ -84,8 +85,8 @@ export function AgentSignIn({
   account?: { readonly name: string }
 }) {
   const flow = signIn.signingIn?.agentId === agent.id ? signIn.signingIn : null
-  // The home the agent signs in on: this computer, or another's, where no folder of this one's can be chosen.
-  const home = useHomeName()
+  // The workspace the agent signs in on: this computer, or another's, where no folder of this one's can be chosen.
+  const home = useWorkspaceName()
   if (flow === null) return null
   const caution = signInCautionOf(agent.id)
   const ways = waysFrom(agent, home.remote)
@@ -93,8 +94,8 @@ export function AgentSignIn({
     <AccountSignIn
       agent={agent.name}
       text={{
-        folder: `A folder on ${home.name}`,
-        ...(agent.id === 'copilot-direct' ? { checking: () => 'Connecting to GitHub…' } : {}),
+        folder: words.app.settings.agentAccounts.folderOn(home.name),
+        ...(agent.id === 'copilot-direct' ? { checking: () => words.app.settings.agentAccounts.connectingGitHub } : {}),
       }}
       position={position}
       {...(account === undefined ? {} : { account })}
@@ -132,7 +133,7 @@ export function AgentAccounts({
   agent: AgentStatus
   start: StartModel
   signIn: AccountSignInModel
-  /** Shown only, with nothing to press: on a home that doesn't let this window sign its agents in. */
+  /** Shown only, with nothing to press: on a workspace that doesn't let this window sign its agents in. */
   readOnly?: boolean
 }) {
   const flow = signIn.signingIn?.agentId === agent.id ? signIn.signingIn : null
@@ -164,7 +165,7 @@ export function AgentAccounts({
       {...(readOnly
         ? {}
         : {
-            // An agent whose sign-in every folder shares has its one account (the registry's `home.accounts`): added only where
+            // An agent whose sign-in every folder shares has its one account (the registry's `workspace.accounts`): added only where
             // the person removed it, which brings it back.
             ...(agent.addsAccounts || agent.accounts.length === 0 ? { onAdd: () => signIn.add(agent.id) } : {}),
             onSignIn: (accountId: string) => signIn.again(agent.id, accountId),

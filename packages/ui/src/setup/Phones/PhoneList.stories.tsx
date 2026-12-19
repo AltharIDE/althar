@@ -7,7 +7,7 @@ const meta = {
   title: 'Setup/Phones/PhoneList',
   component: PhoneList,
   args: {
-    home: 'This Mac',
+    workspace: 'This Mac',
     phones: [
       { id: 'dev_1a2b3c4d5e6f708192a3b4c5d6e7f809', name: 'iPhone', paired: 'Today', fresh: true },
       { id: 'dev_9f8e7d6c5b4a39281706f5e4d3c2b1a0', name: 'Pixel 9', paired: '12 Oct' },

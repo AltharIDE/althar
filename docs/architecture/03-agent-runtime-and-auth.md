@@ -12,7 +12,7 @@ The boundary is:
 |---|---|
 | Project, task, run, graph, attempts | Model request loop |
 | Scheduling and host placement | Context window and provider compaction |
-| Workspace preparation and repository grants | Provider-native tools and subagents |
+| Folder preparation and repository grants | Provider-native tools and subagents |
 | Policy, approvals, budgets, attention | Native conversation representation |
 | Skill resolution and instruction bundle | Provider prompt/session mechanics |
 | Normalized observations and retained evidence | Token refresh and provider account protocol |
@@ -40,12 +40,12 @@ can move between them.
 | Codex | `codex-acp`, the ACP project's adapter, driving the Codex its lockfile pins (downloaded on first use) or the person's own where it fits | ChatGPT plan or OpenAI API key; status from `codex login status` | Althar uses its `workspace-write` mode, not the default `agent` mode, whose automatic reviewer answers requests itself. Usage limits reach the adapter but are only rendered as `/status` text |
 | OpenCode | `opencode acp`, native | API keys for any provider; local model servers; status from `opencode auth list` | The bring-your-own-key route. It cannot use a Claude plan. It allows most actions without asking unless configured, so Althar starts it with inline config that makes it ask |
 | GitHub Copilot | `copilot --acp`, native (public preview); Althar can download it | A Copilot plan; no status command | Asks before every edit, command and fetch in its `#agent` mode. Althar holds its `allow_all` off and sends the person's `/` messages as words, as `/yolo` would turn asking off. A repository's hooks can approve, so it leads no review. One account until its keychain sign-in is seen per folder |
-| Junie | `junie --acp=true`, native | A JetBrains AI plan or a Junie key; no status command | Ordinary edits inside the project don't ask; commands, sensitive files and MCP tools do. Althar holds its brave mode off. Its plan mode has no edit tools, so readers run there. One account until Althar signs a home out before removing it |
+| Junie | `junie --acp=true`, native | A JetBrains AI plan or a Junie key; no status command | Ordinary edits inside the project don't ask; commands, sensitive files and MCP tools do. Althar holds its brave mode off. Its plan mode has no edit tools, so readers run there. One account until Althar signs a workspace out before removing it |
 | Grok Build | `grok agent --no-leader stdio`, native | SuperGrok or X Premium+, or an xAI key; status from `grok models` | No modes: its session's `_meta` turns always-approve and its auto mode off. The allow rules in the person's Claude Code settings approve its commands, and nothing at launch stops them |
 | Kimi Code | `kimi acp`, native | A Kimi Code membership; status from `kimi provider list` | Commands ask; edits inside a git repository and web fetches don't. Its plan mode refuses edits, so readers run there |
 | Mistral Vibe | `vibe-acp`, native | A Mistral key its browser sign-in makes, paid by Le Chat Pro or Team, or pay-as-you-go; no status command | Its `ask` mode asks before edits, web, MCP tools and most commands; no read-only mode, so readers ask and Althar's rules deny their writes. One account: its key is a keychain item every folder shares |
 | Qwen Code | `qwen --acp --approval-mode default`, native | Alibaba Cloud's Coding Plan key or any provider's; no status command | Starts in `auto`, a model judging what is safe, unless told. Commands it reads as only reading run unasked. A repository's `.qwen/settings.json` can add allow rules |
-| Google Antigravity | `agy_acp_server.par` (`agy_acp_server.exe` on Windows), Google's own ACP server, apart from the `agy` CLI and the Antigravity app; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does, for macOS, Linux and Windows on Intel and Arm. Where Google has no build, Settings says so | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the home's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
+| Google Antigravity | `agy_acp_server.par` (`agy_acp_server.exe` on Windows), Google's own ACP server, apart from the `agy` CLI and the Antigravity app; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does, for macOS, Linux and Windows on Intel and Arm. Where Google has no build, Settings says so | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the workspace's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
 
 An agent download has a deadline for the whole response, including its body: 30 seconds for release metadata and ten minutes for the archive. A timeout or interrupted install aborts its network request, removes the temporary download and frees the install reservation so the person can try again. A working installed version stays in place until its replacement has been checked.
 
@@ -60,7 +60,7 @@ upgrading any of them.
 
 The six after them were read on 18 and 19 October 2026 (GitHub Copilot CLI
 1.0.98, Junie 3659.7, Grok Build 1.0.63, Kimi Code 2.2.0, Mistral Vibe 2.26.1,
-Qwen Code 0.25.2): each started over ACP with a home of its own and no
+Qwen Code 0.25.2): each started over ACP with a workspace of its own and no
 sign-in, against a stand-in model on the computer where it takes one, so their
 sessions, options and permission requests were seen; and from their own code
 and help. Google Antigravity's server 1.3.0 is as Orca (stablyai/orca) runs
@@ -304,7 +304,7 @@ type AgentDefinition = {
   profile (`pinnedPrograms.ts`, runtime's `Installs`). The person's own install
   runs where its version is one the adapter can drive, read from where it is
   installed; the adapter is told which program to drive
-  (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). The same holds on a home and on a
+  (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). The same holds on a workspace and on a
   worker ([the plan](../plans/agents-on-first-use.md)).
 - Agents the user installs, such as OpenCode, are found by probe, and their
   version is checked against the support matrix.
@@ -339,7 +339,7 @@ A brief contains, as the role needs:
 - project rules and Althar's instructions for the role: lead, step, or
   coordinator;
 - the task, its plan, and where the graph stands;
-- the workspace: base, branch, and the diff so far;
+- the folder: base, branch, and the diff so far;
 - the conversation record: the user's messages verbatim, earlier agents'
   turns, decisions, what was tried and failed (for a command that failed, a
   bounded excerpt of what it printed), and open items;
@@ -392,7 +392,7 @@ agent's latest session, and asks each agent once a launch by starting it in an
 empty folder, read-only, putting it on each model in turn, and stopping it.
 
 **Agent.** A session can't move between agents. A switch starts a new session
-on the new agent, in the same workspace, from a brief. The new session belongs
+on the new agent, in the same folder, from a brief. The new session belongs
 to a new attempt of the same node; the old session ends as `superseded`, and
 its controller is fenced.
 
@@ -701,7 +701,7 @@ An agent can have several sign-ins on one Mac: a work and a personal plan,
 a plan per client, several OpenCode logins
 ([ADR-012](../decisions/agents.md#accounts)). Each is an
 **account**: one sign-in, kept by the agent in a folder of its own, its
-**home**. Althar only points the agent at the folder, and the rules above
+**workspace**. Althar only points the agent at the folder, and the rules above
 still hold: it never reads, copies or moves what the agent keeps there.
 
 ```ts
@@ -710,48 +710,48 @@ type AgentAccount = {
   agentId: string
   deviceId: string
   name: string               // the person's own: "work", "client A"
-  home: string | null        // null: the agent's usual folder, its first account
+  workspace: string | null        // null: the agent's usual folder, its first account
   order: number              // the person's order; the first allowed one is used first
   principalId?: string       // who the agent last said it is signed in as
   paidBy?: "plan" | "key"    // from the agent's status command
-  adoptedFrom?: string       // the tool that made the home, when Althar didn't
+  adoptedFrom?: string       // the tool that made the workspace, when Althar didn't
 }
 ```
 
-What makes a home, per agent:
+What makes a workspace, per agent:
 
-| Agent | The home | Its sign-in | What else it holds |
+| Agent | The workspace | Its sign-in | What else it holds |
 |---|---|---|---|
-| Claude Code | `CLAUDE_CONFIG_DIR` | On macOS, a Keychain item named after the folder's path (`Claude Code-credentials-` and a hash of it), so a home can't move | Settings, `CLAUDE.md`, agents, commands, plugins, history |
-| Codex | `CODEX_HOME` | `auth.json` in the home, or the Keychain where it is set to use it | `config.toml`, `AGENTS.md`, skills, history |
+| Claude Code | `CLAUDE_CONFIG_DIR` | On macOS, a Keychain item named after the folder's path (`Claude Code-credentials-` and a hash of it), so a workspace can't move | Settings, `CLAUDE.md`, agents, commands, plugins, history |
+| Codex | `CODEX_HOME` | `auth.json` in the workspace, or the Keychain where it is set to use it | `config.toml`, `AGENTS.md`, skills, history |
 | OpenCode | `XDG_DATA_HOME`, with OpenCode's data under `opencode/` | `auth.json`, one entry per provider | Its database and history. Its config is under `XDG_CONFIG_HOME`, which stays the person's |
 
 **Adding an account.**
-- Althar makes a home under its own data folder, named by the account's
+- Althar makes a workspace under its own data folder, named by the account's
   id, so it never moves.
 - It opens the agent's own sign-in there, in a terminal, for the person:
   `claude auth login`, `codex login`, `opencode auth login`, each with the
-  home in its environment.
+  workspace in its environment.
 - What of the agent's usual folder isn't the account's own is linked into
-  the home, again as each session starts (the registry's `shared`): the
-  person's settings, instructions and skills, and for OpenCode, whose home is
+  the workspace, again as each session starts (the registry's `shared`): the
+  person's settings, instructions and skills, and for OpenCode, whose workspace is
   the general data folder, all of it but `opencode`, so tools such as mise,
   fnm or pnpm find their data. The sign-in and the agent's own history are
-  the home's own.
+  the workspace's own.
 - **Removing one** signs it out with the agent's own sign-out, run in its
   home (`claude auth logout`, `codex logout`; OpenCode's sign-in is a file
-  in the home), and deletes the folder. A folder another tool made is never
+  in the workspace), and deletes the folder. A folder another tool made is never
   touched.
-- The status command, run with the home, says who the account is and
+- The status command, run with the workspace, says who the account is and
   whether a plan or a key pays for it.
 
-**Adopting a home another tool made.** Althar offers the folders of
+**Adopting a workspace another tool made.** Althar offers the folders of
 known switchers, and the person can add any folder by hand. It reads the
 folders' names, never what is inside, and leaves them as the tool made them.
 
 | Kind of switcher | Examples | What Althar does |
 |---|---|---|
-| A home per account | `codex-profiles`; codex-account-switcher (JoRo-Code); codex-accounts (omarhoumz), isolated homes; ccam's and the other `~/.claude-*` profile folders; claude-multi-account | Adopts each folder as an account |
+| A workspace per account | `codex-profiles`; codex-account-switcher (JoRo-Code); codex-accounts (omarhoumz), isolated workspaces; ccam's and the other `~/.claude-*` profile folders; claude-multi-account | Adopts each folder as an account |
 | One live sign-in, swapped by copying a saved one over it | opencode-swap; opcode-switch; the OpenCode profile switcher script; opencode-openai-sub-switcher; opencode-switcher (Copilot); cx-switch; codex-accounts (marivaldojr); ccam's `claude-switch` | Runs whichever account is active, as the agent's first account. It never swaps, because a swap changes the account under every running session, and a login kept in two places breaks when one copy refreshes. Each saved account the person wants in parallel is added once, with a sign-in of its own |
 | Rotation inside the agent or in front of it | oc-codex-multi-auth and opencode-antigravity-multi-auth (OpenCode plugins); codex-multi-auth; codex-account-gateway; claude-code-multi-account | Works unchanged. Althar sees one account, and its usage limit means the whole pool is out |
 
@@ -777,7 +777,7 @@ support is built, and checked again by the contract suite.
 - A limit puts one account out, not the agent. The side channels above
   report per session, so what they report goes to that session's account.
 - Under the project's "move on" rule, where the project rotates, work first
-  goes to the same agent's next allowed account, on the same model. A home is separate, so the new
+  goes to the same agent's next allowed account, on the same model. A workspace is separate, so the new
   account starts a session from a brief, as at any switch (Switching model
   or agent).
 - Only then does the work go to the next agent, and only on an account a plan
@@ -787,9 +787,9 @@ support is built, and checked again by the contract suite.
 - The thread names the accounts, for example "Codex (personal) is out until
   14:00; Codex (work) took over".
 
-**Environment.** A home's variable reaches every program the session runs,
+**Environment.** A workspace's variable reaches every program the session runs,
 not only the agent. `XDG_DATA_HOME` is the one that matters, since other
-programs read it too: what is linked into the home is what keeps them
+programs read it too: what is linked into the workspace is what keeps them
 working.
 
 ### Claude plans in third-party apps
@@ -1184,8 +1184,8 @@ Known gaps:
 A lead starts in a fresh worktree with nothing installed, and nothing of
 what git ignores, such as `.env`. So Althar sets the worktree up itself, as
 Superset, Conductor and Codex do, before the lead starts
-([ADR-023](../decisions/workspaces-and-runs.md#running-the-project),
-[ADR-080](../decisions/workspaces-and-runs.md#setting-up-a-tasks-folder)):
+([ADR-023](../decisions/folders-and-runs.md#running-the-project),
+[ADR-080](../decisions/folders-and-runs.md#setting-up-a-tasks-folder)):
 
 - **What runs** is the setup a lead recorded for the repository with
   `record_setup` (`recorded_setup`): the ignored files to copy from the
@@ -1204,7 +1204,7 @@ Superset, Conductor and Codex do, before the lead starts
   names). A repository with no packages has nothing run. Before a run, the
   install is skipped where `node_modules` is there; in a worktree it runs
   whatever `node_modules` holds, since an install Althar quitting cut short
-  leaves one, and whether the worktree is set up is kept on its workspace.
+  leaves one, and whether the worktree is set up is kept on its folder.
 - **Nobody writes the recorded setup.** Where none is recorded, the lead's
   brief asks it to get its folder ready first (its dependencies, what its
   tools download, the ignored files it needs from the person's checkout,
@@ -1216,7 +1216,7 @@ Superset, Conductor and Codex do, before the lead starts
   clears it there. Secret files such as `.env` are copied as any other.
 - **When:** as the task's worktrees are made (a draft's too, so it is ready
   by the time its plan starts), and again for a worktree a reopened task
-  puts back, as soon as it is back. How it went is kept on the workspace, so
+  puts back, as soon as it is back. How it went is kept on the folder, so
   a lead that starts again, or a task that resumes, doesn't set it up again,
   and one Althar quit during is set up again before its lead's first turn.
 - **Where and how:** in the worktree (the folder in it the project is
@@ -1253,7 +1253,7 @@ the rules keep for them does ([ADR-021](../decisions/tasks.md#questions-to-the-p
 
 - It is a call (an attention request of the kind `question`) and an item of
   its thread, shown where it was asked, in place of the agent's tool call for
-  it, each option with what it means. The home, the edge and the board list
+  it, each option with what it means. The workspace, the edge and the board list
   it, a coordinator's question under its project; it is answered in the
   thread, where Answer on the home takes the person.
 - While the agent that asked waits, the answer goes straight back to it, in
@@ -1311,7 +1311,7 @@ skills are all untrusted input.
 
 Controls:
 
-- do not place provider credentials in a repository workspace;
+- do not place provider credentials in a repository folder;
 - do not let repository content alter the runtime's adapter configuration
   without a reviewed project policy path;
 - delimit source-derived instructions and record their origin;
@@ -1405,7 +1405,7 @@ says why.
 - Claude Code, Codex, and OpenCode pass the same contract suite.
 - No session starts in a bypass mode; every permission request reaches
   Althar.
-- Switching to another agent keeps the workspace and hands over the whole
+- Switching to another agent keeps the folder and hands over the whole
   record, and the superseded session cannot write afterwards.
 - A usage limit is recognised on every agent from its error, and before it is
   reached on agents with account status.

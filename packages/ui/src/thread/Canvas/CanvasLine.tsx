@@ -1,8 +1,10 @@
+import { type Words, words } from '@althar/words'
+
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { useThreadShell } from '../Shell/Shell'
-import { type CanvasKind, canvasKindWords, type CanvasRef } from './canvas'
+import type { CanvasRef } from './canvas'
 import s from './Canvas.module.css'
 
 /*
@@ -12,21 +14,9 @@ import s from './Canvas.module.css'
  * is the project's, so the line only says where it was drawn.
  */
 
-export interface CanvasLineText {
-  published: string
-  opened: string
-  version: (n: number) => string
-  open: (title: string) => string
-  kinds: Readonly<Record<CanvasKind, string>>
-}
+export type CanvasLineText = Words['kit']['thread']['canvasLine']
 
-export const canvasLineText: CanvasLineText = {
-  published: 'Drew',
-  opened: 'Opened',
-  version: (n) => `v${n}`,
-  open: (title) => `Open ${title} beside the conversation`,
-  kinds: canvasKindWords,
-}
+export const canvasLineText: CanvasLineText = words.kit.thread.canvasLine
 
 export type CanvasLineProps = RootProps<
   'div',

@@ -1,5 +1,6 @@
 import { ApiError, refusedAs } from '@althar/contracts'
 import { UndoTurnDialog } from '@althar/ui/thread'
+import { words } from '@althar/words'
 import { Option, Schema } from 'effect'
 import { useState, type ReactNode } from 'react'
 
@@ -8,7 +9,7 @@ import type { Attachments } from '../../../shared/composer/useAttachments'
 import type { TaskModel } from '../useTask'
 import type { ChangesModel } from '../outputs/useChanges'
 
-export const turnUndoText = { restored: 'Files and conversation restored.' }
+export const turnUndoText = words.app.task.turnUndo
 const fileNames = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
 interface Refusal {
   readonly message: string
@@ -48,7 +49,7 @@ export function useTurnUndo(
   const undo = async () => {
     if (selected === null || busy) return
     if (!fits(selected.id)) {
-      setError({ message: 'Make room in the draft for the messages’ attachments, then try again.', files: [] })
+      setError({ message: turnUndoText.noRoom, files: [] })
       return
     }
     setBusy(true)
@@ -64,7 +65,7 @@ export function useTurnUndo(
       setRestored(true)
     } catch (failure) {
       const refused = failure instanceof ApiError && refusedAs(failure, 'UndoRefused') ? failure : null
-      // Files changed since, or staged, which the window offers to keep or unstage: by its code's why, or, from a home
+      // Files changed since, or staged, which the window offers to keep or unstage: by its code's why, or, from a workspace
       // before codes, the why it sent.
       const kind = refusedAs(refused, 'UndoRefused', 'edited', 'edited_between')
         ? 'edited'

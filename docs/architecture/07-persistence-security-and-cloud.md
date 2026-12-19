@@ -43,10 +43,10 @@ Minimum table families:
 identity and scope
   profiles, devices, actors, projects, memberships, scope_refs
 
-source and workspaces
+source and folders
   repository_bindings, repository_locations
   task_repository_requirements
-  workspaces, workspace_snapshots
+  folders, folder_snapshots
   change_sets, repository_changes
 
 work and workflow
@@ -101,11 +101,11 @@ ones that can be tested.
   revision in the record and the feed.
 - **Every project-scoped row carries its project,** and references between
   them are composite, `(id, project_id)`, so no row can point into another
-  project. The record, the feed and artifacts carry it too; in a home that
+  project. The record, the feed and artifacts carry it too; in a workspace that
   holds several projects it is the filter for each member's feed, and it is
-  the export boundary when a project moves to another home.
+  the export boundary when a project moves to another workspace.
 - **Device-only data stays in device-keyed tables,** such as where a device
-  keeps its worktrees, so moving a project to another home, the cloud
+  keeps its worktrees, so moving a project to another workspace, the cloud
   included, never carries it.
 - **Every reference to an artifact,** including one inside a JSON column, also
   has an `artifact_links` row, so cleanup marks what is used without parsing
@@ -142,7 +142,7 @@ Keep three concerns separate:
 User-inspectable, durable facts:
 
 - run admitted;
-- workspace prepared;
+- folder prepared;
 - approval requested/answered;
 - external mutation confirmed;
 - verification failed;
@@ -257,7 +257,7 @@ Repository content is hostile input. It may contain:
 - malicious filenames and symlinks;
 - huge trees or watcher bombs;
 - prompt injection;
-- workspace configuration that tries to broaden tools;
+- folder configuration that tries to broaden tools;
 - build steps that exfiltrate environment or credentials.
 
 The MVP is trusted-host execution under the user's OS account. Althar must
@@ -271,7 +271,7 @@ repository code, outside any agent's sandbox: running the project when the
 person asks, and setting up each new task's worktree before its lead starts,
 which replays the setup a lead recorded for it, or installs what its
 lockfile names, install scripts included
-([setting up a task's folder](../decisions/workspaces-and-runs.md#setting-up-a-tasks-folder)).
+([setting up a task's folder](../decisions/folders-and-runs.md#setting-up-a-tasks-folder)).
 
 ### Provider, connector, MCP, and skill boundaries
 
@@ -287,7 +287,7 @@ lockfile names, install scripts included
 ## Threats requiring explicit tests
 
 1. Path traversal through provider artifact paths.
-2. Symlink escape from an allowed workspace.
+2. Symlink escape from an allowed folder.
 3. Repository-local executable shadowing a provider or Git binary.
 4. Secret leakage through logs, environment, process lists, artifacts, or
    diagnostic export.
@@ -356,7 +356,7 @@ Backpressure is visible:
 
 ### Observation
 
-Use targeted watchers only while a workspace is active. Debounce/coalesce
+Use targeted watchers only while a folder is active. Debounce/coalesce
 filesystem invalidations and verify state with Git before recording a durable
 fact. Poll low-frequency facts when watchers are less reliable.
 
@@ -401,7 +401,7 @@ writable replicas.
 Backup/mirroring and shared collaboration are different products:
 
 - **Backup/mirror:** one canonical writer; copies restore or inspect.
-- **Shared project:** still one writer, the project's home, which orders every
+- **Shared project:** still one writer, the project's workspace, which orders every
   change; its members reach it as clients (below).
 
 Do not market file synchronization of SQLite/artifacts as collaboration.
@@ -409,16 +409,16 @@ Do not market file synchronization of SQLite/artifacts as collaboration.
 ## Cloud authority
 
 **Decided, 8 Dec 2026** ([the shape](../plans/shape.md)): every project has
-one home, the TypeScript runtime, as its only writer, wherever it runs. This
+one workspace, the TypeScript runtime, as its only writer, wherever it runs. This
 replaces the direction this section used to set: a multiplayer Postgres
 authority, one cloud command authority ordering aggregate revisions,
 authority split by operation or aggregate, and the cloud leasing work to the
 person's devices or local runners.
 
-- **On the person's own computer or server,** one home holds all their
+- **On the person's own computer or server,** one workspace holds all their
   projects, in one SQLite file, with a log per project. Their clients
   connect to it directly, or from the phone through the relay.
-- **An organization may run a home on its own server,** holding many
+- **An organization may run a workspace on its own server,** holding many
   projects. Its members reach it directly or through the relay, and it
   checks every call against the organization's signed access list from
   Althar Cloud's control plane
@@ -427,31 +427,31 @@ person's devices or local runners.
   as a Linear workspace holds its teams: the same runtime, holding many
   projects, and each member sees only those their access reaches. Clients
   reach them through Althar Cloud's sync service, which speaks the same
-  protocol as a home and applies the same access rules; they never connect
-  to a hosted home directly. How the cloud runs is its own.
+  protocol as a workspace and applies the same access rules; they never connect
+  to a hosted workspace directly. How the cloud runs is its own.
 - **Postgres is only for Althar Cloud's control plane:** accounts,
   organizations, access and billing. It is never a project's authority.
-- **Cloud workers stay.** Any home, the person's own included, may send a
+- **Cloud workers stay.** Any workspace, the person's own included, may send a
   task to a worker in Althar Cloud, as it sends one to a worker of its own
   (Run in cloud). Agents' tasks in the cloud run in sandboxes of their own.
 
 The relay keeps no project state
 ([ADR-048](../decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)):
-a home dials out to it, and a paired phone talks to the home through it,
+a workspace dials out to it, and a paired phone talks to the home through it,
 encrypted end to end. A project that must go on with the laptop shut moves
-to a home that stays up, on the person's own server or in Althar Cloud.
+to a workspace that stays up, on the person's own server or in Althar Cloud.
 [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
-proposes the homes and workers; its SSH/relay paths, leases and
+proposes the workspaces and workers; its SSH/relay paths, leases and
 provider-support policy amend the laptop-first sequence and blanket
 subscription restriction below if accepted.
 
-Do not copy SQLite files between homes, or to the cloud. A project moves to
-another home as a stopped, versioned export and import, with the old writer
+Do not copy SQLite files between workspaces, or to the cloud. A project moves to
+another workspace as a stopped, versioned export and import, with the old writer
 fenced first.
 
 ### Worker leases
 
-A lease is held where the attempt is canonical: the project's home. It
+A lease is held where the attempt is canonical: the project's workspace. It
 leases an attempt to a worker, one of its own or one in Althar Cloud; how a
 worker claims work is DEV-130's ADR.
 
@@ -484,7 +484,7 @@ These are separate actions:
 3. Create a project in the cloud, or move one there.
 4. Choose metadata/artifact/source visibility.
 5. Invite collaborators and assign roles.
-6. Optionally let a home send tasks to workers in the cloud.
+6. Optionally let a workspace send tasks to workers in the cloud.
 
 Unlinking must state whether it:
 

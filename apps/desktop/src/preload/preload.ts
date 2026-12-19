@@ -1,24 +1,26 @@
 import { isStartupStage, type StartupStage } from '../startup/startup'
 import {
-  isHomeSetup,
-  isHomesOverview,
+  isWorkspaceSetup,
+  isWorkspacesOverview,
   NO_SETUP_ARG,
   appVersionFromArgs,
-  isHomeState,
-  type HomeProject,
-  type HomeSetup,
-  type HomesOverview,
-  type HomeState,
+  isWorkspaceState,
+  type WorkspaceProject,
+  type WorkspaceSetup,
+  type WorkspacesOverview,
+  type WorkspaceState,
   type SetupAction,
-  type SshHomeTarget,
-} from '../homes/homes'
+  type SetupTarget,
+  type SshWorkspaceTarget,
+} from '../workspaces/workspaces'
 import { contextBridge, webUtils } from 'electron'
-import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../homes/workers'
+import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../workspaces/workers'
 
 import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
+import type { AppPreferences, PreferenceKey } from '../main/preferences/appPreferences'
+import { doNotTrack } from '../main/preferences/crashConsent'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
 import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
@@ -81,6 +83,11 @@ hear('althar:report', () => reportAsked({ kind: 'asked', from: 'menu' }))
 const maximized = new Set<(maximized: boolean) => void>()
 hear('althar:maximized', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of maximized) listener(on)
+})
+/* Whether the window is in full screen, where macOS draws no traffic lights. */
+const fullScreen = new Set<(full: boolean) => void>()
+hear('althar:full-screen', (_event, on: unknown) => {
+  if (typeof on === 'boolean') for (const listener of fullScreen) listener(on)
 })
 
 /* The desktop the window sits on and what it says of the window's own buttons and accent: as main handed it, then as it changes. */
@@ -193,18 +200,18 @@ hear('althar:page-opened', (_event, owner: string) => {
   for (const listener of pagesOpened) listener(owner)
 })
 
-const homeStates = new Set<(state: HomeState) => void>()
-const homeDialogs = new Set<() => void>()
-hear('althar:home-state', (_event, value: unknown) => {
-  if (isHomeState(value)) for (const listener of homeStates) listener(value)
+const workspaceStates = new Set<(state: WorkspaceState) => void>()
+const workspaceDialogs = new Set<() => void>()
+hear('althar:workspace-state', (_event, value: unknown) => {
+  if (isWorkspaceState(value)) for (const listener of workspaceStates) listener(value)
 })
-hear('althar:homes-open', () => {
-  for (const listener of homeDialogs) listener()
+hear('althar:workspaces-open', () => {
+  for (const listener of workspaceDialogs) listener()
 })
-/* A home being set up over SSH, as it goes: for Connect a home and the chip. */
-const setups = new Set<(setup: HomeSetup | null) => void>()
-hear('althar:home-setup', (_event, value: unknown) => {
-  if (isHomeSetup(value)) for (const listener of setups) listener(value)
+/* A workspace being set up over SSH, as it goes: for Connect a workspace and the chip. */
+const setups = new Set<(setup: WorkspaceSetup | null) => void>()
+hear('althar:workspace-setup', (_event, value: unknown) => {
+  if (isWorkspaceSetup(value)) for (const listener of setups) listener(value)
 })
 /* A worker being added over SSH, as it goes, and an agent's sign-in on one: for Settings › Computers. */
 const workerSetupListeners = new Set<(setup: WorkerSetup | null) => void>()
@@ -216,32 +223,36 @@ hear('althar:worker-sign-in', (_event, value: unknown) => {
   if (typeof value === 'object' && value !== null && 'kind' in value)
     for (const listener of workerSignIns) listener(value as WorkerSignInEvent)
 })
-/* What main knows of every home, as it changes: for the chip's menu and Manage homes. */
-const overviews = new Set<(overview: HomesOverview) => void>()
-hear('althar:homes-overview', (_event, value: unknown) => {
-  if (isHomesOverview(value)) for (const listener of overviews) listener(value)
+/* What main knows of every workspace, as it changes: for the chip's menu and Manage workspaces. */
+const overviews = new Set<(overview: WorkspacesOverview) => void>()
+hear('althar:workspaces-overview', (_event, value: unknown) => {
+  if (isWorkspacesOverview(value)) for (const listener of overviews) listener(value)
 })
-/* A project to show, from another window's Manage homes: held until the page listens, as a window that just opened doesn't yet. */
+/* A project to show, from another window's Manage workspaces: held until the page listens, as a window that just opened doesn't yet. */
 let pendingProject: string | undefined
 const projectShown = new Set<(projectId: string) => void>()
-hear('althar:homes-project', (_event, projectId: unknown) => {
+hear('althar:workspaces-project', (_event, projectId: unknown) => {
   if (typeof projectId !== 'string') return
   if (projectShown.size === 0) pendingProject = projectId
   for (const listener of projectShown) listener(projectId)
 })
-/* New project, asked from another window's Manage homes: held as a project to show is. */
-let pendingNew = false
-const newShown = new Set<() => void>()
-hear('althar:homes-new-project', () => {
-  if (newShown.size === 0) pendingNew = true
-  for (const listener of newShown) listener()
+/*
+ * New project, asked from another window's Manage workspaces, or by a WSL folder picked on this PC's: held as a project to
+ * show is, with that folder's path in the distro where it came with one.
+ */
+let pendingNew: { readonly folder?: string } | undefined
+const newShown = new Set<(folder?: string) => void>()
+hear('althar:workspaces-new-project', (_event, folder: unknown) => {
+  const asked = typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? folder : undefined
+  if (newShown.size === 0) pendingNew = asked === undefined ? {} : { folder: asked }
+  for (const listener of newShown) listener(asked)
 })
 
 contextBridge.exposeInMainWorld('althar', {
   workers: {
     release: (fresh?: boolean) => ask('althar:workers-release', fresh === true),
     setup: () => ask('althar:workers-setup'),
-    setUp: (target: SshHomeTarget, here: boolean) => ask('althar:workers-set-up', target, here),
+    setUp: (target: SshWorkspaceTarget, here: boolean) => ask('althar:workers-set-up', target, here),
     act: (action: WorkerSetupAction) => ask('althar:workers-setup-act', action),
     onSetup: (listener: (setup: WorkerSetup | null) => void) => {
       workerSetupListeners.add(listener)
@@ -261,61 +272,63 @@ contextBridge.exposeInMainWorld('althar', {
       }
     },
   } satisfies WorkersHost,
-  homes: {
-    state: () => ask('althar:homes-state'),
-    list: () => ask('althar:homes-list'),
-    pairingInfo: (code: string) => ask('althar:homes-pairing-info', code),
-    pair: (code: string, name: string) => ask('althar:homes-pair', code, name),
-    answerPermission: (answer: PermissionApproval) => ask('althar:homes-answer-permission', answer),
-    enrollApprovalKey: () => ask('althar:homes-enroll-approval-key'),
-    overview: () => ask('althar:homes-overview'),
-    inspect: (target: SshHomeTarget) => ask('althar:homes-inspect', target),
-    connect: (checkId: string, name: string) => ask('althar:homes-connect', checkId, name),
-    save: (checkId: string, name: string) => ask('althar:homes-save', checkId, name),
-    open: (id: string, projectId?: string) => ask('althar:homes-open', id, projectId),
-    openApart: (id: string) => ask('althar:homes-open', id, undefined, false, true),
-    openNew: (id: string) => ask('althar:homes-open', id, undefined, true),
-    rename: (id: string, name: string) => ask('althar:homes-rename', id, name),
-    relays: (names: ReadonlyArray<string>) => ask('althar:homes-relays', names),
-    change: (id: string, checkId: string) => ask('althar:homes-change', id, checkId),
-    forget: (id: string) => ask('althar:homes-forget', id),
-    restore: (id: string) => ask('althar:homes-restore', id),
-    report: (projects: ReadonlyArray<HomeProject>): void => say('althar:homes-report', projects),
-    thisComputerServers: () => ask('althar:homes-this-computer-servers'),
+  workspaces: {
+    state: () => ask('althar:workspaces-state'),
+    list: () => ask('althar:workspaces-list'),
+    pairingInfo: (code: string) => ask('althar:workspaces-pairing-info', code),
+    pair: (code: string, name: string) => ask('althar:workspaces-pair', code, name),
+    answerPermission: (answer: PermissionApproval) => ask('althar:workspaces-answer-permission', answer),
+    enrollApprovalKey: () => ask('althar:workspaces-enroll-approval-key'),
+    overview: () => ask('althar:workspaces-overview'),
+    inspect: (target: SetupTarget) => ask('althar:workspaces-inspect', target),
+    connect: (checkId: string, name: string, folder?: string) => ask('althar:workspaces-connect', checkId, name, folder),
+    // WSL, and its distros: on Windows alone, where a workspace in Linux is a distro away.
+    ...(process.platform === 'win32' ? { wsl: (fresh?: boolean) => ask('althar:workspaces-wsl', fresh === true) } : {}),
+    save: (checkId: string, name: string) => ask('althar:workspaces-save', checkId, name),
+    open: (id: string, projectId?: string) => ask('althar:workspaces-open', id, projectId),
+    openApart: (id: string) => ask('althar:workspaces-open', id, undefined, false, true),
+    openNew: (id: string, folder?: string) => ask('althar:workspaces-open', id, undefined, true, false, folder),
+    rename: (id: string, name: string) => ask('althar:workspaces-rename', id, name),
+    relays: (names: ReadonlyArray<string>) => ask('althar:workspaces-relays', names),
+    change: (id: string, checkId: string) => ask('althar:workspaces-change', id, checkId),
+    forget: (id: string) => ask('althar:workspaces-forget', id),
+    restore: (id: string) => ask('althar:workspaces-restore', id),
+    report: (projects: ReadonlyArray<WorkspaceProject>): void => say('althar:workspaces-report', projects),
+    thisComputerServers: () => ask('althar:workspaces-this-computer-servers'),
     addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<SyncedAgent>) =>
-      ask('althar:homes-add-this-computer-servers', names, agents),
-    thisComputerSkills: () => ask('althar:homes-this-computer-skills'),
-    editors: () => ask('althar:homes-editors'),
+      ask('althar:workspaces-add-this-computer-servers', names, agents),
+    thisComputerSkills: () => ask('althar:workspaces-this-computer-skills'),
+    editors: () => ask('althar:workspaces-editors'),
     openInEditor: (editor: string, folder: string, file: string | null, line: number | null) =>
-      ask('althar:homes-open-in-editor', editor, folder, file, line),
-    cancelCheck: () => ask('althar:homes-cancel'),
-    setup: () => ask('althar:homes-setup'),
-    // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.
-    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SshHomeTarget) => ask('althar:homes-set-up', target) }),
-    setupAct: (action: SetupAction) => ask('althar:homes-setup-act', action),
-    onSetup: (listener: (setup: HomeSetup | null) => void) => {
+      ask('althar:workspaces-open-in-editor', editor, folder, file, line),
+    cancelCheck: () => ask('althar:workspaces-cancel'),
+    setup: () => ask('althar:workspaces-setup'),
+    // Not where this build can't set a workspace up (the Flatpak): the dialog offers setting it up by hand instead.
+    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SetupTarget) => ask('althar:workspaces-set-up', target) }),
+    setupAct: (action: SetupAction) => ask('althar:workspaces-setup-act', action),
+    onSetup: (listener: (setup: WorkspaceSetup | null) => void) => {
       setups.add(listener)
       return () => {
         setups.delete(listener)
       }
     },
-    reconnect: () => ask('althar:homes-reconnect'),
-    update: (accept?: string) => ask('althar:homes-update', accept),
-    updateCheck: () => ask('althar:homes-update-check'),
-    release: (fresh?: boolean) => ask('althar:homes-release', fresh === true),
-    onState: (listener: (state: HomeState) => void) => {
-      homeStates.add(listener)
+    reconnect: () => ask('althar:workspaces-reconnect'),
+    update: (accept?: string) => ask('althar:workspaces-update', accept),
+    updateCheck: () => ask('althar:workspaces-update-check'),
+    release: (fresh?: boolean) => ask('althar:workspaces-release', fresh === true),
+    onState: (listener: (state: WorkspaceState) => void) => {
+      workspaceStates.add(listener)
       return () => {
-        homeStates.delete(listener)
+        workspaceStates.delete(listener)
       }
     },
     onOpen: (listener: () => void) => {
-      homeDialogs.add(listener)
+      workspaceDialogs.add(listener)
       return () => {
-        homeDialogs.delete(listener)
+        workspaceDialogs.delete(listener)
       }
     },
-    onOverview: (listener: (overview: HomesOverview) => void) => {
+    onOverview: (listener: (overview: WorkspacesOverview) => void) => {
       overviews.add(listener)
       return () => {
         overviews.delete(listener)
@@ -331,11 +344,11 @@ contextBridge.exposeInMainWorld('althar', {
         projectShown.delete(listener)
       }
     },
-    onNewProject: (listener: () => void) => {
+    onNewProject: (listener: (folder?: string) => void) => {
       newShown.add(listener)
-      if (pendingNew) {
-        listener()
-        pendingNew = false
+      if (pendingNew !== undefined) {
+        listener(pendingNew.folder)
+        pendingNew = undefined
       }
       return () => {
         newShown.delete(listener)
@@ -344,8 +357,13 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Which system it is, for the words the window uses (this Mac, this PC, this computer) and for its own chrome: on macOS the system draws the lights.
   platform: process.platform,
-  // This app's version, as main handed it: what the window says of Althar itself, whichever home it's on.
+  // This app's version, as main handed it: what the window says of Althar itself, whichever workspace it's on.
   appVersion: appVersionFromArgs(process.argv),
+  language: () => String(askNow('althar:language-now')),
+  languages: (): ReadonlyArray<string> => {
+    const offered = askNow('althar:languages-now')
+    return Array.isArray(offered) ? offered.filter((one): one is string => typeof one === 'string') : []
+  },
   startup: (stage: string, duration?: number): void => say('althar:startup', stage, duration),
   welcomeUsage: (...milestone: WelcomeMilestone): void => say('althar:welcome-usage', ...milestone),
   onStartupStage: (listener: (stage: StartupStage) => void): (() => void) => {
@@ -376,6 +394,11 @@ contextBridge.exposeInMainWorld('althar', {
     maximized.add(listener)
     return () => void maximized.delete(listener)
   },
+  fullScreen: (): Promise<boolean> => ask('althar:full-screen'),
+  onFullScreen: (listener: (full: boolean) => void): (() => void) => {
+    fullScreen.add(listener)
+    return () => void fullScreen.delete(listener)
+  },
   pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ask('althar:pick-folder', purpose),
   pickFolders: (): Promise<ReadonlyArray<string>> => ask('althar:pick-folders'),
   pickPlace: (name: string): Promise<string | null> => ask('althar:pick-place', name),
@@ -384,6 +407,8 @@ contextBridge.exposeInMainWorld('althar', {
     const path = webUtils.getPathForFile(file)
     return path === '' ? Promise.resolve(null) : ask('althar:grant-dropped', path)
   },
+  // Which of the folders granted is in a WSL distro: on Windows alone, where Windows reaches the distros' files.
+  ...(process.platform === 'win32' ? { wslFolder: (grant: string) => ask('althar:wsl-folder', grant) } : {}),
   // A file or folder added to a message: measured and granted by main; one the page made, as a pasted picture, has no path, and gets null.
   attach: (file: File) => {
     const path = webUtils.getPathForFile(file)
@@ -400,7 +425,7 @@ contextBridge.exposeInMainWorld('althar', {
   preferences: () => ask('althar:preferences'),
   setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]): Promise<AppPreferences> =>
     ask('althar:set-preference', key, value),
-  // Homes are still experimental: true for the one dialog in the profile that says it first.
+  // Workspaces are still experimental: true for the one dialog in the profile that says it first.
   claimHomesExperimental: (): Promise<boolean> => ask('althar:claim-homes-experimental'),
   sounds: (): Promise<ReadonlyArray<string>> => ask('althar:sounds'),
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>

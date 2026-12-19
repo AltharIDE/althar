@@ -9,7 +9,7 @@
 - **Date:** 2026-11-22
 - **Owner:** Runtime and desktop maintainers
 - **Related:** [ADR-008, recorded facts are complete](../foundations.md#recorded-facts-are-complete-behaviour-may-start-simple),
-  [ADR-044, a project runs many things](../workspaces-and-runs.md#what-a-project-runs),
+  [ADR-044, a project runs many things](../folders-and-runs.md#what-a-project-runs),
   [ADR-058, the coordinator's copies](../coordinator.md#its-copies-of-the-repositories),
   [ADR-059, trackers side by side](../code-hosts.md#trackers),
   [ADR-095, OpenSpec files](../the-persons-setup.md#skill-and-openspec-files-in-a-change),

@@ -14,12 +14,25 @@
  * over the page, which the page's own scripts can't reach, and the main
  * process hears what was pressed by asking `next`, which answers once
  * something was. Its look is the kit's chip, in the kit's colours, light or
- * dark as the system's scheme is.
+ * dark as the system's scheme is. No locale is set in that world, so the main
+ * process sends the chip's words with what it shows; English stands where it
+ * sends none. The English alone is taken into the script, never all of
+ * Althar's words, so it stays small to read in.
  */
+
+import { chip as english } from '../../../../packages/words/src/en/main/processes'
+
+/** The chip's words, in the main process's locale. */
+export interface ChipText {
+  readonly comment: string
+  readonly close: string
+  /** Opening the canvas, named. */
+  readonly open: string
+}
 
 export interface Chip {
   /** Shows the chip with the canvas's name, and Comment where it takes one, or takes it away with null; the news so far. */
-  readonly show: (chip: { readonly title: string; readonly comment: boolean } | null) => { readonly seq: number }
+  readonly show: (chip: { readonly title: string; readonly comment: boolean; readonly text?: ChipText } | null) => { readonly seq: number }
   /** What was pressed after `seq`: at once where something was, else once it is, or after a while with nothing. */
   readonly next: (seq: number) => Promise<{ readonly seq: number; readonly events: ReadonlyArray<Pressed> }>
 }
@@ -90,15 +103,15 @@ const install = (): Chip => {
   const comment = document.createElement('button')
   comment.type = 'button'
   comment.className = 'comment'
-  comment.setAttribute('aria-label', 'Comment')
-  comment.title = 'Comment'
+  comment.setAttribute('aria-label', english.comment)
+  comment.title = english.comment
   comment.innerHTML = COMMENT
   comment.hidden = true
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'close'
-  close.setAttribute('aria-label', 'Close')
-  close.title = 'Close'
+  close.setAttribute('aria-label', english.close)
+  close.title = english.close
   close.innerHTML = CLOSE
   chip.append(name, comment, close)
   root.append(style, chip)
@@ -229,8 +242,15 @@ const install = (): Chip => {
       wanted = shown !== null
       host.hidden = shown === null
       words.textContent = shown?.title ?? ''
-      name.title = shown === null ? '' : `Open ${shown.title}`
-      name.setAttribute('aria-label', shown === null ? '' : `Open ${shown.title}`)
+      const open = shown === null ? '' : (shown.text?.open ?? english.open(shown.title))
+      name.title = open
+      name.setAttribute('aria-label', open)
+      if (shown?.text !== undefined) {
+        comment.setAttribute('aria-label', shown.text.comment)
+        comment.title = shown.text.comment
+        close.setAttribute('aria-label', shown.text.close)
+        close.title = shown.text.close
+      }
       comment.hidden = shown?.comment !== true
       if (shown === null && typeof host.hidePopover === 'function' && host.isConnected && host.matches(':popover-open')) host.hidePopover()
       // Shown again whenever things are quiet: over anything the page has put over it since, in a way not heard of.
