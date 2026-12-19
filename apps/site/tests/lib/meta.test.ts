@@ -25,6 +25,7 @@ describe('page meta', () => {
     expect(Object.keys(PAGE_META).sort()).toEqual([
       '/',
       '/changelog',
+      '/compare/conductor',
       '/compare/conductor-alternatives',
       '/compare/t3-code',
       '/docs',

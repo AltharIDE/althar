@@ -166,7 +166,16 @@ export const PAGE_META = {
     name: 'Althar vs T3 Code',
     title: 'Althar vs T3 Code · Althar',
     description:
-      'T3 Code gives you threads to run; Althar gives you work back, reviewed. What differs and what’s the same, checked against T3 Code’s docs.',
+      'T3 Code gives you threads to steer; Althar coordinates tasks on one board and reviews each diff across labs. Side-by-side facts from both docs.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/compare/conductor': {
+    path: '/compare/conductor',
+    name: 'Althar vs Conductor',
+    title: 'Althar vs Conductor · Althar',
+    description:
+      'Conductor gives each agent a workspace on macOS; Althar coordinates tasks, reviews diffs across labs, and runs open source on macOS, Windows and Linux.',
     image: '/og/home.jpg',
     index: true,
   },
@@ -176,7 +185,7 @@ export const PAGE_META = {
     name: 'The best Conductor alternatives in 2026',
     title: 'The best Conductor alternatives in 2026 · Althar',
     description:
-      'Eight apps that run Claude Code, Codex and other agents side by side, each in a worktree of its own: what each does, what it costs, and how to move.',
+      'Eight apps that run Claude Code, Codex and other coding agents in parallel: how each handles coordination, review and worktrees, and how to move.',
     image: '/og/home.jpg',
     index: true,
     type: 'article',
