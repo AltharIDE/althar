@@ -39,6 +39,16 @@ describe('the packaged app', () => {
     expect(build).toContain("__ALTHAR_TEST_HOOKS__: JSON.stringify(mode !== 'package')")
   })
 
+  it('builds every process that runs on Node as a package, leaving out the test hooks: main, the runtime and a connection', () => {
+    // Main and a home's connection are built apart from the runtime (vite.node.config.ts): each build is told it packages.
+    const { scripts } = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8')) as {
+      scripts: Record<string, string>
+    }
+    const nodeBuilds = (script: string) => script.split('&&').filter((step) => /vite\.(node|main|connection)\.config\.ts/.test(step))
+    expect(nodeBuilds(scripts.build ?? '').length).toBe(3)
+    expect(nodeBuilds(scripts['build:package'] ?? '').map((step) => step.includes('--mode package'))).toEqual([true, true, true])
+  })
+
   it('gives each executable only what it needs', () => {
     expect(entitlementsFor('')).toEqual([JIT, MICROPHONE])
     expect(entitlementsFor(`${frameworks}/Althar Helper.app`)).toEqual([JIT, MICROPHONE])

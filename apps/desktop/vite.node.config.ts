@@ -13,8 +13,8 @@ import { oneByte } from './scripts/oneByte'
  * workspace's TypeScript as it is. The agent adapters stay packages: they run
  * as processes of their own. So does sherpa-onnx, a native addon that finds
  * its binaries beside it in node_modules, as node-pty, the terminals'
- * pseudo-terminals, does, and electron-updater, whose
- * CommonJS would otherwise share a chunk with the runtime's process.
+ * pseudo-terminals, does, and electron-updater, whose CommonJS shared a
+ * chunk with the runtime's process when main was built with it.
  *
  * A process reads whole every chunk its entry imports: its text stays in V8's
  * heap and every module in it runs. Built with the runtime, main shared a chunk
