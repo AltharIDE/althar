@@ -16,7 +16,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/store/plans/workerExecution'
 import { fromWorker } from '../../../src/workspace/workers/workerPush'
 import { ask, cards, git, hostOf, opened, PASSED, taskBranch, worktreeOf } from '../../support/conflictsSupport'
-import { fakeConnectors, hosted, repository, runtime, until } from '../../support/support'
+import { fakeConnectors, hosted, repository, runtime, settle, until } from '../../support/support'
 import { checkoutThere, commitThere, pushedFrom, type WorkerPush } from '../../support/workerPushes'
 
 /*
@@ -78,13 +78,14 @@ const onRuntime = (workers: WorkerExecutionPlatform, github?: ReturnType<typeof 
           workers,
           connectors: fakeConnectors(github === undefined ? {} : { github }),
           listenEvery: Duration.millis(100),
-          idle: { quiet: Duration.millis(300) },
+          // What a lead's end leaves to push is pushed once it has been done a moment, not two seconds: each test settles it.
+          idle: { quiet: Duration.millis(300), reports: Duration.millis(100) },
         },
       ),
     ),
   )
 
-/** The task, its lead stopped, placed on the worker: its work is there from now on, as its plan says. */
+/** The task, its lead stopped and what follows from that over, placed on the worker: its work is there from now on, as its plan says. */
 const placed = (taskId: string, threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -94,6 +95,9 @@ const placed = (taskId: string, threadId: string) =>
       Effect.map(sessions.running(threadId), (running) => (Option.isNone(running) ? [true] : [])),
       (none) => none.length === 1,
     )
+    // What follows from its session's end is over first: what it committed pushed, once it is done (`Changes.afterEnd`).
+    // Left going, it reads the worker's work and pushes it mid-test, as the lead's own would.
+    yield* settle()
     yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.workerId', ${workerId})
       WHERE task_id = ${taskId} AND state = 'accepted'`
   })

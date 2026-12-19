@@ -38,15 +38,29 @@ export const admitAttempt = (attempt: {
     by: 'admitAttempt',
   })
 
+/** Each move of an attempt's state, from where it stands or where `from` says, along its lifecycle. */
+const moved = (attemptId: string, attempt: Move<NodeAttemptState>) => move(nodeAttemptLifecycle, 'node_attempts', attemptId, attempt)
+
 /**
  * Moves an attempt to `to` from wherever it stands, with what else `set`
  * changes, and returns its new revision, as `change` did. `by` names the
  * move for the log: the module and function that make it.
  */
 export const moveAttempt = (attemptId: string, attempt: Omit<Move<NodeAttemptState>, 'from'>) =>
-  Effect.flatMap(move(nodeAttemptLifecycle, 'node_attempts', attemptId, attempt), (revision) =>
+  Effect.flatMap(moved(attemptId, attempt), (revision) =>
     revision === undefined ? Effect.fail(new RowNotFound({ table: 'node_attempts', id: attemptId })) : Effect.succeed(revision),
   )
+
+/**
+ * Moves an attempt to `to` only from where `from` says it may stand, as a
+ * move decided on what was read before work that takes a while: one that
+ * moved meanwhile anywhere else, as one whose report was kept, is left where
+ * it is now. Its new revision, or none where it stands elsewhere or isn't there.
+ */
+export const moveAttemptFrom = (
+  attemptId: string,
+  attempt: Move<NodeAttemptState> & { readonly from: NodeAttemptState | ReadonlyArray<NodeAttemptState> },
+) => moved(attemptId, attempt)
 
 /**
  * An attempt a hand-over ended `failed` waits on the person again, as the
