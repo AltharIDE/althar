@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 
 import { Effect } from 'effect'
 
@@ -88,6 +88,15 @@ export const copyInto = (checkout: string | null, worktree: string, paths: Reado
     return { said, cloned, copied, missing }
   })
 
+/** A path from a repository's root, with `/`, that stays inside it as it is written: relative, with no `..` and nothing empty. */
+const plain = (path: string) => !isAbsolute(path) && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+
+/** Where a path inside the real folder `root` really is, only where that is inside it too: null where it isn't there or leads out. */
+const realIn = async (root: string, path: string) => {
+  const real = await realpath(join(root, path)).catch(() => null)
+  return real !== null && (real === root || real.startsWith(`${root}${sep}`)) ? real : null
+}
+
 /**
  * Clones the packages the person's checkout has installed into a task's
  * folder, before its setup installs (DEV-349): only where the lockfile is the
@@ -95,9 +104,11 @@ export const copyInto = (checkout: string | null, worktree: string, paths: Reado
  * install finds what it would install there already and only checks it. Each
  * folder of them goes only where the task's folder has none, beside a folder
  * it has, and never through a link out of it; none where the task's folder is
- * the checkout itself, as a Local task's is. Never a Python environment, whose
- * scripts name the folder it was made in. It says, a line each, what it
- * cloned, and gives those, from the repository's root.
+ * the checkout itself, as a Local task's is. What its package.json names is
+ * the repository's to say, so each folder is taken only where it stays inside
+ * the checkout and the task's folder, written and as their links lead. Never a
+ * Python environment, whose scripts name the folder it was made in. It says, a
+ * line each, what it cloned, and gives those, from the repository's root.
  */
 export const clonePackages = (checkout: string | null, worktree: string, folder: string) =>
   Effect.gen(function* () {
@@ -108,22 +119,32 @@ export const clonePackages = (checkout: string | null, worktree: string, folder:
     const own = yield* Effect.promise(() => realpath(worktree).catch(() => null))
     if (root === null || own === null || root === own) return done
     const installed = installedIn(folder, worktree)
-    if (installed === null) return done
-    const lockfile = join(root, installed.lockfile)
+    if (installed === null || !plain(installed.lockfile)) return done
+    const [lockfile, ourLockfile] = yield* Effect.promise(() =>
+      Promise.all([realIn(root, installed.lockfile), realIn(own, installed.lockfile)]),
+    )
+    if (lockfile === null || ourLockfile === null) return done
     const [theirs, ours] = yield* Effect.promise(() =>
-      Promise.all([readFile(lockfile).catch(() => null), readFile(join(own, installed.lockfile)).catch(() => null)]),
+      Promise.all([readFile(lockfile).catch(() => null), readFile(ourLockfile).catch(() => null)]),
     )
     if (theirs === null || ours === null || !theirs.equals(ours)) return done
-    for (const path of installed.folders) {
-      const from = yield* Effect.promise(() => lstat(join(root, path)).catch(() => null))
-      if (from === null || !from.isDirectory()) continue
+    for (const path of installed.folders.filter(plain)) {
+      // A real folder in the checkout, not a link, reached through none that leads out of it.
+      const from = yield* Effect.promise(async () => {
+        const found = await lstat(join(root, path)).catch(() => null)
+        return found !== null && found.isDirectory() ? realIn(root, path) : null
+      })
+      if (from === null) continue
       const beside = dirname(path)
       const room = yield* Effect.promise(
-        async () => (await placeOf(own, path)) === 'new' && (beside === '.' || (await placeOf(own, beside)) === 'there'),
+        async () =>
+          (await placeOf(own, path)) === 'new' &&
+          (beside === '.' || (await placeOf(own, beside)) === 'there') &&
+          (await realIn(own, beside)) !== null,
       )
       if (!room) continue
       // The lockfile is the probe: it is beside them, on the same disk. One the disk can't clone, none of the rest can be.
-      if (!(yield* cloneTree(join(root, path), join(own, path), lockfile))) break
+      if (!(yield* cloneTree(from, join(own, path), lockfile))) break
       said.push(`Cloned ${path} from the checkout, whose ${installed.lockfile} is the same`)
       cloned.push(path)
     }

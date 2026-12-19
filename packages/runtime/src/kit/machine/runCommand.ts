@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 
 /*
  * How a repository runs, worked out from what is in it (ADR-023), until a
@@ -161,8 +161,10 @@ export interface Installed {
  * (DEV-349): the `node_modules` beside the lockfile, and beside each workspace
  * its package.json names. pnpm's workspaces, which a file of its own names,
  * hold only links into the root's, which its install makes again at once.
- * Null where there is no lockfile, or its install starts over whatever is
- * installed, as `npm ci` does.
+ * Only those inside the repository: a workspace its package.json names
+ * outside it, as `../other` can, is left out. Null where there is no
+ * lockfile, or its install starts over whatever is installed, as `npm ci`
+ * does.
  */
 export const installedIn = (folder: string, root: string = folder): Installed | null => {
   const manager = managerOf(folder, root)
@@ -173,9 +175,12 @@ export const installedIn = (folder: string, root: string = folder): Installed | 
     typeof pattern === 'string' ? workspaceFolders(home, pattern) : [],
   )
   const fromRoot = (path: string) => relative(root, path).split(sep).join('/')
+  const inside = (path: string) => !isAbsolute(path) && !path.split('/').includes('..')
+  const lockfile = fromRoot(join(home, manager.lockfile))
+  if (!inside(lockfile)) return null
   return {
-    lockfile: fromRoot(join(home, manager.lockfile)),
-    folders: [...new Set([home, ...workspaces])].map((one) => fromRoot(join(one, 'node_modules'))),
+    lockfile,
+    folders: [...new Set([home, ...workspaces])].map((one) => fromRoot(join(one, 'node_modules'))).filter(inside),
   }
 }
 
