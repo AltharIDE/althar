@@ -74,6 +74,11 @@ export interface SetupSystem {
   readonly keep?: (distro: string) => void
   /** Lets a distro go, its keeper stopped: before Althar stops the distro itself, so the next keep starts a new one. */
   readonly letGo?: (distro: string) => void
+  /**
+   * Makes the person's window the owner of the workspace set up over SSH, once it answers and before the window connects
+   * (owner.ts): its service stops a moment for it. It never throws.
+   */
+  readonly claim?: (target: SshWorkspaceTarget, workspaceId: string, signal: AbortSignal) => Promise<unknown>
 }
 
 /** What a setup keeps across a restart of Althar: where, how far, and what it learnt on the way. */
@@ -664,6 +669,8 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
             // The workspace it made, as it says: the one the window connects to must be it.
             const identity = now.events.find((one) => one.step === 'identity' && one.state === 'done')
             if (typeof identity?.homeId !== 'string' || typeof identity.hostDeviceId !== 'string') throw new Stopped('IdentityMismatch', 5)
+            const target = setup!.target
+            if (!isWslTarget(target)) await system.claim?.(target, identity.homeId, signal)
             say(words.main.app.setup.statusReady(identity.homeId))
             set({
               phase: 'done',

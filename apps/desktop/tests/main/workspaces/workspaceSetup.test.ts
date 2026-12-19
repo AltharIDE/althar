@@ -155,6 +155,20 @@ it('sets a workspace up step by step, downloading the verified release on the se
   await vi.waitFor(() => expect(at.files.has(SAVED)).toBe(false))
 })
 
+it('makes the window the owner of the workspace it set up, once it answers and before the window is told it’s done', async () => {
+  const at = server(goesThrough)
+  const phases: Array<string | undefined> = []
+  const claim = vi.fn(async () => {
+    phases.push(...at.told.map((one) => one?.phase))
+    return true
+  })
+  const setups = workspaceSetups({ ...at.system, claim }, (setup) => at.told.push(setup))
+  setups.start({ target: 'deploy@vps.test', port: 2222 })
+  await settled(setups, 'done')
+  expect(claim).toHaveBeenCalledExactlyOnceWith({ target: 'deploy@vps.test', port: 2222 }, HOME, expect.any(AbortSignal))
+  expect(phases).not.toContain('done')
+})
+
 it('asks the person to trust a server’s key seen the first time, keeps it in known_hosts, and goes on', async () => {
   const at = server({
     ...goesThrough,

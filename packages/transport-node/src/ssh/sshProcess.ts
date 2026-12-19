@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { Effect, Option } from 'effect'
 
 import { TransportError, transportError } from '../stream/errors'
+import { ownerRefused } from './bridgeProtocol'
 import { sshArguments, sshEnvironment, type SshTarget } from './sshArguments'
 
 export type SshSpawn = (program: string, args: ReadonlyArray<string>, options: SpawnOptionsWithoutStdio) => ChildProcessWithoutNullStreams
@@ -92,11 +93,17 @@ export const sshProgram = (executable?: string, env: NodeJS.ProcessEnv = process
       ? join(env.SystemRoot ?? 'C:\\Windows', 'System32/OpenSSH/ssh.exe')
       : '/usr/bin/ssh')
 
-/** Own the dedicated SSH child and bounded diagnostics; none of its output becomes an exception message. */
-export const startSsh = (target: SshTarget, workspaceId: string | undefined, runtime: SshRuntime = {}) =>
+/**
+ * Own the dedicated SSH child and bounded diagnostics; none of its output becomes an exception message. Given the owner's
+ * device, a workspace of a release from before owners refuses it as an option it doesn't know: the window isn't its owner.
+ */
+export const startSsh = (target: SshTarget, workspaceId: string | undefined, runtime: SshRuntime = {}, deviceId?: string) =>
   startProgram(
-    () => ({ program: sshProgram(runtime.executable), args: sshArguments(target, workspaceId) }),
-    sshFailure,
+    () => ({ program: sshProgram(runtime.executable), args: sshArguments(target, workspaceId, deviceId) }),
+    deviceId === undefined
+      ? sshFailure
+      : (diagnostics) =>
+          /--device-id requires revoke-device/.test(diagnostics.toString('utf8')) ? ownerRefused() : sshFailure(diagnostics),
     unavailable,
     runtime,
   )
