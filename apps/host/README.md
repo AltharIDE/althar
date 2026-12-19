@@ -111,7 +111,7 @@ althar-host disable-network --profile /path/to/profile
 
 Use the `next` value from `devices` with `--after` for another page. Revocation ends that device's connections right away. Work the workspace already accepted may finish. Restart the service after changing or disabling the listener.
 
-Pair again if you change the TLS key or replace a self-signed certificate. Renewals with the same key and trusted chain keep working. Back up the workspace database and desktop keyring according to your usual recovery plan.
+Pair again if you change the TLS key or replace a self-signed certificate. Renewals with the same key and a chain your clients still trust keep working, as a public authority's do. Clients check that the certificate names the address in the pairing code, even through the relay, and then the key's pin. Back up the workspace database and desktop keyring according to your usual recovery plan.
 
 ### Phones away from home, through Althar's relay
 

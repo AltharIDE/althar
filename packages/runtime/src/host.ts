@@ -1,5 +1,5 @@
 import type { ApiError, NewServer, PortLike } from '@althar/contracts'
-import type { LocalApiEndpoint, RelayLink } from '@althar/transport-node'
+import type { LocalApiEndpoint } from '@althar/transport-node'
 import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
@@ -25,9 +25,9 @@ import {
 } from './read/host/hostReads'
 import { Instance } from './store/instance/instance'
 import { MachineLoad } from './read/usage/machineLoad'
-import { listenNetworkApi, type NetworkApiOptions } from './api/clients/networkApi'
+import { listenNetworkApi, type NetworkApiOptions, type NetworkListener } from './api/clients/networkApi'
 import { type OpenedProject, Projects } from './workspace/projects/projects'
-import { type RelayOptions, type RelayRefused, serveRelay } from './api/clients/relayedDoor'
+import { type RelayOptions, type RelayRefused, type ServedRelay, serveRelay } from './api/clients/relayedDoor'
 import type { RuntimeLayerOptions } from './runtime'
 import { settledAmong, settling } from './workflow/tasks/settled'
 import { ToolServer } from './agents/tools/toolServer'
@@ -60,13 +60,13 @@ export interface Host {
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
   readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the workspace on, until its scope closes. */
-  readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
+  readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<NetworkListener, ApiError, Scope.Scope>
   /**
    * Phones in through Althar's relay, until its scope closes: the workspace's link to the relay and the door behind it, which
    * serves only what a paired phone may ask through it (apps/relay/PROTOCOL.md, section 9), to the same certificate and
    * key as `listenNetwork`.
    */
-  readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
+  readonly serveRelay: (options: RelayOptions) => Effect.Effect<ServedRelay, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
   /**

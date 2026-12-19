@@ -19,7 +19,7 @@ import { editorsHere, openInEditor } from './editors'
 import { runtimeFacts, runtimeNames } from './facts'
 import { agentsLog, stdoutLogger } from './logging'
 import { type Device, deviceHere } from './onDevice'
-import { phonesIn, tlsHere } from './phones'
+import { phonesIn, phonesTls } from './phones'
 import { localSocket } from './localSocket'
 import { relayCloudOf, relayIn } from './relay'
 import { profileInUse } from './profileInUse'
@@ -393,9 +393,12 @@ const program = Effect.gen(function* () {
     .listen(host.workspaceId)
     .pipe(Effect.catch((error) => Effect.as(Effect.logWarning('The worker listener could not start', error.message), undefined)))
   // Phones reach This Mac's workspace once the person lets them in (Settings › Computers), and again after a restart.
-  yield* phonesIn(profile, host).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
+  // Both answer with the one certificate, made again from the same key before it ends, and serve it as it is.
+  const tls = yield* phonesTls(profile)
+  yield* phonesIn(profile, host, tls).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
-  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerWorkspace.inject)
+  const relay = yield* relayIn(profile, host, relayCloudOf(host.cloud), tls.here, `Althar ${options.appVersion}`, workerWorkspace.inject)
+  yield* tls.serving(relay.serving)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).

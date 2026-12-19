@@ -2,7 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { networkInterfaces, hostname } from 'node:os'
 import { join } from 'node:path'
 
-import { issueCertificate, newKey } from '@althar/transport-node'
+import { issueCertificate, newAuthority, newKey } from '@althar/transport-node'
 import { Schema } from 'effect'
 
 import { privateDirectory, readPrivate, writePrivate } from '../../kit/files/privateFiles'
@@ -23,7 +23,7 @@ import { WorkerWorkspaceError } from './errors'
 export const SERVER_NAME = 'home.althar.invalid'
 
 const Pair = Schema.Struct({ certificate: Schema.String, key: Schema.String })
-/** authority.json as every release keeps it: the workspace's port certificate under the key it had before, `home`. */
+/** authority.json as every release keeps it: the workspace's port certificate under the key it had before, `workspace`. */
 const Stored = Schema.Struct({ version: Schema.Literal(1), authority: Pair, workspace: Pair }).pipe(
   Schema.encodeKeys({ workspace: 'home' }),
 )
@@ -74,14 +74,8 @@ export const workerAuthority = async (profile: string, now: number): Promise<Wor
       )
     }
   }
-  const authority = newKey()
-  const certificate = issueCertificate({
-    name: 'Althar workspace workers',
-    publicKey: authority.publicKey,
-    use: { kind: 'authority' },
-    selfKey: authority.key,
-    now,
-  })
+  const authority = newAuthority('Althar workspace workers', now)
+  const certificate = authority.certificate
   const serving = newKey()
   const workspace = {
     certificate: issueCertificate({

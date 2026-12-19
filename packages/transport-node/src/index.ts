@@ -43,6 +43,7 @@ export {
   webSocketPort,
   webSocketHeartbeat,
   type WorkspaceWebSocket,
+  type RelayRoute,
 } from './https/webSocket'
 
 export {
@@ -54,7 +55,9 @@ export {
   type DeviceKey,
 } from './https/pairing'
 export {
+  authoritySignedCertificate,
   issueCertificate,
+  newAuthority,
   newKey,
   selfSignedCertificate,
   type CertificateUse,

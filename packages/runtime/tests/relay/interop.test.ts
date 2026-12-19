@@ -342,15 +342,17 @@ describe('the workspace and the relay together', () => {
         const welcome = events.find((event) => event.type === 'linked')
         assert.strictEqual(welcome?.type === 'linked' && `${welcome.region} ${welcome.node}`, `${REGION} eu-1`)
         assert.match(welcome?.type === 'linked' ? welcome.link : '', /^lnk_[0-9a-f]{32}$/)
-        const origin = `https://${name}`
         const sign = (message: string) => signDeviceMessage(device.privateKey, message)
-        const { api, info } = yield* apiClient(yield* openHttpsConnection({ ...target, origin }, sign, dial))
+        const { api, info } = yield* apiClient(yield* openHttpsConnection(target, sign, { name, dial }))
         assert.strictEqual(info.identity.deviceId, target.deviceId)
         assert.deepStrictEqual(info.relays, [name])
         assert.strictEqual((yield* api.ListProjects()).projects.length, 0)
 
         // Through the relay the workspace serves its challenge and its API alone.
-        const agent = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }, dial)
+        const origin = `https://${name}`
+        const workspaceName = new URL(target.origin).hostname
+        const trust = { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }
+        const agent = yield* workspaceHttpsAgent(origin, trust, { ...dial, workspaceName })
         const status = yield* Effect.promise(
           () =>
             new Promise<number>((resolve) => {

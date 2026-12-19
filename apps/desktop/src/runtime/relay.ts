@@ -8,6 +8,7 @@ import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { type RelayKey, relayKey, type RelayLinkEvent } from '@althar/transport-node'
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { said } from '../startup/language'
+import type { TlsToServe } from './phones'
 
 /*
  * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's workspace
@@ -196,11 +197,14 @@ export const relayIn = (
   workers?: () => ((connection: Duplex, verified: () => void) => void) | null,
 ) =>
   Effect.gen(function* () {
-    if (cloud === undefined) return
+    if (cloud === undefined) return unrelayed
     let kept = yield* readKept(profile)
     // The link and whatever it runs, while the relay is up: closed as it's turned off, signed out of or given a new key.
     let open: Scope.Closeable | undefined
     let attempt: Fiber.Fiber<void> | undefined
+    /** The relay as served, while it is, and the certificate its door serves: given the phones' as it is made again. */
+    let served: Effect.Success<ReturnType<RelayHost['serveRelay']>> | undefined
+    let installed: string | undefined
     let standing: Standing = { on: false, state: 'off' }
     // Who it runs for, and on which session: a change to the account that leaves both as they were (a profile's edit, a
     // new picture) leaves it be.
@@ -222,6 +226,8 @@ export const relayIn = (
       const was = open
       const running = attempt
       open = undefined
+      served = undefined
+      installed = undefined
       attempt = undefined
       return Effect.andThen(
         running === undefined ? Effect.void : Fiber.interrupt(running),
@@ -301,7 +307,7 @@ export const relayIn = (
         const certificate = yield* tls
         const scope = yield* Scope.make()
         open = scope
-        yield* host
+        served = yield* host
           .serveRelay({
             certificate: Buffer.from(certificate.certificate),
             key: Buffer.from(certificate.key),
@@ -335,8 +341,9 @@ export const relayIn = (
           })
           .pipe(
             Scope.provide(scope),
-            Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })),
+            Effect.catch((error) => Effect.as(stand({ on: true, state: 'stopped', problem: error.message }), undefined)),
           )
+        if (served !== undefined) installed = certificate.certificate
       }).pipe(Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })))
 
     /** As it should stand now: off, signed out, or linking. */
@@ -382,4 +389,17 @@ export const relayIn = (
       outer,
     )
     yield* Effect.addFinalizer(() => close)
+    // A certificate it missed, opening as it was made, or failed to take, it takes as the home looks next.
+    const serving: TlsToServe = (current) =>
+      Effect.suspend(() => {
+        const relay = served
+        if (relay === undefined || installed === current.certificate) return Effect.void
+        return relay
+          .useCertificate({ certificate: Buffer.from(current.certificate), key: Buffer.from(current.key) })
+          .pipe(Effect.tap(() => Effect.sync(() => void (served === relay && (installed = current.certificate)))))
+      }).pipe(Effect.catch((error) => Effect.logWarning('The relay is not served the certificate made again', error.message)))
+    return { serving }
   })
+
+/** Without a relay, nothing to give a certificate made again. */
+const unrelayed: { readonly serving: TlsToServe } = { serving: () => Effect.void }
