@@ -19,7 +19,8 @@ import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSig
 import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
+import type { AppPreferences, PreferenceKey } from '../main/preferences/appPreferences'
+import { doNotTrack } from '../main/preferences/crashConsent'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
 import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
