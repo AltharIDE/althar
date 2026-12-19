@@ -4,6 +4,28 @@ import { formats } from '../../formats'
 
 const { number, plural } = formats('en-GB')
 
+/* ---- the issue drafts finished tasks left, at the end of the coordinator's conversation ---- */
+
+interface DraftsLeftText {
+  /** The list's heading, by how many drafts wait. */
+  heading: (count: number) => string
+  /** Under the heading: what to do with them. */
+  about: (count: number) => string
+  /** Before the title of the task a draft came from, which opens it. */
+  from: string
+}
+
+const draftsLeft: DraftsLeftText = {
+  heading: (count) =>
+    plural(count, { one: '1 issue draft from a finished task', other: `${number(count)} issue drafts from finished tasks` }),
+  about: (count) =>
+    plural(count, {
+      one: 'Its task is settled. File it if you still want it, or discard it.',
+      other: 'Their tasks are settled. File each one you still want, or discard it.',
+    }),
+  from: 'From',
+}
+
 /* ---- an aside on Scratch ------------------------------------------------------------------- */
 
 type AsideState = 'running' | 'yours' | 'waiting' | 'paused' | 'ready' | 'kept' | 'failed' | 'stopped'
@@ -806,6 +828,7 @@ const teamDialog: TeamDialogText = {
 }
 
 export const coordinator = {
+  draftsLeft,
   asideCard,
   automationCard,
   automationNote,

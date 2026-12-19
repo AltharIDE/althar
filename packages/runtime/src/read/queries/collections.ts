@@ -16,6 +16,7 @@ import { SqlClient } from 'effect/sql'
 
 import { NotFound } from '../../kit/errors/errors'
 import type { Queries } from './queries'
+import { settledDrafts } from '../../workspace/tasks/settledDrafts'
 import { callsIn } from './calls'
 import type { Cards } from './cards'
 import { itemOf } from './items'
@@ -190,7 +191,7 @@ export const collectionReads = (
       if (project === undefined) return NOT_FOUND
       const calls = yield* callsIn(projectId)
       const made = yield* Effect.forEach(rows, (row) => cardOf(row, at, calls), { concurrency: AT_ONCE })
-      const members = [ownCard(instance.deviceId, projectId, at, calls), ...made].filter((card) => {
+      const members = [ownCard(instance.deviceId, projectId, at, calls, yield* settledDrafts(projectId)), ...made].filter((card) => {
         const place = placeIn(key, card)
         return place !== undefined && (ask.before === undefined || comparePlaces(place, ask.before) < 0)
       })

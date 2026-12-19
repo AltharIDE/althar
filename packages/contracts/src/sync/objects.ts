@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { BoardCall, BoardTask, Cursor, ProjectSummary, ThreadItem } from '../api/shared'
+import { BoardCall, BoardTask, Cursor, DraftLeft, ProjectSummary, ThreadItem } from '../api/shared'
 import { KnownArray, KnownOrNull, OpenLiterals } from '../versions/open'
 
 /*
@@ -63,6 +63,12 @@ export const CardObject = Schema.Struct({
    * nothing of it.
    */
   here: Schema.optional(Schema.Struct({ deviceId: Schema.String, localTaken: Schema.NullOr(Schema.Struct({ taskId: Schema.String })) })),
+  /**
+   * A project's own card: the issue drafts its settled tasks left unfiled, the most recently settled task's first, which
+   * wait at the end of its coordinator's conversation and hold no task in Needs you. Absent where none waits, and from a
+   * workspace before them.
+   */
+  drafts: Schema.optional(Schema.Array(DraftLeft)),
 })
 export type CardObject = typeof CardObject.Type
 

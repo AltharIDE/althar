@@ -80,6 +80,8 @@ export const storeWorkspaceOf = (client: () => Client) => {
         onHome: false,
         settled: false,
         turnsAt: null,
+        // The issue drafts its settled tasks left, which its own card carries.
+        ...(board.drafts === undefined ? {} : { drafts: board.drafts }),
       },
       ...tasks.map((task) => card(projectId, task, calls, onHome.has(task.taskId))),
       ...elsewhere.map((taskId): CardObject => ({

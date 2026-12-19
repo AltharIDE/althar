@@ -1,5 +1,6 @@
 import {
   type BoardCall,
+  type DraftLeft,
   type BoardSnapshot,
   type CardObject,
   type FeedObject,
@@ -18,6 +19,7 @@ import { SqlClient } from 'effect/sql'
 import { NotFound } from '../../kit/errors/errors'
 import { contentOf } from '../../store/threads/itemContent'
 import type { ThreadChange } from './feed'
+import { settledDrafts } from '../../workspace/tasks/settledDrafts'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
 import type { QueriesKit, Store } from './kit'
@@ -107,6 +109,8 @@ export const cardObject = (input: {
   readonly turnsAt: number | null
   readonly deviceId: string
   readonly own?: boolean
+  /** A project's own card: the issue drafts its settled tasks left, which wait at the end of its coordinator's conversation. */
+  readonly drafts?: ReadonlyArray<DraftLeft>
 }): CardObject | GoneObject => {
   const { task, calls } = input
   if (task === undefined && calls.length === 0 && input.own !== true) return { kind: 'gone', of: 'card', id: input.id, at: input.at }
@@ -145,6 +149,7 @@ export const cardObject = (input: {
     onHome: task !== undefined && onHome(task),
     settled: task?.phase === 'settled',
     turnsAt: input.turnsAt === null || !Number.isFinite(input.turnsAt) ? null : new Date(input.turnsAt).toISOString(),
+    ...(input.drafts === undefined || input.drafts.length === 0 ? {} : { drafts: input.drafts }),
     ...(local === undefined
       ? {}
       : {
@@ -279,8 +284,17 @@ export const taskCard =
       }),
     )
 
-/** A project's own card: the calls of no task, which wait in its coordinator's conversation. */
-export const ownCard = (deviceId: string, projectId: string, at: number, calls: ReadonlyArray<{ readonly call: BoardCall }>) =>
+/**
+ * A project's own card: the calls of no task, which wait in its coordinator's conversation, and the issue drafts its
+ * settled tasks left, which wait at the end of it (`settledDrafts`).
+ */
+export const ownCard = (
+  deviceId: string,
+  projectId: string,
+  at: number,
+  calls: ReadonlyArray<{ readonly call: BoardCall }>,
+  drafts: ReadonlyArray<DraftLeft>,
+) =>
   cardObject({
     id: projectId,
     projectId,
@@ -290,6 +304,7 @@ export const ownCard = (deviceId: string, projectId: string, at: number, calls: 
     turnsAt: null,
     deviceId,
     own: true,
+    drafts,
   })
 
 /**
@@ -365,7 +380,7 @@ export const objectReads = (
       if (row === undefined) {
         const [project] = yield* sql<{ id: string }>`SELECT id FROM projects WHERE id = ${id}`
         if (project === undefined) return { kind: 'gone', of: 'card', id, at } satisfies GoneObject
-        return ownCard(instance.deviceId, id, at, yield* callsIn(id))
+        return ownCard(instance.deviceId, id, at, yield* callsIn(id), yield* settledDrafts(id))
       }
       return yield* cardOf(row, at, yield* callsIn(row.projectId))
     })

@@ -160,12 +160,12 @@ export interface ProjectModel {
     branch: string,
   ) => Promise<void>
   /** Files an issue the coordinator drafted, as its card showed it (`revision`), and, `atOnce`, the rest at once once it went. */
-  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<boolean>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
   ) => Promise<void>
-  readonly discardIssueDraft: (draftId: string) => Promise<void>
+  readonly discardIssueDraft: (draftId: string) => Promise<boolean>
   readonly applyIssueChanges: (changesId: string) => Promise<void>
   readonly discardIssueChanges: (changesId: string) => Promise<void>
   /** From an issue card: issues filed and changed at once from now on, or each on a card first, said to the coordinator. */
