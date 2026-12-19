@@ -13,6 +13,7 @@ import {
   type Message,
   messageLength,
   readMessage,
+  type SessionBus,
   socketOf,
 } from '../../../src/main/system/sessionBus'
 
@@ -109,11 +110,26 @@ describe('the session bus’s wire format', () => {
   })
 })
 
-/* The buses the tests started, closed after each. */
+/*
+ * What the tests opened, ended after each, whether it passed or not: the bus's end of each connection first, so the
+ * connection closes on both ends and no server waits on one to drain; then each connection of main's own, and each bus.
+ */
 const servers: Array<Server> = []
+const accepted = new Set<Socket>()
+const buses: Array<SessionBus> = []
 afterEach(async () => {
+  for (const socket of accepted) socket.destroy()
+  accepted.clear()
+  for (const bus of buses.splice(0)) bus.close()
   await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))))
 })
+
+/** Main's connection to the test's bus, ended after the test. */
+const connected = async (address: string) => {
+  const bus = await connectSessionBus(address, 1000)
+  buses.push(bus)
+  return bus
+}
 
 /**
  * A session bus of the test's own, on a socket in a fresh folder: it signs in whoever says who they are, or refuses
@@ -122,6 +138,8 @@ afterEach(async () => {
 const startBus = async (heard: (message: Heard, reply: (message: Message) => void, socket: Socket) => void, refuse = false) => {
   const signedIn: Array<string> = []
   const server = createServer((socket) => {
+    accepted.add(socket)
+    socket.on('close', () => accepted.delete(socket))
     let pending = Buffer.alloc(0)
     // Its sign-in, then BEGIN, then messages.
     let state: 'auth' | 'begin' | 'messages' = 'auth'
@@ -154,15 +172,27 @@ const startBus = async (heard: (message: Heard, reply: (message: Message) => voi
   })
   servers.push(server)
   const path = join(mkdtempSync(join(tmpdir(), 'althar-bus-')), 'bus')
-  await new Promise<void>((resolve) => server.listen(path, resolve))
+  // A socket that can't be listened on fails the test now, rather than leaving it to wait out its time.
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(path, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
   return { address: `unix:path=${path}`, signedIn }
 }
 
-describe('a connection of main’s own to the session bus', () => {
+/*
+ * Only where a session bus is a unix socket. Main connects to one only in a Flatpak (main.ts: on Linux, with
+ * FLATPAK_ID), so never on Windows, where Node listens on a path only as a named pipe (`\\.\pipe\…`) and refuses a
+ * folder's.
+ */
+describe.runIf(process.platform !== 'win32')('a connection of main’s own to the session bus', () => {
   it('signs in as this user, says Hello first, and is called by the name the bus gave it', async () => {
     const heard = vi.fn()
     const { address, signedIn } = await startBus(heard)
-    const bus = await connectSessionBus(address, 1000)
+    const bus = await connected(address)
     expect(signedIn).toEqual([`\0AUTH EXTERNAL ${Buffer.from('1000').toString('hex')}`])
     expect(bus.name).toBe(':1.42')
     expect(heard).not.toHaveBeenCalled()
@@ -182,7 +212,7 @@ describe('a connection of main’s own to the session bus', () => {
           body: [['s', 'No such method']],
         })
     })
-    const bus = await connectSessionBus(address, 1000)
+    const bus = await connected(address)
     const inhibit = { ...PORTAL, interface: 'org.freedesktop.portal.Inhibit' }
     await expect(bus.call({ ...inhibit, member: 'Inhibit', body: [['s', '']] })).resolves.toBe(REQUEST)
     await expect(bus.call({ ...inhibit, member: 'Nothing' })).rejects.toThrow('org.freedesktop.DBus.Error.UnknownMethod: No such method')
@@ -208,7 +238,7 @@ describe('a connection of main’s own to the session bus', () => {
       socket.write(both.subarray(0, signal.length + 10))
       setImmediate(() => socket.write(both.subarray(signal.length + 10)))
     })
-    const bus = await connectSessionBus(address, 1000)
+    const bus = await connected(address)
     const signals = vi.fn()
     bus.signals(signals)
     await expect(bus.call({ ...PORTAL, interface: 'org.freedesktop.DBus', member: 'AddMatch' })).resolves.toBeUndefined()
@@ -231,7 +261,7 @@ describe('a connection of main’s own to the session bus', () => {
       heard.push(message)
       socket.on('end', ended)
     })
-    const bus = await connectSessionBus(address, 1000)
+    const bus = await connected(address)
     bus.post({ ...PORTAL, path: REQUEST, interface: 'org.freedesktop.portal.Request', member: 'Close' })
     bus.close()
     await end
@@ -241,7 +271,7 @@ describe('a connection of main’s own to the session bus', () => {
 
   it('settles as the bus ends the connection, failing a call still waiting', async () => {
     const { address } = await startBus((_message, _reply, socket) => socket.end())
-    const bus = await connectSessionBus(address, 1000)
+    const bus = await connected(address)
     await expect(bus.call({ ...PORTAL, interface: 'org.freedesktop.portal.Inhibit', member: 'Inhibit' })).rejects.toThrow(
       'The session bus connection closed',
     )
