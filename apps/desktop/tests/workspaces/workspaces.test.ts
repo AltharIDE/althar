@@ -507,6 +507,25 @@ describe('workspace confirmations', () => {
     await at.controller.open(1, 'local')
     expect(at.opened.at(-1)).toEqual({ kind: 'local' })
   })
+  it('takes the person’s device over SSH only as the owner main signed in as, and never in a socket’s place', async () => {
+    const at = fixture()
+    const checked = await at.controller.inspect(1, { target: 'fixture' })
+    await at.controller.connect(1, checked.checkId, 'Host')
+    at.controller.register(3, at.opened[0]!)
+    const owner = `dev_${'7'.repeat(32)}`
+    const person = { ...identity, deviceId: owner, role: 'paired_device' as const }
+    const next = at.controller.begin(3)
+    // Given no owner, or another, the person's device is no identity this window asked for.
+    expect(() => at.controller.connected(3, next.generation, person)).toThrow('identity')
+    expect(() => at.controller.connected(3, next.generation, person, `dev_${'6'.repeat(32)}`)).toThrow('identity')
+    expect(() => at.controller.connected(3, next.generation, { ...person, role: 'window' }, owner)).toThrow('authority')
+    expect(at.controller.connected(3, next.generation, person, owner)).toBe(true)
+    expect(at.controller.state(3).identity).toEqual(person)
+    // Given as the owner, a workspace that answers as its socket is taken as that, as one from before owners does.
+    const again = at.controller.begin(3)
+    expect(at.controller.connected(3, again.generation, identity, owner)).toBe(true)
+    expect(at.controller.state(3).identity).toEqual(identity)
+  })
   it('cancels active checks and refuses new work during shutdown without changing a window’s workspace', async () => {
     let signal: AbortSignal | undefined
     let finish: (value: typeof status) => void = () => {}
@@ -591,6 +610,8 @@ describe('workspace confirmations', () => {
     await controller.pair(1, 'current', 'Private workspace')
     controller.register(2, { kind: 'https', workspace })
     const { generation } = controller.begin(2)
+    // Paired over the network, the window is its workspace's socket: never its owner, whatever device it is.
+    expect(() => controller.connected(2, generation, { ...identity, role: 'paired_device' }, identity.deviceId)).toThrow('identity')
     expect(controller.connected(2, generation, identity)).toBe(true)
     expect(events).toEqual([
       { name: 'home_pairing', properties: { outcome: 'failed' } },

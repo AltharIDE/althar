@@ -1,7 +1,10 @@
 import type { HttpsWorkspaceTarget } from '@althar/transport-node'
 import type { ClientIdentity, PermissionApproval, SyncedAgent } from '@althar/contracts'
 
-/** Connection settings only. Credentials stay with system OpenSSH; these are never person-authority device keys. */
+/**
+ * Connection settings only. Credentials stay with system OpenSSH, and the key the window signs with as the workspace's
+ * owner with its other connection keys, sealed (main/workspaces/credentials.ts): none is kept here.
+ */
 export interface SshWorkspaceTarget {
   readonly target: string
   readonly profile?: string

@@ -101,9 +101,10 @@ def open_union(key, *members, defs=None):
     return union(*members, {'additionalProperties': True, 'properties': {key: none_of(tags)}, 'required': [key], 'type': 'object'})
 
 
-def call(payload=NOTHING, success=STRING, error=ERROR, socket=True, kind='call', lane='immediate', admin=False):
+def call(payload=NOTHING, success=STRING, error=ERROR, socket=True, kind='call', lane='immediate', admin=False, here=False):
     shape = {'error': error, 'kind': kind, 'lane': lane, 'payload': payload, 'socket': socket, 'success': success}
-    return shape if admin is None else {**shape, 'admin': admin}
+    shape = shape if admin is None else {**shape, 'admin': admin}
+    return shape if here is None else {**shape, 'here': here}
 
 
 API_ERROR = struct(_tag=literals('ApiError'), reason=STRING, message=STRING, detail=maybe(nullable(STRING)))
@@ -174,6 +175,13 @@ class Calls(unittest.TestCase):
     def test_takes_the_admin_rule_from_a_snapshot_that_had_none(self):
         # Before calls said so, the rule was in their handlers: saying it now refuses no call that was taken.
         self.assertEqual(breaks(snapshot(GetThing=call(admin=None)), snapshot(GetThing=call(admin=True))), [])
+
+    def test_refuses_a_call_only_a_window_on_its_workspaces_computer_may_make_now(self):
+        self.assertEqual(breaks(snapshot(GetThing=call(socket=False)), snapshot(GetThing=call(socket=False, here=True))),
+                         ["GetThing: only a window on its workspace's computer may make it now, and an older window paired with a workspace on another computer can't make this call."])
+        self.assertEqual(breaks(snapshot(GetThing=call(socket=False, here=True)), snapshot(GetThing=call(socket=False))), [])
+        # Before 19 Dec 2026 no client on another computer was the person: saying it then refuses none that was taken.
+        self.assertEqual(breaks(snapshot(GetThing=call(socket=False, here=None)), snapshot(GetThing=call(socket=False, here=True))), [])
 
     def test_refuses_a_call_that_streams_now_or_no_longer(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(kind='stream'))),
@@ -567,9 +575,9 @@ class Contract(unittest.TestCase):
             rpcs = json.load(handle)['rpcs']
         for (rpc, rule), why in wire.ACKNOWLEDGED.items():
             self.assertIn(rpc, rpcs)
-            self.assertIn(rule, ('socket', 'admin'))
-            # Taken: a socket may no longer make it, or only the person's own clients may now.
-            self.assertEqual(rpcs[rpc][rule], rule == 'admin', rpc)
+            self.assertIn(rule, ('socket', 'admin', 'here'))
+            # Taken: a socket may no longer make it, or only the person's own clients, or a window on its computer, may now.
+            self.assertEqual(rpcs[rpc][rule], rule != 'socket', rpc)
             self.assertTrue(why.strip(), rpc)
 
 
