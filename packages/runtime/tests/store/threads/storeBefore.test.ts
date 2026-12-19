@@ -30,6 +30,10 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP INDEX repository_trust_file',
+  'DROP TABLE repository_trust',
+  "DELETE FROM vocab_aggregate_type WHERE word = 'repository_trust'",
+  'DELETE FROM schema_migrations WHERE migration_id = 127',
   'ALTER TABLE api_commands RENAME COLUMN workspace_id TO home_id',
   'ALTER TABLE runtime_workspaces RENAME TO runtime_homes',
   "UPDATE runs SET parameters = json_remove(json_set(parameters, '$.homeOnly', json(CASE json_type(parameters, '$.workspaceOnly') WHEN 'true' THEN 'true' ELSE 'false' END)), '$.workspaceOnly') WHERE json_type(parameters, '$.workspaceOnly') IN ('true', 'false')",

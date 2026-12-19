@@ -292,6 +292,79 @@ const upstreamOffer: UpstreamOfferText = {
   notNow: 'Not now',
 }
 
+/** RepositoryTrust: a repository's own agent settings that run something, asked of, kept, and in a task's line. */
+interface RepositoryTrustText {
+  kicker: string
+  /** What the card asks, of a repository. */
+  what: (repository: string) => string
+  /** Under the files: an agent that loads them however this is answered, by its name. */
+  loadsAnyway: (agents: string) => string
+  trust: string
+  without: string
+  takeBack: string
+  /** What was decided of them, as the project's settings say it. */
+  trusted: string
+  declined: string
+  undecided: string
+  changed: string
+  /** The task's line's way to them. */
+  review: string
+  /** The dialog Review opens, of a repository. */
+  reviewTitle: (repository: string) => string
+  /** Under the dialog's title, which names the repository already. */
+  reviewLine: string
+  /** Adding a project: the step's title, of the project. */
+  stepTitle: (project: string) => string
+  /** The task's line once answered from it; not trusted, where an agent runs them all the same. */
+  answered: { trusted: string; without: string; loadsAnyway: (agents: string) => string }
+  /** What was decided of them, not trusted, where every one is an agent's that runs them all the same. */
+  decidedLoadsAnyway: {
+    declined: (agents: string) => string
+    undecided: (agents: string) => string
+    changed: (agents: string) => string
+  }
+  /** In the project's settings: what was decided of versions its checkout here doesn't have, of a repository. */
+  elsewhere: (repository: string) => string
+  /** The same, those not trusted, where others of them are: shown apart, so each has its own answer. */
+  elsewhereNot: (repository: string) => string
+  /** Adding a project, where what its repositories run couldn't be read. */
+  unreadable: string
+  tryAgain: string
+  openWithout: string
+}
+
+const repositoryTrust: RepositoryTrustText = {
+  kicker: 'Agent settings',
+  what: (repository) => `${repository}’s agent settings run these on this computer as agents work.`,
+  loadsAnyway: (agents) => `${agents} can’t be started without them yet: it runs them either way.`,
+  trust: 'Trust these settings',
+  without: 'Run without them',
+  takeBack: 'Take back',
+  trusted: 'Trusted',
+  declined: 'Leads start without them',
+  undecided: 'Not decided: leads start without them',
+  changed: 'Changed since you trusted them: leads start without them',
+  review: 'Review',
+  reviewTitle: (repository) => `${repository}’s agent settings`,
+  reviewLine: 'Agents run these on this computer as they work.',
+  stepTitle: (project) => `Before ${project}’s agents start`,
+  answered: {
+    trusted: 'Trusted: its next session starts with them.',
+    without: 'Its leads start without them.',
+    loadsAnyway: (agents) => `Not trusted: ${agents} runs them all the same.`,
+  },
+  decidedLoadsAnyway: {
+    declined: (agents) => `Not trusted: ${agents} runs them either way`,
+    undecided: (agents) => `Not decided: ${agents} runs them either way`,
+    changed: (agents) => `Changed since you trusted them: ${agents} runs them either way`,
+  },
+  elsewhere: (repository) => `${repository}, as a task’s branch had them`,
+  elsewhereNot: (repository) => `${repository}, as a task’s branch had them, not trusted`,
+  unreadable: 'Althar couldn’t read what its repositories’ agent settings run. Until it can, its leads start without them.',
+  tryAgain: 'Try again',
+  openWithout: 'Open the project',
+}
+
 export const rules = {
   charterKey,
   commandToken,
@@ -304,4 +377,5 @@ export const rules = {
   plansAndReviews,
   trackerBinding,
   upstreamOffer,
+  repositoryTrust,
 }
