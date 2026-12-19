@@ -331,6 +331,8 @@ const images = {
   /** Images waiting for an agent picked since, which doesn't take them. */
   blocked: (agent: string) => `${agent} doesn’t take images. Remove them to send this, or pick an agent that does.`,
   stillReading: 'The images are still being read. Send again in a moment.',
+  /** The marks couldn't be drawn into an image: it is sent only once they are, or it is taken off. */
+  unmarkable: (name: string) => `Althar couldn’t draw the marks into ${name}. Mark it up again, or remove it.`,
   /** What went with a queued message. */
   attached: (n: number) => plural(n, { one: '1 image', other: `${number(n)} images` }),
   image: (n: number) => `Image ${n}`,

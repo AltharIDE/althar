@@ -62,6 +62,8 @@ interface ComposerText {
   /** The images, files and folders waiting to go, as a list. */
   attachments: (n: number) => string
   removeImage: (name: string) => string
+  /** Opens an image large, to mark it up. */
+  markUp: (name: string) => string
   readingImage: (name: string) => string
   /** The list of commands' name, while a slash starts what is written. */
   commands: string
@@ -101,6 +103,7 @@ const composerBox = (keys: { stop: string; sendNow: string }): ComposerText => (
   dropFiles: 'Drop to add to your message',
   attachments: (n) => plural(n, { one: '1 attachment to send', other: `${number(n)} attachments to send` }),
   removeImage: (name) => `Remove ${name}`,
+  markUp: (name) => `Mark up ${name}`,
   readingImage: (name) => `Reading ${name}`,
   commands: 'Commands',
 })
@@ -547,6 +550,47 @@ const goal: GoalText = {
   save: 'Save',
 }
 
+/** MarkUp: an image large, to mark with pins, boxes and arrows before it is sent. */
+interface MarkUpText {
+  title: string
+  tools: string
+  pin: string
+  box: string
+  arrow: string
+  done: string
+  cancel: string
+  remove: string
+  /** The image under the marks, for assistive technology. */
+  stage: (name: string, marks: number) => string
+  /** A pin's note field, by its number. */
+  note: (pin: number) => string
+  notePlaceholder: string
+  /** A mark as the keyboard reaches it: by its kind and its number among those of its kind. */
+  markPin: (n: number) => string
+  markBox: (n: number) => string
+  markArrow: (n: number) => string
+  /** How to mark with the keyboard, said with the image. */
+  keys: string
+}
+
+const markUp: MarkUpText = {
+  title: 'Mark up',
+  tools: 'Tool',
+  pin: 'Pin',
+  box: 'Box',
+  arrow: 'Arrow',
+  done: 'Done',
+  cancel: 'Cancel',
+  remove: 'Remove',
+  stage: (name, marks) => (marks === 0 ? name : `${name}, ${plural(marks, { one: '1 mark', other: `${number(marks)} marks` })}`),
+  note: (pin) => `Note for pin ${number(pin)}`,
+  notePlaceholder: 'Add a note',
+  markPin: (n) => `Pin ${number(n)}`,
+  markBox: (n) => `Box ${number(n)}`,
+  markArrow: (n) => `Arrow ${number(n)}`,
+  keys: 'Press Enter to place the chosen tool’s mark in the middle. Tab to a mark and press Enter to choose it; arrow keys move it, with Alt they resize it, and Delete removes it.',
+}
+
 export const composer = {
   composer: composerBox,
   commentChip,
@@ -560,4 +604,5 @@ export const composer = {
   placePick,
   mergingPill,
   goal,
+  markUp,
 }

@@ -11,6 +11,8 @@ import { DictationTray, type DictationState } from '../DictationTray/DictationTr
 import { Behind } from '../Behind/Behind'
 import { ModelPick } from '../ModelPick/ModelPick'
 import { isMac } from '../../foundations/keys'
+import { MARKS } from '../../fixtures/thread/marks'
+import type { Mark } from '../MarkUp/marks'
 import { Composer, type ComposerFile, type ComposerImage, type ComposerProps, type DictationInput } from './Composer'
 import { createComposerHistory, putBack } from './history'
 import { States, statesOn } from '../../storybook/States'
@@ -53,6 +55,7 @@ const INPUTS: readonly DictationInput[] = [
 ]
 
 /* Images as the host has read them: the two screenshots, as small copies. */
+const SHOT_BEFORE_IMAGE: ComposerImage = { id: 'i1', name: 'refunds-before.png', src: SHOT_BEFORE.src, width: 1440, height: 900 }
 const SHOTS: ComposerImage[] = [
   { id: 'i1', name: 'refunds-before.png', src: SHOT_BEFORE.src },
   { id: 'i2', name: 'refunds-after.png', src: SHOT_AFTER.src },
@@ -185,6 +188,12 @@ function Example(
                 ])
               },
               onRemoveImage: (id: string) => takeOff(images, setImages, id),
+              onMarkUp: (id: string, marks: readonly Mark[]) => {
+                const was = images.find((one) => one.id === id)?.marks ?? []
+                const set = (to: readonly Mark[]) => setImages((now) => now.map((one) => (one.id === id ? { ...one, marks: to } : one)))
+                set(marks)
+                history.push({ undo: () => set(was), redo: () => set(marks) })
+              },
               onRemoveFile: (id: string) => takeOff(files, setFiles, id),
               history,
               fileNote: note,
@@ -818,6 +827,41 @@ export const FilesOnly: Story = {
     await expect(args.onSubmit).toHaveBeenCalledWith('')
   },
 }
+/**
+ * Mark up on a thumbnail opens the image large, with Pin, Box and Arrow. Done puts the marks over its thumbnail, in place
+ * of the picture as it was, and Undo brings the picture back without them.
+ */
+export const MarkingUpAnImage: Story = {
+  render: () => <Example takesFiles pictures={[{ ...SHOT_BEFORE_IMAGE, marks: MARKS.slice(0, 2) }, SHOTS[1]!]} initial="Make 2 match 1." />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const body = within(canvasElement.ownerDocument.body)
+    const field = c.getByRole('textbox', { name: 'Tell the lead' })
+    // Pressed twice, a thumbnail opens large, over the composer, as Mark up does.
+    await userEvent.dblClick(c.getByRole('img', { name: 'refunds-before.png' }))
+    await body.findByRole('button', { name: 'Done' })
+    const box = canvasElement.ownerDocument.querySelector('[data-mark="box"]')
+    if (box === null) throw new Error('no box drawn')
+    await fireEvent.pointerDown(box)
+    await userEvent.click(body.getByRole('button', { name: 'Remove' }))
+    await userEvent.click(body.getByRole('button', { name: 'Done' }))
+    await expect(canvasElement.ownerDocument.querySelector('[role="dialog"]')).toBeNull()
+    // Undo brings the marks back, and Redo takes the box off again; the words aren't touched.
+    await userEvent.keyboard(UNDO)
+    await expect(field).toHaveValue('Make 2 match 1.')
+  },
+}
+/** Images marked up wait with their marks over them, the original under; one not marked is as it was. */
+export const MarkedImages: Story = {
+  render: () => <Example takesFiles pictures={[{ ...SHOT_BEFORE_IMAGE, marks: MARKS }, SHOTS[1]!]} initial="Make 2 match 1." />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('img', { name: 'refunds-before.png' })).toHaveAttribute('src', SHOT_BEFORE.src)
+    await expect(canvasElement.querySelectorAll('[data-mark]')).toHaveLength(MARKS.length)
+  },
+}
+export const MarkedImagesDark: Story = { ...MarkedImages, globals: { theme: 'dark' } }
+export const MarkingUpAnImageDark: Story = { ...MarkingUpAnImage, globals: { theme: 'dark' } }
 /** ⌘Z / Ctrl+Z, as the key the system has. */
 const UNDO = isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}'
 const REDO = isMac ? '{Meta>}{Shift>}z{/Shift}{/Meta}' : '{Control>}y{/Control}'

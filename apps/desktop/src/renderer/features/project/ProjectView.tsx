@@ -875,7 +875,8 @@ export function ProjectView({
         onSubmit={(body) => send(body, false)}
         onSendNow={(body) => send(body, true)}
         steer={steers}
-        {...images.props(receiver)}
+        // A new aside's first words go as words only (`startAside`): its composer offers no images, so none is marked up or dropped there to be left behind.
+        {...(talkingTo.kind === 'new' ? {} : images.props(receiver))}
         comments={comments.map((comment, index) => composerComment(comment, index + 1))}
         onOpenComment={(id) => {
           if (about === null) return

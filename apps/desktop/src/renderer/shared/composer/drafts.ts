@@ -8,8 +8,9 @@ import { type ComposerHistory, createComposerHistory } from '@althar/ui/composer
  * screen, so it is there again when they come back to it: from the home,
  * from another tab, or after their words were written down while they were
  * away. The words are kept in the window's storage too, so they outlive a
- * restart; the images and files only as long as the window, since an
- * image's bytes can be megabytes and a file's grant lasts the launch.
+ * restart; so are the images, beside it, in IndexedDB with what the person
+ * drew on them (`draftImages.ts`), since their bytes can be megabytes; the
+ * files only as long as the window, since a file's grant lasts the launch.
  * Sending clears it; a message Althar didn't take comes back to it.
  *
  * Beside it, what was taken off its composer (an image, a file, a comment),

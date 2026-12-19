@@ -232,6 +232,22 @@
   color: var(--t-3);
 }
 
+/* Mark up on a thumbnail: at rest nothing is over the picture, and on hover or focus a pencil, on the corner the remove button isn't */
+.imageMark {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  background: var(--paper);
+  box-shadow: var(--lift);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease-out);
+}
+
+.image:hover .imageMark,
+.imageMark:focus-visible {
+  opacity: 1;
+}
+
 .imageRemove {
   position: absolute;
   top: 3px;

@@ -1,4 +1,5 @@
 import { MESSAGE_IMAGES, type Picture, pictureSize, pictureType, type PictureType, type SentImage } from '@althar/contracts'
+import { drawMarks, type Mark } from '@althar/ui/composer'
 import { AttachmentKind } from '@althar/ui/foundations'
 import { type MessageAttachment } from '@althar/ui/thread'
 import { words } from '@althar/words'
@@ -132,6 +133,70 @@ export const shrinkInWindow: Shrink = async (bytes, type, edge) => {
   } finally {
     bitmap.close()
   }
+}
+
+/** Draws marks into a picture's pixels; null where it can't be drawn. */
+export type Flatten = (
+  bytes: Uint8Array,
+  type: PictureType,
+  marks: ReadonlyArray<Mark>,
+) => Promise<{ readonly bytes: Uint8Array; readonly type: PictureType } | null>
+
+/**
+ * Draws marks into a picture with the window's own offscreen canvas, off what answers the person: a JPEG stays a JPEG,
+ * and any other kind goes as a PNG, which keeps the marks clear.
+ */
+export const flattenInWindow: Flatten = async (bytes, type, marks) => {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type }))
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext('2d')
+    if (context === null) return null
+    const as: PictureType = type === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+    if (as === 'image/jpeg') {
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, bitmap.width, bitmap.height)
+    }
+    context.drawImage(bitmap, 0, 0)
+    drawMarks(context, bitmap.width, bitmap.height, marks)
+    const blob = await canvas.convertToBlob({ type: as, quality: 0.92 })
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), type: as }
+  } finally {
+    bitmap.close()
+  }
+}
+
+/** The next frame after the one the press that asked for this is painted in: the work that follows doesn't hold the press. */
+export const afterPaint = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') return void setTimeout(resolve, 0)
+    requestAnimationFrame(() => setTimeout(resolve, 0))
+  })
+
+/** An image's bytes from its base64, decoded by the platform off the script's own loop, not byte by byte in it. */
+const fromBase64 = async (data: string): Promise<Uint8Array> => {
+  try {
+    return new Uint8Array(await (await fetch(`data:application/octet-stream;base64,${data}`)).arrayBuffer())
+  } catch {
+    return Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+  }
+}
+
+/**
+ * An image with its marks drawn into it, as it is sent: read again as any image is, so it is held to the same limits
+ * (`MESSAGE_IMAGES`), made smaller where it is too large, and refused where it is still too large.
+ */
+export const readMarked = async (
+  original: { readonly name: string; readonly data: string },
+  marks: ReadonlyArray<Mark>,
+  shrink: Shrink,
+  flatten: Flatten = flattenInWindow,
+): Promise<Reading> => {
+  const bytes = await fromBase64(original.data)
+  const type = pictureType(bytes)
+  const drawn = type === null ? null : await flatten(bytes, type, marks).catch(() => null)
+  if (drawn === null) return { ok: false, note: text.unmarkable(original.name) }
+  return readImage(new File([new Uint8Array(drawn.bytes)], original.name, { type: drawn.type }), shrink)
 }
 
 /*
