@@ -62,6 +62,7 @@ import s from './setting/Settings.module.css'
 import { text } from './setting/text'
 import { useDictationSettings } from './computer/useDictationSettings'
 import { useAgentsAtOnce } from './computer/useAgentsAtOnce'
+import { useAwakeRefused } from './computer/useAwakeRefused'
 import { useAutomationsPaused } from './tasks/useAutomationsPaused'
 import { type AppIconModel, useAppIcon } from './appearance/useAppIcon'
 import { useCoAuthor } from './tasks/useCoAuthor'
@@ -421,6 +422,7 @@ const opensAtLogin = platform === 'darwin' || platform === 'win32'
  */
 function ThisMacSection({ workspace, lit, onTask }: { workspace: SettingsWorkspace; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
+  const awakeRefused = useAwakeRefused()
   const atOnce = useAgentsAtOnce()
   const places = usePlaces(!workspace.remote)
   const paused = useAutomationsPaused()
@@ -437,6 +439,7 @@ function ThisMacSection({ workspace, lit, onTask }: { workspace: SettingsWorkspa
             onChange={(on) => set('keepAwake', on)}
             onBattery={preferences.awakeOnBattery}
             onBatteryChange={(on) => set('awakeOnBattery', on)}
+            refused={awakeRefused}
             text={{ title: text.awakeTitle, note: text.awakeNote }}
           />
           {own && atOnce !== null && (

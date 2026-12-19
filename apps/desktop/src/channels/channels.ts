@@ -159,6 +159,8 @@ export interface Asks {
   'althar:preferences': () => AppPreferences
   'althar:set-preference': (key: PreferenceKey, value: AppPreferences[PreferenceKey]) => AppPreferences
   'althar:claim-homes-experimental': () => boolean
+  /** Whether the system refused to keep this computer awake when last asked, said beside the setting (attention/awake.ts). */
+  'althar:awake-refused': () => boolean
   /** A feature flag turned on or off, from the Feature flags menu: answered only in a build from source (featureFlags.ts). */
   'althar:set-feature-flag': (flag: FeatureFlag, on: boolean) => FeatureFlags
   'althar:app-icon': () => string | null
@@ -287,6 +289,8 @@ export interface Tells {
   'althar:report': () => void
   'althar:quit-ask': (question: QuitQuestion | null) => void
   'althar:update': (glance: UpdateGlance) => void
+  /** Whether the system refused to keep this computer awake, as that changes. */
+  'althar:awake-refused': (refused: boolean) => void
   /** The feature flags, as one changed in any window (featureFlags.ts): a build from source's only. */
   'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */

@@ -37,6 +37,8 @@ interface KeepAwakeText {
   /** On a settings page, on battery as a row of its own beside it: named whole, with what it costs. */
   batteryRow: string
   batteryNote: string
+  /** In the note's place, where the system wouldn't let Althar hold it awake: the setting is on, and does nothing here. */
+  refused: string
 }
 
 /** `thisDevice` is this Mac, this PC. */
@@ -46,6 +48,7 @@ const keepAwake = (thisDevice: string): KeepAwakeText => ({
   battery: 'On battery too',
   batteryRow: 'Stay awake on battery',
   batteryNote: 'Drains the battery faster.',
+  refused: `Can’t keep ${thisDevice} awake here.`,
 })
 
 /** The machine the default comes from: how many it runs at once by default, its memory in GB and its cores. */
