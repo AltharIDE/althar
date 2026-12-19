@@ -1939,6 +1939,8 @@ export const workerExecution = (
       })
     },
     wantAgents: (ids) => active()?.wantAgents(ids),
+    wantServerPrograms: (programs) => active()?.wantServerPrograms(programs),
+    serverPrograms: (workerId) => active()?.serverPrograms(workerId),
     // Its workers' door is its `w-` name in each region, where its API's is its `h-` name (apps/relay/PROTOCOL.md, section 1).
     relayNames: (names) => {
       atRelay = relayWorkerNamesOf(names)
