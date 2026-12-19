@@ -501,6 +501,13 @@ export const work = {
     at: (when: string, time: string) => `${when} at ${time}`,
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
     inLine: (said: string) => `${said.charAt(0).toLowerCase()}${said.slice(1)}`,
+    /** The months, from January. */
+    months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+    /** A day's or a month's name cut short, where a line has little room: Friday is Fri. */
+    short: (name: string) => name.slice(0, 3),
+    /** One time only: Once, on Friday 4 December at 9:00. `year` is empty, or a space and the year where it isn't this one. */
+    once: (weekday: string, day: number, month: string, year: string, time: string) =>
+      `Once, on ${weekday} ${day} ${month}${year} at ${time}`,
   },
 
   /** Where a screenshot in a task's collection is from. */

@@ -64,6 +64,12 @@ interface AutomationCardText {
   endsMenu: string
   /** The When menu's last item: days and a time of the person's own. */
   another: string
+  /** The When menu's item for one time only: a date and a time. */
+  once: string
+  /** Its date field's name, and what it says under it where Done is pressed with none, or with a time gone by. */
+  date: string
+  noDate: string
+  passed: string
   days: string
   /** Each day's toggle, from Monday, and its whole name. */
   dayShort: readonly string[]
@@ -73,6 +79,8 @@ interface AutomationCardText {
   set: string
   cancel: string
   noDays: string
+  /** Under the time, where Done is pressed with none. */
+  noTime: string
   /** When's note: when it runs next. */
   next: (next: string) => string
   /** When it runs next without the time When already says: “tonight at 2:00” under “Every night at 2:00” is “tonight”. */
@@ -114,6 +122,10 @@ const automationCard: AutomationCardText = {
   whenMenu: 'When it runs',
   endsMenu: 'What each run ends in',
   another: 'Another time…',
+  once: 'Once…',
+  date: 'Date',
+  noDate: 'Set a date first',
+  passed: 'That time has passed',
   days: 'Days',
   dayShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   dayNames: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
@@ -122,6 +134,7 @@ const automationCard: AutomationCardText = {
   set: 'Done',
   cancel: 'Cancel',
   noDays: 'Pick a day first',
+  noTime: 'Set a time first',
   next: (next) => `next ${next}`,
   untimed: (next, when) => {
     const at = / at \d{1,2}:\d{2}$/.exec(next)?.[0]
@@ -149,6 +162,8 @@ interface AutomationNoteText {
   /** After its name: it is on, and when it runs next where that is known. */
   on: <T>(name: T, next: string | null) => ReadonlyArray<T | string>
   paused: <T>(name: T) => ReadonlyArray<T | string>
+  /** One that ran once, its time come: nothing of it starts again on its own. */
+  finished: <T>(name: T) => ReadonlyArray<T | string>
   deleted: <T>(name: T) => ReadonlyArray<T | string>
   open: string
   turnOff: string
@@ -158,6 +173,7 @@ interface AutomationNoteText {
 const automationNote: AutomationNoteText = {
   on: (name, next) => [name, next === null ? ' is on.' : ` is on. It runs next ${next}.`],
   paused: (name) => [name, ' is paused.'],
+  finished: (name) => [name, ' is finished.'],
   deleted: (name) => [name, ' was deleted.'],
   open: 'Open in Automations',
   turnOff: 'Turn off',

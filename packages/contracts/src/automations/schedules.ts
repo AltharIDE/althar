@@ -11,7 +11,23 @@ import { OpenUnion } from '../versions/open'
  * the page and the coordinator say it the same way. A workspace sends and takes
  * only the kinds it knows; a client reads one a newer workspace has as `unknown`
  * (`HeardSchedule`), so a kind can be added.
+ *
+ * One kind doesn't repeat: once, on a date at a time (docs/decisions/scheduling.md,
+ * "Automations").
  */
+
+/** A day the calendar has: not 30 February. */
+const isDate = (at: string) => {
+  const day = at.slice(0, 10)
+  const read = new Date(`${day}T00:00:00Z`)
+  return !Number.isNaN(read.getTime()) && read.toISOString().startsWith(day)
+}
+
+/** A local date and time to the minute, on a 24-hour clock: 2026-12-04T09:00. */
+export const LocalDateTime = Schema.String.check(
+  Schema.isPattern(/^2\d{3}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/),
+  Schema.makeFilter(isDate, { expected: 'a day the calendar has' }),
+)
 
 /** A day of the week, as ISO numbers it: 1 is Monday, 7 is Sunday. */
 export const Weekday = Schema.Literals([1, 2, 3, 4, 5, 6, 7])
@@ -25,6 +41,8 @@ export const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.Literal('week'), days: Schema.Array(Weekday).check(Schema.isMinLength(1)), at: TimeOfDay }),
   /** Every hour, at the minute past. */
   Schema.Struct({ every: Schema.Literal('hour'), minute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 })) }),
+  /** One time only, on the date at the time, where the computer is: it never repeats. */
+  Schema.Struct({ every: Schema.Literal('once'), at: LocalDateTime }),
 ])
 export type Schedule = typeof Schedule.Type
 
@@ -38,6 +56,20 @@ export type HeardSchedule = typeof HeardSchedule.Type
 
 /** Whether a client knows the schedule it read. */
 export const isKnownSchedule = (schedule: HeardSchedule): schedule is Schedule => schedule.every !== 'unknown'
+
+/**
+ * A one-time schedule in words: "Once, on Friday 4 December at 9:00", with the year where it isn't `thisYear`; `short`
+ * where a line has little room: "Once, on Fri 4 Dec at 9:00".
+ */
+export const onceWords = (at: string, thisYear?: number, short = false) => {
+  const said = words.errors.work.schedule
+  const date = new Date(`${at.slice(0, 10)}T00:00:00Z`)
+  const weekday = said.days[(((date.getUTCDay() + 6) % 7) + 1) as Weekday]
+  const month = said.months[date.getUTCMonth()] ?? ''
+  const year = thisYear === undefined || thisYear === date.getUTCFullYear() ? '' : ` ${date.getUTCFullYear()}`
+  const cut = (name: string) => (short ? said.short(name) : name)
+  return said.once(cut(weekday), date.getUTCDate(), cut(month), year, timeWords(at.slice(11)))
+}
 
 /** Its days in order, each once. */
 export const daysOf = (days: ReadonlyArray<Weekday>): ReadonlyArray<Weekday> => [...new Set(days)].toSorted((a, b) => a - b)
@@ -63,6 +95,7 @@ export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule
 /** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15". */
 export const scheduleWords = (schedule: Schedule) => {
   const said = words.errors.work.schedule
+  if (schedule.every === 'once') return onceWords(schedule.at)
   if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'

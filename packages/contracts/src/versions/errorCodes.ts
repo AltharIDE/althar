@@ -257,6 +257,8 @@ export const ErrorCode = OpenUnion(
      * and about what the folder needs with room to set it up and work in it, in bytes.
      */
     Schema.Struct({ _tag: Schema.Literal('NoRoom'), free: Schema.Number, needed: Schema.Number }),
+    /** An automation to run once, set or turned on for a time that has passed. */
+    bare('SchedulePassed'),
     /** An agent is at work on the task already. */
     bare('SessionRunning'),
     /** The task has no agent at work to stop or tell. */

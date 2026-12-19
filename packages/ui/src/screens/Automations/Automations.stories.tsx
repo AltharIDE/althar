@@ -57,6 +57,31 @@ export const ItsRuns: Story = {
   },
 }
 
+/** One that ran once is finished: a check on its chip, its date, and its run. */
+export const OneFinished: Story = {
+  args: {
+    automations: [
+      {
+        ...NIGHTLY_BUMP,
+        id: 'auto_once',
+        name: 'Check the error rate',
+        when: 'Once, on Fri 4 Dec at 9:00',
+        standing: 'Finished',
+        tone: 'quiet',
+        paused: false,
+        finished: true,
+        prompt: 'Check the error rate since the release and write it up.',
+        runs: [{ id: 'run_once', state: AutomationRunState.Made, at: 'Fri 9:02', words: 'Check the error rate, 4 Dec' }],
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Finished')).toBeInTheDocument()
+    await expect(c.getByText('Once, on Fri 4 Dec at 9:00')).toBeInTheDocument()
+  },
+}
+
 /** A few runs leave the rest of the strip empty, the newest on the right. */
 export const AFewRuns: Story = { args: { automations: [NIGHTLY_BUMP] } }
 

@@ -18,10 +18,14 @@ import {
   limitWords,
   nextSlot,
   nextWords,
+  onceOf,
+  onceSchedule,
   sameSchedule,
   sameStep,
   scheduleOf,
+  text,
   timeOf,
+  timePassed,
   weeklyOf,
   whenChoices,
   whenValueOf,
@@ -59,6 +63,10 @@ export interface AutomationCardOfProps extends Pick<
   nextAt?: string | null
   /** Where the runtime hasn't said when it runs next, work it out from its schedule: for one not turned on yet. */
   fromSchedule?: boolean
+  /** It ran once, and is done: nothing of it starts again on its own. */
+  finished?: boolean
+  /** It is on: a one-time one whose time has just come has its run on the way, not a time that was missed. */
+  on?: boolean
   /** The agents its pickers offer. */
   agents: ReadonlyArray<AgentStatus>
   /** The whole definition, changed. Without it, or on a schedule this window doesn't know, nothing on the card can be changed. */
@@ -73,6 +81,8 @@ export function AutomationCardOf({
   project,
   nextAt = null,
   fromSchedule = false,
+  finished = false,
+  on = false,
   agents,
   onChange,
   editsPrompt = false,
@@ -112,7 +122,11 @@ export function AutomationCardOf({
       : was.work.review === null
         ? words.app.projects.automationCard.noReviewer
         : nameOf(was.work.review)
-  const next = nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null)
+  // One that runs once says its date in When: nothing comes after it to say as next.
+  const once = definition.schedule.every === 'once'
+  const next = once
+    ? null
+    : (nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null))
   return (
     <AutomationCard
       {...rest}
@@ -124,6 +138,8 @@ export function AutomationCardOf({
       whenValue={whenValueOf(definition.schedule)}
       {...(next === null ? {} : { next: nextWords(next) })}
       {...(was === null || sameSchedule(was.schedule, definition.schedule) ? {} : { whenWas: whenWords(was.schedule) })}
+      {...(finished || on || !timePassed(definition.schedule) ? {} : { whenNote: text.passed })}
+      {...(finished ? { text: { holds: () => text.holdsFinished } } : {})}
       picker={picker}
       {...(was === null || sameStep(was.lead, definition.lead) ? {} : { leadWas: nameOf(was.lead) })}
       {...(work.kind === 'task'
@@ -149,6 +165,9 @@ export function AutomationCardOf({
         : {
             onWhenChange: (value: string) => edit.change({ ...edit.known, schedule: scheduleOf(value, edit.known.schedule) }),
             time: timeOf(edit.known.schedule),
+            once: onceOf(edit.known.schedule),
+            onOnceChange: (chosen: { readonly date: string; readonly at: string }) =>
+              edit.change({ ...edit.known, schedule: onceSchedule(chosen) }),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
               edit.change({ ...edit.known, schedule: weeklyOf(time) }),
             onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),

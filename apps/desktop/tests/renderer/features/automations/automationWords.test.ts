@@ -17,6 +17,9 @@ import {
   nextShort,
   nextSlot,
   nextWords,
+  onceOf,
+  onceSchedule,
+  rescheduled,
   runAt,
   runStateOf,
   runWords,
@@ -26,13 +29,14 @@ import {
   standingOf,
   text,
   timeOf,
+  timePassed,
   weeklyOf,
   whenChoices,
   whenValueOf,
   whenWords,
   workOf,
 } from '../../../../src/renderer/features/automations/words'
-import { agents, automationRun, automationSummary, card, definition, items } from '../../../fixtures'
+import { agents, automationRun, automationSummary, automationView, card, definition, items } from '../../../fixtures'
 
 /* Times on this Mac's clock: Tuesday 29 September 2026, at noon. */
 const local = (day: number, hours: number, minutes = 0) => new Date(2026, 8, day, hours, minutes)
@@ -72,6 +76,59 @@ describe('when an automation runs, in words', () => {
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'hour', minute: 0 })).toBe(false)
     expect(sameSchedule({ every: 'week', days: [2, 1], at: '09:00' }, { every: 'week', days: [1, 2], at: '09:00' })).toBe(true)
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'week', days: [1], at: '10:00' })).toBe(false)
+  })
+
+  it('says one that runs once by its date, offered as the schedule it is on, and tells two apart by date and time', () => {
+    const once = { every: 'once' as const, at: '2026-10-02T09:00' }
+    expect(whenWords(once)).toBe('Once, on Friday 2 October at 9:00')
+    expect(whenValueOf(once)).toBe('own')
+    expect(whenChoices(once).at(-1)).toEqual({ value: 'own', label: 'Once, on Friday 2 October at 9:00' })
+    expect(sameSchedule(once, { ...once })).toBe(true)
+    expect(sameSchedule(once, { every: 'once', at: '2026-10-02T10:00' })).toBe(false)
+    expect(sameSchedule(once, { every: 'week', days: [1], at: '09:00' })).toBe(false)
+    expect(sameSchedule({ every: 'hour', minute: 0 }, once)).toBe(false)
+    expect(nextSlot(once, NOON)).toEqual(new Date(2026, 9, 2, 9))
+    expect(timePassed(once, NOON)).toBe(false)
+    // Its time is the home's, in a zone this window doesn't know: only one gone by in every zone has passed.
+    expect(timePassed({ every: 'once', at: '2026-09-28T11:59' }, NOON)).toBe(true)
+    expect(timePassed({ every: 'once', at: '2026-09-29T11:00' }, NOON)).toBe(false)
+    expect(timePassed({ every: 'week', days: [1], at: '09:00' }, NOON)).toBe(false)
+  })
+
+  it('starts Once from its own date while to come, else tomorrow at the schedule’s time, and makes a one-time one', () => {
+    expect(onceOf({ every: 'once', at: '2026-10-02T14:30' }, NOON)).toEqual({ date: '2026-10-02', at: '14:30' })
+    expect(onceOf({ every: 'once', at: '2026-09-01T14:30' }, NOON)).toEqual({ date: '2026-09-30', at: '14:30' })
+    expect(onceOf({ every: 'week', days: [1], at: '07:30' }, NOON)).toEqual({ date: '2026-09-30', at: '07:30' })
+    expect(onceOf({ every: 'hour', minute: 5 }, NOON)).toEqual({ date: '2026-09-30', at: '09:00' })
+    expect(onceSchedule({ date: '2026-10-02', at: '14:30' })).toEqual({ every: 'once', at: '2026-10-02T14:30' })
+  })
+
+  it('says one that is finished so, and a run of it under way as running', () => {
+    const finished = automationSummary({ state: 'paused', pausedBy: null, finished: true, nextAt: null, latest: [] })
+    expect(standingOf(finished, false)).toMatchObject({ words: 'Finished', status: 'Finished', paused: false, dot: 'off' })
+    expect(standingOf(finished, true)).toMatchObject({ words: 'Finished' })
+    const again = { ...finished, latest: [automationRun({ state: 'running', task: null })] }
+    expect(standingOf(again, true)).toMatchObject({ tone: 'live', dot: 'on' })
+  })
+
+  it('shows another time to run at once: a finished one on again, a one-time one’s next run at its date', () => {
+    const was = automationView({
+      state: 'paused',
+      finished: true,
+      nextAt: null,
+      schedule: { every: 'once', at: '2026-09-28T09:00' },
+      definition: definition({ schedule: { every: 'once', at: '2026-09-28T09:00' } }),
+    })
+    // The same time, other words: nothing of when it runs moves.
+    expect(rescheduled(was, definition({ schedule: { every: 'once', at: '2026-09-28T09:00' }, prompt: 'x' }))).toBe(was)
+    const moved = rescheduled(was, definition({ schedule: { every: 'once', at: '2026-10-02T09:00' } }))
+    expect(moved).toMatchObject({ state: 'on', nextAt: new Date(2026, 9, 2, 9).toISOString() })
+    expect(moved.finished).toBeUndefined()
+    const on = automationView({ nextAt: local(30, 9).toISOString() })
+    expect(rescheduled(on, definition({ schedule: { every: 'once', at: '2026-10-02T09:00' } })).nextAt).toBe(
+      new Date(2026, 9, 2, 9).toISOString(),
+    )
+    expect(rescheduled(on, definition({ schedule: { every: 'week', days: [1], at: '09:00' } }))).toBe(on)
   })
 
   it('says a schedule of a kind a newer workspace has as a newer kind, and sends back no definition on it', () => {

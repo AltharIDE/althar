@@ -526,6 +526,134 @@ describe('an automation’s page', () => {
     expect(await screen.findByRole('button', { name: /Every Friday at 7:30/ })).toBeTruthy()
   })
 
+  it('sets one date and time to run once, refusing none and one gone by', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Once…' }))
+    // It starts tomorrow, at the schedule's time.
+    const date = screen.getByLabelText<HTMLInputElement>('Date')
+    expect(date.value).toBe('2026-09-30')
+    expect(screen.getByLabelText<HTMLInputElement>('Time').value).toBe('09:00')
+    await userEvent.clear(date)
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByText('Set a date first')).toBeTruthy()
+    await userEvent.type(date, '2026-09-28')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByText('That time has passed')).toBeTruthy()
+    // Today's earlier hour may still be to come where the home is, a zone behind: the home is the one to say.
+    await userEvent.clear(date)
+    await userEvent.type(date, '2026-09-29')
+    await userEvent.clear(screen.getByLabelText('Time'))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByText('Set a time first')).toBeTruthy()
+    expect(client.changeAutomation).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('Time'), '14:30')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'once', at: '2026-09-29T14:30' } }),
+    })
+    expect(await screen.findByRole('button', { name: /Once, on Tuesday 29 September at 14:30/ })).toBeTruthy()
+  })
+
+  it('finished: says so with its run, has no switch, runs again, and is on again once given another time', async () => {
+    const once = definition({ schedule: { every: 'once', at: '2026-09-29T09:00' } })
+    const getAutomation = vi.fn(async () => ({
+      cursor: 6,
+      automation: automationView({
+        state: 'paused',
+        finished: true,
+        nextAt: null,
+        definition: once,
+        schedule: once.schedule,
+        runs: [automationRun({ at: local(29, 9, 2) })],
+      }),
+    }))
+    const { client } = fakeClient({ getAutomation, changeAutomation: vi.fn(() => new Promise<never>(() => {})) })
+    withServices(<Room opening="auto1" />, client)
+    expect(await screen.findByText('Finished')).toBeTruthy()
+    expect(screen.getByText('Review #264')).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'On' })).toBeNull()
+    // Nothing is said of its time having passed: it ran.
+    expect(screen.queryByText(words.passed)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Run again' }))
+    expect(client.runAutomationNow).toHaveBeenCalledWith(expect.objectContaining({ automationId: 'auto1' }))
+    await userEvent.click(screen.getByRole('button', { name: /Once, on Tuesday 29 September at 9:00/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Once…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    // On again from the press, before the runtime answers.
+    expect(await screen.findByText('Runs next tomorrow at 9:00')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'On' })).toBeTruthy()
+  })
+
+  it('whose time passed before it was turned on: says so, and offers no way to turn it on until it has another', async () => {
+    const once = definition({ schedule: { every: 'once', at: '2026-09-28T09:00' } })
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({ state: 'proposed', nextAt: null, definition: once, schedule: once.schedule }),
+      })),
+    })
+    withServices(<Room opening="auto1" />, client)
+    expect(await screen.findByText(words.passed)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Try it once now' })).toBeTruthy()
+  })
+
+  it('whose time passed where the window is, but may not have where its home is: offers Turn on, and shows what the home says', async () => {
+    const once = definition({ schedule: { every: 'once', at: '2026-09-29T09:00' } })
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({ state: 'proposed', nextAt: null, definition: once, schedule: once.schedule }),
+      })),
+      turnOnAutomation: vi.fn(async () => {
+        throw new ApiError({ reason: 'Invalid', message: 'That time has passed. Pick one still to come.' })
+      }),
+    })
+    withServices(<Room opening="auto1" />, client)
+    expect(screen.queryByText(words.passed)).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('That time has passed. Pick one still to come.')
+  })
+
+  it('on, its time just come: says nothing of it having passed, its run on the way', async () => {
+    const once = definition({ schedule: { every: 'once', at: '2026-09-29T11:59' } })
+    const { client } = fakeClient({
+      getAutomation: vi.fn(async () => ({
+        cursor: 6,
+        automation: automationView({ nextAt: local(29, 12, 2), definition: once, schedule: once.schedule }),
+      })),
+    })
+    withServices(<Room opening="auto1" />, client)
+    expect(await screen.findByRole('switch', { name: 'On' })).toBeTruthy()
+    expect(screen.queryByText(words.passed)).toBeNull()
+  })
+
+  it('finished on the tab: says so, with its date and its run', async () => {
+    const { client } = fakeClient({
+      getAutomations: vi.fn(async () =>
+        automationsSnapshot({
+          automations: [
+            automationSummary({
+              state: 'paused',
+              finished: true,
+              nextAt: null,
+              schedule: { every: 'once', at: '2026-09-29T09:00' },
+              latest: [automationRun({ at: local(29, 9, 2) })],
+            }),
+          ],
+        }),
+      ),
+    })
+    withServices(<Room />, client)
+    expect(await screen.findByText('Finished')).toBeTruthy()
+    // Cut short, so its time fits the card's line.
+    expect(screen.getByText('Once, on Tue 29 Sep at 9:00')).toBeTruthy()
+    expect(screen.getByRole('listitem', { name: 'Today 9:02 · Review #264' })).toBeTruthy()
+  })
+
   it('says what it can’t do, keeping what the runtime kept', async () => {
     const getAutomation = vi.fn(async () => ({ cursor: 6, automation: automationView() }))
     const { client } = fakeClient({

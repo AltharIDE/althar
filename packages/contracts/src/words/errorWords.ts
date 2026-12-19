@@ -104,6 +104,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return said.draftChanged[code.what]
     case 'NoRoom':
       return said.noRoom(code.free, code.needed)
+    case 'SchedulePassed':
+      return said.schedulePassed
     case 'SessionRunning':
       return said.sessionRunning
     case 'NoSession':

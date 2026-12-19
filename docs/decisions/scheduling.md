@@ -307,6 +307,16 @@ dependency bump.
   once an hour (`slots.ts`). A time that daylight saving skips runs an hour
   later; a repeated time runs the first time. Each automation starts a fixed
   few minutes after its time.
+- **One that runs once** is a local date and time, for work that belongs at
+  one later time ("tonight at 1:00, bump the dependencies"). It can't be set,
+  or turned on, for a time that has passed. It fires through the same
+  occurrence and task as any run, with the same limits and skips, and a slept
+  through one has the whole 12 hours, having no next slot. Once its time has
+  come, run, missed or skipped, the automation is **finished** (a state of its
+  own, written with the occurrence): it never fires again. The person can run
+  it again or delete it, and another time given to it turns it on again. A
+  client from before this reads a finished one as paused, since a new state
+  would break it, with `finished` beside it for the ones that know.
 - **The clock is the runtime's.** It looks every 30 seconds while Althar
   runs, with or without a window open. A slot the computer slept through, or
   Althar was closed for, runs once when it is back, if it is within half the
@@ -479,6 +489,7 @@ how it stands.
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
+- 11 Dec 2026: an automation can run once, on a date at a time, and is then finished (DEV-320).
 - 7 Dec 2026: what was left running counts only beside an agent at work, so with none at work the first task in Up next starts, and the place it kept is lent until its task's next work has one by its turn; memory a Mac can't read as it counts it is judged by the pressure macOS reports alone, and never counts as full (DEV-323, DEV-326).
 - 29 Nov 2026: cards, Up next and the load meter count the same agents at work, a waiting task's own included, and a task with an agent at work isn't said or counted to wait.
 - 23 Nov 2026: what host pressure holds back is said in Up next, on the held task's header and chip, and Start anyway starts one as the person's own start.

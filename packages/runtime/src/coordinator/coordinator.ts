@@ -36,7 +36,7 @@ import type { Accounts } from '../agents/accounts/accounts'
 import { AutomationRefused, Automations } from '../workflow/tasks/automations'
 import { localZone } from '../kit/time/slots'
 import { Agents, RuntimeConfig } from '../store/instance/config'
-import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from '../kit/errors/errors'
+import { AttachRefused, ChangeRefused, NotFound, SchedulePassed, TaskRefused } from '../kit/errors/errors'
 import { taskShown } from '../store/artifacts/evidence'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
 import { FollowUps, type TurnEnd } from '../store/records/followUps'
@@ -119,6 +119,7 @@ import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
 import { upNextWords } from './upNextWords'
+import { askedSchedule, When, WHEN_CHANGE_INPUT, WHEN_INPUT, WHEN_REFUSED } from './when'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -353,13 +354,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* When an automation runs, as the coordinator says it: on days of the week at a time, or every hour at a minute past. */
-const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const When = Schema.Struct({
-  days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
-  at: Schema.optional(Schema.String),
-  every_hour_at: Schema.optional(Schema.Int),
-})
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
 const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
 const reviewRequested = {
@@ -2623,30 +2617,18 @@ export class Coordinator extends Context.Service<
       /** A refusal of the automations' own, said to the coordinator as any tool's is. */
       const toldOf = <A, R>(effect: Effect.Effect<A, unknown, R>) =>
         Effect.catch(effect, (error) =>
-          Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
+          Effect.fail(
+            error instanceof AutomationRefused
+              ? new ToolRefused({ message: error.message })
+              : error instanceof SchedulePassed
+                ? new ToolRefused({ message: 'That time has passed. Give a date and time still to come, where the computer is.' })
+                : error,
+          ),
         )
 
-      /** When it runs, from what the coordinator says: days at a time, or every hour at a minute past. */
+      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or once on a date at a time. */
       const scheduleOf = (when: typeof When.Type) =>
-        Effect.gen(function* () {
-          const asked =
-            when.every_hour_at !== undefined
-              ? { every: 'hour', minute: when.every_hour_at }
-              : {
-                  every: 'week',
-                  days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                  at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
-                }
-          return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
-            Effect.mapError(
-              () =>
-                new ToolRefused({
-                  message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), or as every_hour_at, the minutes past the hour.',
-                }),
-            ),
-          )
-        })
+        Schema.decodeUnknownEffect(Schedule)(askedSchedule(when)).pipe(Effect.mapError(() => new ToolRefused({ message: WHEN_REFUSED })))
 
       /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
       const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
@@ -2682,8 +2664,9 @@ export class Coordinator extends Context.Service<
 
       /** An automation in a line, for the coordinator to read. */
       const automationLine = (one: AutomationSummary) => {
-        const stands =
-          one.state === 'on'
+        const stands = one.finished
+          ? 'finished: its one time has come'
+          : one.state === 'on'
             ? `on${one.nextAt === null ? '' : `, next at ${one.nextAt}`}`
             : one.state === 'paused'
               ? one.pausedBy === 'itself'
@@ -2723,12 +2706,14 @@ export class Coordinator extends Context.Service<
             minutes: yield* minutesOf(asked.minutes),
             late: AUTOMATION_DEFAULTS.late,
           }
-          yield* automations.propose({
-            projectId: access.projectId as ProjectId,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          yield* toldOf(
+            automations.propose({
+              projectId: access.projectId as ProjectId,
+              threadId: access.threadId,
+              definition,
+              actorId: instance.coordinatorId,
+            }),
+          )
           return `Proposed the automation “${name}”, ${scheduleInLine(schedule)}. Nothing runs until the person turns it on from its card, where they can change it first or try it once; they see it there, so don't repeat it. Say in a sentence what each run will do.`
         })
 
@@ -2766,12 +2751,16 @@ export class Coordinator extends Context.Service<
                   ),
             minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
           }
-          const { again } = yield* automations.changeFor({
-            automationId: now.id,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          const { again, finished } = yield* toldOf(
+            automations.changeFor({
+              automationId: now.id,
+              threadId: access.threadId,
+              definition,
+              actorId: instance.coordinatorId,
+            }),
+          )
+          if (finished)
+            return `Changed “${definition.name}”. It is finished, so nothing of it starts unless the person runs it again or it is given another time. Its card shows what changed, with Undo.`
           return again
             ? `Changed “${definition.name}”. It reaches further than before, so it waits for the person to turn it on again from its card, which shows what changed, with Undo.`
             : `Changed “${definition.name}”: it holds from its next run. Its card shows what changed, with Undo; there's no need to repeat it.`
@@ -2793,6 +2782,8 @@ export class Coordinator extends Context.Service<
         Effect.gen(function* () {
           const now = yield* toldOf(automations.find(access.projectId, asked.automation))
           if (what === 'resume' && now.state === 'on') return `“${now.name}” is on already.`
+          if (what === 'resume' && now.finished)
+            return `“${now.name}” is finished: it runs once, and that time has come. run_automation_now runs it again, or change_automation gives it another time.`
           const words = yield* personsWords(access)
           if (words !== undefined) {
             yield* toldOf(
@@ -2807,7 +2798,7 @@ export class Coordinator extends Context.Service<
               ? `Resumed “${now.name}”: it runs on its schedule again. A line in your thread says so; say it in a sentence.`
               : `Started a run of “${now.name}” now. A line in your thread says so; say it in a sentence.`
           }
-          yield* automations.ask({ automationId: now.id, threadId: access.threadId, what })
+          yield* toldOf(automations.ask({ automationId: now.id, threadId: access.threadId, what }))
           return what === 'resume'
             ? `Asked the person to resume “${now.name}” on a card: it runs again once they do. Say so in a sentence.`
             : `Asked the person to run “${now.name}” now on a card: it starts once they do. Say so in a sentence.`
@@ -3571,7 +3562,7 @@ export class Coordinator extends Context.Service<
           name: 'list_automations',
           roles: POOL,
           description:
-            "The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
+            "The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, waiting for the person to turn it on, or finished, for one that ran once), and how its last run went.",
           input: nothing,
           call: (_, access) => listAutomations(access),
         }),
@@ -3579,30 +3570,13 @@ export class Coordinator extends Context.Service<
           name: 'propose_automation',
           roles: POOL,
           description:
-            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
+            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or once at a later time ("do this tomorrow at 9"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, every hour at a minute, never more often, or once on a date at a time, after which it is finished); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
           input: {
             type: 'object',
             properties: {
               name: { type: 'string', maxLength: 60, description: 'A few words: “Morning review”.' },
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
-              when: {
-                type: 'object',
-                description: 'Days and a time, or every hour at a minute past.',
-                properties: {
-                  days: {
-                    type: 'array',
-                    items: { type: 'string', enum: [...DAY_NAMES] },
-                    description: 'The days it runs; every day when left out.',
-                  },
-                  at: { type: 'string', description: 'The time it runs on those days, on a 24-hour clock: "09:00".' },
-                  every_hour_at: {
-                    type: 'integer',
-                    minimum: 0,
-                    maximum: 59,
-                    description: 'Instead of days and a time: every hour, at these minutes past.',
-                  },
-                },
-              },
+              when: WHEN_INPUT,
               lead: {
                 type: 'object',
                 properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
@@ -3634,14 +3608,7 @@ export class Coordinator extends Context.Service<
               automation: { type: 'string', description: 'Its id, as list_automations gives it, or its name.' },
               name: { type: 'string', maxLength: 60 },
               prompt: { type: 'string' },
-              when: {
-                type: 'object',
-                properties: {
-                  days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
-                  at: { type: 'string' },
-                  every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                },
-              },
+              when: WHEN_CHANGE_INPUT,
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },

@@ -32,6 +32,8 @@ import {
   STARTERS,
   standingOf,
   text as automationText,
+  timePassed,
+  whenShort,
   whenWords,
 } from './words'
 import s from './Automations.module.css'
@@ -57,10 +59,11 @@ const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): Aut
   return {
     id: one.id,
     name: one.name,
-    when: whenWords(one.schedule),
+    when: whenShort(one.schedule),
     standing: standing.words,
     tone: standing.tone,
     paused: standing.paused,
+    ...(one.finished === true ? { finished: true } : {}),
     prompt: one.prompt,
     ...(one.state === 'paused' && one.pausedBy === 'itself' ? { why: one.pauseReason ?? text.why } : {}),
     runs: one.latest.map((run) => markOf(run, now)),
@@ -213,6 +216,13 @@ function Page({
   const known = knownDefinition(definition)
   const posts = { on: view.postsReviews, set: model.setPostsReviews }
   const currentTask = activeRun(view.runs)?.task
+  const finished = view.finished === true
+  // Nothing is turned on for a time that has passed: its card says so, and offers another.
+  const offersOn = view.state === 'on' || !timePassed(view.schedule)
+  const said = {
+    ...(known === null ? { doesNote: automationText.unknownScheduleNote } : {}),
+    ...(finished ? { runNow: automationText.runAgain } : {}),
+  }
   return (
     <AutomationPage
       name={view.name}
@@ -220,16 +230,16 @@ function Page({
       statusTone={standing.dot}
       tone={standing.tone}
       paused={standing.paused}
+      finished={finished}
       proposed={view.state === 'proposed'}
       on={view.state === 'on'}
-      onSwitch={(on) => (on ? model.turnOn() : model.pause())}
+      {...(finished || !offersOn ? {} : { onSwitch: (on: boolean) => (on ? model.turnOn() : model.pause()) })}
       onRunNow={model.runNow}
       {...(currentTask == null ? {} : { onOpenCurrentRun: () => onTask(currentTask.threadId) })}
       onTryOnce={model.runNow}
-      onTurnOn={model.turnOn}
-      {...(known === null
-        ? { text: { doesNote: automationText.unknownScheduleNote } }
-        : { onRename: (name: string) => model.change({ ...known, name }) })}
+      {...(offersOn ? { onTurnOn: model.turnOn } : {})}
+      text={said}
+      {...(known === null ? {} : { onRename: (name: string) => model.change({ ...known, name }) })}
       onDelete={onDelete}
       onBack={onBack}
       {...(view.state === 'paused' && view.pausedBy === 'itself' ? { pausedItself: view.pauseReason ?? text.why } : {})}
@@ -239,6 +249,8 @@ function Page({
           project={project}
           nextAt={view.nextAt}
           fromSchedule={view.state === 'proposed'}
+          finished={finished}
+          on={view.state === 'on'}
           agents={agents}
           stage="kept"
           onChange={model.change}

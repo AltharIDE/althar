@@ -6,8 +6,10 @@ import {
   type AutomationWork,
   type HeardAutomationDefinition,
   type HeardAutomationSummary,
+  type HeardAutomationView,
   type HeardSchedule,
   isKnownSchedule,
+  onceWords,
   type Schedule,
   scheduleWords,
   type Weekday,
@@ -57,6 +59,7 @@ export const FIRST_SCHEDULE: Schedule = { every: 'week', days: WEEKDAYS, at: '09
  */
 export const sameSchedule = (a: HeardSchedule, b: HeardSchedule): boolean => {
   if (a.every === 'unknown' || b.every === 'unknown') return a.every === b.every
+  if (a.every === 'once' || b.every === 'once') return a.every === 'once' && b.every === 'once' && a.at === b.at
   if (a.every === 'hour') return b.every === 'hour' && a.minute === b.minute
   if (b.every === 'hour') return false
   const days = (days: ReadonlyArray<Weekday>) => [...new Set(days)].toSorted((x, y) => x - y).join()
@@ -68,10 +71,16 @@ export const whenValueOf = (schedule: HeardSchedule): string =>
   PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.value ?? 'own'
 
 /** When it runs, in words: as the menu says a preset (Every night at 2:00), or else as the coordinator says it; one it doesn't know, as a newer kind. */
-export const whenWords = (schedule: HeardSchedule): string =>
-  isKnownSchedule(schedule)
-    ? (PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.label ?? scheduleWords(schedule))
-    : text.unknownSchedule
+export const whenWords = (schedule: HeardSchedule): string => {
+  if (!isKnownSchedule(schedule)) return text.unknownSchedule
+  // A date in another year says its year.
+  if (schedule.every === 'once') return onceWords(schedule.at, new Date().getFullYear())
+  return PRESETS.find((preset) => sameSchedule(preset.schedule, schedule))?.label ?? scheduleWords(schedule)
+}
+
+/** When it runs, as its card on the tab says it, in one line: a one-time one by its day and month cut short. */
+export const whenShort = (schedule: HeardSchedule): string =>
+  schedule.every === 'once' ? onceWords(schedule.at, new Date().getFullYear(), true) : whenWords(schedule)
 
 /** The When menu's choices: the presets, and the one it is on where it is none of them. */
 export const whenChoices = (schedule: HeardSchedule): ReadonlyArray<{ readonly value: string; readonly label: string }> => [
@@ -102,6 +111,36 @@ export const weeklyOf = (time: { readonly days: ReadonlyArray<number>; readonly 
   at: time.at,
 })
 
+/** A date as a date field says it, 2026-12-04, where the computer is. */
+const dateOf = (at: Date) => [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+
+/** The zone furthest behind UTC, in ms: the last place a given clock time comes to. */
+const LATEST_ZONE = 12 * 60 * 60 * 1000
+
+/**
+ * A one-time schedule whose time has gone by wherever its home may be: it can't be turned on for then. Its time is the
+ * home's, in its zone, which this window doesn't know; one that has gone by only in some zones is left to the home to
+ * refuse, and its words are shown.
+ */
+export const timePassed = (schedule: HeardSchedule, now: Date = new Date()): boolean =>
+  schedule.every === 'once' && Date.parse(`${schedule.at}:00Z`) + LATEST_ZONE <= now.getTime()
+
+/** A date and a time to start "Once…" from: the schedule's own while still to come, else tomorrow, at its time or 9:00. */
+export const onceOf = (schedule: Schedule, now: Date = new Date()): { readonly date: string; readonly at: string } => {
+  // Where the computer is, a time gone by isn't a place to start from.
+  if (schedule.every === 'once' && new Date(schedule.at) > now) return { date: schedule.at.slice(0, 10), at: schedule.at.slice(11) }
+  const tomorrow = new Date(now)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  const at = schedule.every === 'week' ? schedule.at : schedule.every === 'once' ? schedule.at.slice(11) : '09:00'
+  return { date: dateOf(tomorrow), at }
+}
+
+/** A schedule from a date and a time of the person's own: once. */
+export const onceSchedule = (once: { readonly date: string; readonly at: string }): Schedule => ({
+  every: 'once',
+  at: `${once.date}T${once.at}`,
+})
+
 /** The ISO day of a date, 1 for Monday. */
 const isoDay = (at: Date) => ((at.getDay() + 6) % 7) + 1
 
@@ -112,6 +151,7 @@ const isoDay = (at: Date) => ((at.getDay() + 6) % 7) + 1
  * time its rule says.
  */
 export const nextSlot = (schedule: Schedule, now: Date = new Date()): Date => {
+  if (schedule.every === 'once') return new Date(schedule.at)
   if (schedule.every === 'hour') {
     const at = new Date(now)
     at.setSeconds(0, 0)
@@ -127,6 +167,21 @@ export const nextSlot = (schedule: Schedule, now: Date = new Date()): Date => {
     if (at > now && schedule.days.includes(isoDay(at) as Weekday)) return at
   }
   return now
+}
+
+/**
+ * What another time to run shows of it at once, before it is read: a one-time
+ * one's next run moves with its date, and a finished one is on again.
+ */
+export const rescheduled = (was: HeardAutomationView, definition: AutomationDefinition): HeardAutomationView => {
+  if (sameSchedule(was.schedule, definition.schedule)) return was
+  const next = () => nextSlot(definition.schedule).toISOString()
+  if (was.finished === true) {
+    const { finished: _done, ...rest } = was
+    return { ...rest, state: 'on', nextAt: next() }
+  }
+  const once = was.schedule.every === 'once' || definition.schedule.every === 'once'
+  return once && was.nextAt !== null ? { ...was, nextAt: next() } : was
 }
 
 /* ---- times, as a clock says them --------------------------------------------------------- */
@@ -257,13 +312,17 @@ export interface Standing {
 
 /** Where an automation stands: proposed, paused by itself or the person, all paused, running, or when it runs next. */
 export const standingOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date = new Date()): Standing => {
+  const last = activeRun(one.latest)
+  // Run again once finished, it says that run; else that it is done.
+  if (one.finished === true && last === undefined)
+    return { tone: 'quiet', paused: false, words: text.finished, status: text.finished, dot: 'off' }
   if (one.state === 'proposed') return { tone: 'quiet', paused: false, words: text.proposed, status: text.proposed, dot: 'off' }
   if (one.state === 'paused' && one.pausedBy === 'itself')
     return { tone: 'yours', paused: true, words: text.pausedItself, status: text.pausedItself, dot: 'yours' }
-  if (one.state !== 'on') return { tone: 'paused', paused: true, words: text.paused, status: text.paused, dot: 'off' }
-  if (allPaused) return { tone: 'paused', paused: true, words: text.paused, status: text.allPaused, dot: 'off' }
-  const last = activeRun(one.latest)
-  if (last !== undefined && live(last)) {
+  if (one.state !== 'on' && one.finished !== true)
+    return { tone: 'paused', paused: true, words: text.paused, status: text.paused, dot: 'off' }
+  if (allPaused && one.finished !== true) return { tone: 'paused', paused: true, words: text.paused, status: text.allPaused, dot: 'off' }
+  if (last !== undefined) {
     if (last.task?.needsYou) return { tone: 'yours', paused: false, words: text.needsYou, status: text.needsYou, dot: 'yours' }
     const words = text.runningSince(since(last, now))
     return { tone: 'live', paused: false, words, status: words, dot: 'on' }

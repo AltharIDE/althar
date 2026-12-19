@@ -242,6 +242,10 @@
   width: 96px;
 }
 
+.date {
+  width: 138px;
+}
+
 .anotherEnd {
   display: inline-flex;
   align-items: center;
@@ -252,6 +256,14 @@
 
 .anotherError {
   flex-basis: 100%;
+}
+
+.whenNote {
+  margin: -2px 0 4px;
+  padding-left: 40px;
+  font-size: 12px;
+  color: var(--t-3);
+  list-style: none;
 }
 
 .limits {
@@ -311,6 +323,10 @@
   }
 
   .another {
+    padding-left: 8px;
+  }
+
+  .whenNote {
     padding-left: 8px;
   }
 

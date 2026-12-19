@@ -14,6 +14,16 @@ import { DateTime, Duration, Option } from 'effect'
 /** A local date and time, to the minute: `2026-10-21T09:00`. Slots sort as their text does. */
 export type Slot = string
 
+/*
+ * One that runs once has one slot, its date and time. Where it has none to
+ * give, before it for the last one and after it for the next, these stand in:
+ * they sort, and come, before and after every slot it can have. So the rest
+ * here reads it as it reads any: none has come until its time, none is to come
+ * after, and a missed one has the whole twelve hours.
+ */
+export const NO_SLOT_YET: Slot = '1000-01-01T00:00'
+export const NO_SLOT_LEFT: Slot = '9999-01-01T00:00'
+
 /** Never more than this after its time: a nightly 2:00 still runs at 8:52, and nothing older does. */
 export const MOST_LATE = Duration.hours(12)
 
@@ -59,6 +69,7 @@ const timeOf = (at: string) => {
 
 /** The schedule's first slot after a local time. */
 export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
+  if (schedule.every === 'once') return schedule.at > local ? schedule.at : NO_SLOT_LEFT
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here > local ? here : moved(here, 0, 60)
@@ -74,6 +85,7 @@ export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
 
 /** The schedule's last slot at or before a local time. */
 export const slotAtOrBefore = (schedule: Schedule, local: Slot): Slot => {
+  if (schedule.every === 'once') return schedule.at <= local ? schedule.at : NO_SLOT_YET
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here <= local ? here : moved(here, 0, -60)

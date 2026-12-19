@@ -29,7 +29,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -285,6 +285,289 @@ describe('automations', () => {
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
   })
 
+  it.live('run once on their date and time, then are finished and never fire again; Run now still runs them', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    const once: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const automationId = yield* automations.make({ projectId, definition: once, on: true, actorId })
+      yield* tick('Automations.clock')
+      assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+      assert.strictEqual((yield* automations.read(automationId)).nextAt, '2026-10-21T08:00:00.000Z')
+
+      clock.set('2026-10-21T08:00:05Z')
+      const [ran] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude(ran, { cause: 'schedule', slot: '2026-10-21T09:00' })
+      const [task] = yield* sql<{ description: string }>`SELECT description FROM tasks WHERE id = ${ran?.taskId ?? ''}`
+      assert.include(task?.description, 'which runs once, on Wednesday 21 October at 9:00')
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished', pausedBy: null })
+      // A client reads it as paused by nobody, saying it is finished, with its run.
+      const view = yield* automations.read(automationId)
+      assert.deepInclude(view, { state: 'paused', finished: true, pausedBy: null, nextAt: null })
+      assert.strictEqual(view.runs.length, 1)
+      assert.deepInclude((yield* automations.list(projectId))[0], { finished: true, nextAt: null })
+
+      // Days on, nothing more of it; pausing it, or turning it on for a time gone, does nothing.
+      clock.set('2026-10-28T09:00:00Z')
+      yield* tick('Automations.clock')
+      yield* automations.pause(automationId, actorId)
+      assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, actorId)), { _tag: 'SchedulePassed' })
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+      assert.strictEqual((yield* occurrencesOf(automationId)).length, 1)
+      // The person runs it again, and it stays finished.
+      yield* automations.runNow(automationId, actorId)
+      const again = yield* until(occurrencesOf(automationId), (rows) => rows[1]?.state === 'made')
+      assert.strictEqual(again[1]?.cause, 'now')
+      // A change that gives it no other time leaves it finished.
+      yield* automations.change(automationId, { ...once, prompt: 'Write them again. [lead:finish] [lead:terse]' }, actorId)
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+      // Another time turns it on again, and it runs then.
+      const later: AutomationDefinition = { ...once, schedule: { every: 'once', at: '2026-10-29T09:00' } }
+      yield* automations.change(automationId, later, actorId)
+      assert.deepInclude(yield* automationRow(automationId), { state: 'on' })
+      assert.isUndefined((yield* automations.read(automationId)).finished)
+      clock.set('2026-10-29T09:00:05Z')
+      const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 3 && all[2]?.state === 'made')
+      assert.deepInclude(rows[2], { cause: 'schedule', slot: '2026-10-29T09:00' })
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('run one set once on waking within twelve hours, or say it was missed; either way it is finished', () => {
+    const clock = clockAt('2026-10-20T07:00:00Z')
+    const once = (name: string, late: 'once' | 'skip' = 'once'): AutomationDefinition => ({
+      ...NOTES,
+      name,
+      late,
+      schedule: { every: 'once', at: '2026-10-20T09:00' },
+    })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const projectId = yield* opened
+      const woke = yield* automations.make({ projectId, definition: once('Woke in time'), on: true, actorId })
+      const skips = yield* automations.make({ projectId, definition: once('Skips it', 'skip'), on: true, actorId })
+      // Asleep until 20:00 in London, eleven hours on.
+      clock.set('2026-10-20T19:00:00Z')
+      const [ran] = yield* until(occurrencesOf(woke), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude(ran, { slot: '2026-10-20T09:00' })
+      const [missed] = yield* until(occurrencesOf(skips), (rows) => rows.length === 1)
+      assert.deepInclude(missed, { state: 'missed', reason: 'Missed 9:00.' })
+      assert.deepInclude(yield* automationRow(woke), { state: 'finished' })
+      assert.deepInclude(yield* automationRow(skips), { state: 'finished' })
+      // Closed past its window: missed.
+      clock.set('2026-10-21T07:00:00Z')
+      const lateOne = yield* automations.make({
+        projectId,
+        definition: { ...once('Too late'), schedule: { every: 'once', at: '2026-10-21T09:00' } },
+        on: true,
+        actorId,
+      })
+      clock.set('2026-10-21T20:30:00Z')
+      const [past] = yield* until(occurrencesOf(lateOne), (rows) => rows.length === 1)
+      assert.deepInclude(past, { state: 'missed', taskId: null })
+      assert.deepInclude(yield* automationRow(lateOne), { state: 'finished' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('still run one set once whose time now reads as before it was turned on, as after the computer changed zones', () => {
+    const clock = clockAt('2026-10-21T07:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const definition: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+      const automationId = yield* automations.make({ projectId, definition, on: true, actorId })
+      yield* sql`UPDATE automations SET since = '2026-10-21T08:30:00.000Z' WHERE id = ${automationId}`
+      clock.set('2026-10-21T09:00:00Z')
+      const [ran] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude(ran, { slot: '2026-10-21T09:00' })
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('don’t fire a one-time slot for a definition the person changed or removed while its run was being checked', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    const once = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'once', at } })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const limits = yield* Limits
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const rescheduled = yield* automations.make({ projectId, definition: once('2026-10-21T09:00'), on: true, actorId })
+      // Between the clock reading its definition and recording its time, the checks of a run look at its agent: the person
+      // acts then, once.
+      const real = limits.standing
+      let acts: Effect.Effect<unknown, unknown> | null = null
+      limits.standing = ((input) => {
+        const act = acts
+        acts = null
+        return Effect.flatMap(act ?? Effect.void, () => real(input))
+      }) as typeof limits.standing
+      acts = automations.change(rescheduled, once('2026-10-21T15:00'), actorId)
+      clock.set('2026-10-21T08:00:05Z')
+      yield* tick('Automations.clock')
+      yield* tick('Automations.clock')
+      assert.deepStrictEqual(yield* occurrencesOf(rescheduled), [])
+      assert.deepInclude(yield* automationRow(rescheduled), { state: 'on' })
+      // Its new time comes, and it runs then, once.
+      clock.set('2026-10-21T14:00:05Z')
+      const [ran] = yield* until(occurrencesOf(rescheduled), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude(ran, { slot: '2026-10-21T15:00' })
+      assert.deepInclude(yield* automationRow(rescheduled), { state: 'finished' })
+
+      // Removed in that moment, nothing of it starts.
+      clock.set('2026-10-22T06:59:00Z')
+      const removed = yield* automations.make({ projectId, definition: once('2026-10-22T09:00'), on: true, actorId })
+      acts = automations.remove(removed, actorId)
+      clock.set('2026-10-22T08:00:05Z')
+      yield* tick('Automations.clock')
+      yield* tick('Automations.clock')
+      limits.standing = real
+      assert.deepStrictEqual(yield* occurrencesOf(removed), [])
+      assert.deepInclude(yield* automationRow(removed), { state: 'deleted' })
+      const [tasks] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM tasks`
+      assert.strictEqual(tasks?.count, 1)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('have their cards say finished by the time its occurrence is recorded, and after a stop in between', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = Effect.map(
+        sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+        (rows) => rows.map((row) => JSON.parse(row.content) as AutomationCard),
+      )
+      const definition: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+      const automationId = yield* automations.propose({ projectId, threadId, definition, actorId })
+      yield* automations.turnOn(automationId, actorId)
+      assert.deepInclude((yield* cards)[0], { state: 'on' })
+      clock.set('2026-10-21T08:00:05Z')
+      yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      const [done] = yield* cards
+      assert.deepInclude(done, { state: 'paused', finished: true, nextAt: null })
+
+      // A stop after the occurrence was recorded, before the cards followed: the next look finds the card where it was.
+      yield* sql`UPDATE automations SET state = 'on' WHERE id = ${automationId}`
+      yield* sql`UPDATE thread_items SET content = json_remove(json_set(content, '$.state', 'on', '$.nextAt', '2026-10-21T08:00:00.000Z'), '$.finished')
+        WHERE thread_id = ${threadId} AND kind = 'automation'`
+      assert.deepInclude((yield* cards)[0], { state: 'on' })
+      assert.isUndefined((yield* cards)[0]?.finished)
+      clock.set('2026-10-21T08:05:00Z')
+      yield* until(cards, (all) => all[0]?.finished === true)
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+      assert.strictEqual((yield* occurrencesOf(automationId)).length, 1)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('are finished by a skipped time too, saying why', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const projectId = yield* opened
+      const definition: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+      const automationId = yield* automations.make({ projectId, definition, on: true, actorId })
+      yield* automations.setAllPaused(true)
+      clock.set('2026-10-21T08:00:05Z')
+      const [skipped] = yield* until(occurrencesOf(automationId), (rows) => rows.length === 1)
+      assert.deepInclude(skipped, { state: 'skipped', reason: 'Every automation was paused.' })
+      assert.deepInclude(yield* automationRow(automationId), { state: 'finished' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('can’t be set to run once in the past: made, proposed, changed, turned on or undone to it', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    const once = (at: string): AutomationDefinition => ({ ...NOTES, schedule: { every: 'once', at } })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = Effect.map(
+        sql<{ id: string; content: string }>`
+          SELECT id, content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+        (rows) => rows.map((row) => ({ id: row.id, ...(JSON.parse(row.content) as AutomationCard) })),
+      )
+      const refused = <A>(effect: Effect.Effect<A, unknown>) =>
+        Effect.map(Effect.flip(effect), (error) => assert.deepInclude(error, { _tag: 'SchedulePassed' }))
+      // 11:00 in London: 10:00 today has passed.
+      yield* refused(automations.make({ projectId, definition: once('2026-10-21T10:00'), actorId }))
+      yield* refused(automations.make({ projectId, definition: once('2026-10-21T10:00'), on: true, actorId }))
+      yield* refused(automations.propose({ projectId, threadId, definition: once('2026-10-21T11:00'), actorId }))
+      const automationId = yield* automations.propose({ projectId, threadId, definition: once('2026-10-21T12:00'), actorId })
+      assert.strictEqual((yield* cards)[0]?.nextAt, '2026-10-21T11:00:00.000Z')
+      yield* refused(automations.change(automationId, once('2026-10-20T12:00'), actorId))
+      yield* refused(automations.changeFor({ automationId, threadId, definition: once('2026-10-20T12:00'), actorId }))
+      // Its time passes before the person turns it on: it says no next time, and can't be turned on, or asked to resume.
+      clock.set('2026-10-21T12:00:00Z')
+      assert.isNull((yield* automations.read(automationId)).nextAt)
+      yield* refused(automations.turnOn(automationId, actorId))
+      yield* refused(automations.ask({ automationId, threadId, what: 'resume' }))
+      // Its other words can still change, and given a time to come it turns on.
+      yield* automations.change(automationId, { ...once('2026-10-21T12:00'), name: 'Notes' }, actorId)
+      yield* automations.change(automationId, once('2026-10-22T09:00'), actorId)
+      yield* automations.turnOn(automationId, actorId)
+      assert.deepInclude(yield* automationRow(automationId), { state: 'on' })
+
+      // The coordinator moves it, and the person undoes that once the old time has gone: it isn't turned back on for then.
+      yield* automations.changeFor({ automationId, threadId, definition: once('2026-10-23T09:00'), actorId })
+      const moved = (yield* cards).at(-1)?.id ?? ''
+      clock.set('2026-10-22T12:00:00Z')
+      yield* refused(automations.undo(moved, actorId))
+      assert.deepInclude(yield* automationRow(automationId), { state: 'proposed' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('keep a finished one finished through the coordinator’s changes, and turn it on again only with the person', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    const once: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = Effect.map(
+        sql<{ id: string; content: string }>`
+          SELECT id, content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+        (rows) => rows.map((row) => ({ id: row.id, ...(JSON.parse(row.content) as AutomationCard) })),
+      )
+      const automationId = yield* automations.propose({ projectId, threadId, definition: once, actorId })
+      yield* automations.turnOn(automationId, actorId)
+      clock.set('2026-10-21T08:00:05Z')
+      yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      assert.deepInclude((yield* cards)[0], { state: 'paused', finished: true, nextAt: null })
+
+      // New words, the same time: it stays finished, and its card says so.
+      assert.deepStrictEqual(
+        yield* automations.changeFor({ automationId, threadId, definition: { ...once, prompt: 'Write more.' }, actorId }),
+        { again: false, finished: true },
+      )
+      assert.deepInclude((yield* cards).at(-1), { state: 'paused', finished: true })
+      // Another time: it waits for the person to turn it on.
+      const friday: AutomationDefinition = { ...once, schedule: { every: 'once', at: '2026-10-23T09:00' } }
+      assert.deepStrictEqual(yield* automations.changeFor({ automationId, threadId, definition: friday, actorId }), { again: true })
+      assert.deepInclude(yield* automationRow(automationId), { state: 'proposed' })
+      // Undone, it is finished again, with the time that has passed.
+      yield* automations.undo((yield* cards).at(-1)?.id ?? '', actorId)
+      const back = yield* automations.read(automationId)
+      assert.deepInclude(back, { state: 'paused', finished: true })
+      assert.deepInclude(back.definition, { schedule: once.schedule })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
   it.live('count no slot from before they were turned on, and run none while they are off', () => {
     const clock = clockAt('2026-10-21T08:30:00Z')
     return Effect.gen(function* () {
@@ -385,6 +668,73 @@ describe('automations', () => {
       clock.set('2026-10-23T08:00:05Z')
       yield* until(occurrencesOf(automationId), (rows) => rows.length === 4 && rows[3]?.state === 'made')
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('are proposed by the coordinator to run once, on a date and a time still to come', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const instance = yield* Instance
+      const queries = yield* Queries
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const coordinator: ToolAccess = { role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }
+      const propose = (when: object, name = 'Check the errors') =>
+        callTool(coordinator, 'propose_automation', {
+          name,
+          prompt: 'Check. [lead:finish] [lead:terse]',
+          when,
+          lead: { agent: 'codex' },
+          ends_in: 'nothing',
+        })
+
+      assert.match(
+        yield* propose({ once_on: '2026-10-22', at: '9:00' }),
+        /^Proposed the automation “Check the errors”, once, on Thursday 22 October at 9:00\./,
+      )
+      const [card] = (yield* queries.coordinator(projectId)).items.flatMap((item): ReadonlyArray<HeardAutomationCard> =>
+        item.kind === 'automation' ? [item.content] : [],
+      )
+      assert.deepStrictEqual(card?.definition.schedule, { every: 'once', at: '2026-10-22T09:00' })
+      assert.strictEqual(card?.nextAt, '2026-10-22T08:00:00.000Z')
+
+      // Gone by, a day there isn't, or said two ways at once.
+      assert.match(yield* propose({ once_on: '2026-10-21', at: '09:00' }, 'Past'), /That time has passed/)
+      assert.match(yield* propose({ once_on: '2026-02-29', at: '09:00' }, 'Bad'), /Say when as days and a time/)
+      assert.match(yield* propose({ once_on: '2026-10-22', at: '09:00', days: ['monday'] }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22', every_hour_at: 5 }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22' }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22', at: '25:00' }, 'Bad'), /Say when as/)
+      assert.match(yield* propose({ once_on: '2026-10-22', at: '9:7' }, 'Bad'), /Say when as/)
+
+      const automationId = card?.automationId ?? ''
+      assert.match(
+        yield* callTool(coordinator, 'change_automation', { automation: automationId, when: { once_on: '2026-10-20', at: '09:00' } }),
+        /That time has passed/,
+      )
+      // Its time gone by while the person didn't turn it on: nothing asks them to resume it.
+      clock.set('2026-10-23T10:00:00Z')
+      assert.match(yield* callTool(coordinator, 'resume_automation', { automation: automationId }), /That time has passed/)
+
+      // Run and done, it says so, and isn't resumed.
+      yield* automations.change(
+        automationId,
+        { ...(yield* automations.read(automationId)).definition, schedule: { every: 'once', at: '2026-10-23T12:00' } },
+        instance.personId,
+      )
+      yield* automations.turnOn(automationId, instance.personId)
+      clock.set('2026-10-23T11:00:05Z')
+      yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+      assert.match(
+        yield* callTool(coordinator, 'list_automations'),
+        /once, on Friday 23 October at 12:00, a task from its prompt; finished: its one time has come; last run made/,
+      )
+      assert.match(yield* callTool(coordinator, 'resume_automation', { automation: automationId }), /is finished: it runs once/)
+      assert.match(
+        yield* callTool(coordinator, 'change_automation', { automation: automationId, prompt: 'Check again.' }),
+        /It is finished, so nothing of it starts unless the person runs it again/,
+      )
+    }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
   })
 
   it.live(
@@ -1004,6 +1354,38 @@ describe('automations', () => {
         const [failed] = yield* until(occurrencesOf(made.off), (rows) => rows[0]?.state === 'failed')
         assert.strictEqual(failed?.reason, 'Althar stopped before its task started.')
       }).pipe(Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))))
+    })
+  })
+
+  it.live('start the one run of a finished one that Althar stopped before its task was made, once it is back', () => {
+    const clock = clockAt('2026-10-21T07:00:00Z')
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-automations-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const automationId = yield* Effect.gen(function* () {
+        const automations = yield* Automations
+        const sql = yield* SqlClient.SqlClient
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* opened
+        const definition: AutomationDefinition = { ...NOTES, schedule: { every: 'once', at: '2026-10-21T09:00' } }
+        const automationId = yield* automations.make({ projectId, definition, actorId })
+        // As it stands once its time is recorded: finished, its run still starting.
+        yield* sql`UPDATE automations SET state = 'finished' WHERE id = ${automationId}`
+        yield* sql`INSERT INTO automation_occurrences ${sql.insert({
+          id: `occ_${'0'.repeat(31)}3`,
+          projectId,
+          automationId,
+          definition: 1,
+          cause: 'schedule',
+          slot: '2026-10-21T09:00',
+          state: 'starting',
+          dueAt: '2026-10-21T08:00:00.000Z',
+          firedAt: '2026-10-21T08:00:01.000Z',
+        })}`
+        return automationId
+      }).pipe(Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))))
+      yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made').pipe(
+        Effect.provide(clock.on(runtime(database, {}, { automations: clock.options }))),
+      )
     })
   })
 

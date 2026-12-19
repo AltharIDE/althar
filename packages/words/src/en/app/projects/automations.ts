@@ -32,6 +32,11 @@ const automationWords = {
   paused: 'Paused',
   allPaused: 'All paused',
   on: 'On',
+  /* One that ran once, its time come. */
+  finished: 'Finished',
+  runAgain: 'Run again',
+  holdsFinished: 'Finished: this holds only for a run you start.',
+  passed: 'That time has passed. Pick another to turn it on.',
   runningSince: (when: string) => `Running since ${when}`,
   /** When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00. */
   nextAt: (when: DayAhead, time: string) => `${dayAhead(when)} at ${time}`,

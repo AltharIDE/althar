@@ -62,6 +62,8 @@ export type AutomationPageProps = RootProps<
     statusTone: 'on' | 'off' | 'yours'
     tone: AutomationTone
     paused: boolean
+    /** It ran once, and is done: its chip shows a check. Without onSwitch, it has no switch. */
+    finished?: boolean
     /** Not turned on yet: Try it once now (once it is made) and Turn on, in place of Run now and the switch. */
     proposed: boolean
     on: boolean
@@ -253,6 +255,7 @@ export function AutomationPage({
   statusTone,
   tone,
   paused,
+  finished = false,
   proposed,
   on,
   onSwitch,
@@ -400,7 +403,7 @@ export function AutomationPage({
       </div>
       <div className={p.column}>
         <header className={p.head}>
-          <AutomationChip tone={tone} paused={paused} size={44} />
+          <AutomationChip tone={tone} paused={paused} finished={finished} size={44} />
           <div className={p.headWords}>
             <Name
               name={name}

@@ -76,6 +76,7 @@ export const general = {
     /** `free` and `needed` are sizes in bytes. */
     noRoom: (free: number, needed: number) =>
       `The disk where task folders go has ${size(free)} free, and this task’s folder needs about ${size(needed)}. Free some space there, then try again.`,
+    schedulePassed: 'That time has passed. Pick one still to come.',
     sessionRunning: 'An agent is already working on this task.',
     noSession: 'The task isn’t running.',
     retryRefused: 'There is no failed turn or lost connection to try again.',

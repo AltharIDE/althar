@@ -6,6 +6,8 @@ import {
   lastCome,
   localOf,
   MOST_STAGGER,
+  NO_SLOT_LEFT,
+  NO_SLOT_YET,
   nextToCome,
   slotAfter,
   slotAtOrBefore,
@@ -110,5 +112,35 @@ describe('slots', () => {
     assert.isAtMost(a, Duration.toMillis(MOST_STAGGER))
     const spread = new Set(Array.from({ length: 40 }, (_, i) => staggerOf(`auto_${String(i).padStart(32, '0')}`)))
     assert.isAbove(spread.size, 10)
+  })
+
+  it('gives one that runs once its one slot: none before its time, none after, and twelve hours to be late by', () => {
+    const once: Schedule = { every: 'once', at: '2026-10-21T09:00' }
+    assert.strictEqual(slotAfter(once, '2026-10-21T08:59'), '2026-10-21T09:00')
+    assert.strictEqual(slotAfter(once, '2026-10-21T09:00'), NO_SLOT_LEFT)
+    assert.strictEqual(slotAtOrBefore(once, '2026-10-21T08:59'), NO_SLOT_YET)
+    assert.strictEqual(slotAtOrBefore(once, '2026-10-21T09:00'), '2026-10-21T09:00')
+    // 9:00 in London is 8:00 UTC, and its stagger after it.
+    const stagger = 3 * 60_000
+    assert.strictEqual(lastCome(once, utc('2026-10-21T08:02'), LONDON, stagger), NO_SLOT_YET)
+    assert.strictEqual(nextToCome(once, utc('2026-10-21T08:02'), LONDON, stagger), '2026-10-21T09:00')
+    assert.strictEqual(lastCome(once, utc('2026-10-21T08:03'), LONDON, stagger), '2026-10-21T09:00')
+    assert.strictEqual(nextToCome(once, utc('2026-10-21T08:03'), LONDON, stagger), NO_SLOT_LEFT)
+    // Weeks on, it is still the one that came.
+    assert.strictEqual(lastCome(once, utc('2026-12-01T00:00'), LONDON), '2026-10-21T09:00')
+    assert.strictEqual(nextToCome(once, utc('2026-12-01T00:00'), LONDON), NO_SLOT_LEFT)
+    // The stand-ins come before and after every slot there is.
+    assert.isBelow(instantOf(NO_SLOT_YET, LONDON), utc('2000-01-01T00:00'))
+    assert.isAbove(instantOf(NO_SLOT_LEFT, LONDON), utc('2026-12-01T00:00'))
+    assert.strictEqual(windowOf(once, '2026-10-21T09:00', LONDON), 12 * HOUR)
+  })
+
+  it('brings one that runs once through a clock change: a time skipped comes an hour later, one repeated the first time', () => {
+    const skipped: Schedule = { every: 'once', at: '2026-03-29T01:30' }
+    assert.strictEqual(lastCome(skipped, utc('2026-03-29T01:29'), LONDON), NO_SLOT_YET)
+    assert.strictEqual(lastCome(skipped, utc('2026-03-29T01:30'), LONDON), '2026-03-29T01:30')
+    const repeated: Schedule = { every: 'once', at: '2026-10-25T01:30' }
+    assert.strictEqual(lastCome(repeated, utc('2026-10-25T00:30'), LONDON), '2026-10-25T01:30')
+    assert.strictEqual(nextToCome(repeated, utc('2026-10-25T01:29'), LONDON), NO_SLOT_LEFT)
   })
 })

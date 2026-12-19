@@ -15,6 +15,7 @@ import {
   AutomationCard,
   type AutomationCardProps,
   AutomationNote,
+  type AutomationOnce,
   type AutomationPick,
   type AutomationTime,
 } from './AutomationCard'
@@ -76,9 +77,16 @@ function Card(props: Partial<AutomationCardProps>) {
   const [reviewOn, setReviewOn] = useState(props.review?.on ?? false)
   const [prompt, setPrompt] = useState(props.prompt ?? PROMPT)
   const [time, setTime] = useState<AutomationTime>({ days: [1, 2, 3, 4, 5], at: '09:00' })
+  const [once, setOnce] = useState<AutomationOnce>({ date: '2099-12-04', at: '09:00' })
   const own = WHEN.some((option) => option.value === when)
     ? WHEN
-    : [...WHEN, { value: when, label: `Every ${time.days.length} days at ${time.at}` }]
+    : [
+        ...WHEN,
+        {
+          value: when,
+          label: when === 'once' ? `Once, on ${once.date} at ${once.at}` : `Every ${time.days.length} days at ${time.at}`,
+        },
+      ]
   return (
     <AutomationCard
       name="Nightly bump"
@@ -90,6 +98,11 @@ function Card(props: Partial<AutomationCardProps>) {
       onTimeChange={(chosen) => {
         setTime(chosen)
         setWhen('own')
+      }}
+      once={once}
+      onOnceChange={(chosen) => {
+        setOnce(chosen)
+        setWhen('once')
       }}
       ends={ENDS}
       limits={LIMITS}
@@ -210,6 +223,59 @@ export const AnotherTime: Story = {
     await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Another time…' }))
     await userEvent.click(await c.findByRole('button', { name: 'Cancel' }))
     await expect(c.queryByRole('group', { name: 'Days' })).toBeNull()
+  },
+}
+
+/** Once…: a date and a time for one run, in place under When. Done takes neither a missing one nor a time gone by. */
+export const Once: Story = {
+  render: () => <Card />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: /Every night at 2:00/ }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Once…' }))
+    const date = await c.findByLabelText('Date')
+    await waitFor(() => expect(date).toHaveFocus())
+    await userEvent.clear(date)
+    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await expect(c.getByText('Set a date first')).toBeInTheDocument()
+    await userEvent.type(date, '2020-01-03')
+    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await expect(c.getByText('That time has passed')).toBeInTheDocument()
+    await userEvent.clear(date)
+    await userEvent.type(date, '2099-12-04')
+    await userEvent.clear(c.getByLabelText('Time'))
+    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await expect(c.getByText('Set a time first')).toBeInTheDocument()
+    await expect(c.getByLabelText('Time')).toHaveFocus()
+    await userEvent.type(c.getByLabelText('Time'), '01:00')
+    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(c.getByRole('button', { name: /Once, on 2099-12-04 at 01:00/ })).toBeInTheDocument())
+    // Escape leaves it as it was.
+    await userEvent.click(c.getByRole('button', { name: /Once, on/ }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Once…' }))
+    await c.findByLabelText('Date')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(c.queryByLabelText('Date')).toBeNull())
+  },
+}
+
+/** One that was to run once, its time gone by before it was turned on: said under When, with nothing to turn on. */
+export const OnceTimePassed: Story = {
+  render: (args) => (
+    <AutomationCard
+      {...args}
+      when={[...WHEN, { value: 'once', label: 'Once, on Friday 4 December at 9:00' }]}
+      whenValue="once"
+      whenNote="That time has passed. Pick another to turn it on."
+      picker={() => 'Claude Opus 5'}
+      review={{ on: false }}
+      limits={LIMITS}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('That time has passed. Pick another to turn it on.')).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: 'Turn on' })).toBeNull()
   },
 }
 
@@ -350,6 +416,7 @@ export const Folded: Story = {
       <AutomationNote name="Nightly bump" state="paused" onOpen={fn()} onTurnOn={fn()} />
       <AutomationNote name="Weekly polish" state="deleted" onOpen={fn()} />
       <AutomationNote name="Flaky sweep" state="on" />
+      <AutomationNote name="Error rate check" state="finished" onOpen={fn()} />
     </>
   ),
   play: async ({ canvasElement }) => {
@@ -358,7 +425,8 @@ export const Folded: Story = {
     await expect(c.getByText('is paused.')).toBeInTheDocument()
     await expect(c.getByText('was deleted.')).toBeInTheDocument()
     await expect(c.getByText('is on.')).toBeInTheDocument()
-    await expect(c.getAllByRole('button', { name: 'Open in Automations' })).toHaveLength(2)
+    await expect(c.getByText('is finished.')).toBeInTheDocument()
+    await expect(c.getAllByRole('button', { name: 'Open in Automations' })).toHaveLength(3)
     await expect(c.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Turn on' })).toBeInTheDocument()
   },
