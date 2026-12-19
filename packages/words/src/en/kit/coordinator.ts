@@ -65,6 +65,23 @@ interface AutomationCardText {
   /** The When menu's last item: days and a time of the person's own. */
   another: string
   days: string
+  /** The When menu's other last item: a day of the month, or the nth weekday of it, and a time. */
+  monthly: string
+  /** Monthly's two ways to say the day, its pickers' names, and "at" between them and the time. */
+  byDay: string
+  byWeekday: string
+  monthBy: string
+  monthDay: string
+  monthNth: string
+  monthWeekday: string
+  /** Day 1 to 31 as a month's day picker says it ("1st", "22nd"), and -1 as "Last day". */
+  dayOfMonth: (day: number) => string
+  /** The nth weekday's choices, in order: first to fourth, then last. */
+  nths: readonly string[]
+  /** A day some months don't have, said where it is chosen and on the card that sets it. */
+  shortMonth: (day: number) => string
+  /** Under the time, where Done is pressed with none. */
+  noTime: string
   /** Each day's toggle, from Monday, and its whole name. */
   dayShort: readonly string[]
   dayNames: readonly string[]
@@ -115,6 +132,22 @@ const automationCard: AutomationCardText = {
   endsMenu: 'What each run ends in',
   another: 'Another time…',
   days: 'Days',
+  monthly: 'Monthly…',
+  byDay: 'Day of the month',
+  byWeekday: 'Weekday',
+  monthBy: 'Which day of the month',
+  monthDay: 'Day of the month',
+  monthNth: 'Which weekday of the month',
+  monthWeekday: 'Weekday',
+  dayOfMonth: (day) => {
+    if (day === -1) return 'Last day'
+    const tail = day % 100
+    const suffix = tail >= 11 && tail <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] ?? 'th')
+    return `${day}${suffix}`
+  },
+  nths: ['First', 'Second', 'Third', 'Fourth', 'Last'],
+  shortMonth: (day) => `A month without a ${day}${day === 31 ? 'st' : 'th'} runs on its last day.`,
+  noTime: 'Set a time first',
   dayShort: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   dayNames: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
   at: 'at',

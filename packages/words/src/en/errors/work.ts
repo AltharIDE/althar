@@ -497,6 +497,20 @@ export const work = {
     everyHour: 'Every hour',
     /** `minute` is two digits: 05. */
     everyHourAt: (minute: string) => `Every hour at :${minute}`,
+    /** Monthly, on the day `on` says (the 1st, the last day, the first Monday) at a time of day: Monthly, on the 1st at 9:00. */
+    monthly: (on: string, time: string) => `Monthly, on ${on} at ${time}`,
+    /** A day of the month as a number says it: 1st, 2nd, 3rd, 11th, 22nd. */
+    ordinal: (n: number) => {
+      const tail = n % 100
+      const suffix = tail >= 11 && tail <= 13 ? 'th' : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th')
+      return `${n}${suffix}`
+    },
+    theDay: (ordinal: string) => `the ${ordinal}`,
+    theLastDay: 'the last day',
+    /** The nth weekday of a month, `nth` one of the below and `day` a weekday's name: the first Monday. */
+    theNth: (nth: string, day: string) => `the ${nth} ${day}`,
+    /** Which of a month's weekdays: the 1st to the 4th, and the last (-1). */
+    nths: { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' },
     /** `when` is one of the above, `time` a time of day: Every weekday at 9:00. */
     at: (when: string, time: string) => `${when} at ${time}`,
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
