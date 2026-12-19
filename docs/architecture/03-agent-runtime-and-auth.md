@@ -122,6 +122,7 @@ interface AgentSession {
   options: Effect<ConfigOption[]> // as last reported: mode, model, effort
   mode: Effect<string>
   prompt(text: string): Stream<SessionEvent, Failure | TurnInProgress> // one turn, ending with TurnEnded
+  steer(text: string): Effect<boolean, Failure> // said in the turn running, where the agent takes it; false otherwise
   events: Stream<SessionEvent> // what the agent says between turns
   cancel: Effect<void, Failure>
   interrupt: Effect<void, Failure> // cancel, and wait for the turn to end
@@ -156,8 +157,15 @@ What it guarantees:
   no form elicitation, so the agent is offered no way to ask.
 - **Nothing is dropped.** An update this version doesn't know is an `Other`
   event with its raw payload.
+- **Steering goes only into a turn of Althar's.** `steer` sends
+  `_session/steering` where the agent advertises it, asking it never to start
+  a turn of its own with the words (`idleBehavior: promptRequired`), and is
+  true only once the agent says it took them. Where the agent's entry says it
+  steers (`strategy.steers`), the runtime says what the person sends now in
+  the turn running rather than stopping it
+  ([agents](../decisions/agents.md#steering-a-turn)).
 
-Not built yet: loading a session, account status side channels, and steering.
+Not built yet: loading a session and account status side channels.
 
 The adapter reports, rather than fakes, capabilities:
 
@@ -220,8 +228,10 @@ September 2026 it covers:
 It does not cover:
 
 - usage limits and quotas, which the protocol leaves to a future proposal;
-- steering a turn in progress, so interrupt-and-continue is a cancel followed
-  by a new prompt ([01](01-concepts-and-project-model.md));
+- steering a turn in progress. Claude Code's adapter takes it as an extension,
+  `_session/steering`, which Althar uses; for every other agent
+  interrupt-and-continue is a cancel followed by a new prompt
+  ([01](01-concepts-and-project-model.md));
 - moving history between agents: a session can only be loaded by the agent
   that created it.
 

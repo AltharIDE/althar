@@ -41,7 +41,9 @@ import type { Starting } from './turns/times'
  *
  * Input is accepted into the thread's queue first, durably, and delivered
  * after (docs/architecture/01): `after_current` waits for the turn running,
- * `interrupt_and_continue` stops it; the whole queued burst keeps its order.
+ * `interrupt_and_continue` stops it, or, where its agent takes words into a
+ * turn, is said in it (turns/steering.ts); the whole queued burst keeps its
+ * order.
  */
 
 export type Disposition = 'after_current' | 'interrupt_and_continue'
@@ -389,6 +391,11 @@ export interface Running {
    * moment there is nothing for an interrupt to stop.
    */
   promptSent: Deferred.Deferred<void> | null
+  /**
+   * The turn running, while what is sent now may be said in it (`turns/steering.ts`): what was, given with its delivery,
+   * goes back to wait wherever the turn's own input goes back. None between turns, nor in a compaction.
+   */
+  steered?: SteeredTurn | undefined
   goalRoundTurn?: string | undefined
   stopping: boolean
   /** The first stop intent survives a crash during cancellation and cannot be replaced by shutdown. */
@@ -781,6 +788,17 @@ export const asTold = (definition: AgentDefinition, prompt: string): string =>
 /** What the thread says once the person stopped an agent's turn. */
 export const INTERRUPTED = 'Interrupted by you.'
 
+/** A turn running that what is sent now may be said in (`Running.steered`). */
+export interface SteeredTurn {
+  readonly turnId: string
+  /** What was said in it, in the order said, as the turn's own input is read where it goes back. */
+  readonly inputs: Array<{ readonly id: string; readonly state: string; readonly author: string; readonly senderKind: string }>
+  /** It carries what the person said in the thread: where it began is kept for Ship (`personsTurn`). */
+  persons: boolean
+  /** Something was said in it since the agent last spoke: what it says next goes after it, as the thread shows it. */
+  split: boolean
+}
+
 /** What the thread says once an agent compacted its context: from how full to how full, where it said both. */
 export const compactedWords = (name: string, before: { readonly used: number } | null, after: { readonly used: number } | null) => {
   const span = compactedSpan(before, after)
@@ -839,6 +857,16 @@ export const promptFor = (
   if (brief === undefined) return said.join('\n\n')
   return [brief.text, ...(parts.length === 0 ? [brief.closing] : said)].join('\n\n')
 }
+
+/**
+ * What the agent is told in the turn it is at, of what was sent now (`turns/steering.ts`): each input as a turn says it,
+ * with word that it comes as the agent works, so it takes it in and goes on rather than starting over.
+ */
+export const steeredFor = (inputs: Parameters<typeof promptFor>[0]) =>
+  `The person says this as you work:\n\n${promptFor(
+    inputs.map((input) => ({ ...input, disposition: 'after_current' })),
+    undefined,
+  )}\n\nTake it into account, and carry on with the task.`
 
 /** What a lead's brief says of the images and files the person sent with what they asked for: that they come with it, or that some couldn't. */
 export const sentWithWords = (sent: {
