@@ -24,6 +24,7 @@ import { Duration, Effect, Exit, Fiber, Scope } from 'effect'
 
 import { mirrorCanvases, readHomeCanvases } from '../../../src/api/workerWorkspace/canvasMirror'
 import { workerExecution, type WorkerLedger } from '../../../src/api/workerWorkspace/execution'
+import { heldCommits } from '../../../src/api/workerWorkspace/workerFolder'
 import { type WorkerOpening, WorkerPushFailed, type WorkerSetAside } from '../../../src/store/plans/workerExecution'
 import { repository, until } from '../../support/support'
 
@@ -759,7 +760,9 @@ it.live(
       service.kept!.lost(workerId, runId!)
       assert.strictEqual(lost.size, 0)
       const bringing = yield* Effect.promise(() => Promise.resolve(pending))
-      assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head }])
+      assert.deepStrictEqual(bringing?.asked, [
+        { folderId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head, holds: yield* heldCommits(worktree) },
+      ])
       assert.isUndefined(bringing?.canvases)
       // The task opening there again meanwhile waits for them: its lead starts from all its work.
       const runs = worker.asked.runs.length
@@ -815,7 +818,9 @@ it.live('keeps a task’s last changes on its worker where they don’t all come
     // Asked for again, as the worker comes back: this time they come.
     const change = changeOf(worktree, '# Meridian\nAt last.\n')
     const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(again?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(again?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nAt last.\n')
     assert.isUndefined(service.behind!(worktree))
@@ -868,7 +873,9 @@ it.live('asks from where a sync the workspace was taking in as it went got to', 
       () => ledger,
     )
     const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: synced.tree, baseHead: base.head }])
+    assert.deepStrictEqual(bringing?.asked, [
+      { folderId: '', directory: '', baseTree: synced.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     // What the worker did after that comes back on it.
     const change = changeOf(worktree, '# Meridian\nSynced, then more.\n', synced.tree)
     assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
@@ -893,7 +900,9 @@ it.live('doesn’t take a sync refused before it wrote, or an edit here since, f
     )
     const bringing = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
     // Asked from what the workspace last took: the worker's changes since then all come.
-    assert.deepStrictEqual(bringing?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(bringing?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     const change = changeOf(worktree, '# Meridian\nSynced, then more.\n')
     assert.isTrue(yield* Effect.promise(() => bringing!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     // Not over the person's edit: beside it, whole.
@@ -928,7 +937,9 @@ it.live('keeps a task’s last changes on its worker, not beside its checkout, w
     assert.throws(() => execFileSync('git', ['rev-parse', '--verify', `refs/althar/kept/${runId}`], { cwd: worktree, stdio: 'pipe' }))
     // Not settled: asked for again, from where it was.
     const again = yield* Effect.promise(() => Promise.resolve(service.kept!.bringBack!(workerId, runId)))
-    assert.deepStrictEqual(again?.asked, [{ folderId: '', directory: '', baseTree: base.tree, baseHead: base.head }])
+    assert.deepStrictEqual(again?.asked, [
+      { folderId: '', directory: '', baseTree: base.tree, baseHead: base.head, holds: yield* heldCommits(worktree) },
+    ])
     assert.isTrue(yield* Effect.promise(() => again!.take({ kind: 'whole', checkouts: [broughtOf(change)] })))
     assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the worker.\n')
   }),

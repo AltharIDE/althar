@@ -47,7 +47,7 @@ use crate::{
     agent_slots::{AgentSlots, Connection, gone},
     agent_teardown::{COMPOSE, forget_teardown, keep_teardown, stack_of, tear_down},
     agent_tools::forward_tools,
-    agent_workspace::{WorkspaceTransfer, workspace_patch},
+    agent_workspace::{HomeHolds, WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
     cleanup::{forget_run, holds_folder, let_go_task_folders, remove_task_folder, task_folder},
@@ -1388,6 +1388,10 @@ async fn send_snapshot(
                     &request.base_head,
                     request.capture_index,
                     limits,
+                    HomeHolds {
+                        commits: &request.holds,
+                        patch_from_head: request.patch_from_head,
+                    },
                 )
                 .await?
             }
@@ -1463,6 +1467,7 @@ async fn send_snapshot(
             index,
             unavailable: false,
             problem: String::new(),
+            patch_from_head: checkpoint.from_head,
         }),
     )
     .await?;
@@ -1962,6 +1967,8 @@ async fn send_home(
             base_head: asked.base_head.clone(),
             workspace_id: asked.workspace_id.clone(),
             capture_index: false,
+            holds: asked.holds.clone(),
+            patch_from_head: asked.patch_from_head,
         };
         let sent = send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits);
         slot.alongside(sent).await??;

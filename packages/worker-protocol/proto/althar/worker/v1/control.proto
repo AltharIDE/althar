@@ -690,6 +690,9 @@ message AgentReconcileCheckout {
   string directory = 2;
   string base_tree = 3;
   string base_head = 4;
+  // As a snapshot asks them (AgentSnapshotRequest).
+  repeated string holds = 5;
+  bool patch_from_head = 6;
 }
 
 message AgentRunExit {
@@ -829,6 +832,18 @@ message AgentSnapshotRequest {
   // Either the task repository ID or an active helper's scoped command ID.
   string workspace_id = 4;
   bool capture_index = 5;
+  // Commits the home holds, with all their history, such as its copy of the
+  // project's default branch: the worker leaves them out of the commits it
+  // sends, so a branch that merged that history in brings home only what the
+  // home lacks. One the worker doesn't hold it passes over; where the home
+  // holds its head already, it sends no commits at all. An older home names
+  // none, and takes all since base_head.
+  repeated string holds = 6;
+  // The home takes the patch of the files against the tree of the head it is
+  // sent, where that head is a new commit (AgentSnapshotResult.patch_from_head):
+  // what the commits carry doesn't come again in the patch. An older home
+  // takes it against base_tree.
+  bool patch_from_head = 7;
 }
 
 // A Git binary patch against the requested tree. The home verifies its own
@@ -846,6 +861,10 @@ message AgentSnapshotResult {
   AgentSnapshotIndex index = 10;
   // Where it is unavailable: why, in words to show, such as what is too large.
   string problem = 11;
+  // Its patch of the files is against its head's tree, as the home asked
+  // (patch_from_head), not against base_tree. The staged patch is against
+  // base_tree still. An older worker always sends it against base_tree.
+  bool patch_from_head = 12;
 }
 
 message AgentSnapshotIndex {

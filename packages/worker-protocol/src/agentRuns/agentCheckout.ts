@@ -49,6 +49,24 @@ export interface WorkerCheckout {
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
 
+/** The most commits a workspace names as holding as it asks for a checkpoint (apps/worker's agent_workspace.rs, `MOST_HELD`). */
+export const MOST_HELD = 64
+
+/**
+ * Of the commits a workspace holds, those it names as it asks a worker for a checkpoint against `baseHead`: commits of
+ * the same kind, at most `MOST_HELD`. The worker leaves them and their history out of the commits it sends, so a branch
+ * that merged the project's main in brings home only what the workspace lacks (`AgentSnapshotRequest.holds`).
+ */
+export const heldFor = (holds: ReadonlyArray<string> | undefined, baseHead: string): Array<string> =>
+  [...new Set(holds ?? [])].filter((commit) => gitObjectId.test(commit) && commit.length === baseHead.length).slice(0, MOST_HELD)
+
+/**
+ * Whether a checkpoint's commits agree with its head: none where its head is its base's, and some where it's new, but
+ * where the workspace named commits it holds, one of which the head may be, or be in the history of.
+ */
+export const commitsAgree = (head: string, baseHead: string, commitsSize: number, holds: boolean): boolean =>
+  head === baseHead ? commitsSize === 0 : commitsSize > 0 || holds
+
 /** The most commits a workspace names it has of a kept folder's work (apps/worker's agent_workspace.rs, `KNOWN_MOST`). */
 export const KNOWN_MOST = 16
 
