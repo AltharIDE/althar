@@ -17,10 +17,20 @@ import { startAttention } from '../../../src/main/attention/attention'
 const electron = vi.hoisted(() => ({
   shown: [] as Array<{ title: string; body: string }>,
   badge: [] as Array<number>,
+  /* What main answers a window on each channel, and what it tells every window. */
+  answers: new Map<string, () => unknown>(),
+  told: [] as Array<[string, ...Array<unknown>]>,
+  blocked: [] as Array<string>,
 }))
 vi.mock('electron', () => ({
   app: { setBadgeCount: (count: number) => void electron.badge.push(count) },
-  BrowserWindow: { getFocusedWindow: () => null },
+  BrowserWindow: {
+    getFocusedWindow: () => null,
+    getAllWindows: () => [
+      { isDestroyed: () => false, webContents: { send: (...said: [string, ...Array<unknown>]) => void electron.told.push(said) } },
+    ],
+  },
+  ipcMain: { handle: (channel: string, answer: () => unknown) => void electron.answers.set(channel, answer) },
   Notification: class {
     static isSupported = () => true
     constructor(readonly options: { title: string; body: string }) {}
@@ -31,15 +41,24 @@ vi.mock('electron', () => ({
     }
   },
   powerMonitor: { isOnBatteryPower: () => false, on: () => undefined },
-  powerSaveBlocker: { start: () => 1, stop: () => undefined },
+  powerSaveBlocker: { start: (type: string) => electron.blocked.push(type), stop: () => undefined },
 }))
+/* The session's bus, which a test of the Flatpak's hold says is missing. */
+const bus = vi.hoisted(() => ({ connect: vi.fn() }))
+vi.mock(import('../../../src/main/system/sessionBus'), async (actual) => ({ ...(await actual()), connectSessionBus: bus.connect }))
 
 afterEach(() => {
   electron.shown.length = 0
   electron.badge.length = 0
+  electron.answers.clear()
+  electron.told.length = 0
+  electron.blocked.length = 0
+  bus.connect.mockReset()
 })
 
-const attention = () =>
+const logs = () => ({ info: vi.fn(), warn: vi.fn() })
+
+const attention = (flatpak = false, log = logs()) =>
   startAttention({
     preferences: { now: () => ({ ...DEFAULT_PREFERENCES, notifyCalls: true, badge: true }) },
     workspaceOf: () => 'local',
@@ -48,6 +67,8 @@ const attention = () =>
     workspaceName: (workspaceId) => (workspaceId === 'home_1' ? 'studio' : undefined),
     working: vi.fn(),
     waiting: vi.fn(),
+    flatpak,
+    logs: log,
   })
 
 type Nudge = Extract<AttentionEvent, { _tag: 'Nudge' }>
@@ -95,5 +116,28 @@ describe('what needs the person, outside the window', () => {
     expect(heard.waiting()).toBe(5)
     heard.workspaceGone('home_1')
     expect(electron.badge.at(-1)).toBe(2)
+  })
+})
+
+describe('keeping this computer awake while work runs', () => {
+  it('holds by the system’s app-suspension blocker outside a Flatpak, and never asks the session bus', () => {
+    const heard = attention()
+    heard.wants({ ...DEFAULT_PREFERENCES, keepAwake: true })
+    heard.heard({ _tag: 'Working', working: true })
+    expect(electron.blocked).toEqual(['prevent-app-suspension'])
+    expect(bus.connect).not.toHaveBeenCalled()
+    expect(electron.answers.get('althar:awake-refused')?.()).toBe(false)
+  })
+
+  it('in a Flatpak holds through the Inhibit portal; where it can’t, tells every window and the log, and answers so', async () => {
+    bus.connect.mockRejectedValue(new Error('No session bus to connect to'))
+    const log = logs()
+    const heard = attention(true, log)
+    heard.wants({ ...DEFAULT_PREFERENCES, keepAwake: true })
+    heard.heard({ _tag: 'Working', working: true })
+    expect(electron.blocked).toEqual([])
+    await vi.waitFor(() => expect(electron.told).toEqual([['althar:awake-refused', true]]))
+    expect(log.warn).toHaveBeenCalledExactlyOnceWith('This computer can’t be kept awake', { why: 'No session bus to connect to' })
+    expect(electron.answers.get('althar:awake-refused')?.()).toBe(true)
   })
 })

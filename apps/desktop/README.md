@@ -172,6 +172,12 @@ GPU and the keyring. What the Flatpak reaches and what it does not is in
   `/run/user/<uid>/doc/<id>`).
 - The Flatpak keeps its own profile (`~/.var/app/dev.althar.app/data/althar`)
   with worktrees beside it, separate from the CLI's.
+- Keep awake holds the session through the desktop's Inhibit portal, which
+  needs no permission; Electron's own blocker can't reach the desktop from
+  the sandbox. To check it, run a task with the setting on: KDE's power menu
+  names Althar and "Work is running", GNOME's `gnome-session-inhibit --list`
+  does, and `systemd-inhibit --list` shows the hold where the desktop passes
+  it on to logind (gnome-session's "user session inhibited").
 
 ### The packaged app
 

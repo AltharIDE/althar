@@ -8,4 +8,8 @@ export const attention = {
      */
     fromHome: (home: string | undefined, title: string) => `${home ?? 'Another computer'}: ${title}`,
   },
+  awake: {
+    /** Why Althar keeps the computer from sleeping, where the desktop lists what does (its power menu, or what it asks about at logout). */
+    reason: 'Work is running',
+  },
 }
