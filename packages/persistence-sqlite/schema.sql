@@ -243,6 +243,7 @@ CREATE TABLE automation_occurrences (
   fired_at TEXT NOT NULL CHECK (fired_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   ended_at TEXT CHECK (ended_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  head TEXT,
   UNIQUE (id, project_id),
   FOREIGN KEY (automation_id, project_id) REFERENCES automations (id, project_id),
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),

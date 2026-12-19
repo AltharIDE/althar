@@ -698,7 +698,9 @@ version waits on either.
    review automation that runs as pull requests come in, a review of each
    one opened, or asking the person's review, after it was turned on; what
    was open before kept, and reviewed only by Run now; a listing the network
-   stopped waited out, one the host refused said once an hour. Each such
+   stopped waited out, one the host refused said once an hour; and, where
+   it is asked, a pull request it reviewed reviewed again at a new head once
+   its last review is over, told what that one saw. Each such
    automation lists on its own, every five minutes, with the listing a
    review at a time reads: not yet one poller a repository shared by every
    automation, and its ETags are still in memory. **Still to build of it:**

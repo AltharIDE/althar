@@ -17,7 +17,15 @@ import { usePreferences } from '../../shared/window/usePreferences'
 import { useNow } from '../../shared/words/time'
 import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { AutomationCardOf } from './AutomationCardOf'
-import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
+import {
+  type AutomationModel,
+  type AutomationsModel,
+  reviewOptions,
+  reviewWork,
+  useAutomation,
+  useAutomations,
+  useNewAutomation,
+} from './useAutomations'
 import {
   activeRun,
   comesIn,
@@ -102,7 +110,14 @@ const limitsOf = (
           value: definition.work.reviewRequested ? 'requested' : 'all',
           options: REVIEW_SCOPE,
           onChange: (value: string) =>
-            change({ ...definition, work: value === 'requested' ? { kind: 'review', reviewRequested: true } : { kind: 'review' } }),
+            change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), requested: value === 'requested' }) }),
+        },
+        {
+          id: 'newPushes',
+          kind: 'switch' as const,
+          title: automationText.newPushes,
+          on: definition.work.newPushes === true,
+          onChange: (on: boolean) => change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), pushes: on }) }),
         },
       ]
     : []),

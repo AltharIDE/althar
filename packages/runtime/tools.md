@@ -1078,6 +1078,10 @@ Changes one of the project's automations, by its id or its name, as the person a
       "type": "boolean",
       "description": "For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request."
     },
+    "new_pushes": {
+      "type": "boolean",
+      "description": "For ends_in: reviews, review a pull request again once new commits are pushed to it and its last review is over, each review told what the last one saw. False reviews each once."
+    },
     "minutes": {
       "type": "integer",
       "minimum": 5,
@@ -4760,6 +4764,10 @@ Proposes an automation, when the person asks for work that should start by itsel
     "review_requested": {
       "type": "boolean",
       "description": "For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request."
+    },
+    "new_pushes": {
+      "type": "boolean",
+      "description": "For ends_in: reviews, review a pull request again once new commits are pushed to it and its last review is over, each review told what the last one saw. False reviews each once."
     },
     "minutes": {
       "type": "integer",

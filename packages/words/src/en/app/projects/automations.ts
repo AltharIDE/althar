@@ -71,6 +71,9 @@ const automationWords = {
   reviewScope: 'Pull requests to review',
   reviewEvery: 'Every pull request',
   reviewRequested: 'Only those that ask for my review',
+  newPushes: 'Review new pushes',
+  newPushesOn: 'On',
+  newPushesOff: 'Off',
   postsReviewsNote: 'Pull requests from outside the team still wait for you.',
   stopsAfter: 'Stops after',
   asleep: (computer: string) => `If ${computer} is asleep`,
@@ -107,7 +110,7 @@ const automationWords = {
         'Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why.',
     },
     reviews: {
-      name: 'Review pull requests as they come in',
+      name: 'Review pull requests that ask for my review',
       prompt:
         'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs. Keep to what matters.',
     },

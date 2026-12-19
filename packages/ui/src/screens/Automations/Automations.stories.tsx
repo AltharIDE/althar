@@ -137,7 +137,7 @@ export const NoneYet: Story = {
     await expect(c.queryByRole('heading', { name: /On a schedule/ })).toBeNull()
     await expect(c.queryByRole('button', { name: 'More' })).toBeNull()
     await expect(c.getAllByRole('button', { name: 'New automation' })).toHaveLength(1)
-    await userEvent.click(c.getByRole('button', { name: /^Review pull requests as they come in/ }))
+    await userEvent.click(c.getByRole('button', { name: /^Review pull requests that ask for my review/ }))
     await expect(args.onNew).toHaveBeenLastCalledWith('reviews')
     await userEvent.click(c.getByRole('button', { name: 'New automation' }))
     await expect(args.onNew).toHaveBeenLastCalledWith()
@@ -180,7 +180,7 @@ export const OneWithIdeas: Story = {
     await expect(args.onNew).toHaveBeenLastCalledWith('dependencies')
     await expect(c.getByRole('button', { name: /^Triage new issues/ })).toBeInTheDocument()
     // One that runs as pull requests come in is another kind, in a group of its own.
-    await expect(c.queryByRole('button', { name: /^Review pull requests as they come in/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeNull()
   },
 }
 
@@ -197,7 +197,7 @@ export const ARowOfThree: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.queryByRole('button', { name: /^Nightly dependency check/ })).toBeNull()
-    await expect(c.queryByRole('button', { name: /^Review pull requests as they come in/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeNull()
   },
 }
 
@@ -209,7 +209,7 @@ export const AsTheyCome: Story = {
     await expect(c.queryByRole('heading', { name: /On a schedule/ })).toBeNull()
     await expect(c.getByRole('heading', { name: /As pull requests come in/ })).toHaveTextContent('1')
     // Beside it, only a starter of its own kind.
-    await expect(c.getByRole('button', { name: /^Review pull requests as they come in/ })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /^Nightly dependency check/ })).toBeNull()
   },
 }

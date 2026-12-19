@@ -289,6 +289,7 @@ describe('what each run does', () => {
   it('says its limits in words, with its pull requests where it opens them', () => {
     expect(limitWords(definition()).map(([name]) => name)).toEqual([
       'Pull requests to review',
+      'Review new pushes',
       'Allow everything',
       'Stops after',
       'If the Mac is asleep',
@@ -305,6 +306,8 @@ describe('what each run does', () => {
       ['Open pull requests', 'Five at most'],
     ])
     expect(limitWords(definition())).toContainEqual(['Pull requests to review', 'Every pull request'])
+    expect(limitWords(definition())).toContainEqual(['Review new pushes', 'Off'])
+    expect(limitWords(definition({ work: { kind: 'review', newPushes: true } }))).toContainEqual(['Review new pushes', 'On'])
     expect(limitWords(definition({ work: { kind: 'review', reviewRequested: true } }))).toContainEqual([
       'Pull requests to review',
       'Only those that ask for my review',
@@ -313,6 +316,7 @@ describe('what each run does', () => {
     // One that runs as pull requests come in finds what came while the computer slept once it wakes: nothing to say of it.
     expect(limitWords(definition({ schedule: { every: 'pullRequest' } })).map(([name]) => name)).toEqual([
       'Pull requests to review',
+      'Review new pushes',
       'Allow everything',
       'Stops after',
       'Agent places',

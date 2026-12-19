@@ -371,6 +371,16 @@ dependency bump.
   is a kind of schedule, `{ every: 'pullRequest' }`, which an older client
   says as a newer kind. Nothing but a review runs so: the runtime refuses
   one that would make a change, and the coordinator's tools say why.
+- **New pushes.** A review automation can review a pull request again once
+  commits are pushed to it (`newPushes`), at a time or as they come in. Each
+  review keeps the head it saw (`automation_occurrences.head`). A pull
+  request it reviewed is reviewed again at another head only once that
+  review is over, its run ended and its task settled, and nothing else is
+  reviewing it, so there is one review of a pull request at a time. The new
+  review is told the head the last one saw and asked for what changed since.
+  One it never reviewed (open before, or reviewed by hand) it leaves alone,
+  as it does Althar's own. The reviews it starts from takes only pull
+  requests that ask for the person's review.
 
 Not built yet: other events as triggers (checks failing on main, a label,
 Althar's own), a run that carries on its open pull request instead of opening

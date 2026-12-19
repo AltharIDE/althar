@@ -114,7 +114,7 @@ export const STARTERS: readonly AutomationStarter[] = [
   },
   {
     id: 'reviews',
-    name: 'Review pull requests as they come in',
+    name: 'Review pull requests that ask for my review',
     when: 'As pull requests come in',
     trigger: 'pullRequests',
     prompt:

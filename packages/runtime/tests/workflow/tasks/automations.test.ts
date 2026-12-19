@@ -29,7 +29,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, turns, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -134,8 +134,21 @@ const withOneToReview = (product: 'github' | 'gitlab' | 'bitbucket_cloud' | 'bit
     }[product]
     git('push', '-q', at.bare, `${head}:${ref}`)
   }
+  /** The teammate pushes another commit to their pull request: its new head. */
+  const pushOn = (number: number, file: string, text: string) => {
+    const ref = `refs/pull/${number}/head`
+    git('fetch', '-q', at.bare, ref)
+    git('checkout', '-q', '--detach', 'FETCH_HEAD')
+    writeFileSync(join(at.working, file), text)
+    git('add', '.')
+    git('commit', '-q', '-m', `More on ${number}`)
+    const head = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    git('push', '-q', at.bare, `${head}:${ref}`)
+    return github.pushTo(number, head)
+  }
   byTeammate('Send back', 'send.ts', 'export const sendBack = () => 1\n')
-  return { at, github, byTeammate }
+  return { at, github, byTeammate, pushOn }
 }
 
 /** The project on that repository, with GitHub connected. */
@@ -495,8 +508,19 @@ describe('automations', () => {
         assert.include(yield* callTool(coordinator, 'list_automations'), 'reviews only pull requests asking for your review')
         yield* callTool(coordinator, 'change_automation', { automation: requested.id, prompt: 'Review requests for me.' })
         assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, { kind: 'review', reviewRequested: true })
-        yield* callTool(coordinator, 'change_automation', { automation: requested.id, review_requested: false })
+        yield* callTool(coordinator, 'change_automation', { automation: requested.id, new_pushes: true })
+        assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, {
+          kind: 'review',
+          reviewRequested: true,
+          newPushes: true,
+        })
+        assert.include(yield* callTool(coordinator, 'list_automations'), 'for your review, again once new commits are pushed')
+        yield* callTool(coordinator, 'change_automation', { automation: requested.id, review_requested: false, new_pushes: false })
         assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, { kind: 'review' })
+        assert.match(
+          yield* callTool(coordinator, 'change_automation', { automation: automationId, new_pushes: true }),
+          /Only an automation that reviews pull requests can filter by requested reviewer or review new pushes/,
+        )
         for (const one of yield* automations.list(projectId))
           if (one.id !== automationId) yield* automations.remove(one.id, instance.personId)
         yield* automations.remove(automationId, instance.personId)
@@ -1511,6 +1535,68 @@ describe('automations', () => {
         yield* until(openBefore(automationId), (rows) => rows.length === 3)
         yield* lookedAgain(looks)
         assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+      }).pipe(
+        Effect.provide(
+          clock.on(
+            runtime(
+              ':memory:',
+              {},
+              { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
+            ),
+          ),
+        ),
+      )
+    })
+
+    it.live('reviewing new pushes, reviews one again at its new head once its last review is over, told what that one saw', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate, pushOn } = withOneToReview()
+      const { github, looks } = counted(host)
+      /** Ends a review: its lead stopped, its task done. */
+      const ended = (taskId: string) =>
+        Effect.gen(function* () {
+          yield* leadStarted(taskId)
+          const tasks = yield* Tasks
+          yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', { taskId }), taskId })
+          yield* tasks.markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId }), taskId })
+        })
+      const briefOf = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+          return (yield* until(turns(thread?.id ?? ''), (all) => all.length > 0))[0]?.prompt ?? ''
+        })
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const definition: AutomationDefinition = { ...COMING, work: { kind: 'review', newPushes: true } }
+        const automationId = yield* automations.make({ projectId, actorId, definition, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        const first = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        const reviewed = (yield* github.listChanges(yield* github.repository(['meridian', 'api']), {
+          state: 'open',
+          limit: 10,
+        })).changes.find((one) => one.number === 2)?.headSha
+        assert.notInclude(yield* briefOf(first[1]?.taskId ?? ''), 'It was reviewed before')
+        // Pushed to while its review still goes, it waits for that review to end.
+        pushOn(2, 'two.ts', 'export const two = 22\n')
+        pushOn(1, 'send.ts', 'export const sendBack = () => 2\n')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 2)
+        yield* ended(first[1]?.taskId ?? '')
+        const again = yield* until(occurrencesOf(automationId), (all) => all.length === 4 && all[3]?.taskId !== null)
+        assert.deepStrictEqual(
+          again.map((one) => one.subjectTitle),
+          [null, '#2 Their two', null, '#2 Their two'],
+        )
+        // Told what the last one saw, and asked for what's new.
+        assert.include(yield* briefOf(again[3]?.taskId ?? ''), `It was reviewed before, at ${reviewed?.slice(0, 12)}`)
+        // At the head it saw, it is reviewed no more; #1, open before, never was.
+        yield* ended(again[3]?.taskId ?? '')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 4)
       }).pipe(
         Effect.provide(
           clock.on(

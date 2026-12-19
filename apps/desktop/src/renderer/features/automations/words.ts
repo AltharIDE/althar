@@ -361,7 +361,12 @@ export const endsInPullRequest = (work: AutomationWork) => work.kind === 'task' 
 
 /** Its limits, each named, then said, as the card's "Its limits" folds them out. */
 export const limitWords = (definition: HeardAutomationDefinition): ReadonlyArray<readonly [string, string]> => [
-  ...(definition.work.kind === 'review' ? [[text.reviewScope, REVIEW_SCOPE[definition.work.reviewRequested ? 1 : 0].label] as const] : []),
+  ...(definition.work.kind === 'review'
+    ? ([
+        [text.reviewScope, REVIEW_SCOPE[definition.work.reviewRequested ? 1 : 0].label],
+        [text.newPushes, definition.work.newPushes ? text.newPushesOn : text.newPushesOff],
+      ] as const)
+    : []),
   [text.allowEverything, definition.allowEverything ? text.allowEverythingOn : text.allowEverythingOff],
   [text.stopsAfter, text.minutes(definition.minutes)],
   // One that runs as pull requests come in finds what came while the computer slept once it wakes.
@@ -393,7 +398,7 @@ export const STARTERS: ReadonlyArray<Starter> = [
     id: 'reviews',
     ...text.starters.reviews,
     schedule: AS_THEY_COME,
-    work: { kind: 'review' },
+    work: { kind: 'review', reviewRequested: true },
   },
   {
     id: 'issues',

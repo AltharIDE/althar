@@ -2983,6 +2983,17 @@
               "enum": ["review"],
               "type": "string"
             },
+            "newPushes": {
+              "anyOf": [
+                {
+                  "enum": [true],
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "reviewRequested": {
               "anyOf": [
                 {
@@ -13983,6 +13994,17 @@
         "name": {
           "type": "string"
         },
+        "newPushes": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nextAt": {
           "anyOf": [
             {
@@ -14077,6 +14099,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "newPushes": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "nextAt": {
           "anyOf": [

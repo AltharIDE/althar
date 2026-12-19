@@ -140,6 +140,16 @@ import {
   type WrittenPick,
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
+import {
+  ChangedAutomation,
+  DAY_NAMES,
+  type EndsIn,
+  NamedAutomation,
+  newPushes,
+  ProposedAutomation,
+  reviewRequested,
+  type When,
+} from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
@@ -354,44 +364,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* When an automation runs, as the coordinator says it: on days of the week at a time, or every hour at a minute past. */
-const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const When = Schema.Struct({
-  days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
-  at: Schema.optional(Schema.String),
-  every_hour_at: Schema.optional(Schema.Int),
-  as_pull_requests_come_in: Schema.optional(Schema.Boolean),
-})
-/* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
-const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
-const reviewRequested = {
-  type: 'boolean',
-  description: 'For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request.',
-} as const
-/* An automation the coordinator proposes. */
-const ProposedAutomation = Schema.Struct({
-  name: Schema.String,
-  prompt: Schema.String,
-  when: When,
-  lead: StepPick,
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: EndsIn,
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-/* A change to an automation: what changes, the rest as it is. */
-const ChangedAutomation = Schema.Struct({
-  automation: Schema.String,
-  name: Schema.optional(Schema.String),
-  prompt: Schema.optional(Schema.String),
-  when: Schema.optional(When),
-  lead: Schema.optional(StepPick),
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: Schema.optional(EndsIn),
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-const NamedAutomation = Schema.Struct({ automation: Schema.String })
 /* A task, by its slug or id, and the title it is given now. */
 const Retitled = Schema.Struct({ task_id: Schema.String, title: Schema.String })
 /* A quick task made a change, as its lead names it: what it does now, the model that reviews it or none, and its pull request. */
@@ -2660,11 +2632,23 @@ export class Coordinator extends Context.Service<
         }))
 
       /** What each run does, from what it ends in and its reviewer. Any agent may lead a review. */
-      const workOf = (projectId: string, endsIn: typeof EndsIn.Type, review: typeof StepPick.Type | null, requested: boolean | undefined) =>
+      const workOf = (
+        projectId: string,
+        endsIn: typeof EndsIn.Type,
+        review: typeof StepPick.Type | null,
+        asked: { readonly requested: boolean | undefined; readonly pushes: boolean | undefined },
+      ) =>
         Effect.gen(function* () {
-          if (endsIn === 'reviews') return requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const)
-          if (requested !== undefined)
-            return yield* new ToolRefused({ message: 'Only an automation that reviews pull requests can filter by requested reviewer.' })
+          if (endsIn === 'reviews')
+            return {
+              kind: 'review',
+              ...(asked.requested ? { reviewRequested: true as const } : {}),
+              ...(asked.pushes ? { newPushes: true as const } : {}),
+            } as const
+          if (asked.requested !== undefined || asked.pushes !== undefined)
+            return yield* new ToolRefused({
+              message: 'Only an automation that reviews pull requests can filter by requested reviewer or review new pushes.',
+            })
           return {
             kind: 'task',
             review: review === null ? null : yield* keptStep(projectId, review, 'its reviewer'),
@@ -2694,10 +2678,9 @@ export class Coordinator extends Context.Service<
                 : 'paused by the person'
               : 'waiting for the person to turn it on'
         const last = one.latest[0]
-        const work = one.reviewRequested
-          ? 'reviews only pull requests asking for your review'
-          : one.work === 'review'
-            ? 'a review of each new pull request'
+        const work =
+          one.work === 'review'
+            ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
             : 'a task from its prompt'
         return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
       }
@@ -2714,7 +2697,10 @@ export class Coordinator extends Context.Service<
           const name = yield* nameChecked(asked.name)
           const schedule = yield* scheduleOf(asked.when)
           const lead = yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, asked.review_requested)
+          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, {
+            requested: asked.review_requested,
+            pushes: asked.new_pushes,
+          })
           const definition: AutomationDefinition = {
             name,
             prompt: asked.prompt.trim(),
@@ -2753,6 +2739,7 @@ export class Coordinator extends Context.Service<
                     ...(now.definition.work.review.model === null ? {} : { model: now.definition.work.review.model }),
                   }
                 : null
+          const kept = now.definition.work.kind === 'review' ? now.definition.work : undefined
           const definition: AutomationDefinition = {
             ...now.definition,
             name: asked.name === undefined ? now.definition.name : yield* nameChecked(asked.name),
@@ -2760,15 +2747,15 @@ export class Coordinator extends Context.Service<
             schedule: asked.when === undefined ? now.definition.schedule : yield* scheduleOf(asked.when),
             lead,
             work:
-              asked.ends_in === undefined && asked.review === undefined && asked.review_requested === undefined
+              asked.ends_in === undefined &&
+              asked.review === undefined &&
+              asked.review_requested === undefined &&
+              asked.new_pushes === undefined
                 ? now.definition.work
-                : yield* workOf(
-                    access.projectId,
-                    endsIn,
-                    reviewer,
-                    asked.review_requested ??
-                      (endsIn === 'reviews' && now.definition.work.kind === 'review' ? now.definition.work.reviewRequested : undefined),
-                  ),
+                : yield* workOf(access.projectId, endsIn, reviewer, {
+                    requested: asked.review_requested ?? (endsIn === 'reviews' ? kept?.reviewRequested : undefined),
+                    pushes: asked.new_pushes ?? (endsIn === 'reviews' ? kept?.newPushes : undefined),
+                  }),
             minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
           }
           const { again } = yield* toldOf(
@@ -3619,6 +3606,7 @@ export class Coordinator extends Context.Service<
               },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240, description: 'How long a run may work at most; 45 when left out.' },
             },
             required: ['name', 'prompt', 'when', 'lead', 'ends_in'],
@@ -3650,6 +3638,7 @@ export class Coordinator extends Context.Service<
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240 },
             },
             required: ['automation'],

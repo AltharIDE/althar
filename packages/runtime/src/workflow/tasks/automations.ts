@@ -3,6 +3,7 @@ import {
   type AutomationRun,
   type AutomationSummary,
   type AutomationView,
+  type AutomationWork,
   isTimed,
   scheduleInLine,
   timeWords,
@@ -50,7 +51,8 @@ import { contentOf } from '../../store/threads/itemContent'
  * One that runs as pull requests come in has no slots: every few minutes it
  * lists the open pull requests, and each that wasn't open when it was turned
  * on, nor had by it since, is reviewed, the look that found them kept as a
- * slot of its own. A look that finds nothing keeps nothing. One that can't
+ * slot of its own; one that reviews new pushes reviews again what it had once
+ * new commits are on it and its last review is over. A look that finds nothing keeps nothing. One that can't
  * start them yet (its last run still going) leaves them for the next, and one
  * the host refused is said once an hour, so it pauses itself as any run does;
  * one the network or the host's limit stopped is tried again quietly.
@@ -171,6 +173,10 @@ interface Subject {
   readonly title: string
   /** Its number, where the project's one repository on a host that reviews is where it is; else its link. */
   readonly named: string
+  /** Its head as the listing gave it, which its occurrence keeps. */
+  readonly head: string | null
+  /** The head its last review saw, where this one reviews what was pushed after it. */
+  readonly since?: string
 }
 
 /**
@@ -791,6 +797,7 @@ export class Automations extends Context.Service<
                 slot: input.slot,
                 subject: input.subject?.key ?? '',
                 subjectTitle: input.subject?.title ?? null,
+                head: input.subject?.head ?? null,
                 state: input.state,
                 reason: input.reason ?? null,
                 dueAt: new Date(input.dueAt).toISOString(),
@@ -884,34 +891,44 @@ export class Automations extends Context.Service<
        * The pull requests a review automation's run reviews: each open one
        * ready for review in the project's repositories, by anyone but the
        * person, that no task of Althar's reviews or reviewed, and this
-       * automation hasn't had before; the oldest first, a few a run. A
+       * automation hasn't had before, or, reviewing new pushes, had at
+       * another head and has no review of under way; the oldest first, a few a run. A
        * listing that has more reads on from the last it gave, a few times;
        * a repository it couldn't read to its end is said, as is what stopped
        * one being listed.
        */
       const subjectsOf = (
         row: Row,
-        reviewRequested: true | undefined,
+        work: Extract<AutomationWork, { readonly kind: 'review' }> | undefined,
         /** What was open when it started listening, which a look that found it doesn't review. */
         before?: ReadonlySet<string>,
       ): Effect.Effect<Listed, unknown, Store> =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
+          const reviewRequested = work?.reviewRequested
           const bindings = yield* sql<{ name: string; remotes: string }>`
             SELECT display_name AS name, remote_fingerprints AS remotes FROM repository_bindings
             WHERE project_id = ${row.projectId} AND detached_at IS NULL ORDER BY created_at, rowid`
-          const known = new Set(
-            (yield* sql<{ url: string }>`
-              SELECT lower(url) AS url FROM external_links WHERE project_id = ${row.projectId} AND kind IN ('review', 'change')`).map(
-              (link) => link.url,
-            ),
-          )
-          const had = new Set(
-            (yield* sql<{ subject: string }>`
-              SELECT DISTINCT subject FROM automation_occurrences WHERE automation_id = ${row.id} AND subject <> ''`).map(
-              (one) => one.subject,
-            ),
-          )
+          const links = yield* sql<{ url: string; kind: string; open: number }>`
+            SELECT lower(x.url) AS url, x.kind, k.state = 'open' AS open FROM external_links x JOIN tasks k ON k.id = x.task_id
+            WHERE x.project_id = ${row.projectId} AND x.kind IN ('review', 'change')`
+          const known = new Set(links.map((link) => link.url))
+          // A review of it under way, by this automation or anyone: new pushes wait for it to end.
+          const reviewing = new Set(links.filter((link) => link.kind === 'review' && link.open === 1).map((link) => link.url))
+          const ours = new Set(links.filter((link) => link.kind === 'change').map((link) => link.url))
+          // Each pull request it had, with the head its latest review saw and whether that review is over: null where it
+          // only skipped it or missed it, so never reviewed it.
+          const had = new Map<string, { readonly head: string | null; readonly over: boolean } | null>()
+          for (const one of yield* sql<{ subject: string; state: string; head: string | null; taskState: string | null }>`
+            SELECT o.subject, o.state, o.head, k.state AS task_state FROM automation_occurrences o LEFT JOIN tasks k ON k.id = o.task_id
+            WHERE o.automation_id = ${row.id} AND o.subject <> '' ORDER BY o.fired_at, o.rowid`) {
+            if (one.state === 'skipped' || one.state === 'missed') {
+              if (!had.has(one.subject)) had.set(one.subject, null)
+              continue
+            }
+            const over = one.state !== 'starting' && one.state !== 'running' && one.taskState !== 'open'
+            had.set(one.subject, { head: one.head, over })
+          }
           const found: Array<Omit<Subject, 'named'> & { readonly number: number; readonly updatedAt: string }> = []
           const failed: Array<string> = []
           const keys: Array<string> = []
@@ -968,14 +985,28 @@ export class Automations extends Context.Service<
             }
             for (const one of listed) {
               const key = `${place.connectionId}:${one.id}`
-              if (known.has(one.url.toLowerCase())) continue
+              const url = one.url.toLowerCase()
+              const last = had.get(key)
+              // Reviewing new pushes, one it reviewed is reviewed again at a new head, once nothing reviews it.
+              const again =
+                work?.newPushes === true &&
+                last != null &&
+                last.over &&
+                last.head !== null &&
+                one.headSha !== null &&
+                one.headSha !== last.head &&
+                !reviewing.has(url) &&
+                !ours.has(url)
+              if (known.has(url) && !again) continue
               keys.push(key)
-              if (had.has(key) || before?.has(key) === true) continue
+              if (!again && (had.has(key) || before?.has(key) === true)) continue
               found.push({
                 key,
                 url: one.url,
                 number: one.number,
                 title: `${place.host.words.prefix}${one.number} ${one.title}`,
+                head: one.headSha,
+                ...(again && last?.head != null ? { since: last.head } : {}),
                 updatedAt: one.updatedAt,
               })
             }
@@ -1012,10 +1043,11 @@ export class Automations extends Context.Service<
         heard?: Listed,
       ) =>
         Effect.gen(function* () {
-          const reviewRequested = definition.work.kind === 'review' ? definition.work.reviewRequested : undefined
+          const work = definition.work.kind === 'review' ? definition.work : undefined
+          const reviewRequested = work?.reviewRequested
           // One that listens never reviews what was open when it started, unless the person asks it to run now.
           const before = cause === 'schedule' && !isTimed(definition.schedule) ? yield* openBefore(row) : null
-          const listed = heard ?? (yield* subjectsOf(row, reviewRequested, before ?? undefined))
+          const listed = heard ?? (yield* subjectsOf(row, work, before ?? undefined))
           if (!('subjects' in listed)) return yield* end(occurrenceId, 'failed', listed.failed)
           if (listed.subjects.length === 0)
             return yield* end(
@@ -1060,6 +1092,7 @@ export class Automations extends Context.Service<
               },
               request: definition.prompt,
               occurrence: occurrenceId,
+              ...(subject.since === undefined ? {} : { since: subject.since }),
             })
             .pipe(Effect.mapError((error) => (error instanceof ReviewRefused ? refused(error.message) : error)))
           if (started.already) return yield* end(occurrenceId, 'skipped', 'A task reviews it already.')
@@ -1301,7 +1334,7 @@ export class Automations extends Context.Service<
           looked.set(row.id, { at, since })
           if (yield* allPaused) return at + every
           const before = yield* openBefore(row)
-          const listed = yield* subjectsOf(row, definition.work.reviewRequested, before ?? undefined)
+          const listed = yield* subjectsOf(row, definition.work, before ?? undefined)
           const failed = 'subjects' in listed ? listed.failed.join(' ') : listed.failed
           if (!listed.passing && failed !== '') yield* couldNotList(row, at, failed)
           if (!('subjects' in listed)) return at + every
@@ -1599,6 +1632,7 @@ export class Automations extends Context.Service<
         schedule: definition.schedule,
         work: definition.work.kind,
         ...(definition.work.kind === 'review' && definition.work.reviewRequested ? { reviewRequested: true } : {}),
+        ...(definition.work.kind === 'review' && definition.work.newPushes ? { newPushes: true } : {}),
         state: row.state,
         pausedBy: row.state === 'paused' ? row.pausedBy : null,
         pauseReason: row.state === 'paused' ? row.pauseReason : null,

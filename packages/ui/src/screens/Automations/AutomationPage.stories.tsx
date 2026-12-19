@@ -123,6 +123,7 @@ function useLimits(review: boolean): readonly AutomationLimit[] {
   const [all, setAll] = useState(true)
   const [posts, setPosts] = useState(false)
   const [scope, setScope] = useState('all')
+  const [pushes, setPushes] = useState(false)
   const [stops, setStops] = useState('45')
   return [
     ...(review
@@ -138,6 +139,7 @@ function useLimits(review: boolean): readonly AutomationLimit[] {
             ],
             onChange: setScope,
           },
+          { id: 'newPushes', kind: 'switch' as const, title: 'Review new pushes', on: pushes, onChange: setPushes },
         ]
       : []),
     {

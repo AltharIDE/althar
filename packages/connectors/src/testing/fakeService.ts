@@ -312,8 +312,8 @@ export interface FakeControls {
   writeTo(branch: string, path?: ReadonlyArray<string>): string
   /** Where a branch of a repository (its first unless said) is now. */
   branchHeadOf(branch: string, path?: ReadonlyArray<string>): string
-  /** Someone pushes to a change's branch: its new head. */
-  pushTo(number: number): string
+  /** Someone pushes to a change's branch: its new head, the commit given where a test pushed one to git itself. */
+  pushTo(number: number, head?: string): string
   /**
    * Who made a commit, as the host reads its author (`madeBy`): an account by its login, a bot where `bot` says. A commit
    * none was said for is the account's, as Althar pushes as the account.
@@ -1525,8 +1525,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       return head
     },
     branchHeadOf: (branch, path) => historyOf(repositoryAt(path).id, branch).at(-1) ?? `${branch}-0`,
-    pushTo: (number) => {
-      const head = `${changeNumbered(number).headSha ?? 'head'}+push-${(writes += 1)}`
+    pushTo: (number, pushed) => {
+      const head = pushed ?? `${changeNumbered(number).headSha ?? 'head'}+push-${(writes += 1)}`
       update(number, { headSha: head })
       return head
     },

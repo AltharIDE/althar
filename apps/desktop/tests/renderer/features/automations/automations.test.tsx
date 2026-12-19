@@ -168,7 +168,7 @@ describe('the Automations tab', () => {
       within(starters)
         .getAllByRole('button')
         .map((one) => one.querySelector('span')?.textContent),
-    ).toEqual(['Nightly dependency check', 'Review pull requests as they come in', 'Triage new issues'])
+    ).toEqual(['Nightly dependency check', 'Review pull requests that ask for my review', 'Triage new issues'])
     expect(within(starters).getByText('Every night at 2:00')).toBeTruthy()
     await userEvent.click(within(starters).getByRole('button', { name: /^Nightly dependency check/ }))
     expect(opened()).toBe('new')
@@ -191,23 +191,30 @@ describe('the Automations tab', () => {
     )
   })
 
-  it('opens one that reviews pull requests as they come in from its starter: a review of each, no time, nothing to say of sleep', async () => {
+  it('opens one that reviews pull requests as they come in from its starter: those that ask for my review, no time, nothing to say of sleep', async () => {
     const { client } = fakeClient()
     withServices(<Room />, client)
     const starters = await screen.findByRole('list')
     expect(within(starters).getByText('As pull requests come in')).toBeTruthy()
-    await userEvent.click(within(starters).getByRole('button', { name: /^Review pull requests as they come in/ }))
-    expect((await screen.findByRole('textbox', { name: 'Name' })).getAttribute('value')).toBe('Review pull requests as they come in')
+    await userEvent.click(within(starters).getByRole('button', { name: /^Review pull requests that ask for my review/ }))
+    expect((await screen.findByRole('textbox', { name: 'Name' })).getAttribute('value')).toBe('Review pull requests that ask for my review')
     expect(screen.getByRole('button', { name: /As pull requests come in/ })).toBeTruthy()
     // Each run is a review: what it ends in stays so until it runs at a time again.
     expect(screen.getByText('Review each new pull request')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Review each new pull request/ })).toBeNull()
-    expect(screen.getByRole('combobox', { name: 'Pull requests to review' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Pull requests to review' }).textContent).toContain('Only those that ask for my review')
     expect(screen.queryByText('If the Mac is asleep')).toBeNull()
+    // Each is reviewed once, unless it is to be reviewed again on new pushes.
+    const pushes = screen.getByRole('switch', { name: 'Review new pushes' })
+    expect(pushes.getAttribute('aria-checked')).toBe('false')
+    await userEvent.click(pushes)
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(client.makeAutomation).toHaveBeenCalledWith(
       expect.objectContaining({
-        definition: expect.objectContaining({ schedule: { every: 'pullRequest' }, work: { kind: 'review' } }),
+        definition: expect.objectContaining({
+          schedule: { every: 'pullRequest' },
+          work: { kind: 'review', reviewRequested: true, newPushes: true },
+        }),
         on: false,
       }),
     )
@@ -422,7 +429,7 @@ describe('an automation’s page', () => {
     expect(client.changeAutomation).not.toHaveBeenCalled()
   })
 
-  it('shows the review scope at once and holds it across an older read', async () => {
+  it('shows the review scope and new pushes at once and holds them across an older read', async () => {
     let saved = definition({ work: { kind: 'review' } })
     const stale = Promise.withResolvers<void>()
     const writing = Promise.withResolvers<void>()
@@ -465,6 +472,21 @@ describe('an automation’s page', () => {
         services.cache.getQueryData<{ automation: { definition: typeof saved } }>(keys.automation('auto1'))?.automation.definition.work,
       ).toEqual({ kind: 'review', reviewRequested: true }),
     )
+    expect(field.textContent).toContain('Only those that ask for my review')
+    // Reviewing new pushes keeps the pull requests it reviews, shown at once and once read again.
+    const pushes = screen.getByRole('switch', { name: 'Review new pushes' })
+    await userEvent.click(pushes)
+    expect(pushes.getAttribute('aria-checked')).toBe('true')
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ work: { kind: 'review', reviewRequested: true, newPushes: true } }),
+    })
+    await waitFor(() =>
+      expect(
+        services.cache.getQueryData<{ automation: { definition: typeof saved } }>(keys.automation('auto1'))?.automation.definition.work,
+      ).toEqual({ kind: 'review', reviewRequested: true, newPushes: true }),
+    )
+    expect(screen.getByRole('switch', { name: 'Review new pushes' }).getAttribute('aria-checked')).toBe('true')
     expect(field.textContent).toContain('Only those that ask for my review')
   })
 
