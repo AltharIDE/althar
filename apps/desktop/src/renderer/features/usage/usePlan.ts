@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 
 import type { PlanUsage } from '@althar/contracts'
 
-import { useAgentsOff } from '../../data/models'
+import { useAgentsSwitchedOff } from '../../data/models'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { useNow } from '../../shared/words/time'
@@ -14,7 +14,7 @@ export const usePlanUsage = (): PlanUsage | null => {
   const { client } = useServices()
   const usage = useQuery(reads(client).planUsage()).data ?? null
   // An agent turned off goes at once, ahead of the runtime's next view, and stays gone over one from before the switch.
-  const off = useAgentsOff()
+  const off = useAgentsSwitchedOff()
   return useMemo(() => (usage === null || off.size === 0 ? usage : without(usage, off)), [usage, off])
 }
 

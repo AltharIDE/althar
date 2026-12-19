@@ -164,6 +164,43 @@ describe('an account changed', () => {
   })
 })
 
+describe('an account paused', () => {
+  const pausedOf = (shown: Status | null) =>
+    shown?.agents.find((agent) => agent.id === 'claude-code')?.accounts.map((account) => [account.id, account.paused === true])
+
+  it('shows Paused from the press, and Resume’s undoing it, before the runtime answers', async () => {
+    const { client } = fakeClient({ status: vi.fn(async () => withTwo) })
+    const answer = later()
+    vi.mocked(client.pauseAccount).mockReturnValue(answer.promise)
+    const { result } = render(() => ({ ...useStart(), models: useModels() }), client)
+    await waitFor(() => expect(result.current.status).not.toBeNull())
+    await waitFor(() => expect(result.current.models).not.toBeNull())
+    const read = vi.mocked(client.getModels).mock.calls.length
+    act(() => void result.current.pauseAccount('acc_work', true))
+    expect(pausedOf(result.current.status)).toEqual([
+      ['acc_claude', false],
+      ['acc_work', true],
+    ])
+    expect(client.pauseAccount).toHaveBeenCalledWith({ accountId: 'acc_work', paused: true })
+    await act(async () => answer.resolve())
+    // Kept, the models are read again: they say which agents have every account paused.
+    await waitFor(() => expect(vi.mocked(client.getModels).mock.calls.length).toBeGreaterThan(read))
+  })
+
+  it('comes back as the runtime has it, saying why, where it wasn’t paused', async () => {
+    const { client } = fakeClient({ status: vi.fn(async () => withTwo) })
+    vi.mocked(client.pauseAccount).mockRejectedValue(new ApiError({ reason: 'Busy', message: 'Try that again in a moment.' }))
+    const { result } = render(() => useStart(), client)
+    await waitFor(() => expect(result.current.status).not.toBeNull())
+    await act(() => result.current.pauseAccount('acc_work', true))
+    expect(pausedOf(result.current.status)).toEqual([
+      ['acc_claude', false],
+      ['acc_work', false],
+    ])
+    expect(result.current.error).toBe('Try that again in a moment.')
+  })
+})
+
 describe('a connection disconnected', () => {
   const connected = { ...connectionList, connections: [githubConnection] }
 

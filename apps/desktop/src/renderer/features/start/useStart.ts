@@ -34,6 +34,8 @@ export interface StartModel {
   /** When the agents were last read, as a time: a read that found nothing changed moves it on too. */
   readonly checkedAt: number
   readonly renameAccount: (accountId: string, name: string) => Promise<void>
+  /** Pauses an account, or resumes it: its row shows it at once, and no new work goes to a paused one. */
+  readonly pauseAccount: (accountId: string, paused: boolean) => Promise<void>
   readonly moveAccount: (agentId: string, accountId: string, to: 'up' | 'down') => Promise<void>
   readonly removeAccount: (accountId: string) => Promise<void>
   /** Signs an account out, shown signed out at once: the usual folder's too, which signs the agent's own command out. */
@@ -182,6 +184,15 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
         }),
       }),
     moveAccount,
+    pauseAccount: (accountId, paused) =>
+      // The models say which agents have every account paused, so they are read again once it is kept.
+      changing(() => client.pauseAccount({ accountId, paused }).then(() => readModelsAgain(client)), {
+        of: `paused ${accountId}`,
+        show: (agent) => ({
+          ...agent,
+          accounts: agent.accounts.map((account) => (account.id === accountId ? { ...account, paused } : account)),
+        }),
+      }),
     removeAccount: (accountId) => {
       setUnremoved(null)
       return changing(

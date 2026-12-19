@@ -40,6 +40,7 @@ const startOf = (status: Status | null, checkedAt = 1): StartModel => ({
   installFailed: {},
   checkedAt,
   renameAccount: vi.fn(async () => {}),
+  pauseAccount: vi.fn(async () => {}),
   moveAccount: vi.fn(async () => {}),
   removeAccount: vi.fn(async () => {}),
   signOutAccount: vi.fn(async () => {}),

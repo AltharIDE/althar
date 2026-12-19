@@ -188,6 +188,7 @@ describe('the models each agent offers', () => {
         defaults: [],
         blocked: [],
         off: false,
+        paused: false,
         probing: false,
         images: true,
       })
@@ -223,6 +224,7 @@ describe('the models each agent offers', () => {
         defaults: [],
         blocked: [],
         off: false,
+        paused: false,
         probing: true,
         images: true,
       })
@@ -238,6 +240,7 @@ describe('the models each agent offers', () => {
         defaults: [],
         blocked: [],
         off: false,
+        paused: false,
         probing: false,
         images: true,
       })
@@ -276,6 +279,7 @@ describe('the models each agent offers', () => {
         defaults: [],
         blocked: [],
         off: false,
+        paused: false,
         probing: false,
         images: true,
       })

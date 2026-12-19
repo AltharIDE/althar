@@ -108,7 +108,7 @@ export class AutoModels extends Context.Service<
           const entry = agents.list.find((one) => one.definition.id === input.agentId)
           const offered = (yield* models.catalog).find((one) => one.agentId === input.agentId)
           // Turned off, its step goes elsewhere as it starts (Limits' `route`): no lighter model of its own is one to move to.
-          if (entry === undefined || offered === undefined || offered.off) return undefined
+          if (entry === undefined || offered === undefined || offered.off || offered.paused) return undefined
           const current = offered.models.find((one) => one.id === input.model)
           if (current === undefined) return undefined
           // A model's own window counts beside the plan's, by its id or its name (Limits.room does the naming).

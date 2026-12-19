@@ -103,7 +103,8 @@ import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './
 import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
-import { type StandIn, isBack, standInOf } from './standIn'
+import { leavePaused, saySkipped } from './pausedAccounts'
+import { type StandIn, backSaid, isBack, standInOf } from './standIn'
 import { stopProcesses, treeOfCommand } from '../kit/machine/stopping'
 import { teamLeadOf } from './teamLead'
 import { type OutputSoFar, addItem, keepAltharCall, moveToEnd, toolItem } from '../store/threads/threads'
@@ -1248,18 +1249,6 @@ export class Sessions extends Context.Service<
           return waiting !== undefined
         })
 
-      /** What the thread says as the lead a session stood in for takes it back from it. */
-      const backSaid = (standsIn: StandIn, standIn: Running) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [on] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${standIn.sessionId}`
-          return backWords({
-            given: yield* limits.named(standsIn.agentId, standsIn.model, standsIn.accountId),
-            standIn: yield* limits.named(standIn.entry.definition.id, on?.model ?? null, standIn.account.id),
-            ...(standsIn.why === undefined ? {} : { why: standsIn.why }),
-          })
-        }).pipe(Effect.orElseSucceed(() => undefined))
-
       /** Pending intent has a feed revision of its own; it never changes what the agent has actually accepted. */
       const setLeadChoice = (
         running: Running,
@@ -1551,6 +1540,7 @@ export class Sessions extends Context.Service<
         shownWhereRead,
         signedIn: signedRemote(yield* Effect.serviceOption(Connections)),
         leaveOff: (running) => leaveOne(running, true),
+        leavePaused: (running) => leavePaused(running, switchOn, () => threads.get(running.thread.threadId) === running),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
           return taskBrief
@@ -1803,6 +1793,7 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               if (created !== undefined) yield* Deferred.succeed(created, sessionId)
+              yield* saySkipped(thread, sessionId, entry.definition.id, account, input.model)
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, () =>
                 stoppedSince(input.threadId, since),
               ).pipe(Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))))
@@ -2463,6 +2454,8 @@ export class Sessions extends Context.Service<
         /** As `startLocked`'s. */
         readonly stopsSince?: number
         readonly handedOn?: boolean
+        /** The session it takes over from stood in for a lead: the new one still does. */
+        readonly keepStandIn?: boolean
       }) =>
         exclusive(
           input.threadId,
@@ -2497,7 +2490,9 @@ export class Sessions extends Context.Service<
             const standsIn =
               input.about !== undefined && previous !== undefined
                 ? yield* standInFor(previous, thread.projectId, entry.definition.id, input.model, input.about, input.attemptId)
-                : undefined
+                : input.keepStandIn === true && previous !== undefined
+                  ? Option.getOrUndefined(yield* standInOf(previous.sessionId, limits.sameModel))
+                  : undefined
             // Starting a replacement can take arbitrarily long. Future input belongs to it from here, while the old turn may finish,
             // and so does a model or effort the person picks meanwhile. One picked as a delivery began this switch is its already.
             const holder = handing(
@@ -3282,7 +3277,9 @@ export class Sessions extends Context.Service<
                   if (canCompactWhileIdle(one)) {
                     // A full coordinator stays awake through the cache window so it can compact before retiring.
                     if (!idleCompactionDue(one, now, compactionIdle)) return
-                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                    // One out of usage, or on a paused account, compacts nothing: it retires instead.
+                    const resting = Option.isSome(yield* limits.outAccount(one.account.id)) || (yield* limits.pausedAccount(one.account.id))
+                    if (one.thread.role !== 'coordinator' || !resting) {
                       yield* Queue.offer(one.wake, undefined)
                       return
                     }

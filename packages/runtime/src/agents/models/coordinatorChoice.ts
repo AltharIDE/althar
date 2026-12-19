@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { Agents } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
-import { agentsOff, blockedModelsOf } from './preferences'
+import { agentsTakingNoWork, blockedModelsOf } from './preferences'
 import { SignIns } from '../accounts/signIns'
 import { Installs, isInstalled } from '../installs/installs'
 
@@ -26,7 +26,7 @@ export const suggestedCoordinator = (projectId: string) =>
     // Never one the person turned off. Where the last is off, the first of the rest that can run here (installed, where that
     // is known, and not signed out), in the agents' order; with none, the first not off, which says it isn't available. One
     // the person left on is kept as it was, available or not, as the judge then asks the person rather than another model.
-    const off = yield* agentsOff
+    const off = yield* agentsTakingNoWork
     const installs = yield* Effect.serviceOption(Installs)
     const on = agents.list.filter((candidate) => !off.includes(candidate.definition.id))
     const runs = (candidate: (typeof on)[number]) =>
