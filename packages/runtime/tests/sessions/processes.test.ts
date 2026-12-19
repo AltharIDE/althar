@@ -125,7 +125,7 @@ describe('agents as processes', () => {
           source: 'runtime',
           severity: 'error',
           title: "Fake missing couldn't start.",
-          description: error.summary,
+          description: `It failed while launching Fake missing. ${error.summary}`,
           // What it was started on, for Try again and for what waited for it to show as unsent.
           startFailed: { agentId: 'missing', model: null, effort: null },
         },
