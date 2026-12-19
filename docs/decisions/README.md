@@ -50,6 +50,16 @@ Proposals waiting now:
 - [ADR-104](proposed/104-a-project-keeps-canvases-its-agents-draw-and-the-person-comments-on.md):
   canvases the project's agents draw, version and hear comments on; the first slice is built.
 
+[Ops mode for infrastructure repositories](../plans/ops-mode.md) has five proposals.
+
+| ADR | Proposal |
+| --- | --- |
+| [113](proposed/113-an-ops-sandbox-profile-opens-ssh-and-never-keys.md) | Ops sandbox profile |
+| [114](proposed/114-secrets-go-to-one-run-never-to-the-agent.md) | Secrets per run |
+| [115](proposed/115-a-command-is-read-or-change-per-tool-and-unsure-asks.md) | Read and change classification |
+| [116](proposed/116-environments-bind-targets-and-set-the-gate.md) | Environments and the approval gate |
+| [117](proposed/117-one-task-per-environment-and-every-run-in-the-log.md) | Environment locks and the run log |
+
 ## The old ADRs
 
 ADR-002 to ADR-102 were folded into the area documents and removed. The
