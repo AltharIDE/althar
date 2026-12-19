@@ -79,7 +79,24 @@ export const PROPOSED: AutomationTile = {
   runs: [],
 }
 
-export const AUTOMATIONS: readonly AutomationTile[] = [WEEKLY_E2E, MORNING_REVIEW, NIGHTLY_BUMP, CHANGELOG, PROPOSED]
+/** One that runs as pull requests come in, a review of each: no next time, it watches. */
+export const AS_THEY_COME: AutomationTile = {
+  id: 'auto_coming',
+  name: 'Review as they come',
+  when: 'Every pull request',
+  trigger: 'pullRequests',
+  standing: 'Watching',
+  tone: 'quiet',
+  paused: false,
+  prompt: 'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs.',
+  runs: [
+    run('p1', AutomationRunState.Made, 'Today 11:42', 'Review #271'),
+    run('p2', AutomationRunState.Made, 'Today 10:05', 'Review #270'),
+    run('p3', AutomationRunState.Made, 'Yesterday 16:31', 'Review #268'),
+  ],
+}
+
+export const AUTOMATIONS: readonly AutomationTile[] = [WEEKLY_E2E, MORNING_REVIEW, NIGHTLY_BUMP, CHANGELOG, PROPOSED, AS_THEY_COME]
 
 /** Every one of them, once all are paused: each quiet, but the one that paused itself, which still waits on you. */
 export const ALL_PAUSED: readonly AutomationTile[] = AUTOMATIONS.map((one) =>
@@ -96,11 +113,12 @@ export const STARTERS: readonly AutomationStarter[] = [
       'Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why.',
   },
   {
-    id: 'pullRequests',
-    name: 'Weekly pull request review',
-    when: 'Every Monday at 9:00',
+    id: 'reviews',
+    name: 'Review pull requests that ask for my review',
+    when: 'As pull requests come in',
+    trigger: 'pullRequests',
     prompt:
-      'Go through the open pull requests: say which are ready to merge, which wait on someone and on whom, and which have gone stale.',
+      'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs. Keep to what matters.',
   },
   {
     id: 'issues',

@@ -5,6 +5,7 @@ import { AutomationRunState } from '@althar/ui/foundations'
 import { usualLead } from '../../../../src/renderer/features/automations/lead'
 import { blankDefinition } from '../../../../src/renderer/features/automations/useAutomations'
 import {
+  comesIn,
   endsInPullRequest,
   endsValueOf,
   endsWords,
@@ -26,6 +27,7 @@ import {
   standingOf,
   text,
   timeOf,
+  triggerOf,
   weeklyOf,
   whenChoices,
   whenValueOf,
@@ -33,6 +35,9 @@ import {
   workOf,
 } from '../../../../src/renderer/features/automations/words'
 import { agents, automationRun, automationSummary, card, definition, items } from '../../../fixtures'
+
+/* Every weekday at 9:00, as a new one starts. */
+const FIRST = { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' } as const
 
 /* Times on this Mac's clock: Tuesday 29 September 2026, at noon. */
 const local = (day: number, hours: number, minutes = 0) => new Date(2026, 8, day, hours, minutes)
@@ -57,10 +62,11 @@ describe('when an automation runs, in words', () => {
       'friday',
       'nightly',
       'hourly',
+      'pullRequest',
     ])
     const own = { every: 'week' as const, days: [6, 7] as const, at: '10:00' }
     expect(whenValueOf(own)).toBe('own')
-    expect(whenChoices(own).at(-1)).toEqual({ value: 'own', label: 'Every weekend at 10:00' })
+    expect(whenChoices(own).at(-2)).toEqual({ value: 'own', label: 'Every weekend at 10:00' })
     expect(scheduleOf('own', own)).toBe(own)
     expect(scheduleOf('friday', own)).toEqual({ every: 'week', days: [5], at: '16:00' })
   })
@@ -78,13 +84,31 @@ describe('when an automation runs, in words', () => {
     const unknown = { every: 'unknown' } as const
     expect(whenWords(unknown)).toBe('A newer kind of schedule')
     expect(whenValueOf(unknown)).toBe('own')
-    expect(whenChoices(unknown).at(-1)).toEqual({ value: 'own', label: 'A newer kind of schedule' })
+    expect(whenChoices(unknown).at(-2)).toEqual({ value: 'own', label: 'A newer kind of schedule' })
     // Two it doesn't know it can't tell apart; one it knows is another.
     expect(sameSchedule(unknown, unknown)).toBe(true)
     expect(sameSchedule(unknown, { every: 'hour', minute: 0 })).toBe(false)
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, unknown)).toBe(false)
     expect(knownDefinition({ ...definition(), schedule: unknown })).toBeNull()
     expect(knownDefinition(definition())).toEqual(definition())
+  })
+
+  it('offers running as pull requests come in after the times, and tells it from any time', () => {
+    const coming = { every: 'pullRequest' } as const
+    expect(whenChoices(FIRST).at(-1)).toEqual({ value: 'pullRequest', label: 'As pull requests come in' })
+    expect(whenWords(coming)).toBe('As pull requests come in')
+    expect(whenValueOf(coming)).toBe('pullRequest')
+    expect(scheduleOf('pullRequest', FIRST)).toEqual(coming)
+    expect(sameSchedule(coming, coming)).toBe(true)
+    expect(sameSchedule(coming, FIRST)).toBe(false)
+    expect(sameSchedule({ every: 'hour', minute: 0 }, coming)).toBe(false)
+    expect(comesIn(coming)).toBe(true)
+    expect(comesIn(FIRST)).toBe(false)
+    expect(triggerOf(coming)).toBe('pullRequests')
+    expect(triggerOf(FIRST)).toBe('time')
+    expect(triggerOf({ every: 'unknown' })).toBe('time')
+    // Another time starts from every weekday at 9:00, as from one every hour.
+    expect(timeOf(coming)).toEqual({ days: [1, 2, 3, 4, 5], at: '09:00' })
   })
 
   it('starts Another time from the schedule’s days and time, or every weekday at 9:00 for one every hour, and makes a weekly one', () => {
@@ -217,6 +241,16 @@ describe('where an automation stands', () => {
       dot: 'on',
     })
     expect(standingOf({ ...one, nextAt: null }, false, NOON)).toMatchObject({ words: 'On', status: 'On' })
+    // On as pull requests come in, it has no next time: it watches for them.
+    const coming = { ...one, nextAt: null, schedule: { every: 'pullRequest' as const } }
+    expect(standingOf(coming, false, NOON)).toEqual({
+      tone: 'quiet',
+      paused: false,
+      words: 'Watching',
+      status: 'Watching',
+      dot: 'on',
+    })
+    expect(standingOf({ ...coming, state: 'paused', pausedBy: 'person' }, false, NOON)).toMatchObject({ words: 'Paused' })
   })
 
   it('lists the one that paused itself first, and none deleted; and says when one waits on the person', () => {
@@ -255,6 +289,7 @@ describe('what each run does', () => {
   it('says its limits in words, with its pull requests where it opens them', () => {
     expect(limitWords(definition()).map(([name]) => name)).toEqual([
       'Pull requests to review',
+      'Review new pushes',
       'Allow everything',
       'Stops after',
       'If the Mac is asleep',
@@ -271,11 +306,22 @@ describe('what each run does', () => {
       ['Open pull requests', 'Five at most'],
     ])
     expect(limitWords(definition())).toContainEqual(['Pull requests to review', 'Every pull request'])
+    expect(limitWords(definition())).toContainEqual(['Review new pushes', 'Off'])
+    expect(limitWords(definition({ work: { kind: 'review', newPushes: true } }))).toContainEqual(['Review new pushes', 'On'])
     expect(limitWords(definition({ work: { kind: 'review', reviewRequested: true } }))).toContainEqual([
       'Pull requests to review',
       'Only those that ask for my review',
     ])
     expect(limitWords(definition())).toContainEqual(['Allow everything', `On. ${text.allowEverythingNote}`])
+    // One that runs as pull requests come in finds what came while the computer slept once it wakes: nothing to say of it.
+    expect(limitWords(definition({ schedule: { every: 'pullRequest' } })).map(([name]) => name)).toEqual([
+      'Pull requests to review',
+      'Review new pushes',
+      'Allow everything',
+      'Stops after',
+      'Agent places',
+      'If it fails',
+    ])
   })
 
   it('offers how long a run may work, with the time it has where it is none of them', () => {

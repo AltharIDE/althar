@@ -7,6 +7,7 @@ import type {
   AutomationSnapshot,
   AutomationsSnapshot,
   AutomationStep,
+  AutomationWork,
   HeardAutomationView,
 } from '@althar/contracts'
 import { AUTOMATION_DEFAULTS } from '@althar/contracts'
@@ -26,6 +27,25 @@ import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
  * keep is said, and what it kept is read. A new one is a draft in the window,
  * blank or from a starter, until it is made: saved, off, or turned on.
  */
+
+/** A review's two choices: only the pull requests that ask for my review, and each again on new pushes. */
+export interface ReviewOptions {
+  readonly requested: boolean
+  readonly pushes: boolean
+}
+
+/** What a run does, as a review's choices read it: neither, for work that isn't a review. */
+export const reviewOptions = (work: AutomationWork | undefined): ReviewOptions => ({
+  requested: work?.kind === 'review' && work.reviewRequested === true,
+  pushes: work?.kind === 'review' && work.newPushes === true,
+})
+
+/** A review's work, with its choices. */
+export const reviewWork = (options: ReviewOptions): Extract<AutomationWork, { readonly kind: 'review' }> => ({
+  kind: 'review',
+  ...(options.requested ? { reviewRequested: true } : {}),
+  ...(options.pushes ? { newPushes: true } : {}),
+})
 
 /** What went wrong, said where it was done. */
 const failed = (failure: unknown) => messageOf(failure)
@@ -121,8 +141,8 @@ export const useAutomation = (automationId: string): AutomationModel => {
   const [pending, setPending] = useState(false)
   // Changes in the order they were made: only the latest failing reads again.
   const made = useRef(0)
-  // Hold a review-scope choice over reads that started before the write.
-  const [scope, setScope] = useState<{ readonly requested: boolean } | null>(null)
+  // Hold a review's choices over reads that started before the write.
+  const [scope, setScope] = useState<ReviewOptions | null>(null)
   const scopeWrite = useRef(0)
   const saved = read.data?.automation ?? null
   const view =
@@ -131,7 +151,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
           ...saved,
           definition: {
             ...saved.definition,
-            work: scope.requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const),
+            work: reviewWork(scope),
           },
         }
       : saved
@@ -178,10 +198,9 @@ export const useAutomation = (automationId: string): AutomationModel => {
     error: error ?? (read.error === null ? null : failed(read.error)),
     pending,
     change: (definition) => {
-      const requested = definition.work.kind === 'review' && definition.work.reviewRequested === true
-      const previous = view?.definition.work
-      const choice =
-        scope !== null || requested !== (previous?.kind === 'review' && previous.reviewRequested === true) ? { requested } : null
+      const options = reviewOptions(definition.work)
+      const previous = reviewOptions(view?.definition.work)
+      const choice = scope !== null || options.requested !== previous.requested || options.pushes !== previous.pushes ? options : null
       const write = ++scopeWrite.current
       if (choice !== null) setScope(choice)
       shown((was) => ({

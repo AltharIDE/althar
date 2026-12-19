@@ -5,12 +5,14 @@ import {
   type AutomationStep,
   type HeardAutomationDefinition,
   isKnownSchedule,
+  isTimed,
 } from '@althar/contracts'
 import { AutomationCard, type AutomationCardProps, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
 import {
+  comesIn,
   ENDS,
   endsValueOf,
   endsWords,
@@ -21,6 +23,7 @@ import {
   sameSchedule,
   sameStep,
   scheduleOf,
+  text,
   timeOf,
   weeklyOf,
   whenChoices,
@@ -37,7 +40,9 @@ import {
  * schedule a newer workspace has, which this window doesn't know, isn't changed
  * here: it would send another in its place. Where it can't be changed, each
  * row says its value; where the coordinator changed it, what it was, struck
- * through.
+ * through. One that runs as pull requests come in is a review of each: picking
+ * it makes each run one, and what a run ends in stays so until it runs at a
+ * time again.
  */
 
 /** The reviewer a run gets once one is added: another agent than its lead's, else its lead's, each on its own model. */
@@ -112,7 +117,8 @@ export function AutomationCardOf({
       : was.work.review === null
         ? words.app.projects.automationCard.noReviewer
         : nameOf(was.work.review)
-  const next = nextAt ?? (fromSchedule && isKnownSchedule(definition.schedule) ? nextSlot(definition.schedule).toISOString() : null)
+  const { schedule } = definition
+  const next = nextAt ?? (fromSchedule && isKnownSchedule(schedule) && isTimed(schedule) ? nextSlot(schedule).toISOString() : null)
   return (
     <AutomationCard
       {...rest}
@@ -147,11 +153,14 @@ export function AutomationCardOf({
       {...(edit === null
         ? {}
         : {
-            onWhenChange: (value: string) => edit.change({ ...edit.known, schedule: scheduleOf(value, edit.known.schedule) }),
+            onWhenChange: (value: string) => {
+              const chosen = scheduleOf(value, edit.known.schedule)
+              edit.change({ ...edit.known, schedule: chosen, work: comesIn(chosen) && work.kind !== 'review' ? { kind: 'review' } : work })
+            },
             time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
               edit.change({ ...edit.known, schedule: weeklyOf(time) }),
-            onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),
+            ...(comesIn(schedule) ? {} : { onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }) }),
             ...(editsPrompt ? { onPromptChange: (prompt: string) => edit.change({ ...edit.known, prompt }) } : {}),
           })}
     />

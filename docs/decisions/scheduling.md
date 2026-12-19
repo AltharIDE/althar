@@ -359,9 +359,33 @@ dependency bump.
   of the limits kept by name in
   [what-agents-may-do.md](what-agents-may-do.md).
 
-Not built yet: events as triggers (a review asked for, checks failing on main,
-a label), a run that carries on its open pull request instead of opening
-another, and runs in the cloud.
+- **As pull requests come in.** An automation that reviews pull requests can
+  run as they come in, not at a time: a review of each one opened, or asking
+  the person's review, after it was turned on, found within a few minutes
+  while Althar runs. It looks every five minutes, with the listing a review
+  at a time reads. What was open when it was turned on, or turned back on, is
+  kept as open before (`automation_open_before`), and only Run now reviews
+  it. Each look that finds some is a run of its own, a review each. A listing
+  the network stopped waits for the next look, saying nothing; one the host
+  refused is said once an hour, and three such hours pause it. On the wire it
+  is a kind of schedule, `{ every: 'pullRequest' }`, which an older client
+  says as a newer kind. Nothing but a review runs so: the runtime refuses
+  one that would make a change, and the coordinator's tools say why.
+- **New pushes.** A review automation can review a pull request again once
+  commits are pushed to it (`newPushes`), at a time or as they come in. Each
+  review keeps the head it saw (`automation_occurrences.head`). A pull
+  request it reviewed is reviewed again at another head only once that
+  review is over, its run ended and its task settled, and nothing else is
+  reviewing it, so there is one review of a pull request at a time. The new
+  review is told the head the last one saw and asked for what changed since.
+  One it never reviewed (open before, or reviewed by hand) it leaves alone,
+  as it does Althar's own. The reviews it starts from takes only pull
+  requests that ask for the person's review.
+
+Not built yet: other events as triggers (checks failing on main, a label,
+Althar's own), a run that carries on its open pull request instead of opening
+another, runs in the cloud, and webhooks in place of looking once a workspace
+in the cloud takes them.
 
 ## Althar's share of the load
 

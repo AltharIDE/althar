@@ -37,6 +37,11 @@ export const AutomationWork = Schema.Union([
     kind: Schema.Literal('review'),
     /** Only pull requests asking the connected account or its team for review. Omitted for every eligible pull request. */
     reviewRequested: Schema.optional(Schema.Literal(true)),
+    /**
+     * A pull request it reviewed is reviewed again once new commits are pushed to it and its last review is over: one
+     * review of a pull request at a time, each told what the last one saw. Omitted, each is reviewed once.
+     */
+    newPushes: Schema.optional(Schema.Literal(true)),
   }),
 ])
 export type AutomationWork = typeof AutomationWork.Type
@@ -115,6 +120,7 @@ export const AutomationSummary = Schema.Struct({
   schedule: Schedule,
   work: Schema.Literals(['task', 'review']),
   reviewRequested: Schema.optional(Schema.Literal(true)),
+  newPushes: Schema.optional(Schema.Literal(true)),
   state: AutomationState,
   pausedBy: Schema.NullOr(Schema.Literals(['person', 'itself'])),
   /** Why it paused itself, in a sentence. */
