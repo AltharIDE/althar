@@ -56,7 +56,7 @@ import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
 import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import type { PageRun } from '../../../main/browser/page'
-import { PageOpenerProvider, useOpener } from '../browser/opener'
+import { PageOpenerProvider, runCardsOf, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
 import { pages, usePage } from '../browser/pages'
@@ -437,10 +437,22 @@ export function ProjectView({
   })
   // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
-  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const runAgain = useCallback((run: PageRun) => runProject(run.taskId, run.runnableId), [runProject])
+  // A link to one of its runs that stopped brings the run back, as a task's does (DEV-190).
+  const talkItems = model.coordinator?.items
+  const talkLaunches = model.coordinator?.launches
+  const runCards = useMemo(() => (talkItems === undefined ? undefined : runCardsOf(talkItems)), [talkItems])
   const pageRuns = useMemo(
-    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
-    [model.coordinator?.launches, runAgain],
+    () =>
+      talkLaunches === undefined
+        ? undefined
+        : {
+            launches: talkLaunches,
+            again: runAgain,
+            ...(about === null ? {} : { projectId: about }),
+            ...(runCards === undefined ? {} : { cards: runCards }),
+          },
+    [talkLaunches, runAgain, about, runCards],
   )
   const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
