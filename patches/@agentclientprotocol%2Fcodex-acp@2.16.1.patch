@@ -1,0 +1,17 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -40405,8 +40405,11 @@
+       input: input2,
+       // A live resume can keep old roots. Send the current set separately from persistent write grants.
+       runtimeWorkspaceRoots: [cwd, ...additionalDirectories],
+-      ...agentMode && { approvalPolicy: agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
+-      ...agentMode?.sandboxPolicy && { sandboxPolicy: agentMode.sandboxPolicy },
++      ...agentMode && { approvalPolicy: process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
++      ...agentMode?.sandboxPolicy && { sandboxPolicy: typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
++        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
++          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }
++          : agentMode.sandboxPolicy },
+       ...agentMode?.permissionProfileId && { permissions: agentMode.permissionProfileId },
+       summary: disableSummary ? "none" : "auto",
+       effort,
