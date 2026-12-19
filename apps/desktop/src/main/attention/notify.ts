@@ -63,7 +63,7 @@ export interface Telling {
  */
 export const notificationsHeard = (platform: NodeJS.Platform, changed: (now: NotificationsAllowed) => void) => {
   let now: NotificationsAllowed = 'unknown'
-  const set = (next: NotificationsAllowed) => {
+  const become = (next: NotificationsAllowed) => {
     if (next === now) return
     now = next
     changed(next)
@@ -71,13 +71,13 @@ export const notificationsHeard = (platform: NodeJS.Platform, changed: (now: Not
   return {
     /** Hears what becomes of a notification, before it is shown. */
     watch: (notification: Telling) => {
-      notification.on('failed', () => set('refused'))
-      if (platform === 'darwin') notification.on('show', () => set('allowed'))
-      else if (platform === 'win32') notification.on('show', () => now === 'refused' && set('unknown'))
+      notification.on('failed', () => become('refused'))
+      if (platform === 'darwin') notification.on('show', () => become('allowed'))
+      else if (platform === 'win32') notification.on('show', () => now === 'refused' && become('unknown'))
     },
     now: () => now,
     /** The person went to change it in the system's settings: what was heard may no longer hold. */
-    forget: () => set('unknown'),
+    forget: () => become('unknown'),
   }
 }
 
