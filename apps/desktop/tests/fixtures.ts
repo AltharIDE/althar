@@ -1309,6 +1309,9 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       truncated: false,
     })),
     getTaskFindings: vi.fn(async (): Promise<TaskFindings> => ({ findings: [], review: null })),
+    // No point but the base offered, and the look kept.
+    getDiffRanges: vi.fn(async () => ({ seen: null, rounds: [], answered: false, missing: null })),
+    seeTaskDiff: vi.fn(async () => null),
     getLineComments: vi.fn(async (): Promise<TaskLineComments> => ({ comments: [] })),
     startSession: vi.fn(async () => 's1'),
     switchAgent: vi.fn(async () => 's2'),

@@ -247,7 +247,11 @@ const underWay = (description: string) =>
 /** Its lead's turn over, and nothing more running in its thread. */
 const between = (threadId: string) =>
   until(
-    Effect.flatMap(Sessions, (sessions) => sessions.busy(threadId)),
+    Effect.gen(function* () {
+      // Its agent quiet, and no turn on its way to it: one being readied keeps its worktree's files first (undo.ts).
+      const busy = yield* (yield* Sessions).busy(threadId)
+      return busy || (yield* turns(threadId)).some((row) => ['pending', 'delivered'].includes(row.state))
+    }),
     (busy) => !busy,
   )
 

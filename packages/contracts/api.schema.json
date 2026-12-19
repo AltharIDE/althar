@@ -5955,6 +5955,30 @@
       "required": ["path", "from", "status", "add", "del", "binary", "uncommitted"],
       "type": "object"
     },
+    "ChangedSince": {
+      "additionalProperties": true,
+      "properties": {
+        "earlier": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["files", "earlier"],
+      "type": "object"
+    },
     "CheckLogShown": {
       "additionalProperties": true,
       "properties": {
@@ -8328,6 +8352,49 @@
       "minimum": 0,
       "type": "integer"
     },
+    "DiffFrom": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "enum": ["base"],
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "enum": ["after"],
+              "type": "string"
+            },
+            "turn": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "turn"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "enum": ["before"],
+              "type": "string"
+            },
+            "turn": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "turn"],
+          "type": "object"
+        }
+      ]
+    },
     "DiffLine": {
       "anyOf": [
         {
@@ -8457,6 +8524,116 @@
           "type": "object"
         }
       ]
+    },
+    "DiffLook": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["at", "turn"],
+      "type": "object"
+    },
+    "DiffRanges": {
+      "additionalProperties": true,
+      "properties": {
+        "answered": {
+          "type": "boolean"
+        },
+        "missing": {
+          "anyOf": [
+            {
+              "enum": ["local", "unkept", "moved", "gone"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["local", "unkept", "moved", "gone"]
+                  }
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rounds": {
+          "items": {
+            "$ref": "#/$defs/DiffRound"
+          },
+          "type": "array"
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "earlier": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "files": {
+                  "items": {
+                    "$ref": "#/$defs/ChangedFile"
+                  },
+                  "type": "array"
+                },
+                "turn": {
+                  "type": "string"
+                }
+              },
+              "required": ["at", "turn", "files", "earlier"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["seen", "rounds", "answered", "missing"],
+      "type": "object"
+    },
+    "DiffRound": {
+      "additionalProperties": true,
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/RoundAsk"
+        },
+        "at": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "string"
+        }
+      },
+      "required": ["turn", "at", "ask"],
+      "type": "object"
     },
     "Disposition": {
       "enum": ["after_current", "interrupt_and_continue"],
@@ -23296,6 +23473,88 @@
       "enum": ["approve", "changes", "comment"],
       "type": "string"
     },
+    "RoundAsk": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "comments": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "kind": {
+              "enum": ["person"],
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "text", "comments"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "findings": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "kind": {
+              "enum": ["review"],
+              "type": "string"
+            }
+          },
+          "required": ["kind", "findings"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "enum": ["news"],
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "text"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "kind": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["person", "review", "news"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["kind"],
+          "type": "object"
+        }
+      ]
+    },
     "RuleKind": {
       "enum": ["default-branch", "force-push", "many-branches", "delete-branch", "deploy", "outside", "speak"],
       "type": "string"
@@ -34750,6 +35009,38 @@
         "$ref": "#/$defs/CanvasDetail"
       }
     },
+    "GetChangedFiles": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DiffFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/ChangedSince"
+      }
+    },
     "GetCloudAccount": {
       "admin": false,
       "error": {
@@ -34938,6 +35229,41 @@
         "$ref": "#/$defs/CoordinatorSnapshot"
       }
     },
+    "GetDiffRanges": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "looked": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DiffLook"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/DiffRanges"
+      }
+    },
     "GetFileDiff": {
       "admin": false,
       "error": {
@@ -34948,6 +35274,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DiffFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "path": {
             "type": "string"
           },
@@ -40557,6 +40893,38 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SeeTaskDiff": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DiffLook"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "Send": {

@@ -372,6 +372,15 @@ interface ChangeViewText {
   close: string
   closeKey: string
   files: (count: number) => string
+  /** How much a diff since a point holds: `12 lines in 3 files`, its "since" after it. */
+  measured: (lines: number, files: number) => string
+  /** Files of the whole change that changed only before the point: they open it. */
+  earlier: (count: number) => string
+  /** Nothing changed since the point. */
+  emptySince: string
+  reading: string
+  /** Comments made on the whole change on lines it took out, which a diff since a point numbers otherwise. */
+  commentsTakenOut: string
   /** Where the change goes: `branch into main`. */
   into: (branch: string, base: string) => string
   status: Record<'added' | 'deleted' | 'renamed', string>
@@ -420,6 +429,12 @@ const changeView: ChangeViewText = {
   close: 'Close',
   closeKey: 'esc',
   files: (count) => plural(count, { one: '1 file', other: `${count} files` }),
+  measured: (lines, files) =>
+    `${plural(lines, { one: '1 line', other: `${number(lines)} lines` })} in ${plural(files, { one: '1 file', other: `${number(files)} files` })}`,
+  earlier: (count) => `${number(count)} more changed earlier`,
+  emptySince: 'Nothing changed since then.',
+  reading: 'Reading what changed',
+  commentsTakenOut: 'On lines the whole change took out.',
   into: (branch, base) => `${branch} into ${base}`,
   status: { added: 'New', deleted: 'Deleted', renamed: 'Moved' },
   movedFrom: (from) => `from ${from}`,
@@ -784,6 +799,28 @@ interface WhatItMadeText {
   view: (caption: string) => string
 }
 
+/** What a task's diff is measured from (outputs/ChangeView/ChangeRange.tsx). */
+interface ChangeRangeText {
+  label: string
+  base: string
+  baseHint: string
+  seen: string
+  rounds: string
+  /** What each is since, in the line that says how much the diff holds. */
+  sinceBase: string
+  sinceSeen: string
+}
+
+const changeRange: ChangeRangeText = {
+  label: 'What changed since',
+  base: 'Since the base',
+  baseHint: 'The whole change',
+  seen: 'Since you looked',
+  rounds: 'Since a round',
+  sinceBase: 'since the base',
+  sinceSeen: 'since you looked',
+}
+
 const whatItMade: WhatItMadeText = {
   story: 'What changed',
   looks: 'What it looks like',
@@ -799,6 +836,7 @@ export const outputs = {
   changeSet,
   changeTrack,
   changeView,
+  changeRange,
   lineComments,
   postScreenshots,
   shipButton,

@@ -735,6 +735,16 @@ describe('an aside opened with +', () => {
         yield* until(store(sqlOf((sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${aside.id}`)), (rows) =>
           rows.some((row) => row.state === 'succeeded'),
         )
+        // And its lead's turn over, its files kept as it ended: Done on one still at work clears it instead.
+        yield* until(
+          store(
+            sqlOf(
+              (sql) => sql<{ n: number }>`SELECT count(*) AS n FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+              WHERE t.task_id = ${aside.id} AND d.state IN ('pending', 'delivered')`,
+            ),
+          ),
+          (rows) => rows[0]?.n === 0,
+        )
         const changes = yield* store(Changes)
         const plans = yield* store(Plans)
         const instance = yield* store(Instance)

@@ -368,6 +368,9 @@ export const callAccess = {
   // Reading a task and its threads.
   SeeTask: task('project.view'),
   GetFileDiff: task('project.view'),
+  GetChangedFiles: task('project.view'),
+  GetDiffRanges: task('project.view'),
+  SeeTaskDiff: task('project.view'),
   GetTaskFindings: task('project.view'),
   GetLineComments: task('project.view'),
   RefreshTask: task('project.view'),

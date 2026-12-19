@@ -699,6 +699,60 @@ shape is close enough to a review comment to be mapped later.
   show in the change is listed above its file; one whose worktree is gone has
   no place and is never addressed.
 
+## A diff since you looked
+
+A task's diff is measured from its base unless the person picks otherwise:
+**Since the base** (the whole change), **Since you looked** or **Since a
+round**. Round 2 or 3 of a task needn't be read whole again to find what the
+lead changed for the findings and the person's comments (DEV-332).
+
+- **The choice is the "since" of the line that says how much the diff
+  holds:** "12 lines in 3 files since you looked, Tuesday 14:02", a quiet
+  menu in the sentence. The files list holds only what changed since, and a
+  row under it, "2 more changed earlier", opens the whole change.
+- **Every point is a turn's kept files.** Each turn of a task's lead keeps its
+  worktrees' files as it starts and as it ends, under private refs, untracked
+  files too (`sessions/turns/undo.ts`): what Undo puts back from a message, and
+  now what the diff is measured from, so the plan's own turns before the
+  person speaks keep them as well. A range's diff goes from that commit to the
+  files now, read the same way (`treeOf`), so a line's number is its line in
+  the file now, as in the whole change.
+- **Since you looked is from the end of the turn that had ended when the
+  person last opened the diff** (`SeeTaskDiff`, one row a task in
+  `task_diff_seen`): never from the moment they looked, so what a turn under
+  way wrote as they looked shows again rather than being taken as read. It is
+  offered once something changed since. The look is kept as the diff opens,
+  before anything is read, and its keeping answers the look it took the place
+  of, in the same write: a turn that ends while the points are read is after
+  it, and the view open is measured from that look, whoever opens the diff
+  meanwhile. Open or closed, the points, and the file open on one, are read
+  again as the task changes and as each turn of its lead starts or ends, which
+  may change a file's lines and not its size; a file read from one point is
+  never shown under another.
+- **A round is named by what it was asked:** the person's first line, with
+  how many comments on lines they sent, a review's findings settled, or news.
+  Its diff is from the start of its first turn.
+- **It never guesses.** A point is offered only where every worktree of the
+  task is still there to read and kept its files at that turn, whole, in the
+  folder it is in now: a folder of the person's own keeps none, a turn from
+  before keeps none, and with one worktree of several gone, none is whole.
+  The choice's foot, or a line where there is nothing to choose, says why,
+  and a point not offered is refused by the runtime too.
+- **Review the diff opens on Since you looked** where a round since the look
+  answered a review or the person's comments, its turns all ended (a message
+  still queued or a turn still running answered nothing yet), as the points
+  read as it opens say, unless the person picked first; a file asked for, or a
+  finding's note, opens on the whole change, where it is.
+- **Comments work in any range.** A comment is on the file as it is now, so
+  one made since a point anchors as on the whole change. Lines only taken out
+  are numbered as the file was at the point, not the base, so they aren't
+  picked there, and one made on the whole change on such lines sits above
+  the file.
+- **Instant.** The choice shows in the frame it is picked (`usePress`); Since
+  you looked's files come with the points, a round's are read behind it, off
+  the thread that answers the person, and a point that can't be read puts
+  the choice back with a line.
+
 ## Dictation
 
 Dictation is local, always. Speech is turned into text on this machine and
@@ -1032,4 +1086,5 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 7 Dec 2026: a CSV or TSV a task hands back reads as a table: its first rows on its card, the whole of it beside the conversation a page at a time, its source a key away, and plainly where it doesn't read as one ([Code beside the conversation](#code-beside-the-conversation), DEV-317).
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
 - 11 Dec 2026: the workspace asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back workspace, the chat's title and its options ([The workspace](#the-workspace)).
+- 14 Dec 2026: a task's diff is measured since the person looked, or since a round, as well as since its base, from the files each turn of its lead keeps ([A diff since you looked](#a-diff-since-you-looked), DEV-332).
 - 16 Dec 2026: PDF, Word, Excel and PowerPoint files, notebooks, film, sound, and SVG, AVIF and HEIC pictures show in Althar, the same wherever one opens, with before and after in Changes; a CSV or TSV shows as a table in those places too, and a spreadsheet is no longer a file like any other ([Files show as what they are](#files-show-as-what-they-are)).

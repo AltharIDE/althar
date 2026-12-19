@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { clock, timeLeft } from '../../../../src/renderer/shared/words/time'
+import { clock, past, timeLeft } from '../../../../src/renderer/shared/words/time'
 
 const NOW = new Date('2026-10-15T10:00:00.000Z')
 const after = (ms: number) => new Date(NOW.getTime() + ms).toISOString()
@@ -44,5 +44,22 @@ describe('a clock for a time past', () => {
     expect(clock(ahead, NOW)).toBe(
       `${new Date(ahead).toLocaleDateString(undefined, { weekday: 'short' })} ${new Date(ahead).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`,
     )
+  })
+})
+
+describe('when something was, looking back', () => {
+  // Local times, as the person's clock reads them: a Thursday afternoon.
+  const now = new Date(2026, 9, 15, 16, 0)
+  const at = (days: number, hours: number) => new Date(2026, 9, 15 - days, hours, 2).toISOString()
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+  it('says the time today, yesterday with the word, a weekday within the week past, and the date before that', () => {
+    expect(past(at(0, 14), now)).toBe(time(at(0, 14)))
+    expect(past(at(1, 14), now)).toBe(`yesterday ${time(at(1, 14))}`)
+    expect(past(at(2, 14), now)).toBe(`${new Date(at(2, 14)).toLocaleDateString(undefined, { weekday: 'long' })} ${time(at(2, 14))}`)
+    expect(past(at(9, 14), now)).toBe(
+      `${new Date(at(9, 14)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time(at(9, 14))}`,
+    )
+    expect(past('not a time', now)).toBe('')
   })
 })

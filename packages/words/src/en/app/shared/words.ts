@@ -11,6 +11,8 @@ const time = {
   hoursAgo: (hours: number) => `${number(hours)}h ago`,
   /** A day that isn’t today, with the time on it: Tue 14:05, 3 May 14:05. */
   dayAt: (day: string, at: string) => `${day} ${at}`,
+  /** Yesterday, with the time on it, as a line that looks back says it: yesterday 14:05. */
+  yesterdayAt: (at: string) => `yesterday ${at}`,
   inMinutes: (minutes: number) => `in ${number(minutes)}m`,
   /** With the minutes left over, where there are any. */
   inHours: (hours: number, minutes: number) => (minutes === 0 ? `in ${number(hours)}h` : `in ${number(hours)}h ${number(minutes)}m`),

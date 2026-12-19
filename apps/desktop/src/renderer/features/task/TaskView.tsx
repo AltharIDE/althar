@@ -71,6 +71,7 @@ import { words } from '@althar/words'
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
 import { text as boardText } from '../board/BoardView'
 import { doing } from './outputs/actions'
+import { viewedRange } from './outputs/diffRange'
 import { useWorkspaceName } from '../../shared/words/workspaceName'
 import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/models/agents'
 import { useModels } from '../../data/models'
@@ -152,7 +153,7 @@ import { NoOutputsView } from './outputs/NoOutputsView'
 import { conflictsOf, hasOutputs, hasOutputsToShow, Outputs } from './Outputs'
 import s from './Task.module.css'
 import { OpenFinding } from './thread/Reports'
-import { useChanges } from './outputs/useChanges'
+import { SINCE_BASE, useChanges } from './outputs/useChanges'
 import { useLineComments } from './outputs/useLineComments'
 import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
@@ -832,10 +833,14 @@ export function TaskView({
   const changes = useChanges(
     model.snapshot?.task.id ?? null,
     (files.find((file) => !isGenerated(file.path)) ?? files[0])?.path ?? null,
-    // What the reviews found is placed and read again as the change moves, and as a review or its settling reports.
-    [...files.map((file) => `${file.path}:${file.add}:${file.del}`), ...(model.snapshot?.reports ?? []).map((report) => report.id)].join(
-      '\n',
-    ),
+    // What the reviews found is placed and read again as the change moves, and as a review or its settling reports; and
+    // the points it is measured from as each turn of its lead starts or ends, which may change a file's lines and not its
+    // size, and begins a round.
+    [
+      ...files.map((file) => `${file.path}:${file.add}:${file.del}`),
+      ...(model.snapshot?.reports ?? []).map((report) => report.id),
+      `turn:${model.snapshot?.session?.turnStartedAt ?? ''}:${model.snapshot?.session?.turnEndedAt ?? ''}`,
+    ].join('\n'),
   )
   const turnUndo = useTurnUndo(
     model,
@@ -2392,16 +2397,22 @@ export function TaskView({
               lights="space"
               branch={snapshot.task.branch ?? ''}
               {...(snapshot.task.baseRef === null ? {} : { base: snapshot.task.baseRef.replace(/^origin\//, '') })}
-              files={[
-                ...files.map((file) => ({ ...file, generated: isGenerated(file.path) })),
-                ...changes.untouched
-                  .filter((path) => !files.some((file) => file.path === path))
-                  .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0, untouched: true })),
-                // A refused file can be absent from an older file list, or have been edited back to the task's base.
-                ...turnUndo.reviewFiles
-                  .filter((path) => !files.some((file) => file.path === path) && !changes.untouched.includes(path))
-                  .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0 })),
-              ]}
+              files={
+                // Since a point: what changed since, the rest of the change a row below them.
+                changes.range.value !== SINCE_BASE
+                  ? (changes.range.since?.files ?? []).map((file) => ({ ...file, generated: isGenerated(file.path) }))
+                  : [
+                      ...files.map((file) => ({ ...file, generated: isGenerated(file.path) })),
+                      ...changes.untouched
+                        .filter((path) => !files.some((file) => file.path === path))
+                        .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0, untouched: true })),
+                      // A refused file can be absent from an older file list, or have been edited back to the task's base.
+                      ...turnUndo.reviewFiles
+                        .filter((path) => !files.some((file) => file.path === path) && !changes.untouched.includes(path))
+                        .map((path) => ({ path, status: 'modified' as const, add: 0, del: 0 })),
+                    ]
+              }
+              range={viewedRange(changes.range)}
               selected={changes.selected}
               onSelect={changes.select}
               findings={changes.findings}
