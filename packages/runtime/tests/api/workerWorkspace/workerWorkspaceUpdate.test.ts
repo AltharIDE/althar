@@ -39,6 +39,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true, sideB
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
   tearsDown: false,
+  runsMcpServers: false,
   bringsHome: false,
   sideBySide,
   detachedRuns: [],

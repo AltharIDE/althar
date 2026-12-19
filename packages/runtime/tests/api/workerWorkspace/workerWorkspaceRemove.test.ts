@@ -31,6 +31,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
   tearsDown: false,
+  runsMcpServers: false,
   bringsHome: false,
   sideBySide: false,
   detachedRuns: [],

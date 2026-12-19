@@ -45,6 +45,7 @@ import { type Converse, type Part, readSetup, type SetupTalk } from './setupHeal
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './skills'
+import { programOf } from './workerMcp'
 import { timestamp } from '../../store/records/records'
 
 /*
@@ -980,22 +981,29 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
     const home = { homeDir: config.agentConfigs.homeDir, env: config.agentConfigs.env ?? process.env }
     const seen = new Set<string>()
     const given: Array<McpServer> = []
+    // The programs of every server this project's sessions get, whatever the role, as they start them: what its workers
+    // look for ahead of a start.
+    const programs: Array<string> = []
+    const give = (spec: ServerSpec, its: ReadonlyArray<ToolRole>) => {
+      if (its.length === 0) return
+      const server = sessionServer(spec)
+      const program = server?.type === 'stdio' ? programOf(server.command) : undefined
+      if (program !== undefined) programs.push(program)
+      if (server !== undefined && its.includes(role) && (server.type === 'stdio' || http)) given.push(server)
+    }
     for (const agent of SYNCED_AGENTS)
       for (const spec of agentServers(agent, home).servers) {
         if (seen.has(spec.name) || spec.name === 'althar') continue
         seen.add(spec.name)
-        if (spec.off === true || !rolesOf(roles, 'server', spec.name, projectId).includes(role)) continue
-        const server = sessionServer(spec)
-        if (server !== undefined && (server.type === 'stdio' || http)) given.push(server)
+        if (spec.off !== true) give(spec, rolesOf(roles, 'server', spec.name, projectId))
       }
     if (ownRepository)
       for (const spec of yield* repositoryServersOf(projectId)) {
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
         seen.add(spec.name)
-        if (!rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []).includes(role)) continue
-        const server = sessionServer(spec)
-        if (server !== undefined && (server.type === 'stdio' || http)) given.push(server)
+        give(spec, rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []))
       }
+    config.workers?.wantServerPrograms?.(programs)
     return given
   }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<McpServer>)))
