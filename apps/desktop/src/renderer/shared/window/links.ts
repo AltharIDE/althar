@@ -1,3 +1,5 @@
+import { THREAD_LINK_FEATURE } from '@althar/contracts'
+
 /* Where Althar's own pages are, as About Althar, the quick settings and Connect a home link to them. */
 
 /** Althar's website. */
@@ -23,3 +25,10 @@ export const ISSUES = `${REPOSITORY}/issues`
 /** Where Althar posts what it ships. */
 export const X = 'https://x.com/GetAlthar'
 export const LINKEDIN = 'https://www.linkedin.com/company/althar-ai/'
+
+/**
+ * Opens a code host's page worked out from a repository's own remote, as its page for a new pull request, in the person's
+ * browser: over plain http too, as a company's own server may serve it, so it goes out as a thread's link does, where the
+ * main process's narrower rule for the window's other links would refuse it.
+ */
+export const openHostPage = (address: string): void => void window.open(address, '_blank', THREAD_LINK_FEATURE)

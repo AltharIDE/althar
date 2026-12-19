@@ -20,6 +20,8 @@ const PRODUCTS: Readonly<Record<Product, { readonly name: string; readonly brand
 }
 
 export const productName = (product: Product): string => PRODUCTS[product].name
+/** What a code host calls a change, before Althar has read one of it: a merge request on GitLab, a pull request elsewhere. */
+export const changeNoun = (product: Product): string => (product === 'gitlab' ? 'merge request' : 'pull request')
 export const productBrand = (product: Product): Brand => PRODUCTS[product].brand
 
 /** An issue's status category, as the kit draws one. */

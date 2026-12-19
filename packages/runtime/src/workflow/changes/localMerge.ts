@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs'
-import { join, win32 } from 'node:path'
+import { join } from 'node:path'
 
 import { Effect } from 'effect'
 
 import { committerIdentity } from '../../kit/git/commitIdentity'
-import { commitOf, git, gitExactly, gitOutcome, gitWith, trackedStatus } from '../../kit/git/git'
+import { checkedOut, commitOf, git, gitExactly, gitOutcome, gitWith, trackedStatus } from '../../kit/git/git'
 
 /*
  * Merging a task's branch into its repository's default branch on this Mac,
@@ -55,19 +55,6 @@ export type MergePlan =
   | { readonly kind: 'unreadable'; readonly checkout: string; readonly detail: string }
   /** It can't: there's no such branch here. */
   | { readonly kind: 'missing' }
-
-/**
- * The working tree of `root`'s repository that has `branch` checked out, if
- * any. Asked of the branch alone, so nothing is parsed out of a listing where
- * a path could pass for something else: git 2.23 has it, where `worktree
- * list -z` needs 2.36, older than some installs' system git.
- */
-export const checkedOut = (root: string, branch: string) =>
-  Effect.map(gitExactly(root, 'for-each-ref', '--format=%(worktreepath)', `refs/heads/${branch}`), (said) => {
-    const path = said.endsWith('\n') ? said.slice(0, -1) : said
-    // Git on Windows writes it with `/` (C:/Users/…): written as Windows does, it is the path Althar knows the checkout by.
-    return path === '' ? null : process.platform === 'win32' ? win32.normalize(path) : path
-  })
 
 /** The paths moving from `from` to `to` changes, adds or removes. */
 const touchedBy = (root: string, from: string, to: string) =>

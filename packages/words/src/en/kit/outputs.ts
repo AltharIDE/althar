@@ -231,8 +231,9 @@ interface ChangeSetText {
   /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
   unpushed: (n: number) => string
   uncommitted: (n: number) => string
-  /** The host's page for a new pull request from the branch, pushed without a connection. */
+  /** The host's page for a new pull request from the branch, without a connection: as it is, or pushed first. */
   newPullRequest: (host: string | undefined) => string
+  pushAndOpen: (host: string | undefined) => string
   checksPassed: (n: number, skipped?: number) => string
   checksFailed: (names: readonly string[]) => string
   checksRunning: (passed: number, total: number) => string
@@ -269,7 +270,8 @@ const changeSet: ChangeSetText = {
   onHostLabel: (repo, n, host) => `Open ${repo} #${n} on ${host}`,
   unpushed: (n) => plural(n, { one: '1 commit not pushed', other: `${number(n)} commits not pushed` }),
   uncommitted: (n) => plural(n, { one: 'Uncommitted changes in 1 file', other: `Uncommitted changes in ${number(n)} files` }),
-  newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open a pull request on ${host}`),
+  newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open on ${host}`),
+  pushAndOpen: (host) => (host === undefined ? 'Push and open a pull request' : `Push and open on ${host}`),
   checksPassed: (n, skipped = 0) => {
     const ran = n - skipped
     if (skipped === 0) return plural(n, { one: '1 check passed', other: `${n} checks passed` })
