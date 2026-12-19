@@ -109,6 +109,10 @@ const threadBlocks = {
   /** A review or triage bot's words (code-hosts § Review and triage bots): passed to the lead as findings where the project trusts it, else not, with a way to. */
   bot: {
     heard: (name: string) => `Passed to the lead as findings from ${name}, to weigh.`,
+    /** Its pull request is out of rounds: the findings wait for the person's answer, in Needs you. */
+    held: (name: string) => `Not passed to the lead yet: ${name} found this after the rounds ran out. It waits for your answer.`,
+    /** The lead took this finding already (by file and words, not by comment): it isn't sent again. */
+    repeat: (name: string) => `The lead already took this finding from ${name}. It isn’t sent again.`,
     quiet: (name: string) => `The lead doesn’t hear ${name}: this project doesn’t trust it yet.`,
     trust: (name: string) => `Trust ${name}`,
     trusting: 'Trusting…',

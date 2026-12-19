@@ -66,6 +66,12 @@ export const ReviewsApi = RpcGroup.make(
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
   command('DeclineReview', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
+   * The person's answer to what a trusted review bot found after its pull request's rounds ran out: `again` gives the lead one
+   * more round with those findings, `leave` lets them go. Nothing but this answer sends them. `hold` is the one the card
+   * showed (`botHold`): an answer to one that has changed since is refused.
+   */
+  command('AnswerBotHold', { taskId: Schema.String, hold: Schema.String, answer: Schema.Literals(['again', 'leave']) }, Schema.Void),
+  /**
    * One small change's own word on its review after the merge, over its project's rule (`afterMergeReview`), until it merges:
    * `review`, reviewed after it merges though the rule says none; `none`, not reviewed after it; null, as the rule says. Its
    * card reads what holds (`SmallChangeContent.afterMerge`).

@@ -68,6 +68,7 @@ export const reviewsHandlers = ({ actorId, api, envelope }: ApiKit) =>
       SkipReview: ({ commandId, taskId }) =>
         api(Effect.flatMap(envelope('task.skip_review', { taskId }, commandId), (said) => runs.skipReview({ envelope: said, taskId }))),
       DeclineReview: ({ taskId }) => api(runs.declineReview(taskId, actorId)),
+      AnswerBotHold: ({ taskId, hold, answer }) => api(pullRequests.answerBotHold(taskId, hold, answer)),
       // Fix it: the findings go to the lead, and once its turn is over its fix ships as the next pull request.
       FixAfterMerge: ({ commandId, taskId, url }) =>
         api(

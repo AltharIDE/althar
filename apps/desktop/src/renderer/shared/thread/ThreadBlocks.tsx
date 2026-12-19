@@ -544,7 +544,16 @@ function ArrivalView({
  */
 function BotFoot({ bot, onTrustBot }: { bot: NonNullable<ArrivalContent['bot']>; onTrustBot?: (login: string) => Promise<void> }) {
   const [trust, setTrust] = useState<'idle' | 'trusting' | 'trusted' | { readonly failed: string }>('idle')
-  if (bot.trusted) return <span>{text.bot.heard(bot.name)}</span>
+  if (bot.trusted)
+    return (
+      <span>
+        {bot.delivery === 'held'
+          ? text.bot.held(bot.name)
+          : bot.delivery === 'repeat'
+            ? text.bot.repeat(bot.name)
+            : text.bot.heard(bot.name)}
+      </span>
+    )
   if (trust === 'trusted') return <span>{text.bot.trusted(bot.name)}</span>
   return (
     <>
