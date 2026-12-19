@@ -11027,6 +11027,70 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["WorkerRemoveRefused"],
+              "type": "string"
+            },
+            "count": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "task": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["working", "stranded", "kept", "arriving", "offline"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["working", "stranded", "kept", "arriving", "offline"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["FolderSnapshotRefused"],
               "type": "string"
             },
@@ -12472,6 +12536,7 @@
                       "OpenElsewhere",
                       "WorkersOff",
                       "WorkerRefused",
+                      "WorkerRemoveRefused",
                       "FolderSnapshotRefused",
                       "AgentConnectionRefused",
                       "GoalRefused",
@@ -31513,6 +31578,43 @@
       "required": ["folderId", "name", "bytes", "sha256", "head", "tree", "index"],
       "type": "object"
     },
+    "WorkerTask": {
+      "additionalProperties": true,
+      "properties": {
+        "on": {
+          "anyOf": [
+            {
+              "enum": ["planned", "placed"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["planned", "placed"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": ["taskId", "threadId", "title", "project", "on"],
+      "type": "object"
+    },
     "WorkerUpdate": {
       "anyOf": [
         {
@@ -36136,6 +36238,39 @@
         "type": "array"
       }
     },
+    "GetWorkerTasks": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "workerId": {
+            "pattern": "^wrk_[a-f0-9]{32}$",
+            "type": "string"
+          }
+        },
+        "required": ["workerId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/$defs/WorkerTask"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["tasks"],
+        "type": "object"
+      }
+    },
     "GetWorkers": {
       "admin": false,
       "error": {
@@ -39589,6 +39724,12 @@
         "properties": {
           "commandId": {
             "$ref": "#/$defs/CommandId"
+          },
+          "fromLastTurn": {
+            "type": "boolean"
+          },
+          "stopWork": {
+            "type": "boolean"
           },
           "workerId": {
             "pattern": "^wrk_[a-f0-9]{32}$",

@@ -282,6 +282,19 @@ export type WorkerGrant = typeof WorkerGrant.Type
 const WorkerId = Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))
 
 /**
+ * One of the workspace's open tasks on a worker: `planned` to start there, not begun; or `placed` there, begun or waiting to
+ * (`unknown`, one a newer workspace names that this client doesn't). Removing the worker moves it back.
+ */
+export const WorkerTask = Schema.Struct({
+  taskId: Schema.String,
+  threadId: Schema.String,
+  title: Schema.String,
+  project: Schema.String,
+  on: OpenLiterals(['planned', 'placed'], 'unknown'),
+})
+export type WorkerTask = typeof WorkerTask.Type
+
+/**
  * The workers a workspace enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
@@ -289,8 +302,24 @@ export const WorkersApi = RpcGroup.make(
   call('ListProjectWorkers', { projectId: Schema.String }, Schema.Array(ProjectWorker), { socket: true }),
   /** The workers this workspace enrolled, connected or not, and what each runs and reported. */
   call('GetWorkers', {}, WorkspaceWorkers, { socket: true }),
-  /** Takes a worker out of this workspace: its certificate is no longer accepted, and it gets no more work. */
-  command('RemoveWorker', { workerId: WorkerId }, Schema.Void, { socket: true, admin: true }),
+  /** The workspace's tasks planned or placed on a worker, as Remove names them before it moves them back. */
+  call('GetWorkerTasks', { workerId: WorkerId }, Schema.Struct({ tasks: Schema.Array(WorkerTask) }), { socket: true, admin: true }),
+  /**
+   * Takes a worker out of this workspace: its tasks move back first, each as Move to the workspace moves one (planned
+   * there, it plans to start on the workspace; placed there, its work comes along); then its certificate is no longer accepted, and it
+   * gets no more work. Refused while its tasks' leads are at work there, unless `stopWork`, which stops their turns first.
+   * A task placed on it while it is offline moves as its last turn there left them only with `fromLastTurn`, the person
+   * told so; else, it gone offline, the removal is refused.
+   */
+  command(
+    'RemoveWorker',
+    { workerId: WorkerId, stopWork: Schema.optionalKey(Schema.Boolean), fromLastTurn: Schema.optionalKey(Schema.Boolean) },
+    Schema.Void,
+    {
+      socket: true,
+      admin: true,
+    },
+  ),
   /**
    * Asks a worker to update to the workspace's own release now, as the workspace does as it connects on another: at once where it is
    * between runs, else once its run ends or it connects; `anyway`, at once whatever runs there, which stops. Its update

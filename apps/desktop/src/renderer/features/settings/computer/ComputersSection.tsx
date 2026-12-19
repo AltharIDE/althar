@@ -9,6 +9,7 @@ import {
   AddWorkerDialog,
   AgentsAtOnce,
   Computers,
+  HOME,
   PairPhoneTile,
   PhoneList,
   SettingGroup,
@@ -26,6 +27,8 @@ import {
   checkedWorker,
   computerWorkerOf,
   useRemoveWorker,
+  useWorkerTasks,
+  removedViewOf,
   useWorkerCheck,
   useWorkerProjects,
   useWorkerAtOnce,
@@ -101,7 +104,6 @@ export function ComputersSection({
   const workerAtOnce = useWorkerAtOnce(withIntents(workersRead.data ?? null, pressed.intents))
   // Each worker's Agents at once as chosen, over reads until one says it.
   const workers = workerAtOnce.shown
-  const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
   const checking = useWorkerCheck()
@@ -120,6 +122,11 @@ export function ComputersSection({
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
   const here = useWindowWorkspace()
+  // Once a worker is out, what came of it taking itself off its computer, asked over SSH where this window may reach it.
+  const removing = useRemoveWorker(here.canManageWorkers ? host.workers : undefined)
+  // The tasks on the worker opened out, which its Remove names and moves back.
+  const onWorker = useWorkerTasks(opened !== null && opened !== HOME && here.canManageWorkers ? opened : null)
+  const removedNow = removing.confirmed
   const phones = usePairedPhones(here.canPair)
   const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
@@ -152,7 +159,8 @@ export function ComputersSection({
     confirmed(workers.workers)
     checked(workers.workers)
     reconnected(workers.workers)
-  }, [checked, confirmed, reconnected, workers])
+    removedNow(workers.workers)
+  }, [checked, confirmed, reconnected, removedNow, workers])
   // A worker opened out that isn't connected is asked at once whether it reaches its workspace, where this window can reach it
   // over SSH: its view opens on why, rather than on a press.
   const openedWorker = workers?.workers.find((one) => one.workerId === opened)
@@ -175,52 +183,79 @@ export function ComputersSection({
             ? null
             : {
                 enabled: workers.enabled,
-                list: workers.workers.map((one) => {
-                  const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
-                  const check = checking.checks.get(one.workerId)
-                  const shown = computerWorkerOf(
-                    checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
-                    (id) => names.get(id) ?? id,
-                    signsIn,
-                    workspaceAgents,
-                  )
-                  const unready = checkedUnready(shown.unready, check, shown.name)
-                  // Not connected: never, or since when, and why where it was asked.
-                  const asked = reaching.asked.get(one.workerId)
-                  const facts = {
-                    ...awayFactsOf(one),
-                    found: asked?.found,
-                    checking: asked?.checking,
-                    checkedAt: asked?.at,
-                  }
-                  const line = one.connected ? undefined : awayLineOf(here.name, facts)
-                  return {
-                    ...shown,
-                    agents: checkedAgents(shown.agents, check, shown.name),
-                    ...(one.connected
-                      ? {}
-                      : {
-                          away: {
-                            never: facts.never,
-                            ...(line === undefined ? {} : { line }),
-                            reach: awayViewOf({ ...reachWords, name: shown.name }, facts),
-                          },
-                        }),
-                    ...(unready === undefined ? {} : { unready }),
-                    ...(one.release === undefined ? {} : { release: one.release }),
-                    ...(update === undefined ? {} : { update }),
-                  }
-                }),
+                // One being removed stays off the list over every read, until a read no longer lists it.
+                list: workers.workers
+                  .filter((one) => !removing.hidden.has(one.workerId))
+                  .map((one) => {
+                    const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
+                    const check = checking.checks.get(one.workerId)
+                    const shown = computerWorkerOf(
+                      checkedWorker(
+                        signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one,
+                        check,
+                      ),
+                      (id) => names.get(id) ?? id,
+                      signsIn,
+                      workspaceAgents,
+                    )
+                    const unready = checkedUnready(shown.unready, check, shown.name)
+                    // Not connected: never, or since when, and why where it was asked.
+                    const asked = reaching.asked.get(one.workerId)
+                    const facts = {
+                      ...awayFactsOf(one),
+                      found: asked?.found,
+                      checking: asked?.checking,
+                      checkedAt: asked?.at,
+                    }
+                    const line = one.connected ? undefined : awayLineOf(here.name, facts)
+                    return {
+                      ...shown,
+                      agents: checkedAgents(shown.agents, check, shown.name),
+                      ...(one.connected
+                        ? {}
+                        : {
+                            away: {
+                              never: facts.never,
+                              ...(line === undefined ? {} : { line }),
+                              reach: awayViewOf({ ...reachWords, name: shown.name }, facts),
+                            },
+                          }),
+                      ...(unready === undefined ? {} : { unready }),
+                      ...(one.release === undefined ? {} : { release: one.release }),
+                      ...(update === undefined ? {} : { update }),
+                    }
+                  }),
               }
         }
         opened={opened}
         onOpen={onOpen}
         {...(askable ? { onReach: () => openedWorker !== undefined && reaching.ask(openedWorker, homeAddresses) } : {})}
         onAdd={() => setAdding(true)}
-        onRemove={(id) => {
+        onRemove={(id, stopWork) => {
+          const worker = workersRead.data?.workers.find((one) => one.workerId === id)
+          if (worker === undefined) return
           onOpen(null)
-          removing.remove(id)
+          // Stopping its work only where its dialog said so: refused just now as its leads are at work there, it does.
+          removing.remove(worker, stopWork)
         }}
+        removeTasks={
+          onWorker.tasks?.state === 'read'
+            ? {
+                state: 'read',
+                tasks: onWorker.tasks.tasks.map((task) => ({
+                  // By its thread, as the worker's own tasks are, so one at work there is told apart.
+                  id: task.threadId,
+                  title: task.title,
+                  project: task.project,
+                  on: task.on === 'planned' ? ('planned' as const) : ('placed' as const),
+                })),
+              }
+            : onWorker.tasks
+        }
+        onRetryRemoveTasks={onWorker.retry}
+        removeRefusedAtWork={removing.working}
+        removed={removing.removed.map(removedViewOf)}
+        onDismissRemoved={removing.dismiss}
         canRemove={here.canManageWorkers}
         {...(here.olderWorkspace ? { text: { removeElsewhere: text.olderWorkspace } } : {})}
         onTask={onTask}

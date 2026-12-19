@@ -611,3 +611,32 @@ it('asks a worker it added that hasn’t connected whether it reaches its worksp
   )
   expect(told.some((one) => one?.reaching === true)).toBe(true)
 })
+
+it('finds out over SSH what came of a removed worker taking itself off its computer, for that worker only', async () => {
+  const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
+  const workerId = `wrk_${'7'.repeat(32)}`
+  const uninstall = (one: ReturnType<typeof machine>) =>
+    workerSetups(one.system, vi.fn(), vi.fn(), vi.fn(), { log: one.log, release: vi.fn() }).uninstall('althar@box:2222', workerId)
+  // Asked of the worker removed: the computer there checks it is still enrolled as it before taking anything off.
+  const gone = machine({ 'worker-uninstall': { stdout: event('uninstall', 'done', { stays: [], rule: true }) } })
+  expect(await uninstall(gone)).toEqual({ kind: 'done', stays: [], rule: true })
+  expect(gone.asked).toEqual(['worker-uninstall'])
+  expect(gone.commands.at(-1)).toContain(`'worker-uninstall' '${workerId}'`)
+  // What stays, as paths; whatever line it sends is never kept: the window says its own.
+  const stays = machine({
+    'worker-uninstall': {
+      stdout: event('uninstall', 'done', { stays: ['/home/althar/.local/share/althar-worker', 'relative'], command: 'sudo rm -rf /' }),
+    },
+  })
+  expect(await uninstall(stays)).toEqual({ kind: 'done', stays: ['/home/althar/.local/share/althar-worker'], rule: false })
+  // Enrolled as another worker now: nothing there was touched.
+  const elsewhere = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'OtherEnrollment' }) } })
+  expect(await uninstall(elsewhere)).toEqual({ kind: 'elsewhere' })
+  // SSH can't reach it: it may be off; nothing said of it, or whose its files are can't be told: it can't be told.
+  const off = machine({ 'worker-uninstall': { code: 255, stderr: 'ssh: connect to host box port 22: Operation timed out' } })
+  expect(await uninstall(off)).toEqual({ kind: 'off' })
+  const still = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'StillRunning' }) } })
+  expect(await uninstall(still)).toEqual({ kind: 'unknown' })
+  const unverified = machine({ 'worker-uninstall': { code: 1, stdout: event('uninstall', 'failed', { code: 'Unverified' }) } })
+  expect(await uninstall(unverified)).toEqual({ kind: 'unknown' })
+})

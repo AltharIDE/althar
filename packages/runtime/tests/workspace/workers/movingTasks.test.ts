@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
-import type { ProjectWorker } from '@althar/contracts'
+import type { ApiError, ProjectWorker } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { waitFor } from '@althar/testing'
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
 import type { AgentWorkerPool, WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Exit, Fiber, Option, Scope } from 'effect'
+import { Deferred, Duration, Effect, Exit, Fiber, Option, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { workerExecution } from '../../../src/api/workerWorkspace/execution'
@@ -19,10 +19,14 @@ import { type WorkerExecutionPlatform, WorkerPushFailed } from '../../../src/sto
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Runs } from '../../../src/workflow/runs/runs'
+import { Busy } from '../../../src/workflow/busy/busy'
+import { withLoads } from '../../../src/workspace/workers/workspaceWorkers'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
+import { placesWaiting, rewritePlacement } from '../../../src/workspace/workers/taskPlaces'
 import { ownedOf } from '../../../src/workspace/workers/workerFolders'
+import { tasksOnWorker } from '../../../src/workspace/workers/workerTasks'
+import { removeWorker } from '../../../src/workflow/runs/workerRemoval'
 import { notices, runtime, tick, turns, until } from '../../support/support'
 import { checkoutThere, withOrigin } from '../../support/workerPushes'
 
@@ -584,6 +588,355 @@ describe('a task moving between the workspace and its workers', () => {
       yield* placedOn(task.taskId, RUNNER_2)
       assert.deepStrictEqual((yield* ownedOf(RUNNER_1)).folders, [])
       assert.deepStrictEqual((yield* ownedOf(RUNNER_2)).folders, [{ projectId: project!.id, folderId: folder!.id }])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+})
+
+/*
+ * Removing a worker (workflow/runs/workerRemoval.ts) brings its tasks home through the same moves first: one planned
+ * there as its card's Runs on places it, one placed there as Move to the home moves it; only then is it taken out.
+ */
+describe('removing a worker', () => {
+  /** runner-1 enrolled and connected, as the home's own list has it, and what was taken out. */
+  const enrolling = () => {
+    const { workers, asked, connected, closes, failPush, holdPush } = fleet()
+    const revoked: Array<string> = []
+    const enrolled: WorkerExecutionPlatform = {
+      ...workers,
+      // Revoked, no longer enrolled.
+      enrolled: () =>
+        [RUNNER_1, RUNNER_2]
+          .filter((workerId) => !revoked.includes(workerId))
+          .map((workerId) => ({
+            workerId,
+            name: NAMES[workerId] ?? workerId,
+            connected: connected.has(workerId),
+            busy: false,
+            providers: ['codex'],
+            projectIds: [],
+          })),
+      revoke: (workerId) => Effect.sync(() => void revoked.push(workerId)),
+    }
+    return { workers: enrolled, asked, connected, closes, failPush, holdPush, revoked }
+  }
+
+  /** A task whose plan, held and not begun, is chosen to run on runner-1. */
+  const plannedOn = (workerId: string) =>
+    Effect.gen(function* () {
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const plans = yield* Plans
+      const sql = yield* SqlClient.SqlClient
+      const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects LIMIT 1`
+      const created = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Later' }),
+        projectId: project!.id,
+        title: 'Later',
+        description: '[lead:finish]',
+        draft: true,
+      })
+      const planId = yield* plans.propose({
+        projectId: project!.id,
+        taskId: created.taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: null,
+        held: true,
+      })
+      yield* plans.place(planId, workerId, instance.personId)
+      return { taskId: created.taskId, planId }
+    })
+
+  /** Where a plan says it runs: on a worker, and chosen to run where. */
+  const planOf = (planId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [plan] = yield* sql<{ state: string; parameters: string }>`SELECT state, parameters FROM task_plans WHERE id = ${planId}`
+      const parameters = JSON.parse(plan?.parameters ?? '{}') as { workerId?: string; runsOn?: string }
+      return { state: plan?.state, workerId: parameters.workerId, runsOn: parameters.runsOn }
+    })
+
+  const remove = (workerId: string, stopWork = false, fromLastTurn = false) =>
+    Effect.gen(function* () {
+      const instance = yield* Instance
+      const services = { sessions: yield* Sessions, runs: yield* Runs, plans: yield* Plans, busy: yield* Busy }
+      return yield* removeWorker(services, { workerId, stopWork, fromLastTurn, actorId: instance.personId })
+    })
+
+  it.live('moves home a task planned on it and one placed on it, then takes it out', () => {
+    const { workers, asked, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      const planned = yield* plannedOn(RUNNER_1)
+      // Remove names both: the one placed there first.
+      assert.deepStrictEqual(
+        (yield* tasksOnWorker(RUNNER_1)).map((task) => [task.taskId, task.on]),
+        [
+          [placed.taskId, 'placed'],
+          [planned.taskId, 'planned'],
+        ],
+      )
+      yield* remove(RUNNER_1)
+      // The placed one came back with its work, as Move to the workspace brings it; the planned one plans to start on the workspace.
+      assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.includeMembers(asked, ['push runner-1', 'close runner-1', 'placed workspace'])
+      assert.deepStrictEqual(yield* planOf(planned.planId), { state: 'proposed', workerId: undefined, runsOn: undefined })
+      assert.deepStrictEqual(yield* tasksOnWorker(RUNNER_1), [])
+      assert.isTrue(
+        (yield* notices(placed.threadId)).some((notice) => notice['title'] === 'Moved to this workspace: its lead carries on there.'),
+      )
+      // Only then taken out.
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('keeps a worker whose task’s work couldn’t come home, and says which', () => {
+    const { workers, failPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      // Its push refused while it is connected: the task stays there with its work, and so does the worker.
+      failPush('refused', '! [rejected] HEAD -> althar/wander (fetch first)')
+      const refused = yield* Effect.flip(remove(RUNNER_1))
+      assert.strictEqual(
+        (refused as { message: string }).message,
+        '“Wander” couldn’t come back from runner-1, so runner-1 stays: runner-1 has work that hasn’t come back yet, so the task stays there with it: Couldn’t get the lead’s work from runner-1. ! [rejected] HEAD -> althar/wander (fetch first).',
+      )
+      assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
+      assert.deepStrictEqual(revoked, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('moves a task off a worker gone offline from its last turn only where the person was told so', () => {
+    const { workers, asked, connected, failPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      // Shown connected as Remove was asked, offline by the time its task moves: refused, nothing moved, the worker stays.
+      connected.delete(RUNNER_1)
+      const refused = yield* Effect.flip(remove(RUNNER_1))
+      assert.deepStrictEqual((refused as ApiError).code, { _tag: 'WorkerRemoveRefused', why: 'offline', name: 'runner-1' })
+      assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
+      assert.notInclude(asked.join('\n'), 'close')
+      assert.deepStrictEqual(revoked, [])
+      // Told it is offline, and asked again: its task comes home as its last turn there left it, and the worker goes.
+      failPush('away', 'runner-1 isn’t connected, so the lead’s work there can’t be reached.')
+      yield* remove(RUNNER_1, false, true)
+      assert.include(asked, 'close runner-1 from its last push')
+      assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('refuses a worker whose task’s lead is at work there, and stops that work where the person says to', () => {
+    const { workers, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const placed = yield* underWay('[lead:hang]')
+      yield* placedOn(placed.taskId, RUNNER_1)
+      yield* until(
+        Effect.map(
+          Effect.flatMap(Sessions, (sessions) => sessions.running(placed.threadId)),
+          (lead) => Option.isSome(lead) && lead.value.turnRunning,
+        ),
+        (running) => running,
+      )
+      const refused = yield* Effect.flip(remove(RUNNER_1))
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 is at work on a task. Stop its work to remove it.')
+      // Nothing moved, and the worker stays.
+      assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
+      assert.deepStrictEqual(revoked, [])
+      // Asked to stop its work: the lead's turn stops, its task comes home, and the worker goes.
+      yield* remove(RUNNER_1, true)
+      assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('closes the worker while it is removed: nothing is placed on it meanwhile, and what is found on it later comes home too', () => {
+    const { workers, holdPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const plans = yield* Plans
+      const busy = yield* Busy
+      const sql = yield* SqlClient.SqlClient
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      const push = yield* holdPush
+      const removing = yield* Effect.forkChild(remove(RUNNER_1))
+      yield* push.reached
+      // Its first task on its way home: a held plan put on it by name now is refused, and Runs on doesn't offer it.
+      const elsewhere = yield* plannedOn(RUNNER_2)
+      const refused = yield* Effect.flip(plans.place(elsewhere.planId, RUNNER_1, instance.personId))
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 isn’t connected to this project now.')
+      assert.deepStrictEqual(
+        withLoads(workers.list(''), yield* busy.workers).map((one) => one.workerId),
+        [RUNNER_2],
+      )
+      // One that reached it anyway, after the removal first looked, is found as it looks again before taking it out.
+      const slipped = yield* plannedOn(RUNNER_2)
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.runsOn', ${RUNNER_1}) WHERE id = ${slipped.planId}`
+      yield* push.go
+      yield* Fiber.join(removing)
+      assert.deepStrictEqual(yield* planOf(slipped.planId), { state: 'proposed', workerId: undefined, runsOn: undefined })
+      assert.deepStrictEqual(yield* planOf(elsewhere.planId), { state: 'proposed', workerId: undefined, runsOn: RUNNER_2 })
+      assert.deepStrictEqual(yield* tasksOnWorker(RUNNER_1), [])
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+      // Open again once the removal is over, however it went.
+      assert.isFalse(busy.isLeaving(RUNNER_1))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('refuses a plan proposed to run on it once its removal began, though its worker was picked before', () => {
+    const { workers, holdPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const plans = yield* Plans
+      const sql = yield* SqlClient.SqlClient
+      const proposeOn = (title: string) =>
+        Effect.gen(function* () {
+          const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects LIMIT 1`
+          const created = yield* (yield* Projects).createTask({
+            envelope: yield* Runtime.envelope('task.create', { title }),
+            projectId: project!.id,
+            title,
+            description: '[lead:finish]',
+            draft: true,
+          })
+          // runner-1 picked by name before, as the coordinator picks it, and proposed now.
+          return yield* plans.propose({
+            projectId: project!.id,
+            taskId: created.taskId,
+            steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+            reason: null,
+            actorId: instance.personId,
+            end: null,
+            held: true,
+            runsOn: RUNNER_1,
+          })
+        })
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      const push = yield* holdPush
+      const removing = yield* Effect.forkChild(remove(RUNNER_1))
+      yield* push.reached
+      // Being removed: refused.
+      const meanwhile = yield* Effect.flip(proposeOn('Meanwhile'))
+      assert.strictEqual((meanwhile as { message: string }).message, 'runner-1 isn’t connected to this project now.')
+      yield* push.go
+      yield* Fiber.join(removing)
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+      // Removed: refused too, and nothing on it.
+      const after = yield* Effect.flip(proposeOn('After'))
+      assert.strictEqual((after as ApiError).code?._tag, 'PlacementRefused')
+      assert.deepStrictEqual(yield* tasksOnWorker(RUNNER_1), [])
+      const [stranded] = yield* sql<{ count: number }>`
+        SELECT count(*) AS count FROM task_plans WHERE json_extract(parameters, '$.runsOn') = ${RUNNER_1}`
+      assert.strictEqual(stranded?.count, 0)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('waits for a task on its way to it before it looks, and brings that one home too', () => {
+    const { workers, holdPush, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const busy = yield* Busy
+      const task = yield* underWay('[lead:finish]')
+      yield* between(task.threadId)
+      yield* placedOn(task.taskId, RUNNER_2)
+      // Moving to runner-1, its push from runner-2 held: nothing of it says runner-1 yet.
+      const push = yield* holdPush
+      const moving = yield* Effect.forkChild(move(task.taskId, RUNNER_1))
+      yield* push.reached
+      assert.strictEqual(busy.arrivingAt(RUNNER_1), 1)
+      const removing = yield* Effect.forkChild(remove(RUNNER_1))
+      // Closed, and waiting for the move: not taken out while it is on its way.
+      yield* until(
+        Effect.sync(() => busy.isLeaving(RUNNER_1)),
+        (closed) => closed,
+      )
+      assert.deepStrictEqual(revoked, [])
+      yield* push.go
+      assert.strictEqual((yield* Fiber.join(moving)).kind, 'placed')
+      yield* Fiber.join(removing)
+      // Written there, then found and brought home before runner-1 went.
+      assert.deepStrictEqual(yield* placeOf(task.taskId), { workerId: undefined, runsOn: undefined, movingTo: undefined })
+      assert.deepStrictEqual(revoked, [RUNNER_1])
+      assert.strictEqual(busy.arrivingAt(RUNNER_1), 0)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('leaves no move home behind it where it is refused, so a task waiting for its lead’s turn stays with the worker', () => {
+    const { workers, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const sessions = yield* Sessions
+      const placed = yield* underWay('[lead:hang]')
+      yield* placedOn(placed.taskId, RUNNER_1)
+      yield* until(
+        Effect.map(sessions.running(placed.threadId), (lead) => Option.isSome(lead) && lead.value.turnRunning),
+        (running) => running,
+      )
+      // Its turn missed as Remove looks, as one that starts in between: its move home waits for that turn, each round.
+      const missed: Sessions['Service'] = {
+        ...sessions,
+        running: (threadId) =>
+          Effect.map(sessions.running(threadId), (lead) => Option.map(lead, (one) => ({ ...one, turnRunning: false }))),
+      }
+      const services = { sessions: missed, runs: yield* Runs, plans: yield* Plans, busy: yield* Busy }
+      const refused = yield* Effect.flip(
+        removeWorker(services, { workerId: RUNNER_1, stopWork: false, fromLastTurn: false, actorId: instance.personId }),
+      )
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 is at work on a task. Stop its work to remove it.')
+      assert.deepStrictEqual(revoked, [])
+      // Refused, it calls off the move it left waiting: nothing comes home once the turn ends, from a worker that stays.
+      assert.deepStrictEqual(yield* placeOf(placed.taskId), { workerId: RUNNER_1, runsOn: RUNNER_1, movingTo: undefined })
+      // What the checkout watcher tries again as a turn ends: nothing of this task.
+      assert.deepStrictEqual(
+        (yield* placesWaiting).filter((one) => one.taskId === placed.taskId),
+        [],
+      )
+      yield* sessions.interrupt(placed.threadId, 'task_stop').pipe(Effect.ignore)
+      yield* sessions.untilIdle(placed.threadId, Duration.seconds(30))
+      assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('never stops a lead the person didn’t say to, though it starts after Remove looked', () => {
+    const { workers, revoked } = enrolling()
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const sessions = yield* Sessions
+      const placed = yield* underWay('[lead:finish]')
+      yield* between(placed.threadId)
+      yield* placedOn(placed.taskId, RUNNER_1)
+      // Its lead idle as Remove first looks, at work by the time its task is moved.
+      let looks = 0
+      const interrupted: Array<string> = []
+      const later: Sessions['Service'] = {
+        ...sessions,
+        running: (threadId) =>
+          Effect.map(sessions.running(threadId), (lead) => Option.map(lead, (one) => ({ ...one, turnRunning: ++looks > 1 }))),
+        interrupt: (threadId, why) =>
+          Effect.andThen(
+            Effect.sync(() => void interrupted.push(threadId)),
+            sessions.interrupt(threadId, why),
+          ),
+      }
+      const services = { sessions: later, runs: yield* Runs, plans: yield* Plans, busy: yield* Busy }
+      const refused = yield* Effect.flip(
+        removeWorker(services, { workerId: RUNNER_1, stopWork: false, fromLastTurn: false, actorId: instance.personId }),
+      )
+      assert.isAbove(looks, 1)
+      assert.strictEqual((refused as { message: string }).message, 'runner-1 is at work on a task. Stop its work to remove it.')
+      assert.deepStrictEqual(interrupted, [])
+      assert.strictEqual((yield* placeOf(placed.taskId)).workerId, RUNNER_1)
+      assert.deepStrictEqual(revoked, [])
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
   })
 })

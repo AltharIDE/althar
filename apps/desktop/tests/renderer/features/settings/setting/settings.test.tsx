@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { API_VERSION, type AgentStatus, ApiError, type WorkspaceWorker, type WorkspaceWorkers } from '@althar/contracts'
+import { API_VERSION, type AgentStatus, ApiError, codedError, type WorkspaceWorker, type WorkspaceWorkers } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../../../../../src/main/preferences/appPreferences'
@@ -879,6 +879,16 @@ describe('the Settings tab', () => {
       removeWorker: vi.fn(async ({ workerId: id }: { workerId: string }) => {
         workers = workers.filter((one) => one.workerId !== id)
       }),
+      // The tasks on the worker at work: one its lead is at work on there, and one planned to start there.
+      getWorkerTasks: vi.fn(async ({ workerId: id }: { workerId: string }) => ({
+        tasks:
+          id === `wrk_${'2'.repeat(32)}`
+            ? [
+                { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel', on: 'placed' as const },
+                { taskId: 't3', threadId: 'thr_3', title: 'Move the changelog', project: 'Kestrel', on: 'planned' as const },
+              ]
+            : [],
+      })),
       // The workspace keeps a worker's number, and reads say it from then on.
       setWorkerAgentsAtOnce: vi.fn(async ({ workerId: id, count }: { readonly workerId: string; readonly count: number | null }) => {
         workers = workers.map((one) =>
@@ -909,9 +919,16 @@ describe('the Settings tab', () => {
     expect(within(page).queryByRole('button', { name: /Linux worker 111111/ })).toBeNull()
     expect(within(page).getByRole('button', { name: /Linux worker 222222/ })).toBeTruthy()
 
-    // One at work keeps its tasks: its Remove waits for them. Each opens from it, and its own Agents at once changes at once.
+    // One at work: each of its tasks opens from it, and its own Agents at once changes at once. Its Remove names the tasks
+    // that move home, and offers to stop what their leads are doing there rather than waiting for them.
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 222222/ }))
-    expect((within(page).getByRole('button', { name: 'Remove Linux worker 222222' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 222222' }))
+    const asking = within(screen.getByRole('dialog', { name: 'Remove Linux worker 222222?' }))
+    expect(await asking.findByText('Its tasks move to This Mac first:')).toBeTruthy()
+    expect(asking.getAllByText('At work')).toHaveLength(1)
+    expect(asking.getByText('Planned')).toBeTruthy()
+    expect(asking.getByRole('button', { name: 'Stop its work and remove' })).toBeTruthy()
+    await userEvent.click(asking.getByRole('button', { name: 'Cancel' }))
     expect(within(page).getByText('Fix the login redirect · Kestrel')).toBeTruthy()
     expect(within(page).getByText('Sidebar row shows its load · Kestrel')).toBeTruthy()
     const count = within(page).getByRole('slider', { name: 'Agents at once' })
@@ -1334,6 +1351,7 @@ describe('the Settings tab', () => {
           onSetup: vi.fn(() => () => undefined),
           agents: vi.fn(async () => []),
           check: vi.fn(async () => null),
+          uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
           reach: vi.fn(async () => ({ kind: 'unknown' as const })),
           signIn,
           signInAct: vi.fn(async () => undefined),
@@ -1370,6 +1388,34 @@ describe('the Settings tab', () => {
     expect(within(adding).getByText(/althar workers enroll/)).toBeTruthy()
   })
 
+  it('stop a worker’s work only where its Remove said so: refused as its leads are at work, asked again it says it and stops them', async () => {
+    // Free as the window last read it, though a lead began a turn there since.
+    const worker = { workerId: `wrk_${'5'.repeat(32)}`, connected: true, busy: false, providers: [], projects: [], task: null }
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker] })),
+      removeWorker: vi.fn(async () => {
+        throw codedError({ _tag: 'WorkerRemoveRefused', why: 'working', name: 'Linux worker 555555', count: 1 })
+      }),
+    })
+    withServices(<Settings at="computers" />, client)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /Linux worker 555555/ }))
+    await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 555555' }))
+    const first = within(screen.getByRole('dialog', { name: 'Remove Linux worker 555555?' }))
+    await waitFor(() => expect(first.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false))
+    await userEvent.click(first.getByRole('button', { name: 'Remove' }))
+    expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: worker.workerId })
+    expect(await alert()).toBe('Linux worker 555555 is at work on a task. Stop its work to remove it.')
+    // Asked again: the dialog says their work stops, and only its own button sends that.
+    await userEvent.click(await within(page).findByRole('button', { name: /Linux worker 555555/ }))
+    await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 555555' }))
+    const again = within(screen.getByRole('dialog', { name: 'Remove Linux worker 555555?' }))
+    expect(again.getByText('The leads at work there stop first, and pick up on This Mac where they left off.')).toBeTruthy()
+    await waitFor(() => expect(again.getByRole('button', { name: 'Stop its work and remove' }).hasAttribute('disabled')).toBe(false))
+    await userEvent.click(again.getByRole('button', { name: 'Stop its work and remove' }))
+    expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: worker.workerId, stopWork: true })
+  })
+
   it('adds a worker over SSH: its first step at once, its key signed by the workspace, then its sheet to pick its projects', async () => {
     const workerId = `wrk_${'7'.repeat(32)}`
     const grant = {
@@ -1393,6 +1439,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1469,6 +1516,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(() => new Promise<WorkerCheck['agents']>((resolve) => (answer = resolve))),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1539,6 +1587,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1599,6 +1648,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1673,6 +1723,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({
         kind: 'reach' as const,
         reach: {
@@ -1732,6 +1783,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1759,6 +1811,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1804,6 +1857,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -1848,6 +1902,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
@@ -2594,6 +2649,7 @@ describe('Add a worker… from the Computers menu', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
       reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),

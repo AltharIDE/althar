@@ -2,9 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { WorkspaceWorker, WorkspaceWorkers } from '@althar/contracts'
+import { codedError, type WorkspaceWorker, type WorkspaceWorkers } from '@althar/contracts'
 
-import type { WorkerAgent, WorkerCheck, WorkerSignInEvent, WorkersHost } from '../../../../src/workspaces/workers'
+import type { WorkerAgent, WorkerCheck, WorkerSignInEvent, WorkersHost, WorkerUninstall } from '../../../../src/workspaces/workers'
 import { keys } from '../../../../src/renderer/data/reads'
 import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
 import {
@@ -14,10 +14,12 @@ import {
   checkText,
   computerWorkerOf,
   unreadyOf,
+  removedViewOf,
   useRemoveWorker,
   useWorkerCheck,
   useWorkerProjects,
   useWorkerSignIn,
+  useWorkerTasks,
   workerStateOf,
 } from '../../../../src/renderer/shared/computers/useWorkers'
 import { fakeClient, fakeHost } from '../../../fixtures'
@@ -52,6 +54,7 @@ const bridgeOf = (agents: WorkersHost['agents'] = vi.fn(async () => []), check: 
     onSetup: vi.fn(() => () => undefined),
     agents,
     check,
+    uninstall: vi.fn(async () => ({ kind: 'done' as const, stays: [], rule: false })),
     reach: vi.fn(async () => ({ kind: 'unknown' as const })),
     signIn: vi.fn(async () => undefined),
     signInAct: vi.fn(async () => undefined),
@@ -211,22 +214,93 @@ describe('an agent’s sign-in on a worker', () => {
 describe('a worker taken out, or its projects changed', () => {
   const read: WorkspaceWorkers = { enabled: true, workers: [box, { ...box, workerId: `wrk_${'8'.repeat(32)}`, name: 'other' }] }
 
-  it('is off the list at once, and back with the workspace’s words or ours where it refuses', async () => {
+  it('is off the list at once, kept off over every read until one no longer lists it, and back with why where it refuses', async () => {
     const { client } = fakeClient()
-    const { result, services } = hosted(useRemoveWorker, fakeHost(), client)
-    services.cache.setQueryData(keys.workers, read)
-    vi.mocked(client.removeWorker).mockRejectedValueOnce(new Error('It’s running a task.'))
-    act(() => result.current.remove(box.workerId))
-    expect(services.cache.getQueryData<WorkspaceWorkers>(keys.workers)?.workers.map(({ name }) => name)).toEqual(['other'])
-    await waitFor(() => expect(result.current.failed).toBe('It’s running a task.'))
+    const { result } = hosted(() => useRemoveWorker(), fakeHost(), client)
+    // Its tasks coming back take a while: the workspace answers once they are.
+    let answered: () => void = () => undefined
+    vi.mocked(client.removeWorker).mockImplementationOnce(() => new Promise<void>((done) => (answered = () => done())))
+    act(() => result.current.remove(box, false))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    expect(client.removeWorker).toHaveBeenCalledWith({ workerId: box.workerId })
+    // A read landing meanwhile still lists it: it stays off.
+    act(() => result.current.confirmed(read.workers))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    await act(async () => answered())
+    // Removed, and a read from before it went still lists it: still off, until a read doesn't.
+    act(() => result.current.confirmed(read.workers))
+    expect([...result.current.hidden]).toEqual([box.workerId])
+    act(() => result.current.confirmed(read.workers.filter((one) => one.workerId !== box.workerId)))
+    expect(result.current.hidden.size).toBe(0)
+    // Refused as its leads are at work there: back on the list, with the workspace's words, and its Remove now offers to stop them.
+    vi.mocked(client.removeWorker).mockRejectedValueOnce(codedError({ _tag: 'WorkerRemoveRefused', why: 'working', name: 'box', count: 2 }))
+    act(() => result.current.remove(box, false))
+    await waitFor(() => expect(result.current.failed).toBe('box is at work on 2 tasks. Stop its work to remove it.'))
+    expect(result.current.hidden.size).toBe(0)
+    expect(result.current.working).toBe(box.workerId)
+    expect(result.current.removed).toEqual([])
     vi.mocked(client.removeWorker).mockRejectedValueOnce('gone')
-    act(() => result.current.remove(box.workerId))
-    await waitFor(() => expect(result.current.failed).toBe('Couldn’t remove the worker.'))
-    // With nothing read yet, there is nothing to take it off.
-    services.cache.removeQueries({ queryKey: keys.workers })
-    act(() => result.current.remove(box.workerId))
-    expect(services.cache.getQueryData(keys.workers)).toBeUndefined()
-    await waitFor(() => expect(result.current.failed).toBeNull())
+    act(() => result.current.remove(box, true))
+    expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: box.workerId, stopWork: true })
+    await waitFor(() => expect(result.current.failed).toBe("Althar's runtime didn't answer. If it keeps happening, restart Althar."))
+    expect(result.current.working).toBeNull()
+    expect(result.current.hidden.size).toBe(0)
+    // Shown offline, its dialog said its tasks move as its last turn there left them: the removal says the person was told.
+    vi.mocked(client.removeWorker).mockResolvedValueOnce(undefined)
+    act(() => result.current.remove({ ...box, connected: false }, false))
+    expect(client.removeWorker).toHaveBeenLastCalledWith({ workerId: box.workerId, fromLastTurn: true })
+  })
+
+  it('says what came of a removed worker taking itself off its computer, asked over SSH, or that it does so later', async () => {
+    const { client } = fakeClient()
+    let answer: (found: WorkerUninstall) => void = () => undefined
+    const uninstall = vi.fn(
+      () =>
+        new Promise<WorkerUninstall>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { result } = hosted(() => useRemoveWorker({ uninstall }), fakeHost(), client)
+    act(() => result.current.remove(box, false))
+    // At once: being found out, over the SSH address it was set up at, for that worker, once the home has removed it.
+    expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'asking' }])
+    await waitFor(() => expect(uninstall).toHaveBeenCalledWith('althar@box:2222', box.workerId))
+    act(() => answer({ kind: 'done', stays: [], rule: true }))
+    await waitFor(() =>
+      expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'gone', rule: true }]),
+    )
+    act(() => result.current.dismiss(box.workerId))
+    // Offline, its home knows only the SSH address it set it up at, not what it runs: it is asked all the same.
+    act(() => result.current.remove({ ...box, connected: false, anyProject: undefined } as WorkspaceWorker, false))
+    expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'asking' }])
+    await waitFor(() => expect(uninstall).toHaveBeenCalledTimes(2))
+    act(() => answer({ kind: 'elsewhere' }))
+    await waitFor(() => expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'elsewhere' }]))
+    act(() => result.current.dismiss(box.workerId))
+    expect(result.current.removed).toEqual([])
+    // One with no SSH address does so once it next reaches its home; one enrolled by command has nothing to take off.
+    act(() => result.current.remove({ ...box, ssh: undefined } as WorkspaceWorker, false))
+    expect(result.current.removed.map(removedViewOf)).toEqual([{ id: box.workerId, name: 'box', state: 'later' }])
+    act(() => result.current.dismiss(box.workerId))
+    act(() => result.current.remove({ ...box, ssh: undefined, anyProject: undefined } as WorkspaceWorker, false))
+    expect(result.current.removed).toEqual([])
+    expect(uninstall).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the tasks its Remove names afresh, and says a refresh that failed over what an earlier read found', async () => {
+    const { client } = fakeClient()
+    const task = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel', on: 'placed' as const }
+    vi.mocked(client.getWorkerTasks).mockResolvedValueOnce({ tasks: [] })
+    const { result } = hosted(() => useWorkerTasks(box.workerId), fakeHost(), client)
+    expect(result.current.tasks).toEqual({ state: 'reading' })
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'read', tasks: [] }))
+    // Read again, and refused: not the empty list from before, which may hide a task put on it since.
+    vi.mocked(client.getWorkerTasks).mockRejectedValueOnce(new Error('The runtime is busy.'))
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'failed' }))
+    vi.mocked(client.getWorkerTasks).mockResolvedValueOnce({ tasks: [task] })
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current.tasks).toEqual({ state: 'read', tasks: [task] }))
   })
 
   it('shows its projects at once, on it alone, and takes them back with why where the workspace refuses', async () => {

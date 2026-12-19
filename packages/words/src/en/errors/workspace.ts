@@ -83,6 +83,26 @@ export const workspace = {
     unknown: undefined,
   },
 
+  /** A worker not removed, by why: what keeps it, and where a task couldn't come back, which and what its move said. */
+  workerRemoveRefused: {
+    /** `count` is how many tasks its leads are at work on there, where the workspace knows. */
+    working: (name: string, count: number | undefined) =>
+      count === undefined || count === 0
+        ? `${name} is at work. Stop its work to remove it.`
+        : `${name} is at work on ${count === 1 ? 'a task' : `${number(count)} tasks`}. Stop its work to remove it.`,
+    stranded: (name: string) => `${name} went offline during a task. Start it again so it can stop that work, then remove it.`,
+    /** `task` is the title of the task that couldn't come back, and `problem` what its move said, where known. */
+    kept: (name: string, task: string | undefined, problem: string | undefined) =>
+      `${task === undefined ? 'A task' : `“${task}”`} couldn’t come back from ${name}, so ${name} stays${
+        problem === undefined ? '. Try again in a moment.' : `: ${problem}`
+      }`,
+    /** A task moved to it before Remove was pressed, still on its way: it goes once that move is done. */
+    arriving: (name: string) => `A task is still moving to ${name}. Remove it once that move is done.`,
+    /** Gone offline as it was removed, the person not told its tasks would move as its last turn there left them. */
+    offline: (name: string) =>
+      `${name} went offline as it was being removed, so its tasks didn’t move from it. Remove it again to move them as its last turn there left them.`,
+  },
+
   /** A folder snapshot not made, by why: the workspace's copy behind, or the worker's own refusal, as the workspace says it. */
   folderSnapshotRefused: {
     downloading: 'Finish downloading an earlier folder snapshot first.',

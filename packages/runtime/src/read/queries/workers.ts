@@ -1,4 +1,4 @@
-import type { WorkspaceWorkers, ProjectWorker } from '@althar/contracts'
+import type { WorkspaceWorkers, ProjectWorker, WorkerTask } from '@althar/contracts'
 import { Database } from '@althar/persistence-sqlite'
 import { Clock, Effect } from 'effect'
 import type { SqlError } from 'effect/sql'
@@ -8,6 +8,7 @@ import { Busy } from '../../workflow/busy/busy'
 import { checkoutNeeds, type Need, withNeeds } from '../../workspace/launches/toolNeeds'
 import { workspaceWorkers, offlineWorkers, withLoads } from '../../workspace/workers/workspaceWorkers'
 import { WorkerFetches, withAccess } from '../../workspace/workers/workerFetch'
+import { tasksOnWorker } from '../../workspace/workers/workerTasks'
 import type { QueriesKit } from './kit'
 
 /*
@@ -115,8 +116,18 @@ export const workerReads = ({ run, onReaders, config }: QueriesKit) =>
             }),
           ),
         ),
+      // The tasks Remove names before it moves them home: planned or placed on the worker.
+      workerTasks: (workerId: string) =>
+        run(
+          onReaders(
+            Effect.map(tasksOnWorker(workerId), (tasks) => ({
+              tasks: tasks.map(({ taskId, threadId, title, project, on }): WorkerTask => ({ taskId, threadId, title, project, on })),
+            })),
+          ),
+        ),
     } satisfies {
       readonly workers: Effect.Effect<WorkspaceWorkers, SqlError.SqlError>
+      readonly workerTasks: (workerId: string) => Effect.Effect<{ readonly tasks: ReadonlyArray<WorkerTask> }, SqlError.SqlError>
       readonly projectWorkers: (projectId: string) => Effect.Effect<ReadonlyArray<ProjectWorker>, SqlError.SqlError>
     }
   })

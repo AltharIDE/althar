@@ -3,7 +3,7 @@ import { Option, Schema } from 'effect'
 
 import { ApiError } from '../api/shared'
 import { ErrorCode, type SentCode } from '../versions/errorCodes'
-import { cloudRefused, goalRefused } from './workspaceWords'
+import { cloudRefused, goalRefused, workerRemoveRefused } from './workspaceWords'
 import { connectorFailed, pushRefused } from './hostWords'
 import {
   cloneRefused,
@@ -230,6 +230,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     // In the words of what manages the workspace's workers, which the workspace says.
     case 'WorkerRefused':
       return undefined
+    case 'WorkerRemoveRefused':
+      return workerRemoveRefused(code)
     case 'FolderSnapshotRefused':
       return workspace.folderSnapshotRefused[code.why]
     case 'AgentConnectionRefused':

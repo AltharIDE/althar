@@ -14,6 +14,7 @@ import type {
   WorkerCheck,
   WorkerReach,
   WorkerReachFound,
+  WorkerUninstall,
   WorkerSetup,
   WorkerSetupAction,
   WorkerSignInEvent,
@@ -115,6 +116,19 @@ export const reachOf = (event: Readonly<Record<string, unknown>> | undefined): W
     ? own.addresses.filter((one): one is string => typeof one === 'string' && one.length <= 64).slice(0, 8)
     : []
   return { tried, own: { addresses, tailscale: own.tailscale === true } }
+}
+
+/**
+ * What stays of a removed worker, from its `uninstall done` event: each path it names, absolute and of a few, and
+ * whether the sandbox's rule stays. Only that it does: the line that takes it away is the window's own, never the
+ * computer's words.
+ */
+export const uninstallOf = (event: Readonly<Record<string, unknown>> | undefined): WorkerUninstall => {
+  if (event === undefined || !Array.isArray(event.stays)) return { kind: 'unknown' }
+  const stays = (event.stays as ReadonlyArray<unknown>)
+    .filter((one): one is string => typeof one === 'string' && one.startsWith('/') && one.length <= 1024)
+    .slice(0, 8)
+  return { kind: 'done', stays, rule: event.rule === true }
 }
 
 /** Where it goes in main.log: Althar's own log, for what went wrong. */
@@ -756,6 +770,33 @@ export const workerSetups = (
       }),
     reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) =>
       reachOver(sshTargetOf(ssh), new AbortController().signal, workerId, addresses),
+    /**
+     * What came of a removed worker taking itself off its computer: its own uninstall waited for there, or started where
+     * it hasn't begun (it is offline) and the computer is still enrolled as that worker, and then what stays of it looked
+     * for. SSH failing to reach it says it may be off; enrolled as another worker now, nothing there was touched.
+     */
+    uninstall: async (ssh: string, workerId: string): Promise<WorkerUninstall> => {
+      try {
+        const ran = await bootstrap(sshTargetOf(ssh), 'worker-uninstall', [workerId], new AbortController().signal, {
+          timeout: 4 * 60_000,
+        })
+        const found = uninstallOf(ran.events.findLast((one) => one.step === 'uninstall' && one.state === 'done'))
+        log.info('A removed worker’s uninstall', {
+          target: ssh,
+          kind: found.kind,
+          ...(found.kind === 'done' ? { stays: found.stays.length, rule: found.rule } : {}),
+        })
+        return found
+      } catch (error) {
+        log.warn('A removed worker’s uninstall couldn’t be found out', {
+          target: ssh,
+          code: error instanceof Stopped ? error.code : String(error),
+        })
+        if (error instanceof Stopped && (error.code === 'Unreachable' || error.code === 'AuthFailed')) return { kind: 'off' }
+        if (error instanceof Stopped && error.code === 'OtherEnrollment') return { kind: 'elsewhere' }
+        return { kind: 'unknown' }
+      }
+    },
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
       signingIn?.controller.abort()
       const controller = new AbortController()
