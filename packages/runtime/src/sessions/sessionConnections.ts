@@ -1399,7 +1399,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           yield* refreshAgent(entry.definition.id)
           yield* Effect.raceFirst(Effect.sleep(every), Deferred.await(calledOff))
           if (yield* off) return yield* halt
-          const started = yield* once(tried >= tries)
+          // Cut short by a stop, the try says the wait was stopped, as one stopped between tries does.
+          const started = yield* once(tried >= tries).pipe(
+            Effect.catchTag('SessionFailed', (failed) => Effect.flatMap(off, (stopped) => (stopped ? halt : Effect.fail(failed)))),
+          )
           if (Option.isNone(started)) continue
           // Stopped while that try started: it never takes the thread.
           if (yield* off) {
