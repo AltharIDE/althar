@@ -1,0 +1,457 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 17:37:47 +0000
+Subject: [PATCH 5/7] Lines wrap as CSS wraps them: spaces hang, and
+ overflow-wrap
+
+A space never wraps a line: spaces at the end of a line hang past its edge, and the word
+after them wraps if it doesn't fit, as a browser does with white-space: normal. Before,
+a word that fit exactly went to the next line when the space after it didn't.
+
+TextStyle gains CSS's overflow-wrap. GPUI's own wrapping breaks a word too wide for its
+line between letters, which is overflow-wrap: anywhere and stays the default; normal,
+a browser's default, lets the word overflow a line of its own. shape_text keeps its
+signature; shape_text_with_overflow_wrap takes it, and the text element passes its style's.
+---
+ gpui/src/elements/text.rs           |   5 +-
+ gpui/src/style.rs                   |  16 ++++
+ gpui/src/styled.rs                  |  11 ++-
+ gpui/src/text_system.rs             |  26 ++++-
+ gpui/src/text_system/line_layout.rs | 143 +++++++++++++++++++++++++---
+ 5 files changed, 183 insertions(+), 18 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 843564f..6c1ba23 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -778,11 +778,12 @@ impl TextMeasure {
+         // Text that fails to shape is measured as empty.
+         let (mut lines, len) = window
+             .text_system()
+-            .shape_text(
++            .shape_text_with_overflow_wrap(
+                 text,
+                 font_size,
+                 &runs,
+-                wrap_width,            // Wrap if we know the width.
++                wrap_width, // Wrap if we know the width.
++                text_style.overflow_wrap,
+                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
+             )
+             .log_err()
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 1df3f1b..18bfb9a 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -402,6 +402,18 @@ pub enum WhiteSpace {
+     Nowrap,
+ }
+ 
++/// CSS's `overflow-wrap`: whether a word too wide for its line may break between its letters.
++#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
++pub enum OverflowWrap {
++    /// A word too wide for its line overflows it, alone on a line of its own: CSS's `normal`,
++    /// a browser's default.
++    Normal,
++    /// A word too wide for its line breaks between letters: CSS's `anywhere` (and
++    /// `break-word`), and GPUI's own wrapping.
++    #[default]
++    Anywhere,
++}
++
+ /// How to truncate text that overflows the width of the element
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ pub enum TextOverflow {
+@@ -472,6 +484,9 @@ pub struct TextStyle {
+     /// How to handle whitespace in the text
+     pub white_space: WhiteSpace,
+ 
++    /// Whether a word too wide for its line breaks between its letters
++    pub overflow_wrap: OverflowWrap,
++
+     /// The text should be truncated if it overflows the width of the element
+     pub text_overflow: Option<TextOverflow>,
+ 
+@@ -528,6 +543,7 @@ impl Default for TextStyle {
+             underline: None,
+             strikethrough: None,
+             white_space: WhiteSpace::Normal,
++            overflow_wrap: OverflowWrap::default(),
+             text_overflow: None,
+             text_align: TextAlign::default(),
+             line_clamp: None,
+diff --git a/gpui/src/styled.rs b/gpui/src/styled.rs
+index 0018c47..62c29c8 100644
+--- a/gpui/src/styled.rs
++++ b/gpui/src/styled.rs
+@@ -2,8 +2,8 @@ use crate::{
+     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
+     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
+     GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, LetterSpacing,
+-    Pixels, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+-    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
++    OverflowWrap, Pixels, SharedString, StrikethroughStyle, StyleRefinement, TextAlign,
++    TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -84,6 +84,13 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Sets whether a word too wide for its line breaks between its letters (CSS's
++    /// `overflow-wrap`), for this element and its children.
++    fn overflow_wrap(mut self, overflow_wrap: OverflowWrap) -> Self {
++        self.text_style().overflow_wrap = Some(overflow_wrap);
++        self
++    }
++
+     /// Sets the truncate overflowing text with an ellipsis (…) at the end if needed.
+     /// [Docs](https://tailwindcss.com/docs/text-overflow#ellipsis)
+     fn text_ellipsis(mut self) -> Self {
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index afd3c22..5aa6f98 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -13,8 +13,8 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
+-    StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
++    Bounds, DevicePixels, Hsla, OverflowWrap, Pixels, PlatformTextSystem, Point, Result,
++    SharedString, Size, StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
+ };
+ use anyhow::Context as _;
+ use core::fmt;
+@@ -831,6 +831,27 @@ impl WindowTextSystem {
+         runs: &[TextRun],
+         wrap_width: Option<Pixels>,
+         line_clamp: Option<usize>,
++    ) -> Result<SmallVec<[WrappedLine; 1]>> {
++        self.shape_text_with_overflow_wrap(
++            text,
++            font_size,
++            runs,
++            wrap_width,
++            OverflowWrap::Anywhere,
++            line_clamp,
++        )
++    }
++
++    /// [`Self::shape_text`], where a word too wide for its line breaks between its letters only
++    /// if `overflow_wrap` lets it (CSS's `overflow-wrap`).
++    pub fn shape_text_with_overflow_wrap(
++        &self,
++        text: SharedString,
++        font_size: Pixels,
++        runs: &[TextRun],
++        wrap_width: Option<Pixels>,
++        overflow_wrap: OverflowWrap,
++        line_clamp: Option<usize>,
+     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
+         let mut font_runs = self.font_runs_buffer.take();
+@@ -898,6 +919,7 @@ impl WindowTextSystem {
+                 &font_runs,
+                 wrap_width,
+                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
++                overflow_wrap,
+             );
+             wrapped_lines += layout.wrap_boundaries.len();
+ 
+diff --git a/gpui/src/text_system/line_layout.rs b/gpui/src/text_system/line_layout.rs
+index fa09d08..2da6662 100644
+--- a/gpui/src/text_system/line_layout.rs
++++ b/gpui/src/text_system/line_layout.rs
+@@ -1,4 +1,6 @@
+-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
++use crate::{
++    FontId, GlyphId, OverflowWrap, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px,
++};
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use itertools::Itertools;
+ use smallvec::SmallVec;
+@@ -416,11 +418,16 @@ impl LineLayout {
+         (left, right)
+     }
+ 
++    /// Where the line wraps at `wrap_width`, as CSS wraps a line with `white-space: normal`: at
++    /// the last break opportunity that fits, the spaces before it hanging past the edge, so a
++    /// space never wraps a line; and a word too wide for a line of its own breaks between its
++    /// letters only where `overflow_wrap` lets it.
+     fn compute_wrap_boundaries(
+         &self,
+         text: &str,
+         wrap_width: Pixels,
+         max_lines: Option<usize>,
++        overflow_wrap: OverflowWrap,
+         scratch: &mut WrapScratch,
+     ) -> SmallVec<[WrapBoundary; 1]> {
+         let mut boundaries = SmallVec::new();
+@@ -494,7 +501,8 @@ impl LineLayout {
+             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
+             let width = next_x - last_boundary_x;
+ 
+-            if width > wrap_width && boundary > last_boundary {
++            // Spaces hang: the word after them wraps, if it doesn't fit, not the spaces.
++            if width > wrap_width && boundary > last_boundary && byte != b' ' {
+                 // When used line_clamp, we should limit the number of lines.
+                 if let Some(max_lines) = max_lines
+                     && boundaries.len() >= max_lines.saturating_sub(1)
+@@ -505,9 +513,12 @@ impl LineLayout {
+                 if let Some(last_candidate_ix) = last_candidate_ix.take() {
+                     last_boundary = last_candidate_ix;
+                     last_boundary_x = last_candidate_x;
+-                } else {
++                } else if overflow_wrap == OverflowWrap::Anywhere {
+                     last_boundary = boundary;
+                     last_boundary_x = x;
++                } else {
++                    // The word overflows; the next one starts a line.
++                    continue;
+                 }
+                 boundaries.push(last_boundary);
+             }
+@@ -848,6 +859,7 @@ impl LineLayoutCache {
+         runs: &[FontRun],
+         wrap_width: Option<Pixels>,
+         max_lines: Option<usize>,
++        overflow_wrap: OverflowWrap,
+     ) -> Arc<WrappedLineLayout>
+     where
+         Text: AsRef<str>,
+@@ -860,6 +872,7 @@ impl LineLayoutCache {
+             runs,
+             wrap_width,
+             max_lines,
++            overflow_wrap,
+             force_width: None,
+         } as &dyn AsCacheKeyRef;
+ 
+@@ -887,6 +900,7 @@ impl LineLayoutCache {
+                     text.as_ref(),
+                     wrap_width,
+                     max_lines,
++                    overflow_wrap,
+                     &mut self.wrap_scratch.borrow_mut(),
+                 )
+             } else {
+@@ -903,6 +917,7 @@ impl LineLayoutCache {
+                 runs: SmallVec::from(runs),
+                 wrap_width,
+                 max_lines,
++                overflow_wrap,
+                 force_width: None,
+             });
+ 
+@@ -935,6 +950,7 @@ impl LineLayoutCache {
+             runs,
+             wrap_width: None,
+             max_lines: None,
++            overflow_wrap: OverflowWrap::default(),
+             force_width,
+         } as &dyn AsCacheKeyRef;
+ 
+@@ -969,6 +985,7 @@ impl LineLayoutCache {
+                 runs: SmallVec::from(runs),
+                 wrap_width: None,
+                 max_lines: None,
++                overflow_wrap: OverflowWrap::default(),
+                 force_width,
+             });
+             let layout = Arc::new(layout);
+@@ -1045,6 +1062,7 @@ struct CacheKey {
+     runs: SmallVec<[FontRun; 1]>,
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
++    overflow_wrap: OverflowWrap,
+     force_width: Option<Pixels>,
+ }
+ 
+@@ -1055,6 +1073,7 @@ struct CacheKeyRef<'a> {
+     runs: &'a [FontRun],
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
++    overflow_wrap: OverflowWrap,
+     force_width: Option<Pixels>,
+ }
+ 
+@@ -1080,6 +1099,7 @@ impl AsCacheKeyRef for CacheKey {
+             runs: self.runs.as_slice(),
+             wrap_width: self.wrap_width,
+             max_lines: self.max_lines,
++            overflow_wrap: self.overflow_wrap,
+             force_width: self.force_width,
+         }
+     }
+@@ -1276,7 +1296,13 @@ mod tests {
+         layout.len = "你好".len();
+         assert_eq!(
+             layout
+-                .compute_wrap_boundaries("你好", px(15.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    "你好",
++                    px(15.),
++                    None,
++                    OverflowWrap::Anywhere,
++                    &mut WrapScratch::default()
++                )
+                 .as_slice(),
+             &[WrapBoundary {
+                 run_ix: 0,
+@@ -1289,7 +1315,13 @@ mod tests {
+         layout.len = 1;
+         assert!(
+             layout
+-                .compute_wrap_boundaries("a", px(10.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    "a",
++                    px(10.),
++                    None,
++                    OverflowWrap::Anywhere,
++                    &mut WrapScratch::default()
++                )
+                 .is_empty()
+         );
+     }
+@@ -1310,7 +1342,13 @@ mod tests {
+             layout.width = px(indices.len() as f32 * 10.);
+             layout.len = text.len();
+             assert_eq!(
+-                layout.compute_wrap_boundaries(text, px(40.), None, &mut WrapScratch::default()),
++                layout.compute_wrap_boundaries(
++                    text,
++                    px(40.),
++                    None,
++                    OverflowWrap::Anywhere,
++                    &mut WrapScratch::default()
++                ),
+                 expected_boundaries
+                     .into_iter()
+                     .map(|glyph_ix| WrapBoundary {
+@@ -1336,7 +1374,13 @@ mod tests {
+         layout.len = text.len();
+         assert_eq!(
+             layout
+-                .compute_wrap_boundaries(text, px(60.), None, &mut WrapScratch::default())
++                .compute_wrap_boundaries(
++                    text,
++                    px(60.),
++                    None,
++                    OverflowWrap::Anywhere,
++                    &mut WrapScratch::default()
++                )
+                 .as_slice(),
+             &[WrapBoundary {
+                 run_ix: 0,
+@@ -1345,6 +1389,46 @@ mod tests {
+         );
+     }
+ 
++    /// Each of `text`'s bytes a glyph 10px wide, wrapped to `width`: the glyphs that start a line.
++    fn wrapped_at(text: &str, width: f32, overflow_wrap: OverflowWrap) -> Vec<usize> {
++        let mut layout = make_layout(
++            (0..text.len())
++                .map(|ix| glyph_at(ix as f32 * 10., ix))
++                .collect(),
++        );
++        layout.width = px(text.len() as f32 * 10.);
++        layout.len = text.len();
++        layout
++            .compute_wrap_boundaries(
++                text,
++                px(width),
++                None,
++                overflow_wrap,
++                &mut WrapScratch::default(),
++            )
++            .iter()
++            .map(|boundary| boundary.glyph_ix)
++            .collect()
++    }
++
++    #[test]
++    fn test_wrap_hangs_spaces_past_the_edge() {
++        // "ab" fits exactly; the space after it hangs, and "cd" wraps, as a browser wraps it.
++        assert_eq!(wrapped_at("ab cd", 20., OverflowWrap::Anywhere), [3]);
++        assert_eq!(wrapped_at("ab   cd", 20., OverflowWrap::Anywhere), [5]);
++    }
++
++    #[test]
++    fn test_wrap_breaks_a_long_word_only_with_overflow_wrap_anywhere() {
++        assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Anywhere), [3, 7]);
++        // With normal, a word too wide overflows a line of its own, and the next starts a line.
++        assert_eq!(wrapped_at("abcdef gh", 30., OverflowWrap::Normal), [7]);
++        assert_eq!(
++            wrapped_at("ab cdefgh ij", 30., OverflowWrap::Normal),
++            [3, 10]
++        );
++    }
++
+     #[test]
+     fn test_force_width_latin_unchanged() {
+         let cell_width = px(8.);
+@@ -1436,11 +1520,32 @@ mod tests {
+         }];
+ 
+         let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+-        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        let cold = cold_cache.layout_wrapped_line(
++            "ab",
++            px(0.),
++            &runs,
++            Some(px(0.)),
++            None,
++            OverflowWrap::Anywhere,
++        );
+ 
+         let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+-        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
+-        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
++        warm_cache.layout_wrapped_line(
++            "ab",
++            px(0.),
++            &runs,
++            Some(-px(0.)),
++            None,
++            OverflowWrap::Anywhere,
++        );
++        let warm = warm_cache.layout_wrapped_line(
++            "ab",
++            px(0.),
++            &runs,
++            Some(px(0.)),
++            None,
++            OverflowWrap::Anywhere,
++        );
+ 
+         assert_eq!(warm.wrap_boundaries, cold.wrap_boundaries);
+     }
+@@ -1454,10 +1559,24 @@ mod tests {
+         }];
+         let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
+ 
+-        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
++        let unclamped = cache.layout_wrapped_line(
++            text,
++            px(14.),
++            &runs,
++            Some(px(50.)),
++            None,
++            OverflowWrap::Anywhere,
++        );
+         assert!(unclamped.wrap_boundaries.len() > 1);
+ 
+-        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
++        let clamped = cache.layout_wrapped_line(
++            text,
++            px(14.),
++            &runs,
++            Some(px(50.)),
++            Some(1),
++            OverflowWrap::Anywhere,
++        );
+         assert!(clamped.wrap_boundaries.is_empty());
+     }
+ }

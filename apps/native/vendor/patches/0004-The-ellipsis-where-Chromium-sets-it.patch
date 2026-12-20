@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 17:36:32 +0000
+Subject: [PATCH 4/7] The ellipsis where Chromium sets it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A line cut at its end keeps its glyphs where the whole line placed them, and the affix,
+shaped on its own, goes where the first character cut away was. Shaped with the text
+before it, the affix was kerned against the last letter kept: "v…" by 0.054em, up to
+2.8 px at the kit's display sizes.
+---
+ gpui/src/elements/text.rs            | 39 +++++++++++++--
+ gpui/src/text_system/line_layout.rs  | 75 ++++++++++++++++++++++++++++
+ gpui/src/text_system/line_wrapper.rs |  3 +-
+ 3 files changed, 113 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index ed98e09..843564f 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -707,6 +707,8 @@ impl TextMeasure {
+             return size;
+         }
+ 
++        // A line cut at its end with an affix: the byte it was cut at, and the whole line.
++        let mut cut_line = None;
+         let (text, runs) = if let Some(truncate_width) = truncate_width {
+             // Taking a wrapper from the pool locks it twice and moves its
+             // character width cache around, so only do it when truncating.
+@@ -745,13 +747,20 @@ impl TextMeasure {
+                 && let [line] = unclipped.as_slice()
+             {
+                 // One line cut at its end: where CSS cuts it, from the shaped line.
+-                line_wrapper.truncate_shaped_line_end(
++                let (cut_text, cut_runs) = line_wrapper.truncate_shaped_line_end(
+                     text.clone(),
+                     &line.unwrapped_layout,
+                     truncate_width,
+                     &truncation_affix,
+                     &runs,
+-                )
++                );
++                if let Cow::Owned(_) = cut_runs {
++                    cut_line = Some((
++                        cut_text.len() - truncation_affix.len(),
++                        line.unwrapped_layout.clone(),
++                    ));
++                }
++                (cut_text, cut_runs)
+             } else {
+                 line_wrapper.truncate_line(
+                     text.clone(),
+@@ -767,7 +776,7 @@ impl TextMeasure {
+         let len = text.len();
+ 
+         // Text that fails to shape is measured as empty.
+-        let (lines, len) = window
++        let (mut lines, len) = window
+             .text_system()
+             .shape_text(
+                 text,
+@@ -780,6 +789,30 @@ impl TextMeasure {
+             .map(|lines| (lines, len))
+             .unwrap_or_default();
+ 
++        // Chromium keeps the glyphs it kept where the whole line had them, and sets the affix,
++        // shaped on its own, where the first character it cut was: shaped with the affix, the
++        // last letter would be kerned against it ("v…" by most of a pixel at 13px).
++        if let Some((cut, whole)) = cut_line
++            && let [line] = lines.as_mut_slice()
++            && line.layout.wrap_boundaries.is_empty()
++            && let Some(affix_run) = runs.last()
++        {
++            let affix = window.text_system().layout_line(
++                truncation_affix.clone(),
++                font_size,
++                &[TextRun {
++                    len: truncation_affix.len(),
++                    ..affix_run.clone()
++                }],
++                None,
++            );
++            line.layout = Arc::new(WrappedLineLayout {
++                unwrapped_layout: Arc::new(whole.cut_with_affix(cut, &affix)),
++                wrap_boundaries: SmallVec::new(),
++                wrap_width: line.layout.wrap_width,
++            });
++        }
++
+         let mut size: Size<Pixels> = Size::default();
+         for line in &lines {
+             let line_size = line.size(line_height);
+diff --git a/gpui/src/text_system/line_layout.rs b/gpui/src/text_system/line_layout.rs
+index 5f586d1..fa09d08 100644
+--- a/gpui/src/text_system/line_layout.rs
++++ b/gpui/src/text_system/line_layout.rs
+@@ -246,6 +246,52 @@ pub struct ShapedGlyph {
+ }
+ 
+ impl LineLayout {
++    /// This line cut before byte `cut`, with `affix` (a line shaped on its own) set where the
++    /// cut character was: as Chromium sets a line `text-overflow: ellipsis` cuts. The glyphs kept
++    /// are this line's, as shaped whole, so kerning into what was cut away stays, and the affix
++    /// isn't kerned against them.
++    pub fn cut_with_affix(&self, cut: usize, affix: &LineLayout) -> LineLayout {
++        let at = self.x_for_index(cut);
++        let mut runs: Vec<ShapedRun> = self
++            .runs
++            .iter()
++            .filter_map(|run| {
++                let glyphs: ShapedGlyphs = run
++                    .glyphs
++                    .iter()
++                    .filter(|glyph| glyph.index < cut)
++                    .cloned()
++                    .collect();
++                (!glyphs.is_empty()).then(|| ShapedRun {
++                    font_id: run.font_id,
++                    glyphs,
++                })
++            })
++            .collect();
++        runs.extend(affix.runs.iter().map(|run| {
++            ShapedRun {
++                font_id: run.font_id,
++                glyphs: run
++                    .glyphs
++                    .iter()
++                    .map(|glyph| ShapedGlyph {
++                        position: point(at + glyph.position.x, glyph.position.y),
++                        index: cut + glyph.index,
++                        ..glyph.clone()
++                    })
++                    .collect(),
++            }
++        }));
++        LineLayout {
++            font_size: self.font_size,
++            width: at + affix.width,
++            ascent: self.ascent,
++            descent: self.descent,
++            runs,
++            len: cut + affix.len,
++        }
++    }
++
+     /// The index for the character at the given x coordinate
+     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
+         if x >= self.width {
+@@ -1167,6 +1213,35 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn cut_with_affix_keeps_the_line_where_it_was_and_sets_the_affix_at_the_cut() {
++        let mut line = make_layout((0..4).map(|ix| glyph_at(ix as f32 * 10., ix)).collect());
++        line.width = px(40.);
++        line.len = "abcd".len();
++        // Kerned against the glyph before it, as it would be shaped with the line, the affix
++        // would move; shaped alone, its glyph starts at 0.
++        let mut affix = make_layout(vec![glyph_at(0., 0)]);
++        affix.runs[0].font_id = FontId(1);
++        affix.width = px(8.);
++        affix.len = "…".len();
++
++        let cut = line.cut_with_affix(2, &affix);
++        let glyphs: Vec<_> = cut
++            .runs
++            .iter()
++            .flat_map(|run| {
++                run.glyphs
++                    .iter()
++                    .map(move |glyph| (run.font_id, glyph.index, f32::from(glyph.position.x)))
++            })
++            .collect();
++        assert_eq!(
++            glyphs,
++            [(FontId(0), 0, 0.), (FontId(0), 1, 10.), (FontId(1), 2, 20.)]
++        );
++        assert_eq!((cut.width, cut.len), (px(28.), 2 + "…".len()));
++    }
++
+     fn make_layout(glyphs: Vec<ShapedGlyph>) -> LineLayout {
+         LineLayout {
+             font_size: px(16.),
+diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
+index 9e75045..d32a35a 100644
+--- a/gpui/src/text_system/line_wrapper.rs
++++ b/gpui/src/text_system/line_wrapper.rs
+@@ -331,7 +331,8 @@ impl LineWrapper {
+     /// Truncates a line at its end as CSS's `text-overflow: ellipsis` does: it keeps the most
+     /// graphemes whose shaped advance (kerning and letter-spacing included), with the affix
+     /// after them, fits the width, and trims nothing before the affix. `shaped` is the whole
+-    /// line, shaped with `runs`.
++    /// line, shaped with `runs`. Where it cut, if it did, is the cut line's length less the
++    /// affix's; [`LineLayout::cut_with_affix`] sets the affix there as Chromium does.
+     pub fn truncate_shaped_line_end<'a>(
+         &mut self,
+         line: SharedString,

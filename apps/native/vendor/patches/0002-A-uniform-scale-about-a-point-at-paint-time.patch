@@ -1,0 +1,572 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: spike <spike@local>
+Date: Sun, 20 Dec 2026 16:55:56 +0000
+Subject: [PATCH 2/7] A uniform scale about a point at paint time
+
+scaled(child, scale).origin(..) lays its child out unscaled, as under CSS's transform:
+scale(), and paints it through a map that scales quads, corner radii, borders, shadows,
+underlines, images and masks about the origin (Window::with_paint_scale, PaintScale).
+Glyphs keep the unscaled layout and are rasterised at the scaled size, quantised to a
+quarter pixel, so text stays crisp and never reflows mid-motion. A content mask pushed
+while painting is kept where it is drawn, and a glyph is tested against it there. A
+hitbox keeps the paint scale it was made under, and the pointer is unmapped through it;
+a cached view is keyed by its scale.
+---
+ gpui/src/elements/mod.rs     |   2 +
+ gpui/src/elements/scaled.rs  |  91 +++++++++++++++
+ gpui/src/text_system/line.rs |   7 +-
+ gpui/src/view.rs             |   4 +
+ gpui/src/window.rs           | 212 +++++++++++++++++++++++++++++++----
+ 5 files changed, 294 insertions(+), 22 deletions(-)
+ create mode 100644 gpui/src/elements/scaled.rs
+
+diff --git a/gpui/src/elements/mod.rs b/gpui/src/elements/mod.rs
+index 8a2a1b7..af3eef6 100644
+--- a/gpui/src/elements/mod.rs
++++ b/gpui/src/elements/mod.rs
+@@ -7,6 +7,7 @@ mod div;
+ mod image_cache;
+ mod img;
+ mod list;
++mod scaled;
+ mod surface;
+ mod svg;
+ mod text;
+@@ -21,6 +22,7 @@ pub use div::*;
+ pub use image_cache::*;
+ pub use img::*;
+ pub use list::*;
++pub use scaled::*;
+ pub use surface::*;
+ pub use svg::*;
+ pub use text::*;
+diff --git a/gpui/src/elements/scaled.rs b/gpui/src/elements/scaled.rs
+new file mode 100644
+index 0000000..e759e23
+--- /dev/null
++++ b/gpui/src/elements/scaled.rs
+@@ -0,0 +1,91 @@
++use crate::{
++    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
++    Pixels, Point, Window, point,
++};
++
++/// Scales `child` as it's painted, by `scale` about its centre, as CSS's `transform: scale()`
++/// does: its layout is untouched, and what it and its descendants paint is drawn scaled, the
++/// pointer tested where it's drawn. For an overlay that grows from 0.96 as it opens, or a
++/// button pressed to 0.97.
++pub fn scaled(child: impl IntoElement, scale: f32) -> Scaled {
++    Scaled {
++        child: child.into_any_element(),
++        scale,
++        origin: point(0.5, 0.5),
++    }
++}
++
++/// An element whose child is painted scaled about a point. See [`scaled`].
++pub struct Scaled {
++    child: AnyElement,
++    scale: f32,
++    origin: Point<f32>,
++}
++
++impl Scaled {
++    /// Where the scale is about, as fractions of the element's width and height (CSS's
++    /// `transform-origin` in percentages): (0.5, 0.5), its centre, unless set.
++    pub fn origin(mut self, origin: Point<f32>) -> Self {
++        self.origin = origin;
++        self
++    }
++
++    fn origin_in(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
++        bounds.origin
++            + point(
++                bounds.size.width * self.origin.x,
++                bounds.size.height * self.origin.y,
++            )
++    }
++}
++
++impl Element for Scaled {
++    type RequestLayoutState = ();
++    type PrepaintState = ();
++
++    fn id(&self) -> Option<crate::ElementId> {
++        None
++    }
++
++    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++        None
++    }
++
++    fn request_layout(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (LayoutId, ()) {
++        (self.child.request_layout(window, cx), ())
++    }
++
++    fn prepaint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        _request_layout: &mut (),
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        // The child's hitboxes remember the scale, so the pointer is tested where it's drawn.
++        let origin = self.origin_in(bounds);
++        window.with_paint_scale(self.scale, origin, |window| self.child.prepaint(window, cx));
++    }
++
++    fn paint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        _request_layout: &mut (),
++        _prepaint: &mut (),
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let origin = self.origin_in(bounds);
++        window.with_paint_scale(self.scale, origin, |window| self.child.paint(window, cx));
++    }
++}
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index a7adbcd..39f0b1c 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -726,8 +726,13 @@ fn paint_line(
+                     size: max_glyph_size,
+                 };
+ 
++                // The mask is kept where things are drawn, so the glyph is tested where it's drawn.
+                 let content_mask = window.content_mask();
+-                if max_glyph_bounds.intersects(&content_mask.bounds) {
++                if window
++                    .paint_scale()
++                    .map_bounds(max_glyph_bounds)
++                    .intersects(&content_mask.bounds)
++                {
+                     let vertical_offset = point(px(0.0), glyph.position.y);
+                     if glyph.is_emoji {
+                         window.paint_emoji(
+diff --git a/gpui/src/view.rs b/gpui/src/view.rs
+index 8173b28..4f9efc9 100644
+--- a/gpui/src/view.rs
++++ b/gpui/src/view.rs
+@@ -326,6 +326,8 @@ struct ViewElementCacheKey {
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
++    /// What was drawn under a paint scale is drawn again when the scale changes.
++    paint_scale: crate::PaintScale,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -546,6 +548,7 @@ fn prepaint_view(
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
++                    && element_state.cache_key.paint_scale == window.paint_scale()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+                 {
+@@ -582,6 +585,7 @@ fn prepaint_view(
+                             content_mask,
+                             text_style,
+                             opacity,
++                            paint_scale: window.paint_scale(),
+                         },
+                     },
+                 )
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 86b2b57..cb3ba4c 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -279,6 +279,11 @@ impl WindowInvalidator {
+         self.inner.borrow().draw_phase == DrawPhase::None
+     }
+ 
++    /// Whether the window is painting, rather than laying out or prepainting.
++    pub fn is_painting(&self) -> bool {
++        matches!(self.inner.borrow().draw_phase, DrawPhase::Paint)
++    }
++
+     #[track_caller]
+     pub fn debug_assert_paint(&self) {
+         debug_assert!(
+@@ -856,6 +861,8 @@ pub struct Hitbox {
+     pub content_mask: ContentMask<Pixels>,
+     /// Flags that specify hitbox behavior.
+     pub behavior: HitboxBehavior,
++    /// The paint scale the hitbox is drawn at: the pointer is mapped back through it.
++    pub paint_scale: PaintScale,
+ }
+ 
+ impl Hitbox {
+@@ -1187,6 +1194,11 @@ impl Frame {
+         let mut hit_test = HitTest::default();
+         for hitbox in self.hitboxes.iter().rev() {
+             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
++            let position = if hitbox.paint_scale.is_identity() {
++                position
++            } else {
++                hitbox.paint_scale.unmap_point(position)
++            };
+             if bounds.contains(&position) {
+                 hit_test.ids.push(hitbox.id);
+                 if !set_hover_hitbox_count
+@@ -1540,6 +1552,7 @@ pub struct Window {
+     pub(crate) rendered_entity_stack: Vec<EntityId>,
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
++    pub(crate) paint_scale: PaintScale,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     /// The [`TextInputConfiguration`] most recently forwarded to the platform
+@@ -1722,6 +1735,68 @@ impl InputRateTracker {
+     }
+ }
+ 
++/// A uniform scale about a point, applied as elements paint: what an element paints at `p` is
++/// drawn at `offset + p * scale`, its corner radii, borders, shadows and glyphs scaled with it.
++/// Layout doesn't see it, as CSS's `transform` doesn't; hit tests map the pointer back through
++/// it. Set it with [`Window::with_paint_scale`] or the [`crate::scaled`] element.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct PaintScale {
++    /// How much bigger what's painted is drawn.
++    pub scale: f32,
++    /// Where the element space's origin is drawn.
++    pub offset: Point<Pixels>,
++}
++
++impl Default for PaintScale {
++    fn default() -> Self {
++        Self {
++            scale: 1.,
++            offset: Point::default(),
++        }
++    }
++}
++
++impl PaintScale {
++    /// A scale by `scale` that leaves `origin` where it is.
++    pub fn about(scale: f32, origin: Point<Pixels>) -> Self {
++        Self {
++            scale,
++            offset: origin - origin.map(|c| c * scale),
++        }
++    }
++
++    /// Whether this draws everything where it was.
++    pub fn is_identity(&self) -> bool {
++        self.scale == 1. && self.offset.is_zero()
++    }
++
++    /// `inner`, then this.
++    pub fn then(self, inner: PaintScale) -> PaintScale {
++        PaintScale {
++            scale: self.scale * inner.scale,
++            offset: self.offset + inner.offset.map(|c| c * self.scale),
++        }
++    }
++
++    /// Where a point of element space is drawn.
++    pub fn map_point(&self, point: Point<Pixels>) -> Point<Pixels> {
++        self.offset + point.map(|c| c * self.scale)
++    }
++
++    /// The element-space point drawn at `point`.
++    pub fn unmap_point(&self, point: Point<Pixels>) -> Point<Pixels> {
++        (point - self.offset).map(|c| c / self.scale)
++    }
++
++    /// Where bounds in element space are drawn.
++    pub fn map_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
++        Bounds {
++            origin: self.map_point(bounds.origin),
++            size: bounds.size.map(|length| length * self.scale),
++        }
++    }
++}
++
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub(crate) enum DrawPhase {
+     None,
+@@ -2749,6 +2824,7 @@ impl Window {
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
++            paint_scale: PaintScale::default(),
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
+             focused_text_input: None,
+@@ -4036,11 +4112,6 @@ impl Window {
+         ScaledPixels(round_stroke_to_device_pixel(value.0, self.scale_factor()))
+     }
+ 
+-    #[inline]
+-    fn snap_border_widths(&self, edges: Edges<Pixels>) -> Edges<ScaledPixels> {
+-        edges.map(|e| self.snap_stroke(*e))
+-    }
+-
+     /// Floors the near edge and ceils the far edge, producing a strict superset of the raw region.
+     #[inline]
+     fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+@@ -4984,7 +5055,13 @@ impl Window {
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         self.invalidator.debug_assert_paint_or_prepaint();
+-        if let Some(mask) = mask {
++        if let Some(mut mask) = mask {
++            // While painting, masks are kept where they're drawn, so a clip inside a scaled
++            // element shrinks with it. Prepaint keeps them in element space, where elements
++            // cull their children and hitboxes are tested.
++            if !self.paint_scale.is_identity() && self.invalidator.is_painting() {
++                mask.bounds = self.paint_scale.map_bounds(mask.bounds);
++            }
+             let mask = mask.intersect(&self.content_mask());
+             self.content_mask_stack.push(mask);
+             let result = f(self);
+@@ -4995,6 +5072,83 @@ impl Window {
+         }
+     }
+ 
++    /// The scale what's painted now is drawn at (see [`PaintScale`]).
++    pub fn paint_scale(&self) -> PaintScale {
++        self.paint_scale
++    }
++
++    /// Scales what `f` paints by `scale` about `origin` (in the current element space), as CSS's
++    /// `transform: scale()` does: bounds, corner radii, border widths, shadows, glyphs (drawn at
++    /// the scaled size), images and SVGs. Call it around both an element's prepaint and its
++    /// paint: hitboxes inserted in prepaint remember it, so the pointer is tested where things
++    /// are drawn.
++    pub fn with_paint_scale<R>(
++        &mut self,
++        scale: f32,
++        origin: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let previous = self.paint_scale;
++        self.paint_scale = previous.then(PaintScale::about(scale, origin));
++        let result = f(self);
++        self.paint_scale = previous;
++        result
++    }
++
++    /// Bounds as they're drawn, in device pixels: snapped to them as GPUI draws, unless they're
++    /// scaled, when they're drawn where the scale puts them, edges antialiased, as Chromium
++    /// draws a transformed layer.
++    #[inline]
++    fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
++        if self.paint_scale.is_identity() {
++            self.snap_bounds(bounds)
++        } else {
++            self.paint_scale
++                .map_bounds(bounds)
++                .scale(self.scale_factor())
++        }
++    }
++
++    /// A stroke's width as drawn: snapped unless scaled.
++    #[inline]
++    fn painted_stroke(&self, width: Pixels) -> ScaledPixels {
++        if self.paint_scale.is_identity() {
++            self.snap_stroke(width)
++        } else {
++            ScaledPixels(width.0 * self.paint_scale.scale * self.scale_factor())
++        }
++    }
++
++    /// Bounds covered as drawn: whole device pixels around them unless scaled.
++    #[inline]
++    fn painted_cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
++        if self.paint_scale.is_identity() {
++            self.cover_bounds(bounds)
++        } else {
++            self.paint_scale
++                .map_bounds(bounds)
++                .scale(self.scale_factor())
++        }
++    }
++
++    /// The size a glyph is rasterized at under the paint scale. Scaled, it's held to quarters of
++    /// a pixel, so an animated scale reuses a few sizes' glyphs from the atlas rather than adding
++    /// every frame's: a quarter of a pixel is under 2% of the smallest text the kit sets.
++    #[inline]
++    fn painted_font_size(&self, font_size: Pixels) -> Pixels {
++        if self.paint_scale.scale == 1. {
++            font_size
++        } else {
++            px((font_size.0 * self.paint_scale.scale * 4.).round() / 4.)
++        }
++    }
++
++    /// The device scale times the paint scale: what a length in element space is multiplied by.
++    #[inline]
++    fn painted_scale_factor(&self) -> f32 {
++        self.scale_factor() * self.paint_scale.scale
++    }
++
+     /// Updates the global element offset relative to the current offset. This is used to implement
+     /// scrolling. This method should only be called during the prepaint phase of element drawing.
+     pub fn with_element_offset<R>(
+@@ -5374,7 +5528,7 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let scale_factor = self.scale_factor();
++        let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+         let opacity = self.element_opacity();
+         for shadow in shadows {
+@@ -5382,7 +5536,7 @@ impl Window {
+                 continue;
+             }
+             let shape_bounds =
+-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
++                self.painted_cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+             if shape_bounds.is_empty() {
+                 continue;
+             }
+@@ -5414,10 +5568,10 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let scale_factor = self.scale_factor();
++        let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+         let opacity = self.element_opacity();
+-        let element_bounds = self.cover_bounds(bounds);
++        let element_bounds = self.painted_cover_bounds(bounds);
+         let element_corner_radii = corner_radii.scale(scale_factor);
+         for shadow in shadows {
+             if !shadow.inset {
+@@ -5440,7 +5594,7 @@ impl Window {
+                 content_mask,
+                 corner_radii: element_corner_radii,
+                 color: shadow.color.opacity(opacity),
+-                shape_bounds: self.cover_bounds(hole),
++                shape_bounds: self.painted_cover_bounds(hole),
+                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                 inset: true.into(),
+                 pad: 0,
+@@ -5503,15 +5657,15 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let opacity = self.element_opacity();
+-        let snapped_bounds = self.snap_bounds(quad.bounds);
+-        let snapped_border_widths = self.snap_border_widths(quad.border_widths);
++        let snapped_bounds = self.painted_bounds(quad.bounds);
++        let snapped_border_widths = quad.border_widths.map(|width| self.painted_stroke(*width));
+         let quad = Quad {
+             order: 0,
+             bounds: snapped_bounds,
+             content_mask: self.snapped_content_mask(),
+             background: quad.background.opacity(opacity),
+             border_color: quad.border_color.opacity(opacity),
+-            corner_radii: quad.corner_radii.scale(self.scale_factor()),
++            corner_radii: quad.corner_radii.scale(self.painted_scale_factor()),
+             border_widths: snapped_border_widths,
+             border_style: quad.border_style,
+         };
+@@ -5636,7 +5790,12 @@ impl Window {
+         style: &UnderlineStyle,
+     ) {
+         self.invalidator.debug_assert_paint();
+-        let underline = self.underline(origin, width, style);
++        let scale = self.paint_scale;
++        let style = &UnderlineStyle {
++            thickness: style.thickness * scale.scale,
++            ..*style
++        };
++        let underline = self.underline(scale.map_point(origin), width * scale.scale, style);
+         self.next_frame.scene.insert_primitive(underline);
+     }
+ 
+@@ -5652,6 +5811,12 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let scale_factor = self.scale_factor();
++        let origin = self.paint_scale.map_point(origin);
++        let width = width * self.paint_scale.scale;
++        let style = &StrikethroughStyle {
++            thickness: style.thickness * self.paint_scale.scale,
++            ..*style
++        };
+         let height = style.thickness;
+         let bounds = Bounds {
+             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+@@ -5690,7 +5855,10 @@ impl Window {
+ 
+         let element_opacity = self.element_opacity();
+         let scale_factor = self.scale_factor();
+-        let glyph_origin = origin.scale(scale_factor);
++        // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
++        // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
++        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
++        let font_size = self.painted_font_size(font_size);
+ 
+         let quantized_origin = Point::new(
+             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+@@ -5790,7 +5958,8 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let scale_factor = self.scale_factor();
+-        let glyph_origin = origin.scale(scale_factor);
++        let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
++        let font_size = self.painted_font_size(font_size);
+         let integer_origin = glyph_origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)));
+         let params = RenderGlyphParams {
+             font_id,
+@@ -5858,7 +6027,7 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let element_opacity = self.element_opacity();
+-        let bounds = self.snap_bounds(bounds);
++        let bounds = self.painted_bounds(bounds);
+ 
+         let params = RenderSvgParams {
+             path,
+@@ -5976,7 +6145,7 @@ impl Window {
+         self.image_atlas_cache
+             .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
+ 
+-        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
++        let visible_bounds_snapped = self.painted_bounds(visible_bounds);
+ 
+         let sub_tile = if visible_bounds == image_bounds {
+             tile
+@@ -6021,7 +6190,7 @@ impl Window {
+         let content_mask = self.snapped_content_mask();
+         let corner_radii = corner_radii
+             .clamp_radii_for_quad_size(visible_bounds.size)
+-            .scale(self.scale_factor());
++            .scale(self.painted_scale_factor());
+         let opacity = self.element_opacity();
+ 
+         self.next_frame.scene.insert_primitive(PolychromeSprite {
+@@ -6050,7 +6219,7 @@ impl Window {
+ 
+         self.invalidator.debug_assert_paint();
+ 
+-        let bounds = self.snap_bounds(bounds);
++        let bounds = self.painted_bounds(bounds);
+         let content_mask = self.snapped_content_mask();
+         self.next_frame.scene.insert_primitive(PaintSurface {
+             order: 0,
+@@ -6301,6 +6470,7 @@ impl Window {
+             bounds,
+             content_mask,
+             behavior,
++            paint_scale: self.paint_scale,
+         };
+         self.next_frame.hitboxes.push(hitbox.clone());
+         hitbox

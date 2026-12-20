@@ -6,7 +6,7 @@
 use althar_kit::{
     ActiveTheme,
     fonts::Family,
-    text::{Line, Tracking, Tracks, Type, Typed, text},
+    text::{Case, Line, Tracking, Type, Typed},
     theme::colour,
 };
 use althar_tokens as tokens;
@@ -146,10 +146,10 @@ impl States {
                     .child(
                         div()
                             .type_style(LABEL)
+                            .tracking(LABEL_TRACKING)
                             .text_color(colour(theme.t_3))
                             // `text-transform: uppercase`
-                            .child(text(cell.state.to_uppercase()))
-                            .tracking(LABEL_TRACKING),
+                            .child(Case::Upper.of(cell.state)),
                     )
                     .child(
                         // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't

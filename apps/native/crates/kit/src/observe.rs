@@ -1,6 +1,6 @@
 //! What the conformance gallery reads of a frame (apps/native/conformance/README.md) beside the accessibility tree a
-//! screen reader gets: each line of words [`Text`] painted, and for each part with a role, the box it was laid out in
-//! and its node, keyed by the node's id in that tree.
+//! screen reader gets and the lines of text GPUI painted (`Window::take_painted_text`): for each part with a role, the
+//! box it was laid out in and its node, keyed by the node's id in that tree.
 //!
 //! The gallery reads the tree itself from GPUI (`Window::debug_a11y_tree_json`), which leaves out what it can't print:
 //! a node's box, and the states GPUI's divs can't set but a part of its own may write (disabled, required, invalid,
@@ -10,13 +10,11 @@
 //! gpui-kit's test queries and its driver find it too.
 //!
 //! Everything here records only with the `test-support` feature; without it `.observe()` is the element itself.
-//!
-//! [`Text`]: crate::text::Text
 
 #[cfg(feature = "test-support")]
 pub use recording::*;
 
-use gpui_kit::{Bounds, Hsla, Pixels, Window, base::TestSupportExt};
+use gpui_kit::base::TestSupportExt;
 
 /// What `.observe()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
@@ -42,24 +40,6 @@ pub trait Observe: TestSupportExt {
 
 impl<E: TestSupportExt> Observe for E {}
 
-/// Records a line of words [`Text`] painted: its words, its line box (as wide as the words are drawn, as tall as the
-/// line), the font's ascent and descent, and its ink. Nothing without `test-support`.
-///
-/// [`Text`]: crate::text::Text
-pub(crate) fn record_line(
-    words: &str,
-    bounds: Bounds<Pixels>,
-    ascent: Pixels,
-    descent: Pixels,
-    color: Hsla,
-    window: &Window,
-) {
-    #[cfg(feature = "test-support")]
-    recording::record_line(words, bounds, ascent, descent, color, window);
-    #[cfg(not(feature = "test-support"))]
-    let _ = (words, bounds, ascent, descent, color, window);
-}
-
 #[cfg(feature = "test-support")]
 mod recording {
     use std::{
@@ -69,8 +49,8 @@ mod recording {
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
-        Pixels, Window, accesskit, px,
+        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+        Window, accesskit, px,
     };
 
     /// A part's accessibility node, as GPUI builds it for a screen reader, and where it was painted.
@@ -87,27 +67,9 @@ mod recording {
         pub visible: bool,
     }
 
-    /// One laid-out line of words, as it was painted.
-    #[derive(Clone, Debug)]
-    pub struct Line {
-        /// The line's words, without the spaces a wrap leaves at its end.
-        pub text: String,
-        /// The line's box: as wide as its words are drawn, letter-spacing included, and as tall as the line height,
-        /// in the window's logical pixels.
-        pub bounds: Bounds<Pixels>,
-        /// The font's ascent and descent at this size: the glyphs' box sits centred in the line box, this tall.
-        pub ascent: Pixels,
-        pub descent: Pixels,
-        /// The words' ink, as their style gives it.
-        pub color: Hsla,
-        /// Whether any of it shows inside the window and its clip.
-        pub visible: bool,
-    }
-
     #[derive(Default)]
     struct Frame {
         nodes: Vec<Node>,
-        lines: Vec<Line>,
     }
 
     thread_local! {
@@ -131,17 +93,6 @@ mod recording {
                 .borrow()
                 .get(&key(window))
                 .map(|frame| frame.nodes.clone())
-                .unwrap_or_default()
-        })
-    }
-
-    /// The lines of words the window painted since [`begin_frame`], in the order they were painted.
-    pub fn lines(window: &Window) -> Vec<Line> {
-        FRAMES.with(|frames| {
-            frames
-                .borrow()
-                .get(&key(window))
-                .map(|frame| frame.lines.clone())
                 .unwrap_or_default()
         })
     }
@@ -171,35 +122,6 @@ mod recording {
             .intersect(&window.content_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         clipped.size.width > px(0.) && clipped.size.height > px(0.)
-    }
-
-    pub(super) fn record_line(
-        words: &str,
-        bounds: Bounds<Pixels>,
-        ascent: Pixels,
-        descent: Pixels,
-        color: Hsla,
-        window: &Window,
-    ) {
-        if words.is_empty() {
-            return;
-        }
-        let line = Line {
-            text: words.to_owned(),
-            bounds,
-            ascent,
-            descent,
-            color,
-            visible: shows(bounds, window),
-        };
-        FRAMES.with(|frames| {
-            frames
-                .borrow_mut()
-                .entry(key(window))
-                .or_default()
-                .lines
-                .push(line)
-        });
     }
 
     /// A part as the gallery reads it: everything goes to the part, and its node is recorded as it is laid out.

@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 17:34:17 +0000
+Subject: [PATCH 3/7] gpui-base and gpui-component on the patched GPUI
+
+A font's letter-spacing and a hitbox's paint scale in their struct literals (the gutter's
+numbers take the body's spacing; the tests' fonts and hitboxes none), and the baseline the
+inline flow, the gutter and the shimmer work out is the one GPUI now paints at
+(gpui::baseline_in_line), so a run, a line number or a shimmer sits on the line's text.
+---
+ .../input/editor/display_map/text_wrapper.rs  |  3 +++
+ gpui-base/src/text/inline_flow.rs             | 20 +++++++++----------
+ gpui-base/src/text_selection.rs               |  5 +++++
+ gpui-component/src/input/gutter_style.rs      |  3 ++-
+ gpui-component/src/shimmer.rs                 |  2 +-
+ 5 files changed, 21 insertions(+), 12 deletions(-)
+
+diff --git a/gpui-base/src/input/editor/display_map/text_wrapper.rs b/gpui-base/src/input/editor/display_map/text_wrapper.rs
+index a968e7a..81d2747 100644
+--- a/gpui-base/src/input/editor/display_map/text_wrapper.rs
++++ b/gpui-base/src/input/editor/display_map/text_wrapper.rs
+@@ -2348,6 +2348,7 @@ mod tests {
+             style: FontStyle::Normal,
+             features: FontFeatures::default(),
+             fallbacks: None,
++            letter_spacing: Default::default(),
+         };
+ 
+         let mut wrapper = TextWrapper::new(font, px(14.), None);
+@@ -2544,6 +2545,7 @@ mod tests {
+             style: FontStyle::Normal,
+             features: FontFeatures::default(),
+             fallbacks: None,
++            letter_spacing: Default::default(),
+         }
+     }
+ 
+@@ -2851,6 +2853,7 @@ mod tests {
+             style: FontStyle::Normal,
+             features: FontFeatures::default(),
+             fallbacks: None,
++            letter_spacing: Default::default(),
+         };
+ 
+         let mut wrapper = TextWrapper::new(font, px(14.), None);
+diff --git a/gpui-base/src/text/inline_flow.rs b/gpui-base/src/text/inline_flow.rs
+index 55e195b..bfe0e3b 100644
+--- a/gpui-base/src/text/inline_flow.rs
++++ b/gpui-base/src/text/inline_flow.rs
+@@ -2581,7 +2581,7 @@ fn plain_line_height(text_style: &TextStyle, rem_size: Pixels, window: &Window)
+ /// `ShapedLine::descent` is positive; do not substitute the signed
+ /// `FontMetrics::descent` exposed by `TextSystem::baseline_offset` here.
+ fn centered_baseline(shaped_line: &ShapedLine, line_height: Pixels) -> Pixels {
+-    (line_height - shaped_line.ascent - shaped_line.descent) / 2. + shaped_line.ascent
++    gpui::baseline_in_line(line_height, shaped_line.ascent, shaped_line.descent)
+ }
+ 
+ pub(super) fn slice_ranges<T, U>(
+@@ -4000,9 +4000,8 @@ mod tests {
+                 let body_runs = text_runs(1, &style, &[]);
+                 let body_line = shape_line("a".into(), px(body_size), &body_runs, window);
+                 let body_line_height = plain_line_height(&style, window.rem_size(), window);
+-                let plain_body_baseline = (body_line_height - body_line.ascent - body_line.descent)
+-                    / 2.
+-                    + body_line.ascent;
++                let plain_body_baseline =
++                    gpui::baseline_in_line(body_line_height, body_line.ascent, body_line.descent);
+                 // The smaller code run fits inside the body line, so the
+                 // line must be exactly as tall as a plain one.
+                 assert_eq!(
+@@ -4109,9 +4108,11 @@ mod tests {
+                     assert_eq!(layout.size.height, body_line_height);
+                     let body_runs = text_runs(1, &style, &[]);
+                     let body_line = shape_line("m".into(), px(body_size), &body_runs, window);
+-                    let plain_body_baseline =
+-                        (body_line_height - body_line.ascent - body_line.descent) / 2.
+-                            + body_line.ascent;
++                    let plain_body_baseline = gpui::baseline_in_line(
++                        body_line_height,
++                        body_line.ascent,
++                        body_line.descent,
++                    );
+                     let script_highlight = Some(&highlight);
+                     let fragments: Vec<_> = layout
+                         .fragments
+@@ -4272,9 +4273,8 @@ mod tests {
+                 &text_runs(1, &style, &[]),
+                 window,
+             );
+-            let plain_body_baseline = (body_line_height - body_line.ascent - body_line.descent)
+-                / 2.
+-                + body_line.ascent;
++            let plain_body_baseline =
++                gpui::baseline_in_line(body_line_height, body_line.ascent, body_line.descent);
+             let mut check = |text: &str,
+                              script: Range<usize>,
+                              wrap_of: &str,
+diff --git a/gpui-base/src/text_selection.rs b/gpui-base/src/text_selection.rs
+index c09580c..c6f79f1 100644
+--- a/gpui-base/src/text_selection.rs
++++ b/gpui-base/src/text_selection.rs
+@@ -4662,6 +4662,7 @@ mod tests {
+                         bounds,
+                         content_mask: ContentMask { bounds },
+                         behavior: HitboxBehavior::Normal,
++                        paint_scale: Default::default(),
+                     },
+                     bounds,
+                 )
+@@ -4821,6 +4822,7 @@ mod tests {
+             bounds,
+             content_mask: ContentMask { bounds },
+             behavior: HitboxBehavior::Normal,
++            paint_scale: Default::default(),
+         };
+         let scope = TextSelectionScopeId::from_raw(7);
+         let endpoint = TextSelectionEndpoint::new(None, bounds.origin)
+@@ -5877,6 +5879,7 @@ mod tests {
+                                 bounds: collapsed,
+                                 content_mask: ContentMask { bounds: collapsed },
+                                 behavior: HitboxBehavior::Normal,
++                                paint_scale: Default::default(),
+                             },
+                             collapsed,
+                         )
+@@ -5903,6 +5906,7 @@ mod tests {
+                     bounds,
+                     content_mask: ContentMask { bounds: mask },
+                     behavior: HitboxBehavior::Normal,
++                    paint_scale: Default::default(),
+                 },
+                 bounds,
+             )
+@@ -6101,6 +6105,7 @@ mod tests {
+                 bounds,
+                 content_mask: ContentMask { bounds },
+                 behavior: HitboxBehavior::Normal,
++                paint_scale: Default::default(),
+             };
+             selection.register(
+                 TextSelectionRegistration::new(hitbox, bounds).with_text_bounds(vec![bounds]),
+diff --git a/gpui-component/src/input/gutter_style.rs b/gpui-component/src/input/gutter_style.rs
+index 5200727..5003b80 100644
+--- a/gpui-component/src/input/gutter_style.rs
++++ b/gpui-component/src/input/gutter_style.rs
+@@ -60,7 +60,7 @@ impl EditorLineNumberRenderer for GutterStyle {
+             let ascent = text_system.ascent(font_id, size);
+             // GPUI's shaped layouts use a positive descent for centered painting.
+             let descent = text_system.descent(font_id, size).abs();
+-            (line_height - ascent - descent) / 2. + ascent
++            gpui::baseline_in_line(line_height, ascent, descent)
+         };
+         baseline(body_style) - baseline(&number_style)
+     }
+@@ -96,6 +96,7 @@ impl EditorLineNumberRenderer for GutterStyle {
+                 fallbacks: body_style.font_fallbacks.clone(),
+                 weight: body_style.font_weight,
+                 style: body_style.font_style,
++                letter_spacing: body_style.letter_spacing_in_pixels(),
+             },
+             color,
+             // Body annotations describe editable text, not the gutter labels.
+diff --git a/gpui-component/src/shimmer.rs b/gpui-component/src/shimmer.rs
+index 14ea58d..f484939 100644
+--- a/gpui-component/src/shimmer.rs
++++ b/gpui-component/src/shimmer.rs
+@@ -283,7 +283,7 @@ impl ShimmerGlyphs {
+                 let line = &wrapped_line.unwrapped_layout;
+                 let baseline_offset = point(
+                     px(0.),
+-                    (line_height - line.ascent - line.descent) / 2. + line.ascent,
++                    gpui::baseline_in_line(line_height, line.ascent, line.descent),
+                 );
+                 let mut wraps = wrapped_line.wrap_boundaries.iter().peekable();
+                 let mut glyph_origin = point(

@@ -11,9 +11,12 @@ license.workspace = true
 [dependencies]
 althar-tokens = { path = "../tokens" }
 gpui-kit.workspace = true
-# Where a line may break, by Unicode's rules: the version GPUI wraps its own text with.
-icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+
+# Its tests draw in GPUI's test app.
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
 
 [features]
-# What the conformance gallery reads of a frame: each part's accessibility node and the lines of text it painted.
+# What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text
+# it painted.
 test-support = ["gpui-kit/test-support"]

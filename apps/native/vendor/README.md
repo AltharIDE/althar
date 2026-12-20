@@ -1,0 +1,105 @@
+# Vendored crates
+
+GPUI, and the crates our patches to it reach, as crates.io published them, with our patches applied. The workspace
+takes them in place of the published crates through `[patch.crates-io]` (`../Cargo.toml`); they aren't members of it,
+so `cargo fmt --all` and the workspace's clippy and tests don't descend into them, and Vite+'s format and lint skip
+this folder (the root `vite.config.ts`). Each patch is offered upstream; when one lands, the pin moves and the patch
+goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](../../../docs/research/native-gates.md)).
+
+| Crate | Version | Upstream | Licence |
+|---|---|---|---|
+| `gpui` | 0.3.0 | [zed-industries/zed](https://github.com/zed-industries/zed) `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`, `crates/gpui` | Apache-2.0 |
+| `gpui_renderer_wgpu` | 0.3.0 | the same commit, `crates/gpui_renderer_wgpu` | Apache-2.0 |
+| `cosmic-text` | 0.19.0 | [pop-os/cosmic-text](https://github.com/pop-os/cosmic-text) `c24886c2471e5606587c46090cd25dbbf209186b` | MIT OR Apache-2.0 |
+| `gpui-base` | 1.0.0 | [longbridge/gpui-component](https://github.com/longbridge/gpui-component) `9c586e3a6ee147841a75aed97a33dcc8f47a870f`, `crates/base` | Apache-2.0 |
+| `gpui-component` | 1.0.0 | the same commit, `crates/component` | Apache-2.0 |
+
+The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
+
+## The patches
+
+In `patches/`, in the order they apply, each a commit made with `git format-patch`. The first two are the
+[wave-0 spike's](../../../docs/research/native-gates.md#text-metrics-letter-spacing-and-variable-weights), formatted
+with rustfmt; the scale patch also tests a glyph against the clip where it's drawn.
+
+1. **Text as Chromium sets it** (`gpui`, `gpui_renderer_wgpu`, `cosmic-text`). GPUI on Linux set no letter-spacing,
+   drew every weight of a variable font at its default, centred the baseline with unrounded metrics, and lost kerning
+   across spaces: up to 187 px off Chromium on the kit's type sheet. `Font` and `TextStyle` gain CSS's
+   `letter-spacing` (an em resolved where it is set and inherited as px), which the Linux text system adds to each
+   cluster; each weight is shaped and drawn at its exact `wght`; a line's height is kept in 64ths of a pixel and its
+   baseline is Chromium's (`gpui::baseline_in_line`); a line cut with "…" keeps as many graphemes as Chromium does;
+   and cosmic-text can shape a span whole (`FontSystem::shape_whole_spans`). After it the sheet's widths are within
+   0.15 px and its baselines exact.
+2. **A uniform scale about a point at paint time** (`gpui`). `scaled(child, scale).origin(…)` lays the child out
+   unscaled and paints it scaled about its origin, as CSS's `transform: scale()`: quads, borders, shadows, images and
+   masks through the scale, glyphs rasterised at the scaled size. A hitbox keeps the scale it was painted at, and the
+   pointer is unmapped through it. For overlays popping from `--scale-pop` and presses to `--scale-press`
+   (`althar_kit::motion`).
+3. **gpui-base and gpui-component on the patched GPUI**. `Font` and `Hitbox` gain public fields, which their struct
+   literals now give: eight in gpui-base's tests, with none, and the font of gpui-component's gutter, with the
+   body's letter-spacing, so its numbers are spaced as the text beside them. The baseline gpui-base's inline flow
+   and gpui-component's gutter and shimmer work out is the one GPUI now paints at, so each sits on its line's text.
+4. **The ellipsis where Chromium sets it** (`gpui`). Shaped with the text before it, "…" was kerned against the last
+   letter kept ("v…" by 0.054em) and sat up to 2.8 px from where Chromium puts it, on 78 of the sheet's lines. The
+   line now keeps its glyphs where the whole line placed them and sets the "…", shaped alone, where the first
+   character cut away was (`LineLayout::cut_with_affix`), as Chromium does.
+5. **Lines wrap as CSS wraps them** (`gpui`). Spaces at the end of a line hang past its edge, so a word that fits
+   exactly stays on its line; and `TextStyle` gains `overflow-wrap`. GPUI's own wrapping, which breaks a word too
+   wide for its line between letters, is `anywhere`, and stays the default; the kit's root sets `normal`, a
+   browser's default, under which such a word overflows a line of its own.
+6. **A text's box measured to the device's pixels** (`gpui`). Chromium keeps a text's box in 64ths of a pixel and
+   rounds its edges as it paints; GPUI's layout rounded a measured size up to the next whole logical pixel. The text
+   element now measures its height to the nearest device pixel and its width up to the next device pixel, so at 2x a
+   16.3 px word takes 16.5, as in Chromium.
+7. **Lines painted, for tests that read what was drawn** (`gpui`, `test-support` only). A window can keep each line
+   of text it paints (`Window::keep_painted_text`, `take_painted_text`): its text, its line box, baseline, ascent
+   and descent, colour, clip, opacity and paint scale. The gallery's capture reads every line a frame drew this way,
+   whichever element drew it.
+
+### What the patches don't do yet
+
+- **Windows doesn't build** with them: `gpui_platform_windows` 0.3.0 destructures `Font` without `..`
+  (`direct_write.rs`, 406) and builds one without its letter-spacing (1739). It needs a patch of its own, vendored
+  here, with DirectWrite's letter-spacing and weights ([the gates](../../../docs/research/native-gates.md)).
+- **macOS builds but sets no letter-spacing** and draws variable weights at named instances: CoreText needs its
+  own patch, designed and not yet run.
+- A text's min-content width is its max-content width, so a flex item of text doesn't shrink to its longest word.
+- Centred and right-aligned lines still count the spaces that hang at their end.
+- A line clamp still cuts with GPUI's per-character truncation of a wrapped line, not with the shaped line's.
+- Each letter-spacing is a font of its own to the text system, so a glyph drawn at several spacings is rasterised
+  once for each.
+- Under a paint scale, canvas paths and underline exclusions aren't scaled.
+
+## What is pruned
+
+Every crate loses what crates.io adds (`.cargo-ok`, `.cargo_vcs_info.json`, `Cargo.toml.orig`, `Cargo.lock`) and
+upstream's own tooling (`.github`, `.gitignore`, `.gitattributes`), which nothing here reads. Beyond that:
+
+- `gpui`: its `examples/`, which include Zed's fonts from outside the crate and so never built from it, but for the
+  one picture a unit test reads (`examples/image/exif-orientation-rotate-180.jpg`).
+- `cosmic-text`: its fonts, screenshots, sample texts, tests, benches and scripts (4.5 MB, kept with Git LFS
+  upstream). Its tests read them; the patch to it is run by GPUI's tests and the type sheet.
+
+A target whose file is pruned leaves the manifest too. Nothing else is: gpui-base and gpui-component are their
+sources, a few small test fixtures among them.
+
+## Changing a patch
+
+`vendor.py` makes this folder from the published crates (Cargo's cache, else crates.io, checked against each
+`.crate`'s checksum) and `patches/`:
+
+```sh
+python3 apps/native/vendor/vendor.py --git /tmp/vendored   # the published trees as one commit, then a commit per patch
+# change a crate in /tmp/vendored and commit, or amend the patch's commit; empty patches/, then
+git -C /tmp/vendored format-patch --zero-commit --no-signature -o "$PWD/apps/native/vendor/patches" ':/As published'
+python3 apps/native/vendor/vendor.py                       # writes the trees here again
+python3 apps/native/vendor/vendor.py --check               # fails where the trees here differ from it
+```
+
+Moving the pin is the same, with the new versions and checksums in `vendor.py`. The first build after a change to
+GPUI rebuilds everything that uses it, several minutes.
+
+GPUI's own tests run on the vendored crate from a scratch workspace that has it as a member, with Zed's
+`assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf` and `assets/fonts/lilex/Lilex-Regular.ttf` three folders above
+its `src` (its svg renderer's tests include them):
+`cargo test --release -p gpui --features test-support --lib`.

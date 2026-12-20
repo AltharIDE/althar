@@ -4,11 +4,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use althar_kit::{
-    ActiveTheme,
-    text::{ROOT_TRACKING, Tracks, Typed},
-    theme::colour,
-};
+use althar_kit::{ActiveTheme, text::Typed, theme::colour};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
@@ -46,11 +42,7 @@ impl Render for StoryView {
         let story = (self.story.render)(&frame, window, cx);
         // The decorator: `<div className="ch-root"><Story /></div>`.
         let ch_root = Measured {
-            inner: div()
-                .root_type(&theme)
-                .child(story)
-                .tracking(ROOT_TRACKING)
-                .into_any_element(),
+            inner: div().root_type(&theme).child(story).into_any_element(),
             bounds: self.root.clone(),
         };
         let page = div().size_full().bg(colour(theme.tokens.n_2));

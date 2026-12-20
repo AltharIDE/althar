@@ -14,6 +14,8 @@ export default defineConfig({
       '**/playwright-report/**',
       '**/test-results/**',
       '**/storybook-static/**',
+      // The native app's vendored crates, as published with our patches (apps/native/vendor/README.md).
+      'apps/native/vendor/**',
     ],
     plugins: ['typescript', 'unicorn', 'oxc', 'react', 'jsx-a11y', 'import'],
     jsPlugins: ['./lint/althar.js'],
@@ -173,6 +175,8 @@ export default defineConfig({
       'bun.lock',
       // The old access rules' answers, written once on a single line; laid out, they would be several times the size.
       'packages/access/core/tests/vectors.json',
+      // The native app's vendored crates, as published with our patches (apps/native/vendor/README.md).
+      'apps/native/vendor/**',
     ],
     semi: false,
     singleQuote: true,
