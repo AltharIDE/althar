@@ -13,5 +13,15 @@ althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
 
+[features]
+# Components still being written, each behind its porter's own switch (crates/kit/PORTING.md, "Rules"), so the crate
+# everyone else builds keeps compiling; each comes off once its components compile and pass clippy.
+# ShipButton, ChecksWait, NoOutputs, Usage, PostScreenshots.
+wip-ship = []
+# ChangeSet, MergeNeeds, ChangeTrack: their stories slot in ShipButton and ChecksWait, and ChangeSet draws MergeFeel.
+wip-change-set = ["wip-ship", "althar-kit/wip-merge-feel"]
+# ChangeView, LineComments, WhatItMade: on the reading parts.
+wip-view = []
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

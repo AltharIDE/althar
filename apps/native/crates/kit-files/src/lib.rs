@@ -4,3 +4,7 @@
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
+
+// Behind the porter's switch while it is written (Cargo.toml's `wip-files`); it comes off once it compiles.
+#[cfg(feature = "wip-files")]
+mod wip {}

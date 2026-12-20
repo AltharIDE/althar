@@ -3,6 +3,14 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+// Behind the porter's switch while it is written (Cargo.toml's `files-wip`).
+#[cfg(feature = "files-wip")]
+pub mod file_panel;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    #[cfg(feature = "files-wip")]
+    file_panel::register(registry);
+    let _ = registry;
+}

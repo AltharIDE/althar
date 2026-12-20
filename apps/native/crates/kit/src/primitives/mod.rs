@@ -34,6 +34,8 @@ mod load;
 mod looping;
 mod menu;
 mod merge_button;
+#[cfg(feature = "wip-merge-feel")]
+mod merge_feel;
 mod model;
 mod next_step;
 mod note_form;

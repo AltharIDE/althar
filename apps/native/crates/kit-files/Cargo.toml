@@ -13,5 +13,10 @@ althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
 
+[features]
+# The viewer and its readers while they are written (crates/kit/PORTING.md, "Rules"); off once they compile and pass
+# clippy.
+wip-files = []
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
