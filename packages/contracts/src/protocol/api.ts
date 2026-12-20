@@ -2,6 +2,7 @@ import { words } from '@althar/words'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
+import { ApprovalsApi } from '../api/approvals'
 import { CloudApi } from '../api/cloud'
 import { CollectionsApi } from '../api/collections'
 import { AttentionApi } from '../api/attention'
@@ -45,11 +46,12 @@ import type { ConnectionInfo } from '../workspaces/identities'
 
 /**
  * Set by the host on a connection, never accepted from an RPC payload. A paired device is the person: their window on a
- * workspace on another computer, which enrolled its key as the workspace's owner (docs/decisions/foundations.md).
+ * workspace on another computer, which enrolled its key as the workspace's owner (docs/decisions/foundations.md); or,
+ * for one call alone, a phone whose approver signed a challenge for it (ADR-119), named with its approver and challenge.
  */
 export type MessageSender =
   | { readonly kind: 'window' }
-  | { readonly kind: 'paired_device'; readonly deviceId: string }
+  | { readonly kind: 'paired_device'; readonly deviceId: string; readonly approverId?: string; readonly challengeId?: string }
   | { readonly kind: 'socket' }
   | { readonly kind: 'internal' }
 
@@ -212,6 +214,7 @@ export const Api = WorkspaceApi.merge(
   SkillsApi,
   CoordinatorApi,
   CollectionsApi,
+  ApprovalsApi,
 )
 export type Api = typeof Api
 
@@ -304,6 +307,7 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
         SkillsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof SkillsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         CoordinatorApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CoordinatorApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         CollectionsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CollectionsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        ApprovalsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof ApprovalsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
       ),
     ),
   )

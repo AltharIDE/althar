@@ -18,6 +18,11 @@ interface Request<A, I, R> {
   readonly payload: unknown
   readonly result: Schema.Codec<A, I>
   readonly handle: Effect.Effect<A, ApiError, R>
+  /**
+   * What admitting it uses up, as a phone's approval its challenge (ADR-119): taken as the receipt is, in turn with
+   * every other command's admission, so a replay of the same command finds it gone.
+   */
+  readonly take?: Effect.Effect<void, ApiError>
 }
 interface Stored {
   readonly requestDigest: string
@@ -75,6 +80,7 @@ export class ApiCommands extends Context.Service<
           const context = (yield* Effect.context<R>()).pipe(Context.omit(Scope.Scope))
           const admitted = yield* admission.withPermit(
             Effect.gen(function* () {
+              if (request.take !== undefined) yield* request.take
               const [stored] = yield* sql<Stored>`SELECT request_digest, runtime_instance_id, state, result, error FROM api_commands
           WHERE actor_id = ${request.identity.actorId} AND command_id = ${request.commandId}`
               if (stored !== undefined) {

@@ -72,7 +72,7 @@ export const layers = {
       modules: ['store/**'],
     },
     {
-      /* Tools that know nothing of Althar's records, and the errors every layer fails with and their codes: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
+      /* Tools that know nothing of Althar's records, and the errors every layer fails with and their codes: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process, and reading DER, certificates and CBOR. */
       name: 'kit',
       modules: ['kit/**'],
     },
