@@ -38,12 +38,54 @@ export interface Line {
  */
 export const watchFrames = () => {
   const frame = window.requestAnimationFrame.bind(window)
-  const watch = { requested: 0, frame }
+  const watch = { requested: 0, frame, animated: 0, looped: 0 }
   ;(window as any).__conformance = watch
+  /*
+   * Whether the story moved, for the motion capture to know it has something to sample: an animation or a transition
+   * of the story's own (in #storybook-root or what it put over the page, not Storybook's own), or, once it is drawn,
+   * a frame asked for from inside a frame, as a loop that draws does.
+   */
+  let drawn = false
+  const drawing = new MutationObserver(() => {
+    drawn = (document.getElementById('storybook-root')?.childElementCount ?? 0) > 0
+    if (drawn) drawing.disconnect()
+  })
+  drawing.observe(document, { childList: true, subtree: true })
+  const ours = (target: unknown) => {
+    if (!(target instanceof Element) || target === document.body || target === document.documentElement) return false
+    let top = target
+    while (top.parentElement && top.parentElement !== document.body) top = top.parentElement
+    return top.parentElement === document.body && !top.matches('.sb-wrapper, #storybook-docs, [class^="sb-"], [class*=" sb-"]')
+  }
+  for (const type of ['animationstart', 'transitionrun']) {
+    window.addEventListener(type, (event) => (watch.animated += ours(event.target) ? 1 : 0), true)
+  }
+  // oxlint-disable-next-line typescript/unbound-method -- called on its own element below
+  const animate = Element.prototype.animate
+  Element.prototype.animate = function (this: Element, keyframes, options) {
+    if (ours(this)) watch.animated += 1
+    return animate.call(this, keyframes, options)
+  }
+  let inFrame = false
   window.requestAnimationFrame = (callback) => {
     watch.requested += 1
-    return frame(callback)
+    if (drawn && inFrame) watch.looped += 1
+    return frame((time) => {
+      inFrame = true
+      try {
+        callback(time)
+      } finally {
+        inFrame = false
+      }
+    })
   }
+}
+
+/** How many signs of motion the story gave (watchFrames): none means there is nothing for the motion capture to sample. */
+export const movedSoFar = () => {
+  const { animated, looped } = (window as any).__conformance as { animated: number; looped: number }
+  // Two frames, each asked for in the last, are a story's own; one is as likely Storybook's.
+  return animated + (looped >= 2 ? looped : 0)
 }
 
 /*

@@ -138,27 +138,114 @@ background, which is the kit's `--n-2`).
 
 ### `motion.json` (only for stories with motion)
 
+What the story does over time: what moves from its first frame, through its
+play, to where it settles.
+
 ```jsonc
 {
-  "trigger": "mount",          // "mount" | "hover:<node index>" | "press:<node index>" | "play"
+  "trigger": "play",           // "mount": from the story's first frame; "play": the same, with its play run from there
+  "frame": 16.667,             // ms between frames: the page is drawn every 1/60 s while something moves, and at each sample
+  "settled": true,             // nothing moved at the last sample; false where the window ended at its cap
+  "items": [                   // what moves, once each: a node by its index into `nodes`, or a part
+    { "index": 3, "role": "menu", "name": "Effort" },
+    { "part": "indicator", "what": "span" },
+    { "part": "card", "what": "tooltip \"61% of the context used\"", "gone": true }  // gone once everything settles
+  ],
+  "interactions": [            // the play's steps and when they came: hover, press, release, key (with `key`)
+    { "t": 0, "kind": "key", "key": "Enter", "target": "button \"Effort: High\"" }
+  ],
   "samples": [
-    { "t": 0,   "nodes": [ { "index": 3, "opacity": 0, "dx": 0, "dy": 8, "scale": 0.96 } ] },
-    { "t": 50,  "nodes": [ /* … */ ] }
+    { "t": 0, "nodes": [
+      { "index": 3, "opacity": 0, "dx": -4.4, "dy": -1.26, "scale": 0.96,
+        "box": { "x": 0, "y": 40, "width": 211.2, "height": 160.3 } },
+      { "part": "indicator", "opacity": 1, "dx": 149, "dy": 0, "scale": 1.0323,
+        "box": { "x": 151, "y": 2, "width": 64, "height": 26 }, "color": "#141417" }
+    ] },
+    { "t": 16, "nodes": [ /* … */ ] }
   ]
 }
 ```
 
-`t` is milliseconds after the trigger. Samples are taken at 0, 25, 50, 75,
-100, 150, 200, 300, 400, 600 and 1000 ms. The web side runs on Chromium's
-virtual time (the DevTools protocol's `Emulation.setVirtualTimePolicy` with
-begin-frame control), so animations, frame loops and timers all step
-together; the native side advances its executor's clock. `index` points into
-`nodes`, or a sample names a part by its test id (`"part": "segment-highlight"`)
-where what moves isn't in the accessibility tree, as most decoration isn't.
-`dx`/`dy` are its translation from where it settles, `scale` its scale,
-`opacity` its effective opacity, and `color`/`background` its colours where
-they change. Triggers beyond mount, hover and press (an exit, a change of
-props, a drag) come with the stories that need them.
+**When.** `t` is milliseconds after the trigger, the first frame after the
+story is first drawn (into Storybook's root, on the web). A story with a play
+runs it from there on the same clock, so the motion its steps start (a menu
+opened by Enter, a card moved by a press) is in the samples, at the times
+`interactions` gives them; the native side takes the same steps at the same
+times. Samples are taken at 0, 16, 33, 50, 75, 100, 150, 200, 300, 400, 500,
+700 and 1000 ms, then every 500 ms until nothing moves, to 5000 ms at most.
+Nothing moves when the play has finished, no finite animation runs, no frame
+is asked for and nothing in the page changed since the last sample; an
+infinite animation (a spinner) doesn't keep the window open. Between samples
+the page is drawn every 1/60 s from the trigger, while anything moves or asks
+for a frame, and an animation starts, at its beginning, on the first frame
+after it was made.
+
+**The clock.** Both sides run the story on a clock the capture steps, so a
+capture doesn't depend on how fast the machine is: the same story gives the
+same file, byte for byte. On the web it is the capture's own, in the page
+(`web/motionInPage.ts`): the document's timeline is frozen through DevTools
+(`Animation.setPlaybackRate` 0) and every CSS transition, CSS animation and
+Web Animation is moved by the clock, frame by frame, while `setTimeout`,
+`setInterval`, `requestAnimationFrame`, `requestIdleCallback`,
+`performance.now()` and `Date` are the clock's. It stands at 0 until the story
+is drawn, then moves on only when the page has nothing left to do at the time
+it is: every timer due has run, the page is idle, and its fetches,
+stylesheets, fonts and pictures have come. A smooth scroll, which the browser
+runs on its own clock, is made instant. (Chromium's virtual time,
+`Emulation.setVirtualTimePolicy`, moves timers and `performance.now()` but
+neither frames nor animations without begin-frame control, which Playwright's
+pages don't have.) The native side advances its executor's clock to each frame
+and sample.
+
+**What moves.** A thing moves when its own opacity or transforms (`transform`,
+`translate`, `scale`, `rotate`) change, or its size, offsets (`margin-left`,
+`margin-top`, `left`, `top`) or colours change as an animation, a transition
+or a script moved them: a label that grows because its words changed hasn't
+moved. What only moves with something around it (a menu's items as the menu
+grows) isn't listed. A thing is named by `index` where it is the element of a
+node in `nodes`, and by `part` otherwise: its `data-part`, its test id, or its
+CSS module class as the kit wrote it (`indicator`, `Segmented.module.css`'s
+`.indicator`); with none of those, its role or tag under the nearest named
+ancestor's (`card div`). A second of the same name is `indicator#2`, and a
+pseudo-element is its host's part with `::before` or `::after`. Each item's
+`role` and `name`, or `what` (its role or tag and its label or words), are for
+the reader; `gone` marks what isn't there once everything has settled (a menu
+that closed).
+
+**The values**, for each thing at each sample where it is drawn:
+
+- `opacity`: its effective opacity, its own times its ancestors'.
+- `box`: its painted box, after every transform on it and above it, relative
+  to `root` (a pseudo-element has none).
+- `dx`, `dy`: its box's centre from its centre where it settles; `scale`: its
+  box's width over its width where it settles (its height's where it has no
+  width). Where it settles is its box once everything has, as `case.json` has
+  it (finite animations finished, infinite ones at their start); for something
+  gone by then, its last box with its own transform undone. A pseudo-element,
+  and anything that turns, take `scale` (and a pseudo-element `dx` and `dy`)
+  from its own transform instead, since a turned box's bounds grow.
+- `rotate`: its own turn, in degrees, where it turns.
+- `color`, `background`: its colours, `#rrggbb` (`aa` when not opaque), where
+  they change.
+
+Opacity is rounded to 0.001, scale to 0.0001, the rest to 0.01. The web side
+also writes `infinite`, how many infinite animations it left at their start
+once the window ended; `impatient`, what the page waited on in real time that
+the clock went on without after five seconds (a capture that may not repeat);
+and `treeDiffers` where the tree on the clock wasn't the case's, so an index
+may name another node. Where the motion capture itself fails, the web side
+writes `motion-error.txt` beside the case instead.
+
+**Reduced motion.** The `reduced` variant is captured the same way, and shows
+what reduced motion leaves: usually fades alone, or nothing, and a story where
+nothing moves has no `motion.json`.
+
+**Not captured yet.** What a canvas draws as it animates (the light, the
+halftone mark), a `clip-path` or a `filter` as it animates, and what layout
+alone carries along (the rows a growing box pushes down; the box's own size is
+captured). Triggers beyond the story's first frame and its play (a hover or a
+press of the suite's own, an exit, a change of props, a drag) come with the
+stories that need them.
 
 ## Roles
 
@@ -184,8 +271,12 @@ A case passes when:
    colour distance of 0.1 in YIQ (pixelmatch's measure), anti-aliased edges
    excepted.
 5. **Focus walks the same way**, where both sides recorded it.
-6. **The motion matches:** each sample's values within 1% of their range
-   (a spring's half-percent overshoot must show), and opacity within 0.02.
+6. **The motion matches:** the same samples, and at each the same things
+   drawn; opacity within 0.02, and each other value (`dx`, `dy`, `scale`, the
+   box's width and height, `rotate`) within 1% of its range over the web's
+   samples of that thing, or 0.02 px, 0.001 and 0.1° where that is less; the
+   same colours; and where the web passes the value a thing settles at (a
+   spring's half-percent overshoot), native passes it too, on the same side.
 
 A case that fails is fixed, or listed in `accepted.json` with its reason,
 who accepted it and the component it belongs to. A component's entries are
@@ -210,7 +301,8 @@ their difference.
 ## Running it
 
 ```bash
-# The web side: every story, or those whose id matches (--variants none,w360,reduced adds variants)
+# The web side: every story, or those whose id matches (--variants none,w360,reduced adds variants). A story
+# that moves is opened a second time on the motion clock for its motion.json (--no-motion leaves that out).
 bun apps/native/conformance/web/capture.ts --stories 'primitives-*' --themes light,dark --scales 1
 
 # The native side

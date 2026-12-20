@@ -7,11 +7,20 @@
  *
  *   bun apps/native/conformance/web/capture.ts [--stories 'primitives-*,foundations-icon--*'] [--themes light,dark]
  *     [--scales 1,2] [--variants none,w360,reduced,w360+reduced] [--viewport 900x900] [--pages 3] [--timeout 20000]
- *     [--no-focus] [--static <dir>] [--build] [--out <dir>]
+ *     [--no-focus] [--no-motion] [--plays real|testing-library] [--static <dir>] [--build] [--out <dir>]
  *
  * --variants lists the variants to capture each case in, `none` for none (the default): `w<px>` lays the story out
  * that wide, `reduced` with reduced motion, `nohover` as a touch screen (no hover, a coarse pointer), `inactive` as a
  * window behind another, `pseudo` in the pseudo-locale; joined with `+`, several at once.
+ *
+ * A story that moves (an animation, a transition or a frame loop of its own while it was captured) is opened again
+ * on a clock of the capture's (motionInPage.ts), from its first frame through its play to where it settles, and
+ * what moved is sampled into motion.json (README, `motion.json`); --no-motion leaves that out.
+ *
+ * --plays runs each story's play from its script (plays.ts, crates/gallery/data/plays) instead of Storybook's own, its
+ * actions made as a person makes them (`real`) or through user-event (`testing-library`); a story whose play has steps
+ * the translator couldn't say is played by Storybook as ever. On the motion clock the script is run in the page through
+ * user-event either way, from the story's first frame, as the play is: a person's input can't be stepped by it.
  *
  * It serves a static build of the Storybook (--static; by default out/storybook here, built when it's missing or
  * with --build) and opens each story in a page of its own, so nothing one story leaves behind reaches the next. A
@@ -47,6 +56,7 @@ import {
   focusShown,
   loaded,
   markForDevTools,
+  movedSoFar,
   readTexts,
   renderPhase,
   settle,
@@ -54,6 +64,9 @@ import {
   watchFrames,
   windowBehind,
 } from './inPage'
+import { motionFile, motionPlan } from './motion'
+import { motionFinished, motionItems, unmarkMotion, virtualClock } from './motionInPage'
+import { holdFocusForScript, inputs, runScript, scriptOf, withoutPlay } from './plays'
 
 const conformance = resolve(import.meta.dir, '..')
 const repository = resolve(conformance, '../../..')
@@ -75,7 +88,7 @@ const options = (() => {
     const arg = argv[index]!
     if (!arg.startsWith('--')) fail(`what is ${arg}? Every option is a --flag`)
     const [name = '', inline] = arg.slice(2).split('=', 2)
-    if (name === 'build' || name === 'no-focus') {
+    if (name === 'build' || name === 'no-focus' || name === 'no-motion') {
       flags.add(name)
       continue
     }
@@ -83,7 +96,7 @@ const options = (() => {
     const value = inline ?? argv[index] ?? fail(`--${name} needs a value`)
     given.set(name, [...(given.get(name) ?? []), value])
   }
-  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out'])
+  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out', 'plays'])
   for (const name of given.keys()) if (!known.has(name)) fail(`there is no --${name}`)
   const list = (name: string, fallback: string) =>
     (given.get(name) ?? [fallback])
@@ -118,9 +131,11 @@ const options = (() => {
     pages,
     timeout: Number(one('timeout', '20000')),
     focus: !flags.has('no-focus'),
+    motion: !flags.has('no-motion'),
     staticDir: resolve(one('static', join(conformance, 'out/storybook'))),
     out: resolve(one('out', join(conformance, 'out/web'))),
     build: flags.has('build'),
+    plays: given.has('plays') ? (inputs.find((input) => input === one('plays', '')) ?? fail('--plays is real or testing-library')) : null,
   }
 })()
 
@@ -257,6 +272,7 @@ const readDom = async (cdp: CDPSession) => {
   const parentOf = new Map<number, number>()
   const currentOf = new Map<number, string>()
   const byMark = new Map<number, DomNode>()
+  const byMotion = new Map<number, number>()
   const walk = (node: DomNode, layer: number, parent: number | null) => {
     const own = Number(attribute(node, 'data-conformance-layer') ?? layer)
     layerOf.set(node.backendNodeId, own)
@@ -265,11 +281,13 @@ const readDom = async (cdp: CDPSession) => {
     if (current !== undefined && current !== 'false') currentOf.set(node.backendNodeId, current === '' ? 'true' : current)
     const mark = attribute(node, 'data-conformance')
     if (mark !== undefined) byMark.set(Number(mark), node)
+    const moving = attribute(node, 'data-conformance-motion')
+    if (moving !== undefined) byMotion.set(Number(moving), node.backendNodeId)
     for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child, own, node.backendNodeId)
     if (node.contentDocument) walk(node.contentDocument, own, node.backendNodeId)
   }
   walk(root, 0, null)
-  return { layerOf, parentOf, currentOf, byMark }
+  return { layerOf, parentOf, currentOf, byMark, byMotion }
 }
 
 type Dom = Awaited<ReturnType<typeof readDom>>
@@ -464,13 +482,6 @@ const walkFocus = async (page: Page, cdp: CDPSession, nodes: readonly Read[], do
   return walk
 }
 
-/*
- * What a story does over time (README, `motion.json`): the next step, once the trees, boxes and pixels hold. It is to
- * run the page on Chromium's virtual time (Emulation.setVirtualTimePolicy, with begin-frame control), so animations,
- * frame loops and timers step together, sampling each node at 0, 25, 50, 75, 100, 150, 200, 300, 400, 600 and 1000 ms.
- */
-const captureMotionTodo = async (_page: Page): Promise<null> => null
-
 const urlOf = ({ story, theme, variants }: Wanted) => {
   // The accessibility addon runs axe after every render unless it's told it's run by hand; it changes nothing shown.
   const globals = encodeURIComponent(`theme:${theme};a11y.manual:!true`)
@@ -481,13 +492,71 @@ const urlOf = ({ story, theme, variants }: Wanted) => {
 /** Waits, without keeping the process alive for it once everything else is done. */
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms).unref())
 
+/** A page and its DevTools session. */
+interface Tab {
+  readonly page: Page
+  readonly cdp: CDPSession
+}
+
+/** What the motion capture made of a case: motion.json written, nothing that moved, or an error (motion-error.txt). */
+type MotionResult = 'moving' | 'still' | 'failed'
+
+/*
+ * What a story does over time (README, `motion.json`): the story opened again in a page on the motion clock
+ * (motionInPage.ts, with the document's timeline frozen so only the clock moves its animations), from its first
+ * frame through its play to where it settles, and what moved written as motion.json. Its nodes are read as the still
+ * capture reads them, so an index names the same node in case.json; where the two trees differ, the file says so.
+ */
+const captureMotion = async (tab: Tab, wanted: Wanted, folder: string, stillNodes: readonly CaseNode[]): Promise<MotionResult> => {
+  const { page, cdp } = tab
+  const script = options.plays ? scriptOf(wanted.story) : undefined
+  await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+  if (script) {
+    // The script is the play: once the story is drawn (the clock holds at its first frame until the script starts).
+    const until = performance.now() + options.timeout
+    while (!(await page.evaluate(() => (document.getElementById('storybook-root')?.childElementCount ?? 0) > 0))) {
+      if (performance.now() > until) throw new Error('the story was never drawn on the motion clock')
+      await sleep(20)
+    }
+    await runScript(page, wanted.story, script, 'testing-library')
+  }
+  const outcome = await page.evaluate(motionFinished)
+  if (outcome.error) throw new Error(`the motion clock stopped: ${outcome.error}`)
+  if (!outcome.started) throw new Error('the story was never drawn on the motion clock')
+  const measured = await page.evaluate(motionItems)
+  if (measured.length === 0) {
+    await page.evaluate(unmarkMotion)
+    return 'still'
+  }
+  const story = await page.evaluate(describeStory)
+  const dom = await readDom(cdp)
+  const nodes = await readNodes(cdp, dom)
+  await page.evaluate(unmarkMotion)
+  const indexOf = new Map<number, number>()
+  nodes.forEach(({ backendNodeId }, at) => {
+    if (backendNodeId !== undefined && !indexOf.has(backendNodeId)) indexOf.set(backendNodeId, at)
+  })
+  const nodeOf = (mark: number) => {
+    const backend = dom.byMotion.get(mark)
+    const index = backend === undefined ? undefined : indexOf.get(backend)
+    const node = index === undefined ? undefined : nodes[index]?.node
+    return index === undefined || !node ? null : { index, words: { role: node.role, name: node.name } }
+  }
+  const words = (list: readonly CaseNode[]) => list.map((node) => `${node.role} ${node.name}`).join('\n')
+  const treeDiffers = words(nodes.map(({ node }) => node)) !== words(stillNodes)
+  const motion = motionFile(outcome, measured, nodeOf, story.root, treeDiffers)
+  writeFileSync(join(folder, 'motion.json'), `${JSON.stringify(motion, null, 2)}\n`)
+  return 'moving'
+}
+
 interface Outcome {
   readonly kind: 'captured' | 'error'
   readonly settled?: boolean
   readonly looping?: boolean
+  readonly motion?: MotionResult
 }
 
-const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Outcome> => {
+const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: () => Promise<Tab>): Promise<Outcome> => {
   const folder = join(options.out, keyOf(wanted))
   rmSync(folder, { recursive: true, force: true })
   mkdirSync(folder, { recursive: true })
@@ -495,7 +564,8 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Out
   const heard = (error: Error) => pageErrors.push(error.stack ?? error.message)
   page.on('pageerror', heard)
   try {
-    await page.goto(urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+    const script = options.plays ? scriptOf(wanted.story) : undefined
+    await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
     const phase = await page
       .waitForFunction(renderPhase, wanted.story, { timeout: options.timeout, polling: 50 })
       .then((handle) => handle.jsonValue())
@@ -505,9 +575,11 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Out
       writeFileSync(join(folder, 'error.txt'), `${[why, ...pageErrors].join('\n\n')}\n`)
       return { kind: 'error' }
     }
+    if (script && options.plays) await runScript(page, wanted.story, script, options.plays)
     if (wanted.variants.includes('inactive')) await page.evaluate(blurWindow)
     await page.evaluate(loaded, 5000)
     const { settled, infinite, looping } = await page.evaluate(settle, { rounds: 8, scriptWait: 1000 })
+    const moved = options.motion && (await page.evaluate(movedSoFar)) > 0
     await page.evaluate(loaded, 2000)
     const shot = await page.screenshot({ type: 'png', caret: 'hide' })
     const story = await page.evaluate(describeStory)
@@ -520,8 +592,6 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Out
     const caseNodes: CaseNode[] = nodes.map(({ node }) => ({ ...node, box: relativeTo(node.box, story.root) }))
     // Last, since it moves focus and may scroll: everything else is read by then.
     const focus = options.focus ? await walkFocus(page, cdp, nodes, dom) : null
-    const motion = await captureMotionTodo(page)
-    if (motion) writeFileSync(join(folder, 'motion.json'), `${JSON.stringify(motion, null, 2)}\n`)
     const written = {
       story: wanted.story,
       theme: wanted.theme,
@@ -538,7 +608,17 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Out
     }
     writeFileSync(join(folder, 'case.json'), `${JSON.stringify(written, null, 2)}\n`)
     writeFileSync(join(folder, 'shot.png'), shot)
-    return { kind: 'captured', settled, looping }
+    let motion: MotionResult | undefined
+    if (moved) {
+      const began = performance.now()
+      motion = await captureMotion(await motionTab(), wanted, folder, caseNodes).catch((error: unknown) => {
+        const why = error instanceof Error ? (error.stack ?? error.message) : String(error)
+        writeFileSync(join(folder, 'motion-error.txt'), `${why}\n`)
+        return 'failed' as const
+      })
+      motionSeconds += (performance.now() - began) / 1000
+    }
+    return { kind: 'captured', settled, looping, ...(motion ? { motion } : {}) }
   } catch (error) {
     const why = error instanceof Error ? (error.stack ?? error.message) : String(error)
     writeFileSync(join(folder, 'error.txt'), `${[why, ...pageErrors].join('\n\n')}\n`)
@@ -573,16 +653,27 @@ const findChromium = (): BrowserType => {
 const chromium = findChromium()
 const started = performance.now()
 const browser = await chromium.launch()
-const tally = { captured: 0, errors: 0, unsettled: 0, looping: 0 }
+const tally = { captured: 0, errors: 0, unsettled: 0, looping: 0, moving: 0, still: 0, motionFailed: 0 }
+let motionSeconds = 0
 const failed: string[] = []
 const total = stories.length * options.themes.length * options.scales.length * options.variants.length
 let done = 0
 
-/** A page of a context, made ready for its variants, with its DevTools session; made again if a story takes it down. */
-const open = async (context: BrowserContext, variants: readonly string[]) => {
+/*
+ * A page of a context, made ready for its variants, with its DevTools session; made again if a story takes it down.
+ * The still capture's watches what the story does in real time; the motion capture's runs on the motion clock, with
+ * the document's timeline frozen (its rate 0, kept for every document the page opens) so that only the clock moves it.
+ */
+const open = async (context: BrowserContext, variants: readonly string[], clock = false): Promise<Tab> => {
   const page = await context.newPage()
-  await page.addInitScript(watchFrames)
+  if (clock) await page.addInitScript(virtualClock, motionPlan)
+  else await page.addInitScript(watchFrames)
+  if (options.plays) await page.addInitScript(holdFocusForScript)
   const cdp = await context.newCDPSession(page)
+  if (clock) {
+    await cdp.send('Animation.enable')
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 })
+  }
   // A touch screen: no hover, a coarse pointer (`hover: none`, `pointer: coarse`).
   if (variants.includes('nohover')) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   if (variants.includes('inactive')) {
@@ -604,22 +695,33 @@ try {
       const queue: Wanted[] = stories.flatMap((story) => options.themes.map((theme) => ({ story, theme, scale, variants })))
       const worker = async () => {
         let tab = await open(context, variants)
+        // The motion clock's page, opened the first time a story moves, and again if one takes it down.
+        const clock: { tab: Tab | null } = { tab: null }
+        const motionTab = async () => {
+          if (!clock.tab || clock.tab.page.isClosed()) clock.tab = await open(context, variants, true)
+          return clock.tab
+        }
         for (let wanted = queue.shift(); wanted; wanted = queue.shift()) {
           const outcome = await Promise.race([
-            capture(tab.page, tab.cdp, wanted),
-            sleep(options.timeout * 3).then(() => ({ kind: 'stuck' }) as const),
+            capture(tab.page, tab.cdp, wanted, motionTab),
+            sleep(options.timeout * 3 + (options.motion ? motionPlan.cap * 4 : 0)).then(() => ({ kind: 'stuck' }) as const),
           ])
           if (outcome.kind === 'stuck' || tab.page.isClosed()) {
             const folder = join(options.out, keyOf(wanted))
             mkdirSync(folder, { recursive: true })
             writeFileSync(join(folder, 'error.txt'), 'the page stopped answering while the story was captured\n')
             await tab.page.close().catch(() => undefined)
+            await clock.tab?.page.close().catch(() => undefined)
+            clock.tab = null
             tab = await open(context, variants)
           }
           if (outcome.kind === 'captured') {
             tally.captured += 1
             if (!outcome.settled) tally.unsettled += 1
             if (outcome.looping) tally.looping += 1
+            if (outcome.motion === 'moving') tally.moving += 1
+            if (outcome.motion === 'still') tally.still += 1
+            if (outcome.motion === 'failed') tally.motionFailed += 1
           } else {
             tally.errors += 1
             failed.push(keyOf(wanted))
@@ -629,6 +731,7 @@ try {
           else if (done % 100 === 0) process.stdout.write(`${done}/${total}\n`)
         }
         await tab.page.close().catch(() => undefined)
+        await clock.tab?.page.close().catch(() => undefined)
       }
       await Promise.all(Array.from({ length: Math.min(options.pages, queue.length) }, worker))
       await context.close()
@@ -654,6 +757,11 @@ process.stdout.write(
   `${[
     `capture: ${total} cases (${stories.length} stories × ${options.themes.join(', ')} × scale ${options.scales.join(', ')} × variants ${variantWords})`,
     `  ${tally.captured} captured, ${tally.errors} errors, ${tally.unsettled} not settled (${tally.looping} animating from script)`,
+    ...(options.motion
+      ? [
+          `  motion: ${tally.moving} with motion.json, ${tally.still} moved but nothing to sample, ${tally.motionFailed} failed (motion-error.txt); ${motionSeconds.toFixed(1)} s on the clock`,
+        ]
+      : []),
     `  ${seconds.toFixed(1)} s, ${(total / seconds).toFixed(2)} cases a second, ${options.pages} pages${options.focus ? ', with focus walks' : ''}`,
     `  in ${relative(process.cwd(), options.out) || '.'}`,
     ...errorLines,
