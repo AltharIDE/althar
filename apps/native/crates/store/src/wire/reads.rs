@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::collections::{CollectionKey, CollectionPlace};
 use super::feed::FeedPositions;
 use super::objects::{FeedObject, feed_objects};
+use super::shapes::open_literal;
 
 /// The most collections one call reads (`COLLECTIONS_AT_ONCE`).
 pub const COLLECTIONS_AT_ONCE: usize = 32;
@@ -54,6 +55,10 @@ impl CollectionAsk {
         }
     }
 }
+
+/// Why a collection asked for what moved since a place was read again from its newest (`RESTARTS`): a newer
+/// workspace's other reason reads as `unknown`.
+pub const RESTARTS: [&str; 5] = ["far", "version", "unfilled", "ahead", "whole"];
 
 /// A collection as read (`CollectionRead`): a part of it, what moved in it, none to read, or a newer workspace's answer.
 #[derive(Clone, Debug)]
@@ -110,7 +115,9 @@ impl<'de> Deserialize<'de> for CollectionRead {
                     from: range.from,
                     version: range.version,
                     log: range.log,
-                    restarted: range.restarted,
+                    restarted: range
+                        .restarted
+                        .map(|why| open_literal(why, &RESTARTS, "unknown")),
                 })
             }
             Some("Changes") => {

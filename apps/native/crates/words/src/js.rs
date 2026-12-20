@@ -2,19 +2,31 @@
 //! Math.round's rounding, and strings measured and cut in UTF-16 code units, as JavaScript counts them. The generated
 //! sentences call these where their TypeScript did the same.
 
+use std::borrow::Cow;
 use std::fmt;
 
+use crate::Part;
+
 /// The digits of a finite, positive number's shortest decimal, the one that reads back as it, and the power of ten
-/// its first digit stands at: 1234.5 is `12345` and 3.
+/// its first digit stands at: 1234.5 is `12345` and 3. Of two shortest that read back as it, the one nearer its exact
+/// value, as JavaScript's Number::toString picks it (ryu-js; Rust's own `{:e}` can take the other).
 pub(crate) fn shortest(value: f64) -> (Vec<u8>, i32) {
     if value == 0.0 {
         return (vec![b'0'], 0);
     }
-    // Rust's `{:e}` writes the shortest digits that round-trip, as JavaScript's Number::toString picks them.
-    let written = format!("{value:e}");
-    let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
-    let digits = mantissa.bytes().filter(u8::is_ascii_digit).collect();
-    (digits, exponent.parse().unwrap_or(0))
+    let mut buffer = ryu_js::Buffer::new();
+    let written = buffer.format_finite(value);
+    let (mantissa, exponent) = written.split_once('e').unwrap_or((written, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    // Where the point is among the mantissa's digits, then the digits without the zeros before the first.
+    let point = mantissa.find('.').unwrap_or(mantissa.len()) as i32;
+    let all: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+    let zeros = all.iter().take_while(|digit| **digit == b'0').count();
+    let mut digits = all[zeros..].to_vec();
+    while digits.len() > 1 && digits.last() == Some(&b'0') {
+        digits.pop();
+    }
+    (digits, exponent + point - 1 - zeros as i32)
 }
 
 /// A number as a template literal says it: `${n}`, JavaScript's Number::toString.
@@ -33,33 +45,7 @@ impl fmt::Display for Num {
         if value.is_infinite() {
             return f.write_str(if value < 0.0 { "-Infinity" } else { "Infinity" });
         }
-        if value < 0.0 {
-            f.write_str("-")?;
-        }
-        let (digits, exponent) = shortest(value.abs());
-        let digits = String::from_utf8(digits).unwrap_or_default();
-        let k = digits.len() as i32;
-        let n = exponent + 1;
-        if k <= n && n <= 21 {
-            write!(f, "{digits}{}", "0".repeat((n - k) as usize))
-        } else if 0 < n && n <= 21 {
-            write!(f, "{}.{}", &digits[..n as usize], &digits[n as usize..])
-        } else if -6 < n && n <= 0 {
-            write!(f, "0.{}{digits}", "0".repeat((-n) as usize))
-        } else {
-            let sign = if n - 1 < 0 { "-" } else { "+" };
-            if k == 1 {
-                write!(f, "{digits}e{sign}{}", (n - 1).abs())
-            } else {
-                write!(
-                    f,
-                    "{}.{}e{sign}{}",
-                    &digits[..1],
-                    &digits[1..],
-                    (n - 1).abs()
-                )
-            }
-        }
+        f.write_str(ryu_js::Buffer::new().format_finite(value))
     }
 }
 
@@ -150,9 +136,90 @@ pub(crate) fn to_fixed(value: f64, places: f64) -> String {
     }
 }
 
+/// Where a half of a character cut in two is held, as JavaScript holds one, which Rust's strings can't: the last 2048
+/// code points there are, of the private use plane no font draws, one for each half (`U+D800` is `U+10F800`). `units`
+/// reads one as the half again, and `whole` joins two halves side by side again, as JavaScript's string does.
+const HALVES: u32 = 0x10_F800;
+
+/// The text as JavaScript's code units, a half held alone (`HALVES`) as that half.
+fn units(text: &str) -> Vec<u16> {
+    let mut units = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match (c as u32).checked_sub(HALVES) {
+            Some(half) => units.push(0xD800 + half as u16),
+            None => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+        }
+    }
+    units
+}
+
+/// Code units as text: a pair the character, and a half alone held as `HALVES` says.
+fn text_of(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .map(|unit| {
+            unit.unwrap_or_else(|alone| {
+                char::from_u32(HALVES + u32::from(alone.unpaired_surrogate() - 0xD800))
+                    .unwrap_or('\u{fffd}')
+            })
+        })
+        .collect()
+}
+
+/// Words as a sentence shows them: two halves of a character side by side the character again, as JavaScript joins
+/// them where it puts a string cut in two together again, and a half alone the replacement character, as a JavaScript
+/// string with one is shown.
+pub(crate) fn whole(text: String) -> String {
+    // A half held is four bytes from 0xF4 on, as every code point of the last plane is: most words have none.
+    if !text.as_bytes().contains(&0xF4) || !text.chars().any(|c| c as u32 >= HALVES) {
+        return text;
+    }
+    char::decode_utf16(units(&text))
+        .map(|unit| unit.unwrap_or('\u{fffd}'))
+        .collect()
+}
+
+/// What a sentence gives back, its words as shown (`whole`): each sentence's method gives them so, whatever cut them.
+pub(crate) trait Whole {
+    fn whole(self) -> Self;
+}
+
+impl Whole for String {
+    fn whole(self) -> Self {
+        whole(self)
+    }
+}
+
+impl<T: Whole> Whole for Option<T> {
+    fn whole(self) -> Self {
+        self.map(Whole::whole)
+    }
+}
+
+impl<T: Whole> Whole for Vec<T> {
+    fn whole(self) -> Self {
+        self.into_iter().map(Whole::whole).collect()
+    }
+}
+
+impl<A: Whole, B: Whole> Whole for (A, B) {
+    fn whole(self) -> Self {
+        (self.0.whole(), self.1.whole())
+    }
+}
+
+/// A piece of a sentence: its words as shown, each piece apart, as a JavaScript text node is shown apart.
+impl<T> Whole for Part<T> {
+    fn whole(self) -> Self {
+        match self {
+            Part::Words(Cow::Owned(words)) => Part::Words(Cow::Owned(whole(words))),
+            other => other,
+        }
+    }
+}
+
 /// A string's length as JavaScript counts it: in UTF-16 code units.
 pub(crate) fn length(text: &str) -> f64 {
-    text.encode_utf16().count() as f64
+    units(text).len() as f64
 }
 
 /// JavaScript's start and end of a slice of `length`: negative from the end, and held inside it.
@@ -170,11 +237,11 @@ fn bounds(length: usize, start: f64, end: Option<f64>) -> (usize, usize) {
     (start, end.max(start))
 }
 
-/// String.prototype.slice, in UTF-16 code units.
+/// String.prototype.slice, in UTF-16 code units: a character cut in two leaves each half held (`HALVES`).
 pub(crate) fn slice(text: &str, start: f64, end: Option<f64>) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
+    let units = units(text);
     let (start, end) = bounds(units.len(), start, end);
-    String::from_utf16_lossy(&units[start..end])
+    text_of(&units[start..end])
 }
 
 /// Array.prototype.slice, of a list.
@@ -188,14 +255,14 @@ pub(crate) fn rest<T>(list: &[T], from: usize) -> &[T] {
     &list[from.min(list.len())..]
 }
 
-/// String.prototype.charAt: the code unit at an index, or nothing past the end.
+/// String.prototype.charAt: the code unit at an index, a half held (`HALVES`), or nothing past the end.
 pub(crate) fn char_at(text: &str, index: f64) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
+    let units = units(text);
     let index = if index.is_nan() { 0.0 } else { index.trunc() };
     if index < 0.0 || index >= units.len() as f64 {
         return String::new();
     }
-    String::from_utf16_lossy(&units[index as usize..index as usize + 1])
+    text_of(&units[index as usize..index as usize + 1])
 }
 
 /// An index into a list, as a list's element is read: none where JavaScript would read undefined.
@@ -268,12 +335,9 @@ pub(crate) fn trim(text: &str) -> &str {
 /// String.prototype.split by a string: by each code unit where it is empty.
 pub(crate) fn split(text: &str, separator: &str) -> Vec<String> {
     if separator.is_empty() {
-        // JavaScript splits into UTF-16 units, so a character outside the first plane comes apart: each half is the
-        // replacement character, as `slice` makes it.
-        return text
-            .encode_utf16()
-            .map(|unit| String::from_utf16_lossy(&[unit]))
-            .collect();
+        // JavaScript splits into UTF-16 units, so a character outside the first plane comes apart: each half is held,
+        // as `slice` holds it.
+        return units(text).iter().map(|unit| text_of(&[*unit])).collect();
     }
     text.split(separator).map(String::from).collect()
 }
@@ -409,6 +473,40 @@ mod tests {
         assert_eq!(round(2.5), 3.0);
         assert!(round(-0.4).is_sign_negative() && round(-0.4) == 0.0);
         assert_eq!(round(0.49999999999999994), 0.0);
+    }
+
+    #[test]
+    fn a_character_cut_in_two_comes_together_again_as_in_javascript() {
+        let first = format!(
+            "{}{}",
+            char_at("😀 first", 0.0).to_uppercase(),
+            slice("😀 first", 1.0, None)
+        );
+        assert_eq!(whole(first), "😀 first");
+        assert_eq!(length(&char_at("😀", 0.0)), 1.0);
+        assert_eq!(length(&slice("a😀b", 2.0, None)), 2.0);
+        assert_eq!(whole(slice("😀", 0.0, Some(1.0))), "\u{fffd}");
+        assert_eq!(whole(split("a😀", "").join(" ")), "a \u{fffd} \u{fffd}");
+        assert_eq!(whole(split("a😀", "").concat()), "a😀");
+        assert_eq!(index_of(&slice("😀a", 1.0, None), "a"), 1.0);
+    }
+
+    #[test]
+    fn numbers_take_the_nearer_of_two_shortest_as_javascript_does() {
+        // Bun's String(x) for each: Rust's own shortest gives the digit after for these.
+        let cases = [
+            (0x430b_fd05_57ee_2ac2, "984752970384728.2"),
+            (0xc308_25ab_d8b0_c5aa, "-849602430769333.2"),
+            (0xc317_6646_9893_1595, "-1646594464466277.2"),
+        ];
+        for (bits, said) in cases {
+            assert_eq!(Num(f64::from_bits(bits)).to_string(), said);
+        }
+        assert_eq!(shortest(1234.5), (b"12345".to_vec(), 3));
+        assert_eq!(shortest(1e21), (b"1".to_vec(), 21));
+        assert_eq!(shortest(1.5e-7), (b"15".to_vec(), -7));
+        assert_eq!(shortest(0.000001), (b"1".to_vec(), -6));
+        assert_eq!(shortest(100.0), (b"1".to_vec(), 2));
     }
 
     #[test]

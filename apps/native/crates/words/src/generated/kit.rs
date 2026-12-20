@@ -218,16 +218,16 @@ pub struct BranchSelectText {
 }
 impl BranchSelectText {
     pub fn from(&self, branch: &str) -> String {
-        (self.from)(branch)
+        crate::js::Whole::whole((self.from)(branch))
     }
 
     pub fn none(&self, typed: &str) -> String {
-        (self.none)(typed)
+        crate::js::Whole::whole((self.none)(typed))
     }
 
     /// The button's accessible name, what the branch is for and the branch: Work toward: release/0.8.0.
     pub fn named(&self, label: &str, branch: &str) -> String {
-        (self.named)(label, branch)
+        crate::js::Whole::whole((self.named)(label, branch))
     }
 }
 
@@ -281,7 +281,7 @@ pub struct FileChangesText {
 }
 impl FileChangesText {
     pub fn open(&self, path: &str) -> String {
-        (self.open)(path)
+        crate::js::Whole::whole((self.open)(path))
     }
 }
 
@@ -298,7 +298,7 @@ pub struct InkSwatchesText {
 impl InkSwatchesText {
     /// An ink another project has, by its name.
     pub fn whose(&self, ink: &str, project: &str) -> String {
-        (self.whose)(ink, project)
+        crate::js::Whole::whole((self.whose)(ink, project))
     }
 }
 
@@ -529,36 +529,36 @@ pub struct ReviewText {
 }
 impl ReviewText {
     pub fn round(&self, n: f64) -> String {
-        (self.round)(n)
+        crate::js::Whole::whole((self.round)(n))
     }
 
     pub fn reviewing(&self, n: f64) -> String {
-        (self.reviewing)(n)
+        crate::js::Whole::whole((self.reviewing)(n))
     }
 
     /// The tally, once the lead settled every finding.
     pub fn by_lead(&self, said: &str) -> String {
-        (self.by_lead)(said)
+        crate::js::Whole::whole((self.by_lead)(said))
     }
 
     /// A reviewer that disagrees with a finding, and why.
     pub fn disagrees<T>(&self, model: T, said: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.disagrees)(slots.put(model), slots.put(said));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// Fixed by the lead, in a round when the consumer says which.
     pub fn fixed_in(&self, round: Option<f64>) -> String {
-        (self.fixed_in)(round)
+        crate::js::Whole::whole((self.fixed_in)(round))
     }
 
     pub fn leave_rest(&self, all: bool) -> String {
-        (self.leave_rest)(all)
+        crate::js::Whole::whole((self.leave_rest)(all))
     }
 
     pub fn instructions(&self, name: &str) -> String {
-        (self.instructions)(name)
+        crate::js::Whole::whole((self.instructions)(name))
     }
 }
 
@@ -589,24 +589,24 @@ pub struct KitThreadReviewTally {
 }
 impl KitThreadReviewTally {
     pub fn yours(&self, n: f64) -> String {
-        (self.yours)(n)
+        crate::js::Whole::whole((self.yours)(n))
     }
 
     pub fn to_lead(&self, n: f64) -> String {
-        (self.to_lead)(n)
+        crate::js::Whole::whole((self.to_lead)(n))
     }
 
     pub fn all(&self, n: f64) -> String {
-        (self.all)(n)
+        crate::js::Whole::whole((self.all)(n))
     }
 
     pub fn open(&self, open: f64, of: f64) -> String {
-        (self.open)(open, of)
+        crate::js::Whole::whole((self.open)(open, of))
     }
 
     /// Once every finding is settled: how many were fixed and how many set aside, either may be none.
     pub fn settled(&self, fixed: f64, aside: f64) -> String {
-        (self.settled)(fixed, aside)
+        crate::js::Whole::whole((self.settled)(fixed, aside))
     }
 }
 
@@ -621,7 +621,7 @@ pub struct KitThreadFindingsReachMenu {
 }
 impl KitThreadFindingsReachMenu {
     pub fn note(&self, project: &str) -> String {
-        (self.note)(project)
+        crate::js::Whole::whole((self.note)(project))
     }
 }
 
@@ -678,62 +678,62 @@ pub struct ReviewDraftText {
 impl ReviewDraftText {
     /// What it is and what it reviews: Review draft · GitHub · kestrel/api #1212.
     pub fn kicker(&self, source: &str, repository: &str, number: &str) -> String {
-        (self.kicker)(source, repository, number)
+        crate::js::Whole::whole((self.kicker)(source, repository, number))
     }
 
     /// Who opened it, why it counts as from outside, and who drafted the review.
     pub fn meta(&self, author: &str, outside: Option<&str>, drafter: Option<&str>) -> String {
-        (self.meta)(author, outside, drafter)
+        crate::js::Whole::whole((self.meta)(author, outside, drafter))
     }
 
     /// The lead's verdict, beside the choice: only a suggestion.
     pub fn suggests(&self, drafter: Option<&str>, verdict: &str) -> String {
-        (self.suggests)(drafter, verdict)
+        crate::js::Whole::whole((self.suggests)(drafter, verdict))
     }
 
     /// A comment's switch: where it is.
     pub fn keep(&self, r#where: &str) -> String {
-        (self.keep)(r#where)
+        crate::js::Whole::whole((self.keep)(r#where))
     }
 
     /// Beside the buttons, until it is posted.
     pub fn note(&self, source: &str, r#as: Option<&str>, kept: f64, total: f64) -> String {
-        (self.note)(source, r#as, kept, total)
+        crate::js::Whole::whole((self.note)(source, r#as, kept, total))
     }
 
     /// Beside the buttons, while it is posted.
     pub fn posting(&self, source: &str) -> String {
-        (self.posting)(source)
+        crate::js::Whole::whole((self.posting)(source))
     }
 
     /// Before why it wasn't posted.
     pub fn failed(&self, source: &str) -> String {
-        (self.failed)(source)
+        crate::js::Whole::whole((self.failed)(source))
     }
 
     /// Before why it may be on the host already, its answer lost.
     pub fn uncertain(&self, source: &str) -> String {
-        (self.uncertain)(source)
+        crate::js::Whole::whole((self.uncertain)(source))
     }
 
     /// Under a card from outside: whose words it was written from.
     pub fn steered(&self, author: &str) -> String {
-        (self.steered)(author)
+        crate::js::Whole::whole((self.steered)(author))
     }
 
     pub fn comment_label(&self, r#where: &str) -> String {
-        (self.comment_label)(r#where)
+        crate::js::Whole::whole((self.comment_label)(r#where))
     }
 
     /// Once posted: on what, with which verdict (set strong), and how many comments.
     pub fn posted<T>(&self, pull_request: &str, verdict: T, comments: f64) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.posted)(pull_request, slots.put(verdict), comments);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn open(&self, source: &str) -> String {
-        (self.open)(source)
+        crate::js::Whole::whole((self.open)(source))
     }
 }
 
@@ -764,11 +764,11 @@ pub struct ReviewerText {
 }
 impl ReviewerText {
     pub fn pass_with(&self, count: f64) -> String {
-        (self.pass_with)(count)
+        crate::js::Whole::whole((self.pass_with)(count))
     }
 
     pub fn changes(&self, count: f64) -> String {
-        (self.changes)(count)
+        crate::js::Whole::whole((self.changes)(count))
     }
 }
 
@@ -808,12 +808,12 @@ pub struct ReviewOfferText {
 impl ReviewOfferText {
     /// Putting the reviewer named on: Add GPT-6.1 Sol.
     pub fn add(&self, who: &str) -> String {
-        (self.add)(who)
+        crate::js::Whole::whole((self.add)(who))
     }
 
     /// Once added: who reviews it.
     pub fn added(&self, who: &str) -> String {
-        (self.added)(who)
+        crate::js::Whole::whole((self.added)(who))
     }
 }
 
@@ -830,11 +830,11 @@ pub struct ReviewLineText {
 }
 impl ReviewLineText {
     pub fn notes(&self, count: f64) -> String {
-        (self.notes)(count)
+        crate::js::Whole::whole((self.notes)(count))
     }
 
     pub fn findings(&self, count: f64) -> String {
-        (self.findings)(count)
+        crate::js::Whole::whole((self.findings)(count))
     }
 }
 
@@ -877,23 +877,23 @@ pub struct SmallChangeText {
 }
 impl SmallChangeText {
     pub fn started(&self, at: &str) -> String {
-        (self.started)(at)
+        crate::js::Whole::whole((self.started)(at))
     }
 
     pub fn checks_running(&self, passed: f64, total: f64) -> String {
-        (self.checks_running)(passed, total)
+        crate::js::Whole::whole((self.checks_running)(passed, total))
     }
 
     pub fn checks_failed(&self, name: Option<&str>) -> String {
-        (self.checks_failed)(name)
+        crate::js::Whole::whole((self.checks_failed)(name))
     }
 
     pub fn found(&self, count: f64) -> String {
-        (self.found)(count)
+        crate::js::Whole::whole((self.found)(count))
     }
 
     pub fn left(&self, count: f64) -> String {
-        (self.left)(count)
+        crate::js::Whole::whole((self.left)(count))
     }
 }
 
@@ -915,12 +915,12 @@ pub struct EvidenceText {
 }
 impl EvidenceText {
     pub fn exit(&self, code: f64) -> String {
-        (self.exit)(code)
+        crate::js::Whole::whole((self.exit)(code))
     }
 
     /// The button that opens what a command printed; aria-expanded says whether it is open.
     pub fn open(&self, caption: &str) -> String {
-        (self.open)(caption)
+        crate::js::Whole::whole((self.open)(caption))
     }
 }
 
@@ -954,7 +954,7 @@ pub struct CheckedText {
 impl CheckedText {
     /// A check's row, read out: what it printed, by its caption.
     pub fn printed(&self, caption: &str) -> String {
-        (self.printed)(caption)
+        crate::js::Whole::whole((self.printed)(caption))
     }
 }
 
@@ -978,14 +978,14 @@ impl MergeLineText {
     pub fn merged<T>(&self, pulls: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.merged)(slots.put(pulls));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// Around the branch, where it isn't the default.
     pub fn into<T>(self, branch: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.into)(slots.put(branch));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1014,7 +1014,7 @@ pub struct NotBroughtInText {
 impl NotBroughtInText {
     /// The name of one that didn't come in, where why follows it.
     pub fn named(&self, name: &str) -> String {
-        (self.named)(name)
+        crate::js::Whole::whole((self.named)(name))
     }
 }
 
@@ -1041,27 +1041,27 @@ pub struct RunCardText {
 }
 impl RunCardText {
     pub fn stop_label(&self, called: &str) -> String {
-        (self.stop_label)(called)
+        crate::js::Whole::whole((self.stop_label)(called))
     }
 
     pub fn again_label(&self, called: &str) -> String {
-        (self.again_label)(called)
+        crate::js::Whole::whole((self.again_label)(called))
     }
 
     pub fn help_label(&self, called: &str) -> String {
-        (self.help_label)(called)
+        crate::js::Whole::whole((self.help_label)(called))
     }
 
     pub fn open_label(&self, url: &str) -> String {
-        (self.open_label)(url)
+        crate::js::Whole::whole((self.open_label)(url))
     }
 
     pub fn output_of(&self, called: &str) -> String {
-        (self.output_of)(called)
+        crate::js::Whole::whole((self.output_of)(called))
     }
 
     pub fn label(&self, r#where: &str) -> String {
-        (self.label)(r#where)
+        crate::js::Whole::whole((self.label)(r#where))
     }
 }
 
@@ -1081,21 +1081,21 @@ pub struct ExternalText {
 }
 impl ExternalText {
     pub fn pages(&self, n: f64) -> String {
-        (self.pages)(n)
+        crate::js::Whole::whole((self.pages)(n))
     }
 
     pub fn results(&self, n: f64) -> String {
-        (self.results)(n)
+        crate::js::Whole::whole((self.results)(n))
     }
 
     /// The first hosts, named beside several pages.
     pub fn hosts(&self, names: &[&str]) -> String {
-        (self.hosts)(names)
+        crate::js::Whole::whole((self.hosts)(names))
     }
 
     /// Hosts beyond the first two.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 }
 
@@ -1147,23 +1147,23 @@ pub struct GraphChangedText {
 }
 impl GraphChangedText {
     pub fn rev(&self, n: f64) -> String {
-        (self.rev)(n)
+        crate::js::Whole::whole((self.rev)(n))
     }
 
     /// Seconds left to undo, beside Undo. Not part of its name, so the name holds still.
     pub fn left(&self, seconds: f64) -> String {
-        (self.left)(seconds)
+        crate::js::Whole::whole((self.left)(seconds))
     }
 
     pub fn by_rule(&self, rule: &str, project: &str) -> String {
-        (self.by_rule)(rule, project)
+        crate::js::Whole::whole((self.by_rule)(rule, project))
     }
 
     /// The lead that proposed it, drawn in the sentence, and its reason.
     pub fn by_model<T>(&self, model: T, why: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.by_model)(slots.put(model), why);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1186,7 +1186,7 @@ impl GraphProposalText {
     pub fn proposes<T>(&self, model: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.proposes)(slots.put(model));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1222,7 +1222,7 @@ pub struct StepGraphText {
 }
 impl StepGraphText {
     pub fn zoom(&self, percent: f64) -> String {
-        (self.zoom)(percent)
+        crate::js::Whole::whole((self.zoom)(percent))
     }
 }
 
@@ -1239,11 +1239,11 @@ pub struct PlanText {
 }
 impl PlanText {
     pub fn progress(&self, done: f64, total: f64) -> String {
-        (self.progress)(done, total)
+        crate::js::Whole::whole((self.progress)(done, total))
     }
 
     pub fn updated(&self, when: &str) -> String {
-        (self.updated)(when)
+        crate::js::Whole::whole((self.updated)(when))
     }
 }
 
@@ -1278,15 +1278,15 @@ pub struct YouText {
 }
 impl YouText {
     pub fn view(&self, name: &str) -> String {
-        (self.view)(name)
+        crate::js::Whole::whole((self.view)(name))
     }
 
     pub fn open(&self, name: &str) -> String {
-        (self.open)(name)
+        crate::js::Whole::whole((self.open)(name))
     }
 
     pub fn show_paste(&self, name: &str) -> String {
-        (self.show_paste)(name)
+        crate::js::Whole::whole((self.show_paste)(name))
     }
 }
 
@@ -1308,25 +1308,25 @@ pub struct AsidePillText {
 }
 impl AsidePillText {
     pub fn none_found(&self, words: &str) -> String {
-        (self.none_found)(words)
+        crate::js::Whole::whole((self.none_found)(words))
     }
 
     pub fn older(&self, count: f64) -> String {
-        (self.older)(count)
+        crate::js::Whole::whole((self.older)(count))
     }
 
     pub fn clear_older(&self, count: f64) -> String {
-        (self.clear_older)(count)
+        crate::js::Whole::whole((self.clear_older)(count))
     }
 
     /// The ×'s name, for the aside it clears.
     pub fn clear_one(&self, title: &str) -> String {
-        (self.clear_one)(title)
+        crate::js::Whole::whole((self.clear_one)(title))
     }
 
     /// How many asides the count on the pill stands for.
     pub fn count(&self, count: f64) -> String {
-        (self.count)(count)
+        crate::js::Whole::whole((self.count)(count))
     }
 }
 
@@ -1468,13 +1468,13 @@ impl UndoTurnText {
     pub fn newer_edits<T>(&self, files: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.newer_edits)(slots.put(files));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn staged_edits<T>(&self, files: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.staged_edits)(slots.put(files));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1488,7 +1488,7 @@ pub struct ThreadNavigatorText {
 }
 impl ThreadNavigatorText {
     pub fn jump(&self, position: f64, prompt: &str) -> String {
-        (self.jump)(position, prompt)
+        crate::js::Whole::whole((self.jump)(position, prompt))
     }
 }
 
@@ -1514,14 +1514,14 @@ pub struct ArrivedText {
 impl ArrivedText {
     /// The note's name.
     pub fn label(&self, from: Option<&str>, verb: &str, r#where: &str) -> String {
-        (self.label)(from, verb, r#where)
+        crate::js::Whole::whole((self.label)(from, verb, r#where))
     }
 
     /// What it says under who wrote it: what they did, and where.
     pub fn line<T>(&self, verb: T, r#where: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.line)(slots.put(verb), slots.put(r#where));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1535,7 +1535,7 @@ pub struct FileRefText {
 impl FileRefText {
     /// The button's name: where is the path and line.
     pub fn open(&self, r#where: &str) -> String {
-        (self.open)(r#where)
+        crate::js::Whole::whole((self.open)(r#where))
     }
 }
 
@@ -1549,7 +1549,7 @@ pub struct CiteText {
 impl CiteText {
     /// The citation's name.
     pub fn source(&self, n: f64) -> String {
-        (self.source)(n)
+        crate::js::Whole::whole((self.source)(n))
     }
 }
 
@@ -1567,7 +1567,7 @@ pub struct ReasoningText {
 }
 impl ReasoningText {
     pub fn thought(&self, duration: &str) -> String {
-        (self.thought)(duration)
+        crate::js::Whole::whole((self.thought)(duration))
     }
 }
 
@@ -1581,12 +1581,12 @@ pub struct WorkedForText {
 }
 impl WorkedForText {
     pub fn took(&self, duration: &str) -> String {
-        (self.took)(duration)
+        crate::js::Whole::whole((self.took)(duration))
     }
 
     /// While the turn runs: how long it has worked so far.
     pub fn working(&self, duration: &str) -> String {
-        (self.working)(duration)
+        crate::js::Whole::whole((self.working)(duration))
     }
 }
 
@@ -1603,21 +1603,21 @@ pub struct WorkLineText {
 impl WorkLineText {
     /// How long it worked, once it's done.
     pub fn worked(&self, took: &str) -> String {
-        (self.worked)(took)
+        crate::js::Whole::whole((self.worked)(took))
     }
 
     /// How long it has worked so far.
     pub fn working(&self, took: &str) -> String {
-        (self.working)(took)
+        crate::js::Whole::whole((self.working)(took))
     }
 
     /// The same, after the name of who worked, for a round that said nothing.
     pub fn worked_by(&self, took: &str) -> String {
-        (self.worked_by)(took)
+        crate::js::Whole::whole((self.worked_by)(took))
     }
 
     pub fn working_by(&self, took: &str) -> String {
-        (self.working_by)(took)
+        crate::js::Whole::whole((self.working_by)(took))
     }
 }
 
@@ -1630,7 +1630,7 @@ pub struct WorkShotsText {
 }
 impl WorkShotsText {
     pub fn view(&self, name: &str) -> String {
-        (self.view)(name)
+        crate::js::Whole::whole((self.view)(name))
     }
 }
 
@@ -1646,15 +1646,15 @@ pub struct ModelMoveText {
 }
 impl ModelMoveText {
     pub fn moved(&self, to: &str, percent: f64, plan: &str, window: &str, until: &str) -> String {
-        (self.moved)(to, percent, plan, window, until)
+        crate::js::Whole::whole((self.moved)(to, percent, plan, window, until))
     }
 
     pub fn keep(&self, from: &str) -> String {
-        (self.keep)(from)
+        crate::js::Whole::whole((self.keep)(from))
     }
 
     pub fn back(&self, from: &str) -> String {
-        (self.back)(from)
+        crate::js::Whole::whole((self.back)(from))
     }
 }
 
@@ -1670,7 +1670,7 @@ pub struct FailedLogsText {
 impl FailedLogsText {
     /// Why a check's log couldn't be read: its host's refusal, in plain words.
     pub fn missing(&self, why: &str) -> String {
-        (self.missing)(why)
+        crate::js::Whole::whole((self.missing)(why))
     }
 }
 
@@ -1712,19 +1712,19 @@ pub struct LimitMovedText {
 }
 impl LimitMovedText {
     pub fn moved_to(&self, what: &str) -> String {
-        (self.moved_to)(what)
+        crate::js::Whole::whole((self.moved_to)(what))
     }
 
     pub fn moved_why(&self, runtime: &str, resets: &str, project: &str) -> String {
-        (self.moved_why)(runtime, resets, project)
+        crate::js::Whole::whole((self.moved_why)(runtime, resets, project))
     }
 
     pub fn waits(&self, what: &str, resets: &str) -> String {
-        (self.waits)(what, resets)
+        crate::js::Whole::whole((self.waits)(what, resets))
     }
 
     pub fn waits_why(&self, runtime: &str) -> String {
-        (self.waits_why)(runtime)
+        crate::js::Whole::whole((self.waits_why)(runtime))
     }
 }
 
@@ -1751,7 +1751,7 @@ pub struct JumpToLatestText {
 }
 impl JumpToLatestText {
     pub fn new(&self, n: f64) -> String {
-        (self.new)(n)
+        crate::js::Whole::whole((self.new)(n))
     }
 }
 
@@ -1770,15 +1770,15 @@ pub struct CodeBlockText {
 impl CodeBlockText {
     /// The block's name when it has no file.
     pub fn label(&self, lang: &str) -> String {
-        (self.label)(lang)
+        crate::js::Whole::whole((self.label)(lang))
     }
 
     pub fn lines(&self, from: f64, to: f64) -> String {
-        (self.lines)(from, to)
+        crate::js::Whole::whole((self.lines)(from, to))
     }
 
     pub fn changed(&self, n: f64) -> String {
-        (self.changed)(n)
+        crate::js::Whole::whole((self.changed)(n))
     }
 }
 
@@ -1814,16 +1814,16 @@ pub struct TerminalText {
 }
 impl TerminalText {
     pub fn show_earlier(&self, n: f64) -> String {
-        (self.show_earlier)(n)
+        crate::js::Whole::whole((self.show_earlier)(n))
     }
 
     pub fn exit(&self, code: f64) -> String {
-        (self.exit)(code)
+        crate::js::Whole::whole((self.exit)(code))
     }
 
     /// Lines from its start that weren't kept, past what it shows.
     pub fn omitted(&self, n: f64) -> String {
-        (self.omitted)(n)
+        crate::js::Whole::whole((self.omitted)(n))
     }
 }
 
@@ -1840,12 +1840,12 @@ pub struct DiffText {
 impl DiffText {
     /// A folded stretch of unchanged lines, which opens in place.
     pub fn unchanged(&self, count: f64) -> String {
-        (self.unchanged)(count)
+        crate::js::Whole::whole((self.unchanged)(count))
     }
 
     /// A line's number, where lines can be picked: picks it, to comment on.
     pub fn pick(&self, line: f64, removed: bool) -> String {
-        (self.pick)(line, removed)
+        crate::js::Whole::whole((self.pick)(line, removed))
     }
 }
 
@@ -1867,21 +1867,21 @@ pub struct ToolText {
 impl ToolText {
     /// The name of the link on the target.
     pub fn open_target(&self, target: &str) -> String {
-        (self.open_target)(target)
+        crate::js::Whole::whole((self.open_target)(target))
     }
 
     pub fn exit(&self, code: f64) -> String {
-        (self.exit)(code)
+        crate::js::Whole::whole((self.exit)(code))
     }
 
     /// Where the person allowed it, where that wasn't here: on their phone, say.
     pub fn allowed_from(&self, r#where: &str) -> String {
-        (self.allowed_from)(r#where)
+        crate::js::Whole::whole((self.allowed_from)(r#where))
     }
 
     /// Where the person denied it, after "Denied".
     pub fn denied_from(&self, r#where: &str) -> String {
-        (self.denied_from)(r#where)
+        crate::js::Whole::whole((self.denied_from)(r#where))
     }
 }
 
@@ -1906,16 +1906,16 @@ pub struct StepText {
 impl StepText {
     /// Where the step sits in the graph.
     pub fn track(&self, n: f64, of: f64) -> String {
-        (self.track)(n, of)
+        crate::js::Whole::whole((self.track)(n, of))
     }
 
     /// The button that opens a finished step's summary; aria-expanded says whether it is open.
     pub fn detail(&self, label: &str) -> String {
-        (self.detail)(label)
+        crate::js::Whole::whole((self.detail)(label))
     }
 
     pub fn open_thread(&self, label: &str) -> String {
-        (self.open_thread)(label)
+        crate::js::Whole::whole((self.open_thread)(label))
     }
 }
 
@@ -1936,26 +1936,26 @@ pub struct CodeLinesText {
 impl CodeLinesText {
     /// Lines a peek leaves out, above or below those named.
     pub fn hidden(&self, n: f64, r#where: &str) -> String {
-        (self.hidden)(n, r#where)
+        crate::js::Whole::whole((self.hidden)(n, r#where))
     }
 
     /// What pressing the gap shows.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     pub fn all(&self, n: f64) -> String {
-        (self.all)(n)
+        crate::js::Whole::whole((self.all)(n))
     }
 
     /// A gap of lines not read here: how many, then that the editor has them. In parts, in order.
     pub fn not_read(&self, hidden: &str, in_editor: &str) -> Vec<String> {
-        (self.not_read)(hidden, in_editor)
+        crate::js::Whole::whole((self.not_read)(hidden, in_editor))
     }
 
     /// A gap's button, for a screen reader: what it shows, and how many are left out.
     pub fn gap(&self, more: &str, hidden: &str) -> String {
-        (self.gap)(more, hidden)
+        crate::js::Whole::whole((self.gap)(more, hidden))
     }
 }
 
@@ -1969,7 +1969,7 @@ pub struct CodeRefText {
 impl CodeRefText {
     /// The name's button, for a screen reader: what it opens.
     pub fn open(&self, r#where: &str) -> String {
-        (self.open)(r#where)
+        crate::js::Whole::whole((self.open)(r#where))
     }
 }
 
@@ -2033,43 +2033,43 @@ pub struct CodeViewText {
 }
 impl CodeViewText {
     pub fn said(&self, ago: &str) -> String {
-        (self.said)(ago)
+        crate::js::Whole::whole((self.said)(ago))
     }
 
     pub fn moved(&self, then: f64, now: f64) -> String {
-        (self.moved)(then, now)
+        crate::js::Whole::whole((self.moved)(then, now))
     }
 
     pub fn past(&self, line: f64, name: &str, lines: f64) -> String {
-        (self.past)(line, name, lines)
+        crate::js::Whole::whole((self.past)(line, name, lines))
     }
 
     pub fn cut(&self, name: &str, size: &str, from: f64, to: f64, total: f64) -> String {
-        (self.cut)(name, size, from, to, total)
+        crate::js::Whole::whole((self.cut)(name, size, from, to, total))
     }
 
     pub fn missing(&self, r#where: &str) -> String {
-        (self.missing)(r#where)
+        crate::js::Whole::whole((self.missing)(r#where))
     }
 
     pub fn several_title(&self, n: f64, name: &str) -> String {
-        (self.several_title)(n, name)
+        crate::js::Whole::whole((self.several_title)(n, name))
     }
 
     pub fn binary(&self, size: &str) -> String {
-        (self.binary)(size)
+        crate::js::Whole::whole((self.binary)(size))
     }
 
     pub fn large(&self, size: &str) -> String {
-        (self.large)(size)
+        crate::js::Whole::whole((self.large)(size))
     }
 
     pub fn in_editor(&self, editor: &str) -> String {
-        (self.in_editor)(editor)
+        crate::js::Whole::whole((self.in_editor)(editor))
     }
 
     pub fn at(&self, at: f64, of: f64) -> String {
-        (self.at)(at, of)
+        crate::js::Whole::whole((self.at)(at, of))
     }
 }
 
@@ -2081,7 +2081,7 @@ pub struct KitThreadCodeViewMissingWhere {
 }
 impl KitThreadCodeViewMissingWhere {
     pub fn default(&self, branch: &str) -> String {
-        (self.default)(branch)
+        crate::js::Whole::whole((self.default)(branch))
     }
 }
 
@@ -2096,16 +2096,16 @@ pub struct KitThreadFileSize {
 }
 impl KitThreadFileSize {
     pub fn bytes(&self, n: f64) -> String {
-        (self.bytes)(n)
+        crate::js::Whole::whole((self.bytes)(n))
     }
 
     pub fn kilobytes(&self, n: f64) -> String {
-        (self.kilobytes)(n)
+        crate::js::Whole::whole((self.kilobytes)(n))
     }
 
     /// `n` comes written, to one decimal.
     pub fn megabytes(&self, n: &str) -> String {
-        (self.megabytes)(n)
+        crate::js::Whole::whole((self.megabytes)(n))
     }
 }
 
@@ -2184,12 +2184,12 @@ pub struct TablePanelText {
 impl TablePanelText {
     /// How many rows it has past its head.
     pub fn rows(&self, n: f64) -> String {
-        (self.rows)(n)
+        crate::js::Whole::whole((self.rows)(n))
     }
 
     /// The rows it shows of more than it holds: the first so many of all of them.
     pub fn held(&self, shown: f64, total: f64) -> String {
-        (self.held)(shown, total)
+        crate::js::Whole::whole((self.held)(shown, total))
     }
 }
 
@@ -2225,7 +2225,7 @@ pub struct DocumentText {
 }
 impl DocumentText {
     pub fn show_all(&self, hidden: f64) -> String {
-        (self.show_all)(hidden)
+        crate::js::Whole::whole((self.show_all)(hidden))
     }
 }
 
@@ -2254,16 +2254,16 @@ pub struct FileArtifactText {
 }
 impl FileArtifactText {
     pub fn lines(&self, n: f64) -> String {
-        (self.lines)(n)
+        crate::js::Whole::whole((self.lines)(n))
     }
 
     /// A table's rows and columns past those its preview shows.
     pub fn more_rows(&self, n: f64) -> String {
-        (self.more_rows)(n)
+        crate::js::Whole::whole((self.more_rows)(n))
     }
 
     pub fn more_columns(&self, n: f64) -> String {
-        (self.more_columns)(n)
+        crate::js::Whole::whole((self.more_columns)(n))
     }
 }
 
@@ -2279,12 +2279,12 @@ pub struct ShotsText {
 }
 impl ShotsText {
     pub fn view(&self, name: &str) -> String {
-        (self.view)(name)
+        crate::js::Whole::whole((self.view)(name))
     }
 
     /// The button that shows the rest of a long set.
     pub fn show_all(&self, count: f64) -> String {
-        (self.show_all)(count)
+        crate::js::Whole::whole((self.show_all)(count))
     }
 }
 
@@ -2300,16 +2300,16 @@ pub struct GalleryText {
 impl GalleryText {
     /// What a picture is called for opening it.
     pub fn view(&self, caption: &str) -> String {
-        (self.view)(caption)
+        crate::js::Whole::whole((self.view)(caption))
     }
 
     /// The line under a set that leaves out pictures shown before, by how many: alone, or after others.
     pub fn retook(&self, n: f64) -> String {
-        (self.retook)(n)
+        crate::js::Whole::whole((self.retook)(n))
     }
 
     pub fn also_retook(&self, n: f64) -> String {
-        (self.also_retook)(n)
+        crate::js::Whole::whole((self.also_retook)(n))
     }
 }
 
@@ -2338,12 +2338,12 @@ pub struct LightboxText {
 impl LightboxText {
     /// Where this one is among the set: 2 of 5.
     pub fn position(&self, n: f64, of: f64) -> String {
-        (self.position)(n, of)
+        crate::js::Whole::whole((self.position)(n, of))
     }
 
     /// Announced as another one shows.
     pub fn moved(&self, name: &str, n: f64, of: f64) -> String {
-        (self.moved)(name, n, of)
+        crate::js::Whole::whole((self.moved)(name, n, of))
     }
 }
 
@@ -2361,7 +2361,7 @@ pub struct SavePictureText {
 impl SavePictureText {
     /// It wasn't kept: why, and that pressing again tries again.
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -2392,11 +2392,11 @@ pub struct CanvasLineText {
 }
 impl CanvasLineText {
     pub fn version(&self, n: f64) -> String {
-        (self.version)(n)
+        crate::js::Whole::whole((self.version)(n))
     }
 
     pub fn open(&self, title: &str) -> String {
-        (self.open)(title)
+        crate::js::Whole::whole((self.open)(title))
     }
 }
 
@@ -2423,7 +2423,7 @@ pub struct KitThreadCanvasChip {
 }
 impl KitThreadCanvasChip {
     pub fn open(&self, title: &str) -> String {
-        (self.open)(title)
+        crate::js::Whole::whole((self.open)(title))
     }
 }
 
@@ -2468,33 +2468,33 @@ pub struct CanvasPanelText {
 }
 impl CanvasPanelText {
     pub fn version(&self, n: f64, of: f64) -> String {
-        (self.version)(n, of)
+        crate::js::Whole::whole((self.version)(n, of))
     }
 
     /// A newer version is out while an older one shows.
     pub fn newer_out(&self, n: f64) -> String {
-        (self.newer_out)(n)
+        crate::js::Whole::whole((self.newer_out)(n))
     }
 
     pub fn comment_on(&self, version: f64) -> String {
-        (self.comment_on)(version)
+        crate::js::Whole::whole((self.comment_on)(version))
     }
 
     pub fn comment_on_words(&self, words: &str) -> String {
-        (self.comment_on_words)(words)
+        crate::js::Whole::whole((self.comment_on_words)(words))
     }
 
     pub fn sent(&self, n: f64) -> String {
-        (self.sent)(n)
+        crate::js::Whole::whole((self.sent)(n))
     }
 
     /// A comment's pin on a board, by its number.
     pub fn pin(&self, n: f64) -> String {
-        (self.pin)(n)
+        crate::js::Whole::whole((self.pin)(n))
     }
 
     pub fn on_version(&self, n: f64) -> String {
-        (self.on_version)(n)
+        crate::js::Whole::whole((self.on_version)(n))
     }
 }
 
@@ -2533,44 +2533,44 @@ pub struct SaveToRepoText {
 }
 impl SaveToRepoText {
     pub fn save_to(&self, title: &str, repository: &str) -> String {
-        (self.save_to)(title, repository)
+        crate::js::Whole::whole((self.save_to)(title, repository))
     }
 
     pub fn in_git(&self, title: &str) -> String {
-        (self.in_git)(title)
+        crate::js::Whole::whole((self.in_git)(title))
     }
 
     pub fn at(&self, version: f64, repository: &str, commit: &str) -> String {
-        (self.at)(version, repository, commit)
+        crate::js::Whole::whole((self.at)(version, repository, commit))
     }
 
     pub fn pick(&self, why: &str) -> String {
-        (self.pick)(why)
+        crate::js::Whole::whole((self.pick)(why))
     }
 
     pub fn folders(&self, repository: &str) -> String {
-        (self.folders)(repository)
+        crate::js::Whole::whole((self.folders)(repository))
     }
 
     pub fn save(&self, repository: &str) -> String {
-        (self.save)(repository)
+        crate::js::Whole::whole((self.save)(repository))
     }
 
     pub fn commit(&self, version: f64) -> String {
-        (self.commit)(version)
+        crate::js::Whole::whole((self.commit)(version))
     }
 
     pub fn pull_request(&self, n: f64) -> String {
-        (self.pull_request)(n)
+        crate::js::Whole::whole((self.pull_request)(n))
     }
 
     /// The twist that opens or closes a folder of the tree, for a screen reader.
     pub fn open_folder(&self, folder: &str) -> String {
-        (self.open_folder)(folder)
+        crate::js::Whole::whole((self.open_folder)(folder))
     }
 
     pub fn close_folder(&self, folder: &str) -> String {
-        (self.close_folder)(folder)
+        crate::js::Whole::whole((self.close_folder)(folder))
     }
 }
 
@@ -2593,15 +2593,15 @@ pub struct BoardDownloadText {
 }
 impl BoardDownloadText {
     pub fn label(&self, board: &str) -> String {
-        (self.label)(board)
+        crate::js::Whole::whole((self.label)(board))
     }
 
     pub fn scale(&self, scale: f64) -> String {
-        (self.scale)(scale)
+        crate::js::Whole::whole((self.scale)(scale))
     }
 
     pub fn pixels(&self, width: f64, height: f64) -> String {
-        (self.pixels)(width, height)
+        crate::js::Whole::whole((self.pixels)(width, height))
     }
 }
 
@@ -2647,23 +2647,23 @@ pub struct KitThreadArtifactPicture {
 }
 impl KitThreadArtifactPicture {
     pub fn open_named(&self, title: &str) -> String {
-        (self.open_named)(title)
+        crate::js::Whole::whole((self.open_named)(title))
     }
 
     pub fn drawing_next(&self, version: f64) -> String {
-        (self.drawing_next)(version)
+        crate::js::Whole::whole((self.drawing_next)(version))
     }
 
     pub fn version(&self, version: f64, when: Option<&str>) -> String {
-        (self.version)(version, when)
+        crate::js::Whole::whole((self.version)(version, when))
     }
 
     pub fn arrived(&self, version: f64) -> String {
-        (self.arrived)(version)
+        crate::js::Whole::whole((self.arrived)(version))
     }
 
     pub fn below(&self, version: f64) -> String {
-        (self.below)(version)
+        crate::js::Whole::whole((self.below)(version))
     }
 }
 
@@ -2694,16 +2694,16 @@ pub struct BoardsControlsText {
 }
 impl BoardsControlsText {
     pub fn of(&self, n: f64, all: f64) -> String {
-        (self.of)(n, all)
+        crate::js::Whole::whole((self.of)(n, all))
     }
 
     pub fn percent(&self, zoom: f64) -> String {
-        (self.percent)(zoom)
+        crate::js::Whole::whole((self.percent)(zoom))
     }
 
     /// A menu's button, for a screen reader: what it chooses, and what is chosen.
     pub fn named(&self, what: &str, value: &str) -> String {
-        (self.named)(what, value)
+        crate::js::Whole::whole((self.named)(what, value))
     }
 }
 
@@ -2740,11 +2740,11 @@ pub struct StuckText {
 }
 impl StuckText {
     pub fn after(&self, step: &str, tries: f64) -> String {
-        (self.after)(step, tries)
+        crate::js::Whole::whole((self.after)(step, tries))
     }
 
     pub fn retried(&self, agent: &str) -> String {
-        (self.retried)(agent)
+        crate::js::Whole::whole((self.retried)(agent))
     }
 }
 
@@ -2791,65 +2791,65 @@ pub struct PermissionText {
 }
 impl PermissionText {
     pub fn position(&self, pos: f64, total: f64) -> String {
-        (self.position)(pos, total)
+        crate::js::Whole::whole((self.position)(pos, total))
     }
 
     pub fn prefix_option(&self, prefix: &str) -> String {
-        (self.prefix_option)(prefix)
+        crate::js::Whole::whole((self.prefix_option)(prefix))
     }
 
     /// The same, where the prefix is set as code.
     pub fn prefix_said<T>(&self, prefix: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.prefix_said)(slots.put(prefix));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn in_project(&self, project: &str) -> String {
-        (self.in_project)(project)
+        crate::js::Whole::whole((self.in_project)(project))
     }
 
     pub fn saved_to(&self, project: &str) -> String {
-        (self.saved_to)(project)
+        crate::js::Whole::whole((self.saved_to)(project))
     }
 
     pub fn allow_all(&self, n: f64) -> String {
-        (self.allow_all)(n)
+        crate::js::Whole::whole((self.allow_all)(n))
     }
 
     pub fn keys(&self, n: f64) -> String {
-        (self.keys)(n)
+        crate::js::Whole::whole((self.keys)(n))
     }
 
     pub fn stack_done(&self, allowed: f64, denied: f64) -> String {
-        (self.stack_done)(allowed, denied)
+        crate::js::Whole::whole((self.stack_done)(allowed, denied))
     }
 
     pub fn allowed_count(&self, n: f64) -> String {
-        (self.allowed_count)(n)
+        crate::js::Whole::whole((self.allowed_count)(n))
     }
 
     pub fn allowed_who(&self, by_rules: f64, by_lead: f64, project: &str) -> String {
-        (self.allowed_who)(by_rules, by_lead, project)
+        crate::js::Whole::whole((self.allowed_who)(by_rules, by_lead, project))
     }
 
     /// A request the lead allowed, in the list: the lead, and why.
     pub fn allowed_by_lead<T>(&self, lead: T, why: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.allowed_by_lead)(slots.put(lead), slots.put(why));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// After an answer someone else gave.
     pub fn answered_by_rule(&self, rule: &str) -> String {
-        (self.answered_by_rule)(rule)
+        crate::js::Whole::whole((self.answered_by_rule)(rule))
     }
 
     /// The same, by the lead, named after.
     pub fn answered_by_lead<T>(&self, lead: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.answered_by_lead)(slots.put(lead));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -2883,20 +2883,20 @@ pub struct PermissionAnswersText {
 impl PermissionAnswersText {
     /// Each "always", by what it covers: commands starting “bun test”, this exact command, its kind.
     pub fn always_allow(&self, scope: &str) -> String {
-        (self.always_allow)(scope)
+        crate::js::Whole::whole((self.always_allow)(scope))
     }
 
     pub fn never_allow(&self, scope: &str) -> String {
-        (self.never_allow)(scope)
+        crate::js::Whole::whole((self.never_allow)(scope))
     }
 
     /// Where an "always" goes, under the menu.
     pub fn kept(&self, project: &str) -> String {
-        (self.kept)(project)
+        crate::js::Whole::whole((self.kept)(project))
     }
 
     pub fn prefix(&self, prefix: &str) -> String {
-        (self.prefix)(prefix)
+        crate::js::Whole::whole((self.prefix)(prefix))
     }
 }
 
@@ -2941,17 +2941,17 @@ pub struct QuestionText {
 impl QuestionText {
     /// After the kicker, where there are several questions.
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 
     /// Several things said to one question, as one phrase: A, B and C.
     pub fn join(&self, said: &[&str]) -> String {
-        (self.join)(said)
+        crate::js::Whole::whole((self.join)(said))
     }
 
     /// Under what was said, where it was said elsewhere than here: on a phone the person paired, say.
     pub fn answered_from(&self, r#where: &str) -> String {
-        (self.answered_from)(r#where)
+        crate::js::Whole::whole((self.answered_from)(r#where))
     }
 }
 
@@ -2983,37 +2983,37 @@ pub struct PushRequestText {
 impl PushRequestText {
     /// Who asks, while it waits.
     pub fn asks(&self, by: &str) -> String {
-        (self.asks)(by)
+        crate::js::Whole::whole((self.asks)(by))
     }
 
     /// Moved so far that nothing on the branch is new to the pull request any more.
     pub fn nothing_new(&self, r#where: &str) -> String {
-        (self.nothing_new)(r#where)
+        crate::js::Whole::whole((self.nothing_new)(r#where))
     }
 
     /// Commits not listed.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     pub fn push(&self, n: f64) -> String {
-        (self.push)(n)
+        crate::js::Whole::whole((self.push)(n))
     }
 
     pub fn push_label(&self, n: f64, r#where: &str) -> String {
-        (self.push_label)(n, r#where)
+        crate::js::Whole::whole((self.push_label)(n, r#where))
     }
 
     pub fn closed_note(&self, r#where: &str) -> String {
-        (self.closed_note)(r#where)
+        crate::js::Whole::whole((self.closed_note)(r#where))
     }
 
     pub fn open_label(&self, r#where: &str) -> String {
-        (self.open_label)(r#where)
+        crate::js::Whole::whole((self.open_label)(r#where))
     }
 
     pub fn label(&self, r#where: &str) -> String {
-        (self.label)(r#where)
+        crate::js::Whole::whole((self.label)(r#where))
     }
 }
 
@@ -3026,15 +3026,15 @@ pub struct KitThreadPushRequestBlocked {
 }
 impl KitThreadPushRequestBlocked {
     pub fn unknown(&self, r#where: &str) -> String {
-        (self.unknown)(r#where)
+        crate::js::Whole::whole((self.unknown)(r#where))
     }
 
     pub fn rewritten(&self, r#where: &str) -> String {
-        (self.rewritten)(r#where)
+        crate::js::Whole::whole((self.rewritten)(r#where))
     }
 
     pub fn behind(&self, r#where: &str) -> String {
-        (self.behind)(r#where)
+        crate::js::Whole::whole((self.behind)(r#where))
     }
 }
 
@@ -3059,26 +3059,26 @@ pub struct CheckoutAskText {
 impl CheckoutAskText {
     /// Its changes not committed, on what branch (null: detached).
     pub fn changes(&self, repository: &str, branch: Option<&str>) -> String {
-        (self.changes)(repository, branch)
+        crate::js::Whole::whole((self.changes)(repository, branch))
     }
 
     /// In the middle of a step of git's, on what branch (null: detached).
     pub fn midway(&self, repository: &str, step: &str, branch: Option<&str>) -> String {
-        (self.midway)(repository, step, branch)
+        crate::js::Whole::whole((self.midway)(repository, step, branch))
     }
 
     /// On a branch of the person's own, which it goes back to.
     pub fn branch(&self, repository: &str, branch: &str) -> String {
-        (self.branch)(repository, branch)
+        crate::js::Whole::whole((self.branch)(repository, branch))
     }
 
     /// Its untracked files, counted, which hold nothing back, with the folders most are in.
     pub fn untracked(&self, untracked: &KitThreadCheckoutAskUntrackedUntracked<'_>) -> String {
-        (self.untracked)(untracked)
+        crate::js::Whole::whole((self.untracked)(untracked))
     }
 
     pub fn from_branch(&self, branch: &str) -> String {
-        (self.from_branch)(branch)
+        crate::js::Whole::whole((self.from_branch)(branch))
     }
 }
 
@@ -3115,56 +3115,56 @@ pub struct RateLimitText {
 impl RateLimitText {
     /// Whose limit, and until when; null where it didn't say.
     pub fn what(&self, runtime: &str, resets: Option<&str>) -> String {
-        (self.what)(runtime, resets)
+        crate::js::Whole::whole((self.what)(runtime, resets))
     }
 
     /// What it paused, around the list of paused work.
     pub fn paused<T>(&self, items: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.paused)(slots.put(items));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// Between items of that list: before item i of n.
     pub fn separator(&self, i: f64, n: f64) -> String {
-        (self.separator)(i, n)
+        crate::js::Whole::whole((self.separator)(i, n))
     }
 
     /// The button, around the model it moves to.
     pub fn continue_with<T>(&self, model: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.continue_with)(slots.put(model));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The menu's heading, for one piece of work paused or several.
     pub fn menu(&self, several: bool) -> String {
-        (self.menu)(several)
+        crate::js::Whole::whole((self.menu)(several))
     }
 
     /// Under the menu's heading, where there is something to say: that several move together.
     pub fn note(&self, several: bool) -> Option<String> {
-        (self.note)(several)
+        crate::js::Whole::whole((self.note)(several))
     }
 
     pub fn wait(&self, resets: &str) -> String {
-        (self.wait)(resets)
+        crate::js::Whole::whole((self.wait)(resets))
     }
 
     pub fn again(&self, runtime: &str) -> String {
-        (self.again)(runtime)
+        crate::js::Whole::whole((self.again)(runtime))
     }
 
     pub fn moved(&self, model: &str) -> String {
-        (self.moved)(model)
+        crate::js::Whole::whole((self.moved)(model))
     }
 
     pub fn waiting(&self, resets: &str) -> String {
-        (self.waiting)(resets)
+        crate::js::Whole::whole((self.waiting)(resets))
     }
 
     pub fn trying_again(&self, runtime: &str) -> String {
-        (self.trying_again)(runtime)
+        crate::js::Whole::whole((self.trying_again)(runtime))
     }
 }
 
@@ -3195,23 +3195,23 @@ pub struct ComputerUseText {
 impl ComputerUseText {
     /// What a yes lets it do, with the screen where it may be shared.
     pub fn scope(&self, display: bool) -> String {
-        (self.scope)(display)
+        crate::js::Whole::whole((self.scope)(display))
     }
 
     /// The keys that stop it from anywhere, where it has them, before what they do.
     pub fn stops_it<T>(&self, keys: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.stops_it)(slots.put(keys));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The last picture it took, of a window by its app or of the display.
     pub fn latest(&self, of: &str) -> String {
-        (self.latest)(of)
+        crate::js::Whole::whole((self.latest)(of))
     }
 
     pub fn view(&self, of: &str) -> String {
-        (self.view)(of)
+        crate::js::Whole::whole((self.view)(of))
     }
 }
 
@@ -3257,16 +3257,16 @@ pub struct CommentChipText {
 impl CommentChipText {
     /// The chip's own name, which opens the comment again.
     pub fn open(&self, n: f64, note: &str) -> String {
-        (self.open)(n, note)
+        crate::js::Whole::whole((self.open)(n, note))
     }
 
     pub fn remove(&self, n: f64) -> String {
-        (self.remove)(n)
+        crate::js::Whole::whole((self.remove)(n))
     }
 
     /// A fact of what it is on that is text quoted from there, on its card.
     pub fn quoted(&self, value: &str) -> String {
-        (self.quoted)(value)
+        crate::js::Whole::whole((self.quoted)(value))
     }
 }
 
@@ -3291,22 +3291,22 @@ pub struct ContextRingText {
 impl ContextRingText {
     /// The ring's name.
     pub fn label(&self, percent: f64) -> String {
-        (self.label)(percent)
+        crate::js::Whole::whole((self.label)(percent))
     }
 
     /// The panel's one large figure: the share of the context used.
     pub fn share(&self, percent: f64) -> String {
-        (self.share)(percent)
+        crate::js::Whole::whole((self.share)(percent))
     }
 
     /// Used of total, in thousands of tokens.
     pub fn amount(&self, used: f64, total: f64) -> String {
-        (self.amount)(used, total)
+        crate::js::Whole::whole((self.amount)(used, total))
     }
 
     /// An account's line, as the pointer rests on it: its name, and what ran on it.
     pub fn usage_title(&self, account: &str, what: &str) -> String {
-        (self.usage_title)(account, what)
+        crate::js::Whole::whole((self.usage_title)(account, what))
     }
 }
 
@@ -3330,7 +3330,7 @@ pub struct DictationPillText {
 }
 impl DictationPillText {
     pub fn failed(&self, said: &str) -> String {
-        (self.failed)(said)
+        crate::js::Whole::whole((self.failed)(said))
     }
 }
 
@@ -3359,37 +3359,37 @@ pub struct RunningText {
 impl RunningText {
     /// The pill, with more than one.
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 
     pub fn exited(&self, code: Option<f64>) -> String {
-        (self.exited)(code)
+        crate::js::Whole::whole((self.exited)(code))
     }
 
     /// The pill, after what still runs: how many of the rest exited.
     pub fn some_exited(&self, n: f64) -> String {
-        (self.some_exited)(n)
+        crate::js::Whole::whole((self.some_exited)(n))
     }
 
     pub fn stop_label(&self, command: &str) -> String {
-        (self.stop_label)(command)
+        crate::js::Whole::whole((self.stop_label)(command))
     }
 
     pub fn dismiss_label(&self, command: &str) -> String {
-        (self.dismiss_label)(command)
+        crate::js::Whole::whole((self.dismiss_label)(command))
     }
 
     pub fn output_label(&self, command: &str) -> String {
-        (self.output_label)(command)
+        crate::js::Whole::whole((self.output_label)(command))
     }
 
     pub fn open_label(&self, url: &str) -> String {
-        (self.open_label)(url)
+        crate::js::Whole::whole((self.open_label)(url))
     }
 
     /// Where it runs, on a worker: on Linux worker 3f9a2c.
     pub fn on(&self, r#where: &str) -> String {
-        (self.on)(r#where)
+        crate::js::Whole::whole((self.on)(r#where))
     }
 }
 
@@ -3426,50 +3426,50 @@ pub struct BehindText {
 impl BehindText {
     /// Under a task that holds a place only by what it left running: what that is, by name, or how many.
     pub fn kept_by(&self, names: &[&str]) -> String {
-        (self.kept_by)(names)
+        crate::js::Whole::whole((self.kept_by)(names))
     }
 
     pub fn stop_kept_label(&self, title: &str) -> String {
-        (self.stop_kept_label)(title)
+        crate::js::Whole::whole((self.stop_kept_label)(title))
     }
 
     /// The running part, with more than one.
     pub fn running(&self, n: f64) -> String {
-        (self.running)(n)
+        crate::js::Whole::whole((self.running)(n))
     }
 
     /// The running part, with nothing running and more than one failed.
     pub fn failed(&self, n: f64) -> String {
-        (self.failed)(n)
+        crate::js::Whole::whole((self.failed)(n))
     }
 
     /// The running part, with nothing running and one failed: Site tests exited 1.
     pub fn exited_one(&self, name: &str, code: Option<f64>) -> String {
-        (self.exited_one)(name, code)
+        crate::js::Whole::whole((self.exited_one)(name, code))
     }
 
     /// What finished well, folded.
     pub fn finished(&self, n: f64) -> String {
-        (self.finished)(n)
+        crate::js::Whole::whole((self.finished)(n))
     }
 
     /// The sources' part, with more than one.
     pub fn sources(&self, n: f64) -> String {
-        (self.sources)(n)
+        crate::js::Whole::whole((self.sources)(n))
     }
 
     /// The sources' part as the chip says it to a screen reader: `listening`, then what.
     pub fn listening_to(&self, listening: &str, sources: &str) -> String {
-        (self.listening_to)(listening, sources)
+        crate::js::Whole::whole((self.listening_to)(listening, sources))
     }
 
     /// What one part of the chip says to a screen reader, in a row.
     pub fn in_a_row(&self, parts: &[&str]) -> String {
-        (self.in_a_row)(parts)
+        crate::js::Whole::whole((self.in_a_row)(parts))
     }
 
     pub fn stop_listening_label(&self, source: &str) -> String {
-        (self.stop_listening_label)(source)
+        crate::js::Whole::whole((self.stop_listening_label)(source))
     }
 }
 
@@ -3497,22 +3497,22 @@ pub struct ModelPickText {
 impl ModelPickText {
     /// The popover's name.
     pub fn label(&self, owner: &str) -> String {
-        (self.label)(owner)
+        crate::js::Whole::whole((self.label)(owner))
     }
 
     /// The button's name: whose pick it is, then what it shows.
     pub fn current(&self, owner: &str, model: &str, effort: Option<&str>) -> String {
-        (self.current)(owner, model, effort)
+        crate::js::Whole::whole((self.current)(owner, model, effort))
     }
 
     /// The effort in use is the model's default.
     pub fn is_default(&self, model: &str) -> String {
-        (self.is_default)(model)
+        crate::js::Whole::whole((self.is_default)(model))
     }
 
     /// The effort in use is not the default, which is this.
     pub fn other_default(&self, level: &str) -> String {
-        (self.other_default)(level)
+        crate::js::Whole::whole((self.other_default)(level))
     }
 }
 
@@ -3533,12 +3533,12 @@ pub struct PlacePickText {
 impl PlacePickText {
     /// The button's name where it names a place: `label`, then the place.
     pub fn named(&self, label: &str, place: &str) -> String {
-        (self.named)(label, place)
+        crate::js::Whole::whole((self.named)(label, place))
     }
 
     /// What no project means, on the computer it is named by.
     pub fn none_note(&self, computer: &str) -> String {
-        (self.none_note)(computer)
+        crate::js::Whole::whole((self.none_note)(computer))
     }
 }
 
@@ -3564,27 +3564,27 @@ pub struct MergingPillText {
 impl MergingPillText {
     /// The name of the pill and its card where there is a branch: `into`, then the branch.
     pub fn into_branch(&self, into: &str, branch: &str) -> String {
-        (self.into_branch)(into, branch)
+        crate::js::Whole::whole((self.into_branch)(into, branch))
     }
 
     /// After the label of one in conflict, before why: where it stands, as a sentence of its own.
     pub fn stood_at(&self, state: &str) -> String {
-        (self.stood_at)(state)
+        crate::js::Whole::whole((self.stood_at)(state))
     }
 
     /// The line that says why one came back, up to why: its label, then `sentBack` or `stoodAt`.
     pub fn back_line(&self, label: &str, said: &str) -> String {
-        (self.back_line)(label, said)
+        crate::js::Whole::whole((self.back_line)(label, said))
     }
 
     /// One of the folded pill's rows, as a screen reader hears it: its label and where it stands.
     pub fn row(&self, label: &str, state: &str) -> String {
-        (self.row)(label, state)
+        crate::js::Whole::whole((self.row)(label, state))
     }
 
     /// The folded pill's name: what it is, then each row.
     pub fn folded(&self, name: &str, rows: &[&str]) -> String {
-        (self.folded)(name, rows)
+        crate::js::Whole::whole((self.folded)(name, rows))
     }
 }
 
@@ -3612,7 +3612,7 @@ pub struct GoalText {
 }
 impl GoalText {
     pub fn turns(&self, used: f64, limit: f64) -> String {
-        (self.turns)(used, limit)
+        crate::js::Whole::whole((self.turns)(used, limit))
     }
 }
 
@@ -3741,22 +3741,22 @@ pub struct AutomationCardText {
 impl AutomationCardText {
     /// What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel.
     pub fn kicker(&self, project: &str, changed: bool) -> String {
-        (self.kicker)(project, changed)
+        crate::js::Whole::whole((self.kicker)(project, changed))
     }
 
     /// When's note: when it runs next.
     pub fn next(&self, next: &str) -> String {
-        (self.next)(next)
+        crate::js::Whole::whole((self.next)(next))
     }
 
     /// When it runs next without the time When already says: “tonight at 2:00” under “Every night at 2:00” is “tonight”.
     pub fn untimed(&self, next: &str, when: &str) -> String {
-        (self.untimed)(next, when)
+        crate::js::Whole::whole((self.untimed)(next, when))
     }
 
     /// The foot, changed while on: from when the change holds, where that is known.
     pub fn holds(&self, next: Option<&str>) -> String {
-        (self.holds)(next)
+        crate::js::Whole::whole((self.holds)(next))
     }
 }
 
@@ -3775,19 +3775,19 @@ impl AutomationNoteText {
     pub fn on<T>(&self, name: T, next: Option<&str>) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.on)(slots.put(name), next);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn paused<T>(&self, name: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.paused)(slots.put(name));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn deleted<T>(&self, name: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.deleted)(slots.put(name));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -3804,19 +3804,19 @@ pub struct AutomationAskText {
 }
 impl AutomationAskText {
     pub fn kicker(&self, project: &str) -> String {
-        (self.kicker)(project)
+        crate::js::Whole::whole((self.kicker)(project))
     }
 
     pub fn resume<T>(&self, name: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.resume)(slots.put(name));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn run<T>(&self, name: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.run)(slots.put(name));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -3830,11 +3830,11 @@ pub struct IssueText {
 impl IssueText {
     /// For the link, after the title: where it opens.
     pub fn opens_in(&self, source: &str) -> String {
-        (self.opens_in)(source)
+        crate::js::Whole::whole((self.opens_in)(source))
     }
 
     pub fn connect(&self, source: &str) -> String {
-        (self.connect)(source)
+        crate::js::Whole::whole((self.connect)(source))
     }
 }
 
@@ -3850,7 +3850,7 @@ pub struct IssuePartText {
 impl IssuePartText {
     /// The choice's name, for the issue's key: What merging does to KES-231.
     pub fn label(&self, id: &str) -> String {
-        (self.label)(id)
+        crate::js::Whole::whole((self.label)(id))
     }
 }
 
@@ -3886,22 +3886,22 @@ pub struct IssueChangesText {
 impl IssueChangesText {
     /// What it is and where: Issue changes · Linear.
     pub fn kicker(&self, sources: &[&str]) -> String {
-        (self.kicker)(sources)
+        crate::js::Whole::whole((self.kicker)(sources))
     }
 
     /// A change, as what it changes and what to: [Status, Done], [Labels, +perf −bug], [Close, null].
     pub fn parts(&self, change: &IssueChange<'_>) -> (String, Option<String>) {
-        (self.parts)(change)
+        crate::js::Whole::whole((self.parts)(change))
     }
 
     /// A change, in a few words: Status → Done, Labels +perf −bug; a status or a close from where it stood, In Progress → Done.
     pub fn change(&self, change: &IssueChange<'_>, from: Option<&str>, became: Option<&str>) -> String {
-        (self.change)(change, from, became)
+        crate::js::Whole::whole((self.change)(change, from, became))
     }
 
     /// An issue's changes in a row, once folded to a line.
     pub fn changes(&self, changes: &[&str]) -> String {
-        (self.changes)(changes)
+        crate::js::Whole::whole((self.changes)(changes))
     }
 }
 
@@ -3947,49 +3947,49 @@ pub struct IssueDraftText {
 impl IssueDraftText {
     /// What it is and where it goes: Issue draft · Linear · Kestrel.
     pub fn kicker(&self, source: &str, container: &str) -> String {
-        (self.kicker)(source, container)
+        crate::js::Whole::whole((self.kicker)(source, container))
     }
 
     /// The labels, as quiet text.
     pub fn labelled(&self, labels: &[&str]) -> String {
-        (self.labelled)(labels)
+        crate::js::Whole::whole((self.labelled)(labels))
     }
 
     /// Its priority, as quiet text beside them.
     pub fn prioritised(&self, priority: &str) -> String {
-        (self.prioritised)(priority)
+        crate::js::Whole::whole((self.prioritised)(priority))
     }
 
     /// Beside the buttons, while it is being filed.
     pub fn filing(&self, source: &str) -> String {
-        (self.filing)(source)
+        crate::js::Whole::whole((self.filing)(source))
     }
 
     /// Beside the buttons, while it waits its turn on the tracker.
     pub fn waiting(&self, source: &str) -> String {
-        (self.waiting)(source)
+        crate::js::Whole::whole((self.waiting)(source))
     }
 
     /// Beside the buttons, while it waits for the time the tracker said, as a clock says it: 14:05.
     pub fn waiting_until(&self, source: &str, time: &str) -> String {
-        (self.waiting_until)(source, time)
+        crate::js::Whole::whole((self.waiting_until)(source, time))
     }
 
     /// Before why it wasn't filed.
     pub fn failed(&self, source: &str) -> String {
-        (self.failed)(source)
+        crate::js::Whole::whole((self.failed)(source))
     }
 
     /// Before why it may be on the tracker already, its answer lost.
     pub fn uncertain(&self, source: &str) -> String {
-        (self.uncertain)(source)
+        crate::js::Whole::whole((self.uncertain)(source))
     }
 
     /// Once filed, around the issue's key.
     pub fn filed<T>(&self, source: &str, key: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.filed)(source, slots.put(key));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4018,28 +4018,28 @@ pub struct PresetOfferText {
 }
 impl PresetOfferText {
     pub fn nearly(&self, preset: &str) -> String {
-        (self.nearly)(preset)
+        crate::js::Whole::whole((self.nearly)(preset))
     }
 
     /// Where the parts are a built-in preset but for one thing: what they are.
     pub fn near(&self, preset: &str, differs: &str) -> String {
-        (self.near)(preset, differs)
+        crate::js::Whole::whole((self.near)(preset, differs))
     }
 
     pub fn kept(&self, name: &str) -> String {
-        (self.kept)(name)
+        crate::js::Whole::whole((self.kept)(name))
     }
 
     pub fn parts<T>(&self, term: impl Fn(&str) -> T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.parts)(&|a0: &str| slots.put(term(a0)));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn presets<T>(&self, term: impl Fn(&str) -> T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.presets)(&|a0: &str| slots.put(term(a0)));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4066,46 +4066,46 @@ pub struct SettingChangeText {
 impl SettingChangeText {
     /// The question on a card: how many changes, and where.
     pub fn ask(&self, count: f64, r#where: &str) -> String {
-        (self.ask)(count, r#where)
+        crate::js::Whole::whole((self.ask)(count, r#where))
     }
 
     /// Several changes, folded to a line.
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 
     pub fn show(&self, count: f64) -> String {
-        (self.show)(count)
+        crate::js::Whole::whole((self.show)(count))
     }
 
     /// Where: a project's settings, or Althar's own.
     pub fn r#where(&self, section: &str, project: Option<&str>) -> String {
-        (self.r#where)(section, project)
+        crate::js::Whole::whole((self.r#where)(section, project))
     }
 
     /// Where it was made, and the person's words it acted on.
     pub fn as_asked(&self, r#where: &str, quote: &str) -> String {
-        (self.as_asked)(r#where, quote)
+        crate::js::Whole::whole((self.as_asked)(r#where, quote))
     }
 
     /// The person's words, cut short.
     pub fn cut(&self, quote: &str) -> String {
-        (self.cut)(quote)
+        crate::js::Whole::whole((self.cut)(quote))
     }
 
     /// A change kept before it had its lines: what it was and is.
     pub fn moved(&self, label: &str, before: &str, after: &str) -> String {
-        (self.moved)(label, before, after)
+        crate::js::Whole::whole((self.moved)(label, before, after))
     }
 
     /// The same, where what it was or is is too long to show.
     pub fn changed(&self, label: &str) -> String {
-        (self.changed)(label)
+        crate::js::Whole::whole((self.changed)(label))
     }
 
     /// A few lines of what changed, in one.
     pub fn joined(&self, lines: &[&str]) -> String {
-        (self.joined)(lines)
+        crate::js::Whole::whole((self.joined)(lines))
     }
 }
 
@@ -4125,7 +4125,7 @@ pub struct TaskAskText {
 }
 impl TaskAskText {
     pub fn open_label(&self, title: &str) -> String {
-        (self.open_label)(title)
+        crate::js::Whole::whole((self.open_label)(title))
     }
 }
 
@@ -4150,79 +4150,79 @@ impl KitCoordinatorTaskAskAsk {
     pub fn done<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.done)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn keep<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.keep)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn stop<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.stop)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn stop_turn<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.stop_turn)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn hold<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.hold)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn restart<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.restart)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn discard<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.discard)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn merge_here<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.merge_here)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn push_here<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.push_here)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn as_is<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.as_is)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn skip_review<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.skip_review)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn again<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.again)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn hand_on<T>(&self, task: T, to: Option<&str>, here: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.hand_on)(slots.put(task), to, here);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4263,11 +4263,11 @@ pub struct TaskMarkText {
 }
 impl TaskMarkText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     pub fn now(&self, step: &str) -> String {
-        (self.now)(step)
+        crate::js::Whole::whole((self.now)(step))
     }
 }
 
@@ -4345,117 +4345,117 @@ pub struct TaskLaunchText {
 }
 impl TaskLaunchText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     /// Where the task came from, after the kicker: from, and the issue.
     pub fn from<T>(&self, issue: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.from)(slots.put(issue));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn owner(&self, step_index: f64, step: &KitCoordinatorTaskLaunchOwnerStep<'_>, k: f64) -> String {
-        (self.owner)(step_index, step, k)
+        crate::js::Whole::whole((self.owner)(step_index, step, k))
     }
 
     /// A control's name and what it is set to, for a screen reader: Runs on: This Mac.
     pub fn named(&self, name: &str, value: &str) -> String {
-        (self.named)(name, value)
+        crate::js::Whole::whole((self.named)(name, value))
     }
 
     /// Why a step waits: whose runtime is out, until when.
     pub fn waits(&self, name: &str, until: &str) -> String {
-        (self.waits)(name, until)
+        crate::js::Whole::whole((self.waits)(name, until))
     }
 
     /// The note of the ending your rule picks, in the menu.
     pub fn rule_note(&self, project: &str, note: &str) -> String {
-        (self.rule_note)(project, note)
+        crate::js::Whole::whole((self.rule_note)(project, note))
     }
 
     pub fn starts_in(&self, seconds: f64) -> String {
-        (self.starts_in)(seconds)
+        crate::js::Whole::whole((self.starts_in)(seconds))
     }
 
     pub fn starts_after_seen(&self, seconds: f64) -> String {
-        (self.starts_after_seen)(seconds)
+        crate::js::Whole::whole((self.starts_after_seen)(seconds))
     }
 
     /// Said once to a screen reader when the plan is first seen: that it starts on its own.
     pub fn announce(&self, seconds: f64) -> String {
-        (self.announce)(seconds)
+        crate::js::Whole::whole((self.announce)(seconds))
     }
 
     /// Under the choice, where it says something the switch doesn't: Local, while another task works there, what it waits for.
     pub fn local_note(&self, taken: &str) -> String {
-        (self.local_note)(taken)
+        crate::js::Whole::whole((self.local_note)(taken))
     }
 
     /// Planned in a worktree while another task works Local: why, where the coordinator didn't say.
     pub fn local_taken(&self, taken: &str) -> String {
-        (self.local_taken)(taken)
+        crate::js::Whole::whole((self.local_taken)(taken))
     }
 
     /// The coordinator's own reason for where it works, ended as a sentence.
     pub fn sentence(&self, reason: &str) -> String {
-        (self.sentence)(reason)
+        crate::js::Whole::whole((self.sentence)(reason))
     }
 
     /// The sentences of the line under where it works, one after another.
     pub fn sentences(&self, lines: &[&str]) -> String {
-        (self.sentences)(lines)
+        crate::js::Whole::whole((self.sentences)(lines))
     }
 
     pub fn use_home(&self, home: &str) -> String {
-        (self.use_home)(home)
+        crate::js::Whole::whole((self.use_home)(home))
     }
 
     /// `end` is how the work ends: none (the branch pushed, no PR) and here (kept on this computer) go toward the branch.
     pub fn into(self, end: &str) -> String {
-        (self.into)(end)
+        crate::js::Whole::whole((self.into)(end))
     }
 
     /// Something still going on: Writing the brief…
     pub fn going(&self, what: &str) -> String {
-        (self.going)(what)
+        crate::js::Whole::whole((self.going)(what))
     }
 
     /// The skip in the picker of a step that can be skipped.
     pub fn skip_step(&self, step: &KitCoordinatorTaskLaunchSkipStepStep<'_>) -> String {
-        (self.skip_step)(step)
+        crate::js::Whole::whole((self.skip_step)(step))
     }
 
     /// A task it waits for, as a row: its merge is the stop.
     pub fn merges(&self, name: &str) -> String {
-        (self.merges)(name)
+        crate::js::Whole::whole((self.merges)(name))
     }
 
     /// Its row's menu, by the task's name: its name, and each thing it does.
     pub fn after(&self, name: &str) -> String {
-        (self.after)(name)
+        crate::js::Whole::whole((self.after)(name))
     }
 
     pub fn open_blocker(&self, name: &str) -> String {
-        (self.open_blocker)(name)
+        crate::js::Whole::whole((self.open_blocker)(name))
     }
 
     pub fn reopen_blocker(&self, name: &str) -> String {
-        (self.reopen_blocker)(name)
+        crate::js::Whole::whole((self.reopen_blocker)(name))
     }
 
     pub fn stop_waiting(&self, name: &str) -> String {
-        (self.stop_waiting)(name)
+        crate::js::Whole::whole((self.stop_waiting)(name))
     }
 
     /// The foot, while it waits, where the clock was: how many it waits for, or that one was abandoned.
     pub fn starts_when(&self, open: f64) -> String {
-        (self.starts_when)(open)
+        crate::js::Whole::whole((self.starts_when)(open))
     }
 
     /// The foot, held while it waits: Held, and what it waits for, said after it.
     pub fn held_blocked(&self, held: &str, waits: &str) -> String {
-        (self.held_blocked)(held, waits)
+        crate::js::Whole::whole((self.held_blocked)(held, waits))
     }
 }
 
@@ -4485,12 +4485,12 @@ pub struct TeamDialogText {
 impl TeamDialogText {
     /// A skipped step, in its picker's place: No review.
     pub fn skipped(&self, label: &str) -> String {
-        (self.skipped)(label)
+        crate::js::Whole::whole((self.skipped)(label))
     }
 
     /// Putting a skipped step back: Add a review.
     pub fn add(&self, label: &str) -> String {
-        (self.add)(label)
+        crate::js::Whole::whole((self.add)(label))
     }
 }
 
@@ -4531,17 +4531,17 @@ pub struct BoardText {
 impl BoardText {
     /// The chevron on a lane's head, by the lane's name.
     pub fn collapse(&self, lane: &str) -> String {
-        (self.collapse)(lane)
+        crate::js::Whole::whole((self.collapse)(lane))
     }
 
     /// A collapsed lane's rail, by the lane's name and how many it holds.
     pub fn expand(&self, lane: &str, count: f64) -> String {
-        (self.expand)(lane, count)
+        crate::js::Whole::whole((self.expand)(lane, count))
     }
 
     /// The button on a lane's head that chooses its order, by the lane's name.
     pub fn sort(&self, lane: &str) -> String {
-        (self.sort)(lane)
+        crate::js::Whole::whole((self.sort)(lane))
     }
 }
 
@@ -4585,37 +4585,37 @@ pub struct BoardCardText {
 impl BoardCardText {
     /// A kind's word for a task in the person's own checkout (ADR-091): with Local after it, or Local alone.
     pub fn local(&self, kind: &str) -> String {
-        (self.local)(kind)
+        crate::js::Whole::whole((self.local)(kind))
     }
 
     /// The automation whose run it is.
     pub fn from(&self, automation: &str) -> String {
-        (self.from)(automation)
+        crate::js::Whole::whole((self.from)(automation))
     }
 
     /// The task whose lead started it (ADR-097).
     pub fn started_by(&self, task: &str) -> String {
-        (self.started_by)(task)
+        crate::js::Whole::whole((self.started_by)(task))
     }
 
     /// What its work goes into, where it isn't the default branch (ADR-093), for a screen reader: the card shows an arrow.
     pub fn toward(&self, branch: &str) -> String {
-        (self.toward)(branch)
+        crate::js::Whole::whole((self.toward)(branch))
     }
 
     /// How many changes it holds, where it holds several (a task is a conversation plus parts).
     pub fn changes(&self, count: f64) -> String {
-        (self.changes)(count)
+        crate::js::Whole::whole((self.changes)(count))
     }
 
     /// The worker its task runs on (ADR-103), for a screen reader: the tag shows its name alone.
     pub fn runs_on(&self, worker: &str) -> String {
-        (self.runs_on)(worker)
+        crate::js::Whole::whole((self.runs_on)(worker))
     }
 
     /// The same, of a worker that has gone offline.
     pub fn runs_on_offline(&self, worker: &str) -> String {
-        (self.runs_on_offline)(worker)
+        crate::js::Whole::whole((self.runs_on_offline)(worker))
     }
 }
 
@@ -4642,7 +4642,7 @@ pub struct NextLineText {
 impl NextLineText {
     /// The grip's name: what it moves.
     pub fn grip(&self, title: &str) -> String {
-        (self.grip)(title)
+        crate::js::Whole::whole((self.grip)(title))
     }
 }
 
@@ -4655,7 +4655,7 @@ pub struct PullChipText {
 }
 impl PullChipText {
     pub fn number(&self, n: f64) -> String {
-        (self.number)(n)
+        crate::js::Whole::whole((self.number)(n))
     }
 }
 
@@ -4679,7 +4679,7 @@ pub struct FindingsText {
 }
 impl FindingsText {
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 }
 
@@ -4698,7 +4698,7 @@ pub struct SettleWaysText {
 impl SettleWaysText {
     /// A glyph's tooltip: its name, then what it does.
     pub fn named(&self, name: &str, hint: &str) -> String {
-        (self.named)(name, hint)
+        crate::js::Whole::whole((self.named)(name, hint))
     }
 }
 
@@ -4715,16 +4715,16 @@ pub struct NextRowText {
 }
 impl NextRowText {
     pub fn place(&self, n: f64) -> String {
-        (self.place)(n)
+        crate::js::Whole::whole((self.place)(n))
     }
 
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     /// Under way, it goes on: with the step it goes on with, where it has one.
     pub fn continues(&self, step: Option<&str>) -> String {
-        (self.continues)(step)
+        crate::js::Whole::whole((self.continues)(step))
     }
 }
 
@@ -4741,7 +4741,7 @@ pub struct CallCardText {
 impl CallCardText {
     /// The option's key: A, B.
     pub fn key(&self, i: f64) -> String {
-        (self.key)(i)
+        crate::js::Whole::whole((self.key)(i))
     }
 }
 
@@ -4755,7 +4755,7 @@ pub struct SettledRowText {
 }
 impl SettledRowText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 }
 
@@ -4783,16 +4783,16 @@ pub struct AcceptCardText {
 }
 impl AcceptCardText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     pub fn number(&self, n: f64) -> String {
-        (self.number)(n)
+        crate::js::Whole::whole((self.number)(n))
     }
 
     /// Ready means every check passed; with none, none ran.
     pub fn checks(&self, n: f64) -> String {
-        (self.checks)(n)
+        crate::js::Whole::whole((self.checks)(n))
     }
 }
 
@@ -4809,17 +4809,17 @@ pub struct WorkCardText {
 }
 impl WorkCardText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     /// The step it is on, of how many.
     pub fn of(&self, step: f64, steps: f64) -> String {
-        (self.of)(step, steps)
+        crate::js::Whole::whole((self.of)(step, steps))
     }
 
     /// How many of its steps a project rule added.
     pub fn added(&self, n: f64) -> String {
-        (self.added)(n)
+        crate::js::Whole::whole((self.added)(n))
     }
 }
 
@@ -4833,7 +4833,7 @@ pub struct KitBoardArtifactTile {
 impl KitBoardArtifactTile {
     /// A choice's button, under what its chat asks.
     pub fn answer(&self, choice: &str) -> String {
-        (self.answer)(choice)
+        crate::js::Whole::whole((self.answer)(choice))
     }
 }
 
@@ -4851,16 +4851,16 @@ pub struct ScratchShelfText {
 }
 impl ScratchShelfText {
     pub fn chip(&self, count: f64) -> String {
-        (self.chip)(count)
+        crate::js::Whole::whole((self.chip)(count))
     }
 
     /// Before what was said last, where the person said it.
     pub fn by(&self, who: &str) -> String {
-        (self.by)(who)
+        crate::js::Whole::whole((self.by)(who))
     }
 
     pub fn clear(&self, title: &str) -> String {
-        (self.clear)(title)
+        crate::js::Whole::whole((self.clear)(title))
     }
 }
 
@@ -4877,7 +4877,7 @@ pub struct FoldedRowText {
 impl FoldedRowText {
     /// The line whole, on hover.
     pub fn folded_into(&self, task: &str) -> String {
-        (self.folded_into)(task)
+        crate::js::Whole::whole((self.folded_into)(task))
     }
 }
 
@@ -4892,7 +4892,7 @@ pub struct KeptRowText {
 impl KeptRowText {
     /// Done's tooltip where there is more to say: its name, then what it does.
     pub fn named(&self, name: &str, hint: &str) -> String {
-        (self.named)(name, hint)
+        crate::js::Whole::whole((self.named)(name, hint))
     }
 }
 
@@ -4936,26 +4936,26 @@ pub struct AcceptPeekText {
 }
 impl AcceptPeekText {
     pub fn number(&self, n: f64) -> String {
-        (self.number)(n)
+        crate::js::Whole::whole((self.number)(n))
     }
 
     pub fn open_on_host(&self, repo: &str, n: f64, host: &str) -> String {
-        (self.open_on_host)(repo, n, host)
+        crate::js::Whole::whole((self.open_on_host)(repo, n, host))
     }
 
     /// Said in place of Accept while the lead's later commits aren't on the pull request.
     pub fn unpushed(&self, n: f64) -> String {
-        (self.unpushed)(n)
+        crate::js::Whole::whole((self.unpushed)(n))
     }
 
     /// Said in place of Accept while the lead's later commits go up on their own.
     pub fn going(&self, n: f64) -> String {
-        (self.going)(n)
+        crate::js::Whole::whole((self.going)(n))
     }
 
     /// Said in place of Accept while commits wait on the branch for Ship.
     pub fn held(&self, n: f64) -> String {
-        (self.held)(n)
+        crate::js::Whole::whole((self.held)(n))
     }
 }
 
@@ -4977,12 +4977,12 @@ pub struct WorkPeekText {
 impl WorkPeekText {
     /// What it waits for, as a sentence under that heading.
     pub fn waiting_says(&self, what: &str) -> String {
-        (self.waiting_says)(what)
+        crate::js::Whole::whole((self.waiting_says)(what))
     }
 
     /// A step's state, read after its name.
     pub fn after(&self, state: &str) -> String {
-        (self.after)(state)
+        crate::js::Whole::whole((self.after)(state))
     }
 }
 
@@ -5018,7 +5018,7 @@ pub struct ListPeekText {
 impl ListPeekText {
     /// That, read before the entry's title.
     pub fn before(&self, flagged: &str) -> String {
-        (self.before)(flagged)
+        crate::js::Whole::whole((self.before)(flagged))
     }
 }
 
@@ -5058,39 +5058,39 @@ pub struct ProjectListText {
 impl ProjectListText {
     /// Read after a project's name.
     pub fn yours(&self, n: f64) -> String {
-        (self.yours)(n)
+        crate::js::Whole::whole((self.yours)(n))
     }
 
     pub fn held(&self, n: f64) -> String {
-        (self.held)(n)
+        crate::js::Whole::whole((self.held)(n))
     }
 
     /// How many of its tasks wait for a free agent, those tasks by id: the window says what they wait for.
     pub fn queued(&self, n: f64, ids: &[&str]) -> String {
-        (self.queued)(n, ids)
+        crate::js::Whole::whole((self.queued)(n, ids))
     }
 
     pub fn waiting(&self, n: f64) -> String {
-        (self.waiting)(n)
+        crate::js::Whole::whole((self.waiting)(n))
     }
 
     /// Under a project's name, with nothing off: how many tasks are in progress in it.
     pub fn in_progress(&self, n: f64) -> String {
-        (self.in_progress)(n)
+        crate::js::Whole::whole((self.in_progress)(n))
     }
 
     pub fn quiet(&self, n: f64) -> String {
-        (self.quiet)(n)
+        crate::js::Whole::whole((self.quiet)(n))
     }
 
     /// What is read after a project's name, set off from it.
     pub fn after(&self, said: &str) -> String {
-        (self.after)(said)
+        crate::js::Whole::whole((self.after)(said))
     }
 
     /// The menu at a row's end, read with the project's name.
     pub fn menu(&self, project: &str) -> String {
-        (self.menu)(project)
+        crate::js::Whole::whole((self.menu)(project))
     }
 }
 
@@ -5106,7 +5106,7 @@ pub struct IdeasText {
 impl IdeasText {
     /// The sentence whole, as the button is named: its start, then the idea.
     pub fn whole(&self, lead: &str, idea: &str) -> String {
-        (self.whole)(lead, idea)
+        crate::js::Whole::whole((self.whole)(lead, idea))
     }
 }
 
@@ -5140,17 +5140,17 @@ pub struct ChatListText {
 impl ChatListText {
     /// The fold's name, with its count.
     pub fn archived_count(&self, archived: &str, n: f64) -> String {
-        (self.archived_count)(archived, n)
+        crate::js::Whole::whole((self.archived_count)(archived, n))
     }
 
     /// A row's parts read in a row: its title, how it stands, when.
     pub fn parts(&self, parts: &[&str]) -> String {
-        (self.parts)(parts)
+        crate::js::Whole::whole((self.parts)(parts))
     }
 
     /// How it stands, read after its title.
     pub fn after(&self, state: &str) -> String {
-        (self.after)(state)
+        crate::js::Whole::whole((self.after)(state))
     }
 }
 
@@ -5166,7 +5166,7 @@ pub struct NeedLineText {
 impl NeedLineText {
     /// The task, read after whose it is.
     pub fn task_read(&self, label: &str, task: &str) -> String {
-        (self.task_read)(label, task)
+        crate::js::Whole::whole((self.task_read)(label, task))
     }
 }
 
@@ -5185,7 +5185,7 @@ pub struct IslandText {
 }
 impl IslandText {
     pub fn waiting(&self, n: f64) -> String {
-        (self.waiting)(n)
+        crate::js::Whole::whole((self.waiting)(n))
     }
 }
 
@@ -5203,12 +5203,12 @@ pub struct EdgeSheetText {
 }
 impl EdgeSheetText {
     pub fn waiting(&self, n: f64) -> String {
-        (self.waiting)(n)
+        crate::js::Whole::whole((self.waiting)(n))
     }
 
     /// The foot: the work in progress, in one line.
     pub fn work(&self, work: &KitHomeEdgeSheetWorkWork) -> String {
-        (self.work)(work)
+        crate::js::Whole::whole((self.work)(work))
     }
 }
 
@@ -5224,7 +5224,7 @@ pub struct OtherWorkspacesText {
 impl OtherWorkspacesText {
     /// A workspace's button, read whole: studio, 2 things need you there.
     pub fn workspace(&self, name: &str, yours: f64) -> String {
-        (self.workspace)(name, yours)
+        crate::js::Whole::whole((self.workspace)(name, yours))
     }
 }
 
@@ -5248,7 +5248,7 @@ pub struct WorkTicksText {
 }
 impl WorkTicksText {
     pub fn label(&self, n: f64) -> String {
-        (self.label)(n)
+        crate::js::Whole::whole((self.label)(n))
     }
 }
 
@@ -5288,36 +5288,36 @@ pub struct MergeNeedsText {
 impl MergeNeedsText {
     /// A line's state as it is read out before what the line says.
     pub fn state_read(&self, state: &str) -> String {
-        (self.state_read)(state)
+        crate::js::Whole::whole((self.state_read)(state))
     }
 
     /// What a line says, from what it is about; `host` its host's name, `target` the branch it merges into.
     pub fn said(&self, need: &Need<'_>, host: &str, target: &str) -> String {
-        (self.said)(need, host, target)
+        crate::js::Whole::whole((self.said)(need, host, target))
     }
 
     /// What to do about a crossed line, where there is something; null where there isn't.
     pub fn todo(&self, need: &Need<'_>, host: &str) -> Option<String> {
-        (self.todo)(need, host)
+        crate::js::Whole::whole((self.todo)(need, host))
     }
 
     /// Its optional checks, apart, where any failed or still run.
     pub fn apart(&self, apart: &NeedApart<'_>) -> Option<String> {
-        (self.apart)(apart)
+        crate::js::Whole::whole((self.apart)(apart))
     }
 
     /// How its checks went, after the line that says they passed.
     pub fn went(&self, went: &Went) -> String {
-        (self.went)(went)
+        crate::js::Whole::whole((self.went)(went))
     }
 
     /// The met lines, folded: how many more; or, with nothing left, that the host has all it needs.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     pub fn all(&self, host: &str) -> String {
-        (self.all)(host)
+        crate::js::Whole::whole((self.all)(host))
     }
 }
 
@@ -5364,73 +5364,73 @@ pub struct ChangeSetText {
 impl ChangeSetText {
     /// A pull request by its number, alone: PR #258.
     pub fn pr(&self, n: f64) -> String {
-        (self.pr)(n)
+        crate::js::Whole::whole((self.pr)(n))
     }
 
     /// One of several, by its repository: kestrel-api #1187.
     pub fn named(&self, repo: &str, n: f64) -> String {
-        (self.named)(repo, n)
+        crate::js::Whole::whole((self.named)(repo, n))
     }
 
     pub fn on_host_label(&self, repo: &str, n: f64, host: &str) -> String {
-        (self.on_host_label)(repo, n, host)
+        crate::js::Whole::whole((self.on_host_label)(repo, n, host))
     }
 
     /// Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes.
     pub fn unpushed(&self, n: f64) -> String {
-        (self.unpushed)(n)
+        crate::js::Whole::whole((self.unpushed)(n))
     }
 
     pub fn uncommitted(&self, n: f64) -> String {
-        (self.uncommitted)(n)
+        crate::js::Whole::whole((self.uncommitted)(n))
     }
 
     /// The host's page for a new pull request from the branch, pushed without a connection.
     pub fn new_pull_request(&self, host: Option<&str>) -> String {
-        (self.new_pull_request)(host)
+        crate::js::Whole::whole((self.new_pull_request)(host))
     }
 
     pub fn checks_passed(&self, n: f64, skipped: Option<f64>) -> String {
-        (self.checks_passed)(n, skipped)
+        crate::js::Whole::whole((self.checks_passed)(n, skipped))
     }
 
     pub fn checks_failed(&self, names: &[&str]) -> String {
-        (self.checks_failed)(names)
+        crate::js::Whole::whole((self.checks_failed)(names))
     }
 
     pub fn checks_running(&self, passed: f64, total: f64) -> String {
-        (self.checks_running)(passed, total)
+        crate::js::Whole::whole((self.checks_running)(passed, total))
     }
 
     pub fn checks_held(&self, name: &str) -> String {
-        (self.checks_held)(name)
+        crate::js::Whole::whole((self.checks_held)(name))
     }
 
     /// How its checks went, after the line that says they passed: on the first push, on every push, after 2 fixes.
     pub fn went(&self, went: &Went) -> String {
-        (self.went)(went)
+        crate::js::Whole::whole((self.went)(went))
     }
 
     /// Its line whole: what it says of its checks, then how they went.
     pub fn checks_whole(&self, said: &str, how: &str) -> String {
-        (self.checks_whole)(said, how)
+        crate::js::Whole::whole((self.checks_whole)(said, how))
     }
 
     /// Its line, read out: `Its checks`, then what it says.
     pub fn checks_label(&self, checks: &str, said: &str) -> String {
-        (self.checks_label)(checks, said)
+        crate::js::Whole::whole((self.checks_label)(checks, said))
     }
 
     pub fn files(&self, n: f64) -> String {
-        (self.files)(n)
+        crate::js::Whole::whole((self.files)(n))
     }
 
     pub fn open_file(&self, path: &str) -> String {
-        (self.open_file)(path)
+        crate::js::Whole::whole((self.open_file)(path))
     }
 
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 }
 
@@ -5494,81 +5494,81 @@ pub struct ChangeTrackText {
 impl ChangeTrackText {
     /// A pull request by its repository and number: engine !52.
     pub fn named(&self, name: &str, number: &str) -> String {
-        (self.named)(name, number)
+        crate::js::Whole::whole((self.named)(name, number))
     }
 
     pub fn on_host_label(&self, name: &str, number: &str, host: &str) -> String {
-        (self.on_host_label)(name, number, host)
+        crate::js::Whole::whole((self.on_host_label)(name, number, host))
     }
 
     /// Its checks, read out: whose they are.
     pub fn checks_of(&self, name: &str) -> String {
-        (self.checks_of)(name)
+        crate::js::Whole::whole((self.checks_of)(name))
     }
 
     pub fn merged(&self, target: &str) -> String {
-        (self.merged)(target)
+        crate::js::Whole::whole((self.merged)(target))
     }
 
     pub fn merging(&self, target: &str) -> String {
-        (self.merging)(target)
+        crate::js::Whole::whole((self.merging)(target))
     }
 
     /// Waiting on the one before it, by name.
     pub fn after(&self, name: &str) -> String {
-        (self.after)(name)
+        crate::js::Whole::whole((self.after)(name))
     }
 
     pub fn conflicts(&self, target: &str) -> String {
-        (self.conflicts)(target)
+        crate::js::Whole::whole((self.conflicts)(target))
     }
 
     /// Its host refused it, and why, where it said.
     pub fn refused(&self, why: Option<&str>) -> String {
-        (self.refused)(why)
+        crate::js::Whole::whole((self.refused)(why))
     }
 
     pub fn files(&self, n: f64) -> String {
-        (self.files)(n)
+        crate::js::Whole::whole((self.files)(n))
     }
 
     /// Its line whole: what it says of its checks, then how they went.
     pub fn checks_whole(&self, said: &str, how: &str) -> String {
-        (self.checks_whole)(said, how)
+        crate::js::Whole::whole((self.checks_whole)(said, how))
     }
 
     /// Its line, read out: `Its checks`, then what it says.
     pub fn checks_label(&self, checks: &str, said: &str) -> String {
-        (self.checks_label)(checks, said)
+        crate::js::Whole::whole((self.checks_label)(checks, said))
     }
 
     pub fn checks_passed(&self, n: f64, skipped: Option<f64>) -> String {
-        (self.checks_passed)(n, skipped)
+        crate::js::Whole::whole((self.checks_passed)(n, skipped))
     }
 
     pub fn checks_failed(&self, names: &[&str]) -> String {
-        (self.checks_failed)(names)
+        crate::js::Whole::whole((self.checks_failed)(names))
     }
 
     pub fn checks_running(&self, passed: f64, total: f64) -> String {
-        (self.checks_running)(passed, total)
+        crate::js::Whole::whole((self.checks_running)(passed, total))
     }
 
     pub fn checks_held(&self, name: &str) -> String {
-        (self.checks_held)(name)
+        crate::js::Whole::whole((self.checks_held)(name))
     }
 
     /// How its checks went, after the line that says they passed: on the first push, on every push, after 2 fixes.
     pub fn went(&self, went: &Went) -> String {
-        (self.went)(went)
+        crate::js::Whole::whole((self.went)(went))
     }
 
     pub fn open_file(&self, path: &str) -> String {
-        (self.open_file)(path)
+        crate::js::Whole::whole((self.open_file)(path))
     }
 
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 }
 
@@ -5619,47 +5619,47 @@ pub struct ChangeViewText {
 }
 impl ChangeViewText {
     pub fn files(&self, count: f64) -> String {
-        (self.files)(count)
+        crate::js::Whole::whole((self.files)(count))
     }
 
     /// Where the change goes: `branch into main`.
     pub fn into(self, branch: &str, base: &str) -> String {
-        (self.into)(branch, base)
+        crate::js::Whole::whole((self.into)(branch, base))
     }
 
     pub fn moved_from(&self, from: &str) -> String {
-        (self.moved_from)(from)
+        crate::js::Whole::whole((self.moved_from)(from))
     }
 
     pub fn moved(&self, from: &str) -> String {
-        (self.moved)(from)
+        crate::js::Whole::whole((self.moved)(from))
     }
 
     pub fn generated(&self, add: f64, del: f64) -> String {
-        (self.generated)(add, del)
+        crate::js::Whole::whole((self.generated)(add, del))
     }
 
     /// What became of a review's findings: `3 open, 2 fixed, 1 kept`.
     pub fn findings_sum(&self, open: f64, fixed: f64, kept: f64) -> String {
-        (self.findings_sum)(open, fixed, kept)
+        crate::js::Whole::whole((self.findings_sum)(open, fixed, kept))
     }
 
     pub fn finding_count(&self, count: f64) -> String {
-        (self.finding_count)(count)
+        crate::js::Whole::whole((self.finding_count)(count))
     }
 
     /// Sends the comments waiting to go, to the lead in one message.
     pub fn send(&self, count: f64) -> String {
-        (self.send)(count)
+        crate::js::Whole::whole((self.send)(count))
     }
 
     pub fn comment_count(&self, count: f64) -> String {
-        (self.comment_count)(count)
+        crate::js::Whole::whole((self.comment_count)(count))
     }
 
     /// A file's line in the list: how it changed, and that it isn't committed.
     pub fn meta(&self, parts: &[&str]) -> String {
-        (self.meta)(parts)
+        crate::js::Whole::whole((self.meta)(parts))
     }
 }
 
@@ -5696,27 +5696,27 @@ pub struct LineCommentsText {
 impl LineCommentsText {
     /// Where a comment is: `Lines 12–14`, `Removed line 3`.
     pub fn lines(&self, side: &str, start: f64, end: f64) -> String {
-        (self.lines)(side, start, end)
+        crate::js::Whole::whole((self.lines)(side, start, end))
     }
 
     /// The box's name, for assistive technology: `Comment on lines 12–14`.
     pub fn label(&self, lines: &str) -> String {
-        (self.label)(lines)
+        crate::js::Whole::whole((self.label)(lines))
     }
 
     /// A comment's place with its file, where the file isn't said above it: `src/a.ts · Line 3`.
     pub fn in_file(&self, path: &str, lines: &str) -> String {
-        (self.in_file)(path, lines)
+        crate::js::Whole::whole((self.in_file)(path, lines))
     }
 
     /// The place a sent comment is on, which opens the diff there.
     pub fn open(&self, path: &str, lines: &str) -> String {
-        (self.open)(path, lines)
+        crate::js::Whole::whole((self.open)(path, lines))
     }
 
     /// What a long quote leaves out.
     pub fn more(&self, count: f64) -> String {
-        (self.more)(count)
+        crate::js::Whole::whole((self.more)(count))
     }
 }
 
@@ -5741,59 +5741,59 @@ pub struct PostScreenshotsText {
 impl PostScreenshotsText {
     /// The line, before any are posted.
     pub fn post(&self, pull_request: &str) -> String {
-        (self.post)(pull_request)
+        crate::js::Whole::whole((self.post)(pull_request))
     }
 
     /// The line, posted and nothing changed since.
     pub fn posted(&self, pull_request: &str) -> String {
-        (self.posted)(pull_request)
+        crate::js::Whole::whole((self.posted)(pull_request))
     }
 
     /// The line, with screenshots that differ from what the pull request shows.
     pub fn update(&self, pull_request: &str, changed: Option<f64>) -> String {
-        (self.update)(pull_request, changed)
+        crate::js::Whole::whole((self.update)(pull_request, changed))
     }
 
     /// The line, while the project keeps it up to date itself.
     pub fn synced(&self, pull_request: &str) -> String {
-        (self.synced)(pull_request)
+        crate::js::Whole::whole((self.synced)(pull_request))
     }
 
     /// The line, with some left out of this pull request.
     pub fn with_left_out(&self, line: &str, left_out: f64) -> String {
-        (self.with_left_out)(line, left_out)
+        crate::js::Whole::whole((self.with_left_out)(line, left_out))
     }
 
     /// The sheet's name.
     pub fn sheet(&self, pull_request: &str) -> String {
-        (self.sheet)(pull_request)
+        crate::js::Whole::whole((self.sheet)(pull_request))
     }
 
     /// What goes where, in its parts. `count` is the number, drawn as given.
     pub fn goes<T>(&self, count: T, n: f64, destination: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.goes)(slots.put(count), n, destination);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A screenshot's toggle.
     pub fn include(&self, caption: &str) -> String {
-        (self.include)(caption)
+        crate::js::Whole::whole((self.include)(caption))
     }
 
     /// The press, before any are posted.
     pub fn confirm_post(&self, n: f64, pull_request: &str) -> String {
-        (self.confirm_post)(n, pull_request)
+        crate::js::Whole::whole((self.confirm_post)(n, pull_request))
     }
 
     /// The press, once they are.
     pub fn confirm_update(&self, pull_request: &str) -> String {
-        (self.confirm_update)(pull_request)
+        crate::js::Whole::whole((self.confirm_update)(pull_request))
     }
 
     /// The comment, where it can be opened.
     pub fn open(&self, host: Option<&str>) -> String {
-        (self.open)(host)
+        crate::js::Whole::whole((self.open)(host))
     }
 }
 
@@ -5839,64 +5839,64 @@ pub struct ShipButtonText {
 impl ShipButtonText {
     /// The route line read out: "review, then push, then ready".
     pub fn line_label(&self, stops: &[&str]) -> String {
-        (self.line_label)(stops)
+        crate::js::Whole::whole((self.line_label)(stops))
     }
 
     pub fn review_on(&self, about: &About<'_>) -> String {
-        (self.review_on)(about)
+        crate::js::Whole::whole((self.review_on)(about))
     }
 
     pub fn review_off(&self, about: &About<'_>) -> String {
-        (self.review_off)(about)
+        crate::js::Whole::whole((self.review_off)(about))
     }
 
     pub fn far_note(&self, far: &str, about: &About<'_>) -> String {
-        (self.far_note)(far, about)
+        crate::js::Whole::whole((self.far_note)(far, about))
     }
 
     pub fn is_default(&self, route: &str) -> String {
-        (self.is_default)(route)
+        crate::js::Whole::whole((self.is_default)(route))
     }
 
     pub fn instead_of(&self, route: &str) -> String {
-        (self.instead_of)(route)
+        crate::js::Whole::whole((self.instead_of)(route))
     }
 
     /// A route by name: "Review and merge".
     pub fn route_name(&self, route: &Route<'_>) -> String {
-        (self.route_name)(route)
+        crate::js::Whole::whole((self.route_name)(route))
     }
 
     pub fn skip_review_note(&self, about: &About<'_>) -> String {
-        (self.skip_review_note)(about)
+        crate::js::Whole::whole((self.skip_review_note)(about))
     }
 
     /// What this Ship will do, in a sentence: the hover's words.
     pub fn says(&self, route: &Route<'_>, about: &About<'_>, ready_already: bool) -> String {
-        (self.says)(route, about, ready_already)
+        crate::js::Whole::whole((self.says)(route, about, ready_already))
     }
 
     /// What a stop does on this route, in the dialog.
     pub fn guide(&self, stop: &str, route: &Route<'_>, about: &About<'_>, ready_already: bool) -> String {
-        (self.guide)(stop, route, about, ready_already)
+        crate::js::Whole::whole((self.guide)(stop, route, about, ready_already))
     }
 
     /// The review's stop, in the dialog, where the task has no reviewer.
     pub fn guide_no_reviewer(&self, about: &About<'_>) -> String {
-        (self.guide_no_reviewer)(about)
+        crate::js::Whole::whole((self.guide_no_reviewer)(about))
     }
 
     pub fn skip(&self, stop: &str) -> String {
-        (self.skip)(stop)
+        crate::js::Whole::whole((self.skip)(stop))
     }
 
     pub fn bring_back(&self, stop: &str) -> String {
-        (self.bring_back)(stop)
+        crate::js::Whole::whole((self.bring_back)(stop))
     }
 
     /// The dialog's own Ship, named for what this route does.
     pub fn ship_as(&self, route: &Route<'_>, about: &About<'_>) -> String {
-        (self.ship_as)(route, about)
+        crate::js::Whole::whole((self.ship_as)(route, about))
     }
 }
 
@@ -5936,32 +5936,32 @@ pub struct UsageText {
 impl UsageText {
     /// A share of a week alone, for a glance: 8%.
     pub fn share(&self, points: f64) -> String {
-        (self.share)(points)
+        crate::js::Whole::whole((self.share)(points))
     }
 
     /// On a plan: the share of its week.
     pub fn of_week(&self, points: f64) -> String {
-        (self.of_week)(points)
+        crate::js::Whole::whole((self.of_week)(points))
     }
 
     /// Paid per use: the dollars.
     pub fn dollars(&self, amount: f64) -> String {
-        (self.dollars)(amount)
+        crate::js::Whole::whole((self.dollars)(amount))
     }
 
     /// An estimated figure, said as one: ~8% of week.
     pub fn estimate(&self, figure: &str) -> String {
-        (self.estimate)(figure)
+        crate::js::Whole::whole((self.estimate)(figure))
     }
 
     /// Under the name: the models, and their tokens.
     pub fn what(&self, models: &[&str], tokens: f64) -> String {
-        (self.what)(models, tokens)
+        crate::js::Whole::whole((self.what)(models, tokens))
     }
 
     /// Several models on one account: each with its tokens.
     pub fn by_model(&self, models: &[KitOutputsUsageByModelModelsItem<'_>]) -> String {
-        (self.by_model)(models)
+        crate::js::Whole::whole((self.by_model)(models))
     }
 }
 
@@ -5972,7 +5972,7 @@ pub struct NoOutputsText {
 }
 impl NoOutputsText {
     pub fn looked(&self, count: f64) -> String {
-        (self.looked)(count)
+        crate::js::Whole::whole((self.looked)(count))
     }
 }
 
@@ -5992,17 +5992,17 @@ pub struct ChecksWaitText {
 impl ChecksWaitText {
     /// How many of its checks still run, while Ship waits at its merge stop.
     pub fn to_go(&self, n: f64) -> String {
-        (self.to_go)(n)
+        crate::js::Whole::whole((self.to_go)(n))
     }
 
     /// The ticks, as a screen reader hears the lot: as many done of as many required.
     pub fn passed(&self, passed: f64, total: f64) -> String {
-        (self.passed)(passed, total)
+        crate::js::Whole::whole((self.passed)(passed, total))
     }
 
     /// A tick, said on hover: its check's name and how it stands.
     pub fn tick(&self, name: &str, state: &str) -> String {
-        (self.tick)(name, state)
+        crate::js::Whole::whole((self.tick)(name, state))
     }
 }
 
@@ -6021,11 +6021,11 @@ pub struct WhatItMadeText {
 impl WhatItMadeText {
     /// Under the first few of many pictures, to show them all, and back.
     pub fn all(&self, count: f64) -> String {
-        (self.all)(count)
+        crate::js::Whole::whole((self.all)(count))
     }
 
     pub fn view(&self, caption: &str) -> String {
-        (self.view)(caption)
+        crate::js::Whole::whole((self.view)(caption))
     }
 }
 
@@ -6069,11 +6069,11 @@ pub struct PagePanelText {
 impl PagePanelText {
     /// The Viewport button's name while a size is chosen: the menu's name, then the size's.
     pub fn viewport_chosen(&self, viewport: &str, size: &str) -> String {
-        (self.viewport_chosen)(viewport, size)
+        crate::js::Whole::whole((self.viewport_chosen)(viewport, size))
     }
 
     pub fn session_kept(&self, keep: &str) -> String {
-        (self.session_kept)(keep)
+        crate::js::Whole::whole((self.session_kept)(keep))
     }
 }
 
@@ -6100,7 +6100,7 @@ pub struct CommentBoxText {
 impl CommentBoxText {
     /// The box's name, for assistive technology.
     pub fn label(&self, element: &str) -> String {
-        (self.label)(element)
+        crate::js::Whole::whole((self.label)(element))
     }
 }
 
@@ -6164,28 +6164,28 @@ pub struct FileViewerText {
 impl FileViewerText {
     /// How far a file is read, where its size is known.
     pub fn read(&self, read: &str, total: &str) -> String {
-        (self.read)(read, total)
+        crate::js::Whole::whole((self.read)(read, total))
     }
 
     pub fn of(&self, total: f64) -> String {
-        (self.of)(total)
+        crate::js::Whole::whole((self.of)(total))
     }
 
     pub fn found(&self, index: f64, count: f64, more: bool) -> String {
-        (self.found)(index, count, more)
+        crate::js::Whole::whole((self.found)(index, count, more))
     }
 
     pub fn found_many(&self, count: f64) -> String {
-        (self.found_many)(count)
+        crate::js::Whole::whole((self.found_many)(count))
     }
 
     /// A code cell's number, or that it was never run.
     pub fn ran(&self, count: Option<f64>) -> String {
-        (self.ran)(count)
+        crate::js::Whole::whole((self.ran)(count))
     }
 
     pub fn rows(&self, count: f64) -> String {
-        (self.rows)(count)
+        crate::js::Whole::whole((self.rows)(count))
     }
 }
 
@@ -6290,54 +6290,54 @@ pub struct RunButtonText {
 impl RunButtonText {
     /// Those actions, named with what they act on.
     pub fn start_of(&self, name: &str) -> String {
-        (self.start_of)(name)
+        crate::js::Whole::whole((self.start_of)(name))
     }
 
     pub fn stop_of(&self, name: &str) -> String {
-        (self.stop_of)(name)
+        crate::js::Whole::whole((self.stop_of)(name))
     }
 
     pub fn clear_of(&self, name: &str) -> String {
-        (self.clear_of)(name)
+        crate::js::Whole::whole((self.clear_of)(name))
     }
 
     pub fn open(&self, url: &str) -> String {
-        (self.open)(url)
+        crate::js::Whole::whole((self.open)(url))
     }
 
     /// Where it runs, on a worker: on Linux worker 3f9a2c.
     pub fn on(&self, r#where: &str) -> String {
-        (self.on)(r#where)
+        crate::js::Whole::whole((self.on)(r#where))
     }
 
     /// Running, on a worker, with no address to show.
     pub fn up_on(&self, r#where: &str) -> String {
-        (self.up_on)(r#where)
+        crate::js::Whole::whole((self.up_on)(r#where))
     }
 
     pub fn finished(&self, since: &str) -> String {
-        (self.finished)(since)
+        crate::js::Whole::whole((self.finished)(since))
     }
 
     pub fn stopped(&self, since: &str) -> String {
-        (self.stopped)(since)
+        crate::js::Whole::whole((self.stopped)(since))
     }
 
     pub fn exited(&self, code: Option<f64>) -> String {
-        (self.exited)(code)
+        crate::js::Whole::whole((self.exited)(code))
     }
 
     /// After Run: how many run, how many failed, one on its way.
     pub fn live(&self, n: f64) -> String {
-        (self.live)(n)
+        crate::js::Whole::whole((self.live)(n))
     }
 
     pub fn failed(&self, n: f64) -> String {
-        (self.failed)(n)
+        crate::js::Whole::whole((self.failed)(n))
     }
 
     pub fn none(&self, words: &str) -> String {
-        (self.none)(words)
+        crate::js::Whole::whole((self.none)(words))
     }
 }
 
@@ -6386,29 +6386,29 @@ pub struct RunPlaceText {
 }
 impl RunPlaceText {
     pub fn none(&self, query: &str) -> String {
-        (self.none)(query)
+        crate::js::Whole::whole((self.none)(query))
     }
 
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 
     /// A number typed that the list doesn't have.
     pub fn typed(&self, number: f64) -> String {
-        (self.typed)(number)
+        crate::js::Whole::whole((self.typed)(number))
     }
 
     pub fn from(&self, branch: &str) -> String {
-        (self.from)(branch)
+        crate::js::Whole::whole((self.from)(branch))
     }
 
     pub fn connect_host(&self, host: &str) -> String {
-        (self.connect_host)(host)
+        crate::js::Whole::whole((self.connect_host)(host))
     }
 
     /// What runs at a place, by name, in a row.
     pub fn running(&self, names: &[&str]) -> String {
-        (self.running)(names)
+        crate::js::Whole::whole((self.running)(names))
     }
 }
 
@@ -6447,21 +6447,21 @@ pub struct ProjectTabsText {
 impl ProjectTabsText {
     /// Althar's tab, named whole while there is news.
     pub fn althar_news(&self, althar: &str, news: &str) -> String {
-        (self.althar_news)(althar, news)
+        crate::js::Whole::whole((self.althar_news)(althar, news))
     }
 
     pub fn close(&self, name: &str) -> String {
-        (self.close)(name)
+        crate::js::Whole::whole((self.close)(name))
     }
 
     /// Read after a tab's count.
     pub fn yours(&self, n: f64) -> String {
-        (self.yours)(n)
+        crate::js::Whole::whole((self.yours)(n))
     }
 
     /// What is read after a tab's name, set off from it.
     pub fn after(&self, said: &str) -> String {
-        (self.after)(said)
+        crate::js::Whole::whole((self.after)(said))
     }
 }
 
@@ -6477,17 +6477,17 @@ pub struct KitChromeLoad {
 impl KitChromeLoad {
     /// Until when fewer may work: “until memory frees up”.
     pub fn frees_up(&self, why: &str) -> String {
-        (self.frees_up)(why)
+        crate::js::Whole::whole((self.frees_up)(why))
     }
 
     /// Fewer for now, and until when: “1 at a time until memory frees up”.
     pub fn fewer(&self, at_once: f64, why: &str) -> String {
-        (self.fewer)(at_once, why)
+        crate::js::Whole::whole((self.fewer)(at_once, why))
     }
 
     /// A task held back by it: “Held back until memory frees up”.
     pub fn held_back(&self, why: &str) -> String {
-        (self.held_back)(why)
+        crate::js::Whole::whole((self.held_back)(why))
     }
 }
 
@@ -6533,64 +6533,64 @@ pub struct LoadPeekText {
 }
 impl LoadPeekText {
     pub fn percent(&self, percent: f64) -> String {
-        (self.percent)(percent)
+        crate::js::Whole::whole((self.percent)(percent))
     }
 
     pub fn memory_figure(&self, used: &str, total: &str) -> String {
-        (self.memory_figure)(used, total)
+        crate::js::Whole::whole((self.memory_figure)(used, total))
     }
 
     /// Althar's work's part, under a bar.
     pub fn work(&self, percent: f64) -> String {
-        (self.work)(percent)
+        crate::js::Whole::whole((self.work)(percent))
     }
 
     /// How many are at work, of the number.
     pub fn agents_figure(&self, busy: f64, configured: f64) -> String {
-        (self.agents_figure)(busy, configured)
+        crate::js::Whole::whole((self.agents_figure)(busy, configured))
     }
 
     /// Tasks waiting for an agent.
     pub fn waiting(&self, n: f64) -> String {
-        (self.waiting)(n)
+        crate::js::Whole::whole((self.waiting)(n))
     }
 
     /// Of those at work, the ones on the home's workers rather than here.
     pub fn on_workers(&self, n: f64) -> String {
-        (self.on_workers)(n)
+        crate::js::Whole::whole((self.on_workers)(n))
     }
 
     /// Over what runs here, where the workspace's workers are listed above it.
     pub fn running_on(&self, machine: &str) -> String {
-        (self.running_on)(machine)
+        crate::js::Whole::whole((self.running_on)(machine))
     }
 
     /// A worker's agents at work, of how many it takes at once.
     pub fn worker_agents(&self, running: f64, at_once: f64) -> String {
-        (self.worker_agents)(running, at_once)
+        crate::js::Whole::whole((self.worker_agents)(running, at_once))
     }
 
     /// Offline, and since when.
     pub fn worker_away(&self, since: &str) -> String {
-        (self.worker_away)(since)
+        crate::js::Whole::whole((self.worker_away)(since))
     }
 
     /// Where it stands, then that an update waits.
     pub fn worker_standing_then(&self, standing: &str, next: &str) -> String {
-        (self.worker_standing_then)(standing, next)
+        crate::js::Whole::whole((self.worker_standing_then)(standing, next))
     }
 
     /// Its CPU and memory, as figures in its row.
     pub fn worker_cpu(&self, percent: f64) -> String {
-        (self.worker_cpu)(percent)
+        crate::js::Whole::whole((self.worker_cpu)(percent))
     }
 
     pub fn worker_memory(&self, percent: f64) -> String {
-        (self.worker_memory)(percent)
+        crate::js::Whole::whole((self.worker_memory)(percent))
     }
 
     pub fn processes(&self, n: f64) -> String {
-        (self.processes)(n)
+        crate::js::Whole::whole((self.processes)(n))
     }
 }
 
@@ -6619,12 +6619,12 @@ pub struct LoadMeterText {
 impl LoadMeterText {
     /// The meter's name, with its numbers.
     pub fn label(&self, cpu: f64, memory: f64) -> String {
-        (self.label)(cpu, memory)
+        crate::js::Whole::whole((self.label)(cpu, memory))
     }
 
     /// The peek's name, by the computer's: This Mac’s load.
     pub fn peek(&self, machine: &str) -> String {
-        (self.peek)(machine)
+        crate::js::Whole::whole((self.peek)(machine))
     }
 }
 
@@ -6649,12 +6649,12 @@ pub struct TerminalViewText {
 }
 impl TerminalViewText {
     pub fn of(&self, index: f64, count: f64) -> String {
-        (self.of)(index, count)
+        crate::js::Whole::whole((self.of)(index, count))
     }
 
     /// How many it found, where none is chosen yet.
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 }
 
@@ -6706,17 +6706,17 @@ pub struct TaskMenuText {
 impl TaskMenuText {
     /// Opening the folder, in the editor named.
     pub fn open(&self, editor: &str) -> String {
-        (self.open)(editor)
+        crate::js::Whole::whole((self.open)(editor))
     }
 
     /// Going by the project, with what the project says now.
     pub fn conflicts_project(&self, on: bool) -> String {
-        (self.conflicts_project)(on)
+        crate::js::Whole::whole((self.conflicts_project)(on))
     }
 
     /// On the button, where the task says otherwise than its project.
     pub fn conflicts_hint(&self, on: bool) -> String {
-        (self.conflicts_hint)(on)
+        crate::js::Whole::whole((self.conflicts_hint)(on))
     }
 }
 
@@ -6732,11 +6732,11 @@ pub struct MoveTaskText {
 }
 impl MoveTaskText {
     pub fn title(&self, place: &str) -> String {
-        (self.title)(place)
+        crate::js::Whole::whole((self.title)(place))
     }
 
     pub fn says(&self, place: &str, model: &str) -> String {
-        (self.says)(place, model)
+        crate::js::Whole::whole((self.says)(place, model))
     }
 }
 
@@ -6754,7 +6754,7 @@ pub struct KitChromeTaskParts {
 impl KitChromeTaskParts {
     /// The marks' name: how many parts, and whether one waits on the person.
     pub fn stack(&self, count: f64, waiting: bool) -> String {
-        (self.stack)(count, waiting)
+        crate::js::Whole::whole((self.stack)(count, waiting))
     }
 }
 
@@ -6777,16 +6777,16 @@ pub struct WorktreeBodyText {
 impl WorktreeBodyText {
     /// The button on the branch it goes into.
     pub fn change_target(&self, branch: &str) -> String {
-        (self.change_target)(branch)
+        crate::js::Whole::whole((self.change_target)(branch))
     }
 
     pub fn files(&self, n: f64) -> String {
-        (self.files)(n)
+        crate::js::Whole::whole((self.files)(n))
     }
 
     /// The bar, said: Show the 21 files, Hide them.
     pub fn show_files(&self, n: f64) -> String {
-        (self.show_files)(n)
+        crate::js::Whole::whole((self.show_files)(n))
     }
 }
 
@@ -6813,28 +6813,28 @@ pub struct StatusLineText {
 }
 impl StatusLineText {
     pub fn failed(&self, code: Option<f64>) -> String {
-        (self.failed)(code)
+        crate::js::Whole::whole((self.failed)(code))
     }
 
     pub fn close(&self, name: &str) -> String {
-        (self.close)(name)
+        crate::js::Whole::whole((self.close)(name))
     }
 
     pub fn stop_run(&self, name: &str) -> String {
-        (self.stop_run)(name)
+        crate::js::Whole::whole((self.stop_run)(name))
     }
 
     pub fn close_terminal_why(&self, busy: &str) -> String {
-        (self.close_terminal_why)(busy)
+        crate::js::Whole::whole((self.close_terminal_why)(busy))
     }
 
     pub fn ended(&self, code: f64) -> String {
-        (self.ended)(code)
+        crate::js::Whole::whole((self.ended)(code))
     }
 
     /// Where it runs, on a worker: on Linux worker 3f9a2c.
     pub fn on(&self, r#where: &str) -> String {
-        (self.on)(r#where)
+        crate::js::Whole::whole((self.on)(r#where))
     }
 }
 
@@ -6865,31 +6865,31 @@ pub struct PlanPeekText {
 impl PlanPeekText {
     /// An agent's figure: 62% left, Out.
     pub fn left(&self, percent: f64) -> String {
-        (self.left)(percent)
+        crate::js::Whole::whole((self.left)(percent))
     }
 
     /// A window's figure: 62%, Out.
     pub fn share(&self, percent: f64) -> String {
-        (self.share)(percent)
+        crate::js::Whole::whole((self.share)(percent))
     }
 
     pub fn until(&self, at: &str) -> String {
-        (self.until)(at)
+        crate::js::Whole::whole((self.until)(at))
     }
 
     /// Hover on the bar's tick: how far through its window now is.
     pub fn through(&self, percent: f64) -> String {
-        (self.through)(percent)
+        crate::js::Whole::whole((self.through)(percent))
     }
 
     /// "Copilot, Junie and Vibe".
     pub fn list(&self, names: &[&str]) -> String {
-        (self.list)(names)
+        crate::js::Whole::whole((self.list)(names))
     }
 
     /// What a window that has reset says, in a row: when, and that it wasn't checked since.
     pub fn parts(&self, parts: &[&str]) -> String {
-        (self.parts)(parts)
+        crate::js::Whole::whole((self.parts)(parts))
     }
 }
 
@@ -6906,25 +6906,25 @@ pub struct KitChromePlanPeekLevel {
 }
 impl KitChromePlanPeekLevel {
     pub fn down(&self, agent: &str) -> String {
-        (self.down)(agent)
+        crate::js::Whole::whole((self.down)(agent))
     }
 
     pub fn nearly(&self, agent: &str) -> String {
-        (self.nearly)(agent)
+        crate::js::Whole::whole((self.nearly)(agent))
     }
 
     pub fn out(&self, agent: &str) -> String {
-        (self.out)(agent)
+        crate::js::Whole::whole((self.out)(agent))
     }
 
     /// Every agent read is stopped: no work can start on any.
     pub fn stopped(&self, agent: &str) -> String {
-        (self.stopped)(agent)
+        crate::js::Whole::whole((self.stopped)(agent))
     }
 
     /// No agent has a figure, and one can run: its windows have reset since they were read.
     pub fn unread(&self, agent: &str) -> String {
-        (self.unread)(agent)
+        crate::js::Whole::whole((self.unread)(agent))
     }
 }
 
@@ -6940,12 +6940,12 @@ pub struct PlanGaugeText {
 impl PlanGaugeText {
     /// The gauge's name, with the figure that counts.
     pub fn label(&self, agent: &str, percent: f64, until: Option<&str>) -> String {
-        (self.label)(agent, percent, until)
+        crate::js::Whole::whole((self.label)(agent, percent, until))
     }
 
     /// The gauge's name with no figure: the heading, then how the plans stand.
     pub fn level(&self, heading: &str, level: &str) -> String {
-        (self.level)(heading, level)
+        crate::js::Whole::whole((self.level)(heading, level))
     }
 }
 
@@ -6964,11 +6964,11 @@ pub struct WorkStatusText {
 }
 impl WorkStatusText {
     pub fn running(&self, n: f64) -> String {
-        (self.running)(n)
+        crate::js::Whole::whole((self.running)(n))
     }
 
     pub fn yours(&self, n: f64) -> String {
-        (self.yours)(n)
+        crate::js::Whole::whole((self.yours)(n))
     }
 }
 
@@ -7016,12 +7016,12 @@ pub struct FinderText {
 }
 impl FinderText {
     pub fn none(&self, query: &str) -> String {
-        (self.none)(query)
+        crate::js::Whole::whole((self.none)(query))
     }
 
     /// Said as an answer arrives.
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 }
 
@@ -7068,12 +7068,12 @@ pub struct ProjectSwitcherText {
 }
 impl ProjectSwitcherText {
     pub fn yours(&self, n: f64) -> String {
-        (self.yours)(n)
+        crate::js::Whole::whole((self.yours)(n))
     }
 
     /// What is read after a project's name, set off from it.
     pub fn after(&self, said: &str) -> String {
-        (self.after)(said)
+        crate::js::Whole::whole((self.after)(said))
     }
 }
 
@@ -7097,16 +7097,16 @@ pub struct TaskWaitsText {
 }
 impl TaskWaitsText {
     pub fn stop_waiting_for(&self, title: &str) -> String {
-        (self.stop_waiting_for)(title)
+        crate::js::Whole::whole((self.stop_waiting_for)(title))
     }
 
     pub fn reopen_of(&self, title: &str) -> String {
-        (self.reopen_of)(title)
+        crate::js::Whole::whole((self.reopen_of)(title))
     }
 
     /// The part on a task others wait for: by name with one, a count with more.
     pub fn waits_for_this(&self, count: f64, title: &str) -> String {
-        (self.waits_for_this)(count, title)
+        crate::js::Whole::whole((self.waits_for_this)(count, title))
     }
 }
 
@@ -7142,17 +7142,17 @@ pub struct UpdatesText {
 impl UpdatesText {
     /// The glyph's name: what's under it.
     pub fn label(&self, who: &[&str]) -> String {
-        (self.label)(who)
+        crate::js::Whole::whole((self.label)(who))
     }
 
     /// With none left: where they still are.
     pub fn still(&self, r#where: &str) -> String {
-        (self.still)(r#where)
+        crate::js::Whole::whole((self.still)(r#where))
     }
 
     /// How far a row's count has got.
     pub fn count(&self, done: f64, of: f64) -> String {
-        (self.count)(done, of)
+        crate::js::Whole::whole((self.count)(done, of))
     }
 }
 
@@ -7171,12 +7171,12 @@ pub struct BackCrumbText {
 }
 impl BackCrumbText {
     pub fn back(&self, to: &str) -> String {
-        (self.back)(to)
+        crate::js::Whole::whole((self.back)(to))
     }
 
     /// The title's button, named with the title it renames.
     pub fn rename_named(&self, rename: &str, title: &str) -> String {
-        (self.rename_named)(rename, title)
+        crate::js::Whole::whole((self.rename_named)(rename, title))
     }
 }
 
@@ -7191,7 +7191,7 @@ pub struct TaskHeaderText {
 impl TaskHeaderText {
     /// How long it has run in all, under its steps.
     pub fn in_all(&self, took: &str) -> String {
-        (self.in_all)(took)
+        crate::js::Whole::whole((self.in_all)(took))
     }
 }
 
@@ -7225,30 +7225,30 @@ pub struct AbandonTaskText {
 impl AbandonTaskText {
     /// Closing a pull request, by name, on its host.
     pub fn close(&self, name: &str, host: &str) -> String {
-        (self.close)(name, host)
+        crate::js::Whole::whole((self.close)(name, host))
     }
 
     /// Deleting that pull request's branch on its host.
     pub fn delete_branch(&self, host: &str) -> String {
-        (self.delete_branch)(host)
+        crate::js::Whole::whole((self.delete_branch)(host))
     }
 
     /// For a merged task: its pull request, which stays merged, and the commits after it, left out.
     pub fn merged_description(&self, change: &str) -> String {
-        (self.merged_description)(change)
+        crate::js::Whole::whole((self.merged_description)(change))
     }
 
     pub fn merged_commits(&self, count: f64) -> String {
-        (self.merged_commits)(count)
+        crate::js::Whole::whole((self.merged_commits)(count))
     }
 
     /// Commits that wait for Ship (a task is a conversation plus parts): settling leaves them on its branch, unless they ship first.
     pub fn unshipped(&self, count: f64) -> String {
-        (self.unshipped)(count)
+        crate::js::Whole::whole((self.unshipped)(count))
     }
 
     pub fn ship(&self, count: f64) -> String {
-        (self.ship)(count)
+        crate::js::Whole::whole((self.ship)(count))
     }
 }
 
@@ -7285,21 +7285,21 @@ pub struct AttachPullRequestText {
 impl AttachPullRequestText {
     /// The second page: the task's branch isn't based on the pull request's head.
     pub fn start_title(&self, name: &str) -> String {
-        (self.start_title)(name)
+        crate::js::Whole::whole((self.start_title)(name))
     }
 
     pub fn start_description(&self, name: &str) -> String {
-        (self.start_description)(name)
+        crate::js::Whole::whole((self.start_description)(name))
     }
 
     /// Where its branch starts, by the pull request's branch.
     pub fn start_from(&self, name: &str, source: &str) -> String {
-        (self.start_from)(name, source)
+        crate::js::Whole::whole((self.start_from)(name, source))
     }
 
     /// Its own commits, by how many, which go on top; said only where it has some.
     pub fn keeps(&self, own: f64) -> String {
-        (self.keeps)(own)
+        crate::js::Whole::whole((self.keeps)(own))
     }
 }
 
@@ -7325,18 +7325,18 @@ impl LinkRefusedText {
     pub fn unknown_what<T>(&self, project: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.unknown_what)(slots.put(project));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn several_what<T>(&self, project: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.several_what)(slots.put(project));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A link longer than it may be: its task, mostly, and, rarely, its project or the whole link.
     pub fn too_long(&self, most: f64) -> String {
-        (self.too_long)(most)
+        crate::js::Whole::whole((self.too_long)(most))
     }
 }
 
@@ -7388,32 +7388,32 @@ pub struct QuitWorkText {
 impl QuitWorkText {
     /// What quitting stops: the parts, in a sentence.
     pub fn stops(&self, parts: &[&str]) -> String {
-        (self.stops)(parts)
+        crate::js::Whole::whole((self.stops)(parts))
     }
 
     pub fn leads(&self, count: f64) -> String {
-        (self.leads)(count)
+        crate::js::Whole::whole((self.leads)(count))
     }
 
     pub fn reviews(&self, count: f64) -> String {
-        (self.reviews)(count)
+        crate::js::Whole::whole((self.reviews)(count))
     }
 
     pub fn runs(&self, count: f64) -> String {
-        (self.runs)(count)
+        crate::js::Whole::whole((self.runs)(count))
     }
 
     pub fn left(&self, count: f64) -> String {
-        (self.left)(count)
+        crate::js::Whole::whole((self.left)(count))
     }
 
     pub fn terminals(&self, count: f64) -> String {
-        (self.terminals)(count)
+        crate::js::Whole::whole((self.terminals)(count))
     }
 
     /// An update waits; the version, as words: 0.7.0.
     pub fn update(&self, version: &str) -> String {
-        (self.update)(version)
+        crate::js::Whole::whole((self.update)(version))
     }
 }
 
@@ -7447,12 +7447,12 @@ pub struct RemoveProjectText {
 }
 impl RemoveProjectText {
     pub fn title(&self, project: &str) -> String {
-        (self.title)(project)
+        crate::js::Whole::whole((self.title)(project))
     }
 
     /// Its tasks under way, by how many, which stop.
     pub fn working(&self, tasks: f64) -> String {
-        (self.working)(tasks)
+        crate::js::Whole::whole((self.working)(tasks))
     }
 }
 
@@ -7470,11 +7470,11 @@ pub struct UpdateReadyText {
 }
 impl UpdateReadyText {
     pub fn ready(&self, version: &str) -> String {
-        (self.ready)(version)
+        crate::js::Whole::whole((self.ready)(version))
     }
 
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -7493,16 +7493,16 @@ pub struct SignInEndsText {
 impl SignInEndsText {
     /// Whose sign-in ends, and by when as the person reads it, the latest its agent gives: Claude Code’s sign-in ends by Mon 14:00.
     pub fn ends(&self, whose: &str, when: &str) -> String {
-        (self.ends)(whose, when)
+        crate::js::Whole::whole((self.ends)(whose, when))
     }
 
     pub fn ended(&self, whose: &str) -> String {
-        (self.ended)(whose)
+        crate::js::Whole::whole((self.ended)(whose))
     }
 
     /// The same, shorter, where the window is narrow and the bar holds other lines too: its account named only in the tooltip.
     pub fn ends_short(&self, when: &str) -> String {
-        (self.ends_short)(when)
+        crate::js::Whole::whole((self.ends_short)(when))
     }
 }
 
@@ -7623,7 +7623,7 @@ impl KitSetup {
     }
 
     pub fn project_setup_hosts(&self, names: &[&str]) -> String {
-        (self.project_setup_hosts)(names)
+        crate::js::Whole::whole((self.project_setup_hosts)(names))
     }
 
     pub fn repository_files(&self, device: Option<&str>) -> RepositoryFilesText {
@@ -7643,11 +7643,11 @@ impl KitSetup {
     }
 
     pub fn task_folder_place_size(&self, bytes: f64) -> String {
-        (self.task_folder_place_size)(bytes)
+        crate::js::Whole::whole((self.task_folder_place_size)(bytes))
     }
 
     pub fn task_folders_size(&self, bytes: f64) -> String {
-        (self.task_folders_size)(bytes)
+        crate::js::Whole::whole((self.task_folders_size)(bytes))
     }
 
     pub fn keep_awake(&self, this_device: &str) -> KeepAwakeText {
@@ -7695,11 +7695,11 @@ pub struct AddRunnableText {
 }
 impl AddRunnableText {
     pub fn find(&self, n: f64) -> String {
-        (self.find)(n)
+        crate::js::Whole::whole((self.find)(n))
     }
 
     pub fn add(&self, n: f64) -> String {
-        (self.add)(n)
+        crate::js::Whole::whole((self.add)(n))
     }
 }
 
@@ -7730,7 +7730,7 @@ pub struct EditRunnableText {
 }
 impl EditRunnableText {
     pub fn title(&self, label: &str) -> String {
-        (self.title)(label)
+        crate::js::Whole::whole((self.title)(label))
     }
 }
 
@@ -7762,25 +7762,25 @@ pub struct RunnableListText {
 impl RunnableListText {
     /// Its grip, to drag it by or move it with the arrow keys.
     pub fn r#move(&self, label: &str) -> String {
-        (self.r#move)(label)
+        crate::js::Whole::whole((self.r#move)(label))
     }
 
     pub fn edit(&self, label: &str) -> String {
-        (self.edit)(label)
+        crate::js::Whole::whole((self.edit)(label))
     }
 
     pub fn remove(&self, label: &str) -> String {
-        (self.remove)(label)
+        crate::js::Whole::whole((self.remove)(label))
     }
 
     /// A long list's search.
     pub fn find(&self, n: f64) -> String {
-        (self.find)(n)
+        crate::js::Whole::whole((self.find)(n))
     }
 
     /// What a long list hides until asked.
     pub fn show_all(&self, n: f64) -> String {
-        (self.show_all)(n)
+        crate::js::Whole::whole((self.show_all)(n))
     }
 }
 
@@ -7824,30 +7824,30 @@ pub struct RunnablesText {
 }
 impl RunnablesText {
     pub fn title(&self, project: &str) -> String {
-        (self.title)(project)
+        crate::js::Whole::whole((self.title)(project))
     }
 
     /// Its grip, to drag it by or move it with the arrow keys.
     pub fn r#move(&self, label: &str) -> String {
-        (self.r#move)(label)
+        crate::js::Whole::whole((self.r#move)(label))
     }
 
     pub fn edit(&self, label: &str) -> String {
-        (self.edit)(label)
+        crate::js::Whole::whole((self.edit)(label))
     }
 
     pub fn remove(&self, label: &str) -> String {
-        (self.remove)(label)
+        crate::js::Whole::whole((self.remove)(label))
     }
 
     /// A long list's search.
     pub fn find(&self, n: f64) -> String {
-        (self.find)(n)
+        crate::js::Whole::whole((self.find)(n))
     }
 
     /// What a long list hides until asked.
     pub fn show_all(&self, n: f64) -> String {
-        (self.show_all)(n)
+        crate::js::Whole::whole((self.show_all)(n))
     }
 }
 
@@ -7871,17 +7871,17 @@ pub struct ProjectNotesText {
 impl ProjectNotesText {
     /// The pencil that changes one, by what it says.
     pub fn edit(&self, note: &str) -> String {
-        (self.edit)(note)
+        crate::js::Whole::whole((self.edit)(note))
     }
 
     /// The × that takes one out, by what it says.
     pub fn remove(&self, note: &str) -> String {
-        (self.remove)(note)
+        crate::js::Whole::whole((self.remove)(note))
     }
 
     /// Close to how long a note may be: how many characters are left.
     pub fn left(&self, n: f64) -> String {
-        (self.left)(n)
+        crate::js::Whole::whole((self.left)(n))
     }
 }
 
@@ -7905,22 +7905,22 @@ pub struct ProjectPulseText {
 impl ProjectPulseText {
     /// What merged in the grid's weeks, and since when: 48 merged since Jun.
     pub fn merged(&self, count: f64, since: &str) -> String {
-        (self.merged)(count, since)
+        crate::js::Whole::whole((self.merged)(count, since))
     }
 
     /// A day pointed at: Fri 30 Oct · 8 merged.
     pub fn day(&self, date: &str, merged: f64) -> String {
-        (self.day)(date, merged)
+        crate::js::Whole::whole((self.day)(date, merged))
     }
 
     /// The busiest day, at rest.
     pub fn busiest(&self, day: &str) -> String {
-        (self.busiest)(day)
+        crate::js::Whole::whole((self.busiest)(day))
     }
 
     /// The grid as a picture's name: what merged in it, where that is known.
     pub fn chart(&self, count: Option<f64>, weeks: f64) -> String {
-        (self.chart)(count, weeks)
+        crate::js::Whole::whole((self.chart)(count, weeks))
     }
 }
 
@@ -7990,38 +7990,38 @@ pub struct KitSetupRepositoryCloneList {
 }
 impl KitSetupRepositoryCloneList {
     pub fn clone_from(&self, hosts: &str) -> Option<String> {
-        self.clone_from.map(|f| f(hosts))
+        crate::js::Whole::whole(self.clone_from.map(|f| f(hosts)))
     }
 
     /// A Connect button as a screen reader names it: Connect, and what it connects.
     pub fn connect_named(&self, connect: &str, name: &str) -> Option<String> {
-        self.connect_named.map(|f| f(connect, name))
+        crate::js::Whole::whole(self.connect_named.map(|f| f(connect, name)))
     }
 
     /// A repository's row as a screen reader names it: what pressing it does, and the repository.
     pub fn act_on(&self, act: &str, repository: &str) -> Option<String> {
-        self.act_on.map(|f| f(act, repository))
+        crate::js::Whole::whole(self.act_on.map(|f| f(act, repository)))
     }
 
     pub fn here_note(&self, r#where: &str) -> Option<String> {
-        self.here_note.map(|f| f(r#where))
+        crate::js::Whole::whole(self.here_note.map(|f| f(r#where)))
     }
 
     pub fn none(&self, typed: &str) -> Option<String> {
-        self.none.map(|f| f(typed))
+        crate::js::Whole::whole(self.none.map(|f| f(typed)))
     }
 
     pub fn read_failed(&self, host: &str) -> Option<String> {
-        self.read_failed.map(|f| f(host))
+        crate::js::Whole::whole(self.read_failed.map(|f| f(host)))
     }
 
     /// A host's list is short of what its account has, by what limits it.
     pub fn limited(&self, host: &str, by: &str, owner: Option<&str>) -> Option<String> {
-        self.limited.map(|f| f(host, by, owner))
+        crate::js::Whole::whole(self.limited.map(|f| f(host, by, owner)))
     }
 
     pub fn widen(&self, by: &str) -> Option<String> {
-        self.widen.map(|f| f(by))
+        crate::js::Whole::whole(self.widen.map(|f| f(by)))
     }
 }
 
@@ -8056,17 +8056,17 @@ pub struct TaskFoldersText {
 impl TaskFoldersText {
     /// What Clean up freed, measured after, in bytes.
     pub fn freed(&self, bytes: f64) -> String {
-        (self.freed)(bytes)
+        crate::js::Whole::whole((self.freed)(bytes))
     }
 
     /// What folders take where some couldn't be measured: what those that could take, in bytes.
     pub fn unknown(&self, bytes: f64) -> String {
-        (self.unknown)(bytes)
+        crate::js::Whole::whole((self.unknown)(bytes))
     }
 
     /// What the question before removing a folder is named, for a screen reader: Remove, and the task's title.
     pub fn remove_named(&self, remove: &str, title: &str) -> String {
-        (self.remove_named)(remove, title)
+        crate::js::Whole::whole((self.remove_named)(remove, title))
     }
 }
 
@@ -8107,19 +8107,19 @@ pub struct KitSetupTaskFoldersAsk {
 }
 impl KitSetupTaskFoldersAsk {
     pub fn uncommitted(&self, count: f64) -> String {
-        (self.uncommitted)(count)
+        crate::js::Whole::whole((self.uncommitted)(count))
     }
 
     pub fn unpushed(&self, count: f64) -> String {
-        (self.unpushed)(count)
+        crate::js::Whole::whole((self.unpushed)(count))
     }
 
     pub fn opened(&self, count: f64) -> String {
-        (self.opened)(count)
+        crate::js::Whole::whole((self.opened)(count))
     }
 
     pub fn unreadable(&self, count: f64) -> String {
-        (self.unreadable)(count)
+        crate::js::Whole::whole((self.unreadable)(count))
     }
 }
 
@@ -8151,11 +8151,11 @@ pub struct SetupTimelineText {
 }
 impl SetupTimelineText {
     pub fn count(&self, part: &str, n: f64) -> String {
-        (self.count)(part, n)
+        crate::js::Whole::whole((self.count)(part, n))
     }
 
     pub fn earlier(&self, line: &str) -> String {
-        (self.earlier)(line)
+        crate::js::Whole::whole((self.earlier)(line))
     }
 }
 
@@ -8175,11 +8175,11 @@ pub struct KitSetupSetupTimelineDrop {
 }
 impl KitSetupSetupTimelineDrop {
     pub fn copy(&self, line: &str) -> String {
-        (self.copy)(line)
+        crate::js::Whole::whole((self.copy)(line))
     }
 
     pub fn run(&self, line: &str) -> String {
-        (self.run)(line)
+        crate::js::Whole::whole((self.run)(line))
     }
 }
 
@@ -8193,7 +8193,7 @@ pub struct KitSetupSettingGroup {
 impl KitSetupSettingGroup {
     /// The ⓘ beside a group's name, by the name.
     pub fn about(&self, title: &str) -> String {
-        (self.about)(title)
+        crate::js::Whole::whole((self.about)(title))
     }
 }
 
@@ -8207,7 +8207,7 @@ pub struct KitSetupSettingRow {
 impl KitSetupSettingRow {
     /// The ⓘ beside a setting's name, by the name.
     pub fn more_about(&self, title: &str) -> String {
-        (self.more_about)(title)
+        crate::js::Whole::whole((self.more_about)(title))
     }
 }
 
@@ -8229,7 +8229,7 @@ pub struct KitSetupSettingsLayout {
 impl KitSetupSettingsLayout {
     /// The ⓘ beside a page's title, by the title.
     pub fn about(&self, title: &str) -> String {
-        (self.about)(title)
+        crate::js::Whole::whole((self.about)(title))
     }
 }
 
@@ -8271,25 +8271,25 @@ pub struct DictationSettingsText {
 impl DictationSettingsText {
     /// What the model's line says, with `removeNote` after it.
     pub fn with_remove_note(&self, note: &str, remove_note: &str) -> String {
-        (self.with_remove_note)(note, remove_note)
+        crate::js::Whole::whole((self.with_remove_note)(note, remove_note))
     }
 
     /// Where the model isn't on the computer: what dictating does.
     pub fn absent(&self, name: &str, size: &str) -> String {
-        (self.absent)(name, size)
+        crate::js::Whole::whole((self.absent)(name, size))
     }
 
     pub fn present(&self, name: &str, on_disk: &str) -> String {
-        (self.present)(name, on_disk)
+        crate::js::Whole::whole((self.present)(name, on_disk))
     }
 
     /// A download that stopped part-way left some of it on disk.
     pub fn partial(&self, name: &str, on_disk: &str, size: &str) -> String {
-        (self.partial)(name, on_disk, size)
+        crate::js::Whole::whole((self.partial)(name, on_disk, size))
     }
 
     pub fn downloading(&self, name: &str, got: &str, size: &str) -> String {
-        (self.downloading)(name, got, size)
+        crate::js::Whole::whole((self.downloading)(name, got, size))
     }
 }
 
@@ -8355,7 +8355,7 @@ pub struct NotificationSoundText {
 }
 impl NotificationSoundText {
     pub fn play(&self, sound: &str) -> String {
-        (self.play)(sound)
+        crate::js::Whole::whole((self.play)(sound))
     }
 }
 
@@ -8465,12 +8465,12 @@ pub struct DiffersLineText {
 impl DiffersLineText {
     /// One project and its value: fnt: Off.
     pub fn differs(&self, name: &str, value: &str) -> String {
-        (self.differs)(name, value)
+        crate::js::Whole::whole((self.differs)(name, value))
     }
 
     /// The first projects by name, and how many more: fnt, althar and 6 more.
     pub fn many(&self, names: &[&str], more: f64) -> String {
-        (self.many)(names, more)
+        crate::js::Whole::whole((self.many)(names, more))
     }
 }
 
@@ -8487,7 +8487,7 @@ pub struct RoundsPreviewText {
 }
 impl RoundsPreviewText {
     pub fn up_to(&self, rounds: f64) -> String {
-        (self.up_to)(rounds)
+        crate::js::Whole::whole((self.up_to)(rounds))
     }
 }
 
@@ -8513,11 +8513,11 @@ pub struct PlanPreviewText {
 }
 impl PlanPreviewText {
     pub fn task(&self, task: &str) -> String {
-        (self.task)(task)
+        crate::js::Whole::whole((self.task)(task))
     }
 
     pub fn starts_in(&self, seconds: f64) -> String {
-        (self.starts_in)(seconds)
+        crate::js::Whole::whole((self.starts_in)(seconds))
     }
 }
 
@@ -8542,14 +8542,14 @@ impl PullRequestPreviewText {
     pub fn wants<T>(&self, author: &str, commits: f64, base: T, branch: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.wants)(author, commits, slots.put(base), slots.put(branch));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The line for a branch pushed with no pull request yet, after the branch.
     pub fn pushed<T>(&self, branch: T, when: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.pushed)(slots.put(branch), when);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -8605,12 +8605,12 @@ pub struct CommandTokenText {
 impl CommandTokenText {
     /// The × that takes it out, by the command as the rule has it.
     pub fn remove(&self, command: &str) -> String {
-        (self.remove)(command)
+        crate::js::Whole::whole((self.remove)(command))
     }
 
     /// A rule for the whole line as the rule has it, `exactly` before its command.
     pub fn whole(&self, exactly: &str, command: &str) -> String {
-        (self.whole)(exactly, command)
+        crate::js::Whole::whole((self.whole)(exactly, command))
     }
 }
 
@@ -8637,7 +8637,7 @@ impl NewCommandHintText {
     pub fn holds<T>(&self, command: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.holds)(slots.put(command));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -8675,21 +8675,21 @@ impl CoAuthorText {
     pub fn committed<T>(&self, author: T, althar: Option<T>, when: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.committed)(slots.put(author), althar.map(|item| slots.put(item)), when);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// Under the commit: what a pull request ends with while it is on, around the line it ends with.
     pub fn opened<T>(&self, line: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.opened)(slots.put(line));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The line Althar ends a pull request with, around its linked name.
     pub fn opened_by<T>(&self, althar: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.opened_by)(slots.put(althar));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -8712,22 +8712,22 @@ pub struct NamingRuleText {
 impl NamingRuleText {
     /// What a pattern makes: `Makes feature/DEV-42-fix-login`.
     pub fn example(&self, name: &str) -> String {
-        (self.example)(name)
+        crate::js::Whole::whole((self.example)(name))
     }
 
     /// Where the repository's pattern comes from.
     pub fn found(&self, from: &str, pattern: &str) -> String {
-        (self.found)(from, pattern)
+        crate::js::Whole::whole((self.found)(from, pattern))
     }
 
     /// A repository whose docs say nothing: Althar's own pattern.
     pub fn none(&self, pattern: &str) -> String {
-        (self.none)(pattern)
+        crate::js::Whole::whole((self.none)(pattern))
     }
 
     /// Either of those, with `overridden` after it.
     pub fn with_overridden(&self, line: &str, overridden: &str) -> String {
-        (self.with_overridden)(line, overridden)
+        crate::js::Whole::whole((self.with_overridden)(line, overridden))
     }
 }
 
@@ -8741,7 +8741,7 @@ pub struct TemplateSourcesText {
 }
 impl TemplateSourcesText {
     pub fn found(&self, path: &str) -> String {
-        (self.found)(path)
+        crate::js::Whole::whole((self.found)(path))
     }
 }
 
@@ -8762,12 +8762,12 @@ pub struct InstructionsText {
 impl InstructionsText {
     /// How long they may be, in characters, as a number says it.
     pub fn most(&self, n: &str) -> String {
-        (self.most)(n)
+        crate::js::Whole::whole((self.most)(n))
     }
 
     /// Close to how long they may be: how many characters are left.
     pub fn left(&self, n: f64) -> String {
-        (self.left)(n)
+        crate::js::Whole::whole((self.left)(n))
     }
 }
 
@@ -8784,7 +8784,7 @@ pub struct PlansAndReviewsText {
 impl PlansAndReviewsText {
     /// Offers the default, named.
     pub fn reset(&self, label: &str) -> String {
-        (self.reset)(label)
+        crate::js::Whole::whole((self.reset)(label))
     }
 }
 
@@ -8797,11 +8797,11 @@ pub struct KitSetupPlansAndReviewsCountdown {
 }
 impl KitSetupPlansAndReviewsCountdown {
     pub fn note(&self, seconds: f64) -> String {
-        (self.note)(seconds)
+        crate::js::Whole::whole((self.note)(seconds))
     }
 
     pub fn label(&self, seconds: f64) -> String {
-        (self.label)(seconds)
+        crate::js::Whole::whole((self.label)(seconds))
     }
 }
 
@@ -8814,7 +8814,7 @@ pub struct KitSetupPlansAndReviewsRounds {
 }
 impl KitSetupPlansAndReviewsRounds {
     pub fn label(&self, rounds: f64) -> String {
-        (self.label)(rounds)
+        crate::js::Whole::whole((self.label)(rounds))
     }
 }
 
@@ -8827,11 +8827,11 @@ pub struct KitSetupPlansAndReviewsRoundsOut {
 }
 impl KitSetupPlansAndReviewsRoundsOut {
     pub fn note(&self, choice: &str) -> String {
-        (self.note)(choice)
+        crate::js::Whole::whole((self.note)(choice))
     }
 
     pub fn label(&self, choice: &str) -> String {
-        (self.label)(choice)
+        crate::js::Whole::whole((self.label)(choice))
     }
 }
 
@@ -8863,7 +8863,7 @@ pub struct UpstreamOfferText {
 }
 impl UpstreamOfferText {
     pub fn what(&self, upstream: &str) -> String {
-        (self.what)(upstream)
+        crate::js::Whole::whole((self.what)(upstream))
     }
 }
 
@@ -8892,37 +8892,37 @@ pub struct ToolWordsText {
 impl ToolWordsText {
     /// Who gets it, in a few words: Leads and reviewers only; nothing where every role does.
     pub fn who_gets(&self, roles: &[&str]) -> String {
-        (self.who_gets)(roles)
+        crate::js::Whole::whole((self.who_gets)(roles))
     }
 
     /// Where it isn't given, from the projects pressed out and those left in: not in fnt, only in ledger; nothing where every project gets it.
     pub fn r#where(&self, off: &[&str], on: &[&str]) -> String {
-        (self.r#where)(off, on)
+        crate::js::Whole::whole((self.r#where)(off, on))
     }
 
     /// Who gets it and where, on one line.
     pub fn reach(&self, who: &str, r#where: &str) -> String {
-        (self.reach)(who, r#where)
+        crate::js::Whole::whole((self.reach)(who, r#where))
     }
 
     /// A role's switch, for a screen reader: Leads get linear.
     pub fn role_gets(&self, role: &str, name: &str) -> String {
-        (self.role_gets)(role, name)
+        crate::js::Whole::whole((self.role_gets)(role, name))
     }
 
     /// The projects' marks, as a group.
     pub fn projects_for(&self, name: &str) -> String {
-        (self.projects_for)(name)
+        crate::js::Whole::whole((self.projects_for)(name))
     }
 
     /// Names in a sentence: Codex and OpenCode.
     pub fn and(&self, names: &[&str]) -> String {
-        (self.and)(names)
+        crate::js::Whole::whole((self.and)(names))
     }
 
     /// The group of a repository's own.
     pub fn in_repository(&self, project: &str) -> String {
-        (self.in_repository)(project)
+        crate::js::Whole::whole((self.in_repository)(project))
     }
 }
 
@@ -8973,33 +8973,33 @@ pub struct ServerTilesText {
 }
 impl ServerTilesText {
     pub fn two_ways(&self, agent: &str) -> String {
-        (self.two_ways)(agent)
+        crate::js::Whole::whole((self.two_ways)(agent))
     }
 
     /// Who isn't signed in: all of those that run it, or some.
     pub fn not_signed_in(&self, agents: &[&str], all: bool) -> String {
-        (self.not_signed_in)(agents, all)
+        crate::js::Whole::whole((self.not_signed_in)(agents, all))
     }
 
     /// A starter tile, for a screen reader: Add github.
     pub fn add_starter(&self, name: &str) -> String {
-        (self.add_starter)(name)
+        crate::js::Whole::whole((self.add_starter)(name))
     }
 
     pub fn copied(&self, name: &str, from: &str, to: &str) -> String {
-        (self.copied)(name, from, to)
+        crate::js::Whole::whole((self.copied)(name, from, to))
     }
 
     pub fn took_out(&self, name: &str, from: &str) -> String {
-        (self.took_out)(name, from)
+        crate::js::Whole::whole((self.took_out)(name, from))
     }
 
     pub fn adds(&self, names: &str) -> String {
-        (self.adds)(names)
+        crate::js::Whole::whole((self.adds)(names))
     }
 
     pub fn off_what(&self, n: f64) -> String {
-        (self.off_what)(n)
+        crate::js::Whole::whole((self.off_what)(n))
     }
 }
 
@@ -9037,38 +9037,38 @@ pub struct ServerSheetText {
 }
 impl ServerSheetText {
     pub fn tools(&self, n: f64) -> String {
-        (self.tools)(n)
+        crate::js::Whole::whole((self.tools)(n))
     }
 
     /// Why it failed, said by an agent.
     pub fn failed_in(&self, agent: &str, why: &str) -> String {
-        (self.failed_in)(agent, why)
+        crate::js::Whole::whole((self.failed_in)(agent, why))
     }
 
     /// The file's actions, for a screen reader, with the agent named.
     pub fn take_out_of(&self, name: &str, agent: &str) -> String {
-        (self.take_out_of)(name, agent)
+        crate::js::Whole::whole((self.take_out_of)(name, agent))
     }
 
     pub fn put_back_in(&self, name: &str, agent: &str) -> String {
-        (self.put_back_in)(name, agent)
+        crate::js::Whole::whole((self.put_back_in)(name, agent))
     }
 
     pub fn use_this_way_of(&self, agent: &str) -> String {
-        (self.use_this_way_of)(agent)
+        crate::js::Whole::whole((self.use_this_way_of)(agent))
     }
 
     /// A Sign in button's whole name: Sign in to linear in Codex.
     pub fn sign_in_to(&self, name: &str, agent: &str) -> String {
-        (self.sign_in_to)(name, agent)
+        crate::js::Whole::whole((self.sign_in_to)(name, agent))
     }
 
     pub fn remove_title(&self, name: &str) -> String {
-        (self.remove_title)(name)
+        crate::js::Whole::whole((self.remove_title)(name))
     }
 
     pub fn remove_from(&self, agents: &str) -> String {
-        (self.remove_from)(agents)
+        crate::js::Whole::whole((self.remove_from)(agents))
     }
 }
 
@@ -9134,23 +9134,23 @@ pub struct AddServerDialogText {
 impl AddServerDialogText {
     /// The name and value fields of a row, and its removal, for a screen reader.
     pub fn pair_name_of(&self, at: f64) -> String {
-        (self.pair_name_of)(at)
+        crate::js::Whole::whole((self.pair_name_of)(at))
     }
 
     pub fn pair_value_of(&self, at: f64) -> String {
-        (self.pair_value_of)(at)
+        crate::js::Whole::whole((self.pair_value_of)(at))
     }
 
     pub fn remove_pair(&self, at: f64) -> String {
-        (self.remove_pair)(at)
+        crate::js::Whole::whole((self.remove_pair)(at))
     }
 
     pub fn every_agent(&self, agents: &str) -> String {
-        (self.every_agent)(agents)
+        crate::js::Whole::whole((self.every_agent)(agents))
     }
 
     pub fn taken(&self, name: &str) -> String {
-        (self.taken)(name)
+        crate::js::Whole::whole((self.taken)(name))
     }
 }
 
@@ -9175,7 +9175,7 @@ pub struct SkillSheetText {
 }
 impl SkillSheetText {
     pub fn remove_title(&self, name: &str) -> String {
-        (self.remove_title)(name)
+        crate::js::Whole::whole((self.remove_title)(name))
     }
 }
 
@@ -9199,7 +9199,7 @@ pub struct SkillTilesText {
 }
 impl SkillTilesText {
     pub fn off_what(&self, n: f64) -> String {
-        (self.off_what)(n)
+        crate::js::Whole::whole((self.off_what)(n))
     }
 }
 
@@ -9251,11 +9251,11 @@ pub struct SkillReviewText {
 impl SkillReviewText {
     /// A file's size: 512 B, 3.4 KB.
     pub fn size(&self, bytes: f64) -> String {
-        (self.size)(bytes)
+        crate::js::Whole::whole((self.size)(bytes))
     }
 
     pub fn replace(&self, from: &str) -> String {
-        (self.replace)(from)
+        crate::js::Whole::whole((self.replace)(from))
     }
 }
 
@@ -9282,12 +9282,12 @@ pub struct OtherToolsText {
 impl OtherToolsText {
     /// The chevron's name: what's in a tool.
     pub fn inside(&self, tool: &str) -> String {
-        (self.inside)(tool)
+        crate::js::Whole::whole((self.inside)(tool))
     }
 
     /// Part of a tool picked.
     pub fn some_of(&self, picked: f64, of: f64) -> String {
-        (self.some_of)(picked, of)
+        crate::js::Whole::whole((self.some_of)(picked, of))
     }
 }
 
@@ -9316,7 +9316,7 @@ pub struct ConnectPermsText {
 impl ConnectPermsText {
     /// The press that shows them, where they are folded away.
     pub fn see(&self, count: f64) -> String {
-        (self.see)(count)
+        crate::js::Whole::whole((self.see)(count))
     }
 }
 
@@ -9330,7 +9330,7 @@ pub struct ConnectClipText {
 }
 impl ConnectClipText {
     pub fn seen(&self, what: &str) -> String {
-        (self.seen)(what)
+        crate::js::Whole::whole((self.seen)(what))
     }
 }
 
@@ -9359,7 +9359,7 @@ pub struct ConnectCardText {
 impl ConnectCardText {
     /// The pager, read out: Step 2 of 3.
     pub fn step(&self, at: f64, of: f64) -> String {
-        (self.step)(at, of)
+        crate::js::Whole::whole((self.step)(at, of))
     }
 }
 
@@ -9380,22 +9380,22 @@ pub struct ConnectionsText {
 }
 impl ConnectionsText {
     pub fn signed_in_as(&self, account: &str) -> String {
-        (self.signed_in_as)(account)
+        crate::js::Whole::whole((self.signed_in_as)(account))
     }
 
     /// Another of the service's own workspaces, named with it, so it isn't read as Althar's: Add another Linear workspace.
     pub fn add_workspace(&self, service: &str) -> String {
-        (self.add_workspace)(service)
+        crate::js::Whole::whole((self.add_workspace)(service))
     }
 
     /// Disconnect's name for a screen reader, saying which it disconnects: Disconnect Blushh.
     pub fn disconnect_one(&self, which: &str) -> String {
-        (self.disconnect_one)(which)
+        crate::js::Whole::whole((self.disconnect_one)(which))
     }
 
     /// Sign in again's, the same way: Sign in again to Blushh.
     pub fn sign_in_again_to(&self, which: &str) -> String {
-        (self.sign_in_again_to)(which)
+        crate::js::Whole::whole((self.sign_in_again_to)(which))
     }
 }
 
@@ -9425,12 +9425,12 @@ pub struct FirstConnectionsText {
 impl FirstConnectionsText {
     /// Its host's sign-in may not push to these: GitHub can’t push to acme/api.
     pub fn cant_push(&self, names: &[&str]) -> String {
-        (self.cant_push)(names)
+        crate::js::Whole::whole((self.cant_push)(names))
     }
 
     /// The services behind a menu, by name: Linear, Jira or Trello.
     pub fn either(&self, names: &[&str]) -> String {
-        (self.either)(names)
+        crate::js::Whole::whole((self.either)(names))
     }
 }
 
@@ -9465,24 +9465,24 @@ pub struct KitSetupPairPhone {
 }
 impl KitSetupPairPhone {
     pub fn let_in(&self, home: &str) -> String {
-        (self.let_in)(home)
+        crate::js::Whole::whole((self.let_in)(home))
     }
 
     pub fn closed(&self, home: &str) -> String {
-        (self.closed)(home)
+        crate::js::Whole::whole((self.closed)(home))
     }
 
     pub fn paired(&self, phone: &str) -> String {
-        (self.paired)(phone)
+        crate::js::Whole::whole((self.paired)(phone))
     }
 
     pub fn opens(&self, home: &str) -> String {
-        (self.opens)(home)
+        crate::js::Whole::whole((self.opens)(home))
     }
 
     /// The time left, read out: 4:59 left.
     pub fn left(&self, time: &str) -> String {
-        (self.left)(time)
+        crate::js::Whole::whole((self.left)(time))
     }
 }
 
@@ -9503,16 +9503,16 @@ pub struct KitSetupPhoneList {
 }
 impl KitSetupPhoneList {
     pub fn remove_title(&self, phone: &str) -> String {
-        (self.remove_title)(phone)
+        crate::js::Whole::whole((self.remove_title)(phone))
     }
 
     pub fn remove_note(&self, home: &str) -> String {
-        (self.remove_note)(home)
+        crate::js::Whole::whole((self.remove_note)(home))
     }
 
     /// When it paired, in words: 3 Nov, Today.
     pub fn paired(&self, when: &str) -> String {
-        (self.paired)(when)
+        crate::js::Whole::whole((self.paired)(when))
     }
 }
 
@@ -9577,71 +9577,71 @@ pub struct RelayText {
 }
 impl RelayText {
     pub fn title(&self, here: &str) -> String {
-        (self.title)(here)
+        crate::js::Whole::whole((self.title)(here))
     }
 
     pub fn removed(&self, here: &str) -> String {
-        (self.removed)(here)
+        crate::js::Whole::whole((self.removed)(here))
     }
 
     pub fn copied(&self, here: &str) -> String {
-        (self.copied)(here)
+        crate::js::Whole::whole((self.copied)(here))
     }
 
     pub fn copied_safe(&self, here: &str) -> String {
-        (self.copied_safe)(here)
+        crate::js::Whole::whole((self.copied_safe)(here))
     }
 
     pub fn missed(&self, name: &str, when: &str) -> String {
-        (self.missed)(name, when)
+        crate::js::Whole::whole((self.missed)(name, when))
     }
 
     pub fn band_title(&self, here: &str) -> String {
-        (self.band_title)(here)
+        crate::js::Whole::whole((self.band_title)(here))
     }
 
     pub fn band_on(&self, here: &str) -> String {
-        (self.band_on)(here)
+        crate::js::Whole::whole((self.band_on)(here))
     }
 
     pub fn band_stopped(&self, here: &str) -> String {
-        (self.band_stopped)(here)
+        crate::js::Whole::whole((self.band_stopped)(here))
     }
 
     pub fn band_copied(&self, here: &str) -> String {
-        (self.band_copied)(here)
+        crate::js::Whole::whole((self.band_copied)(here))
     }
 
     pub fn offer_out(&self, here: &str) -> String {
-        (self.offer_out)(here)
+        crate::js::Whole::whole((self.offer_out)(here))
     }
 
     pub fn offer_again(&self, here: &str) -> String {
-        (self.offer_again)(here)
+        crate::js::Whole::whole((self.offer_again)(here))
     }
 
     pub fn offer_off(&self, here: &str) -> String {
-        (self.offer_off)(here)
+        crate::js::Whole::whole((self.offer_off)(here))
     }
 
     pub fn offer_copied(&self, here: &str) -> String {
-        (self.offer_copied)(here)
+        crate::js::Whole::whole((self.offer_copied)(here))
     }
 
     pub fn worker_out(&self, here: &str) -> String {
-        (self.worker_out)(here)
+        crate::js::Whole::whole((self.worker_out)(here))
     }
 
     pub fn worker_again(&self, here: &str) -> String {
-        (self.worker_again)(here)
+        crate::js::Whole::whole((self.worker_again)(here))
     }
 
     pub fn worker_off(&self, here: &str) -> String {
-        (self.worker_off)(here)
+        crate::js::Whole::whole((self.worker_off)(here))
     }
 
     pub fn worker_on(&self, here: &str) -> String {
-        (self.worker_on)(here)
+        crate::js::Whole::whole((self.worker_on)(here))
     }
 }
 
@@ -9693,39 +9693,39 @@ pub struct AddWorkerText {
 }
 impl AddWorkerText {
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     pub fn steps(&self, home: &str) -> Vec<String> {
-        (self.steps)(home)
+        crate::js::Whole::whole((self.steps)(home))
     }
 
     pub fn reaching(&self, home: &str) -> String {
-        (self.reaching)(home)
+        crate::js::Whole::whole((self.reaching)(home))
     }
 
     pub fn sent(&self, done: f64, all: f64) -> String {
-        (self.sent)(done, all)
+        crate::js::Whole::whole((self.sent)(done, all))
     }
 
     pub fn downloading(&self, done: f64, all: f64) -> String {
-        (self.downloading)(done, all)
+        crate::js::Whole::whole((self.downloading)(done, all))
     }
 
     pub fn checked(&self, version: &str) -> String {
-        (self.checked)(version)
+        crate::js::Whole::whole((self.checked)(version))
     }
 
     pub fn enrolled(&self, home: &str) -> String {
-        (self.enrolled)(home)
+        crate::js::Whole::whole((self.enrolled)(home))
     }
 
     pub fn is_this_key(&self, name: &str) -> String {
-        (self.is_this_key)(name)
+        crate::js::Whole::whole((self.is_this_key)(name))
     }
 
     pub fn code_note(&self, home: &str) -> String {
-        (self.code_note)(home)
+        crate::js::Whole::whole((self.code_note)(home))
     }
 }
 
@@ -9767,12 +9767,12 @@ pub struct WorkerUpdateText {
 }
 impl WorkerUpdateText {
     pub fn out(&self, version: &str) -> String {
-        (self.out)(version)
+        crate::js::Whole::whole((self.out)(version))
     }
 
     /// Whole sentences, one after another, on one line.
     pub fn sentences(&self, all: &[&str]) -> String {
-        (self.sentences)(all)
+        crate::js::Whole::whole((self.sentences)(all))
     }
 }
 
@@ -9788,27 +9788,27 @@ pub struct KitSetupWorkerUpdateShort {
 }
 impl KitSetupWorkerUpdateShort {
     pub fn done(&self, to: &str) -> String {
-        (self.done)(to)
+        crate::js::Whole::whole((self.done)(to))
     }
 
     pub fn failed(&self, to: &str) -> String {
-        (self.failed)(to)
+        crate::js::Whole::whole((self.failed)(to))
     }
 
     pub fn offer(&self, to: &str) -> String {
-        (self.offer)(to)
+        crate::js::Whole::whole((self.offer)(to))
     }
 
     pub fn by_itself(&self, to: &str) -> String {
-        (self.by_itself)(to)
+        crate::js::Whole::whole((self.by_itself)(to))
     }
 
     pub fn after_task(&self, to: &str) -> String {
-        (self.after_task)(to)
+        crate::js::Whole::whole((self.after_task)(to))
     }
 
     pub fn when_online(&self, to: &str) -> String {
-        (self.when_online)(to)
+        crate::js::Whole::whole((self.when_online)(to))
     }
 }
 
@@ -9820,11 +9820,11 @@ pub struct KitSetupWorkerUpdateStep {
 }
 impl KitSetupWorkerUpdateStep {
     pub fn starting(&self, to: &str) -> String {
-        (self.starting)(to)
+        crate::js::Whole::whole((self.starting)(to))
     }
 
     pub fn restarting(&self, name: &str) -> String {
-        (self.restarting)(name)
+        crate::js::Whole::whole((self.restarting)(name))
     }
 }
 
@@ -9836,11 +9836,11 @@ pub struct KitSetupWorkerUpdateOffer {
 }
 impl KitSetupWorkerUpdateOffer {
     pub fn one(&self, name: &str, to: &str) -> String {
-        (self.one)(name, to)
+        crate::js::Whole::whole((self.one)(name, to))
     }
 
     pub fn many(&self, count: f64, to: &str) -> String {
-        (self.many)(count, to)
+        crate::js::Whole::whole((self.many)(count, to))
     }
 }
 
@@ -9853,16 +9853,16 @@ pub struct KitSetupWorkerUpdateOfferLine {
 }
 impl KitSetupWorkerUpdateOfferLine {
     pub fn free(&self, from: Option<&str>) -> String {
-        (self.free)(from)
+        crate::js::Whole::whole((self.free)(from))
     }
 
     /// At work on these tasks, by title: it updates once they're done.
     pub fn at_work(&self, tasks: &[&str]) -> String {
-        (self.at_work)(tasks)
+        crate::js::Whole::whole((self.at_work)(tasks))
     }
 
     pub fn many(&self, at_work: f64) -> String {
-        (self.many)(at_work)
+        crate::js::Whole::whole((self.many)(at_work))
     }
 }
 
@@ -9875,11 +9875,11 @@ pub struct KitSetupWorkerUpdateByItself {
 }
 impl KitSetupWorkerUpdateByItself {
     pub fn one(&self, name: &str, to: &str) -> String {
-        (self.one)(name, to)
+        crate::js::Whole::whole((self.one)(name, to))
     }
 
     pub fn also(&self, count: f64) -> String {
-        (self.also)(count)
+        crate::js::Whole::whole((self.also)(count))
     }
 }
 
@@ -9909,35 +9909,35 @@ pub struct KitSetupWorkerUpdateAfterTask {
 }
 impl KitSetupWorkerUpdateAfterTask {
     pub fn one(&self, name: &str) -> String {
-        (self.one)(name)
+        crate::js::Whole::whole((self.one)(name))
     }
 
     /// Asked, and not yet told, with no task of its home's at work there: it's told once nothing runs on it.
     pub fn asking(&self, name: &str) -> String {
-        (self.asking)(name)
+        crate::js::Whole::whole((self.asking)(name))
     }
 
     /// It said something still runs on it that is none of its home's tasks: Update anyway stops it.
     pub fn free(&self, name: &str) -> String {
-        (self.free)(name)
+        crate::js::Whole::whole((self.free)(name))
     }
 
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 
     pub fn line(&self, tasks: &[&str]) -> String {
-        (self.line)(tasks)
+        crate::js::Whole::whole((self.line)(tasks))
     }
 
     /// It waits for what the person runs in these tasks' folders there: theirs to stop.
     pub fn commands(&self, tasks: &[&str]) -> String {
-        (self.commands)(tasks)
+        crate::js::Whole::whole((self.commands)(tasks))
     }
 
     /// It waits for these tasks' last work there to come back: each task says why it hasn't.
     pub fn unsent(&self, tasks: &[&str]) -> String {
-        (self.unsent)(tasks)
+        crate::js::Whole::whole((self.unsent)(tasks))
     }
 }
 
@@ -9950,11 +9950,11 @@ pub struct KitSetupWorkerUpdateWhenOnline {
 }
 impl KitSetupWorkerUpdateWhenOnline {
     pub fn one(&self, name: &str) -> String {
-        (self.one)(name)
+        crate::js::Whole::whole((self.one)(name))
     }
 
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 }
 
@@ -9967,15 +9967,15 @@ pub struct KitSetupWorkerUpdateRunning {
 }
 impl KitSetupWorkerUpdateRunning {
     pub fn one(&self, name: &str) -> String {
-        (self.one)(name)
+        crate::js::Whole::whole((self.one)(name))
     }
 
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 
     pub fn of(&self, done: f64, all: f64) -> String {
-        (self.of)(done, all)
+        crate::js::Whole::whole((self.of)(done, all))
     }
 }
 
@@ -9988,11 +9988,11 @@ pub struct KitSetupWorkerUpdateDone {
 }
 impl KitSetupWorkerUpdateDone {
     pub fn one(&self, name: &str, version: &str) -> String {
-        (self.one)(name, version)
+        crate::js::Whole::whole((self.one)(name, version))
     }
 
     pub fn many(&self, version: &str) -> String {
-        (self.many)(version)
+        crate::js::Whole::whole((self.many)(version))
     }
 }
 
@@ -10005,11 +10005,11 @@ pub struct KitSetupWorkerUpdateFailed {
 }
 impl KitSetupWorkerUpdateFailed {
     pub fn one(&self, name: &str) -> String {
-        (self.one)(name)
+        crate::js::Whole::whole((self.one)(name))
     }
 
     pub fn many(&self, count: f64) -> String {
-        (self.many)(count)
+        crate::js::Whole::whole((self.many)(count))
     }
 }
 
@@ -10023,19 +10023,19 @@ pub struct KitSetupWorkerUpdateRest {
 }
 impl KitSetupWorkerUpdateRest {
     pub fn on(&self, count: f64, version: &str) -> String {
-        (self.on)(count, version)
+        crate::js::Whole::whole((self.on)(count, version))
     }
 
     pub fn after_task(&self, count: f64) -> String {
-        (self.after_task)(count)
+        crate::js::Whole::whole((self.after_task)(count))
     }
 
     pub fn when_online(&self, count: f64) -> String {
-        (self.when_online)(count)
+        crate::js::Whole::whole((self.when_online)(count))
     }
 
     pub fn failed(&self, names: &[&str]) -> String {
-        (self.failed)(names)
+        crate::js::Whole::whole((self.failed)(names))
     }
 }
 
@@ -10048,7 +10048,7 @@ pub struct KitSetupWorkerUpdateByHand {
 }
 impl KitSetupWorkerUpdateByHand {
     pub fn one(&self, name: &str) -> String {
-        (self.one)(name)
+        crate::js::Whole::whole((self.one)(name))
     }
 }
 
@@ -10143,7 +10143,7 @@ pub struct ComputersText {
 impl ComputersText {
     /// Under where a worker stands: how busy it is against its number, or what is off.
     pub fn state_line(&self, worker: &Worker<'_>) -> String {
-        (self.state_line)(worker)
+        crate::js::Whole::whole((self.state_line)(worker))
     }
 
     /// Its Agents at once, as the workspace's is, said of it.
@@ -10153,52 +10153,52 @@ impl ComputersText {
 
     /// A repository it can't fetch, from where; what signs its git in there; and that it checks again by itself.
     pub fn cant_fetch(&self, repository: &str, host: Option<&str>) -> String {
-        (self.cant_fetch)(repository, host)
+        crate::js::Whole::whole((self.cant_fetch)(repository, host))
     }
 
     /// The projects it works on, by name, in a line.
     pub fn project_names(&self, names: &[&str]) -> String {
-        (self.project_names)(names)
+        crate::js::Whole::whole((self.project_names)(names))
     }
 
     pub fn provider_sign_in(&self, names: &[&str]) -> String {
-        (self.provider_sign_in)(names)
+        crate::js::Whole::whole((self.provider_sign_in)(names))
     }
 
     /// How many of the workspace's workers are connected.
     pub fn connected(&self, connected: f64, all: f64) -> String {
-        (self.connected)(connected, all)
+        crate::js::Whole::whole((self.connected)(connected, all))
     }
 
     pub fn remove(&self, name: &str) -> String {
-        (self.remove)(name)
+        crate::js::Whole::whole((self.remove)(name))
     }
 
     /// Where this connection can't take workers out, as a window on a device paired over the network can't: who can.
     pub fn remove_elsewhere(&self, home: &str) -> String {
-        (self.remove_elsewhere)(home)
+        crate::js::Whole::whole((self.remove_elsewhere)(home))
     }
 
     pub fn remove_title(&self, name: &str) -> String {
-        (self.remove_title)(name)
+        crate::js::Whole::whole((self.remove_title)(name))
     }
 
     pub fn remove_note(&self, home: &str) -> String {
-        (self.remove_note)(home)
+        crate::js::Whole::whole((self.remove_note)(home))
     }
 
     /// For a worker its home set up: it takes itself off its computer.
     pub fn remove_off(&self, home: &str) -> String {
-        (self.remove_off)(home)
+        crate::js::Whole::whole((self.remove_off)(home))
     }
 
     /// For one of those offline now: when it does, and the line that does it there now.
     pub fn remove_offline(&self, home: &str) -> String {
-        (self.remove_offline)(home)
+        crate::js::Whole::whole((self.remove_offline)(home))
     }
 
     pub fn add_title(&self, home: &str) -> String {
-        (self.add_title)(home)
+        crate::js::Whole::whole((self.add_title)(home))
     }
 }
 
@@ -10248,11 +10248,11 @@ pub struct KitSetupComputersSignInSteps {
 }
 impl KitSetupComputersSignInSteps {
     pub fn code(&self, page: &str) -> String {
-        (self.code)(page)
+        crate::js::Whole::whole((self.code)(page))
     }
 
     pub fn percent(&self, percent: f64) -> String {
-        (self.percent)(percent)
+        crate::js::Whole::whole((self.percent)(percent))
     }
 }
 
@@ -10307,48 +10307,48 @@ pub struct CloudText {
 }
 impl CloudText {
     pub fn takes(&self, auto: bool) -> String {
-        (self.takes)(auto)
+        crate::js::Whole::whole((self.takes)(auto))
     }
 
     /// The days' chart, read out: its name, then the month's spend.
     pub fn daily_label(&self, name: &str, spend: &str) -> String {
-        (self.daily_label)(name, spend)
+        crate::js::Whole::whole((self.daily_label)(name, spend))
     }
 
     pub fn resets(&self, month: &Month<'_>) -> String {
-        (self.resets)(month)
+        crate::js::Whole::whole((self.resets)(month))
     }
 
     /// Under the switch, as it stands: what happens to a task that would wait.
     pub fn auto_note(&self, on: bool) -> String {
-        (self.auto_note)(on)
+        crate::js::Whole::whole((self.auto_note)(on))
     }
 
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     pub fn pace(&self, dollars: &str) -> String {
-        (self.pace)(dollars)
+        crate::js::Whole::whole((self.pace)(dollars))
     }
 
     pub fn limit_by(&self, day: f64, month: &str) -> String {
-        (self.limit_by)(day, month)
+        crate::js::Whole::whole((self.limit_by)(day, month))
     }
 
     /// A sum in US dollars, its figure already written: 4, 0.42.
     pub fn dollars(&self, figure: &str) -> String {
-        (self.dollars)(figure)
+        crate::js::Whole::whole((self.dollars)(figure))
     }
 
     /// The month's spend against its limit.
     pub fn spent_of(&self, spent: &str, limit: &str) -> String {
-        (self.spent_of)(spent, limit)
+        crate::js::Whole::whole((self.spent_of)(spent, limit))
     }
 
     /// How many hours, short: 12 h.
     pub fn hours_figure(&self, hours: f64) -> String {
-        (self.hours_figure)(hours)
+        crate::js::Whole::whole((self.hours_figure)(hours))
     }
 }
 
@@ -10401,11 +10401,11 @@ pub struct KitSetupAgentCatalog {
 impl KitSetupAgentCatalog {
     /// Why a check failed, by the command it is about.
     pub fn reason(&self, name: &str, reason: &str) -> String {
-        (self.reason)(name, reason)
+        crate::js::Whole::whole((self.reason)(name, reason))
     }
 
     pub fn connect_title(&self, name: &str) -> String {
-        (self.connect_title)(name)
+        crate::js::Whole::whole((self.connect_title)(name))
     }
 }
 
@@ -10441,11 +10441,11 @@ pub struct KitSetupCatalogPicker {
 }
 impl KitSetupCatalogPicker {
     pub fn connect(&self, name: &str) -> String {
-        (self.connect)(name)
+        crate::js::Whole::whole((self.connect)(name))
     }
 
     pub fn no_match(&self, query: &str) -> String {
-        (self.no_match)(query)
+        crate::js::Whole::whole((self.no_match)(query))
     }
 }
 
@@ -10468,35 +10468,35 @@ pub struct AgentInstallText {
 }
 impl AgentInstallText {
     pub fn missing(&self, name: &str, here: &str) -> String {
-        (self.missing)(name, here)
+        crate::js::Whole::whole((self.missing)(name, here))
     }
 
     pub fn can(&self, name: &str, size: &str) -> String {
-        (self.can)(name, size)
+        crate::js::Whole::whole((self.can)(name, size))
     }
 
     pub fn can_pinned(&self, name: &str, size: &str, pinned: &Pinned<'_>) -> String {
-        (self.can_pinned)(name, size, pinned)
+        crate::js::Whole::whole((self.can_pinned)(name, size, pinned))
     }
 
     pub fn cannot(&self, name: &str) -> String {
-        (self.cannot)(name)
+        crate::js::Whole::whole((self.cannot)(name))
     }
 
     pub fn no_build(&self, name: &str, here: &str) -> String {
-        (self.no_build)(name, here)
+        crate::js::Whole::whole((self.no_build)(name, here))
     }
 
     pub fn not_here(&self, name: &str) -> String {
-        (self.not_here)(name)
+        crate::js::Whole::whole((self.not_here)(name))
     }
 
     pub fn download(&self, name: &str) -> String {
-        (self.download)(name)
+        crate::js::Whole::whole((self.download)(name))
     }
 
     pub fn downloading(&self, name: &str, size: &str) -> String {
-        (self.downloading)(name, size)
+        crate::js::Whole::whole((self.downloading)(name, size))
     }
 }
 
@@ -10517,34 +10517,34 @@ pub struct AgentsAwayText {
 }
 impl AgentsAwayText {
     pub fn title(&self, here: &str) -> String {
-        (self.title)(here)
+        crate::js::Whole::whole((self.title)(here))
     }
 
     /// The list, read out.
     pub fn label(&self, here: &str) -> String {
-        (self.label)(here)
+        crate::js::Whole::whole((self.label)(here))
     }
 
     /// A tile's download, read out: Download OpenCode, 45 MB.
     pub fn download_named(&self, name: &str, size: &str) -> String {
-        (self.download_named)(name, size)
+        crate::js::Whole::whole((self.download_named)(name, size))
     }
 
     /// Where a download comes from, on its button's tooltip: a release's latest on GitHub, or one version its maker publishes.
     pub fn download_from(&self, pinned: Option<&Pinned<'_>>) -> String {
-        (self.download_from)(pinned)
+        crate::js::Whole::whole((self.download_from)(pinned))
     }
 
     pub fn downloading(&self, size: &str) -> String {
-        (self.downloading)(size)
+        crate::js::Whole::whole((self.downloading)(size))
     }
 
     pub fn install_named(&self, name: &str) -> String {
-        (self.install_named)(name)
+        crate::js::Whole::whole((self.install_named)(name))
     }
 
     pub fn try_again_named(&self, name: &str, size: &str) -> String {
-        (self.try_again_named)(name, size)
+        crate::js::Whole::whole((self.try_again_named)(name, size))
     }
 }
 
@@ -10571,12 +10571,12 @@ pub struct AgentTabPanelText {
 impl AgentTabPanelText {
     /// The switch's name, for a screen reader: Use OpenCode.
     pub fn r#use(&self, agent: &str) -> String {
-        (self.r#use)(agent)
+        crate::js::Whole::whole((self.r#use)(agent))
     }
 
     /// Under its head while it is off: what that means for its work.
     pub fn off(&self, agent: &str) -> String {
-        (self.off)(agent)
+        crate::js::Whole::whole((self.off)(agent))
     }
 }
 
@@ -10603,11 +10603,11 @@ pub struct ModelSwitchesText {
 }
 impl ModelSwitchesText {
     pub fn count(&self, on: f64, all: f64) -> String {
-        (self.count)(on, all)
+        crate::js::Whole::whole((self.count)(on, all))
     }
 
     pub fn list(&self, agent: &str) -> String {
-        (self.list)(agent)
+        crate::js::Whole::whole((self.list)(agent))
     }
 }
 
@@ -10640,43 +10640,43 @@ pub struct RuntimesText {
 }
 impl RuntimesText {
     pub fn signing_in(&self, name: &str) -> String {
-        (self.signing_in)(name)
+        crate::js::Whole::whole((self.signing_in)(name))
     }
 
     pub fn waiting(&self, n: f64) -> String {
-        (self.waiting)(n)
+        crate::js::Whole::whole((self.waiting)(n))
     }
 
     pub fn out_of_usage(&self, resets: &str) -> String {
-        (self.out_of_usage)(resets)
+        crate::js::Whole::whole((self.out_of_usage)(resets))
     }
 
     pub fn moves_to(&self, to: &str) -> String {
-        (self.moves_to)(to)
+        crate::js::Whole::whole((self.moves_to)(to))
     }
 
     pub fn missing(&self, here: &str) -> String {
-        (self.missing)(here)
+        crate::js::Whole::whole((self.missing)(here))
     }
 
     pub fn no_build(&self, here: &str) -> String {
-        (self.no_build)(here)
+        crate::js::Whole::whole((self.no_build)(here))
     }
 
     pub fn outdated(&self, version: &str, needs: &str) -> String {
-        (self.outdated)(version, needs)
+        crate::js::Whole::whole((self.outdated)(version, needs))
     }
 
     pub fn download_note(&self, name: &str, size: &str) -> String {
-        (self.download_note)(name, size)
+        crate::js::Whole::whole((self.download_note)(name, size))
     }
 
     pub fn pinned_note(&self, name: &str, size: &str, pinned: &Pinned<'_>) -> String {
-        (self.pinned_note)(name, size, pinned)
+        crate::js::Whole::whole((self.pinned_note)(name, size, pinned))
     }
 
     pub fn installing(&self, name: &str, size: &str) -> String {
-        (self.installing)(name, size)
+        crate::js::Whole::whole((self.installing)(name, size))
     }
 }
 
@@ -10723,53 +10723,53 @@ pub struct AccountsText {
 }
 impl AccountsText {
     pub fn label(&self, agent: &str) -> String {
-        (self.label)(agent)
+        crate::js::Whole::whole((self.label)(agent))
     }
 
     pub fn out(&self, back: &str) -> String {
-        (self.out)(back)
+        crate::js::Whole::whole((self.out)(back))
     }
 
     /// When its sign-in ends, at the latest: the date its agent gives.
     pub fn ends(&self, at: &str) -> String {
-        (self.ends)(at)
+        crate::js::Whole::whole((self.ends)(at))
     }
 
     /// What signing the usual folder's account in again does: the agent's own command, which reads the same folder, follows.
     pub fn sign_in_again_usual(&self, agent: &str) -> String {
-        (self.sign_in_again_usual)(agent)
+        crate::js::Whole::whole((self.sign_in_again_usual)(agent))
     }
 
     /// What signing the usual folder's account out does: the agent's own command is signed out with it.
     pub fn sign_out_usual(&self, agent: &str) -> String {
-        (self.sign_out_usual)(agent)
+        crate::js::Whole::whole((self.sign_out_usual)(agent))
     }
 
     /// A provider within the agent that refused its sign-in, as the button that signs it in.
     pub fn provider_sign_in(&self, provider: &str) -> String {
-        (self.provider_sign_in)(provider)
+        crate::js::Whole::whole((self.provider_sign_in)(provider))
     }
 
     /// The same, where no sign-in can start from here.
     pub fn provider_out(&self, provider: &str) -> String {
-        (self.provider_out)(provider)
+        crate::js::Whole::whole((self.provider_out)(provider))
     }
 
     pub fn more(&self, name: &str) -> String {
-        (self.more)(name)
+        crate::js::Whole::whole((self.more)(name))
     }
 
     pub fn remove_usual(&self, agent: &str) -> String {
-        (self.remove_usual)(agent)
+        crate::js::Whole::whole((self.remove_usual)(agent))
     }
 
     /// In the removed one's place, for a moment: which, and the way to take it back.
     pub fn removed(&self, name: &str) -> String {
-        (self.removed)(name)
+        crate::js::Whole::whole((self.removed)(name))
     }
 
     pub fn none_line(&self, agent: &str) -> String {
-        (self.none_line)(agent)
+        crate::js::Whole::whole((self.none_line)(agent))
     }
 }
 
@@ -10878,60 +10878,60 @@ pub struct AccountSignInText {
 }
 impl AccountSignInText {
     pub fn signing_in(&self, name: &str) -> String {
-        (self.signing_in)(name)
+        crate::js::Whole::whole((self.signing_in)(name))
     }
 
     pub fn continue_with(&self, plan: &str) -> String {
-        (self.continue_with)(plan)
+        crate::js::Whole::whole((self.continue_with)(plan))
     }
 
     pub fn sign_in_as(&self, who: &str) -> String {
-        (self.sign_in_as)(who)
+        crate::js::Whole::whole((self.sign_in_as)(who))
     }
 
     pub fn key(&self, name: &str) -> String {
-        (self.key)(name)
+        crate::js::Whole::whole((self.key)(name))
     }
 
     pub fn console(&self, name: &str) -> String {
-        (self.console)(name)
+        crate::js::Whole::whole((self.console)(name))
     }
 
     /// A folder on this computer: `here` is what it is called (this Mac, this PC).
     pub fn folder(&self, here: &str) -> String {
-        (self.folder)(here)
+        crate::js::Whole::whole((self.folder)(here))
     }
 
     pub fn holds(&self, who: &str) -> String {
-        (self.holds)(who)
+        crate::js::Whole::whole((self.holds)(who))
     }
 
     pub fn approve_on(&self, host: &str) -> String {
-        (self.approve_on)(host)
+        crate::js::Whole::whole((self.approve_on)(host))
     }
 
     pub fn paste_field(&self, host: &str) -> String {
-        (self.paste_field)(host)
+        crate::js::Whole::whole((self.paste_field)(host))
     }
 
     pub fn enter_at(&self, page: &str) -> String {
-        (self.enter_at)(page)
+        crate::js::Whole::whole((self.enter_at)(page))
     }
 
     pub fn lasts(&self, time: &str) -> String {
-        (self.lasts)(time)
+        crate::js::Whole::whole((self.lasts)(time))
     }
 
     pub fn key_field(&self, name: &str) -> String {
-        (self.key_field)(name)
+        crate::js::Whole::whole((self.key_field)(name))
     }
 
     pub fn checking(&self, agent: &str) -> String {
-        (self.checking)(agent)
+        crate::js::Whole::whole((self.checking)(agent))
     }
 
     pub fn same(&self, name: &str) -> String {
-        (self.same)(name)
+        crate::js::Whole::whole((self.same)(name))
     }
 }
 
@@ -10972,7 +10972,7 @@ pub struct AboutHeaderText {
 }
 impl AboutHeaderText {
     pub fn name(&self, version: &str) -> String {
-        (self.name)(version)
+        crate::js::Whole::whole((self.name)(version))
     }
 }
 
@@ -11000,7 +11000,7 @@ pub struct AppVersionText {
 }
 impl AppVersionText {
     pub fn name(&self, version: &str) -> String {
-        (self.name)(version)
+        crate::js::Whole::whole((self.name)(version))
     }
 }
 
@@ -11056,42 +11056,42 @@ pub struct StorageText {
 impl StorageText {
     /// The size, in bytes, as words: 2.3 GB.
     pub fn size(&self, bytes: f64) -> String {
-        (self.size)(bytes)
+        crate::js::Whole::whole((self.size)(bytes))
     }
 
     /// The walk ran out of time, so the size is a lower bound: at least this much.
     pub fn approximate(&self, size: &str) -> String {
-        (self.approximate)(size)
+        crate::js::Whole::whole((self.approximate)(size))
     }
 
     /// Some entries couldn't be read and are left out of the size.
     pub fn unreadable(&self, count: f64) -> String {
-        (self.unreadable)(count)
+        crate::js::Whole::whole((self.unreadable)(count))
     }
 
     /// Opening the place failed, with what the system said.
     pub fn couldnt_open(&self, why: &str) -> String {
-        (self.couldnt_open)(why)
+        crate::js::Whole::whole((self.couldnt_open)(why))
     }
 
     /// Names a Show button for a screen reader: what it does, then the place.
     pub fn show_label(&self, show: &str, place: &str) -> String {
-        (self.show_label)(show, place)
+        crate::js::Whole::whole((self.show_label)(show, place))
     }
 
     /// A tile's share of all the places: 81%, or under 1%.
     pub fn share(&self, fraction: f64) -> String {
-        (self.share)(fraction)
+        crate::js::Whole::whole((self.share)(fraction))
     }
 
     /// Names a Copy path button: what it does, then the place.
     pub fn copy_path(&self, place: &str) -> String {
-        (self.copy_path)(place)
+        crate::js::Whole::whole((self.copy_path)(place))
     }
 
     /// Names the path, to select, where the clipboard refused it.
     pub fn path_of(&self, place: &str) -> String {
-        (self.path_of)(place)
+        crate::js::Whole::whole((self.path_of)(place))
     }
 }
 
@@ -11226,7 +11226,7 @@ pub struct KitScreensCloudBenefitsPictures {
 }
 impl KitScreensCloudBenefitsPictures {
     pub fn running(&self, n: f64) -> String {
-        (self.running)(n)
+        crate::js::Whole::whole((self.running)(n))
     }
 }
 
@@ -11248,11 +11248,11 @@ pub struct SignInCodeText {
 impl SignInCodeText {
     /// The code, read out a letter at a time.
     pub fn code(&self, code: &str) -> String {
-        (self.code)(code)
+        crate::js::Whole::whole((self.code)(code))
     }
 
     pub fn left(&self, time: &str) -> String {
-        (self.left)(time)
+        crate::js::Whole::whole((self.left)(time))
     }
 }
 
@@ -11295,16 +11295,16 @@ pub struct KitScreensWelcomeDemo {
 impl KitScreensWelcomeDemo {
     /// How long a step has taken, in its corner.
     pub fn minutes(&self, n: f64) -> String {
-        (self.minutes)(n)
+        crate::js::Whole::whole((self.minutes)(n))
     }
 
     /// What came of a step.
     pub fn findings(&self, n: f64) -> String {
-        (self.findings)(n)
+        crate::js::Whole::whole((self.findings)(n))
     }
 
     pub fn settled(&self, fixed: f64, kept: f64) -> String {
-        (self.settled)(fixed, kept)
+        crate::js::Whole::whole((self.settled)(fixed, kept))
     }
 }
 
@@ -11390,7 +11390,7 @@ pub struct ApiVersionMismatchText {
 impl ApiVersionMismatchText {
     /// Names both versions.
     pub fn versions(&self, window: Option<f64>, runtime: f64) -> String {
-        (self.versions)(window, runtime)
+        crate::js::Whole::whole((self.versions)(window, runtime))
     }
 }
 
@@ -11450,7 +11450,7 @@ pub struct HomeText {
 impl HomeText {
     /// The line that opens what the loop did: how many things, since when you last looked (3 h ago).
     pub fn since(&self, n: f64, when: &str) -> String {
-        (self.since)(n, when)
+        crate::js::Whole::whole((self.since)(n, when))
     }
 }
 
@@ -11566,17 +11566,17 @@ impl AutomationsText {
     pub fn empty<T>(&self, example: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.empty)(slots.put(example));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The marks' name.
     pub fn marks(&self, n: f64) -> String {
-        (self.marks)(n)
+        crate::js::Whole::whole((self.marks)(n))
     }
 
     /// A mark's words.
     pub fn mark(&self, at: &str, words: &str) -> String {
-        (self.mark)(at, words)
+        crate::js::Whole::whole((self.mark)(at, words))
     }
 }
 
@@ -11618,7 +11618,7 @@ pub struct AutomationPageText {
 }
 impl AutomationPageText {
     pub fn delete_title(&self, name: &str) -> String {
-        (self.delete_title)(name)
+        crate::js::Whole::whole((self.delete_title)(name))
     }
 }
 
@@ -11699,50 +11699,50 @@ pub struct ArtifactsText {
 }
 impl ArtifactsText {
     pub fn filters(&self, n: f64) -> String {
-        (self.filters)(n)
+        crate::js::Whole::whole((self.filters)(n))
     }
 
     pub fn no_match(&self, words: &str) -> String {
-        (self.no_match)(words)
+        crate::js::Whole::whole((self.no_match)(words))
     }
 
     pub fn versions(&self, n: f64) -> String {
-        (self.versions)(n)
+        crate::js::Whole::whole((self.versions)(n))
     }
 
     pub fn open_comments(&self, n: f64) -> String {
-        (self.open_comments)(n)
+        crate::js::Whole::whole((self.open_comments)(n))
     }
 
     pub fn in_git(&self, path: &str) -> String {
-        (self.in_git)(path)
+        crate::js::Whole::whole((self.in_git)(path))
     }
 
     pub fn saving_to(&self, path: &str) -> String {
-        (self.saving_to)(path)
+        crate::js::Whole::whole((self.saving_to)(path))
     }
 
     /// Its latest version is new to you: its number, or 1 for a first.
     pub fn fresh(&self, version: f64) -> String {
-        (self.fresh)(version)
+        crate::js::Whole::whole((self.fresh)(version))
     }
 
     pub fn delete_title(&self, title: &str) -> String {
-        (self.delete_title)(title)
+        crate::js::Whole::whole((self.delete_title)(title))
     }
 
     pub fn delete_in_git(&self, path: &str) -> String {
-        (self.delete_in_git)(path)
+        crate::js::Whole::whole((self.delete_in_git)(path))
     }
 
     /// Read after a title in the table, for one that is new to you.
     pub fn also_fresh(&self, fresh: &str) -> String {
-        (self.also_fresh)(fresh)
+        crate::js::Whole::whole((self.also_fresh)(fresh))
     }
 
     /// The sentences of the delete warning, put together.
     pub fn sentences(&self, each: &[&str]) -> String {
-        (self.sentences)(each)
+        crate::js::Whole::whole((self.sentences)(each))
     }
 }
 
@@ -11782,11 +11782,11 @@ pub struct WhatsNewText {
 impl WhatsNewText {
     /// The jump this update made, for whoever can't see the arrow.
     pub fn jump(&self, from: &str, to: &str) -> String {
-        (self.jump)(from, to)
+        crate::js::Whole::whole((self.jump)(from, to))
     }
 
     pub fn also(&self, version: &str) -> String {
-        (self.also)(version)
+        crate::js::Whole::whole((self.also)(version))
     }
 }
 
@@ -11810,12 +11810,12 @@ pub struct KitScreensWhatsNewReleases {
 impl KitScreensWhatsNewReleases {
     /// A release the person hadn't had: new since the one they updated from.
     pub fn new_since(&self, version: &str) -> Option<String> {
-        self.new_since.map(|f| f(version))
+        crate::js::Whole::whole(self.new_since.map(|f| f(version)))
     }
 
     /// The rest, on the site.
     pub fn earlier(&self, version: &str) -> Option<String> {
-        self.earlier.map(|f| f(version))
+        crate::js::Whole::whole(self.earlier.map(|f| f(version)))
     }
 }
 
@@ -11840,12 +11840,12 @@ pub struct ReleasesText {
 impl ReleasesText {
     /// A release the person hadn't had: new since the one they updated from.
     pub fn new_since(&self, version: &str) -> String {
-        (self.new_since)(version)
+        crate::js::Whole::whole((self.new_since)(version))
     }
 
     /// The rest, on the site.
     pub fn earlier(&self, version: &str) -> String {
-        (self.earlier)(version)
+        crate::js::Whole::whole((self.earlier)(version))
     }
 }
 
@@ -12005,7 +12005,7 @@ impl KitScreensRoadmapPicturePhone {
     pub fn run<T>(&self, command: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.run)(slots.put(command));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -12086,16 +12086,16 @@ pub struct GlanceWords {
 impl GlanceWords {
     /// How many more commands there are.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     /// How many lines the whole script is; said only of more than three.
     pub fn lines(&self, n: f64) -> String {
-        (self.lines)(n)
+        crate::js::Whole::whole((self.lines)(n))
     }
 
     /// How long it is, where a line was cut short.
     pub fn characters(&self, n: f64) -> String {
-        (self.characters)(n)
+        crate::js::Whole::whole((self.characters)(n))
     }
 }

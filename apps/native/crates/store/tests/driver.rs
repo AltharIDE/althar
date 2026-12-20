@@ -444,6 +444,125 @@ fn shows_a_read_that_failed_as_failed_and_asks_again_a_moment_after() {
     assert_eq!(shown, fresh);
 }
 
+fn kinds_asked(fake: &FakeWorkspace) -> Vec<Vec<String>> {
+    fake.asked()
+        .iter()
+        .map(|asks| {
+            asks.iter()
+                .map(|ask| ask.key.name().split(':').next().unwrap_or("").to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn waits_for_a_read_under_way_that_it_needs_again_never_asking_it_twice_in_whichever_order_the_reads_land()
+ {
+    for reversed in [false, true] {
+        let Started {
+            fake,
+            runtime,
+            driver,
+            project_id,
+            open,
+            ..
+        } = started();
+        held(&driver, &fake, &runtime, CollectionKey::Projects);
+        fake.pause_reads();
+        runtime.start(driver.hold(CollectionKey::settled(project_id.clone())));
+        runtime.adjust(GATHER + 4);
+        runtime.start(driver.hold(open.clone()));
+        runtime.adjust(GATHER + 4);
+        if reversed {
+            fake.resume_reads_in(|held| held.into_iter().rev().collect());
+        } else {
+            fake.resume_reads();
+        }
+        idle(&driver, &fake, &runtime);
+        runtime.adjust(AGAIN * 2);
+        assert_eq!(
+            kinds_asked(&fake),
+            [vec!["projects"], vec!["settled"], vec!["open"]]
+        );
+    }
+}
+
+#[test]
+fn asks_again_at_once_for_a_read_that_landed_behind_one_asked_after_it_never_showing_it_failed() {
+    let Started {
+        fake,
+        runtime,
+        driver,
+        project_id,
+        open,
+        ..
+    } = started();
+    let settled = CollectionKey::settled(project_id.clone());
+    let failed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    driver.subscribe({
+        let (failed, name) = (failed.clone(), settled.name());
+        move |snapshot| {
+            let shows = snapshot
+                .collections
+                .get(&name)
+                .is_some_and(|view| view.failed);
+            failed.lock().expect("unpoisoned").push(shows);
+        }
+    });
+    fake.pause_reads();
+    runtime.start(driver.hold(settled.clone()));
+    runtime.adjust(GATHER + 4);
+    // The workspace moves on before the next read is asked, which then stands further on than the first.
+    fake.add_task(&project_id, "third", none());
+    runtime.start(driver.hold(open.clone()));
+    runtime.adjust(GATHER + 4);
+    fake.resume_reads_in(|held| held.into_iter().rev().collect());
+    idle(&driver, &fake, &runtime);
+    assert_eq!(
+        kinds_asked(&fake),
+        [vec!["settled"], vec!["open"], vec!["settled"]]
+    );
+    assert!(!failed.lock().expect("unpoisoned").contains(&true));
+    assert!(!view(&driver, &settled.name()).expect("held").stale);
+    let (shown, fresh) = shows_fresh(&driver, &fake, &settled);
+    assert_eq!(shown, fresh);
+}
+
+#[test]
+fn asks_again_at_once_for_a_board_whose_read_was_under_way_as_a_press_waited_out_its_time() {
+    let Started {
+        fake,
+        runtime,
+        driver,
+        first,
+        second,
+        open,
+        ..
+    } = started();
+    held(&driver, &fake, &runtime, open.clone());
+    let press = Press {
+        command_id: format!("cmd_{}", "0".repeat(31) + "1"),
+        edits: vec![renaming(&first, "renamed")],
+    };
+    runtime
+        .at_once(driver.press(press, async { Ok::<(), Fault>(()) }))
+        .unwrap();
+    // The board is read again before the press waits out its time, and the read is held back past it.
+    runtime.adjust(WAITS.answered - GATHER * 2);
+    fake.pause_reads();
+    fake.rename(&second, "by another", ChangeOptions::unknown());
+    fake.deliver();
+    runtime.adjust(GATHER * 3);
+    fake.resume_reads();
+    idle(&driver, &fake, &runtime);
+    assert_eq!(
+        kinds_asked(&fake),
+        [vec!["open"], vec!["open"], vec!["open"]]
+    );
+    assert_eq!(pick(&driver, &open.name()), (Some(true), Some(false)));
+    assert!(presses(&driver).is_empty());
+}
+
 #[test]
 fn reads_the_older_page_of_a_thread_as_a_screen_reaches_its_end() {
     let Started {

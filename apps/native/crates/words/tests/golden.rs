@@ -13,7 +13,7 @@ mod calls;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use althar_words::{Dict, NumOrStr, Part, Words, words_in};
+use althar_words::{Dict, EN_GB, NumOrStr, Part, Plural, Words, words_in};
 use serde_json::Value;
 
 /// golden.json, read once and kept: what a case's arguments are read into borrows from it.
@@ -39,6 +39,19 @@ impl Golden for &str {
 
 impl Golden for f64 {
     fn golden(self) -> Value {
+        // What JSON can't hold, as golden.json writes it (`special` in wordsGolden.ts).
+        if !self.is_finite() || (self == 0.0 && self.is_sign_negative()) {
+            let name = if self.is_nan() {
+                "NaN"
+            } else if self == 0.0 {
+                "-0"
+            } else if self > 0.0 {
+                "Infinity"
+            } else {
+                "-Infinity"
+            };
+            return serde_json::json!({ "$n": name });
+        }
         Value::from(self)
     }
 }
@@ -138,8 +151,15 @@ pub fn s(v: &'static Value) -> &'static str {
     v.as_str().unwrap_or_else(|| panic!("a string, not {v}"))
 }
 
+/// A number, or one JSON can't hold as golden.json writes it: `{ "$n": "-0" }`, NaN and the infinities by name.
 pub fn n(v: &'static Value) -> f64 {
-    v.as_f64().unwrap_or_else(|| panic!("a number, not {v}"))
+    match v["$n"].as_str() {
+        Some("-0") => -0.0,
+        Some("NaN") => f64::NAN,
+        Some("Infinity") => f64::INFINITY,
+        Some("-Infinity") => f64::NEG_INFINITY,
+        _ => v.as_f64().unwrap_or_else(|| panic!("a number, not {v}")),
+    }
 }
 
 pub fn b(v: &'static Value) -> bool {
@@ -175,9 +195,9 @@ pub fn slot(v: &'static Value) -> String {
 }
 
 pub fn num_or_str(v: &'static Value) -> NumOrStr<'static> {
-    match v.as_f64() {
-        Some(value) => NumOrStr::Num(value),
-        None => NumOrStr::Str(s(v)),
+    match v.as_str() {
+        Some(text) => NumOrStr::Str(text),
+        None => NumOrStr::Num(n(v)),
     }
 }
 
@@ -332,4 +352,40 @@ fn every_sentence_says_what_bun_says() {
             .join("\n")
     );
     println!("{} cases, the same in Bun and Rust", cases.len());
+}
+
+/// Numbers as Bun's Intl writes them for en-GB, each by its every bit, and the form a count of each takes.
+#[test]
+fn numbers_are_written_as_intl_writes_them() {
+    let numbers = golden()["numbers"].as_array().expect("numbers");
+    assert!(numbers.len() > 3_000, "{} numbers", numbers.len());
+    let differ: Vec<String> = numbers
+        .iter()
+        .filter_map(|one| {
+            let bits = u64::from_str_radix(s(&one[0]), 16).expect("a number's bits");
+            let value = f64::from_bits(bits);
+            let form = match EN_GB.plural(value) {
+                Plural::Zero => "zero",
+                Plural::One => "one",
+                Plural::Two => "two",
+                Plural::Few => "few",
+                Plural::Many => "many",
+                Plural::Other => "other",
+            };
+            let written = EN_GB.number(value);
+            (written != s(&one[1]) || form != s(&one[2])).then(|| {
+                format!(
+                    "{value:e} ({bits:016x}): Bun {} {}, Rust {written} {form}",
+                    one[1], one[2]
+                )
+            })
+        })
+        .collect();
+    assert!(
+        differ.is_empty(),
+        "{} of {} numbers differ:\n{}",
+        differ.len(),
+        numbers.len(),
+        differ.join("\n")
+    );
 }

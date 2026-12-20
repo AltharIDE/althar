@@ -7,5 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "Every word the native app shows, generated from @althar/words (apps/native/scripts/words.ts)."
 
+[dependencies]
+# A number as JavaScript writes it (Number::toString): of two shortest decimals, the nearer, where Rust's takes either.
+ryu-js = "=1.0.4"
+
 [dev-dependencies]
-serde_json = "=1.0.157"
+# Floats read exactly, as the workspace reads them: the golden's numbers are Bun's to the last bit.
+serde_json.workspace = true

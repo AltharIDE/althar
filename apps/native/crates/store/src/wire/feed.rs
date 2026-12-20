@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::objects::{FeedObject, some_feed_objects};
+use super::shapes::open_literal;
 
 /// The kinds of object a workspace makes (`OBJECT_KINDS`).
 pub const OBJECT_KINDS: [&str; 3] = ["card", "item", "project"];
@@ -59,13 +60,22 @@ pub struct Changed {
     pub command: Option<String>,
 }
 
+/// Why a log can't go on from where the client stood (`SNAPSHOT_REASONS`): a newer workspace's other reason reads as
+/// `unknown`.
+pub const SNAPSHOT_REASONS: [&str; 5] = ["moved", "elsewhere", "mismatch", "too_old", "unheld"];
+
 /// A log the workspace can't go on with from where the client stood (`HeardEvent`'s `SnapshotRequired`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Restart {
     pub log: String,
-    /// Why: `moved`, `elsewhere`, `mismatch`, `too_old`, `unheld`, or one a newer workspace says.
+    /// Why: one of `SNAPSHOT_REASONS`, or `unknown` for one a newer workspace says.
+    #[serde(deserialize_with = "snapshot_reason")]
     pub why: String,
     pub position: Option<FeedPosition>,
+}
+
+fn snapshot_reason<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    String::deserialize(deserializer).map(|why| open_literal(why, &SNAPSHOT_REASONS, "unknown"))
 }
 
 /// What the feed says, as the store reads it.

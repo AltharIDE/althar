@@ -137,6 +137,8 @@ const methodOf = (
     return refuse(where, 'gives back an element with no type parameter')
   }
   if (optional) ret = `Option<${ret}>`
+  // Its words as shown: a character a sentence cut in two and put together again is the character (js.rs, `Whole`).
+  if (/String|Part/.test(ret)) body = `crate::js::Whole::whole(${body})`
   if (BY_VALUE.has(name) && !copy) return refuse(where, `a sentence of a table named ${name}, which Rust would read as the trait's`)
   const receiver = BY_VALUE.has(name) ? 'self' : '&self'
   return `${doc}    pub fn ${name}${generic}(${receiver}${params.map((each) => `, ${each}`).join('')}) -> ${ret} {\n${setup.map((line) => `        ${line}\n`).join('')}        ${body}\n    }\n`

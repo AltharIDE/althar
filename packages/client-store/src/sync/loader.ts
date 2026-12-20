@@ -37,6 +37,11 @@ export interface Loader {
    * why the workspace couldn't answer, which the store only marks.
    */
   readonly load: (needs: ReadonlyArray<Need>) => Effect.Effect<void, unknown>
+  /**
+   * Asks for what is needed as `load` does, there and then, without waiting for it: what a read under way already asks
+   * waits for that read, and isn't asked again.
+   */
+  readonly ask: (needs: ReadonlyArray<Need>) => Effect.Effect<void>
   /** Whether it gathers what is asked, waiting out the moment, and whether it reads: what a test waits out. */
   readonly busy: () => { readonly gathering: boolean; readonly reading: boolean }
 }
@@ -113,7 +118,7 @@ export const makeLoader = (
     })
 
     /** The gathered needs asked, as many to a call as a call takes. */
-    const ask = Effect.suspend(() => {
+    const asked = Effect.suspend(() => {
       const waiting = [...gathered.values()]
       gathered = new Map()
       gathering = false
@@ -126,7 +131,8 @@ export const makeLoader = (
       return Effect.forEach(calls, readOnce, { concurrency: 'unbounded', discard: true })
     })
 
-    const load = (needs: ReadonlyArray<Need>): Effect.Effect<void, unknown> =>
+    /** What is needed, gathered or joined to a read under way as it is asked: the reads whoever asked waits on. */
+    const begin = (needs: ReadonlyArray<Need>): Effect.Effect<ReadonlySet<Deferred.Deferred<void, unknown>>> =>
       Effect.suspend(() => {
         const waits = new Set<Deferred.Deferred<void, unknown>>()
         let start = false
@@ -147,14 +153,18 @@ export const makeLoader = (
           }
           waits.add(read)
         }
-        const begin = start
-          ? Effect.forkIn(
-              Effect.onInterrupt(Effect.andThen(Effect.sleep(GATHER), ask), () => dropped),
-              scope,
-            )
-          : Effect.void
-        return Effect.andThen(begin, Effect.forEach(waits, Deferred.await, { discard: true }))
+        if (!start) return Effect.succeed(waits)
+        return Effect.as(
+          Effect.forkIn(
+            Effect.onInterrupt(Effect.andThen(Effect.sleep(GATHER), asked), () => dropped),
+            scope,
+          ),
+          waits,
+        )
       })
 
-    return { load, busy: () => ({ gathering, reading: reading.size > 0 }) } satisfies Loader
+    const load = (needs: ReadonlyArray<Need>): Effect.Effect<void, unknown> =>
+      Effect.flatMap(begin(needs), (waits) => Effect.forEach(waits, Deferred.await, { discard: true }))
+
+    return { load, ask: (needs) => Effect.asVoid(begin(needs)), busy: () => ({ gathering, reading: reading.size > 0 }) } satisfies Loader
   })

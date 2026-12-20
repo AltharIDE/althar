@@ -54,31 +54,31 @@ pub struct ComposerText {
 }
 impl ComposerText {
     pub fn dictate_progress(&self, arg0: f64) -> String {
-        (self.dictate_progress)(arg0)
+        crate::js::Whole::whole((self.dictate_progress)(arg0))
     }
 
     pub fn stop_dictating(&self, arg0: &str) -> String {
-        (self.stop_dictating)(arg0)
+        crate::js::Whole::whole((self.stop_dictating)(arg0))
     }
 
     pub fn queued(&self, arg0: f64) -> String {
-        (self.queued)(arg0)
+        crate::js::Whole::whole((self.queued)(arg0))
     }
 
     pub fn unqueue(&self, arg0: &str) -> String {
-        (self.unqueue)(arg0)
+        crate::js::Whole::whole((self.unqueue)(arg0))
     }
 
     pub fn attachments(&self, arg0: f64) -> String {
-        (self.attachments)(arg0)
+        crate::js::Whole::whole((self.attachments)(arg0))
     }
 
     pub fn remove_image(&self, arg0: &str) -> String {
-        (self.remove_image)(arg0)
+        crate::js::Whole::whole((self.remove_image)(arg0))
     }
 
     pub fn reading_image(&self, arg0: &str) -> String {
-        (self.reading_image)(arg0)
+        crate::js::Whole::whole((self.reading_image)(arg0))
     }
 }
 
@@ -117,23 +117,23 @@ pub struct DictationTrayText {
 }
 impl DictationTrayText {
     pub fn offer_facts(&self, arg0: &str) -> String {
-        (self.offer_facts)(arg0)
+        crate::js::Whole::whole((self.offer_facts)(arg0))
     }
 
     pub fn downloading_facts(&self, arg0: &str, arg1: &str, arg2: Option<&str>) -> String {
-        (self.downloading_facts)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.downloading_facts)(arg0, arg1, arg2))
     }
 
     pub fn stopped_note(&self, arg0: &str, arg1: &str) -> String {
-        (self.stopped_note)(arg0, arg1)
+        crate::js::Whole::whole((self.stopped_note)(arg0, arg1))
     }
 
     pub fn no_room_note(&self, arg0: &str, arg1: &str) -> String {
-        (self.no_room_note)(arg0, arg1)
+        crate::js::Whole::whole((self.no_room_note)(arg0, arg1))
     }
 
     pub fn failed_note(&self, arg0: Option<&str>) -> String {
-        (self.failed_note)(arg0)
+        crate::js::Whole::whole((self.failed_note)(arg0))
     }
 }
 
@@ -167,39 +167,39 @@ pub struct ModelBrowserText {
 }
 impl ModelBrowserText {
     pub fn count(&self, arg0: f64) -> String {
-        (self.count)(arg0)
+        crate::js::Whole::whole((self.count)(arg0))
     }
 
     pub fn r#use(&self, arg0: &str, arg1: bool) -> String {
-        (self.r#use)(arg0, arg1)
+        crate::js::Whole::whole((self.r#use)(arg0, arg1))
     }
 
     pub fn default_effort(&self, arg0: &str) -> String {
-        (self.default_effort)(arg0)
+        crate::js::Whole::whole((self.default_effort)(arg0))
     }
 
     pub fn pin(&self, arg0: &str) -> String {
-        (self.pin)(arg0)
+        crate::js::Whole::whole((self.pin)(arg0))
     }
 
     pub fn pin_title(&self, arg0: bool) -> String {
-        (self.pin_title)(arg0)
+        crate::js::Whole::whole((self.pin_title)(arg0))
     }
 
     pub fn block(&self, arg0: &str) -> String {
-        (self.block)(arg0)
+        crate::js::Whole::whole((self.block)(arg0))
     }
 
     pub fn block_title(&self, arg0: bool) -> String {
-        (self.block_title)(arg0)
+        crate::js::Whole::whole((self.block_title)(arg0))
     }
 
     pub fn context(&self, arg0: f64) -> String {
-        (self.context)(arg0)
+        crate::js::Whole::whole((self.context)(arg0))
     }
 
     pub fn empty(&self, arg0: &str) -> String {
-        (self.empty)(arg0)
+        crate::js::Whole::whole((self.empty)(arg0))
     }
 }
 
@@ -266,35 +266,35 @@ pub struct ProjectSetupText {
 }
 impl ProjectSetupText {
     pub fn clone_from(&self, arg0: &str) -> String {
-        (self.clone_from)(arg0)
+        crate::js::Whole::whole((self.clone_from)(arg0))
     }
 
     pub fn connect_named(&self, arg0: &str, arg1: &str) -> String {
-        (self.connect_named)(arg0, arg1)
+        crate::js::Whole::whole((self.connect_named)(arg0, arg1))
     }
 
     pub fn act_on(&self, arg0: &str, arg1: &str) -> String {
-        (self.act_on)(arg0, arg1)
+        crate::js::Whole::whole((self.act_on)(arg0, arg1))
     }
 
     pub fn here_note(&self, arg0: &str) -> String {
-        (self.here_note)(arg0)
+        crate::js::Whole::whole((self.here_note)(arg0))
     }
 
     pub fn none(&self, arg0: &str) -> String {
-        (self.none)(arg0)
+        crate::js::Whole::whole((self.none)(arg0))
     }
 
     pub fn read_failed(&self, arg0: &str) -> String {
-        (self.read_failed)(arg0)
+        crate::js::Whole::whole((self.read_failed)(arg0))
     }
 
     pub fn limited(&self, arg0: &str, arg1: &str, arg2: Option<&str>) -> String {
-        (self.limited)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.limited)(arg0, arg1, arg2))
     }
 
     pub fn widen(&self, arg0: &str) -> String {
-        (self.widen)(arg0)
+        crate::js::Whole::whole((self.widen)(arg0))
     }
 }
 
@@ -310,7 +310,7 @@ pub struct RepositoryFilesText {
 }
 impl RepositoryFilesText {
     pub fn summary(&self, arg0: &RepositoryFilesTextSummaryArg0) -> String {
-        (self.summary)(arg0)
+        crate::js::Whole::whole((self.summary)(arg0))
     }
 }
 
@@ -338,19 +338,19 @@ pub struct RepositoryMapText {
 }
 impl RepositoryMapText {
     pub fn connect_label(&self, arg0: &str) -> String {
-        (self.connect_label)(arg0)
+        crate::js::Whole::whole((self.connect_label)(arg0))
     }
 
     pub fn sign_in_again_label(&self, arg0: &str) -> String {
-        (self.sign_in_again_label)(arg0)
+        crate::js::Whole::whole((self.sign_in_again_label)(arg0))
     }
 
     pub fn goes(&self, arg0: &str, arg1: &str) -> String {
-        (self.goes)(arg0, arg1)
+        crate::js::Whole::whole((self.goes)(arg0, arg1))
     }
 
     pub fn fork_goes(&self, arg0: &str, arg1: &str, arg2: &str) -> String {
-        (self.fork_goes)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.fork_goes)(arg0, arg1, arg2))
     }
 }
 
@@ -363,7 +363,7 @@ pub struct RepositoryMapTextReach {
 }
 impl RepositoryMapTextReach {
     pub fn connected(&self, arg0: Option<&str>) -> String {
-        (self.connected)(arg0)
+        crate::js::Whole::whole((self.connected)(arg0))
     }
 }
 
@@ -379,7 +379,7 @@ pub struct RepositoryPickText {
 }
 impl RepositoryPickText {
     pub fn no_match(&self, arg0: &str) -> String {
-        (self.no_match)(arg0)
+        crate::js::Whole::whole((self.no_match)(arg0))
     }
 }
 
@@ -410,27 +410,27 @@ pub struct TaskFolderPlaceText {
 }
 impl TaskFolderPlaceText {
     pub fn free(&self, arg0: &str) -> String {
-        (self.free)(arg0)
+        crate::js::Whole::whole((self.free)(arg0))
     }
 
     pub fn low(&self, arg0: &str) -> String {
-        (self.low)(arg0)
+        crate::js::Whole::whole((self.low)(arg0))
     }
 
     pub fn missing(&self, arg0: &str) -> String {
-        (self.missing)(arg0)
+        crate::js::Whole::whole((self.missing)(arg0))
     }
 
     pub fn unwritable(&self, arg0: &str) -> String {
-        (self.unwritable)(arg0)
+        crate::js::Whole::whole((self.unwritable)(arg0))
     }
 
     pub fn earlier(&self, arg0: f64, arg1: &str) -> String {
-        (self.earlier)(arg0, arg1)
+        crate::js::Whole::whole((self.earlier)(arg0, arg1))
     }
 
     pub fn use_instead(&self, arg0: &str) -> String {
-        (self.use_instead)(arg0)
+        crate::js::Whole::whole((self.use_instead)(arg0))
     }
 }
 
@@ -457,15 +457,15 @@ pub struct AgentsAtOnceText {
 }
 impl AgentsAtOnceText {
     pub fn note(&self, arg0: f64, arg1: &Machine) -> String {
-        (self.note)(arg0, arg1)
+        crate::js::Whole::whole((self.note)(arg0, arg1))
     }
 
     pub fn mark(&self, arg0: &Machine) -> String {
-        (self.mark)(arg0)
+        crate::js::Whole::whole((self.mark)(arg0))
     }
 
     pub fn value(&self, arg0: f64, arg1: &Machine) -> String {
-        (self.value)(arg0, arg1)
+        crate::js::Whole::whole((self.value)(arg0, arg1))
     }
 }
 
@@ -494,7 +494,7 @@ pub struct KitSetupNewProjectDefaultsAnswer {
 }
 impl KitSetupNewProjectDefaultsAnswer {
     pub fn reset(&self, arg0: &str) -> String {
-        (self.reset)(arg0)
+        crate::js::Whole::whole((self.reset)(arg0))
     }
 }
 
@@ -588,15 +588,15 @@ pub struct KitSetupComputersAtOnceAnswer {
 }
 impl KitSetupComputersAtOnceAnswer {
     pub fn note(&self, arg0: f64, arg1: &Machine) -> String {
-        (self.note)(arg0, arg1)
+        crate::js::Whole::whole((self.note)(arg0, arg1))
     }
 
     pub fn mark(&self, arg0: &WorkerAtOnce) -> String {
-        (self.mark)(arg0)
+        crate::js::Whole::whole((self.mark)(arg0))
     }
 
     pub fn value(&self, arg0: f64, arg1: &WorkerAtOnce) -> String {
-        (self.value)(arg0, arg1)
+        crate::js::Whole::whole((self.value)(arg0, arg1))
     }
 }
 
@@ -625,11 +625,11 @@ pub struct AccountDoorText {
 }
 impl AccountDoorText {
     pub fn greet(&self, arg0: &str) -> String {
-        (self.greet)(arg0)
+        crate::js::Whole::whole((self.greet)(arg0))
     }
 
     pub fn signed_in_line(&self, arg0: &str) -> String {
-        (self.signed_in_line)(arg0)
+        crate::js::Whole::whole((self.signed_in_line)(arg0))
     }
 }
 
@@ -647,11 +647,11 @@ pub struct AccountDoorTextCode {
 }
 impl AccountDoorTextCode {
     pub fn code(&self, arg0: &str) -> Option<String> {
-        self.code.as_ref().map(|f| f(arg0))
+        crate::js::Whole::whole(self.code.as_ref().map(|f| f(arg0)))
     }
 
     pub fn left(&self, arg0: &str) -> Option<String> {
-        self.left.as_ref().map(|f| f(arg0))
+        crate::js::Whole::whole(self.left.as_ref().map(|f| f(arg0)))
     }
 }
 
@@ -738,23 +738,23 @@ pub struct YourAccountText {
 }
 impl YourAccountText {
     pub fn more(&self, arg0: &str) -> String {
-        (self.more)(arg0)
+        crate::js::Whole::whole((self.more)(arg0))
     }
 
     pub fn delete_line(&self, arg0: &str) -> String {
-        (self.delete_line)(arg0)
+        crate::js::Whole::whole((self.delete_line)(arg0))
     }
 
     pub fn erased_what(&self, arg0: Option<&str>) -> String {
-        (self.erased_what)(arg0)
+        crate::js::Whole::whole((self.erased_what)(arg0))
     }
 
     pub fn banner(&self, arg0: &str) -> String {
-        (self.banner)(arg0)
+        crate::js::Whole::whole((self.banner)(arg0))
     }
 
     pub fn also_attention(&self, arg0: &str) -> String {
-        (self.also_attention)(arg0)
+        crate::js::Whole::whole((self.also_attention)(arg0))
     }
 }
 
@@ -790,7 +790,7 @@ pub struct WelcomeText {
 }
 impl WelcomeText {
     pub fn arrived(&self, arg0: f64, arg1: f64, arg2: &str) -> String {
-        (self.arrived)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.arrived)(arg0, arg1, arg2))
     }
 }
 
@@ -863,7 +863,7 @@ pub struct WelcomeTextIssues {
 }
 impl WelcomeTextIssues {
     pub fn open(&self, arg0: &str) -> String {
-        (self.open)(arg0)
+        crate::js::Whole::whole((self.open)(arg0))
     }
 }
 
@@ -922,67 +922,67 @@ pub struct WorkspaceWelcomeText {
 }
 impl WorkspaceWelcomeText {
     pub fn page(&self, arg0: f64, arg1: f64, arg2: &str) -> String {
-        (self.page)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.page)(arg0, arg1, arg2))
     }
 
     pub fn this_is(&self, arg0: &str) -> String {
-        (self.this_is)(arg0)
+        crate::js::Whole::whole((self.this_is)(arg0))
     }
 
     pub fn of(&self, arg0: &str) -> String {
-        (self.of)(arg0)
+        crate::js::Whole::whole((self.of)(arg0))
     }
 
     pub fn ready_title(&self, arg0: &str) -> String {
-        (self.ready_title)(arg0)
+        crate::js::Whole::whole((self.ready_title)(arg0))
     }
 
     pub fn ready_line(&self, arg0: &str) -> String {
-        (self.ready_line)(arg0)
+        crate::js::Whole::whole((self.ready_line)(arg0))
     }
 
     pub fn ready_label(&self, arg0: &str) -> String {
-        (self.ready_label)(arg0)
+        crate::js::Whole::whole((self.ready_label)(arg0))
     }
 
     pub fn sign_in_label(&self, arg0: &str, arg1: &str) -> String {
-        (self.sign_in_label)(arg0, arg1)
+        crate::js::Whole::whole((self.sign_in_label)(arg0, arg1))
     }
 
     pub fn connect_label(&self, arg0: &str, arg1: &str) -> String {
-        (self.connect_label)(arg0, arg1)
+        crate::js::Whole::whole((self.connect_label)(arg0, arg1))
     }
 
     pub fn copy_label(&self, arg0: &str) -> String {
-        (self.copy_label)(arg0)
+        crate::js::Whole::whole((self.copy_label)(arg0))
     }
 
     pub fn arrival_line(&self, arg0: &str) -> String {
-        (self.arrival_line)(arg0)
+        crate::js::Whole::whole((self.arrival_line)(arg0))
     }
 
     pub fn older(&self, arg0: &str) -> String {
-        (self.older)(arg0)
+        crate::js::Whole::whole((self.older)(arg0))
     }
 
     pub fn behind(&self, arg0: &str) -> String {
-        (self.behind)(arg0)
+        crate::js::Whole::whole((self.behind)(arg0))
     }
 
     pub fn update_label(&self, arg0: &str) -> String {
-        (self.update_label)(arg0)
+        crate::js::Whole::whole((self.update_label)(arg0))
     }
 
     pub fn update_unsure(&self, arg0: &str, arg1: &str) -> String {
-        (self.update_unsure)(arg0, arg1)
+        crate::js::Whole::whole((self.update_unsure)(arg0, arg1))
     }
 
     pub fn welcome_workspace(&self, arg0: &str) -> String {
-        (self.welcome_workspace)(arg0)
+        crate::js::Whole::whole((self.welcome_workspace)(arg0))
     }
 
     pub fn terabytes(&self, arg0: &str) -> String {
-        (self.terabytes)(arg0)
+        crate::js::Whole::whole((self.terabytes)(arg0))
     }
 }
 
@@ -1006,7 +1006,7 @@ pub struct WorkspaceWelcomeTextHere {
 }
 impl WorkspaceWelcomeTextHere {
     pub fn line(&self, arg0: &str) -> String {
-        (self.line)(arg0)
+        crate::js::Whole::whole((self.line)(arg0))
     }
 }
 
@@ -1017,11 +1017,11 @@ pub struct WorkspaceWelcomeTextFolder {
 }
 impl WorkspaceWelcomeTextFolder {
     pub fn title(&self, arg0: &str) -> String {
-        (self.title)(arg0)
+        crate::js::Whole::whole((self.title)(arg0))
     }
 
     pub fn line(&self, arg0: Option<NumOrStr<'_>>, arg1: &str) -> String {
-        (self.line)(arg0, arg1)
+        crate::js::Whole::whole((self.line)(arg0, arg1))
     }
 }
 
@@ -1032,7 +1032,7 @@ pub struct WorkspaceWelcomeTextFresh {
 }
 impl WorkspaceWelcomeTextFresh {
     pub fn line(&self, arg0: &str) -> String {
-        (self.line)(arg0)
+        crate::js::Whole::whole((self.line)(arg0))
     }
 }
 
@@ -1044,11 +1044,11 @@ pub struct WorkspaceWelcomeTextUnreleased {
 }
 impl WorkspaceWelcomeTextUnreleased {
     pub fn arrival(&self, arg0: &str) -> String {
-        (self.arrival)(arg0)
+        crate::js::Whole::whole((self.arrival)(arg0))
     }
 
     pub fn line(&self, arg0: &str) -> String {
-        (self.line)(arg0)
+        crate::js::Whole::whole((self.line)(arg0))
     }
 }
 
@@ -1076,39 +1076,39 @@ pub struct WorkspaceWelcomeTextUpdate {
 }
 impl WorkspaceWelcomeTextUpdate {
     pub fn line(&self, arg0: &str) -> String {
-        (self.line)(arg0)
+        crate::js::Whole::whole((self.line)(arg0))
     }
 
     pub fn press(&self, arg0: &str) -> String {
-        (self.press)(arg0)
+        crate::js::Whole::whole((self.press)(arg0))
     }
 
     pub fn running(&self, arg0: &str) -> String {
-        (self.running)(arg0)
+        crate::js::Whole::whole((self.running)(arg0))
     }
 
     pub fn busy(&self, arg0: f64, arg1: &str) -> String {
-        (self.busy)(arg0, arg1)
+        crate::js::Whole::whole((self.busy)(arg0, arg1))
     }
 
     pub fn stop(&self, arg0: f64) -> String {
-        (self.stop)(arg0)
+        crate::js::Whole::whole((self.stop)(arg0))
     }
 
     pub fn stop_line(&self, arg0: &str) -> String {
-        (self.stop_line)(arg0)
+        crate::js::Whole::whole((self.stop_line)(arg0))
     }
 
     pub fn failed(&self, arg0: &str) -> String {
-        (self.failed)(arg0)
+        crate::js::Whole::whole((self.failed)(arg0))
     }
 
     pub fn there(&self, arg0: &str) -> String {
-        (self.there)(arg0)
+        crate::js::Whole::whole((self.there)(arg0))
     }
 
     pub fn by_hand(&self, arg0: &str) -> String {
-        (self.by_hand)(arg0)
+        crate::js::Whole::whole((self.by_hand)(arg0))
     }
 }
 
@@ -1120,7 +1120,7 @@ pub struct WorkspaceWelcomeTextUpdateSteps {
 }
 impl WorkspaceWelcomeTextUpdateSteps {
     pub fn restarting(&self, arg0: &str) -> String {
-        (self.restarting)(arg0)
+        crate::js::Whole::whole((self.restarting)(arg0))
     }
 }
 
@@ -1132,11 +1132,11 @@ pub struct WorkspaceWelcomeTextUpdateMoves {
 }
 impl WorkspaceWelcomeTextUpdateMoves {
     pub fn title(&self, arg0: &str, arg1: &str) -> String {
-        (self.title)(arg0, arg1)
+        crate::js::Whole::whole((self.title)(arg0, arg1))
     }
 
     pub fn line(&self, arg0: &str, arg1: &str, arg2: f64) -> String {
-        (self.line)(arg0, arg1, arg2)
+        crate::js::Whole::whole((self.line)(arg0, arg1, arg2))
     }
 }
 
@@ -1184,69 +1184,69 @@ pub struct NewProjectText {
 }
 impl NewProjectText {
     pub fn leave_out(&self, arg0: &str) -> String {
-        (self.leave_out)(arg0)
+        crate::js::Whole::whole((self.leave_out)(arg0))
     }
 
     pub fn fresh_note(&self, arg0: Option<&str>) -> String {
-        (self.fresh_note)(arg0)
+        crate::js::Whole::whole((self.fresh_note)(arg0))
     }
 
     pub fn found_like(&self, arg0: &str) -> String {
-        (self.found_like)(arg0)
+        crate::js::Whole::whole((self.found_like)(arg0))
     }
 
     pub fn add_label(&self, arg0: &str) -> String {
-        (self.add_label)(arg0)
+        crate::js::Whole::whole((self.add_label)(arg0))
     }
 
     pub fn in_project(&self, arg0: &str) -> String {
-        (self.in_project)(arg0)
+        crate::js::Whole::whole((self.in_project)(arg0))
     }
 
     pub fn more(&self, arg0: f64) -> String {
-        (self.more)(arg0)
+        crate::js::Whole::whole((self.more)(arg0))
     }
 
     pub fn hosted_like(&self, arg0: &str, arg1: &str) -> String {
-        (self.hosted_like)(arg0, arg1)
+        crate::js::Whole::whole((self.hosted_like)(arg0, arg1))
     }
 
     pub fn clone_label(&self, arg0: &str) -> String {
-        (self.clone_label)(arg0)
+        crate::js::Whole::whole((self.clone_label)(arg0))
     }
 
     pub fn cloning(&self, arg0: &str) -> String {
-        (self.cloning)(arg0)
+        crate::js::Whole::whole((self.cloning)(arg0))
     }
 
     pub fn connected<T>(&self, arg0: &str, arg1: T, arg2: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.connected)(arg0, slots.put(arg1), arg2);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn unconnected<T>(&self, arg0: T, arg1: &str, arg2: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.unconnected)(slots.put(arg0), arg1, arg2);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn connect(&self, arg0: &str) -> String {
-        (self.connect)(arg0)
+        crate::js::Whole::whole((self.connect)(arg0))
     }
 
     pub fn shared<T>(&self, arg0: T, arg1: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.shared)(slots.put(arg0), arg1);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn create(&self, arg0: &str) -> String {
-        (self.create)(arg0)
+        crate::js::Whole::whole((self.create)(arg0))
     }
 
     pub fn host_names(&self, arg0: &[&str]) -> String {
-        (self.host_names)(arg0)
+        crate::js::Whole::whole((self.host_names)(arg0))
     }
 }
 
@@ -1289,19 +1289,19 @@ pub struct ProjectRulesText {
 }
 impl ProjectRulesText {
     pub fn lede(&self, arg0: &str) -> String {
-        (self.lede)(arg0)
+        crate::js::Whole::whole((self.lede)(arg0))
     }
 
     pub fn with_the_rest(&self, arg0: &str) -> String {
-        (self.with_the_rest)(arg0)
+        crate::js::Whole::whole((self.with_the_rest)(arg0))
     }
 
     pub fn spaced(&self, arg0: &str) -> String {
-        (self.spaced)(arg0)
+        crate::js::Whole::whole((self.spaced)(arg0))
     }
 
     pub fn excepted(&self, arg0: &str) -> String {
-        (self.excepted)(arg0)
+        crate::js::Whole::whole((self.excepted)(arg0))
     }
 }
 
@@ -1363,11 +1363,11 @@ pub struct ProjectRulesTextNever {
 }
 impl ProjectRulesTextNever {
     pub fn does(&self, arg0: &str) -> String {
-        (self.does)(arg0)
+        crate::js::Whole::whole((self.does)(arg0))
     }
 
     pub fn runs(&self, arg0: &str) -> String {
-        (self.runs)(arg0)
+        crate::js::Whole::whole((self.runs)(arg0))
     }
 }
 
@@ -1380,11 +1380,11 @@ pub struct ProjectRulesTextAsk {
 }
 impl ProjectRulesTextAsk {
     pub fn before(&self, arg0: &str) -> String {
-        (self.before)(arg0)
+        crate::js::Whole::whole((self.before)(arg0))
     }
 
     pub fn running(&self, arg0: &str) -> String {
-        (self.running)(arg0)
+        crate::js::Whole::whole((self.running)(arg0))
     }
 }
 
@@ -1395,7 +1395,7 @@ pub struct ProjectRulesTextAllow {
 }
 impl ProjectRulesTextAllow {
     pub fn with(&self, arg0: &str) -> String {
-        (self.with)(arg0)
+        crate::js::Whole::whole((self.with)(arg0))
     }
 }
 
@@ -1406,7 +1406,7 @@ pub struct ProjectRulesTextAllowAll {
 }
 impl ProjectRulesTextAllowAll {
     pub fn note(&self, arg0: &str) -> String {
-        (self.note)(arg0)
+        crate::js::Whole::whole((self.note)(arg0))
     }
 }
 
@@ -1462,7 +1462,7 @@ impl ProjectRulesTextSandbox {
     pub fn typed_before<T>(&self, arg0: &str, arg1: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.typed_before)(arg0, slots.put(arg1));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -1482,15 +1482,15 @@ pub struct ProjectRulesTextTally {
 }
 impl ProjectRulesTextTally {
     pub fn asked(&self, arg0: f64, arg1: f64) -> String {
-        (self.asked)(arg0, arg1)
+        crate::js::Whole::whole((self.asked)(arg0, arg1))
     }
 
     pub fn refused(&self, arg0: f64, arg1: f64) -> String {
-        (self.refused)(arg0, arg1)
+        crate::js::Whole::whole((self.refused)(arg0, arg1))
     }
 
     pub fn line(&self, arg0: &str, arg1: &[&str]) -> String {
-        (self.line)(arg0, arg1)
+        crate::js::Whole::whole((self.line)(arg0, arg1))
     }
 }
 
@@ -1593,11 +1593,11 @@ pub struct ProjectRulesTextAccounts {
 }
 impl ProjectRulesTextAccounts {
     pub fn works(&self, arg0: &str) -> String {
-        (self.works)(arg0)
+        crate::js::Whole::whole((self.works)(arg0))
     }
 
     pub fn label(&self, arg0: &str) -> String {
-        (self.label)(arg0)
+        crate::js::Whole::whole((self.label)(arg0))
     }
 }
 
@@ -1654,15 +1654,15 @@ pub struct AppSettingsSettingAtOnceAnswer {
 }
 impl AppSettingsSettingAtOnceAnswer {
     pub fn note(&self, arg0: f64, arg1: &Machine) -> String {
-        (self.note)(arg0, arg1)
+        crate::js::Whole::whole((self.note)(arg0, arg1))
     }
 
     pub fn mark(&self, arg0: &WorkerAtOnce) -> String {
-        (self.mark)(arg0)
+        crate::js::Whole::whole((self.mark)(arg0))
     }
 
     pub fn value(&self, arg0: f64, arg1: &WorkerAtOnce) -> String {
-        (self.value)(arg0, arg1)
+        crate::js::Whole::whole((self.value)(arg0, arg1))
     }
 }
 
@@ -1702,11 +1702,11 @@ pub struct AppProjectsNewProjectViewPageAnswer {
 }
 impl AppProjectsNewProjectViewPageAnswer {
     pub fn found_like(&self, arg0: &str) -> String {
-        (self.found_like)(arg0)
+        crate::js::Whole::whole((self.found_like)(arg0))
     }
 
     pub fn more(&self, arg0: f64) -> String {
-        (self.more)(arg0)
+        crate::js::Whole::whole((self.more)(arg0))
     }
 }
 

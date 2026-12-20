@@ -60,7 +60,7 @@ pub struct MainAppMenu {
 }
 impl MainAppMenu {
     pub fn report(&self, mac: bool) -> String {
-        (self.report)(mac)
+        crate::js::Whole::whole((self.report)(mac))
     }
 }
 
@@ -75,7 +75,7 @@ pub struct MainAppEdge {
 }
 impl MainAppEdge {
     pub fn waiting(&self, count: f64) -> String {
-        (self.waiting)(count)
+        crate::js::Whole::whole((self.waiting)(count))
     }
 }
 
@@ -114,15 +114,15 @@ pub struct MainAppUpdates {
 }
 impl MainAppUpdates {
     pub fn current_detail(&self, version: &str) -> String {
-        (self.current_detail)(version)
+        crate::js::Whole::whole((self.current_detail)(version))
     }
 
     pub fn downloading(&self, version: &str) -> String {
-        (self.downloading)(version)
+        crate::js::Whole::whole((self.downloading)(version))
     }
 
     pub fn ready(&self, version: &str) -> String {
-        (self.ready)(version)
+        crate::js::Whole::whole((self.ready)(version))
     }
 }
 
@@ -137,7 +137,7 @@ pub struct MainAppRuntime {
 }
 impl MainAppRuntime {
     pub fn stopped(&self, code: f64) -> String {
-        (self.stopped)(code)
+        crate::js::Whole::whole((self.stopped)(code))
     }
 }
 
@@ -167,7 +167,7 @@ pub struct MainAppFolders {
 }
 impl MainAppFolders {
     pub fn place_named(&self, name: &str) -> String {
-        (self.place_named)(name)
+        crate::js::Whole::whole((self.place_named)(name))
     }
 }
 
@@ -192,11 +192,11 @@ pub struct MainAppTaskFolders {
 }
 impl MainAppTaskFolders {
     pub fn link(&self, path: &str) -> String {
-        (self.link)(path)
+        crate::js::Whole::whole((self.link)(path))
     }
 
     pub fn holds_files(&self, folder: &str) -> String {
-        (self.holds_files)(folder)
+        crate::js::Whole::whole((self.holds_files)(folder))
     }
 }
 
@@ -215,7 +215,7 @@ pub struct MainAppSavePicture {
 impl MainAppSavePicture {
     /// The save dialog's kind of file, as PNG picture.
     pub fn kind(&self, extension: &str) -> String {
-        (self.kind)(extension)
+        crate::js::Whole::whole((self.kind)(extension))
     }
 }
 
@@ -252,7 +252,7 @@ pub struct MainAppCanvases {
 impl MainAppCanvases {
     /// The save dialog's kind of file, as PDF file.
     pub fn kind(&self, extension: &str) -> String {
-        (self.kind)(extension)
+        crate::js::Whole::whole((self.kind)(extension))
     }
 }
 
@@ -269,7 +269,7 @@ pub struct MainAppPreview {
 impl MainAppPreview {
     /// A redirect off the run's own address; `site` is empty where it can't be read.
     pub fn sent_elsewhere(&self, site: &str) -> String {
-        (self.sent_elsewhere)(site)
+        crate::js::Whole::whole((self.sent_elsewhere)(site))
     }
 }
 
@@ -300,11 +300,11 @@ pub struct MainAppElements {
 }
 impl MainAppElements {
     pub fn on(&self, label: &str, said: &str, size: &str) -> String {
-        (self.on)(label, said, size)
+        crate::js::Whole::whole((self.on)(label, said, size))
     }
 
     pub fn selector(&self, selector: &str) -> String {
-        (self.selector)(selector)
+        crate::js::Whole::whole((self.selector)(selector))
     }
 }
 
@@ -343,7 +343,7 @@ pub struct MainAppWorkspaces {
 }
 impl MainAppWorkspaces {
     pub fn other_workspace(&self, host: &str) -> String {
-        (self.other_workspace)(host)
+        crate::js::Whole::whole((self.other_workspace)(host))
     }
 }
 
@@ -450,48 +450,48 @@ pub struct MainAppSetup {
 }
 impl MainAppSetup {
     pub fn facts(&self, arch: &str, free_gb: f64, git: bool) -> String {
-        (self.facts)(arch, free_gb, git)
+        crate::js::Whole::whole((self.facts)(arch, free_gb, git))
     }
 
     pub fn checked(&self, version: &str) -> String {
-        (self.checked)(version)
+        crate::js::Whole::whole((self.checked)(version))
     }
 
     pub fn downloading(&self, version: &str) -> String {
-        (self.downloading)(version)
+        crate::js::Whole::whole((self.downloading)(version))
     }
 
     pub fn sending(&self, version: &str) -> String {
-        (self.sending)(version)
+        crate::js::Whole::whole((self.sending)(version))
     }
 
     pub fn new_workspace(&self, workspace_id: &str) -> String {
-        (self.new_workspace)(workspace_id)
+        crate::js::Whole::whole((self.new_workspace)(workspace_id))
     }
 
     pub fn status_ready(&self, workspace_id: &str) -> String {
-        (self.status_ready)(workspace_id)
+        crate::js::Whole::whole((self.status_ready)(workspace_id))
     }
 
     pub fn trying_from(&self, step: &str) -> String {
-        (self.trying_from)(step)
+        crate::js::Whole::whole((self.trying_from)(step))
     }
 
     pub fn reconnecting(&self, host: &str) -> String {
-        (self.reconnecting)(host)
+        crate::js::Whole::whole((self.reconnecting)(host))
     }
 
     pub fn unknown_host(&self, host: &str, r#type: &str, fingerprint: &str) -> String {
-        (self.unknown_host)(host, r#type, fingerprint)
+        crate::js::Whole::whole((self.unknown_host)(host, r#type, fingerprint))
     }
 
     /// `why` is what the system said, or null where it said nothing.
     pub fn key_not_kept(&self, file: &str, why: Option<&str>) -> String {
-        (self.key_not_kept)(file, why)
+        crate::js::Whole::whole((self.key_not_kept)(file, why))
     }
 
     pub fn trusted(&self, host: &str, fingerprint: &str, file: &str) -> String {
-        (self.trusted)(host, fingerprint, file)
+        crate::js::Whole::whole((self.trusted)(host, fingerprint, file))
     }
 }
 
@@ -511,23 +511,23 @@ pub struct MainAppSetupWsl {
 }
 impl MainAppSetupWsl {
     pub fn linger(&self, login: &str) -> String {
-        (self.linger)(login)
+        crate::js::Whole::whole((self.linger)(login))
     }
 
     pub fn downloading(&self, version: &str) -> String {
-        (self.downloading)(version)
+        crate::js::Whole::whole((self.downloading)(version))
     }
 
     pub fn copying(&self, version: &str) -> String {
-        (self.copying)(version)
+        crate::js::Whole::whole((self.copying)(version))
     }
 
     pub fn systemd(&self, distro: &str) -> String {
-        (self.systemd)(distro)
+        crate::js::Whole::whole((self.systemd)(distro))
     }
 
     pub fn reconnecting(&self, distro: &str) -> String {
-        (self.reconnecting)(distro)
+        crate::js::Whole::whole((self.reconnecting)(distro))
     }
 }
 
@@ -548,23 +548,23 @@ pub struct MainAppServers {
 }
 impl MainAppServers {
     pub fn add_one(&self, name: &str, workspace: &str) -> String {
-        (self.add_one)(name, workspace)
+        crate::js::Whole::whole((self.add_one)(name, workspace))
     }
 
     pub fn add_several(&self, count: f64, workspace: &str) -> String {
-        (self.add_several)(count, workspace)
+        crate::js::Whole::whole((self.add_several)(count, workspace))
     }
 
     pub fn one_goes(&self, workspace: &str) -> String {
-        (self.one_goes)(workspace)
+        crate::js::Whole::whole((self.one_goes)(workspace))
     }
 
     pub fn several_go(&self, names: &[&str], workspace: &str) -> String {
-        (self.several_go)(names, workspace)
+        crate::js::Whole::whole((self.several_go)(names, workspace))
     }
 
     pub fn silent_on(&self, name: &str) -> String {
-        (self.silent_on)(name)
+        crate::js::Whole::whole((self.silent_on)(name))
     }
 }
 
@@ -595,79 +595,79 @@ pub struct MainAppWorkspaceUpdate {
 }
 impl MainAppWorkspaceUpdate {
     pub fn dns(&self, name: &str, host: &str) -> String {
-        (self.dns)(name, host)
+        crate::js::Whole::whole((self.dns)(name, host))
     }
 
     pub fn no_connection(&self, name: &str, host: &str) -> String {
-        (self.no_connection)(name, host)
+        crate::js::Whole::whole((self.no_connection)(name, host))
     }
 
     pub fn slow(&self, host: &str, name: &str) -> String {
-        (self.slow)(host, name)
+        crate::js::Whole::whole((self.slow)(host, name))
     }
 
     pub fn limiting(&self, host: &str, name: &str) -> String {
-        (self.limiting)(host, name)
+        crate::js::Whole::whole((self.limiting)(host, name))
     }
 
     pub fn http_status(&self, host: &str, name: &str, status: &str) -> String {
-        (self.http_status)(host, name, status)
+        crate::js::Whole::whole((self.http_status)(host, name, status))
     }
 
     pub fn not_downloaded(&self, name: &str) -> String {
-        (self.not_downloaded)(name)
+        crate::js::Whole::whole((self.not_downloaded)(name))
     }
 
     pub fn no_update(&self, name: &str) -> String {
-        (self.no_update)(name)
+        crate::js::Whole::whole((self.no_update)(name))
     }
 
     pub fn damaged(&self, name: &str) -> String {
-        (self.damaged)(name)
+        crate::js::Whole::whole((self.damaged)(name))
     }
 
     pub fn new_format(&self, name: &str) -> String {
-        (self.new_format)(name)
+        crate::js::Whole::whole((self.new_format)(name))
     }
 
     pub fn app_too_old(&self, name: &str) -> String {
-        (self.app_too_old)(name)
+        crate::js::Whole::whole((self.app_too_old)(name))
     }
 
     pub fn no_newer(&self, name: &str) -> String {
-        (self.no_newer)(name)
+        crate::js::Whole::whole((self.no_newer)(name))
     }
 
     pub fn not_applied(&self, name: &str) -> String {
-        (self.not_applied)(name)
+        crate::js::Whole::whole((self.not_applied)(name))
     }
 
     pub fn no_sign_in(&self, name: &str) -> String {
-        (self.no_sign_in)(name)
+        crate::js::Whole::whole((self.no_sign_in)(name))
     }
 
     pub fn unreachable(&self, name: &str) -> String {
-        (self.unreachable)(name)
+        crate::js::Whole::whole((self.unreachable)(name))
     }
 
     pub fn too_long(&self, name: &str) -> String {
-        (self.too_long)(name)
+        crate::js::Whole::whole((self.too_long)(name))
     }
 
     pub fn failed(&self, name: &str) -> String {
-        (self.failed)(name)
+        crate::js::Whole::whole((self.failed)(name))
     }
 
     pub fn release_needs_newer_app(&self, version: &str, name: &str) -> String {
-        (self.release_needs_newer_app)(version, name)
+        crate::js::Whole::whole((self.release_needs_newer_app)(version, name))
     }
 
     pub fn release_too_old(&self, version: &str, name: &str) -> String {
-        (self.release_too_old)(version, name)
+        crate::js::Whole::whole((self.release_too_old)(version, name))
     }
 
     pub fn version_unsaid(&self, name: &str) -> String {
-        (self.version_unsaid)(name)
+        crate::js::Whole::whole((self.version_unsaid)(name))
     }
 }
 
@@ -708,44 +708,44 @@ pub struct MainAppWorkerSetup {
 }
 impl MainAppWorkerSetup {
     pub fn facts(&self, arch: &str, free_gb: f64) -> String {
-        (self.facts)(arch, free_gb)
+        crate::js::Whole::whole((self.facts)(arch, free_gb))
     }
 
     pub fn checked(&self, version: &str) -> String {
-        (self.checked)(version)
+        crate::js::Whole::whole((self.checked)(version))
     }
 
     pub fn downloading(&self, version: &str) -> String {
-        (self.downloading)(version)
+        crate::js::Whole::whole((self.downloading)(version))
     }
 
     pub fn sending(&self, version: &str) -> String {
-        (self.sending)(version)
+        crate::js::Whole::whole((self.sending)(version))
     }
 
     pub fn sandbox(&self, problem: &str) -> String {
-        (self.sandbox)(problem)
+        crate::js::Whole::whole((self.sandbox)(problem))
     }
 
     /// `fingerprint` is null where it isn't known.
     pub fn trusted(&self, fingerprint: Option<&str>, file: &str) -> String {
-        (self.trusted)(fingerprint, file)
+        crate::js::Whole::whole((self.trusted)(fingerprint, file))
     }
 
     pub fn signed(&self, worker_id: &str) -> String {
-        (self.signed)(worker_id)
+        crate::js::Whole::whole((self.signed)(worker_id))
     }
 
     pub fn sandbox_command(&self, name: &str) -> String {
-        (self.sandbox_command)(name)
+        crate::js::Whole::whole((self.sandbox_command)(name))
     }
 
     pub fn checking_again(&self, name: &str) -> String {
-        (self.checking_again)(name)
+        crate::js::Whole::whole((self.checking_again)(name))
     }
 
     pub fn checking_reach(&self, name: &str) -> String {
-        (self.checking_reach)(name)
+        crate::js::Whole::whole((self.checking_reach)(name))
     }
 }
 
@@ -783,7 +783,7 @@ impl MainAttentionNotifications {
     /// The title of a notification from a workspace on another computer: the workspace's name as the person keeps it (undefined
     /// where it isn't known), then what the workspace says.
     pub fn from_home(&self, home: Option<&str>, title: &str) -> String {
-        (self.from_home)(home, title)
+        crate::js::Whole::whole((self.from_home)(home, title))
     }
 }
 
@@ -841,7 +841,7 @@ pub struct MainProcessesOverlayChip {
 }
 impl MainProcessesOverlayChip {
     pub fn open(&self, title: &str) -> String {
-        (self.open)(title)
+        crate::js::Whole::whole((self.open)(title))
     }
 }
 
@@ -880,23 +880,23 @@ pub struct MainProcessesComputer {
 }
 impl MainProcessesComputer {
     pub fn opening(&self, app: &str) -> String {
-        (self.opening)(app)
+        crate::js::Whole::whole((self.opening)(app))
     }
 
     pub fn opened(&self, app: &str) -> String {
-        (self.opened)(app)
+        crate::js::Whole::whole((self.opened)(app))
     }
 
     pub fn observed(&self, app: &str) -> String {
-        (self.observed)(app)
+        crate::js::Whole::whole((self.observed)(app))
     }
 
     pub fn using(&self, app: &str, foreground: bool) -> String {
-        (self.using)(app, foreground)
+        crate::js::Whole::whole((self.using)(app, foreground))
     }
 
     pub fn using_display(&self, foreground: bool) -> String {
-        (self.using_display)(foreground)
+        crate::js::Whole::whole((self.using_display)(foreground))
     }
 }
 
@@ -934,15 +934,15 @@ pub struct MainProcessesConnectionWsl {
 }
 impl MainProcessesConnectionWsl {
     pub fn missing(&self, distro: &str) -> String {
-        (self.missing)(distro)
+        crate::js::Whole::whole((self.missing)(distro))
     }
 
     pub fn wont_start(&self, distro: &str) -> String {
-        (self.wont_start)(distro)
+        crate::js::Whole::whole((self.wont_start)(distro))
     }
 
     pub fn silent(&self, distro: &str) -> String {
-        (self.silent)(distro)
+        crate::js::Whole::whole((self.silent)(distro))
     }
 }
 
@@ -969,7 +969,7 @@ pub struct MainProcessesPhones {
 }
 impl MainProcessesPhones {
     pub fn port_taken(&self, port: f64) -> String {
-        (self.port_taken)(port)
+        crate::js::Whole::whole((self.port_taken)(port))
     }
 }
 
@@ -1011,7 +1011,7 @@ pub struct MainProcessesStore {
 }
 impl MainProcessesStore {
     pub fn rows_missing(&self, tables: &[&str]) -> String {
-        (self.rows_missing)(tables)
+        crate::js::Whole::whole((self.rows_missing)(tables))
     }
 }
 
@@ -1043,40 +1043,40 @@ pub struct MainProcessesReport {
 }
 impl MainProcessesReport {
     pub fn answered(&self, status: f64) -> String {
-        (self.answered)(status)
+        crate::js::Whole::whole((self.answered)(status))
     }
 
     /// `why` is what the service said.
     pub fn not_taken(&self, why: &str) -> String {
-        (self.not_taken)(why)
+        crate::js::Whole::whole((self.not_taken)(why))
     }
 
     /// The mail's subject: the first line the person wrote, or undefined where there is none.
     pub fn subject(&self, first_line: Option<&str>) -> String {
-        (self.subject)(first_line)
+        crate::js::Whole::whole((self.subject)(first_line))
     }
 
     pub fn attach(&self, file: &str) -> String {
-        (self.attach)(file)
+        crate::js::Whole::whole((self.attach)(file))
     }
 
     pub fn reply_to(&self, email: &str) -> String {
-        (self.reply_to)(email)
+        crate::js::Whole::whole((self.reply_to)(email))
     }
 
     pub fn screen(&self, parts: &[&str]) -> String {
-        (self.screen)(parts)
+        crate::js::Whole::whole((self.screen)(parts))
     }
 
     pub fn install(&self, id: &str) -> String {
-        (self.install)(id)
+        crate::js::Whole::whole((self.install)(id))
     }
 
     pub fn agent(&self, agent: &MainProcessesReportAgentAgent<'_>, state: &str) -> String {
-        (self.agent)(agent, state)
+        crate::js::Whole::whole((self.agent)(agent, state))
     }
 
     pub fn migrations(&self, count: f64, last: Option<&str>) -> String {
-        (self.migrations)(count, last)
+        crate::js::Whole::whole((self.migrations)(count, last))
     }
 }

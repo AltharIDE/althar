@@ -12,6 +12,7 @@ mod feed;
 mod objects;
 mod reads;
 mod refusals;
+mod shapes;
 
 pub use collections::{
     CollectionKey, CollectionPlace, Membership, PlaceTerm, collections_of, collections_touched,
@@ -19,11 +20,12 @@ pub use collections::{
 };
 pub use feed::{
     Changed, ConnectionInfo, FeedPosition, FeedPositions, HeardEvent, OBJECT_KINDS, ObjectsWanted,
-    Restart,
+    Restart, SNAPSHOT_REASONS,
 };
 pub use objects::{FeedObject, GoneObject, KeptObject, ObjectKind, object_key};
 pub use reads::{
-    COLLECTION_PAGE, COLLECTIONS_AT_ONCE, CollectionAsk, CollectionRead, CollectionsRead, Since,
+    COLLECTION_PAGE, COLLECTIONS_AT_ONCE, CollectionAsk, CollectionRead, CollectionsRead, RESTARTS,
+    Since,
 };
 pub use refusals::{Failure, Refusal};
 

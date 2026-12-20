@@ -1,12 +1,15 @@
 //! The Rust store held to the TypeScript one: each vector in tests/vectors is a seeded run of the TypeScript store as its
 //! oracle drives it (apps/native/scripts/storeVectors.ts says how they are made and what they hold). This replays every
 //! call it records on a Rust store, and requires the same of it: what each call gave, whether it moved the snapshot,
-//! and after each step what moved in the snapshot, each screen's view that moved, and what the store says of itself.
+//! and after each step how many times the stores told their listeners, what moved in the snapshot, each screen's view
+//! that moved, and what the store says of itself. The scripted vector is a run written out by hand, of what the seeded
+//! ones come to rarely or never.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use althar_store::screens::{self, Board, HomeScreen, Selector, Thread};
 use althar_store::store::{
@@ -740,8 +743,39 @@ fn now(value: &Value) -> u64 {
     value.as_u64().expect("a time")
 }
 
+/// How many times the stores told their listeners since the last step: that one moved, and that one heard the feed.
+#[derive(Clone, Default)]
+struct Told(Arc<[AtomicUsize; 2]>);
+
+impl Told {
+    fn listen(&self, store: &mut Store) {
+        let moved = self.clone();
+        store.subscribe(move |_| {
+            moved.0[0].fetch_add(1, Ordering::Relaxed);
+        });
+        let heard = self.clone();
+        store.on_heard(move || {
+            heard.0[1].fetch_add(1, Ordering::Relaxed);
+        });
+    }
+
+    /// The counts since the last step, as the exporter writes them, and none again from here.
+    fn take(&self) -> Value {
+        let counts = self
+            .0
+            .each_ref()
+            .map(|count| count.swap(0, Ordering::Relaxed));
+        if counts == [0, 0] {
+            Value::Null
+        } else {
+            json!(counts)
+        }
+    }
+}
+
 fn replay(vector: &Vector, file: &str) -> usize {
     let mut stores: Vec<Replayed> = Vec::new();
+    let told = Told::default();
     let mut calls = 0;
     for (index, step) in vector.steps.iter().enumerate() {
         let at = At {
@@ -764,6 +798,7 @@ fn replay(vector: &Vector, file: &str) -> usize {
                 for name in args[2].as_array().expect("forgotten") {
                     store.forget(&key(name));
                 }
+                told.listen(&mut store);
                 stores.push(Replayed::new(store));
                 continue;
             }
@@ -856,6 +891,11 @@ fn replay(vector: &Vector, file: &str) -> usize {
                     Value::Null
                 }
                 "mark" => json!(store.mark()),
+                "overtaken" => {
+                    json!(store.overtaken(&key(&args[0]), args[1].as_i64().expect("a mark")))
+                }
+                "needs" => need(store.needs(&key(&args[0]))),
+                "older" => need(store.older(&key(&args[0]))),
                 "keep" => changes_value(&store.keep()),
                 "keepAgainWhole" => {
                     store.keep_again_whole();
@@ -866,7 +906,7 @@ fn replay(vector: &Vector, file: &str) -> usize {
             let moved = !Arc::ptr_eq(&before, &store.snapshot());
             let what = format!("call {number} ({name})");
             match name {
-                "mark" => at.same(&what, &out, &call[2]),
+                "mark" | "overtaken" | "needs" | "older" => at.same(&what, &out, &call[2]),
                 "keep" => at.same(&what, &out, &vector.changes(&call[2])),
                 _ if call[2].is_null() => {}
                 _ => at.same(
@@ -877,6 +917,11 @@ fn replay(vector: &Vector, file: &str) -> usize {
             }
         }
         if let Some(obs) = step.get("obs") {
+            at.same(
+                "how many times the stores told their listeners",
+                &told.take(),
+                obs.get("l").unwrap_or(&Value::Null),
+            );
             let replayed = stores.last_mut().expect("a store observed");
             observe(vector, &at, replayed, obs);
         }
@@ -1016,9 +1061,14 @@ fn vectors() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(&folder)
         .expect("the vectors' folder")
         .map(|entry| entry.expect("an entry").path())
+        // The seeded runs and the scripted one; the driver's scenarios and what the schemas decode have tests of their own.
         .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    (name.starts_with("seed-") || name.starts_with("scripted"))
+                        && name.ends_with(".json")
+                })
         })
         .collect();
     files.sort();
