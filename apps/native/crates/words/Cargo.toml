@@ -1,0 +1,11 @@
+[package]
+name = "althar-words"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Every word the native app shows, generated from @althar/words (apps/native/scripts/words.ts)."
+
+[dev-dependencies]
+serde_json = "=1.0.157"
