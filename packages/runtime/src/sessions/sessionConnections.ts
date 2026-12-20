@@ -164,6 +164,13 @@ class StartCalledOff extends Data.TaggedError('StartCalledOff')<{}> {}
 /** What a start cut short by a stop says: no agent starts, and nothing is said as a start that failed. */
 const STOPPED_STARTING = 'Stopped before it started.'
 
+/** A start its thread's stop calls off (`startCall`): done as it stops, whether its thread was stopped since it was asked for. */
+interface StartCall {
+  readonly calledOff: Deferred.Deferred<void>
+  readonly stopped: () => boolean
+  readonly done: () => void
+}
+
 /**
  * How long a start asks its agent again for a model it listed lately and doesn't list now, and how often. An agent's list
  * can come back short for a while: Codex, whose list from OpenAI briefly left out GPT-6.2 Sol and GPT-6.1 Terra, keeps what it
@@ -256,6 +263,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
    * lock the start holds, so a stop never waits on what a start waits on, as a worker's setup that runs for minutes.
    */
   const startCalls = new Map<string, Set<Deferred.Deferred<void>>>()
+  /**
+   * Threads whose start holds their lock now, past finding nothing running there (`startCall` with `holding`): their stop
+   * answers without waiting for the lock, and the start stops what it started itself (`activate`).
+   */
+  const holding = new Set<string>()
 
   /**
    * Whether a start failed because the agent doesn't offer the step's model while its account's usage reads as needing its
@@ -1238,34 +1250,47 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     account: Account,
     model: string | undefined,
     effort: string | undefined,
-    /** Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. */
-    stopped: () => boolean = () => false,
-    /** Its start's call-off, where the start holds one for longer than its connection (`startCall`); else one of its own. */
-    given?: Deferred.Deferred<void>,
+    /**
+     * Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. Or
+     * its start's call-off, where the start holds one for longer than its connection (`startCall`); else it has one of its own.
+     */
+    stopped: (() => boolean) | StartCall = () => false,
   ) =>
-    given !== undefined
-      ? connecting(thread, sessionId, entry, account, model, effort, stopped, given)
+    typeof stopped !== 'function'
+      ? connecting(thread, sessionId, entry, account, model, effort, stopped.stopped, stopped.calledOff)
       : Effect.flatMap(startCall(thread.threadId, stopped), ({ calledOff, done }) =>
           connecting(thread, sessionId, entry, account, model, effort, stopped, calledOff).pipe(Effect.ensuring(Effect.sync(done))),
         )
 
   /**
    * A start on a thread that its stop calls off from now, whatever it is waiting on (`callOffWaits`), until `done`: one stopped
-   * already, at once.
+   * already, at once. One that holds the thread's lock for it (`holds`) is under way for the stop too (`underWay`).
    */
-  const startCall = (threadId: string, stopped: () => boolean) =>
+  const startCall = (threadId: string, stopped: () => boolean, holds = false) =>
     Effect.gen(function* () {
       const calledOff = yield* Deferred.make<void>()
       const calls = startCalls.get(threadId) ?? new Set()
       calls.add(calledOff)
       startCalls.set(threadId, calls)
+      if (holds) holding.add(threadId)
       if (stopped()) yield* Deferred.succeed(calledOff, undefined)
       const done = () => {
         calls.delete(calledOff)
         if (calls.size === 0 && startCalls.get(threadId) === calls) startCalls.delete(threadId)
+        if (holds) holding.delete(threadId)
       }
-      return { calledOff, done }
+      return { calledOff, stopped, done } satisfies StartCall
     })
+  /** What a start waits on, as its brief, cut short as its stop calls it off (`startCall`): it fails as stopped before it started. */
+  const unlessCalledOff =
+    (call: StartCall, agentId: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.raceFirst(
+        effect,
+        Effect.andThen(Deferred.await(call.calledOff), new SessionFailed({ agentId, reason: STOPPED_STARTING, summary: STOPPED_STARTING })),
+      )
+  /** Whether a start holds the thread's lock now (`startCall`): it stops what it starts itself, should its stop come. */
+  const underWay = (threadId: string) => holding.has(threadId)
 
   /** A start, its retries included, which its thread's stop calls off as it goes (`calledOff`). */
   const connecting = (
@@ -1480,16 +1505,17 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
    * person picked while it started, so its first turn runs on that.
    */
   /**
-   * `calledOff` says whether its thread's stop called the start off meanwhile: so stopped before it is recorded as active, it
-   * never takes the thread; after, its first turn isn't woken, for its start to stop it.
+   * `call` is its start's (`startCall`): stopped before it is recorded as active, it never takes the thread; after, it is
+   * stopped here before its first turn is woken. Not stopped, its stop is no longer the start's from here, in the same step.
    */
   const activate = (
     connected: Connected,
     brief: Brief,
     blockedInputs?: ReadonlySet<string>,
     adopt?: (running: Running) => void,
-    calledOff: () => boolean = () => false,
+    call?: StartCall,
   ) => {
+    const calledOff = () => call?.stopped() === true
     // Once it is supervised, ending it is supervise's: before, a failure lets it go here.
     let supervised = false
     const stoppedFirst = new SessionFailed({ agentId: connected.entry.definition.id, reason: STOPPED_STARTING, summary: STOPPED_STARTING })
@@ -1655,7 +1681,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         agentId: definition.id,
         ...(model === null ? {} : { model }),
       })
-      if (!calledOff()) yield* Queue.offer(running.wake, undefined)
+      if (calledOff()) {
+        yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+        return yield* stoppedFirst
+      }
+      call?.done()
+      yield* Queue.offer(running.wake, undefined)
       return sessionId
     }).pipe(
       Effect.onError((cause) =>
@@ -1733,5 +1764,5 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning }
+  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff }
 }
