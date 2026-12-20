@@ -1,0 +1,579 @@
+{
+  "wire": [
+    {
+      "name": "null",
+      "text": "{\"version\":1,\"data\":null}",
+      "json": null
+    },
+    {
+      "name": "true",
+      "text": "{\"version\":1,\"data\":true}",
+      "json": true
+    },
+    {
+      "name": "false",
+      "text": "{\"version\":1,\"data\":false}",
+      "json": false
+    },
+    {
+      "name": "zero",
+      "text": "{\"version\":1,\"data\":0}",
+      "json": 0
+    },
+    {
+      "name": "a negative integer",
+      "text": "{\"version\":1,\"data\":-42}",
+      "json": -42
+    },
+    {
+      "name": "a fraction",
+      "text": "{\"version\":1,\"data\":1.5}",
+      "json": 1.5
+    },
+    {
+      "name": "a fraction JSON writes long",
+      "text": "{\"version\":1,\"data\":0.1}",
+      "json": 0.1
+    },
+    {
+      "name": "the largest safe integer",
+      "text": "{\"version\":1,\"data\":9007199254740991}",
+      "json": 9007199254740991
+    },
+    {
+      "name": "the smallest safe integer",
+      "text": "{\"version\":1,\"data\":-9007199254740991}",
+      "json": -9007199254740991
+    },
+    {
+      "name": "text",
+      "text": "{\"version\":1,\"data\":\"hello\"}",
+      "json": "hello"
+    },
+    {
+      "name": "text past ASCII",
+      "text": "{\"version\":1,\"data\":\"Grüße — 日本 🚀\"}",
+      "json": "Grüße — 日本 🚀"
+    },
+    {
+      "name": "text that escapes",
+      "text": "{\"version\":1,\"data\":\"quote \\\" backslash \\\\ newline \\n tab \\t control \\u0001 nul \\u0000\"}",
+      "json": "quote \" backslash \\ newline \n tab \t control \u0001 nul \u0000"
+    },
+    {
+      "name": "an empty array",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[]}}",
+      "json": []
+    },
+    {
+      "name": "an empty object",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[]}}",
+      "json": {}
+    },
+    {
+      "name": "nested arrays and objects",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"a\",{\"type\":\"array\",\"value\":[1,{\"type\":\"object\",\"value\":[[\"b\",{\"type\":\"array\",\"value\":[true,null,\"x\"]}]]}]}],[\"c\",{\"type\":\"object\",\"value\":[[\"d\",{\"type\":\"object\",\"value\":[[\"e\",\"f\"]]}]]}]]}}",
+      "json": {
+        "a": [
+          1,
+          {
+            "b": [true, null, "x"]
+          }
+        ],
+        "c": {
+          "d": {
+            "e": "f"
+          }
+        }
+      }
+    },
+    {
+      "name": "undefined",
+      "text": "{\"version\":1,\"data\":{\"type\":\"undefined\",\"value\":null}}",
+      "json": null
+    },
+    {
+      "name": "undefined in an object",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"a\",{\"type\":\"undefined\",\"value\":null}],[\"b\",1]]}}",
+      "json": {
+        "a": null,
+        "b": 1
+      }
+    },
+    {
+      "name": "undefined in an array",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[{\"type\":\"undefined\",\"value\":null},null,{\"type\":\"undefined\",\"value\":null}]}}",
+      "json": [null, null, null]
+    },
+    {
+      "name": "a bigint",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"123\"}}",
+      "json": "123"
+    },
+    {
+      "name": "a negative bigint",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"-98765432109876543210\"}}",
+      "json": "-98765432109876543210"
+    },
+    {
+      "name": "a zero bigint",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"0\"}}",
+      "json": "0"
+    },
+    {
+      "name": "the longest bigint",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\"}}",
+      "json": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+    },
+    {
+      "name": "bytes",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"AAEC/f7/\"}}",
+      "json": "AAEC/f7/"
+    },
+    {
+      "name": "no bytes",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"\"}}",
+      "json": ""
+    },
+    {
+      "name": "bytes padded twice",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"AQ==\"}}",
+      "json": "AQ=="
+    },
+    {
+      "name": "bytes padded once",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"AQI=\"}}",
+      "json": "AQI="
+    },
+    {
+      "name": "bytes in a list of mixed things",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[{\"type\":\"bytes\",\"value\":\"BwgJ\"},{\"type\":\"bigint\",\"value\":\"5\"},{\"type\":\"undefined\",\"value\":null},{\"type\":\"object\",\"value\":[[\"x\",{\"type\":\"bytes\",\"value\":\"Cg==\"}]]}]}}",
+      "json": [
+        "BwgJ",
+        "5",
+        null,
+        {
+          "x": "Cg=="
+        }
+      ]
+    },
+    {
+      "name": "keys out of order",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"z\",1],[\"a\",2],[\"m\",3]]}}",
+      "json": {
+        "z": 1,
+        "a": 2,
+        "m": 3
+      }
+    },
+    {
+      "name": "an object whose keys look like a tag",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"type\",\"object\"],[\"value\",{\"type\":\"array\",\"value\":[]}]]}}",
+      "json": {
+        "type": "object",
+        "value": []
+      }
+    },
+    {
+      "name": "an object whose keys look like a tagged value",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"type\",\"bigint\"],[\"value\",\"1\"]]}}",
+      "json": {
+        "type": "bigint",
+        "value": "1"
+      }
+    },
+    {
+      "name": "a whole emoji",
+      "text": "{\"version\":1,\"data\":\"cut 🚀 whole\"}",
+      "json": "cut 🚀 whole"
+    },
+    {
+      "name": "as deep as the wire goes",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[\"bottom\"]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}}",
+      "json": [
+        [
+          [
+            [
+              [
+                [
+                  [
+                    [
+                      [
+                        [
+                          [
+                            [
+                              [
+                                [
+                                  [
+                                    [
+                                      [
+                                        [
+                                          [
+                                            [
+                                              [
+                                                [
+                                                  [
+                                                    [
+                                                      [
+                                                        [
+                                                          [
+                                                            [
+                                                              [
+                                                                [
+                                                                  [
+                                                                    [
+                                                                      [
+                                                                        [
+                                                                          [
+                                                                            [
+                                                                              [
+                                                                                [
+                                                                                  [
+                                                                                    [
+                                                                                      [
+                                                                                        [
+                                                                                          [
+                                                                                            [
+                                                                                              [
+                                                                                                [
+                                                                                                  [
+                                                                                                    [
+                                                                                                      [
+                                                                                                        [
+                                                                                                          [
+                                                                                                            [
+                                                                                                              [
+                                                                                                                [
+                                                                                                                  [
+                                                                                                                    [
+                                                                                                                      [
+                                                                                                                        [
+                                                                                                                          [
+                                                                                                                            [
+                                                                                                                              [
+                                                                                                                                [
+                                                                                                                                  [
+                                                                                                                                    [
+                                                                                                                                      "bottom"
+                                                                                                                                    ]
+                                                                                                                                  ]
+                                                                                                                                ]
+                                                                                                                              ]
+                                                                                                                            ]
+                                                                                                                          ]
+                                                                                                                        ]
+                                                                                                                      ]
+                                                                                                                    ]
+                                                                                                                  ]
+                                                                                                                ]
+                                                                                                              ]
+                                                                                                            ]
+                                                                                                          ]
+                                                                                                        ]
+                                                                                                      ]
+                                                                                                    ]
+                                                                                                  ]
+                                                                                                ]
+                                                                                              ]
+                                                                                            ]
+                                                                                          ]
+                                                                                        ]
+                                                                                      ]
+                                                                                    ]
+                                                                                  ]
+                                                                                ]
+                                                                              ]
+                                                                            ]
+                                                                          ]
+                                                                        ]
+                                                                      ]
+                                                                    ]
+                                                                  ]
+                                                                ]
+                                                              ]
+                                                            ]
+                                                          ]
+                                                        ]
+                                                      ]
+                                                    ]
+                                                  ]
+                                                ]
+                                              ]
+                                            ]
+                                          ]
+                                        ]
+                                      ]
+                                    ]
+                                  ]
+                                ]
+                              ]
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "a request",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[0,{\"type\":\"object\",\"value\":[[\"_tag\",\"Request\"],[\"id\",0],[\"tag\",\"GetThread\"],[\"payload\",{\"type\":\"object\",\"value\":[[\"threadId\",\"th_1\"],[\"limit\",100]]}],[\"headers\",{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[\"x-althar-api-version\",\"2\"]}]}]]}]}}",
+      "json": [
+        0,
+        {
+          "_tag": "Request",
+          "id": 0,
+          "tag": "GetThread",
+          "payload": {
+            "threadId": "th_1",
+            "limit": 100
+          },
+          "headers": [["x-althar-api-version", "2"]]
+        }
+      ]
+    },
+    {
+      "name": "a chunk",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[1,{\"type\":\"object\",\"value\":[[\"_tag\",\"Chunk\"],[\"requestId\",7],[\"values\",{\"type\":\"array\",\"value\":[{\"type\":\"object\",\"value\":[[\"_tag\",\"Context\"],[\"threadId\",\"t\"],[\"size\",\"Infinity\"]]}]}]]}]}}",
+      "json": [
+        1,
+        {
+          "_tag": "Chunk",
+          "requestId": 7,
+          "values": [
+            {
+              "_tag": "Context",
+              "threadId": "t",
+              "size": "Infinity"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "an exit",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[1,{\"type\":\"object\",\"value\":[[\"_tag\",\"Exit\"],[\"requestId\",3],[\"exit\",{\"type\":\"object\",\"value\":[[\"_tag\",\"Success\"],[\"value\",{\"type\":\"undefined\",\"value\":null}]]}]]}]}}",
+      "json": [
+        1,
+        {
+          "_tag": "Exit",
+          "requestId": 3,
+          "exit": {
+            "_tag": "Success",
+            "value": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a failure",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[1,{\"type\":\"object\",\"value\":[[\"_tag\",\"Exit\"],[\"requestId\",4],[\"exit\",{\"type\":\"object\",\"value\":[[\"_tag\",\"Failure\"],[\"cause\",{\"type\":\"array\",\"value\":[{\"type\":\"object\",\"value\":[[\"_tag\",\"Fail\"],[\"error\",{\"type\":\"object\",\"value\":[[\"_tag\",\"ApiError\"],[\"reason\",\"NotFound\"],[\"message\",\"No.\"]]}]]}]}]]}]]}]}}",
+      "json": [
+        1,
+        {
+          "_tag": "Exit",
+          "requestId": 4,
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Fail",
+                "error": {
+                  "_tag": "ApiError",
+                  "reason": "NotFound",
+                  "message": "No."
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ready",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[0]}}",
+      "json": [0]
+    },
+    {
+      "name": "closing",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[1]}}",
+      "json": [1]
+    },
+    {
+      "name": "half an emoji",
+      "text": "{\"version\":1,\"data\":\"cut \\ud83d here\"}",
+      "json": "cut � here",
+      "lossy": true
+    }
+  ],
+  "sent": [
+    {
+      "name": "a payload",
+      "json": {
+        "before": 5,
+        "fresh": true,
+        "limit": 100,
+        "threadId": "th_1"
+      },
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"before\",5],[\"fresh\",true],[\"limit\",100],[\"threadId\",\"th_1\"]]}}"
+    },
+    {
+      "name": "a payload with lists and nulls",
+      "json": {
+        "body": "Hi",
+        "commandId": "cmd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "end": null,
+        "files": [
+          {
+            "grant": "g",
+            "where": "w"
+          }
+        ]
+      },
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"body\",\"Hi\"],[\"commandId\",\"cmd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],[\"end\",null],[\"files\",{\"type\":\"array\",\"value\":[{\"type\":\"object\",\"value\":[[\"grant\",\"g\"],[\"where\",\"w\"]]}]}]]}}"
+    },
+    {
+      "name": "a request",
+      "json": [
+        0,
+        {
+          "_tag": "Request",
+          "headers": [["x-althar-api-version", "2"]],
+          "id": 12,
+          "payload": {
+            "body": "x"
+          },
+          "tag": "Send"
+        }
+      ],
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[0,{\"type\":\"object\",\"value\":[[\"_tag\",\"Request\"],[\"headers\",{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[\"x-althar-api-version\",\"2\"]}]}],[\"id\",12],[\"payload\",{\"type\":\"object\",\"value\":[[\"body\",\"x\"]]}],[\"tag\",\"Send\"]]}]}}"
+    },
+    {
+      "name": "an acknowledgement",
+      "json": [
+        0,
+        {
+          "_tag": "Ack",
+          "requestId": 3
+        }
+      ],
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[0,{\"type\":\"object\",\"value\":[[\"_tag\",\"Ack\"],[\"requestId\",3]]}]}}"
+    },
+    {
+      "name": "an interruption",
+      "json": [
+        0,
+        {
+          "_tag": "Interrupt",
+          "requestId": 3
+        }
+      ],
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[0,{\"type\":\"object\",\"value\":[[\"_tag\",\"Interrupt\"],[\"requestId\",3]]}]}}"
+    },
+    {
+      "name": "closing",
+      "json": [1],
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[1]}}"
+    },
+    {
+      "name": "text that escapes",
+      "json": "quote \" backslash \\ newline \n tab \t control \u0001 🚀",
+      "text": "{\"version\":1,\"data\":\"quote \\\" backslash \\\\ newline \\n tab \\t control \\u0001 🚀\"}"
+    }
+  ],
+  "refused": [
+    {
+      "name": "not JSON",
+      "text": "{"
+    },
+    {
+      "name": "no version",
+      "text": "{\"data\":1}"
+    },
+    {
+      "name": "another version",
+      "text": "{\"version\":2,\"data\":1}"
+    },
+    {
+      "name": "no data",
+      "text": "{\"version\":1}"
+    },
+    {
+      "name": "a bare array",
+      "text": "{\"version\":1,\"data\":[1]}"
+    },
+    {
+      "name": "a bare object",
+      "text": "{\"version\":1,\"data\":{\"a\":1}}"
+    },
+    {
+      "name": "a type the wire lacks",
+      "text": "{\"version\":1,\"data\":{\"type\":\"date\",\"value\":\"2026-01-01\"}}"
+    },
+    {
+      "name": "undefined holding something",
+      "text": "{\"version\":1,\"data\":{\"type\":\"undefined\",\"value\":1}}"
+    },
+    {
+      "name": "a bigint with a leading zero",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"01\"}}"
+    },
+    {
+      "name": "a bigint that is a fraction",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"1.5\"}}"
+    },
+    {
+      "name": "a bigint that is a number",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":1}}"
+    },
+    {
+      "name": "a bigint too long",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bigint\",\"value\":\"999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999\"}}"
+    },
+    {
+      "name": "bytes that are not base64",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"!!!!\"}}"
+    },
+    {
+      "name": "bytes without their padding",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"AQ\"}}"
+    },
+    {
+      "name": "bytes with stray bits",
+      "text": "{\"version\":1,\"data\":{\"type\":\"bytes\",\"value\":\"AR==\"}}"
+    },
+    {
+      "name": "an array whose value is not one",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":{}}}"
+    },
+    {
+      "name": "an entry of one",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"a\"]]}}"
+    },
+    {
+      "name": "an entry of three",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"a\",1,2]]}}"
+    },
+    {
+      "name": "an entry keyed by a number",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[1,2]]}}"
+    },
+    {
+      "name": "a key said twice",
+      "text": "{\"version\":1,\"data\":{\"type\":\"object\",\"value\":[[\"a\",1],[\"a\",2]]}}"
+    },
+    {
+      "name": "a number past what a float holds",
+      "text": "{\"version\":1,\"data\":1e999}"
+    },
+    {
+      "name": "deeper than the wire goes",
+      "text": "{\"version\":1,\"data\":{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[{\"type\":\"array\",\"value\":[\"bottom\"]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}}"
+    }
+  ]
+}
