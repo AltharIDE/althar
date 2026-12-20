@@ -1921,6 +1921,237 @@
       ],
       "type": "object"
     },
+    "ApprovalChallenge": {
+      "additionalProperties": true,
+      "properties": {
+        "approverId": {
+          "$ref": "#/$defs/ApproverId"
+        },
+        "call": {
+          "type": "string"
+        },
+        "challengeId": {
+          "$ref": "#/$defs/ApprovalChallengeId"
+        },
+        "commandId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "$ref": "#/$defs/ClientDeviceId"
+        },
+        "expiresAt": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "facts": {
+          "type": "object"
+        },
+        "issuedAt": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nonce": {
+          "type": "string"
+        },
+        "payloadDigest": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/ApprovalSubject"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/WorkspaceId"
+        }
+      },
+      "required": [
+        "challengeId",
+        "workspaceId",
+        "deviceId",
+        "approverId",
+        "call",
+        "commandId",
+        "payloadDigest",
+        "subject",
+        "revision",
+        "facts",
+        "nonce",
+        "issuedAt",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "ApprovalChallengeId": {
+      "type": "string"
+    },
+    "ApprovalPublicKey": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "ApprovalSignature": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "ApprovalSubject": {
+      "additionalProperties": true,
+      "properties": {
+        "attentionId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "pullRequest": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Approver": {
+      "additionalProperties": true,
+      "properties": {
+        "approverId": {
+          "$ref": "#/$defs/ApproverId"
+        },
+        "confirmedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deviceId": {
+          "$ref": "#/$defs/ClientDeviceId"
+        },
+        "enrolledAt": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "enum": ["ios", "android"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["ios", "android"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "protection": {
+          "$ref": "#/$defs/ApproverProtection"
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unlock": {
+          "$ref": "#/$defs/ApproverUnlock"
+        }
+      },
+      "required": ["approverId", "deviceId", "fingerprint", "platform", "protection", "unlock", "enrolledAt", "confirmedAt", "revokedAt"],
+      "type": "object"
+    },
+    "ApproverEnrollment": {
+      "additionalProperties": true,
+      "properties": {
+        "deviceId": {
+          "$ref": "#/$defs/ClientDeviceId"
+        },
+        "enrollmentId": {
+          "$ref": "#/$defs/ApproverEnrollmentId"
+        },
+        "expiresAt": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nonce": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/WorkspaceId"
+        }
+      },
+      "required": ["enrollmentId", "workspaceId", "deviceId", "nonce", "expiresAt"],
+      "type": "object"
+    },
+    "ApproverEnrollmentId": {
+      "type": "string"
+    },
+    "ApproverId": {
+      "type": "string"
+    },
+    "ApproverPlatform": {
+      "enum": ["ios", "android"],
+      "type": "string"
+    },
+    "ApproverProtection": {
+      "anyOf": [
+        {
+          "enum": ["strongbox", "tee", "secure_enclave", "software"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["strongbox", "tee", "secure_enclave", "software"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ApproverUnlock": {
+      "anyOf": [
+        {
+          "enum": ["biometric", "passcode"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["biometric", "passcode"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "ArrivalItem": {
       "additionalProperties": true,
       "properties": {
@@ -10939,14 +11170,110 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["unverified", "unavailable", "key_refused"],
+                  "enum": ["unverified", "unavailable", "key_refused", "mismatch", "not_needed"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["unverified", "unavailable", "key_refused"]
+                        "enum": ["unverified", "unavailable", "key_refused", "mismatch", "not_needed"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApprovalRequired"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApprovalExpired"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApprovalStale"],
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "revision"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApprovalNotEnrolled"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApproverRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "enrollment",
+                    "other_device",
+                    "device",
+                    "proof",
+                    "key_taken",
+                    "attestation",
+                    "attestation_unavailable",
+                    "not_found",
+                    "revoked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "enrollment",
+                          "other_device",
+                          "device",
+                          "proof",
+                          "key_taken",
+                          "attestation",
+                          "attestation_unavailable",
+                          "not_found",
+                          "revoked"
+                        ]
                       }
                     }
                   ],
@@ -12492,6 +12819,11 @@
                       "RelayRefused",
                       "PairingRefused",
                       "ApprovalRefused",
+                      "ApprovalRequired",
+                      "ApprovalExpired",
+                      "ApprovalStale",
+                      "ApprovalNotEnrolled",
+                      "ApproverRefused",
                       "OpenElsewhere",
                       "WorkersOff",
                       "WorkerRefused",
@@ -33090,6 +33422,32 @@
         "$ref": "#/$defs/TerminalChunk"
       }
     },
+    "BeginApproval": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "call": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "payload": {}
+        },
+        "required": ["call", "payload"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/ApprovalChallenge"
+      }
+    },
     "BringIn": {
       "admin": false,
       "error": {
@@ -34002,6 +34360,32 @@
         "type": "null"
       }
     },
+    "ConfirmApprover": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "approverId": {
+            "$ref": "#/$defs/ApproverId"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "approverId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/Approver"
+      }
+    },
     "ConfirmCloudIdentity": {
       "admin": false,
       "error": {
@@ -34179,6 +34563,29 @@
         },
         "required": ["rows"],
         "type": "object"
+      }
+    },
+    "CreateApproverEnrollment": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "deviceId": {
+            "$ref": "#/$defs/ClientDeviceId"
+          }
+        },
+        "required": ["deviceId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/ApproverEnrollment"
       }
     },
     "CreateBranch": {
@@ -34803,6 +35210,55 @@
       "socket": false,
       "success": {
         "type": "null"
+      }
+    },
+    "EnrollApprover": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "attestation": {
+            "items": {
+              "maxLength": 65536,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "enrollmentId": {
+            "$ref": "#/$defs/ApproverEnrollmentId"
+          },
+          "platform": {
+            "$ref": "#/$defs/ApproverPlatform"
+          },
+          "publicKey": {
+            "$ref": "#/$defs/ApprovalPublicKey"
+          },
+          "signature": {
+            "$ref": "#/$defs/ApprovalSignature"
+          },
+          "unlock": {
+            "enum": ["biometric", "passcode"],
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "enrollmentId", "publicKey", "platform", "attestation", "signature"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/Approver"
       }
     },
     "FileIssueDraft": {
@@ -35822,6 +36278,70 @@
           }
         },
         "required": ["tasks"],
+        "type": "object"
+      }
+    },
+    "GetOwnApprover": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "approver": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Approver"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["approver"],
+        "type": "object"
+      }
+    },
+    "GetOwnApproverEnrollment": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "enrollment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ApproverEnrollment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["enrollment"],
         "type": "object"
       }
     },
@@ -37396,6 +37916,34 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/AgentCommands"
+      }
+    },
+    "ListApprovers": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "approvers": {
+            "items": {
+              "$ref": "#/$defs/Approver"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["approvers"],
+        "type": "object"
       }
     },
     "ListArtifactsDrawing": {
@@ -40683,6 +41231,32 @@
         "type": "null"
       }
     },
+    "RevokeApprover": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "approverId": {
+            "$ref": "#/$defs/ApproverId"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "approverId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "RevokeClientDevice": {
       "admin": false,
       "error": {
@@ -40728,6 +41302,29 @@
           }
         },
         "required": ["commandId", "deviceId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "RevokeOwnApprover": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
         "type": "object"
       },
       "socket": true,

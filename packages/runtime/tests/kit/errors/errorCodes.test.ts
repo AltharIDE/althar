@@ -120,6 +120,12 @@ const MADE = new Set([
   'PairingRefused',
   'PhonesRefused',
   'ApprovalRefused',
+  // Made by a phone's approvals and its approvers (ADR-119).
+  'ApprovalRequired',
+  'ApprovalExpired',
+  'ApprovalStale',
+  'ApprovalNotEnrolled',
+  'ApproverRefused',
   'OpenElsewhere',
   'WorkersOff',
   'WorkerRefused',
