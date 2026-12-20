@@ -4,7 +4,7 @@ import { API_VERSION } from '@althar/contracts'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { receiveBridgeIdentity, socketReady } from '../../src/ssh/bridgeProtocol'
+import { bridgeOpened, receiveBridgeIdentity, receiveOwnerIdentity, socketReady } from '../../src/ssh/bridgeProtocol'
 import { streamPort } from '../../src/stream/streamPort'
 
 const workspaceId = `home_${'1'.repeat(32)}`
@@ -63,5 +63,53 @@ describe('the socket-only SSH bridge handshake', () => {
         reason: 'InvalidConnection',
       })
     })
+  })
+})
+
+describe("the owner's SSH bridge handshake", () => {
+  const owner = { ...identity, role: 'paired_device' as const }
+  const signing = { deviceId: owner.deviceId, sign: (message: string) => Effect.succeed(`signed ${message.length}`) }
+  /** The workspace's half of a device's sign-in, through the bridge: its challenge, and what it says once the proof comes. */
+  const workspace = (server: ReturnType<typeof streamPort>, said: unknown) => {
+    server.listen((message) => {
+      const type = (message as { readonly type?: string }).type
+      if (type === 'Hello')
+        server.post({
+          protocol: 1,
+          // As the wire has it: a workspace's id under the key it had before.
+          homeId: workspaceId,
+          deviceId: owner.deviceId,
+          apiVersion: API_VERSION,
+          nonce: 'A'.repeat(43),
+          expiresAt: Date.now() + 30_000,
+        })
+      if (type === 'Proof') server.post(said)
+    })
+  }
+
+  it("signs in through it with the window's own key, as the person", async () =>
+    withPorts(async (client, server) => {
+      server.post(bridgeOpened)
+      workspace(server, { type: 'Authenticated', identity: owner, apiVersion: API_VERSION })
+      expect(await Effect.runPromise(receiveOwnerIdentity(client, workspaceId, signing))).toEqual(owner)
+    }))
+
+  it('refuses a socket, another device, a rejection, or a bridge that signs in for the window', async () => {
+    for (const [first, said, reason] of [
+      [bridgeOpened, { type: 'Authenticated', identity, apiVersion: API_VERSION }, 'AuthenticationFailed'],
+      [
+        bridgeOpened,
+        { type: 'Authenticated', identity: { ...owner, deviceId: `dev_${'5'.repeat(32)}` }, apiVersion: API_VERSION },
+        'AuthenticationFailed',
+      ],
+      [{ type: 'BridgeRejected', protocol: 1, reason: 'HostUnavailable' }, undefined, 'HostUnavailable'],
+      // A host that answers as a socket's bridge does, with an identity of its own making: never taken for the owner.
+      [socketReady(owner), undefined, 'AuthenticationFailed'],
+    ] as const)
+      await withPorts(async (client, server) => {
+        server.post(first)
+        if (said !== undefined) workspace(server, said)
+        expect(await Effect.runPromise(Effect.flip(receiveOwnerIdentity(client, workspaceId, signing)))).toMatchObject({ reason })
+      })
   })
 })
