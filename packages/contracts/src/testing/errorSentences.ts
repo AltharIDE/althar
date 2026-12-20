@@ -559,6 +559,19 @@ const WORKSPACE_WHYS = {
     unverified: 'This approval could not be verified. Open it again from Althar.',
     unavailable: 'This approval is unavailable. Open the request in Althar again.',
     key_refused: 'Althar could not register this security key.',
+    mismatch: 'This approval was for something else. Approve it again.',
+    not_needed: 'This phone can do that without approving it.',
+  },
+  ApproverRefused: {
+    enrollment: 'This code to turn on approvals expired or was used. Make a new one from your computer.',
+    other_device: 'This code to turn on approvals is for another device.',
+    device: 'This device isn’t paired with the workspace any more. Pair it again.',
+    proof: 'Althar couldn’t check this phone’s approval key. Try turning approvals on again.',
+    key_taken: 'This approval key already belongs to another approver.',
+    attestation: 'This phone’s approval key isn’t protected well enough to approve.',
+    attestation_unavailable: 'This workspace can’t check phones’ approval keys yet. Update Althar on it.',
+    not_found: 'This approver isn’t there any more.',
+    revoked: 'This approver was turned off.',
   },
   WorkersOff: {
     none: 'This workspace takes no workers.',
@@ -1178,6 +1191,16 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   // Until 1 Dec 2026 "Set goals from Althar’s window or a paired device.", untrue of a window on another computer and of
   // a phone paired with a code, which are sockets and can't: a client released before then reads this from a newer workspace.
   { code: { _tag: 'Forbidden', why: 'goals' }, said: 'Set goals from Althar’s window on the workspace itself.' },
+  { code: { _tag: 'ApprovalRequired' }, said: 'This needs your approval on the phone. Approve it again.' },
+  { code: { _tag: 'ApprovalExpired' }, said: 'This approval expired. Approve it again.' },
+  {
+    code: { _tag: 'ApprovalStale', revision: 'attention:attn_1:open:2' },
+    said: 'This changed since you approved it. Check it and approve it again.',
+  },
+  {
+    code: { _tag: 'ApprovalNotEnrolled' },
+    said: 'This phone can’t approve on this workspace. Turn approvals on for it again from your computer.',
+  },
   ...GONE.map(([what, said]): PinnedSentence => ({ code: { _tag: 'NotFound', ...(what === undefined ? {} : { what }) }, said })),
   ...byWhy(TASK, (why) => ({ _tag: 'TaskRefused', why })),
   ...byWhy(SHIP, (why) => ({ _tag: 'ShipRefused', why })),

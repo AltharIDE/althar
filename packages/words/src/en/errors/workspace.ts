@@ -73,6 +73,28 @@ export const workspace = {
     unverified: 'This approval could not be verified. Open it again from Althar.',
     unavailable: 'This approval is unavailable. Open the request in Althar again.',
     key_refused: 'Althar could not register this security key.',
+    mismatch: 'This approval was for something else. Approve it again.',
+    not_needed: 'This phone can do that without approving it.',
+    unknown: undefined,
+  },
+
+  /** A phone's approvals (ADR-119): what the workspace says of one it can't take. */
+  approvalRequired: 'This needs your approval on the phone. Approve it again.',
+  approvalExpired: 'This approval expired. Approve it again.',
+  approvalStale: 'This changed since you approved it. Check it and approve it again.',
+  approvalNotEnrolled: 'This phone can’t approve on this workspace. Turn approvals on for it again from your computer.',
+
+  /** A phone's approval key not enrolled, or an approver not changed, by why. */
+  approverRefused: {
+    enrollment: 'This code to turn on approvals expired or was used. Make a new one from your computer.',
+    other_device: 'This code to turn on approvals is for another device.',
+    device: 'This device isn’t paired with the workspace any more. Pair it again.',
+    proof: 'Althar couldn’t check this phone’s approval key. Try turning approvals on again.',
+    key_taken: 'This approval key already belongs to another approver.',
+    attestation: 'This phone’s approval key isn’t protected well enough to approve.',
+    attestation_unavailable: 'This workspace can’t check phones’ approval keys yet. Update Althar on it.',
+    not_found: 'This approver isn’t there any more.',
+    revoked: 'This approver was turned off.',
     unknown: undefined,
   },
 
