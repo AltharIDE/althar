@@ -5,6 +5,16 @@
 
 use crate::tree::Registry;
 
+// Group `lines` (feature `thread-wip-lines`).
+
+// Group `turn` (feature `thread-wip-turn`).
+
+// Group `asks` (feature `thread-wip-asks`).
+
+// Group `thread` (feature `thread-wip-thread`).
+
+// Group `panels` (feature `thread-wip-panels`).
+
 // The thread, second half, group by group behind the switches its porter builds with while each is written.
 #[cfg(feature = "wip-thread-steps")]
 pub mod graph;
@@ -47,41 +57,51 @@ pub mod run_card;
 #[cfg(feature = "wip-thread-canvas")]
 pub mod canvas;
 
-pub fn register(_registry: &mut Registry) {
+pub fn register(#[allow(unused_variables)] registry: &mut Registry) {
+    // Group `lines`.
+
+    // Group `turn`.
+
+    // Group `asks`.
+
+    // Group `thread`.
+
+    // Group `panels`.
+
     // The thread, second half.
     #[cfg(feature = "wip-thread-steps")]
     {
-        graph::register(_registry);
-        plan::register(_registry);
-        review::register(_registry);
-        step::register(_registry);
-        step_graph::register(_registry);
-        work_step::register(_registry);
+        graph::register(registry);
+        plan::register(registry);
+        review::register(registry);
+        step::register(registry);
+        step_graph::register(registry);
+        work_step::register(registry);
     }
     #[cfg(feature = "wip-thread-reviews")]
     {
-        merge_line::register(_registry);
-        push_request::register(_registry);
-        review_draft::register(_registry);
-        review_line::register(_registry);
-        review_offer::register(_registry);
-        round::register(_registry);
+        merge_line::register(registry);
+        push_request::register(registry);
+        review_draft::register(registry);
+        review_line::register(registry);
+        review_offer::register(registry);
+        round::register(registry);
     }
     #[cfg(feature = "wip-thread-asks")]
     {
-        checkout_ask::register(_registry);
-        permission::register(_registry);
-        question::register(_registry);
-        small_change::register(_registry);
+        checkout_ask::register(registry);
+        permission::register(registry);
+        question::register(registry);
+        small_change::register(registry);
     }
     #[cfg(feature = "wip-thread-cards")]
     {
-        asides::register(_registry);
-        file_artifact::register(_registry);
-        run_card::register(_registry);
+        asides::register(registry);
+        file_artifact::register(registry);
+        run_card::register(registry);
     }
     #[cfg(feature = "wip-thread-canvas")]
     {
-        canvas::register(_registry);
+        canvas::register(registry);
     }
 }

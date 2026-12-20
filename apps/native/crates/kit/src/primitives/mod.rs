@@ -19,8 +19,9 @@ mod file_chips;
 mod fold;
 mod form_row;
 mod handlers;
-#[cfg(test)]
-mod harness;
+// What tests draw in: the kit's own, and with `test-support` the areas' (`althar_kit::primitives::harness`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness;
 mod heading;
 mod hover_card;
 mod icon_button;
@@ -109,6 +110,8 @@ pub use panel::Panel;
 pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use problem::{Problem, ProblemProps, ProblemSize};
+// What a part gives the parts inside it, as a React context does: areas give their own (the thread's `ExitShown`).
+pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};
