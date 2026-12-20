@@ -75,8 +75,7 @@ const bytesIn = (value: Cbor | undefined): Uint8Array => {
 
 /**
  * Checks an App Attest attestation (`object`, the CBOR the app was given) of the App Attest key `keyId` (its 32 bytes)
- * over `clientDataHash`: whose it is, or why it isn't taken. Fails with `DerError` or `CborError` where what the phone
- * sent doesn't read.
+ * over `clientDataHash`: whose it is, or why it isn't taken. Throws where what the phone sent doesn't read.
  */
 export const verifyAppAttest = (
   given: { readonly keyId: Uint8Array; readonly object: Uint8Array; readonly clientDataHash: Uint8Array; readonly now: number },

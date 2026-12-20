@@ -160,6 +160,11 @@ export const applicationOf = (der: Der): { readonly packages: ReadonlyArray<stri
   }
 }
 
+/** Whether two SubjectPublicKeyInfos are one key, however each was written. */
+const sameKey = (a: Uint8Array, b: Uint8Array) => {
+  const [one, other] = [publicKeyOf(a), publicKeyOf(b)]
+  return one !== undefined && other !== undefined && one.equals(other)
+}
 const integersOf = (der: Der | undefined) => (der === undefined ? [] : setOf(der).map((value) => integerOf(value)))
 const has = (list: Authorizations, tag: number) => {
   const value = list.get(tag)
@@ -203,8 +208,8 @@ export const chainOf = (
 
 /**
  * Checks a phone's chain for its approval key (`publicKey`, SPKI DER) made for an enrollment (`nonce`'s bytes, its
- * attestation challenge): what it proves of the key, or why it isn't taken. Fails with `DerError` where what the phone
- * sent doesn't read.
+ * attestation challenge): what it proves of the key, or why it isn't taken. Throws where what the phone sent doesn't
+ * read.
  */
 export const verifyAndroidAttestation = (
   given: { readonly chain: ReadonlyArray<string>; readonly publicKey: Uint8Array; readonly nonce: Uint8Array; readonly now: number },
@@ -213,7 +218,7 @@ export const verifyAndroidAttestation = (
   const read = chainOf(given.chain, expected.roots, given.now)
   if ('refused' in read) return read
   const { certificates, description } = read
-  if (!sameBytes(certificates[0]!.publicKey, given.publicKey)) return { refused: 'invalid', because: 'The chain attests another key' }
+  if (!sameKey(certificates[0]!.publicKey, given.publicKey)) return { refused: 'invalid', because: 'The chain attests another key' }
   if (!sameBytes(description.attestationChallenge, given.nonce))
     return { refused: 'invalid', because: 'The chain answers another enrollment' }
   const hardware = description.hardwareEnforced

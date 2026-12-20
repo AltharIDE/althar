@@ -568,7 +568,7 @@ const WORKSPACE_WHYS = {
     device: 'This device isn’t paired with the workspace any more. Pair it again.',
     proof: 'Althar couldn’t check this phone’s approval key. Try turning approvals on again.',
     key_taken: 'This approval key already belongs to another approver.',
-    attestation: 'This phone’s approval key isn’t protected well enough to approve.',
+    attestation: 'This phone couldn’t prove its approval key is kept safely enough to approve with.',
     attestation_unavailable: 'This workspace can’t check phones’ approval keys yet. Update Althar on it.',
     not_found: 'This approver isn’t there any more.',
     revoked: 'This approver was turned off.',

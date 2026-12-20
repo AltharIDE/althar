@@ -2,8 +2,6 @@ import type { Fetch } from '@althar/connectors'
 import { Clock, Context, Effect, Layer, Schema } from 'effect'
 
 import { Background } from '../../kit/background/background'
-import { CborError } from '../../kit/encoding/cbor'
-import { DerError } from '../../kit/encoding/der'
 import { certificateOf } from '../../kit/encoding/x509'
 import { googleRoots, verifyAndroidAttestation } from './androidAttestation'
 import { type Revocations, revocationsOf } from './androidRevocations'
@@ -138,12 +136,14 @@ export class AttestationVerifier extends Context.Service<
                   apple,
                 )
               },
+              // What the phone sent that doesn't read, as DER, CBOR or UTF-8, proves nothing.
               catch: (error) => error,
             }).pipe(
               Effect.catch((error) =>
-                error instanceof DerError || error instanceof CborError
-                  ? Effect.succeed({ refused: 'invalid', because: `It doesn’t read: ${error.message}` } as const)
-                  : Effect.die(error),
+                Effect.succeed({
+                  refused: 'invalid',
+                  because: `It doesn’t read: ${error instanceof Error ? error.message : String(error)}`,
+                } as const),
               ),
             )
             if ('refused' in checked) return yield* refuse(checked.refused, checked.because, input.platform)
