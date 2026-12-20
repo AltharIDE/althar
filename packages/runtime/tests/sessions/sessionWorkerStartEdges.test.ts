@@ -238,4 +238,42 @@ describe('a lead’s start that waits on its worker’s setup', () => {
       assert.isUndefined(after.tasks.find((one) => one.taskId === taskId)?.settingUp)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))))
   })
+  it.live('says so on its card as it is resumed on its worker after a turn, its folder there set up again', () => {
+    const remote = repository()
+    let opens = 0
+    // Its first open goes, as its folder there was set up before; the next, as the task is resumed, sets it up again, and hangs.
+    const workers: WorkerExecutionPlatform = {
+      list: () => [ready],
+      open: (input) =>
+        Effect.gen(function* () {
+          opens += 1
+          if (opens === 1)
+            return { path: remote, toolPort: input.toolPort, transport: yield* openAgent(remote), checkpoint: Effect.void, joined: true }
+          if (input.setupBegins !== undefined) yield* input.setupBegins
+          return yield* Effect.never
+        }),
+    }
+    return Effect.gen(function* () {
+      const { threadId, taskId, projectId } = yield* placed
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      yield* sessions.start({ threadId, agentId: 'codex', model: 'large' })
+      yield* until(turns(threadId), (rows) => rows.some((row) => row.state === 'completed'))
+      yield* sessions.stop(threadId)
+      yield* sql`UPDATE repository_bindings SET run_setup = 'make deps' WHERE project_id = ${projectId}`
+
+      // Resumed: its lead has had a turn, and its next waits on the setup, which the card says.
+      const starting = yield* Effect.forkChild(sessions.start({ threadId, agentId: 'codex', model: 'large' }))
+      yield* until(setupItems(threadId), (items) => items.some((item) => item.ended === null))
+      const board = yield* Effect.orDie((yield* Queries).board(projectId))
+      const card = board.tasks.find((one) => one.taskId === taskId)
+      assert.strictEqual(card?.settingUp, 'kept')
+      assert.notStrictEqual(card?.phase, 'stopped')
+
+      yield* sessions.stop(threadId)
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(starting)))
+      const after = yield* Effect.orDie((yield* Queries).board(projectId))
+      assert.isUndefined(after.tasks.find((one) => one.taskId === taskId)?.settingUp)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))))
+  })
 })
