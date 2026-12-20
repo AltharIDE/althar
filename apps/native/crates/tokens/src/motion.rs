@@ -1,14 +1,21 @@
-//! Springs, for motion that settles as a thing let go does: the kit's (packages/ui/src/lib/motion/spring.ts),
-//! as a value over time and as an easing. The kit's own springs are [`crate::springs`]; tokens.css carries each as
-//! the `linear()` that [`spring_easing`] samples, and the tests hold the two the same.
+//! Springs, for motion that settles as a thing let go does: the kit's (packages/ui/src/lib/motion/spring.ts). The
+//! kit's own springs are [`crate::springs`], and tokens.css carries each as the `linear()` that [`spring_easing`]
+//! samples ([`crate::EASE_MOVE`], [`crate::EASE_SLIDE`]); the tests hold the two the same.
+//!
+//! What moves on screen runs on a sampled curve, never on [`spring`] itself: Chromium runs the `linear()`, which is
+//! straight between its samples and so a hundredth off the spring near its start. A spring the kit doesn't have yet
+//! is made the same way, `Spring::new(response, damping).easing(points)`, and run on that.
 
 use std::time::Duration;
+
+use crate::LinearPoint;
 
 /// Past this many ms a spring is taken as settled.
 const SETTLED: f64 = 10_000.0;
 
 /// A spring from 0 to 1, `ms` after it was let go, as Apple describes one: `response` is how long a swing takes in
-/// seconds; `damping` 1 settles without passing the end, lower swings past it and back.
+/// seconds; `damping` 1 settles without passing the end, lower swings past it and back. This is what a curve is
+/// sampled from and how long it runs is worked out from; never paint with it (see the module's doc).
 pub fn spring(ms: f64, response: f64, damping: f64) -> f64 {
     if ms <= 0.0 {
         return 0.0;
@@ -32,31 +39,37 @@ pub fn settles_in(response: f64, damping: f64) -> u32 {
     (1000.0_f64.ln() / (damping.min(1.0) * w) * 1000.0).round() as u32
 }
 
-/// A spring as the kit writes one for the compositor: its value at `points` even steps over the time it takes to
-/// settle, the last exactly 1, each rounded to four places as its `linear()` is; and that time.
+/// A spring as the kit writes one for the compositor: a `linear()` through its value at even steps over the time it
+/// takes to settle, the last exactly 1, each rounded to four places as the kit writes them; and that time.
 pub struct SpringEasing {
-    pub values: Vec<f32>,
+    pub points: Vec<LinearPoint>,
     pub duration: Duration,
+}
+
+impl SpringEasing {
+    /// How far along the change is at `t` of its duration, as Chromium runs the `linear()`.
+    pub fn sample(&self, t: f32) -> f32 {
+        crate::easing::linear(&self.points, t)
+    }
 }
 
 /// spring.ts's `springEasing`.
 pub fn spring_easing(response: f64, damping: f64, points: usize) -> SpringEasing {
     let duration = settles_in(response, damping);
-    let values = (0..=points)
+    let points = (0..=points)
         .map(|i| {
-            if i == points {
-                return 1.0;
-            }
-            let value = spring(
-                f64::from(duration) * i as f64 / points as f64,
-                response,
-                damping,
-            );
-            ((value * 10_000.0).round() / 10_000.0) as f32
+            let input = i as f64 / points as f64;
+            let output = if i == points {
+                1.0
+            } else {
+                let value = spring(f64::from(duration) * input, response, damping);
+                (value * 10_000.0).round() / 10_000.0
+            };
+            LinearPoint::new(input as f32, output as f32)
         })
         .collect();
     SpringEasing {
-        values,
+        points,
         duration: Duration::from_millis(u64::from(duration)),
     }
 }
@@ -73,26 +86,12 @@ impl Spring {
         Spring { response, damping }
     }
 
-    /// Where it is `ms` after it was let go.
-    pub fn at(&self, ms: f64) -> f32 {
-        spring(ms, self.response, self.damping) as f32
-    }
-
     /// How long it takes to settle, which is how long the kit runs its `linear()`.
     pub fn duration(&self) -> Duration {
         Duration::from_millis(u64::from(settles_in(self.response, self.damping)))
     }
 
-    /// Where it is at `t` of [`Spring::duration`], from 0 to 1 and exactly 1 from the end on: the curve the kit's
-    /// `linear()` samples, unsampled.
-    pub fn sample(&self, t: f32) -> f32 {
-        if t >= 1.0 {
-            return 1.0;
-        }
-        self.at(f64::from(settles_in(self.response, self.damping)) * f64::from(t))
-    }
-
-    /// The kit's `linear()` of it, sampled at `points` steps.
+    /// The kit's `linear()` of it, sampled at `points` steps: what to run it on.
     pub fn easing(&self, points: usize) -> SpringEasing {
         spring_easing(self.response, self.damping, points)
     }
@@ -120,15 +119,14 @@ mod tests {
 
     #[test]
     fn samples_as_the_kit_does() {
-        let made = spring_easing(0.314, 0.85, 24);
+        let made = Spring::new(0.314, 0.85).easing(24);
         assert_eq!(made.duration, Duration::from_millis(406));
-        assert_eq!(made.values.len(), 25);
-        assert_eq!(made.values[0], 0.0);
-        assert_eq!(made.values[24], 1.0);
-        let spring = Spring::new(0.314, 0.85);
-        assert_eq!(spring.duration(), made.duration);
-        for (i, value) in made.values.iter().enumerate() {
-            assert!((spring.sample(i as f32 / 24.0) - value).abs() < 1e-4);
-        }
+        assert_eq!(made.points.len(), 25);
+        assert_eq!(made.points[0], LinearPoint::new(0.0, 0.0));
+        assert_eq!(made.points[24], LinearPoint::new(1.0, 1.0));
+        // Straight between its samples, as the `linear()` is run.
+        let (a, b) = (made.points[1], made.points[2]);
+        let half = (a.input + b.input) / 2.0;
+        assert!((made.sample(half) - (a.output + b.output) / 2.0).abs() < 1e-6);
     }
 }

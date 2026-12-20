@@ -9,3 +9,7 @@ license.workspace = true
 # The kit's tokens as plain Rust values, with no dependency, so any crate can read them; src/generated.rs is
 # written by apps/native/scripts/tokens.ts.
 [dependencies]
+
+[dev-dependencies]
+# Reads tests/chromium.json, what Chromium computes of every token, which the tests hold the tokens to.
+serde_json = "=1.0.157"

@@ -7,13 +7,14 @@
  *
  *   bun apps/native/scripts/tokens.ts [--check]
  *
- * Every custom property lands somewhere: typed where its value has a type here, else in RAW with its text. It reads
- * strictly, and stops on what it can't read rather than guess: a declaration it doesn't expect, a var() with nothing
- * to resolve to, a part with no fallback or two.
+ * Every custom property lands typed, or the script stops: it reads strictly, and stops on what it can't read rather
+ * than guess or keep it as text: a value no kind here reads, a declaration it doesn't expect, a var() with nothing to
+ * resolve to, a part with no light look or two. tokensGolden.ts writes what Chromium makes of the same tokens, which
+ * the crate's tests hold it to.
  */
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 
 const root = resolve(import.meta.dir, '../../..')
 const kit = join(root, 'packages/ui/src')
@@ -213,9 +214,14 @@ interface Rgba {
   readonly g: number
   readonly b: number
   readonly a: number
-  /** Each channel a whole byte, as hex and rgb() write one, so it is written back as hex. */
-  readonly bytes: boolean
+  /** Written as hex, rgb(), rgba() or transparent, CSS's legacy colours, which animate in sRGB between themselves. */
+  readonly legacy: boolean
+  /** The keyword `transparent`, which has no colour of its own to keep. */
+  readonly clear?: boolean
 }
+
+/** An alpha as Chromium keeps a legacy colour's: in a byte. */
+const byteAlpha = (alpha: number) => Math.round(alpha * 255) / 255
 
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 const toGamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
@@ -260,19 +266,20 @@ const mixSide = (text: string): { colour: Rgba; share: number | undefined } | un
 }
 
 /**
- * A colour as a browser parses it: hex, rgb() and rgba(), transparent, and color-mix() in srgb or oklab with
- * premultiplied alpha, as CSS Color 5 has it. Where a mix comes out wholly transparent its channels are left
- * undefined there; here it keeps those of what had any alpha, so a fade to it reads the same where a renderer
- * interpolates colours unpremultiplied, as tokens.css's own `--n-1-clear` is written for.
+ * A colour as Chromium reads it: hex, rgb() and rgba() with their alpha kept in a byte, transparent, and color-mix()
+ * in srgb or oklab with premultiplied alpha, as CSS Color 5 has it, its result kept as it comes. Where a mix comes out
+ * wholly transparent CSS leaves its channels undefined (Chromium gives black); here it keeps those of what had any
+ * alpha, so a fade to it reads the same where a renderer interpolates colours unpremultiplied, as GPUI's gradients
+ * do, and as tokens.css's own `--n-1-clear` is written for.
  */
 const colour = (text: string): Rgba | undefined => {
   const value = text.trim()
-  if (value === 'transparent') return { r: 0, g: 0, b: 0, a: 0, bytes: true }
+  if (value === 'transparent') return { r: 0, g: 0, b: 0, a: 0, legacy: true, clear: true }
   const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(value)?.[1]
   if (hex !== undefined) {
     const full = hex.length <= 4 ? hex.replace(/./g, (c) => c + c) : hex
     const byte = (i: number) => Number.parseInt(full.slice(i * 2, i * 2 + 2), 16)
-    return { r: byte(0) / 255, g: byte(1) / 255, b: byte(2) / 255, a: full.length === 8 ? byte(3) / 255 : 1, bytes: full.length === 6 }
+    return { r: byte(0) / 255, g: byte(1) / 255, b: byte(2) / 255, a: full.length === 8 ? byte(3) / 255 : 1, legacy: true }
   }
   const rgb = fn(value, 'rgba') ?? fn(value, 'rgb')
   if (rgb !== undefined) {
@@ -282,7 +289,7 @@ const colour = (text: string): Rgba | undefined => {
     const alpha = args[3] === undefined ? 1 : (number(args[3]) ?? (unit(args[3], '%') ?? Number.NaN) / 100)
     if (channels.some((c) => c === undefined || c < 0 || c > 255) || !(alpha >= 0 && alpha <= 1)) return undefined
     const [r, g, b] = channels as [number, number, number]
-    return { r: r / 255, g: g / 255, b: b / 255, a: alpha, bytes: channels.every((c) => Number.isInteger(c)) && alpha === 1 }
+    return { r: r / 255, g: g / 255, b: b / 255, a: byteAlpha(alpha), legacy: true }
   }
   const mix = fn(value, 'color-mix')
   if (mix !== undefined) {
@@ -307,7 +314,7 @@ const colour = (text: string): Rgba | undefined => {
       space === 'in oklab'
         ? fromOklab(blend(toOklab(one.colour), toOklab(two.colour)))
         : blend([one.colour.r, one.colour.g, one.colour.b], [two.colour.r, two.colour.g, two.colour.b])
-    return { r: r!, g: g!, b: b!, a: alpha * Math.min(1, sum), bytes: false }
+    return { r: r!, g: g!, b: b!, a: alpha * Math.min(1, sum), legacy: false }
   }
   return undefined
 }
@@ -360,25 +367,39 @@ const filter = (text: string): Filter | undefined => {
 
 interface Gradient {
   readonly angle: number
-  readonly stops: ReadonlyArray<{ readonly colour: Rgba; readonly at: number | undefined }>
+  readonly from: { readonly colour: Rgba; readonly at: number }
+  readonly to: { readonly colour: Rgba; readonly at: number }
 }
 
 const SIDES: Record<string, number> = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270 }
 
-const gradient = (text: string): Gradient | undefined => {
+/**
+ * A `linear-gradient()` as its angle and its stops' texts, each colour unread and where it stands if it says. GPUI
+ * draws two stops, so a gradient of more isn't one this script reads.
+ */
+const gradientParts = (text: string) => {
   const args = fn(text, 'linear-gradient')
   if (args === undefined) return undefined
   const parts = split(args, 'comma')
   const angle = unit(parts[0]!, 'deg') ?? SIDES[parts[0]!]
   const stops = (angle === undefined ? parts : parts.slice(1)).map((part) => {
     const [ink, at, ...more] = split(part, 'space')
-    const one = colour(ink ?? '')
     const where = at === undefined ? undefined : unit(at, '%')
-    if (one === undefined || more.length > 0 || (at !== undefined && where === undefined)) return undefined
-    return { colour: one, at: where === undefined ? undefined : where / 100 }
+    return ink === undefined || more.length > 0 || (at !== undefined && where === undefined) ? undefined : { ink, at: where }
   })
-  if (stops.length < 2 || stops.some((stop) => stop === undefined)) return undefined
-  return { angle: angle ?? 180, stops: stops as Gradient['stops'] }
+  if (stops.length !== 2 || stops.some((stop) => stop === undefined)) return undefined
+  const [first, last] = stops as Array<{ ink: string; at: number | undefined }>
+  // As CSS places stops: the first at 0 and the last at 1 where they don't say, and none before one ahead of it.
+  const from = first!.at === undefined ? 0 : first!.at / 100
+  const to = Math.max(from, last!.at === undefined ? 1 : last!.at / 100)
+  return { angle: angle ?? 180, from: { ink: first!.ink, at: from }, to: { ink: last!.ink, at: to } }
+}
+
+const gradient = (text: string): Gradient | undefined => {
+  const parts = gradientParts(text)
+  const [from, to] = [colour(parts?.from.ink ?? ''), colour(parts?.to.ink ?? '')]
+  if (parts === undefined || from === undefined || to === undefined) return undefined
+  return { angle: parts.angle, from: { colour: from, at: parts.from.at }, to: { colour: to, at: parts.to.at } }
 }
 
 type Easing =
@@ -506,11 +527,17 @@ const hex = (c: Rgba) =>
     )
     .join('')}`
 
+/** Whether a channel is a whole byte, as hex and rgb() write one. */
+const whole = (channel: number) => Math.abs(channel * 255 - Math.round(channel * 255)) < 1e-9
+
+/** A legacy colour in bytes as hex, else as floats; a mix's as floats, as Chromium keeps it. */
 const rgba = (c: Rgba): string => {
-  if (c.bytes && c.a === 1) return `Rgba::hex(${hex(c)})`
-  const whole = [c.r, c.g, c.b].every((channel) => Number.isInteger(Math.round(channel * 255 * 1e6) / 1e6))
-  if (whole) return `Rgba::hex(${hex(c)}).alpha(${f32(c.a)})`
-  return `Rgba::new(${[c.r, c.g, c.b, c.a].map(f32).join(', ')})`
+  if (!c.legacy) return `Rgba::mixed(${[c.r, c.g, c.b, c.a].map(f32).join(', ')})`
+  if (![c.r, c.g, c.b, c.a].every(whole)) return `Rgba::new(${[c.r, c.g, c.b, c.a].map(f32).join(', ')})`
+  if (c.a === 1) return `Rgba::hex(${hex(c)})`
+  return `Rgba::hexa(${hex(c)}${Math.round(c.a * 255)
+    .toString(16)
+    .padStart(2, '0')})`
 }
 
 const shadowLiteral = (s: Shadow) =>
@@ -519,6 +546,9 @@ const shadowLiteral = (s: Shadow) =>
 const f64 = (x: number) => (/[.e]/.test(String(x)) ? String(x) : `${x}.0`)
 
 const string = (text: string) => JSON.stringify(text)
+
+const gradientLiteral = (angle: number, [from, fromAt]: [string, number], [to, toAt]: [string, number]) =>
+  `Gradient { angle: ${f32(angle)}, from: GradientStop { colour: ${from}, at: ${f32(fromAt)} }, to: GradientStop { colour: ${to}, at: ${f32(toAt)} } }`
 
 const durationLiteral = (ms: number) =>
   Number.isInteger(ms) ? `Duration::from_millis(${ms})` : `Duration::from_nanos(${Math.round(ms * 1e6)})`
@@ -577,7 +607,7 @@ const KINDS: ReadonlyArray<Kind<unknown>> = [
       const channels = split(text, 'comma').map(number)
       if (channels.length !== 3 || channels.some((c) => c === undefined || !Number.isInteger(c) || c < 0 || c > 255)) return undefined
       const [r, g, b] = channels as number[]
-      return { r: r! / 255, g: g! / 255, b: b! / 255, a: 1, bytes: true }
+      return { r: r! / 255, g: g! / 255, b: b! / 255, a: 1, legacy: true }
     },
     type: 'Rgba',
     literal: rgba,
@@ -610,10 +640,7 @@ const KINDS: ReadonlyArray<Kind<unknown>> = [
     name: 'Gradient',
     read: gradient,
     type: 'Gradient',
-    literal: (g) =>
-      `Gradient { angle: ${f32(g.angle)}, stops: &[${g.stops
-        .map((stop) => `GradientStop { colour: ${rgba(stop.colour)}, at: ${stop.at === undefined ? 'None' : `Some(${f32(stop.at)})`} }`)
-        .join(', ')}] }`,
+    literal: (g) => gradientLiteral(g.angle, [rgba(g.from.colour), g.from.at], [rgba(g.to.colour), g.to.at]),
     value: 'Gradient',
   }),
   kind<string[]>({
@@ -625,14 +652,41 @@ const KINDS: ReadonlyArray<Kind<unknown>> = [
   }),
 ]
 
-const RAW = kind<string>({ name: 'Raw', read: (text) => text, type: "&'static str", literal: string, value: 'Raw' })
-
 /* ---- The tokens --------------------------------------------------------------------------------------------------- */
 
 const lightFile = join(styles, 'tokens.css')
 const darkFile = join(styles, 'dark.css')
 const baseFile = join(styles, 'base.css')
-const at = (file: string) => relative(root, file)
+/** A file's path from the repository's root, with `/` on every system, as the tests read it. */
+const at = (file: string) => relative(root, file).split(sep).join('/')
+
+/**
+ * A stylesheet as the tests read it too: its comments left out and each run of space made one, so the same in any
+ * layout and on any filesystem.
+ */
+export const plainCss = (css: string) =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/[ \t\n\f\r]+/g, ' ')
+    .trim()
+
+/** FNV-1a, 64 bits, of a text's UTF-8, as sixteen hex digits: what the tests hash a stylesheet with. */
+export const fnv = (text: string) => {
+  let hash = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= BigInt(byte)
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn
+  }
+  return hash.toString(16).padStart(16, '0')
+}
+
+/**
+ * The kit's three stylesheets, plain, by their hash: written beside the tokens and in the golden file, so a change to
+ * them that neither was written again from fails the crate's tests and not only `--check`.
+ */
+export const sources: ReadonlyArray<readonly [string, string]> = [lightFile, darkFile, baseFile].map(
+  (file) => [at(file), fnv(plainCss(readFileSync(file, 'utf8')))] as const,
+)
 
 const lightCss = parseCss(readFileSync(lightFile, 'utf8'), at(lightFile))
 const darkCss = parseCss(readFileSync(darkFile, 'utf8'), at(darkFile))
@@ -664,59 +718,105 @@ const block = (rule: Rule, file: string) => {
 const light = block(lightRule, at(lightFile))
 const dark = block(darkRule, at(darkFile))
 
-/** Every module of the kit, as the kit's own token test reads them for the parts' fallbacks. */
-const modules = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? modules(join(dir, entry.name)) : entry.name.endsWith('.module.css') ? [join(dir, entry.name)] : [],
-  )
+/** Orders by UTF-16 code unit, which is the same in every locale, unlike localeCompare. */
+const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** What follows `var(name,` up to its closing parenthesis, at each place `css` has it. */
-const fallbacksIn = (css: string, name: string): string[] => {
-  const found: string[] = []
-  const opening = `var(${name},`
-  for (let i = css.indexOf(opening); i !== -1; i = css.indexOf(opening, i + 1)) {
-    let depth = 1
-    let j = i + opening.length
-    for (; j < css.length && depth > 0; j++) {
-      if (css[j] === '(') depth++
-      if (css[j] === ')') depth--
-    }
-    if (depth !== 0) fail(`an unclosed var(${name}, …)`)
-    found.push(
-      css
-        .slice(i + opening.length, j - 1)
-        .replace(/\s+/g, ' ')
-        .trim(),
+/** Every module of the kit, in one order on every filesystem, as the kit's own token test reads them. */
+const modules = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => byCode(a.name, b.name))
+    .flatMap((entry) =>
+      entry.isDirectory() ? modules(join(dir, entry.name)) : entry.name.endsWith('.module.css') ? [join(dir, entry.name)] : [],
     )
+
+const moduleCss = modules(kit).map((file) => ({
+  module: relative(kit, file).split(sep).join('/'),
+  css: plainCss(readFileSync(file, 'utf8')),
+}))
+
+/** Where the parenthesis that closes one opened just before `from` is. */
+const closing = (text: string, from: number) => {
+  let depth = 1
+  let i = from
+  for (; i < text.length && depth > 0; i++) {
+    if (text[i] === '(') depth++
+    if (text[i] === ')') depth--
+  }
+  if (depth !== 0) fail(`an unclosed parenthesis in ${text.slice(from - 4, from + 60)}`)
+  return i - 1
+}
+
+/** A place the kit reads a part: the text there, in its module under packages/ui/src, and the light look it gives. */
+interface Reading {
+  readonly module: string
+  readonly text: string
+  readonly light?: string
+}
+
+/**
+ * Where the kit's modules read a part: `var(--part, its light look)`, or `--alias: var(--part)`, a custom property of
+ * a module's own that passes it on, whose own readers give the light look instead. A part read bare anywhere else
+ * would have no light look, so that stops the script.
+ */
+const readingsOf = (name: string, through: readonly string[] = []): Reading[] => {
+  const found: Reading[] = []
+  const opening = `var(${name}`
+  for (const { module, css } of moduleCss) {
+    for (let i = css.indexOf(opening); i !== -1; i = css.indexOf(opening, i + 1)) {
+      const after = css[i + opening.length]
+      if (after === ',') {
+        const end = closing(css, i + 4)
+        found.push({ module, text: css.slice(i, end + 1), light: css.slice(i + opening.length + 1, end).trim() })
+      } else if (after === ')') {
+        const start = Math.max(css.lastIndexOf(';', i), css.lastIndexOf('{', i)) + 1
+        const ends = [css.indexOf(';', i), css.indexOf('}', i)].filter((one) => one !== -1)
+        const declaration = css.slice(start, Math.min(...ends)).trim()
+        const alias = new RegExp(`^(--[\\w-]+): var\\(${name}\\)$`).exec(declaration)?.[1]
+        if (alias === undefined) fail(`${module}: ${name} is read bare, \`${declaration}\`, with no light look beside it`)
+        if (through.includes(alias!)) fail(`${[...through, name, alias].join(' → ')} goes round in a circle`)
+        found.push({ module, text: declaration }, ...readingsOf(alias!, [...through, name]))
+      }
+    }
   }
   return found
 }
 
-const moduleCss = modules(kit).map((file) => ({ file, css: readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '') }))
-
-/** The light look of each part only dark sets: the fallback the kit writes where it reads it, which must be one. */
-const parts = new Map<string, { text: string; where: string }>()
+/** The light look of each part only dark sets: what the kit reads it with, which must be one, and where it does. */
+const parts = new Map<string, { readonly light: string; readonly readings: readonly Reading[] }>()
 for (const name of dark.found.keys()) {
   if (light.found.has(name)) continue
-  const seen = moduleCss.flatMap(({ file, css }) => fallbacksIn(css, name).map((text) => ({ text, where: relative(kit, file) })))
-  const texts = [...new Set(seen.map((one) => one.text))]
-  if (texts.length !== 1)
+  const readings = readingsOf(name)
+  const looks = [...new Set(readings.flatMap((one) => (one.light === undefined ? [] : [one.light])))]
+  if (looks.length !== 1)
     fail(
-      `${name} is set only at night, so the kit's modules must read it with one light look beside it, var(${name}, …); found ${texts.length === 0 ? 'none' : texts.join(' | ')}`,
+      `${name} is set only at night, so the kit's modules must read it with one light look beside it, var(${name}, …); found ${looks.length === 0 ? 'none' : looks.join(' | ')}`,
     )
-  parts.set(name, { text: texts[0]!, where: [...new Set(seen.map((one) => one.where))].join(', ') })
+  const unique = new Map(readings.map((one) => [`${one.module}\n${one.text}`, one]))
+  const sorted = [...unique.values()].sort((a, b) => byCode(a.module, b.module) || byCode(a.text, b.text))
+  parts.set(name, { light: looks[0]!, readings: sorted })
 }
 
 type Theme = 'light' | 'dark'
 
 const environment = (theme: Theme): Map<string, string> => {
   const values = new Map([...light.found].map(([name, declaration]) => [name, declaration.value]))
-  if (theme === 'light') for (const [name, part] of parts) values.set(name, part.text)
+  if (theme === 'light') for (const [name, part] of parts) values.set(name, part.light)
   else for (const [name, declaration] of dark.found) values.set(name, declaration.value)
   return values
 }
 
 const environments: Record<Theme, Map<string, string>> = { light: environment('light'), dark: environment('dark') }
+
+/** The var() that `text` is, whole: its name, and its fallback where it has one. */
+const wholeVar = (text: string) => {
+  if (!text.startsWith('var(') || closing(text, 4) !== text.length - 1) return undefined
+  const inside = text.slice(4, -1)
+  const comma = inside.indexOf(',')
+  return {
+    name: (comma === -1 ? inside : inside.slice(0, comma)).trim(),
+    fallback: comma === -1 ? undefined : inside.slice(comma + 1).trim(),
+  }
+}
 
 /** `text` with each var() in it replaced by what it resolves to in a theme, its fallback where the theme has none. */
 const expand = (text: string, theme: Theme, through: readonly string[] = []): string => {
@@ -724,39 +824,40 @@ const expand = (text: string, theme: Theme, through: readonly string[] = []): st
   let i = 0
   for (let found = text.indexOf('var(', i); found !== -1; found = text.indexOf('var(', i)) {
     out += text.slice(i, found)
-    let depth = 1
-    let j = found + 4
-    for (; j < text.length && depth > 0; j++) {
-      if (text[j] === '(') depth++
-      if (text[j] === ')') depth--
-    }
-    if (depth !== 0) fail(`an unclosed var() in ${text}`)
-    const inside = text.slice(found + 4, j - 1)
-    const comma = inside.indexOf(',')
-    const name = (comma === -1 ? inside : inside.slice(0, comma)).trim()
-    const fallback = comma === -1 ? undefined : inside.slice(comma + 1).trim()
+    const end = closing(text, found + 4)
+    const { name, fallback } = wholeVar(text.slice(found, end + 1))!
     if (through.includes(name)) fail(`${[...through, name].join(' → ')} goes round in a circle`)
     const value = environments[theme].get(name)
     if (value !== undefined) out += expand(value, theme, [...through, name])
     else if (fallback !== undefined) out += expand(fallback, theme, through)
     else fail(`var(${name}) has nothing to resolve to in the ${theme} theme${through.length > 0 ? `, through ${through.join(' → ')}` : ''}`)
-    i = j
+    i = end + 1
   }
   return (out + text.slice(i)).replace(/\s+/g, ' ').trim()
 }
 
 interface Token {
   readonly name: string
-  /** Set again at night, or resolving differently there: a field of Theme. */
+  /** Set again at night, or resolving differently there: a field of Theme, or one of its parts. */
   readonly themed: boolean
+  readonly part: boolean
   readonly kind: Kind<unknown>
   readonly light: unknown
   readonly dark: unknown
 }
 
-/** The kind that reads every one of a token's values, or raw. */
+/** The kind that reads every one of a token's values; none, and the script stops, as no token is kept as text. */
 const kindOf = (name: string, texts: readonly string[]) =>
-  KINDS.find((one) => texts.every((text) => one.read(text, name) !== undefined)) ?? RAW
+  KINDS.find((one) => texts.every((text) => one.read(text, name) !== undefined)) ??
+  fail(`${name} is \`${texts.join('` / `')}\`, which no kind here reads: teach this script to read it`)
+
+/**
+ * `transparent` has no colour of its own, so where a token is it in one theme and a colour in the other it keeps that
+ * colour's channels at no alpha, as a mix to transparent keeps its colour: a fade between them then reads the same
+ * where a renderer interpolates unpremultiplied.
+ */
+const keepChannels = (clear: Rgba, other: Rgba): Rgba =>
+  clear.clear && other.a > 0 ? { ...other, a: 0, legacy: true, clear: true } : clear
 
 /** The reduced-motion block's custom properties: `.ch-root`'s, inside base.css's `prefers-reduced-motion: reduce`. */
 const REDUCED_MOTION = ['@media (prefers-reduced-motion: reduce)', '.ch-root']
@@ -790,7 +891,9 @@ for (const name of names) {
   const themed = dark.found.has(name) || texts.light !== texts.dark
   const reducedText = reduced.has(name) ? [expand(reduced.get(name)!.value, 'light')] : []
   const kind = kindOf(name, [texts.light, ...(themed ? [texts.dark] : []), ...reducedText])
-  tokens.set(name, { name, themed, kind, light: kind.read(texts.light, name), dark: kind.read(texts.dark, name) })
+  let [paper, night] = [kind.read(texts.light, name), kind.read(texts.dark, name)]
+  if (kind.name === 'Colour') [paper, night] = [keepChannels(paper as Rgba, night as Rgba), keepChannels(night as Rgba, paper as Rgba)]
+  tokens.set(name, { name, themed, part: parts.has(name), kind, light: paper, dark: night })
 }
 
 for (const [name, declaration] of reduced) {
@@ -860,9 +963,9 @@ const kitRoot = {
   ringOffset: rootValue(focus, 'outline-offset', (text) => unit(text, 'px', true), ':focus-visible'),
 }
 
-if (!tokens.get(kitRoot.ink)!.themed || tokens.get(kitRoot.ink)!.kind.name !== 'Colour')
+if (!tokens.get(kitRoot.ink)!.themed || tokens.get(kitRoot.ink)!.part || tokens.get(kitRoot.ink)!.kind.name !== 'Colour')
   fail(`.ch-root's colour ${kitRoot.ink} isn't a colour of the theme`)
-if (!tokens.get(kitRoot.ring.ink)!.themed || tokens.get(kitRoot.ring.ink)!.kind.name !== 'Colour')
+if (!tokens.get(kitRoot.ring.ink)!.themed || tokens.get(kitRoot.ring.ink)!.part || tokens.get(kitRoot.ring.ink)!.kind.name !== 'Colour')
   fail(`the focus ring's ${kitRoot.ring.ink} isn't a colour of the theme`)
 if (tokens.get(kitRoot.font)!.themed || tokens.get(kitRoot.font)!.kind.name !== 'Fonts')
   fail(`.ch-root's font ${kitRoot.font} isn't a font stack`)
@@ -945,21 +1048,54 @@ const commenter = (indent: string) => {
 
 /** The crate's types the generated code names, so it imports those and no more. */
 const used = new Set<string>()
+const TYPES = ['Rgba', 'Shadow', 'Filter', 'Gradient', 'GradientStop', 'Clamp', 'Easing', 'CubicBezier', 'LinearPoint', 'Duration']
+const track = (text: string) => {
+  for (const type of TYPES) if (new RegExp(`\\b${type}\\b`).test(text)) used.add(type)
+  return text
+}
 const literal = (kind: Kind<unknown>, value: unknown) => {
   const text = kind.literal(value)
-  for (const type of ['Rgba', 'Shadow', 'Filter', 'Gradient', 'GradientStop', 'Clamp', 'Easing', 'CubicBezier', 'LinearPoint', 'Duration'])
-    if (new RegExp(`\\b${type}\\b`).test(`${text} ${kind.type}`)) used.add(type)
+  track(`${text} ${kind.type}`)
   return text
 }
 const literalOf = (token: Token, theme: Theme) => literal(token.kind, theme === 'light' ? token.light : token.dark)
 
-const out: string[] = []
-
-/* The Theme struct: in tokens.css's order with its comments, then the parts only dark sets in dark.css's. */
-const themed = names.filter((name) => tokens.get(name)!.themed)
-
 /** A constant's type: a constant is 'static already, so it isn't said. */
 const constantType = (token: Token) => token.kind.type.replaceAll("&'static ", '&')
+
+const COLOUR = KINDS.find((one) => one.name === 'Colour')!
+
+/**
+ * A part's light look as Rust that reads the theme it is in, so that where a sheet sets a token again, the part
+ * follows it as the kit's `var(--part, var(--token))` does: a part read with one beside it is that part or else its
+ * fallback; a token, its field or constant; a value, itself; a gradient, its stops so.
+ */
+const compile = (text: string, kind: Kind<unknown>, part: Token): string => {
+  const whole = wholeVar(text)
+  if (whole !== undefined) {
+    if (parts.has(whole.name)) {
+      if (whole.fallback === undefined) fail(`${part.name}'s light look reads ${whole.name} bare`)
+      return `self.parts.${field(whole.name)}.unwrap_or(${compile(whole.fallback!, kind, part)})`
+    }
+    const token = tokens.get(whole.name) ?? fail(`${part.name}'s light look reads ${whole.name}, which is no token`)
+    if (token.kind !== kind) fail(`${part.name} is a ${kind.name}, but its light look reads ${whole.name}, a ${token.kind.name}`)
+    return token.themed ? `self.${field(whole.name)}` : constant(whole.name)
+  }
+  if (!text.includes('var(')) {
+    const value = kind.read(text, part.name) ?? fail(`${part.name}'s light look, ${text}, isn't a ${kind.name}`)
+    return literal(kind, kind === COLOUR ? keepChannels(value as Rgba, part.dark as Rgba) : value)
+  }
+  const stops = kind.name === 'Gradient' ? gradientParts(text) : undefined
+  if (stops === undefined) return fail(`${part.name}'s light look, ${text}, reads tokens in a way this script can't write as Rust yet`)
+  const ink = (one: string) => compile(one, COLOUR, part)
+  return track(gradientLiteral(stops.angle, [ink(stops.from.ink), stops.from.at], [ink(stops.to.ink), stops.to.at]))
+}
+
+const out: string[] = []
+
+/* The Theme struct: what differs between the themes in tokens.css's order with its comments, then the parts. */
+const themed = names.filter((name) => tokens.get(name)!.themed && !parts.has(name))
+const partNames = [...parts.keys()]
 
 const fieldDoc = (token: Token): string[] => {
   const lines: string[] = []
@@ -968,16 +1104,24 @@ const fieldDoc = (token: Token): string[] => {
   if (lightNote !== undefined) lines.push(lightNote)
   if (darkNote !== undefined) lines.push(lightNote === undefined ? darkNote : `At night: ${darkNote}`)
   if (lines.length > 0) lines.push('')
-  const part = parts.get(token.name)
-  const lightText = part !== undefined ? part.text : light.found.get(token.name)!.value
+  const lightText = light.found.get(token.name)!.value
   const darkText = dark.found.get(token.name)?.value
-  const where = part === undefined ? '' : ` (its fallback in ${part.where})`
   lines.push(
     darkText === undefined
       ? `\`${token.name}\`: ${shown(lightText)} in either theme, which resolves differently in each.`
-      : `\`${token.name}\`: ${shown(lightText)} on paper${where}, ${shown(darkText)} at night.`,
+      : `\`${token.name}\`: ${shown(lightText)} on paper, ${shown(darkText)} at night.`,
   )
   return lines
+}
+
+const partDoc = (token: Token): string[] => {
+  const note = trailingOf(darkRule.items, token.name)
+  const part = parts.get(token.name)!
+  return [
+    ...(note === undefined ? [] : [note, '']),
+    `\`${token.name}\`: ${shown(dark.found.get(token.name)!.value)} at night; else its light look, ${shown(part.light)}, as`,
+    `${[...new Set(part.readings.filter((one) => one.light !== undefined).map((one) => one.module))].join(', ')} read it.`,
+  ]
 }
 
 const structLines: string[] = []
@@ -985,22 +1129,27 @@ const structLines: string[] = []
   const comments = commenter('    ')
   for (const item of lightRule.items) {
     if (item.kind === 'comment') comments.read(item)
-    if (item.kind !== 'declaration' || !tokens.get(item.name)?.themed) continue
+    if (item.kind !== 'declaration' || !themed.includes(item.name)) continue
     comments.before(structLines)
-    const token = tokens.get(item.name)!
-    structLines.push(...docLines(fieldDoc(token), '    '), `    pub ${field(token.name)}: ${token.kind.type},`)
-  }
-  const night = commenter('    ')
-  for (const item of darkRule.items) {
-    if (item.kind === 'comment') night.read(item)
-    if (item.kind !== 'declaration' || !parts.has(item.name)) continue
-    night.before(structLines)
     const token = tokens.get(item.name)!
     structLines.push(...docLines(fieldDoc(token), '    '), `    pub ${field(token.name)}: ${token.kind.type},`)
   }
 }
 
-/** One theme's values, in its own file's order with its comments, then what it doesn't set itself. */
+/** The Parts struct, in dark.css's order with its comments. */
+const partLines: string[] = []
+{
+  const comments = commenter('    ')
+  for (const item of darkRule.items) {
+    if (item.kind === 'comment') comments.read(item)
+    if (item.kind !== 'declaration' || !parts.has(item.name)) continue
+    comments.before(partLines)
+    const token = tokens.get(item.name)!
+    partLines.push(...docLines(partDoc(token), '    '), `    pub ${field(token.name)}: Option<${token.kind.type}>,`)
+  }
+}
+
+/** One theme's values, in its own file's order with its comments, then what it doesn't set itself, then its parts. */
 const themeValue = (theme: Theme) => {
   const scheme = theme === 'light' ? light.scheme : dark.scheme
   const lines: string[] = [`        scheme: Scheme::${scheme === 'light' ? 'Light' : 'Dark'},`]
@@ -1009,20 +1158,26 @@ const themeValue = (theme: Theme) => {
   const written = new Set<string>()
   for (const item of rule.items) {
     if (item.kind === 'comment') comments.read(item)
-    if (item.kind !== 'declaration' || !tokens.get(item.name)?.themed) continue
+    if (item.kind !== 'declaration' || !themed.includes(item.name)) continue
     comments.before(lines)
     lines.push(`        ${field(item.name)}: ${literalOf(tokens.get(item.name)!, theme)},`)
     written.add(item.name)
   }
   const rest = themed.filter((name) => !written.has(name))
   if (rest.length > 0) {
+    lines.push('', '        // Not set again at night: each follows another token, and so resolves to its value at night.')
+    for (const name of rest) lines.push(`        ${field(name)}: ${literalOf(tokens.get(name)!, theme)},`)
+  }
+  if (theme === 'light')
     lines.push(
       '',
-      theme === 'light'
-        ? "        // The parts that look different at night (dark.css): on paper, each as the kit's fallback where it reads it."
-        : '        // Not set again at night: each follows another token, and so resolves to its value at night.',
+      '        // On paper no part is set: each is its light look (Theme::logo_tile and the rest).',
+      '        parts: Parts::NONE,',
     )
-    for (const name of rest) lines.push(`        ${field(name)}: ${literalOf(tokens.get(name)!, theme)},`)
+  else {
+    lines.push('', '        // ---- Parts that look different at night ----', '        parts: Parts {')
+    for (const name of partNames) lines.push(`            ${field(name)}: Some(${literalOf(tokens.get(name)!, 'dark')}),`)
+    lines.push('        },')
   }
   return lines
 }
@@ -1035,6 +1190,19 @@ const firstOf = (items: readonly Item[]) => (items[0]?.kind === 'comment' ? comm
 const lightDoc = firstOf(lightRule.items)
 const darkDoc = firstOf(darkCss)
 if (lightDoc.length === 0 || darkDoc.length === 0) fail("tokens.css's block and dark.css each open with a comment saying what the theme is")
+
+/* Each part's method: its night look where it is set, else its light look, read in the theme it is in. */
+const resolverLines = partNames.flatMap((name) => {
+  const token = tokens.get(name)!
+  const part = parts.get(name)!
+  return [
+    '',
+    ...docLines(partDoc(token), '    '),
+    `    pub fn ${field(name)}(&self) -> ${token.kind.type} {`,
+    `        self.parts.${field(name)}.unwrap_or(${compile(part.light, token.kind, token)})`,
+    '    }',
+  ]
+})
 
 /* The constants: what is the same in both themes, in tokens.css's order with its comments. */
 const constantLines: string[] = []
@@ -1053,12 +1221,19 @@ const constantLines: string[] = []
   }
 }
 
-/* get(): any token by its CSS name. */
+/* get(), set() and unset(): any token by its CSS name. */
 const valueOf = (token: Token, from: string) => `Value::${token.kind.value}(${from})`
 const getArms = names.map((name) => {
   const token = tokens.get(name)!
-  return `            ${string(name)} => ${valueOf(token, token.themed ? `self.${field(name)}` : constant(name))},`
+  const from = token.part ? `self.${field(name)}()` : token.themed ? `self.${field(name)}` : constant(name)
+  return `            ${string(name)} => ${valueOf(token, from)},`
 })
+const setArms = [...themed, ...partNames].map((name) => {
+  const token = tokens.get(name)!
+  const to = token.part ? `self.parts.${field(name)} = Some(value)` : `self.${field(name)} = value`
+  return `            (${string(name)}, Value::${token.kind.value}(value)) => ${to},`
+})
+const unsetArms = partNames.map((name) => `            ${string(name)} => self.parts.${field(name)} = None,`)
 
 const reducedLines: string[] = []
 for (const [name, declaration] of reduced) {
@@ -1069,43 +1244,54 @@ for (const [name, declaration] of reduced) {
   )
 }
 
-/* Every declaration, where it came from and its kind; and the raw ones. */
+/* Every declaration, where it came from and its kind. */
 const declared: Array<{ name: string; source: string; kind: string }> = [
   ...[...light.found.keys()].map((name) => ({ name, source: 'Light', kind: tokens.get(name)!.kind.name })),
   ...[...dark.found.keys()].map((name) => ({ name, source: 'Dark', kind: tokens.get(name)!.kind.name })),
   ...[...reduced.keys()].map((name) => ({ name, source: 'ReducedMotion', kind: tokens.get(name)!.kind.name })),
 ]
-const raws = declared
-  .filter((one) => one.kind === 'Raw')
-  .map((one) => ({
-    ...one,
-    value:
-      one.source === 'Light'
-        ? light.found.get(one.name)!.value
-        : one.source === 'Dark'
-          ? dark.found.get(one.name)!.value
-          : reduced.get(one.name)!.value,
-  }))
 
-const imports = ['Kind', 'Raw', 'Scheme', 'Source', 'Value', 'Declared', ...[...used].filter((type) => type !== 'Duration')].sort()
+const imports = ['Declared', 'Kind', 'Part', 'Scheme', 'Source', 'Value', ...[...used].filter((type) => type !== 'Duration')].sort(byCode)
 
 out.push(
   "// @generated by apps/native/scripts/tokens.ts from the kit's tokens (packages/ui/src/styles: tokens.css,",
-  '// dark.css and base.css), the fallbacks its parts keep for what only dark sets, and its springs',
+  '// dark.css and base.css), the light looks its modules read the parts only dark sets with, and its springs',
   "// (packages/ui/src/lib/motion/motion.ts). Don't edit it: change those, then run `bun apps/native/scripts/tokens.ts`.",
   '',
   ...(used.has('Duration') ? ['use std::time::Duration;', ''] : []),
   `use crate::{${imports.join(', ')}};`,
   '',
-  '/// The tokens that differ between the themes: each that dark.css sets again (its colours and shadows, and the parts',
-  '/// that only look different at night), and each that follows one that does. Read one theme or the other whole, as',
-  '/// the window takes the scheme the person chose.',
+  '/// The tokens that differ between the themes: each that dark.css sets again (its colours and shadows), each that',
+  '/// follows one that does, and the parts only night sets. Read one theme or the other whole, as the window takes the',
+  '/// scheme the person chose; a sheet that sets tokens again for what it holds is a copy with those changed',
+  '/// ([`Theme::set`], [`Theme::unset`]), and its parts follow them.',
   '#[derive(Clone, Copy, Debug, PartialEq)]',
   'pub struct Theme {',
   "    /// The theme's `color-scheme`, which the window's own controls follow.",
   '    pub scheme: Scheme,',
   ...structLines,
+  '',
+  '    /// The parts only night sets; read each through its method, which falls back to its light look.',
+  '    pub parts: Parts,',
   '}',
+  '',
+  '/// The parts that look different at night (dark.css): set only there, and read through their methods on [`Theme`],',
+  "/// which fall back to each one's light look as the kit's `var(--part, …)` does. `None` is a part not set, as on paper",
+  '/// or where a sheet sets it back to `initial`.',
+  '#[derive(Clone, Copy, Debug, PartialEq)]',
+  'pub struct Parts {',
+  ...partLines,
+  '}',
+  '',
+  'impl Parts {',
+  '    /// No part set, as on paper.',
+  '    pub const NONE: Parts = Parts {',
+  ...partNames.map((name) => `        ${field(name)}: None,`),
+  '    };',
+  '}',
+  '',
+  'static LIGHT: Theme = Theme::LIGHT;',
+  'static DARK: Theme = Theme::DARK;',
   '',
   'impl Theme {',
   ...docLines(lightDoc, '    '),
@@ -1118,12 +1304,52 @@ out.push(
   ...darkValue,
   '    };',
   '',
-  '    /// A token by its CSS name, `--n-0`, as it is in this theme, whether it differs between the themes or not.',
+  '    /// Paper, once for the whole app: a theme is a few kilobytes, so it is read where it is rather than copied.',
+  "    pub fn light() -> &'static Theme {",
+  '        &LIGHT',
+  '    }',
+  '',
+  '    /// Night, once for the whole app.',
+  "    pub fn dark() -> &'static Theme {",
+  '        &DARK',
+  '    }',
+  '',
+  '    /// The theme of a scheme.',
+  "    pub fn of(scheme: Scheme) -> &'static Theme {",
+  '        match scheme {',
+  '            Scheme::Light => &LIGHT,',
+  '            Scheme::Dark => &DARK,',
+  '        }',
+  '    }',
+  ...resolverLines,
+  '',
+  '    /// A token by its CSS name, `--n-0`, as it is in this theme, whether it differs between the themes or not; a part',
+  '    /// as its method reads it.',
   '    pub fn get(&self, name: &str) -> Option<Value> {',
   '        Some(match name {',
   ...getArms,
   '            _ => return None,',
   '        })',
+  '    }',
+  '',
+  '    /// Sets a token that differs between the themes again, by its CSS name, as a rule sets it for what it holds; what',
+  '    /// follows it in this theme was resolved where the theme is, as in CSS, and stays. False where it is no such token,',
+  '    /// or the value is of another kind.',
+  '    pub fn set(&mut self, name: &str, value: Value) -> bool {',
+  '        match (name, value) {',
+  ...setArms,
+  '            _ => return false,',
+  '        }',
+  '        true',
+  '    }',
+  '',
+  '    /// Sets a part back to `initial`, so it reads as its light look. False where it is no part.',
+  '    pub fn unset(&mut self, name: &str) -> bool {',
+  '        match name {',
+  ...unsetArms,
+  '            _ => return false,',
+  '        }',
+  '        true',
   '    }',
   '}',
   '',
@@ -1178,7 +1404,8 @@ out.push(
   '    }',
   '}',
   '',
-  "/// The kit's springs (packages/ui/src/lib/motion/motion.ts), which tokens.css carries as `linear()` curves.",
+  "/// The kit's springs (packages/ui/src/lib/motion/motion.ts), which tokens.css carries as `linear()` curves: what",
+  '/// moves runs on those curves, never on the springs (`crate::motion`).',
   'pub mod springs {',
   '    use crate::motion::Spring;',
   '',
@@ -1201,45 +1428,72 @@ out.push(
   ...declared.map((one) => `    Declared { name: ${string(one.name)}, source: Source::${one.source}, kind: Kind::${one.kind} },`),
   '];',
   '',
-  '/// The custom properties this crate has no type for, as the kit writes them.',
-  `pub const RAW: &[Raw] = &[${raws.length === 0 ? '];' : ''}`,
-  ...(raws.length === 0
-    ? []
-    : [...raws.map((one) => `    Raw { name: ${string(one.name)}, source: Source::${one.source}, value: ${string(one.value)} },`), '];']),
+  '/// Each part only night sets, with its light look and where the kit reads it so.',
+  'pub const PARTS: &[Part] = &[',
+  ...partNames.map((name) => {
+    const part = parts.get(name)!
+    const read = part.readings.map((one) => `(${string(one.module)}, ${string(one.text)})`).join(', ')
+    return `    Part { name: ${string(name)}, light: ${string(part.light)}, read: &[${read}] },`
+  }),
+  '];',
+  '',
+  "/// The kit's stylesheets this was written from, by the FNV-1a hash of each with its comments left out and its space",
+  "/// made single: the tests hash the files as they are, so a change to them that this wasn't written again from fails.",
+  'pub const SOURCES: &[(&str, u64)] = &[',
+  ...sources.map(([file, hash]) => `    (${string(file)}, 0x${hash}),`),
+  '];',
   '',
 )
 
 const generated = out.join('\n').replace(/\n{3,}/g, '\n\n')
 
+/** What the golden file is made from: each token, its kind and how the kit reads it, and the stylesheets' hashes. */
+export const facts = {
+  tokens: names.map((name) => {
+    const token = tokens.get(name)!
+    const part = parts.get(name)
+    return {
+      name,
+      kind: token.kind.name,
+      themed: token.themed,
+      part: part !== undefined,
+      reading: part === undefined ? `var(${name})` : `var(${name}, ${part.light})`,
+    }
+  }),
+  reduced: [...reduced.keys()],
+  sources,
+}
+
 /* ---- The summary, and writing or checking ------------------------------------------------------------------------ */
 
-const counts = new Map<string, { themed: number; same: number }>()
-for (const token of tokens.values()) {
-  const count = counts.get(token.kind.name) ?? { themed: 0, same: 0 }
-  if (token.themed) count.themed++
-  else count.same++
-  counts.set(token.kind.name, count)
-}
-const width = Math.max(...[...counts.keys()].map((name) => name.length))
-/** Says a line on standard output: what the script made, for the person who ran it. */
-const say = (line: string) => process.stdout.write(`${line}\n`)
-say(
-  `${tokens.size} tokens from ${declared.length} declarations: tokens.css ${light.found.size}, dark.css ${dark.found.size}, base.css's reduced motion ${reduced.size}`,
-)
-for (const [name, count] of [...counts].sort(([, a], [, b]) => b.themed + b.same - (a.themed + a.same)))
-  say(
-    `  ${name.toLowerCase().padEnd(width)}  ${String(count.themed + count.same).padStart(3)}  (${count.themed} by theme, ${count.same} the same in both)`,
-  )
-say(raws.length === 0 ? 'raw: none' : `raw:\n${raws.map((one) => `  ${one.name} (${one.source}): ${one.value}`).join('\n')}`)
-
-const current = existsSync(output) ? readFileSync(output, 'utf8') : undefined
-if (check) {
-  if (current !== generated) {
-    console.error(`${relative(root, output)} is stale: run bun apps/native/scripts/tokens.ts`)
-    process.exit(1)
+if (import.meta.main) {
+  const counts = new Map<string, { themed: number; same: number }>()
+  for (const token of tokens.values()) {
+    const count = counts.get(token.kind.name) ?? { themed: 0, same: 0 }
+    if (token.themed) count.themed++
+    else count.same++
+    counts.set(token.kind.name, count)
   }
-  say(`${relative(root, output)} is up to date`)
-} else {
-  if (current !== generated) writeFileSync(output, generated)
-  say(`${current === generated ? 'unchanged' : 'wrote'} ${relative(root, output)}`)
+  const width = Math.max(...[...counts.keys()].map((name) => name.length))
+  /** Says a line on standard output: what the script made, for the person who ran it. */
+  const say = (line: string) => process.stdout.write(`${line}\n`)
+  say(
+    `${tokens.size} tokens from ${declared.length} declarations: tokens.css ${light.found.size}, dark.css ${dark.found.size}, base.css's reduced motion ${reduced.size}; every one typed`,
+  )
+  for (const [name, count] of [...counts].sort(([a, x], [b, y]) => y.themed + y.same - (x.themed + x.same) || byCode(a, b)))
+    say(
+      `  ${name.toLowerCase().padEnd(width)}  ${String(count.themed + count.same).padStart(3)}  (${count.themed} by theme, ${count.same} the same in both)`,
+    )
+
+  const current = existsSync(output) ? readFileSync(output, 'utf8') : undefined
+  if (check) {
+    if (current !== generated) {
+      console.error(`${relative(root, output)} is stale: run bun apps/native/scripts/tokens.ts`)
+      process.exit(1)
+    }
+    say(`${relative(root, output)} is up to date`)
+  } else {
+    if (current !== generated) writeFileSync(output, generated)
+    say(`${current === generated ? 'unchanged' : 'wrote'} ${relative(root, output)}`)
+  }
 }

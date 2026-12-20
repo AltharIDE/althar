@@ -3,6 +3,10 @@ use std::time::Duration;
 use crate::{Easing, Rgba};
 
 /// One shadow of a `box-shadow`: its offsets, blur and spread in px.
+///
+/// `blur` is CSS's blur radius, which is twice the standard deviation of the Gaussian the shadow is blurred with.
+/// GPUI's shader takes its `BoxShadow::blur_radius` as that deviation (`prepare_blurred_rounded_rect`), so give it
+/// [`Shadow::sigma`], not `blur`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
     pub x: f32,
@@ -11,6 +15,13 @@ pub struct Shadow {
     pub spread: f32,
     pub colour: Rgba,
     pub inset: bool,
+}
+
+impl Shadow {
+    /// The blur as a standard deviation, in px: half CSS's blur radius, and what GPUI's `BoxShadow::blur_radius` takes.
+    pub fn sigma(&self) -> f32 {
+        self.blur / 2.0
+    }
 }
 
 /// A length that follows the window's width: `clamp(min, vw, max)`, in px but for `vw`, a hundredth of the width.
@@ -31,28 +42,32 @@ impl Clamp {
 /// One step of a CSS `filter` or `backdrop-filter`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filter {
-    /// A blur of this radius, in px.
+    /// A blur whose standard deviation is this, in px: CSS's `blur()` takes the deviation itself, unlike a shadow's
+    /// blur radius, so it goes to a blur that takes one as it is.
     Blur(f32),
     /// Saturation times this.
     Saturate(f32),
     /// Opacity times this.
     Opacity(f32),
-    /// A shadow of what is drawn, its shape and not its box's; it has no spread.
+    /// A shadow of what is drawn, its shape and not its box's; it has no spread, and its `blur` is CSS's radius, as a
+    /// box shadow's is ([`Shadow::sigma`]).
     DropShadow(Shadow),
 }
 
-/// A `linear-gradient()`: its angle in degrees as CSS turns one (0 up, 90 to the right), and its stops.
+/// A `linear-gradient()` of two stops, as GPUI draws one: its angle in degrees as CSS turns one (0 up, 90 to the
+/// right), and where each colour stands along it, from 0 to 1, as CSS places stops the CSS leaves unplaced.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gradient {
     pub angle: f32,
-    pub stops: &'static [GradientStop],
+    pub from: GradientStop,
+    pub to: GradientStop,
 }
 
-/// A colour of a gradient, and where it stands along it, from 0 to 1, if the CSS says.
+/// A colour of a gradient, and where it stands along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientStop {
     pub colour: Rgba,
-    pub at: Option<f32>,
+    pub at: f32,
 }
 
 /// Which of the window's schemes a theme is, as its `color-scheme` says: what native controls and scrollbars follow.
@@ -81,11 +96,10 @@ pub enum Value {
     Clamp(Clamp),
     Filters(&'static [Filter]),
     Gradient(Gradient),
-    /// What has no type here, as the CSS writes it.
-    Raw(&'static str),
 }
 
-/// What kind of value a custom property holds, as the generator read it.
+/// What kind of value a custom property holds, as the generator read it. It reads every one the kit declares, or
+/// stops: there is no kind for what it can't read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Colour,
@@ -102,7 +116,6 @@ pub enum Kind {
     Clamp,
     Filters,
     Gradient,
-    Raw,
 }
 
 /// Which of the kit's blocks declares a custom property.
@@ -124,12 +137,14 @@ pub struct Declared {
     pub kind: Kind,
 }
 
-/// A custom property with no type here, kept as its CSS text so nothing is dropped.
+/// A part that only night sets, and where the kit reads it with its light look beside it: each `text` is in its
+/// `module` (under packages/ui/src), so the tests can tell when a light look the generator read has changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Raw {
+pub struct Part {
     pub name: &'static str,
-    pub source: Source,
-    pub value: &'static str,
+    /// Its light look, as the kit writes it after `var(--part, `.
+    pub light: &'static str,
+    pub read: &'static [(&'static str, &'static str)],
 }
 
 #[cfg(test)]
