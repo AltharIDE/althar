@@ -270,6 +270,23 @@ const notices = {
   endsOnBranchHost: (host: string) => `The task ends on its branch: ${host} isn't connected.`,
   /** How the pull request can still open, once `host` is connected. */
   connectHost: (host: string) => `Connect ${host} from the project, then open the pull request.`,
+  /**
+   * The person's MCP servers a lead started without on `worker`, a computer of theirs that runs tasks (Settings ›
+   * Computers): one by its name, or how many. A quiet line, said once; `mcpWhy` says why for each.
+   */
+  mcpLeftOut: (count: number, server: string, worker: string) =>
+    plural(count, { one: `${server} isn’t on ${worker}.`, other: `${number(count)} of its MCP servers aren’t on ${worker}.` }),
+  /** Why the MCP server `server` isn't on `worker`, under that line. */
+  mcpWhy: {
+    /** The worker's release is older than the person's own servers running there. */
+    update: (server: string, worker: string) => `Update ${worker} to give its leads ${server}.`,
+    /** The program the server starts (`npx`, `docker`) isn't on the worker, and isn't one Althar installs there. */
+    missing: (server: string, worker: string, program: string) => `${server} starts ${program}, which isn’t installed on ${worker}.`,
+    /** The worker was asked for the program just now: it is still finding it, or installing it. */
+    checking: (server: string, worker: string, program: string) => `${worker} is still getting ${program} ready for ${server}.`,
+    /** A server at an address the workspace couldn't pass on to the worker. */
+    unreachable: (server: string, worker: string) => `${server} can’t be reached from ${worker}.`,
+  },
 }
 
 export const thread = {

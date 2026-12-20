@@ -275,6 +275,27 @@ first lead in a repository works it out, and Althar replays it.
   (`bun install --frozen-lockfile`, `pnpm` and `yarn` alike, `npm ci`), which
   never changes the lockfile. A setup line kept earlier with
   `set_run_command` is still read, after a recorded one.
+- **What it takes from the person's checkout is a clone where the disk can
+  make one** (APFS on a Mac, Btrfs or XFS on Linux): it takes no room until
+  one side changes it, and a big folder copies in moments. Where the disk
+  can't, a file is copied byte by byte, as before. Before an install (the
+  lockfile's, or a recorded setup's commands), where the task's lockfile is
+  the checkout's byte for byte, the packages the checkout has installed are
+  cloned into the task's folder first: the `node_modules` beside the
+  lockfile, and beside each workspace its package.json names. The install
+  runs over them all the same, finds what it would install there already,
+  and checks it, so it finishes at once. Only where the disk clones, since a
+  copy of the packages for every task would fill it; where the lockfiles
+  differ, or the task's folder is the checkout (Local), it installs as
+  before. Not before `npm ci`, which removes `node_modules` first, nor a line
+  kept with `set_run_command`, which skips its install where `node_modules`
+  is there, so nothing would check the clone; never a Python environment
+  (`.venv`), whose scripts name the folder it was made in. Node can't ask
+  Windows for a clone, so there files are copied as Windows copies them and
+  no packages are cloned; a worker has no checkout of the person's, so its
+  setup runs as before. The thread's line says what was cloned and what was
+  copied as soon as it is ("Installing dependencies in kestrel… · cloned
+  node_modules and .env from your checkout"), so a slow start says why.
 - **A setup that fails never holds the task up.** The lead starts, told what
   failed and the end of what it printed, and is asked to get the folder ready
   and record the setup that works, which replaces the old one, unless the
@@ -840,4 +861,5 @@ in its editor's storage.
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
 - 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
+- 19 Dec 2026: a task's folder takes what its setup copies from the person's checkout as a clone where the disk can make one, and, where its lockfile is the checkout's, starts from a clone of the checkout's installed packages, which its install then only checks (DEV-349): in a large repository the copy and the full install held the lead up, and every task's folder kept its own copy of the packages.
 - 19 Dec 2026: a run that stopped, as a prototype's is once Althar restarts, comes back in one press of its link or its page's Run again, with no agent, the page going back where it was on it; where Althar can't run it, the page asks the lead to, on the person's press ([Where runs show](#where-runs-show), DEV-190).
