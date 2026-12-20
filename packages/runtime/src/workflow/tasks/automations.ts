@@ -95,7 +95,7 @@ const LISTEN = Duration.minutes(5)
 
 /** What a run says where it runs as pull requests come in, and its work isn't a review of each. */
 const ONLY_REVIEWS =
-  'Only an automation that ends in reviews can run as pull requests come in. Give it days and a time, or have it end in reviews.'
+  'Only an automation that ends in reviews can run when a pull request opens. Give it days and a time, or have it end in reviews.'
 
 /** A look's slot: its local time to the millisecond, `2026-10-21T09:05:00.250`, so two looks are never one. */
 const lookOf = (at: number, zone: string): Slot =>

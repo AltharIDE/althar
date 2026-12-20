@@ -695,7 +695,7 @@ version waits on either.
    labels, from the issue's timeline.
 
    **Built of it** ([ADR-061](../decisions/scheduling.md#automations)): a
-   review automation that runs as pull requests come in, a review of each
+   review automation that runs when a pull request opens, a review of each
    one opened, or asking the person's review, after it was turned on; what
    was open before kept, and reviewed only by Run now; a listing the network
    stopped waited out, one the host refused said once an hour; and, where

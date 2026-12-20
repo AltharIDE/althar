@@ -73,10 +73,10 @@ export const daysWords = (days: ReadonlyArray<Weekday>) => {
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
 export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
-/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15", "As pull requests come in". */
+/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15", "When a pull request opens". */
 export const scheduleWords = (schedule: Schedule) => {
   const said = words.errors.work.schedule
-  if (schedule.every === 'pullRequest') return said.asPullRequestsComeIn
+  if (schedule.every === 'pullRequest') return said.whenAPullRequestOpens
   if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'

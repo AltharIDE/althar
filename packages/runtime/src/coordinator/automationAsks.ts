@@ -13,7 +13,7 @@ export const When = Schema.Struct({
   days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
   at: Schema.optional(Schema.String),
   every_hour_at: Schema.optional(Schema.Int),
-  as_pull_requests_come_in: Schema.optional(Schema.Boolean),
+  a_pull_request_opens: Schema.optional(Schema.Boolean),
 })
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
 export const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])

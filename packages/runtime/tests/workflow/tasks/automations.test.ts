@@ -1661,21 +1661,21 @@ describe('automations', () => {
           yield* callTool(access, 'propose_automation', {
             name: 'Notes as they come',
             prompt: 'x',
-            when: { as_pull_requests_come_in: true },
+            when: { a_pull_request_opens: true },
             lead: { agent: 'codex' },
             ends_in: 'nothing',
           }),
-          /Only an automation that ends in reviews can run as pull requests come in/,
+          /Only an automation that ends in reviews can run when a pull request opens/,
         )
         assert.match(
           yield* callTool(access, 'propose_automation', {
             name: 'Review as they come',
             prompt: 'Review each new pull request.',
-            when: { as_pull_requests_come_in: true },
+            when: { a_pull_request_opens: true },
             lead: { agent: 'codex' },
             ends_in: 'reviews',
           }),
-          /^Proposed the automation “Review as they come”, as pull requests come in\./,
+          /^Proposed the automation “Review as they come”, when a pull request opens\./,
         )
         const proposed = yield* automations.find(projectId, 'Review as they come')
         assert.deepStrictEqual(proposed.schedule, { every: 'pullRequest' })
@@ -1683,11 +1683,11 @@ describe('automations', () => {
         yield* automations.turnOn(proposed.id, actorId)
         assert.include(
           yield* callTool(access, 'list_automations'),
-          'as pull requests come in, a review of each new pull request; on, looking for new pull requests',
+          'when a pull request opens, a review of each new pull request; on, looking for new pull requests',
         )
         assert.match(
           yield* callTool(access, 'change_automation', { automation: proposed.id, ends_in: 'draft' }),
-          /Only an automation that ends in reviews can run as pull requests come in/,
+          /Only an automation that ends in reviews can run when a pull request opens/,
         )
       }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
     })

@@ -82,7 +82,7 @@ export const PROPOSED: AutomationTile = {
 /** One that runs as pull requests come in, a review of each: no next time, it watches. */
 export const AS_THEY_COME: AutomationTile = {
   id: 'auto_coming',
-  name: 'Review as they come',
+  name: 'Review each pull request',
   when: 'Every pull request',
   trigger: 'pullRequests',
   standing: 'Watching',
@@ -115,7 +115,7 @@ export const STARTERS: readonly AutomationStarter[] = [
   {
     id: 'reviews',
     name: 'Review pull requests that ask for my review',
-    when: 'As pull requests come in',
+    when: 'When a pull request opens',
     trigger: 'pullRequests',
     prompt:
       'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs. Keep to what matters.',

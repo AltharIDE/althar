@@ -95,8 +95,8 @@ describe('when an automation runs, in words', () => {
 
   it('offers running as pull requests come in after the times, and tells it from any time', () => {
     const coming = { every: 'pullRequest' } as const
-    expect(whenChoices(FIRST).at(-1)).toEqual({ value: 'pullRequest', label: 'As pull requests come in' })
-    expect(whenWords(coming)).toBe('As pull requests come in')
+    expect(whenChoices(FIRST).at(-1)).toEqual({ value: 'pullRequest', label: 'When a pull request opens' })
+    expect(whenWords(coming)).toBe('When a pull request opens')
     expect(whenValueOf(coming)).toBe('pullRequest')
     expect(scheduleOf('pullRequest', FIRST)).toEqual(coming)
     expect(sameSchedule(coming, coming)).toBe(true)

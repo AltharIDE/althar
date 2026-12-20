@@ -359,8 +359,8 @@ dependency bump.
   of the limits kept by name in
   [what-agents-may-do.md](what-agents-may-do.md).
 
-- **As pull requests come in.** An automation that reviews pull requests can
-  run as they come in, not at a time: a review of each one opened, or asking
+- **When a pull request opens.** An automation that reviews pull requests can
+  run when one opens, not at a time: a review of each one opened, or asking
   the person's review, after it was turned on, found within a few minutes
   while Althar runs. It looks every five minutes, with the listing a review
   at a time reads. What was open when it was turned on, or turned back on, is
@@ -372,7 +372,7 @@ dependency bump.
   says as a newer kind. Nothing but a review runs so: the runtime refuses
   one that would make a change, and the coordinator's tools say why.
 - **New pushes.** A review automation can review a pull request again once
-  commits are pushed to it (`newPushes`), at a time or as they come in. Each
+  commits are pushed to it (`newPushes`), at a time or when a pull request opens. Each
   review keeps the head it saw (`automation_occurrences.head`). A pull
   request it reviewed is reviewed again at another head only once that
   review is over, its run ended and its task settled, and nothing else is

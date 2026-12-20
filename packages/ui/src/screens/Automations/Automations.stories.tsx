@@ -33,9 +33,9 @@ export const AGoodMorning: Story = {
     const c = within(canvasElement)
     await expect(c.getByRole('heading', { name: 'Automations' })).toBeInTheDocument()
     await expect(c.getByRole('heading', { name: /On a schedule/ })).toHaveTextContent('5')
-    const coming = c.getByRole('region', { name: 'As pull requests come in' })
-    await expect(within(coming).getByRole('heading', { name: /As pull requests come in/ })).toHaveTextContent('1')
-    await expect(within(coming).getByRole('button', { name: 'Review as they come' })).toBeInTheDocument()
+    const coming = c.getByRole('region', { name: 'When a pull request opens' })
+    await expect(within(coming).getByRole('heading', { name: /When a pull request opens/ })).toHaveTextContent('1')
+    await expect(within(coming).getByRole('button', { name: 'Review each pull request' })).toBeInTheDocument()
     await expect(within(coming).getByText('Watching')).toBeInTheDocument()
     const names = c.getAllByRole('button', { name: /review|bump|end-to-end|changelog|sweep/i }).map((button) => button.textContent)
     await expect(names[0]).toBe('Sunday end-to-end')
@@ -201,13 +201,13 @@ export const ARowOfThree: Story = {
   },
 }
 
-/** Only those that run as pull requests come in: their group alone, its starters beside them. */
-export const AsTheyCome: Story = {
+/** Only those that run when a pull request opens: their group alone, its starters beside them. */
+export const WhenAPullRequestOpens: Story = {
   args: { automations: [AS_THEY_COME] },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.queryByRole('heading', { name: /On a schedule/ })).toBeNull()
-    await expect(c.getByRole('heading', { name: /As pull requests come in/ })).toHaveTextContent('1')
+    await expect(c.getByRole('heading', { name: /When a pull request opens/ })).toHaveTextContent('1')
     // Beside it, only a starter of its own kind.
     await expect(c.getByRole('button', { name: /^Review pull requests that ask for my review/ })).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /^Nightly dependency check/ })).toBeNull()

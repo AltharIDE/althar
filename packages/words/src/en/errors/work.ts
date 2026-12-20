@@ -499,8 +499,8 @@ export const work = {
     everyHourAt: (minute: string) => `Every hour at :${minute}`,
     /** `when` is one of the above, `time` a time of day: Every weekday at 9:00. */
     at: (when: string, time: string) => `${when} at ${time}`,
-    /** Not at a time: each pull request as it comes in. */
-    asPullRequestsComeIn: 'As pull requests come in',
+    /** Not at a time: each pull request as it opens. */
+    whenAPullRequestOpens: 'When a pull request opens',
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
     inLine: (said: string) => `${said.charAt(0).toLowerCase()}${said.slice(1)}`,
   },

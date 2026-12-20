@@ -44,7 +44,7 @@ export const automations: AutomationsText = {
   allPausedNote: 'Runs under way finish.',
   where: 'Only while Althar is open.',
   atLogin: 'Open Althar at login',
-  groups: { time: 'On a schedule', pullRequests: 'As pull requests come in' },
+  groups: { time: 'On a schedule', pullRequests: 'When a pull request opens' },
   emptyTitle: 'Nothing runs by itself yet',
   starters: 'Start from one of these',
   empty: (example) => ['or ask the coordinator, as in ', example],

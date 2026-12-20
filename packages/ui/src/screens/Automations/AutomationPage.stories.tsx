@@ -41,11 +41,11 @@ const card = (
 /** One that runs as pull requests come in: a review of each, so what it ends in stays so. */
 const comingCard = (
   <AutomationCard
-    name="Review as they come"
+    name="Review each pull request"
     project={PROJECT}
     prompt="Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs."
     stage="kept"
-    when={[...WHEN, { value: 'pullRequest', label: 'As pull requests come in' }]}
+    when={[...WHEN, { value: 'pullRequest', label: 'When a pull request opens' }]}
     whenValue="pullRequest"
     onWhenChange={() => {}}
     picker={() => 'Claude Opus 5'}
@@ -435,13 +435,13 @@ export const ANewerKindOfSchedule: Story = {
   },
 }
 
-/** It runs as pull requests come in: its chip a pull request, watching rather than a next time. */
-export const AsPullRequestsComeIn: Story = {
-  render: () => <Page name="Review as they come" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
+/** It runs when a pull request opens: its chip a pull request, watching rather than a next time. */
+export const WhenAPullRequestOpens: Story = {
+  render: () => <Page name="Review each pull request" trigger="pullRequests" status="Watching" card={comingCard} runs={COMING_RUNS} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('Watching')).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: /As pull requests come in/ })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: /When a pull request opens/ })).toBeInTheDocument()
     // Each run a review: what it ends in is said, not offered.
     await expect(c.getByText('Review each new pull request')).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /Review each new pull request/ })).toBeNull()
