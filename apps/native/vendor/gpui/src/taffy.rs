@@ -2,8 +2,7 @@ use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
     util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
-        round_to_device_pixel,
+        border_width_to_device_pixel, ceil_to_layout_unit, round_to_device_pixel, to_layout_unit,
     },
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -553,7 +552,7 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
+                            measured_size_in_layout_units(measured_size, scale_factor).into()
                         },
                     )
                 },
@@ -561,80 +560,25 @@ impl TaffyLayoutEngine {
             .expect(EXPECT_MESSAGE);
     }
 
-    // Pixel snapping
+    // Layout units
     //
-    // Painting primitives at non-integer pixel coordinates produces blurry
-    // output. Pixel snapping converts layout coordinates into integer
-    // device-pixel coordinates so painted edges land exactly on physical
-    // pixel boundaries.
+    // Boxes are laid out as Chromium lays them out, in its `LayoutUnit`s: 64ths of a device
+    // pixel (layout_unit.h; the device scale is a zoom, as it is on a real display), and
+    // snapped to whole pixels only as they're painted (`Window::paint_quad` and the rest, as
+    // Chromium's `ToPixelSnappedRect`). Taffy works in device pixels, and:
     //
-    // Non-integer coordinates can arise for several reasons, including:
-    //   - flex distribution, percentages, centering, and text measurement
-    //     can produce fractional element sizes and positions;
-    //   - at fractional scale factors (for example 125% or 150%), integer
-    //     logical-pixel values can map to non-integer device-pixel values.
+    //  - an authored length is truncated to a LayoutUnit, as `LayoutUnit(float)` takes one
+    //    (`to_taffy`); a border's width is whole device pixels, rounded down and at least one,
+    //    as Chromium computes it (`StyleBuilderConverter::ClampLineWidth`);
+    //  - a measured leaf's size is rounded up to a LayoutUnit, as Chromium takes a shaped
+    //    text's advance (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`);
+    //  - each box's offset from its parent and its size are truncated to LayoutUnits, as
+    //    Chromium's integer arithmetic leaves a flex share, a percentage or a centring (an odd
+    //    LayoutUnit halved loses its half), and its window position is the sum of its
+    //    ancestors' offsets, as Chromium's paint offset is.
     //
-    // We pixel-snap by rounding in device-pixel space, after multiplying
-    // by `scale_factor`, so that snapping targets physical pixels. Bounds
-    // are divided by `scale_factor` before being returned to GPUI.
-    //
-    // Midpoints are rounded toward zero. This is a stylistic choice: a
-    // 1-logical-pixel line at 150% scale should render as 1 dp rather than
-    // 2 dp.
-    //
-    // Pixel snapping is done in two phases:
-    //
-    //  1. Pre-layout metric snapping. Before Taffy computes layout, all
-    //     authored absolute lengths are rounded in `to_taffy`. This
-    //     includes borders, padding, gaps, and explicit sizes.
-    //     Custom-measured leaf nodes have their measured sizes rounded up
-    //     to integer device-pixel lengths.
-    //
-    //  2. Post-layout edge snapping. After Taffy resolves the tree, layout
-    //     relationships such as flex shares, grid tracks, percentages, and
-    //     centering can produce new fractional edge positions. Boxes now
-    //     have edges in absolute coordinates, and snapping must decide
-    //     where those edges land on the device-pixel grid.
-    //
-    // Ideally, post-layout snapping would satisfy:
-    //
-    //  - Edge closure. Two raw layout edges at the same absolute position
-    //    should snap to the same pixel column.
-    //  - Translation stability. A component's internal geometry should not
-    //    change when it moves to a new absolute position.
-    //
-    // These goals are in tension because rounding is not associative.
-    // The simple local schemes make different tradeoffs:
-    //
-    //  - Absolute edge rounding gives each window coordinate one answer,
-    //    so coincident edges always close globally. But a span's snapped
-    //    length is `round(far) - round(near)`, which may change by 1 dp
-    //    as its absolute origin moves.
-    //
-    //  - Parent-relative edge rounding rounds each child inside its
-    //    parent's coordinate space. This guarantees translation stability,
-    //    but a shared edge reached through different parents can
-    //    accumulate different rounding, causing non-closure between
-    //    cousins.
-    //
-    //  - Length rounding rounds each width, height, and thickness
-    //    independently and then places boxes from those rounded lengths.
-    //    Sizes stay stable under translation, but neighboring boxes derive
-    //    their shared boundary from different sources, so closure is not
-    //    guaranteed.
-    //
-    // We apply absolute edge rounding for each element's outer box in
-    // post-layout rounding to preserve closure. Border and padding widths
-    // are not touched by post-layout rounding; they keep their pre-layout
-    // rounded value so that they remain stable under translation.
-    //
-    // This gives both closure and translation stability in the case that
-    // all local metrics are integer device-pixel lengths. Pre-layout
-    // rounding covers that in most cases. The exception is metrics
-    // resolved by layout relationships, such as percentages. Outer box
-    // edges will still close globally, and painted border widths are still
-    // snapped independently, but the raw content-box origin can carry a
-    // 1dp residual into descendants.
+    // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
+    // and a story's boxes don't drift from Chromium's by a pixel every few rows.
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
@@ -646,6 +590,7 @@ impl TaffyLayoutEngine {
         let layout_size = layout.size;
         let parent = self.taffy.parent(id.0);
 
+        let location = Point::from(layout_location).map(to_layout_unit);
         let absolute_outer_origin = match parent {
             Some(parent_id) => {
                 let parent_id = LayoutId::from(parent_id);
@@ -654,20 +599,15 @@ impl TaffyLayoutEngine {
                     .absolute_outer_origins
                     .get(&parent_id)
                     .expect("parent absolute outer origin should be cached");
-                parent_origin + Point::from(layout_location)
+                parent_origin + location
             }
-            None => Point::from(layout_location),
+            None => location,
         };
         self.absolute_outer_origins
             .insert(id, absolute_outer_origin);
 
-        let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
-        let snapped_bounds = Bounds::from_corners(
-            absolute_outer_origin.map(round_half_toward_zero),
-            absolute_far.map(round_half_toward_zero),
-        );
-
-        let bounds = (snapped_bounds / scale_factor).map(Pixels);
+        let size = Size::from(layout_size).map(to_layout_unit);
+        let bounds = (Bounds::new(absolute_outer_origin, size) / scale_factor).map(Pixels);
         self.absolute_layout_bounds.insert(id, bounds);
         bounds
     }
@@ -737,8 +677,10 @@ impl From<LayoutId> for NodeId {
     }
 }
 
-fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
-    size.map(|d| ceil_to_device_pixel(d.0.max(0.0), scale_factor))
+/// A measured leaf's size in device pixels, rounded up to LayoutUnits, as Chromium takes a
+/// shaped text's advance (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`).
+fn measured_size_in_layout_units(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
+    size.map(|d| ceil_to_layout_unit(d.0.max(0.0) * scale_factor))
 }
 
 fn border_widths_to_taffy(
@@ -747,7 +689,7 @@ fn border_widths_to_taffy(
     scale_factor: f32,
 ) -> TaffyRect<taffy::style::LengthPercentage> {
     let snap = |w: &AbsoluteLength| {
-        taffy::style::LengthPercentage::length(round_stroke_to_device_pixel(
+        taffy::style::LengthPercentage::length(border_width_to_device_pixel(
             w.to_pixels(rem_size).0,
             scale_factor,
         ))
@@ -911,8 +853,9 @@ impl LayoutStyle {
 }
 
 impl ToTaffy<f32> for AbsoluteLength {
+    /// A length in device pixels, truncated to a LayoutUnit as Chromium takes a CSS length.
     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> f32 {
-        round_to_device_pixel(self.to_pixels(rem_size).0, scale_factor)
+        to_layout_unit(self.to_pixels(rem_size).0 * scale_factor)
     }
 }
 
@@ -1615,8 +1558,77 @@ mod tests {
         );
     }
 
+    #[crate::test]
+    fn boxes_are_kept_in_layout_units_until_painted(cx: &mut TestAppContext) {
+        let at_scale = |scale_factor: f32| {
+            frame(move |window| {
+                window.set_scale_factor(scale_factor);
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    // A label's 10.5px line, then a row 50.8px tall.
+                    .child(MeasuredLeaf::new(size(px(30.), px(10.5))))
+                    .child(div().debug_selector(|| "row".into()).w(px(10.)).h(px(50.8)))
+                    // An 11px icon centred in a 24px button.
+                    .child(
+                        div()
+                            .debug_selector(|| "button".into())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(24.))
+                            .child(div().debug_selector(|| "icon".into()).size(px(11.))),
+                    )
+                    // Centred with a LayoutUnit to spare, which halved is dropped.
+                    .child(
+                        div().flex().items_center().w(px(4.)).h(px(10.)).child(
+                            div()
+                                .debug_selector(|| "odd".into())
+                                .w(px(1.))
+                                .h(px(10. - 1. / 64. / scale_factor)),
+                        ),
+                    )
+                    // A measured advance, up to a LayoutUnit.
+                    .child(
+                        div()
+                            .debug_selector(|| "measured".into())
+                            .child(MeasuredLeaf::new(size(px(10.3), px(5.)))),
+                    )
+                    .into_any_element()
+            })
+        };
+        let frames = assert_frames_match_uncached_with(
+            cx,
+            vec![at_scale(1.), at_scale(2.)],
+            |_| {},
+            |window| window.rendered_frame.debug_bounds.clone(),
+        );
+        for (scale, bounds) in [1f32, 2.].into_iter().zip(frames) {
+            let at = |selector: &str| bounds[selector];
+            let row = at("row");
+            assert_eq!(row.origin.y, px(10.5), "scale {scale}");
+            // 50.8 truncated to 64ths of a device pixel.
+            assert_eq!(
+                row.size.height,
+                px((50.8 * scale * 64.).trunc() / 64. / scale)
+            );
+            let button = at("button");
+            assert_eq!(button.origin.y, row.origin.y + row.size.height);
+            let icon = at("icon");
+            assert_eq!(icon.origin - button.origin, crate::point(px(6.5), px(6.5)));
+            let odd = at("odd");
+            let odd_container_y = button.origin.y + px(24.);
+            assert_eq!(odd.origin.y, odd_container_y, "scale {scale}");
+            assert_eq!(
+                at("measured").size.width,
+                px((10.3 * scale * 64.).ceil() / 64. / scale)
+            );
+        }
+    }
+
     #[test]
-    fn border_widths_to_taffy_use_stroke_snapping() {
+    fn border_widths_to_taffy_are_whole_device_pixels_rounded_down() {
         let border_widths = Edges {
             top: Pixels(0.0).into(),
             right: Pixels(0.4).into(),
@@ -1639,7 +1651,7 @@ mod tests {
         );
         assert_eq!(
             taffy_border.left,
-            taffy::style::LengthPercentage::length(2.0)
+            taffy::style::LengthPercentage::length(1.0)
         );
     }
 }
