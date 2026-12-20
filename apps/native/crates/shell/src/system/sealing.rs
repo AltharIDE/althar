@@ -1,0 +1,585 @@
+//! The runtime's secrets, such as a code host's token, sealed and opened with the system's keyring as the runtime asks
+//! (`seal`, `open`), as Electron's main does with `safeStorage` (apps/desktop/src/main/system/sealing.ts, keyring.ts):
+//! the runtime keeps them sealed and never holds the key. Sealed as Electron seals ([`oscrypt`](super::oscrypt)), with
+//! the key Electron's Althar keeps, so a person moving from the Electron app keeps their sign-ins, and back.
+//!
+//! - **Linux**: the password Chromium keeps in the Secret Service (gnome-keyring, KWallet, KeePassXC), labelled
+//!   "Chromium Safe Storage", by `application` = `Althar` under the schema `chrome_libsecret_os_crypt_password_v2`,
+//!   made the first time as Chromium makes it; sealed `v11`. Where there is no Secret Service it fails as a missing
+//!   keyring, never falling back to plain text, as Althar's Electron refuses `basic_text`. What only Electron's
+//!   Flatpak seals, `v12` with the Secret portal's key for the app, isn't opened here (the derivation of that key isn't
+//!   ported): it answers `unreadable`, and the runtime has the sign-in made again. Nor is a `v10`, Chromium's fixed key.
+//! - **macOS** (unverified, no runner): the Keychain's generic password, service `Althar Safe Storage`, account
+//!   `Althar Key`, sealed `v10` with 1003 rounds. Which account name Electron 44 uses wasn't confirmed on a Mac.
+//! - **Windows** (unverified, no runner, not compiled here): the AES-256 key in Electron's `Local State` in the
+//!   window's data folder, sealed by DPAPI, and AES-256-GCM; sealed `v10`.
+//!
+//! The keyring may ask the person (to unlock it), so asks are answered on a thread of their own, in order, never the
+//! window's ([`Sealing`]).
+
+use std::sync::mpsc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
+use super::oscrypt::{self, Format};
+use crate::runtime::{Hidden, Sealed};
+
+/// The name Electron's Althar gives `safeStorage` (`app.setName('Althar')`), which names its key in the keyring.
+pub const APP_NAME: &str = "Althar";
+
+/// Why a seal or an open failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// No keyring or keychain to seal with, or it refused: what the person can put right.
+    NoKeyring(String),
+    /// The keyring answered, but its key doesn't open this: the sign-in is made again.
+    Unreadable,
+}
+
+/// A keyring to seal with: the platform's own, or a test's.
+pub trait Keyring: Send {
+    /// Seals a secret, as bytes Electron's `safeStorage` would have made.
+    fn seal(&mut self, plain: &str) -> Result<Vec<u8>, Failure>;
+    /// Opens a secret either app sealed.
+    fn open(&mut self, sealed: &[u8]) -> Result<String, Failure>;
+}
+
+/// What the window says when secrets can't be sealed here: on Linux, what to install; elsewhere, that the keychain is
+/// missing.
+pub fn keyring_unavailable() -> String {
+    let said = althar_words::words().main.app.keyring;
+    if cfg!(target_os = "linux") {
+        said.no_keyring
+    } else {
+        said.no_keychain
+    }
+    .to_owned()
+}
+
+/// The answer the runtime is given: the sealed value in base64, or the opened one, or why not with its marks.
+pub fn answer(keyring: &mut dyn Keyring, sealing: bool, value: &str) -> Sealed {
+    let result = if sealing {
+        keyring.seal(value).map(|sealed| STANDARD.encode(sealed))
+    } else {
+        match STANDARD.decode(value) {
+            Ok(sealed) => keyring.open(&sealed),
+            Err(_) => Err(Failure::Unreadable),
+        }
+    };
+    match result {
+        Ok(value) => Sealed {
+            value: Some(Hidden(value)),
+            ..Sealed::default()
+        },
+        Err(Failure::NoKeyring(_)) => Sealed {
+            error: Some(keyring_unavailable()),
+            keyring: true,
+            ..Sealed::default()
+        },
+        // A seal no key here opens: marked so the runtime has the sign-in made again rather than report the keychain
+        // away, as Electron's main marks it.
+        Err(Failure::Unreadable) => Sealed {
+            error: Some(
+                althar_words::words()
+                    .main
+                    .app
+                    .keyring
+                    .portal_unopened
+                    .to_owned(),
+            ),
+            keyring: true,
+            unreadable: true,
+            ..Sealed::default()
+        },
+    }
+}
+
+/// The same sealing for a workspace's saved connection key (apps/desktop's `protectConnectionCredential`): the sealed
+/// or opened value, or the words the window says.
+pub fn protect_connection_credential(
+    keyring: &mut dyn Keyring,
+    sealing: bool,
+    value: &str,
+) -> Result<String, String> {
+    let said = althar_words::words().main.app.keyring;
+    let why = |failure: Failure| match failure {
+        Failure::NoKeyring(_) => said.unlock_to_pair.to_owned(),
+        Failure::Unreadable => said.key_unopened.to_owned(),
+    };
+    if sealing {
+        return keyring
+            .seal(value)
+            .map(|sealed| STANDARD.encode(sealed))
+            .map_err(why);
+    }
+    let sealed = STANDARD
+        .decode(value)
+        .map_err(|_| said.key_unopened.to_owned())?;
+    keyring.open(&sealed).map_err(why)
+}
+
+/// A new password for the keyring, as Chromium makes one: sixteen random bytes, in base64.
+pub(crate) fn new_password() -> String {
+    STANDARD.encode(uuid::Uuid::new_v4().as_bytes())
+}
+
+/// Where a keyring's password is kept.
+pub trait Passwords: Send {
+    /// The password kept for the app, made and kept first where `make` says and there is none.
+    fn password(&mut self, make: bool) -> Result<Option<String>, Failure>;
+}
+
+/// A keyring whose key Chromium makes from a password: Linux's and a Mac's.
+pub struct PasswordKeyring<P> {
+    passwords: P,
+    tag: &'static [u8; 3],
+    rounds: u32,
+    key: Option<[u8; 16]>,
+}
+
+impl<P: Passwords> PasswordKeyring<P> {
+    pub fn new(passwords: P, tag: &'static [u8; 3], rounds: u32) -> PasswordKeyring<P> {
+        PasswordKeyring {
+            passwords,
+            tag,
+            rounds,
+            key: None,
+        }
+    }
+
+    /// The key, kept for the app's life once read, as Chromium keeps it.
+    fn key(&mut self, make: bool) -> Result<Option<[u8; 16]>, Failure> {
+        if self.key.is_none()
+            && let Some(password) = self.passwords.password(make)?
+        {
+            self.key = Some(oscrypt::key_from(password.as_bytes(), self.rounds));
+        }
+        Ok(self.key)
+    }
+}
+
+impl<P: Passwords> Keyring for PasswordKeyring<P> {
+    fn seal(&mut self, plain: &str) -> Result<Vec<u8>, Failure> {
+        let key = self
+            .key(true)?
+            .ok_or_else(|| Failure::NoKeyring("no password was kept".into()))?;
+        Ok(oscrypt::seal(self.tag, &key, plain.as_bytes()))
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Result<String, Failure> {
+        // Only what this keyring's own key seals: never Chromium's fixed key, nor the portal's.
+        if sealed.get(..3) != Some(&self.tag[..]) || oscrypt::format_of(sealed) == Format::Other {
+            return Err(Failure::Unreadable);
+        }
+        let key = self.key(false)?.ok_or(Failure::Unreadable)?;
+        let plain = oscrypt::open(&key, sealed).ok_or(Failure::Unreadable)?;
+        String::from_utf8(plain).map_err(|_| Failure::Unreadable)
+    }
+}
+
+/// The Secret Service's password for the app, as Chromium's `KeyStorageLibsecret` keeps it.
+#[cfg(target_os = "linux")]
+pub struct SecretService {
+    app: String,
+}
+
+#[cfg(target_os = "linux")]
+impl SecretService {
+    pub const SCHEMA: &str = "chrome_libsecret_os_crypt_password_v2";
+    pub const LABEL: &str = "Chromium Safe Storage";
+
+    pub fn new(app: &str) -> SecretService {
+        SecretService {
+            app: app.to_owned(),
+        }
+    }
+
+    async fn find(&self, make: bool) -> Result<Option<String>, oo7::dbus::Error> {
+        let service = oo7::dbus::Service::new().await?;
+        let wanted = [("application", self.app.as_str())];
+        for collection in service.collections().await? {
+            for item in collection.search_items(&wanted).await? {
+                // One of another schema that happens to name the app isn't Chromium's.
+                let attributes = item.attributes().await?;
+                if attributes
+                    .get("xdg:schema")
+                    .is_some_and(|schema| schema != Self::SCHEMA)
+                {
+                    continue;
+                }
+                if item.is_locked().await? {
+                    item.unlock(None).await?;
+                }
+                let secret = item.secret().await?;
+                return Ok(Some(String::from_utf8_lossy(&secret).into_owned()));
+            }
+        }
+        if !make {
+            return Ok(None);
+        }
+        let password = new_password();
+        let collection = service.default_collection().await?;
+        if collection.is_locked().await? {
+            collection.unlock(None).await?;
+        }
+        let attributes = [
+            ("application", self.app.as_str()),
+            ("xdg:schema", Self::SCHEMA),
+        ];
+        collection
+            .create_item(
+                Self::LABEL,
+                &attributes,
+                oo7::Secret::text(&password),
+                true,
+                None,
+            )
+            .await?;
+        Ok(Some(password))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Passwords for SecretService {
+    fn password(&mut self, make: bool) -> Result<Option<String>, Failure> {
+        zbus::block_on(self.find(make)).map_err(|error| Failure::NoKeyring(error.to_string()))
+    }
+}
+
+/// The platform's own keyring. `window` is the window's data folder, Electron's user data, where Windows keeps its
+/// `Local State`.
+#[cfg(target_os = "linux")]
+pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
+    Box::new(PasswordKeyring::new(
+        SecretService::new(APP_NAME),
+        b"v11",
+        oscrypt::LINUX_ROUNDS,
+    ))
+}
+
+/// The Keychain's password for the app. Unverified: no Mac runner.
+#[cfg(target_os = "macos")]
+pub struct Keychain {
+    service: String,
+    account: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Passwords for Keychain {
+    fn password(&mut self, make: bool) -> Result<Option<String>, Failure> {
+        use security_framework::passwords::{get_generic_password, set_generic_password};
+        match get_generic_password(&self.service, &self.account) {
+            Ok(password) => Ok(Some(String::from_utf8_lossy(&password).into_owned())),
+            // errSecItemNotFound: none kept yet.
+            Err(error) if error.code() == -25300 => {
+                if !make {
+                    return Ok(None);
+                }
+                let password = new_password();
+                set_generic_password(&self.service, &self.account, password.as_bytes())
+                    .map_err(|error| Failure::NoKeyring(error.to_string()))?;
+                Ok(Some(password))
+            }
+            Err(error) => Err(Failure::NoKeyring(error.to_string())),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
+    let passwords = Keychain {
+        service: format!("{APP_NAME} Safe Storage"),
+        account: format!("{APP_NAME} Key"),
+    };
+    Box::new(PasswordKeyring::new(passwords, b"v10", oscrypt::MAC_ROUNDS))
+}
+
+#[cfg(windows)]
+pub use local_state::system_keyring;
+
+/// Windows: the key Electron keeps in `Local State`, sealed by DPAPI, and AES-256-GCM, as Chromium's
+/// `os_crypt_win.cc`. Unverified: no Windows runner, and not compiled here.
+#[cfg(windows)]
+mod local_state {
+    use std::path::{Path, PathBuf};
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
+    };
+
+    use super::{Failure, Keyring};
+
+    const DPAPI: &[u8] = b"DPAPI";
+
+    fn dpapi(protect: bool, data: &[u8]) -> Option<Vec<u8>> {
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: data.len() as u32,
+            pbData: data.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+        // SAFETY: both blobs live across the call; the output is the system's, copied and then freed.
+        let done = unsafe {
+            if protect {
+                CryptProtectData(
+                    &input,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    &mut output,
+                )
+            } else {
+                CryptUnprotectData(
+                    &input,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    &mut output,
+                )
+            }
+        };
+        if done == 0 {
+            return None;
+        }
+        // SAFETY: the system wrote `cbData` bytes at `pbData`, which are copied before it is freed.
+        let bytes =
+            unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+        unsafe { LocalFree(output.pbData as _) };
+        Some(bytes)
+    }
+
+    struct LocalState {
+        file: PathBuf,
+        key: Option<[u8; 32]>,
+    }
+
+    impl LocalState {
+        fn key(&mut self, make: bool) -> Result<Option<[u8; 32]>, Failure> {
+            if let Some(key) = self.key {
+                return Ok(Some(key));
+            }
+            let mut state: serde_json::Value = std::fs::read_to_string(&self.file)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(sealed) = state["os_crypt"]["encrypted_key"].as_str() {
+                let sealed = STANDARD.decode(sealed).map_err(|_| Failure::Unreadable)?;
+                let opened = sealed
+                    .strip_prefix(DPAPI)
+                    .and_then(|blob| dpapi(false, blob))
+                    .ok_or(Failure::Unreadable)?;
+                let key: [u8; 32] = opened.try_into().map_err(|_| Failure::Unreadable)?;
+                self.key = Some(key);
+                return Ok(self.key);
+            }
+            if !make {
+                return Ok(None);
+            }
+            let mut key = [0u8; 32];
+            key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            key[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+            let sealed =
+                dpapi(true, &key).ok_or_else(|| Failure::NoKeyring("DPAPI refused".into()))?;
+            let mut kept = DPAPI.to_vec();
+            kept.extend(sealed);
+            state["os_crypt"]["encrypted_key"] = serde_json::Value::from(STANDARD.encode(kept));
+            std::fs::write(&self.file, state.to_string())
+                .map_err(|error| Failure::NoKeyring(error.to_string()))?;
+            self.key = Some(key);
+            Ok(self.key)
+        }
+    }
+
+    impl Keyring for LocalState {
+        fn seal(&mut self, plain: &str) -> Result<Vec<u8>, Failure> {
+            let key = self
+                .key(true)?
+                .ok_or_else(|| Failure::NoKeyring("no key".into()))?;
+            let sealing = LessSafeKey::new(
+                UnboundKey::new(&AES_256_GCM, &key).map_err(|_| Failure::Unreadable)?,
+            );
+            let mut nonce = [0u8; 12];
+            nonce.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
+            let mut body = plain.as_bytes().to_vec();
+            sealing
+                .seal_in_place_append_tag(
+                    Nonce::assume_unique_for_key(nonce),
+                    Aad::empty(),
+                    &mut body,
+                )
+                .map_err(|_| Failure::Unreadable)?;
+            let mut sealed = b"v10".to_vec();
+            sealed.extend_from_slice(&nonce);
+            sealed.extend(body);
+            Ok(sealed)
+        }
+
+        fn open(&mut self, sealed: &[u8]) -> Result<String, Failure> {
+            let (Some(b"v10"), Some(nonce), Some(body)) =
+                (sealed.get(..3), sealed.get(3..15), sealed.get(15..))
+            else {
+                return Err(Failure::Unreadable);
+            };
+            let key = self.key(false)?.ok_or(Failure::Unreadable)?;
+            let opening = LessSafeKey::new(
+                UnboundKey::new(&AES_256_GCM, &key).map_err(|_| Failure::Unreadable)?,
+            );
+            let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| Failure::Unreadable)?;
+            let mut body = body.to_vec();
+            let plain = opening
+                .open_in_place(nonce, Aad::empty(), &mut body)
+                .map_err(|_| Failure::Unreadable)?;
+            String::from_utf8(plain.to_vec()).map_err(|_| Failure::Unreadable)
+        }
+    }
+
+    pub fn system_keyring(window: &Path) -> Box<dyn Keyring> {
+        Box::new(LocalState {
+            file: window.join("Local State"),
+            key: None,
+        })
+    }
+}
+
+/// An ask of the runtime's: whose request, seal or open, and what.
+struct Ask {
+    request_id: String,
+    sealing: bool,
+    value: Hidden,
+}
+
+/// Answers the runtime's seals and opens on a thread of its own, in the order they came, each answer handed to
+/// `answered` there.
+pub struct Sealing {
+    asks: mpsc::Sender<Ask>,
+}
+
+impl Sealing {
+    pub fn start(
+        mut keyring: Box<dyn Keyring>,
+        answered: impl Fn(String, Sealed) + Send + 'static,
+    ) -> std::io::Result<Sealing> {
+        let (asks, asked) = mpsc::channel::<Ask>();
+        std::thread::Builder::new()
+            .name("althar-keyring".into())
+            .spawn(move || {
+                while let Ok(ask) = asked.recv() {
+                    let sealed = answer(keyring.as_mut(), ask.sealing, &ask.value.0);
+                    answered(ask.request_id, sealed);
+                }
+            })?;
+        Ok(Sealing { asks })
+    }
+
+    /// Seals (`sealing`) or opens a secret for the runtime.
+    pub fn ask(&self, request_id: String, sealing: bool, value: Hidden) {
+        let _ = self.asks.send(Ask {
+            request_id,
+            sealing,
+            value,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A keyring that keeps its password in memory, or has none to give.
+    struct Memory(Option<String>, bool);
+
+    impl Passwords for Memory {
+        fn password(&mut self, make: bool) -> Result<Option<String>, Failure> {
+            if !self.1 {
+                return Err(Failure::NoKeyring("no Secret Service".into()));
+            }
+            if self.0.is_none() && make {
+                self.0 = Some(new_password());
+            }
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn seals_and_opens_with_the_keyrings_password_and_says_why_not_with_its_marks() {
+        let mut keyring = PasswordKeyring::new(
+            Memory(Some("PDvhjyCm/eOIjoXCsEkfgQ==".into()), true),
+            b"v11",
+            1,
+        );
+        let opened = answer(&mut keyring, false, "djExRPOGOh0EeqrHbiN4HftxWQ==");
+        assert_eq!(opened.value, Some(Hidden("the token".into())));
+        let sealed = answer(&mut keyring, true, "another").value.unwrap();
+        assert_eq!(
+            answer(&mut keyring, false, &sealed.0).value,
+            Some(Hidden("another".into()))
+        );
+        // Chromium's fixed key (v10) and the portal's (v12) are never opened here: the sign-in is made again.
+        let fixed = STANDARD.encode(oscrypt::seal(
+            b"v10",
+            &oscrypt::key_from(b"peanuts", 1),
+            b"x",
+        ));
+        let refused = answer(&mut keyring, false, &fixed);
+        assert!(refused.value.is_none() && refused.keyring && refused.unreadable);
+        assert!(answer(&mut keyring, false, &STANDARD.encode(b"v12whatever")).unreadable);
+        // No Secret Service: a missing keyring, never plain text.
+        let mut missing = PasswordKeyring::new(Memory(None, false), b"v11", 1);
+        let refused = answer(&mut missing, true, "secret");
+        assert_eq!(refused.error, Some(keyring_unavailable()));
+        assert!(refused.keyring && !refused.unreadable && refused.value.is_none());
+        // A keyring that has no password yet opens nothing, and makes one only to seal.
+        let mut fresh = PasswordKeyring::new(Memory(None, true), b"v11", 1);
+        assert!(answer(&mut fresh, false, "djExRPOGOh0EeqrHbiN4HftxWQ==").unreadable);
+        assert!(answer(&mut fresh, true, "x").value.is_some());
+    }
+
+    #[test]
+    fn seals_a_workspaces_connection_key_the_same_way_with_its_own_words() {
+        let said = althar_words::words().main.app.keyring;
+        let mut keyring = PasswordKeyring::new(Memory(None, true), b"v11", 1);
+        let sealed = protect_connection_credential(&mut keyring, true, "key").unwrap();
+        assert_eq!(
+            protect_connection_credential(&mut keyring, false, &sealed),
+            Ok("key".into())
+        );
+        assert_eq!(
+            protect_connection_credential(&mut keyring, false, "AAAA"),
+            Err(said.key_unopened.into())
+        );
+        let mut missing = PasswordKeyring::new(Memory(None, false), b"v11", 1);
+        assert_eq!(
+            protect_connection_credential(&mut missing, true, "key"),
+            Err(said.unlock_to_pair.into())
+        );
+    }
+
+    #[test]
+    fn answers_on_a_thread_of_its_own_in_order() {
+        let (told, heard) = mpsc::channel();
+        let sealing = Sealing::start(
+            Box::new(PasswordKeyring::new(Memory(None, true), b"v11", 1)),
+            move |request_id, sealed| told.send((request_id, sealed)).unwrap(),
+        )
+        .unwrap();
+        sealing.ask("a".into(), true, Hidden("one".into()));
+        sealing.ask("b".into(), false, Hidden("!!".into()));
+        let (first, sealed) = heard.recv().unwrap();
+        assert_eq!(first, "a");
+        assert!(sealed.value.is_some());
+        let (second, opened) = heard.recv().unwrap();
+        assert_eq!(second, "b");
+        assert!(opened.unreadable);
+    }
+}

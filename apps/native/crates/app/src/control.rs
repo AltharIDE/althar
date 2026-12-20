@@ -1,11 +1,12 @@
 //! What the app answers when the runtime asks it something on the control channel, as Electron's main answers today
 //! (docs/plans/native/main.md, 1), and what it does when the runtime says how it stands.
 //!
-//! Most of what main does for the runtime comes in later waves, and is refused until then in words the runtime passes on:
-//! sealing and opening sign-ins in the system's keyring (wave 4; with the fakes, sign-ins stay in memory and never
-//! ask), the screenshots the agents' browser tools take, the pages they drive and the computer they use (wave 5).
+//! Most of what main does for the runtime comes in later waves, and is refused until then. Sealing and opening a sign-in
+//! with the system's keyring, usage, crashes and the answers to the app's own asks are the shell's services'
+//! (`althar_shell::services`), which hear every event before the window does. The screenshots the agents' browser tools
+//! take, the pages they drive and the computer they use (wave 5) are refused with a reason the runtime logs.
 
-use althar_shell::runtime::{Answer, FromRuntime, Sealed, ToRuntime};
+use althar_shell::runtime::{Answer, FromRuntime, ToRuntime};
 
 /// What becomes of something the runtime said.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,16 +34,6 @@ pub fn hear(said: &FromRuntime) -> Heard {
     match said {
         FromRuntime::StartupStage { stage } => Heard::Stage(stage.clone()),
         FromRuntime::RuntimeReady => Heard::Ready,
-        FromRuntime::Seal { request_id, .. } | FromRuntime::Open { request_id, .. } => {
-            Heard::Answer(ToRuntime::Sealed {
-                request_id: request_id.clone(),
-                sealed: Sealed {
-                    error: Some(refused("the system's keyring (wave 4)")),
-                    keyring: true,
-                    ..Sealed::default()
-                },
-            })
-        }
         FromRuntime::Screenshot { request_id, .. } => Heard::Answer(ToRuntime::ScreenshotTaken {
             request_id: request_id.clone(),
             answer: failed("screenshots (wave 5)"),
@@ -61,15 +52,15 @@ pub fn hear(said: &FromRuntime) -> Heard {
         FromRuntime::StoreFailed { reason, .. } => Heard::Stopped(Stop::StoreFailed {
             reason: reason.clone(),
         }),
-        // What streams, cancels and settles goes to the pages and the computer (wave 5); usage and crashes to the menu
-        // bar and the crash reports (wave 4); the listening ports to the previews (wave 5); a window the runtime closes
-        // is one the shell already closed.
+        // What streams, cancels and settles goes to the pages and the computer (wave 5); seals, usage and crashes are
+        // the services' (above); the listening ports go to the previews (wave 5); a window the runtime closes is one
+        // the shell already closed.
         _ => Heard::Passed,
     }
 }
 
-/// Why the native app refuses what Electron's main does: not yet, and which wave brings it. Never shown as words of
-/// the app's: the runtime logs it, and says its own words where it fails.
+/// Why the native app refuses what Electron's main does: not yet, and which wave brings it. The runtime logs it with the
+/// request it fails, and says its own words where a person sees the failure.
 fn refused(what: &str) -> String {
     format!("the native app has no {what} yet")
 }
@@ -90,14 +81,14 @@ mod tests {
 
     #[test]
     fn refuses_what_it_cant_do_yet_with_the_request_it_answers() {
-        let Heard::Answer(ToRuntime::Sealed { request_id, sealed }) = hear(&FromRuntime::Seal {
-            request_id: "r1".into(),
-            value: Hidden("secret".into()),
-        }) else {
-            panic!("an answer");
-        };
-        assert_eq!(request_id, "r1");
-        assert!(sealed.keyring && sealed.value.is_none() && sealed.error.is_some());
+        // A seal is the services' to answer, with the keyring: nothing is answered here.
+        assert_eq!(
+            hear(&FromRuntime::Seal {
+                request_id: "r1".into(),
+                value: Hidden("secret".into()),
+            }),
+            Heard::Passed
+        );
         let Heard::Answer(ToRuntime::PageDone { request_id, answer }) = hear(&FromRuntime::Page {
             request_id: "r2".into(),
             owner: json!({}),

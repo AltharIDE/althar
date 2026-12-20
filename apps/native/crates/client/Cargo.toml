@@ -1,0 +1,26 @@
+# What the app knows of the workspaces it is connected to, with no GPUI (docs/plans/native.md, "The data layer"): each
+# workspace by its id, how its connection stands, its store kept current through the API's client, and the one way to
+# change it, a press, with how a refusal is said. The window draws from it; the shell's tray, notifications and menus
+# read it the same way, without the window.
+[package]
+name = "althar-client"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-contract = { path = "../contract" }
+althar-store = { path = "../store" }
+# What a refusal is said in: the person's language, by its code.
+althar-words = { path = "../words" }
+futures-lite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# A command's id: `cmd_` and a random UUID without its dashes, as the window's client names one (`newCommandId`).
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+# The tests stand on the store's own: a workspace in small, and a clock they step.
+althar-store = { path = "../store", features = ["testing"] }

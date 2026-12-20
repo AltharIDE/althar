@@ -1,0 +1,35 @@
+# The window (the renderer, apps/desktop/src/renderer): its features and the parts they share, as the renderer's are.
+# Where the window goes and what it keeps drawn (`navigation`), what each screen shows, worked out of the store's
+# selectors with no GPUI (`models`), and the views that draw it (`views`), on the workspaces althar-client keeps. The
+# kit's parts take the placeholder views' place as the kit lands.
+[package]
+name = "althar-window"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-client = { path = "../client" }
+althar-contract = { path = "../contract" }
+althar-store = { path = "../store" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+# How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
+# window's thread after.
+async-channel = "=2.5.0"
+# A task read ahead is the store's hold, waited on the window's thread.
+futures-lite.workspace = true
+gpui-kit.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+
+[features]
+# What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
+# release.
+test-hooks = ["gpui-kit/driver"]
+
+[dev-dependencies]
+# The view models' tests stand on the store's own: a workspace in small, and a clock they step.
+althar-store = { path = "../store", features = ["testing"] }

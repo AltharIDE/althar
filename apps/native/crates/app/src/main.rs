@@ -1,57 +1,73 @@
 //! The native desktop app (docs/plans/native.md): Althar's runtime started and kept as Electron's main keeps it
-//! (althar-shell), the window's workspace connected to it (althar-contract) and kept in the window's store
-//! (althar-store), and the screens drawn from that store (althar-screens).
+//! (althar-shell), this computer's workspace connected to it and kept in a store (althar-client, on althar-store), and
+//! the window drawn from that store (althar-window).
 //!
 //! Data flows one way: the runtime's feed comes on the window's connection, read on the connection's own thread
-//! (`connection`); the store's driver, on the window's thread, moves the store; the store says it moved, the screens
-//! on show read their selectors and draw. A press goes back the other way: it shows in the store at once, its command
-//! goes on the connection, and the store holds it until the change that names its command arrives.
+//! (`here`); the store's driver, on the window's thread, moves the store; the store says it moved, the screens on show
+//! read their selectors and draw. A press goes back the other way: it shows in the store at once, its command goes on
+//! the connection, and the store holds it until the change that names its command arrives.
 
-mod connection;
 mod control;
 mod executor;
+mod here;
 #[cfg(feature = "test-hooks")]
 mod hooks;
+#[cfg(unix)]
+mod instance;
 mod places;
 #[cfg(unix)]
 mod signals;
 
-use std::path::Path;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::Instant;
 
-use althar_contract::{Client, Connection, Handshake};
-use althar_screens::views::{Live, Stage, WindowView};
-use althar_screens::{HERE, Workspace};
-use althar_shell::runtime::{AfterExit, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime};
-use althar_store::sync::{Driver, Options, Pages, workspace_of};
+use althar_client::{HERE, Workspaces};
+use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
+use althar_shell::preferences::read_app_preferences;
+use althar_shell::quit::{LastClosed, last_closed_does};
+use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
+use althar_shell::services::{Services, ServicesOptions};
+use althar_window::views::{Ask, WindowView};
 use althar_words::words;
 use gpui_kit::{
-    App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
+    WindowOptions, px, size,
 };
-use serde_json::Value;
 
-use connection::{Commands, Connected, ContractCalls};
-use control::{Heard, Stop};
+use here::Here;
 use places::Places;
 
-/// How many items a page of a thread reads: as many as a conversation draws at once (the renderer's `PAGE`).
-const ITEMS_PAGE: i64 = 100;
-
 fn main() {
+    let started = Instant::now();
     let places = Places::here();
-    let locale = althar_words::choose_locale(
-        "system",
-        &system_languages()
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-    );
-    althar_words::set_locale(locale.tag());
-    let preferences = Preferences::read(&places.profile);
+    // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
+    #[cfg(unix)]
+    let launches = match instance::claim(
+        &places.window,
+        &std::env::args().skip(1).collect::<Vec<_>>(),
+    ) {
+        Ok(instance::Claimed::First(launches)) => Some(launches),
+        Ok(instance::Claimed::Second) => return,
+        Err(error) => {
+            eprintln!("Althar can't tell whether it is open already, and opens: {error}");
+            None
+        }
+    };
+    let locale = language(&places);
+    let preferences = read_app_preferences(&places.profile);
+    // What Electron's main starts before its runtime: main.log, crash reports, usage data, attention, updates and Report
+    // a problem (`althar_shell::services`).
+    let services = Services::start(ServicesOptions::here(
+        started,
+        env!("CARGO_PKG_VERSION"),
+        Arc::new(|| Places::here().profile),
+        places.logs.clone(),
+        places.window.clone(),
+        cfg!(feature = "test-hooks"),
+    ));
     // Read again for each launch, as Electron's main reads the folder chosen for tasks again each time it starts one.
-    let tag = locale.tag().to_owned();
     let options = move || {
         let places = Places::here();
         RuntimeOptions {
@@ -63,7 +79,8 @@ fn main() {
             logs: places.logs,
             compile_cache: places.compile_cache,
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
-            locale: tag.clone(),
+            // The runtime's words are in the window's language.
+            locale: locale.to_owned(),
             // The person's Althar account comes with its feature flag (wave 4).
             accounts: false,
             env: Vec::new(),
@@ -83,18 +100,21 @@ fn main() {
     runtime.post(ToRuntime::CommandLine {
         on: preferences.command_line,
     });
-    // Whether the computer is online is watched in wave 4; until then it is.
-    runtime.post(ToRuntime::Online { online: true });
-    let runtime = Arc::new(Mutex::new(Some(Arc::new(runtime))));
+    let runtime = Arc::new(runtime);
+    // Its secrets sealed with the keyring, and whether the computer is online watched and told.
+    services.serve(runtime.clone());
     #[cfg(unix)]
     let stopping = signals::stopping().ok();
 
     // The runtime's events, heard on the window's thread.
     let (heard_event, heard) = async_channel::unbounded();
+    let hearing = services.clone();
     std::thread::Builder::new()
         .name("althar-runtime-events".into())
         .spawn(move || {
             while let Ok(event) = events.recv() {
+                // The services hear it first, off the window's thread: seals, usage, crashes, attention.
+                hearing.heard(&event);
                 if heard_event.send_blocking(event).is_err() {
                     break;
                 }
@@ -104,18 +124,21 @@ fn main() {
 
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::base::init(cx);
+        let workspaces = Workspaces::new();
         let shell = Rc::new(Shell {
-            runtime,
-            connected: Connected::default(),
-            workspace: Default::default(),
-            window: Default::default(),
+            here: Here::new(runtime, workspaces.clone()),
+            workspaces,
+            window: RefCell::new(None),
+            quitting: Cell::new(false),
+            keeping_on: preferences.keep_working_on_close,
+            services,
         });
         shell.open_window(cx);
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(event) = heard.recv().await {
-                    shell.hear(event, cx);
+                    cx.update(|cx| shell.here.hear(event, cx));
                 }
             })
             .detach();
@@ -124,33 +147,39 @@ fn main() {
         if let Some(stopping) = stopping {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                if stopping.recv().await.is_ok() {
-                    shell.quit(cx).await;
+                while stopping.recv().await.is_ok() {
+                    cx.update(|cx| shell.quit(cx));
+                }
+            })
+            .detach();
+        }
+        #[cfg(unix)]
+        if let Some(launches) = launches {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(arguments) = launches.recv().await {
+                    cx.update(|cx| shell.launched_again(arguments, cx));
                 }
             })
             .detach();
         }
         {
             let shell = shell.clone();
-            cx.on_window_closed(move |cx, _| {
-                if cx.windows().is_empty() {
-                    let shell = shell.clone();
-                    cx.spawn(async move |cx: &mut AsyncApp| shell.quit(cx).await)
-                        .detach();
-                }
-            })
-            .detach();
+            cx.on_window_closed(move |cx, _| shell.closed(cx)).detach();
         }
     });
 }
 
-/// The app's own state: its runtime, the client connected to it, the workspace and the window.
+/// The app's own state: the workspaces, this computer's among them, and the window.
 struct Shell {
-    /// Shared with what connects to it, and taken as the app quits.
-    runtime: Arc<Mutex<Option<Arc<Runtime>>>>,
-    connected: Connected,
-    workspace: std::cell::RefCell<Option<Rc<Workspace>>>,
-    window: std::cell::RefCell<Option<Entity<WindowView>>>,
+    here: Rc<Here>,
+    workspaces: Rc<Workspaces>,
+    window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
+    /// Quitting: the runtime is stopping, and the app quits once it has.
+    quitting: Cell<bool>,
+    /// The person chose to keep Althar working with its windows closed (`keepWorkingOnClose`).
+    keeping_on: bool,
+    services: Arc<Services>,
 }
 
 impl Shell {
@@ -170,241 +199,124 @@ impl Shell {
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(|_, _| println!("first frame"));
-            let view = cx.new(WindowView::new);
-            let runtime = shell.runtime.clone();
+            let workspaces = shell.workspaces.clone();
+            let view = cx.new(|cx| WindowView::new(workspaces, cx));
+            let services = shell.services.clone();
+            let asked = shell.clone();
             view.update(cx, |view, _| {
-                view.on_first_screen(move |_| {
-                    if let Some(runtime) = running(&runtime) {
-                        runtime.post(ToRuntime::FirstScreen);
-                    }
-                })
+                // The runtime's background work and the first look for updates wait for it.
+                view.on_first_screen(move |_| services.first_screen());
+                view.on_ask(move |ask, cx| asked.ask(ask, cx));
             });
-            *shell.window.borrow_mut() = Some(view.clone());
             view
         });
-        #[cfg(feature = "test-hooks")]
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok((window, view)) = opening.await {
-                cx.update(|cx| hooks::start(window, view, cx));
-            }
-        })
-        .detach();
-        #[cfg(not(feature = "test-hooks"))]
-        opening.detach();
-    }
-
-    fn hear(self: &Rc<Shell>, event: RuntimeEvent, cx: &mut AsyncApp) {
-        match event {
-            RuntimeEvent::Started { .. } => self.connect(cx),
-            RuntimeEvent::Said(said) => match control::hear(&said) {
-                Heard::Answer(answer) => self.post(answer),
-                Heard::Stopped(stop) => {
-                    let (title, why) = match stop {
-                        Stop::ProfileInUse { reason } => {
-                            (words().kit.screens.profile_in_use.title, reason)
-                        }
-                        Stop::StoreFailed { reason } => {
-                            (words().kit.screens.open_failed.title, reason)
-                        }
-                    };
-                    self.stage(
-                        Stage::Stopped {
-                            title: title.to_owned(),
-                            why: Some(why),
-                        },
-                        cx,
-                    );
-                }
-                Heard::Stage(_) | Heard::Ready | Heard::Passed => {}
-            },
-            RuntimeEvent::Exited { code, next, .. } => {
-                // Its connection ended with it: the store reads again on the next runtime's.
-                self.connected.set(None);
-                if next == AfterExit::GiveUp {
-                    self.stage(
-                        Stage::Stopped {
-                            title: words().main.app.runtime.stopped_title.to_owned(),
-                            why: Some(words().main.app.runtime.stopped(code.unwrap_or(-1) as f64)),
-                        },
-                        cx,
-                    );
-                }
-            }
-        }
-    }
-
-    fn post(&self, message: ToRuntime) {
-        if let Some(runtime) = running(&self.runtime) {
-            runtime.post(message);
-        }
-    }
-
-    fn stage(&self, stage: Stage, cx: &mut AsyncApp) {
-        if let Some(window) = self.window.borrow().clone() {
-            window.update(cx, |window, cx| window.set_stage(stage, cx));
-        }
-    }
-
-    /// Connects the window to the runtime just started: on a thread of its own, which waits for it to serve; then the
-    /// client is the store's, and the store opened on it the first time.
-    fn connect(self: &Rc<Shell>, cx: &mut AsyncApp) {
-        let Some(runtime) = running(&self.runtime) else {
-            return;
-        };
-        let (said, connected) = async_channel::bounded(1);
-        std::thread::Builder::new()
-            .name("althar-window-connect".into())
-            .spawn(move || {
-                let _ = said.send_blocking(open_connection(&runtime));
-            })
-            .expect("a thread to connect the window");
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let client = match connected.recv().await {
-                Ok(Ok(client)) => client,
-                Ok(Err(error)) => {
-                    eprintln!("the window didn't connect to the runtime: {error}");
-                    return;
-                }
-                Err(_) => return,
-            };
-            shell.connected.set(Some(client));
-            if shell.workspace.borrow().is_none() {
-                shell.open_store(cx).await;
+            if let Ok((window, view)) = opening.await {
+                *shell.window.borrow_mut() = Some((window, view.clone()));
+                #[cfg(feature = "test-hooks")]
+                cx.update(|cx| hooks::start(window, view, cx));
+                #[cfg(not(feature = "test-hooks"))]
+                let _ = (cx, view);
             }
         })
         .detach();
     }
 
-    async fn open_store(self: &Rc<Shell>, cx: &mut AsyncApp) {
-        let runtime = executor::runtime(
-            cx.background_executor().clone(),
-            cx.foreground_executor().clone(),
-        );
-        let calls = ContractCalls {
-            connected: self.connected.clone(),
-        };
-        let options = Options {
-            // The store kept on disk between launches comes with the kit's SQLite (wave 2).
-            kept: None,
-            pages: Pages {
-                items: Some(ITEMS_PAGE),
-                ..Pages::default()
-            },
-        };
-        let driver = Driver::open(workspace_of(calls), runtime, options).await;
-        let commands = Commands {
-            connected: self.connected.clone(),
-            background: cx.background_executor().clone(),
-        };
-        let workspace = Rc::new(Workspace::new(HERE, driver, commands));
-        *self.workspace.borrow_mut() = Some(workspace.clone());
-        let live = cx.update(|cx| Live::new(workspace, cx));
-        self.stage(Stage::Connected(live), cx);
+    /// What the person asks of a workspace that couldn't open.
+    fn ask(&self, ask: Ask, cx: &mut App) {
+        match ask {
+            Ask::TryAgain(workspace) if workspace == HERE => self.here.try_again(cx),
+            Ask::ShowBackup(workspace) if workspace == HERE => self.here.show_backup(),
+            // A workspace elsewhere is connected by what connects it (wave 6).
+            Ask::TryAgain(_) | Ask::ShowBackup(_) => {}
+        }
+    }
+
+    /// Althar was opened again while open: its window comes forward, opened again where it was closed. A link it was
+    /// opened with goes where it names once links are heard (wave 4).
+    fn launched_again(self: &Rc<Shell>, _arguments: Vec<String>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+        let shown = window.is_some_and(|window| {
+            window
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        });
+        if !shown {
+            self.open_window(cx);
+        }
+        cx.activate(true);
+    }
+
+    /// A window closed: the last one does as closing it does in Electron's main (`lastClosedDoes`). Off a Mac it quits,
+    /// unless the person keeps Althar working in the background, or, once the edge is drawn, it stays in the tray
+    /// (wave 4). Quitting asks first while work runs once Quit's question is drawn (`althar_shell::quit`).
+    fn closed(self: &Rc<Shell>, cx: &mut App) {
+        if !cx.windows().is_empty() || self.quitting.get() {
+            return;
+        }
+        *self.window.borrow_mut() = None;
+        let tray = false;
+        match last_closed_does(cfg!(target_os = "macos"), tray, self.keeping_on) {
+            LastClosed::Quit => self.quit(cx),
+            LastClosed::Stay | LastClosed::Tray => {}
+        }
     }
 
     /// Stops the runtime as the person quitting does (every session stopped and recorded, 20 seconds at most), off the
-    /// window's thread, then quits: GPUI gives what runs as it quits too little time for it.
-    async fn quit(self: &Rc<Shell>, cx: &mut AsyncApp) {
-        let runtime = self.runtime.lock().ok().and_then(|mut held| held.take());
-        self.connected.set(None);
-        if let Some(runtime) = runtime {
-            let (stopped, waited) = async_channel::bounded(1);
-            std::thread::Builder::new()
-                .name("althar-runtime-stop".into())
-                .spawn(move || {
-                    // A window still connecting holds it a moment longer: its connection fails as it stops.
-                    let mut runtime = runtime;
-                    loop {
-                        match Arc::try_unwrap(runtime) {
-                            Ok(alone) => {
-                                alone.shutdown();
-                                break;
-                            }
-                            Err(shared) => {
-                                runtime = shared;
-                                std::thread::sleep(std::time::Duration::from_millis(50));
-                            }
-                        }
-                    }
-                    let _ = stopped.send_blocking(());
-                })
-                .expect("a thread to stop the runtime");
+    /// window's thread, then quits: GPUI gives what runs as it quits too little time for it. Asked again meanwhile, it
+    /// waits for the first, which quits once the runtime has stopped. Nothing connecting holds the runtime: it stops
+    /// wherever it is shared.
+    fn quit(self: &Rc<Shell>, cx: &mut App) {
+        if self.quitting.replace(true) {
+            return;
+        }
+        self.here.close();
+        let runtime = self.here.runtime().clone();
+        let (stopped, waited) = async_channel::bounded(1);
+        let services = self.services.clone();
+        let stopping = std::thread::Builder::new()
+            .name("althar-runtime-stop".into())
+            .spawn(move || {
+                // Stopped as the services hear it as quitting; then what they send goes, and an update installs.
+                services.quit(|| {
+                    runtime.stop();
+                });
+                let _ = stopped.send_blocking(());
+            });
+        if stopping.is_err() {
+            // No thread to stop it on: it stops here, as the app quits.
+            self.here.runtime().stop();
+            cx.quit();
+            return;
+        }
+        cx.spawn(async move |cx: &mut AsyncApp| {
             let _ = waited.recv().await;
-        }
-        cx.update(|cx| cx.quit());
-    }
-}
-
-/// The runtime, until the app quits.
-fn running(runtime: &Mutex<Option<Arc<Runtime>>>) -> Option<Arc<Runtime>> {
-    runtime.lock().ok()?.clone()
-}
-
-/// The window's connection to the runtime running: opened through the shell, which waits for it to serve, and read on
-/// a thread of its own.
-fn open_connection(runtime: &Runtime) -> anyhow::Result<Client> {
-    let stream = runtime.connect_window()?;
-    async_io::block_on(async {
-        let (reader, writer) = futures_lite::io::split(async_io::Async::new(stream)?);
-        let (connection, driver, _) = Connection::open(reader, writer, Handshake::Trusted)
-            .await
-            .map_err(|error| anyhow::anyhow!("{}", error.message))?;
-        driver.run_on_thread("althar-window-connection")?;
-        // The window's own runtime, of its own release: every call it knows is there.
-        Ok(Client::unchecked(connection))
-    })
-}
-
-/// What the person set in the app that the runtime is told as it starts (`desktop.json`): whether the meter reads the
-/// computer, and whether the command line reaches the runtime. Both are on unless set off.
-struct Preferences {
-    show_load: bool,
-    command_line: bool,
-}
-
-impl Preferences {
-    fn read(profile: &Path) -> Preferences {
-        let kept: Value = std::fs::read_to_string(profile.join("desktop.json"))
-            .ok()
-            .and_then(|kept| serde_json::from_str(&kept).ok())
-            .unwrap_or(Value::Null);
-        let on = |key: &str| kept.get(key).and_then(Value::as_bool).unwrap_or(true);
-        Preferences {
-            show_load: on("showLoad"),
-            command_line: on("commandLine"),
-        }
-    }
-}
-
-/// The languages the system prefers, most preferred first, as `LANGUAGE` and `LANG` say them.
-fn system_languages() -> Vec<String> {
-    let mut languages = Vec::new();
-    if let Ok(listed) = std::env::var("LANGUAGE") {
-        languages.extend(
-            listed
-                .split(':')
-                .filter(|one| !one.is_empty())
-                .map(str::to_owned),
-        );
-    }
-    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(one) = std::env::var(name)
-            && !one.is_empty()
-        {
-            languages.push(one);
-        }
-    }
-    languages
-        .into_iter()
-        .map(|one| {
-            one.split(['.', '@'])
-                .next()
-                .unwrap_or_default()
-                .replace('_', "-")
+            cx.update(|cx| cx.quit());
         })
-        .filter(|one| !one.is_empty() && one != "C" && one != "POSIX")
-        .collect()
+        .detach();
+    }
+}
+
+/// The language Althar's words are in, put in use before anything says a word: the person's setting in desktop.json,
+/// else the first of the system's languages there are words for (`althar_shell::preferences::language`). A build with
+/// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
+/// pseudo-locale, so one asked for is the system's.
+fn language(places: &Places) -> &'static str {
+    let setting = saved_language(&places.profile);
+    #[cfg(feature = "test-hooks")]
+    let setting = std::env::var("ALTHAR_LOCALE")
+        .ok()
+        .filter(|asked| !asked.is_empty())
+        .unwrap_or(setting);
+    let system = system_languages(&|name| std::env::var(name).ok());
+    put_language_in_use(
+        &setting,
+        &system.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
 }
 
 /// The window's size, where `ALTHAR_WINDOW_SIZE` says one (`1280x800`), as the specs and the budget ask.

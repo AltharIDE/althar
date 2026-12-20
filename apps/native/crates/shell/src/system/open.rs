@@ -1,0 +1,164 @@
+//! What the app opens with the system, as Electron's `shell` does: a link (a mail, the system's settings) in the app the
+//! system gives it, a file shown in the file manager, and where Downloads is (`app.getPath('downloads')`).
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Runs an opener and waits for it on a thread of its own, so it leaves nothing behind.
+fn opened(mut command: Command) -> io::Result<()> {
+    let mut child = command.spawn()?;
+    std::thread::Builder::new()
+        .name("althar-open".into())
+        .spawn(move || child.wait())
+        .map(drop)
+}
+
+/// Opens a link with the app the system gives it.
+pub fn open_external(url: &str) -> io::Result<()> {
+    if cfg!(target_os = "macos") {
+        let mut open = Command::new("open");
+        open.arg(url);
+        opened(open)
+    } else if cfg!(windows) {
+        let mut open = Command::new("explorer");
+        open.arg(url);
+        opened(open)
+    } else {
+        let mut open = Command::new("xdg-open");
+        open.arg(url);
+        opened(open)
+    }
+}
+
+/// Shows a file in the file manager: selected in Finder on a Mac and in Explorer on Windows; on Linux, selected by the
+/// file manager the session bus has (org.freedesktop.FileManager1), as Electron's `showItemInFolder`, else its folder
+/// opened.
+pub fn show_in_folder(path: &Path) {
+    let shown = if cfg!(target_os = "macos") {
+        let mut open = Command::new("open");
+        open.arg("-R").arg(path);
+        opened(open)
+    } else if cfg!(windows) {
+        let mut open = Command::new("explorer");
+        open.arg(format!("/select,{}", path.display()));
+        opened(open)
+    } else {
+        #[cfg(target_os = "linux")]
+        if shown_by_file_manager(path) {
+            return;
+        }
+        let mut open = Command::new("xdg-open");
+        open.arg(path.parent().unwrap_or(path));
+        opened(open)
+    };
+    if let Err(error) = shown {
+        eprintln!("the file manager didn't open: {error}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn shown_by_file_manager(path: &Path) -> bool {
+    let uri = file_uri(path);
+    zbus::block_on(async {
+        let Ok(connection) = zbus::Connection::session().await else {
+            return false;
+        };
+        connection
+            .call_method(
+                Some("org.freedesktop.FileManager1"),
+                "/org/freedesktop/FileManager1",
+                Some("org.freedesktop.FileManager1"),
+                "ShowItems",
+                &(vec![uri], ""),
+            )
+            .await
+            .is_ok()
+    })
+}
+
+#[cfg(target_os = "linux")]
+/// A file's address, as a file manager takes it: every byte but a path's letters, digits and `-._~/` escaped.
+fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(byte) {
+            uri.push(char::from(*byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+/// The person's Downloads folder: on Linux, the one their desktop names (XDG_DOWNLOAD_DIR in user-dirs.dirs), else
+/// Downloads in their home folder.
+pub fn downloads() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    if cfg!(all(unix, not(target_os = "macos"))) {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        if let Some(named) = std::fs::read_to_string(config.join("user-dirs.dirs"))
+            .ok()
+            .and_then(|dirs| download_dir_in(&dirs, &home))
+        {
+            return named;
+        }
+    }
+    home.join("Downloads")
+}
+
+/// XDG_DOWNLOAD_DIR as user-dirs.dirs names it: `"$HOME/Downloads"` or an absolute path.
+fn download_dir_in(dirs: &str, home: &Path) -> Option<PathBuf> {
+    let line = dirs
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("XDG_DOWNLOAD_DIR="))?;
+    let value = line
+        .trim_start_matches("XDG_DOWNLOAD_DIR=")
+        .trim_matches('"');
+    let path = match value.strip_prefix("$HOME") {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None if value.starts_with('/') => PathBuf::from(value),
+        None => return None,
+    };
+    // The home folder itself is what the desktop says where it has no Downloads.
+    (path != home).then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_a_file_as_a_file_manager_takes_it() {
+        assert_eq!(
+            file_uri(Path::new("/home/a b/r\u{e9}port.zip")),
+            "file:///home/a%20b/r%C3%A9port.zip"
+        );
+    }
+
+    #[test]
+    fn finds_downloads_as_the_desktop_names_it() {
+        let home = Path::new("/home/someone");
+        assert_eq!(
+            download_dir_in(
+                "# a comment\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n",
+                home
+            ),
+            Some(home.join("Téléchargements"))
+        );
+        assert_eq!(
+            download_dir_in("XDG_DOWNLOAD_DIR=\"/data/dl\"", home),
+            Some(PathBuf::from("/data/dl"))
+        );
+        assert_eq!(download_dir_in("XDG_DOWNLOAD_DIR=\"$HOME/\"", home), None);
+        assert_eq!(download_dir_in("XDG_MUSIC_DIR=\"$HOME/Music\"", home), None);
+    }
+}

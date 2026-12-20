@@ -1,0 +1,139 @@
+//! The window's views, on plain GPUI elements, the tokens' colours and the words' words, until the kit's components
+//! take their place: the window, which keeps the screens and moves between them (`window`), and each screen, which
+//! reads its model from the store as it moves and draws it (`home`, `board`, `thread`).
+
+pub mod board;
+pub mod home;
+pub mod live;
+pub mod style;
+pub mod thread;
+pub mod window;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::{
+    App, Context, Div, FocusHandle, InteractiveElement, MouseButton, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Subscription, Window, div,
+};
+
+use crate::navigation::Place;
+
+pub use board::BoardScreen;
+pub use home::HomeScreen;
+pub use live::{Holds, Live};
+pub use thread::ThreadScreen;
+pub use window::{Ask, Screen, WindowView};
+
+/// What a screen tells the window: where to go, and how the person reaches for a place before they get there, for
+/// its read ahead (the renderer's `data/intent.ts`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Going {
+    To(Place),
+    /// The pointer comes to rest on what opens a place, or on nothing that does.
+    Rests(Option<Place>),
+    /// The pointer presses on what opens a place: its click is on its way.
+    Pressed(Place),
+    /// The keys' focus comes to what opens a place.
+    Focused(Place),
+    /// The keys' focus leaves what opens a place.
+    FocusLeft(Place),
+    /// A workspace's Home lets go of the chat it had open.
+    LeaveHomeChat(String),
+}
+
+/// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
+#[derive(Clone)]
+pub struct Goes(Rc<Way>);
+
+/// The window going where it is asked.
+type Way = dyn Fn(Going, &mut App);
+
+impl Goes {
+    pub fn new(goes: impl Fn(Going, &mut App) + 'static) -> Goes {
+        Goes(Rc::new(goes))
+    }
+
+    pub fn tell(&self, going: Going, cx: &mut App) {
+        let goes = self.0.clone();
+        cx.defer(move |cx| goes(going, cx));
+    }
+
+    pub fn go(&self, place: Place, cx: &mut App) {
+        self.tell(Going::To(place), cx);
+    }
+}
+
+/// What opens a place on a screen, each with a focus of its own: the keys reach it (Tab, then Enter), and the window
+/// hears the focus come to it and leave, as it hears the pointer rest on it and press it.
+#[derive(Default)]
+pub struct Openers {
+    each: HashMap<String, Opener>,
+}
+
+struct Opener {
+    focus: FocusHandle,
+    _came: Subscription,
+    _left: Subscription,
+}
+
+impl Openers {
+    /// The focus of what opens `place`, by `id`, made the first time it is drawn.
+    pub fn focus<V: 'static>(
+        &mut self,
+        id: &str,
+        place: &Place,
+        goes: &Goes,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> FocusHandle {
+        if let Some(opener) = self.each.get(id) {
+            return opener.focus.clone();
+        }
+        let focus = cx.focus_handle();
+        let (came_to, came) = (place.clone(), goes.clone());
+        let (left_from, left) = (place.clone(), goes.clone());
+        let opener = Opener {
+            _came: cx.on_focus(&focus, window, move |_, _, cx| {
+                came.tell(Going::Focused(came_to.clone()), cx)
+            }),
+            _left: cx.on_blur(&focus, window, move |_, _, cx| {
+                left.tell(Going::FocusLeft(left_from.clone()), cx)
+            }),
+            focus: focus.clone(),
+        };
+        self.each.insert(id.to_owned(), opener);
+        focus
+    }
+
+    /// Lets go of what no longer opens anything here.
+    pub fn keep_only(&mut self, ids: &[&str]) {
+        self.each.retain(|id, _| ids.contains(&id.as_str()));
+    }
+}
+
+/// What opens a place: goes there on a click, or Enter once the keys' focus is on it, and is read ahead as the person
+/// reaches for it, by the pointer resting on it or pressing it, or the keys' focus coming to it.
+pub fn opener(
+    id: String,
+    label: String,
+    place: Place,
+    goes: &Goes,
+    focus: &FocusHandle,
+) -> Stateful<Div> {
+    let (to, going) = (place.clone(), goes.clone());
+    let (rests_on, resting) = (place.clone(), goes.clone());
+    let (pressed_on, pressing) = (place, goes.clone());
+    div()
+        .id(SharedString::from(id))
+        .role(Role::Link)
+        .aria_label(SharedString::from(label))
+        .track_focus(&focus.clone().tab_index(0).tab_stop(true))
+        .on_click(move |_, _, cx| going.go(to.clone(), cx))
+        .on_hover(move |rests, _, cx| {
+            resting.tell(Going::Rests(rests.then(|| rests_on.clone())), cx)
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            pressing.tell(Going::Pressed(pressed_on.clone()), cx)
+        })
+}

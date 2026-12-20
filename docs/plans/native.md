@@ -164,10 +164,11 @@ flowchart LR
 | `althar-contract` | Every call's types, generated from `api.schema.json`; the wire; transports (pipe, local socket, SSH, HTTPS) |
 | `althar-store` | The client store: a port of `@althar/client-store`, held to its oracle; SQLite per workspace |
 | `althar-kit` | The kit, area by area as `packages/ui`'s, on gpui-base |
-| `althar-screens` | The screens and their view models, as the renderer's features |
-| `althar-shell` | Windows, the tray, menus, shortcuts, the runtime's host, updates, the keychain, notifications, deep links |
+| `althar-client` | The workspaces the app is connected to, with no GPUI: each one's connection as it stands, its store kept current through it, and where its commands go (pressed, tried again only on this computer's runtime, refusals said and decided by their code) |
+| `althar-window` | The window: where it goes and what it keeps drawn, the screens and their view models, as the renderer's features, each place on a workspace |
+| `althar-shell` | The system's services with no window of its own: the runtime's host, preferences, quitting, updates, the keychain, notifications, deep links |
 | `althar-gallery` | Every kit story, rendered headless for the conformance suite |
-| `althar-native` | The app: puts them together |
+| `althar-native` | The app: puts them together, with its windows, the tray, menus and shortcuts |
 
 ### The data layer, for many people and many places
 

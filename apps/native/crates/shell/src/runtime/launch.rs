@@ -93,6 +93,34 @@ fn nodes_own(name: &OsStr) -> bool {
 /// doesn't read (apps/desktop's pipeParent.ts, `GIVEN_BACK`): a company's certificates, which agents' Node reads.
 const GIVEN_BACK: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
 
+/// glibc's malloc keeps what is freed in the middle of its heap, under a page still in use: the runtime's launch
+/// without a compile cache leaves the 40 MB V8 compiled its bundles in there for the rest of its life, and what it
+/// reads and sends later more (docs/research/native-gates.md, "The runtime on Node"). From 32 KiB up, an allocation is
+/// then a mapping of its own, given back as it is freed. Added to the person's own tunables unless they set this one,
+/// and named for the runtime to give back to what it starts as they had it, which it does once its `GIVEN_BACK` names
+/// `GLIBC_TUNABLES` too: until then what it starts inherits the runtime's, which changes only when glibc maps memory.
+const MALLOC_TUNABLE: &str = "glibc.malloc.mmap_threshold";
+const MALLOC_FROM: &str = "32768";
+
+/// The tunables the runtime's glibc reads, where they change: on Linux, the person's with the runtime's own.
+fn tunables(theirs: Option<&str>) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let ours = format!("{MALLOC_TUNABLE}={MALLOC_FROM}");
+    match theirs.filter(|theirs| !theirs.is_empty()) {
+        None => Some(ours),
+        Some(theirs)
+            if theirs
+                .split(':')
+                .any(|one| one.split('=').next() == Some(MALLOC_TUNABLE)) =>
+        {
+            None
+        }
+        Some(theirs) => Some(format!("{theirs}:{ours}")),
+    }
+}
+
 /// How the runtime is started, as Electron's main starts it: the person's environment (`inherited`) without Node's own
 /// options, then what main gives it, the proxy the system says (`system`), and the app's own say last.
 pub fn launching(
@@ -150,6 +178,10 @@ pub fn launching(
     );
     // The Node the agents' adapters run on: the runtime's own.
     set("ALTHAR_NODE", Some(path(node)));
+    let tuned = tunables(theirs("GLIBC_TUNABLES").as_deref());
+    if let Some(tuned) = &tuned {
+        set("GLIBC_TUNABLES", Some(tuned.into()));
+    }
     for (name, value) in &proxy.set {
         set(name, value.clone().map(OsString::from));
     }
@@ -164,6 +196,9 @@ pub fn launching(
         if let Some(value) = theirs(name) {
             give_back.insert(name.to_owned(), value.into());
         }
+    }
+    if tuned.is_some() {
+        give_back.insert("GLIBC_TUNABLES".into(), theirs("GLIBC_TUNABLES").into());
     }
     set(
         "ALTHAR_GIVE_BACK",
@@ -302,6 +337,18 @@ mod tests {
             .map(|(_, value)| value.to_str().unwrap().to_owned())
     }
 
+    /// What the runtime is told to give back to what it starts, and on Linux the person's malloc tunables beside it.
+    fn given_back(
+        launched: &Launching,
+        mut theirs: serde_json::Value,
+    ) -> (serde_json::Value, serde_json::Value) {
+        if cfg!(target_os = "linux") && theirs.get("GLIBC_TUNABLES").is_none() {
+            theirs["GLIBC_TUNABLES"] = serde_json::Value::Null;
+        }
+        let given = serde_json::from_str(&said(launched, "ALTHAR_GIVE_BACK").unwrap()).unwrap();
+        (given, theirs)
+    }
+
     #[test]
     fn gives_the_runtime_what_electrons_main_gives_it() {
         let launched = launched(&[("HOME", "/home/me"), ("ALTHAR_ACCOUNTS", "1")], None);
@@ -319,7 +366,8 @@ mod tests {
         assert_eq!(said("ALTHAR_NODE").as_deref(), Some("/n/node"));
         assert_eq!(said("ALTHAR_FAKE_AGENTS").as_deref(), Some("1"));
         assert_eq!(said("ALTHAR_PARENT").as_deref(), Some("pipe"));
-        assert_eq!(said("ALTHAR_GIVE_BACK").as_deref(), Some("{}"));
+        let (given, expected) = given_back(&launched, serde_json::json!({}));
+        assert_eq!(given, expected);
         assert_eq!(
             launched
                 .env
@@ -356,10 +404,11 @@ mod tests {
             .collect();
         assert!(nodes.is_empty(), "{nodes:?}");
         assert_eq!(said(&launched, "ALTHAR_PARENT").as_deref(), Some("pipe"));
-        assert_eq!(
-            said(&launched, "ALTHAR_GIVE_BACK").as_deref(),
-            Some(r#"{"NODE_EXTRA_CA_CERTS":"/etc/company.pem"}"#)
+        let (given, expected) = given_back(
+            &launched,
+            serde_json::json!({ "NODE_EXTRA_CA_CERTS": "/etc/company.pem" }),
         );
+        assert_eq!(given, expected);
     }
 
     #[test]
@@ -384,18 +433,53 @@ mod tests {
             said(&system, "no_proxy").as_deref(),
             Some("localhost,127.0.0.1,::1,[::1]")
         );
-        let given: serde_json::Value =
-            serde_json::from_str(&said(&system, "ALTHAR_GIVE_BACK").unwrap()).unwrap();
-        assert_eq!(
-            given,
-            serde_json::json!({ "https_proxy": null, "HTTPS_PROXY": "http://theirs:1" })
+        let (given, expected) = given_back(
+            &system,
+            serde_json::json!({ "https_proxy": null, "HTTPS_PROXY": "http://theirs:1" }),
         );
+        assert_eq!(given, expected);
         // The system says none: Node goes direct, and the person's variables stay as they were, for what it starts.
         let direct = launched(&[("HTTPS_PROXY", "http://theirs:1")], Some(System::Direct));
         assert_eq!(direct.args, ["--use-system-ca", "/b/runtime.js"]);
         assert_eq!(
             said(&direct, "HTTPS_PROXY").as_deref(),
             Some("http://theirs:1")
+        );
+    }
+
+    #[test]
+    fn has_glibc_give_back_what_is_freed_and_keeps_the_persons_own_tunables() {
+        let tunables =
+            |inherited: &[(&str, &str)]| said(&launched(inherited, None), "GLIBC_TUNABLES");
+        if !cfg!(target_os = "linux") {
+            assert_eq!(tunables(&[]), None);
+            return;
+        }
+        assert_eq!(
+            tunables(&[]).as_deref(),
+            Some("glibc.malloc.mmap_threshold=32768")
+        );
+        assert_eq!(
+            tunables(&[("GLIBC_TUNABLES", "glibc.malloc.arena_max=2")]).as_deref(),
+            Some("glibc.malloc.arena_max=2:glibc.malloc.mmap_threshold=32768")
+        );
+        // Theirs, where they set it: what the runtime starts has them back either way.
+        let theirs = launched(
+            &[("GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=4096")],
+            None,
+        );
+        assert_eq!(
+            said(&theirs, "GLIBC_TUNABLES").as_deref(),
+            Some("glibc.malloc.mmap_threshold=4096")
+        );
+        assert_eq!(said(&theirs, "ALTHAR_GIVE_BACK").as_deref(), Some("{}"));
+        let (given, _) = given_back(
+            &launched(&[("GLIBC_TUNABLES", "glibc.malloc.arena_max=2")], None),
+            serde_json::json!({}),
+        );
+        assert_eq!(
+            given,
+            serde_json::json!({ "GLIBC_TUNABLES": "glibc.malloc.arena_max=2" })
         );
     }
 

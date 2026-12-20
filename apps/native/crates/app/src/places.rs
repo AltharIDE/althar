@@ -70,12 +70,22 @@ impl Places {
             }
         };
         let told_worktrees = given("ALTHAR_WORKTREES");
-        let worktrees = told_worktrees
-            .clone()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| either(finding.home.join("Althar"), finding.home.join("Charrette")));
-        // The folder chosen in Settings counts only where the environment names none.
+        // A Flatpak's home is a fresh empty one each run: its tasks' folders are kept beside its profile, where they
+        // last, whatever the environment or Settings name (`locations.ts`, `taskFoldersAtStart`).
+        let sandboxed = (finding.env)("FLATPAK_ID").is_some();
+        let worktrees = if sandboxed {
+            profile.join("worktrees")
+        } else {
+            told_worktrees
+                .clone()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    either(finding.home.join("Althar"), finding.home.join("Charrette"))
+                })
+        };
+        // The folder chosen in Settings counts only where the environment names none, outside a Flatpak.
         let chosen_worktrees = match told_worktrees {
+            _ if sandboxed => None,
             Some(_) => None,
             None => (finding.read)(&profile.join("desktop.json")).and_then(|kept| chosen(&kept)),
         };
@@ -202,5 +212,27 @@ mod tests {
             None
         );
         assert_eq!(places(&[], &[], Some("not json")).chosen_worktrees, None);
+    }
+
+    #[test]
+    fn a_flatpak_keeps_its_tasks_folders_beside_its_profile_whatever_is_chosen() {
+        let kept = Some(r#"{"taskFolders":"/elsewhere"}"#);
+        let flatpak = places(
+            &[
+                ("FLATPAK_ID", "dev.althar.Althar"),
+                ("ALTHAR_PROFILE", "/p"),
+                ("ALTHAR_WORKTREES", "/w"),
+            ],
+            &[],
+            kept,
+        );
+        assert_eq!(flatpak.worktrees, PathBuf::from("/p/worktrees"));
+        assert_eq!(flatpak.chosen_worktrees, None);
+        let sandboxed = places(&[("FLATPAK_ID", "dev.althar.Althar")], &[], kept);
+        assert_eq!(
+            sandboxed.worktrees,
+            PathBuf::from("/home/someone/.local/share/althar/worktrees")
+        );
+        assert_eq!(sandboxed.chosen_worktrees, None);
     }
 }

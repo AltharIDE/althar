@@ -1,0 +1,130 @@
+//! A store the runtime can't serve, as it says it (apps/desktop/src/main/runtimeProcess/storeFailure.ts): an update that
+//! couldn't move it (what stopped, a migration or the copy before it, and where the copy from before the update is), or
+//! a profile another runtime has open; and what was said. Every window shows it instead of opening, with the copy where
+//! the person knows the place; showing it in the file manager goes through here, so a screen never holds the path.
+
+use std::path::{MAIN_SEPARATOR, Path};
+
+use serde::Serialize;
+
+use crate::runtime::FromRuntime;
+
+/// What stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stopped {
+    Moving,
+    Copying,
+    /// Another Althar, or the command line, has the profile open.
+    Held,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreFailure {
+    pub stopped: Stopped,
+    /// The copy's path; none where none was made.
+    pub backup: Option<String>,
+    pub reason: String,
+}
+
+/// What a window shows of it: the copy where the person knows it, from ~.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShownFailure {
+    pub stopped: Stopped,
+    pub backup: Option<String>,
+    pub reason: String,
+}
+
+/// The runtime's message as a failure; none for anything else, or a stop the app doesn't know.
+pub fn store_failure_of(said: &FromRuntime) -> Option<StoreFailure> {
+    match said {
+        FromRuntime::ProfileInUse { reason } => Some(StoreFailure {
+            stopped: Stopped::Held,
+            backup: None,
+            reason: reason.clone(),
+        }),
+        FromRuntime::StoreFailed {
+            stopped,
+            backup,
+            reason,
+        } => Some(StoreFailure {
+            stopped: match stopped.as_str() {
+                "moving" => Stopped::Moving,
+                "copying" => Stopped::Copying,
+                _ => return None,
+            },
+            backup: backup.clone(),
+            reason: reason.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// A path as the person knows the place: from ~ under their home (the runtime's `shownAt`).
+pub fn shown_at(path: &str, home: &Path) -> String {
+    let home = home.to_string_lossy();
+    if path == home {
+        return "~".to_owned();
+    }
+    match path.strip_prefix(&format!("{home}{MAIN_SEPARATOR}")) {
+        Some(rest) => format!("~{MAIN_SEPARATOR}{rest}"),
+        None => path.to_owned(),
+    }
+}
+
+pub fn failure_for_window(failure: &StoreFailure, home: &Path) -> ShownFailure {
+    ShownFailure {
+        stopped: failure.stopped,
+        backup: match failure.stopped {
+            Stopped::Held => None,
+            _ => failure
+                .backup
+                .as_deref()
+                .map(|backup| shown_at(backup, home)),
+        },
+        reason: failure.reason.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_the_runtime_said_and_shows_the_copy_from_home() {
+        let held = store_failure_of(&FromRuntime::ProfileInUse {
+            reason: "open elsewhere".into(),
+        })
+        .unwrap();
+        assert_eq!(held.stopped, Stopped::Held);
+        let moving = store_failure_of(&FromRuntime::StoreFailed {
+            stopped: "moving".into(),
+            backup: Some("/home/ana/.local/share/althar/backup/store.db".into()),
+            reason: "migration 18 failed".into(),
+        })
+        .unwrap();
+        let shown = failure_for_window(&moving, Path::new("/home/ana"));
+        assert_eq!(
+            shown.backup.as_deref(),
+            Some("~/.local/share/althar/backup/store.db")
+        );
+        assert_eq!(
+            serde_json::to_value(&shown).unwrap(),
+            serde_json::json!({ "stopped": "moving", "backup": "~/.local/share/althar/backup/store.db", "reason": "migration 18 failed" })
+        );
+        assert_eq!(
+            shown_at("/home/anabel/x", Path::new("/home/ana")),
+            "/home/anabel/x"
+        );
+        assert_eq!(shown_at("/home/ana", Path::new("/home/ana")), "~");
+        assert!(
+            store_failure_of(&FromRuntime::StoreFailed {
+                stopped: "else".into(),
+                backup: None,
+                reason: "r".into()
+            })
+            .is_none()
+        );
+        assert!(store_failure_of(&FromRuntime::RuntimeReady).is_none());
+    }
+}

@@ -1,0 +1,198 @@
+//! Where the window is, and what it keeps drawn: the places it goes to (`place`), the screens it keeps (`kept`), and
+//! the timing of what opens (`timing`), put together as the window moves between them (`Navigator`). None of it
+//! draws: the window's view asks it what to show.
+
+pub mod kept;
+pub mod place;
+pub mod timing;
+
+pub use kept::{KEEP, Kept, KeptScreen, key_of};
+pub use place::{At, Place, ProjectSearch};
+pub use timing::{Opening, PENDING_AFTER, PENDING_AT_LEAST, REST, Resting, Shows};
+
+/// The window's way between places: the place asked for, the screens kept, the place opening while its screen is read,
+/// and the projects open as tabs, each on its workspace.
+#[derive(Debug)]
+pub struct Navigator {
+    asked: Place,
+    kept: Kept,
+    opening: Option<Opening>,
+    /// The projects open as tabs, in the order they were opened: each a project's place, as it opens with nothing asked.
+    tabs: Vec<Place>,
+}
+
+impl Navigator {
+    /// The window as it opens: on Home.
+    pub fn new() -> Navigator {
+        let mut kept = Kept::default();
+        kept.show(&Place::home());
+        Navigator {
+            asked: Place::home(),
+            kept,
+            opening: None,
+            tabs: Vec::new(),
+        }
+    }
+
+    /// The place last asked for, opening or shown.
+    pub fn asked(&self) -> &Place {
+        &self.asked
+    }
+
+    pub fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
+    /// The screen on show, by its key: the one before while a place opens.
+    pub fn shown(&self) -> Option<&str> {
+        self.kept.shown()
+    }
+
+    pub fn tabs(&self) -> &[Place] {
+        &self.tabs
+    }
+
+    /// Whether a place is opening, its screen not shown yet.
+    pub fn opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    /// Goes to a place: shown at once where its screen is `ready` (kept, and holding what it shows); else it opens,
+    /// and the screen before stays until it is (`look`). A project goes among the tabs.
+    pub fn go(&mut self, place: Place, now: u64, ready: bool) {
+        if let Some(project_id) = place.project_id() {
+            let tab = Place::project(project_id).in_workspace(place.workspace.clone());
+            if !self.tabs.contains(&tab) {
+                self.tabs.push(tab);
+            }
+        }
+        self.asked = place;
+        if ready {
+            self.show_asked();
+        } else {
+            self.opening = Some(Opening::new(now));
+        }
+    }
+
+    /// What shows now, given whether the screen of the place asked for is ready: once it shows, it is kept.
+    pub fn look(&mut self, now: u64, ready: bool) -> Shows {
+        let Some(opening) = self.opening.as_mut() else {
+            return Shows::Screen;
+        };
+        let shows = opening.look(now, ready);
+        if shows == Shows::Screen {
+            self.show_asked();
+        }
+        shows
+    }
+
+    /// When to look again, where what shows changes with time alone.
+    pub fn next_look(&self, now: u64, ready: bool) -> Option<u64> {
+        self.opening
+            .as_ref()
+            .and_then(|opening| opening.next_look(now, ready))
+    }
+
+    /// The person reaches for a place: its screen is made ahead, hidden.
+    pub fn prepare(&mut self, place: &Place) {
+        self.kept.prepare(place);
+    }
+
+    /// A project's tab closes: its screen goes, and its tasks' with it, but for the one on show.
+    pub fn close_tab(&mut self, tab: &Place, is_its: impl Fn(&Place) -> bool) {
+        self.tabs.retain(|one| one != tab);
+        self.kept.keep_only(|place| match place.project_id() {
+            Some(id) => place.workspace != tab.workspace || Some(id) != tab.project_id(),
+            None => !is_its(place),
+        });
+    }
+
+    /// The chat a workspace's Home had open when it was last shown, which the Home tab opens it on again.
+    pub fn home_chat(&self, workspace: &str) -> Option<&str> {
+        self.kept.home_chat(workspace)
+    }
+
+    /// A workspace's Home's open chat is let go while Home isn't shown: its tab opens Home bare.
+    pub fn leave_home_chat(&mut self, workspace: &str) {
+        self.kept.leave_home_chat(workspace);
+    }
+
+    fn show_asked(&mut self) {
+        self.opening = None;
+        if let Some(shown) = self.kept.shown().map(str::to_owned) {
+            self.kept.hide(&shown);
+        }
+        self.kept.show(&self.asked.clone());
+    }
+}
+
+impl Default for Navigator {
+    fn default() -> Navigator {
+        Navigator::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_a_ready_place_at_once_and_keeps_the_one_before() {
+        let mut navigator = Navigator::new();
+        assert_eq!(navigator.shown(), Some("here/home"));
+        navigator.go(Place::project("p1"), 0, true);
+        assert_eq!(navigator.shown(), Some("here/project:p1"));
+        assert_eq!(navigator.tabs(), [Place::project("p1")]);
+        assert!(navigator.kept().has("here/home"));
+    }
+
+    #[test]
+    fn keeps_the_screen_before_while_a_place_opens_then_its_outline() {
+        let mut navigator = Navigator::new();
+        navigator.go(Place::thread("t1"), 1_000, false);
+        assert!(navigator.opening());
+        assert_eq!(navigator.look(1_050, false), Shows::Before);
+        assert_eq!(navigator.shown(), Some("here/home"));
+        assert_eq!(navigator.next_look(1_050, false), Some(1_150));
+        assert_eq!(navigator.look(1_150, false), Shows::Outline);
+        assert_eq!(navigator.look(1_300, true), Shows::Outline);
+        assert_eq!(navigator.look(1_450, true), Shows::Screen);
+        assert!(!navigator.opening());
+        assert_eq!(navigator.shown(), Some("here/thread:t1"));
+    }
+
+    #[test]
+    fn a_closed_tab_takes_its_screens_with_it() {
+        let mut navigator = Navigator::new();
+        navigator.go(Place::project("p1"), 0, true);
+        navigator.go(Place::thread("t1"), 0, true);
+        navigator.go(Place::project("p2"), 0, true);
+        navigator.go(Place::project("p1").in_workspace("ws_2"), 0, true);
+        navigator.close_tab(&Place::project("p1"), |place| *place == Place::thread("t1"));
+        assert_eq!(
+            navigator.tabs(),
+            [
+                Place::project("p2"),
+                Place::project("p1").in_workspace("ws_2")
+            ]
+        );
+        assert!(!navigator.kept().has("here/project:p1"));
+        assert!(!navigator.kept().has("here/thread:t1"));
+        assert!(navigator.kept().has("here/project:p2"));
+        assert!(
+            navigator.kept().has("ws_2/project:p1"),
+            "another workspace's project of that id stays"
+        );
+    }
+
+    #[test]
+    fn a_project_opened_on_a_room_has_one_tab_and_one_screen() {
+        let mut navigator = Navigator::new();
+        let on_board = Place::parse("#/projects/p1?room=board").unwrap();
+        navigator.go(on_board.clone(), 0, true);
+        navigator.go(Place::project("p1"), 0, true);
+        assert_eq!(navigator.tabs(), [Place::project("p1")]);
+        assert_eq!(navigator.kept().screens().len(), 2, "Home and the project");
+        assert_eq!(navigator.asked(), &Place::project("p1"));
+    }
+}

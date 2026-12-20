@@ -1,0 +1,29 @@
+//! What the app knows of the workspaces it is connected to (docs/plans/native.md, "The data layer"), with no GPUI, so
+//! the window and the shell's own parts (the tray's counts, notifications, menus) read the same stores:
+//!
+//! - [`Workspaces`]: every workspace the app is connected to, by its id, each with how its connection stands
+//!   ([`Standing`]) and, once opened, its store ([`Workspace`]). This computer's is one of them ([`HERE`]); a workspace
+//!   elsewhere is another, with a connection of its own.
+//! - [`Workspace`]: one workspace's store, kept current by the store's driver ([`Synced`]), and where its commands go
+//!   ([`Sender`]), reached only through a press ([`Press`]).
+//! - [`calls`]: the store's calls and a workspace's commands over the API's client on a workspace's connection
+//!   ([`Connected`]), which is swapped as that connection is made again.
+//! - [`errors`]: what a client says of a refusal, by its code, in the person's language ([`Failed`]).
+//!
+//! Data flows one way: the workspace's feed moves the store, the store says it moved, whoever reads it reads its
+//! selectors; a press goes back through the store, which shows it at once and holds it until the change that names
+//! its command arrives.
+
+pub mod calls;
+pub mod connected;
+pub mod errors;
+pub mod press;
+pub mod workspace;
+pub mod workspaces;
+
+pub use calls::{Commands, ContractCalls};
+pub use connected::Connected;
+pub use errors::{Failed, code_words, error_words, refusal_of};
+pub use press::{Press, command_id};
+pub use workspace::{Listener, Sender, Synced, Workspace};
+pub use workspaces::{HERE, NotMoved, Standing, Stop, Workspaces};

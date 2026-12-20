@@ -4,24 +4,31 @@
 //! `find role:button`, `screenshot /tmp/shot.png`, …), which gpui-kit's own driver serves only in a debug build, and
 //! the app's own commands besides:
 //!
+//! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
 //! - `open home`, `open project <id>`, `open thread <id>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
-//! - `thread first`: scrolls the conversation on show back to its first item, each earlier page read on the way;
-//! - `thread end`: and down to its end;
+//! - `thread first`: scrolls the conversation on show back to its first item, each earlier page read on the way, or
+//!   fails after two minutes;
+//! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
+//! - `thread end`: or there at once;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
-//! - `state`: where the window is, and what the conversation on show holds.
+//! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
+//!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
+//!   didn't go.
 
 use std::io::{BufRead, BufReader, Write};
 use std::time::Duration;
 
-use althar_screens::navigation::Place;
-use althar_screens::views::WindowView;
+use althar_window::navigation::Place;
+use althar_window::views::{Screen, ThreadScreen, WindowView};
 use gpui_kit::driver::Session;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, px};
 use serde_json::{Value, json};
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
+/// How long the first screen, a thread's first item or its end may take: as long as the budget gives Electron's.
+const LONG_WAIT: Duration = Duration::from_secs(120);
 /// How often a wait looks again.
 const LOOK: Duration = Duration::from_millis(25);
 /// How many looks in a row must find the window still.
@@ -57,7 +64,7 @@ pub fn start(window: AnyWindowHandle, view: Entity<WindowView>, cx: &mut App) {
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
-            let said = run(&line, &view, &mut session, cx).await;
+            let said = run(&line, &view, window, &mut session, cx).await;
             let _ = answer.send(said).await;
         }
     })
@@ -106,15 +113,24 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
 async fn run(
     line: &str,
     view: &Entity<WindowView>,
+    window: AnyWindowHandle,
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     let answer = match words.as_slice() {
+        ["ready"] => ready(view, window, cx).await,
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
         ["thread", "first"] => first(view, cx).await,
+        ["thread", "through"] => through(view, window, 40.0, cx).await,
+        ["thread", "through", step] => match step.parse() {
+            Ok(step) if step > 0.0 => through(view, window, step, cx).await,
+            _ => Err(format!(
+                "thread through scrolls a number of px a frame, not {step}"
+            )),
+        },
         ["thread", "end"] => end(view, cx),
         ["still"] => still(view, WAIT, cx).await,
         ["still", ms] => match ms.parse() {
@@ -136,6 +152,53 @@ async fn run(
         Ok(_) => json!({ "ok": true }).to_string(),
         Err(error) => json!({ "ok": false, "error": error }).to_string(),
     }
+}
+
+/// Answered once the first screen shows as itself, connected, and a frame has drawn it.
+async fn ready(
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    wait(LONG_WAIT, cx, |cx| shows_itself(view.read(cx), cx))
+        .await
+        .map_err(|_| "the first screen didn't show".to_owned())?;
+    next_frame(window, cx, |_| {}).await?;
+    Ok(cx.update(|cx| state(view, cx)))
+}
+
+/// Whether the window is connected and the screen asked for shows as itself.
+fn shows_itself(view: &WindowView, cx: &App) -> bool {
+    view.live().is_some()
+        && !view.navigator().opening()
+        && view.navigator().shown().is_some()
+        && view.asked_screen().is_some_and(|screen| match screen {
+            Screen::Home(home) => home.read(cx).ready(),
+            Screen::Board(board) => board.read(cx).ready(),
+            Screen::Thread(thread) => thread.read(cx).ready(),
+        })
+}
+
+/// Runs `then` as the window's next frame starts, answered once that frame is drawn.
+async fn next_frame(
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    then: impl FnOnce(&mut App) + 'static,
+) -> Result<(), String> {
+    let (drawn, frame) = async_channel::bounded(1);
+    cx.update(|cx| {
+        window.update(cx, |_, window, _| {
+            window.on_next_frame(move |_, cx| {
+                then(cx);
+                let _ = drawn.try_send(());
+            })
+        })
+    })
+    .map_err(|_| "the window has closed".to_owned())?;
+    frame
+        .recv()
+        .await
+        .map_err(|_| "the window drew no frame".to_owned())
 }
 
 /// Goes to a place, answered once its screen shows.
@@ -162,7 +225,15 @@ async fn first(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, St
     let thread = cx
         .update(|cx| view.read(cx).shown_thread())
         .ok_or("no conversation on show")?;
+    let by = cx.background_executor().now() + LONG_WAIT;
     loop {
+        if cx.background_executor().now() >= by {
+            let rows = cx.update(|cx| thread.read(cx).rows());
+            return Err(format!(
+                "the conversation's first item wasn't reached in {} s ({rows} rows read)",
+                LONG_WAIT.as_secs()
+            ));
+        }
         let (whole, reading) = thread.update(cx, |thread, cx| {
             thread.scroll_to_top();
             cx.notify();
@@ -185,6 +256,59 @@ async fn first(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, St
         cx.notify();
     });
     Ok(cx.update(|cx| state(view, cx)))
+}
+
+/// Scrolls the conversation on show from its first row down to its end, `step` px a frame: each step taken as a frame
+/// starts and drawn in it, as a page's `requestAnimationFrame` does. Answered with how many frames it took.
+async fn through(
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    step: f32,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
+        .ok_or("no conversation on show")?;
+    let top = thread.clone();
+    next_frame(window, cx, move |cx| {
+        top.update(cx, |thread, cx| {
+            thread.scroll_to_top();
+            cx.notify();
+        })
+    })
+    .await?;
+    let by = cx.background_executor().now() + LONG_WAIT;
+    let (mut frames, mut stuck) = (0u32, 0u32);
+    let mut last = cx.update(|cx| scrolled(&thread, cx));
+    // At its end once the list says so, or once its offset stops moving for two frames: the list stops it there.
+    while stuck < 2 && cx.update(|cx| thread.read(cx).list().is_scrolled_to_end()) != Some(true) {
+        if cx.background_executor().now() >= by {
+            return Err(format!(
+                "the conversation's end wasn't reached in {} s",
+                LONG_WAIT.as_secs()
+            ));
+        }
+        let one = thread.clone();
+        next_frame(window, cx, move |cx| {
+            one.update(cx, |thread, cx| {
+                thread.list().scroll_by(px(step));
+                cx.notify();
+            })
+        })
+        .await?;
+        frames += 1;
+        let now = cx.update(|cx| scrolled(&thread, cx));
+        stuck = if now > last { 0 } else { stuck + 1 };
+        last = now;
+    }
+    let mut said = cx.update(|cx| state(view, cx));
+    said["frames"] = frames.into();
+    Ok(said)
+}
+
+/// How far down the conversation is scrolled, in px.
+fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+    f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
 fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
@@ -250,10 +374,16 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "rows": thread.rows(),
             "whole": thread.whole(),
             "ready": thread.ready(),
+            "made": thread.views_made(),
+            "composer": thread.composer().text(),
+            "unsent": thread.composer().failed(),
         })
     });
+    let workspace = &navigator.asked().workspace;
     json!({
         "connected": view.live().is_some(),
+        "workspace": workspace,
+        "standing": view.workspaces().standing(workspace).map(|standing| format!("{standing:?}")),
         "asked": navigator.asked().address(),
         "shown": navigator.shown(),
         "opening": navigator.opening(),
