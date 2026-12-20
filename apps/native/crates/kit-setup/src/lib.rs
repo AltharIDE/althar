@@ -24,7 +24,6 @@ pub mod control_center;
 pub mod other_tools;
 #[cfg(feature = "wip-phones")]
 pub mod phones;
-#[cfg(feature = "wip-preferences")]
 pub mod preferences;
 #[cfg(feature = "wip-project-setup")]
 pub mod project_setup;

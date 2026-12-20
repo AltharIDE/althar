@@ -16,10 +16,10 @@ use crate::{
     forced::Forced,
 };
 
-pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A button's behaviour, before its look.
-pub(crate) struct Pressable {
+/// A button's behaviour, before its look: for a part of an area that is a button with a look of its own.
+pub struct Pressable {
     pub id: ElementId,
     /// Its name: its words, or its `aria-label`.
     pub name: SharedString,

@@ -2,9 +2,9 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, baseline_in_line, div,
-    prelude::FluentBuilder as _, px,
+    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -47,6 +47,10 @@ pub struct LinkButton {
     row: Option<SharedString>,
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
+    /// `aria-expanded`, where it opens something (a disclosure's trigger).
+    expanded: Option<bool>,
+    /// What follows its words inside it, not underlined: a disclosure's caret.
+    trailing: Option<AnyElement>,
     forced: Forced,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
@@ -61,6 +65,8 @@ impl LinkButton {
             row: None,
             on_click: None,
             focus: None,
+            expanded: None,
+            trailing: None,
             forced: forced::take(Kind::new("button")),
             style: StyleRefinement::default(),
         }
@@ -102,6 +108,30 @@ impl LinkButton {
         self.on_click = Some(std::rc::Rc::new(handler));
         self
     }
+
+    /// `aria-expanded`: whether what it opens is open.
+    pub fn expanded(mut self, expanded: bool) -> LinkButton {
+        self.expanded = Some(expanded);
+        self
+    }
+
+    /// What follows its words inside it, outside their underline, as an `<svg>` after a link's text: a disclosure's
+    /// caret. The consumer lays the two out (`display: inline-flex; gap`) through [`Styled`].
+    pub fn trailing(mut self, trailing: impl IntoElement) -> LinkButton {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+}
+
+/// A link button opens a disclosure as Radix's trigger does: it takes the focus handle and says whether it is open.
+impl crate::primitives::overlay::Opener for LinkButton {
+    fn opening(self, opening: crate::primitives::overlay::Opening) -> (AnyElement, bool) {
+        let mut link = self.track_focus(&opening.focus);
+        if let Some(expanded) = opening.expanded {
+            link = link.expanded(expanded);
+        }
+        (link.into_any_element(), true)
+    }
 }
 
 impl Styled for LinkButton {
@@ -118,6 +148,7 @@ impl RenderOnce for LinkButton {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
+            expanded: self.expanded,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
         .build(window, cx);
@@ -153,7 +184,11 @@ impl RenderOnce for LinkButton {
         let style = window.text_style();
         let rem = window.rem_size();
         let font_id = window.text_system().resolve_font(&style.font());
-        let size = px(SIZE);
+        // Its own size, or the one the consumer sets (`font-size` on its class).
+        let size = match self.style.text.font_size {
+            Some(AbsoluteLength::Pixels(size)) => size,
+            _ => px(SIZE),
+        };
         let line_height = style.line_height.to_pixels(size.into(), rem);
         let baseline = baseline_in_line(
             line_height,
@@ -170,16 +205,21 @@ impl RenderOnce for LinkButton {
                 link.group_hover(row, |style| style.opacity(1.))
             });
         link.style().refine(&self.style);
-        link.child(self.label)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(baseline + px(UNDERLINE_OFFSET))
-                    .h(px(thickness))
-                    .bg(line),
-            )
+        let underline = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(baseline + px(UNDERLINE_OFFSET))
+            .h(px(thickness))
+            .bg(line);
+        let link = match self.trailing {
+            // Its words underlined, and what follows them not.
+            Some(trailing) => link
+                .child(div().relative().child(self.label).child(underline))
+                .child(trailing),
+            None => link.child(self.label).child(underline),
+        };
+        link
             .when(pointer.focus_visible, |link| {
                 link.child(focus_ring(0., FOCUS_OFFSET, cx))
             })

@@ -75,7 +75,7 @@ pub use code::Code;
 pub use copy_button::{Copied, CopyButton, CopyButtonProps, CopyText, CopyTone};
 pub use countdown_ring::CountdownRing;
 pub use dialog::{Dialog, DialogProps, Form, submit_form};
-pub use field::{Field, FieldError, FieldProps, FieldSize};
+pub use field::{AutoFocus, Field, FieldError, FieldProps, FieldSize};
 pub use file_changes::{ChangedFile, Delta, DiffStat, FileChanges, bar_of};
 pub use file_chips::{FileChips, HandedFile};
 pub use fold::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};
@@ -109,7 +109,11 @@ pub use overlay::{
 pub use panel::Panel;
 pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
+// A button's behaviour beneath its look, for the areas' parts that are buttons with looks of their own.
+pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
+// What a part gives the parts inside it, as a React context does: the areas' parts give theirs too (setup's rows).
+pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};

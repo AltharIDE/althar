@@ -85,6 +85,10 @@ pub struct Field {
     area: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
+    /// `type="password"`: what it holds is drawn as dots.
+    masked: bool,
+    /// Focused as it is first drawn (a ref's `focus()` in a mount effect), and what it holds chosen too.
+    auto_focus: Option<AutoFocus>,
     forced: Forced,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
@@ -111,6 +115,8 @@ impl Field {
             area,
             description: None,
             on_change: None,
+            masked: false,
+            auto_focus: None,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -165,6 +171,19 @@ impl Field {
         self
     }
 
+    /// `type="password"`: what it holds is drawn as dots. Read as it is first drawn.
+    pub fn masked(mut self, masked: bool) -> Field {
+        self.masked = masked;
+        self
+    }
+
+    /// Takes focus once, as it is first drawn, as a part's mount effect focuses its field (`field.current?.focus()`);
+    /// with [`AutoFocus::Select`], what it holds is chosen too (`select()`), to type over.
+    pub fn auto_focus(mut self, focus: AutoFocus) -> Field {
+        self.auto_focus = Some(focus);
+        self
+    }
+
     /// Called with what it holds each time it changes.
     pub fn on_change(
         mut self,
@@ -179,6 +198,15 @@ impl Styled for Field {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
     }
+}
+
+/// How a field takes focus as it is first drawn ([`Field::auto_focus`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoFocus {
+    /// The caret at its end.
+    Focus,
+    /// What it holds chosen, to type over.
+    Select,
 }
 
 /// The input a field keeps, one line or several.
@@ -268,7 +296,9 @@ impl RenderOnce for Field {
         } else {
             Kept::Line(
                 window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
-                    let mut input = InputState::new(window, cx).placeholder(placeholder.clone());
+                    let mut input = InputState::new(window, cx)
+                        .placeholder(placeholder.clone())
+                        .masked(self.masked);
                     if let Some(value) = default {
                         input = input.default_value(value);
                     }
@@ -334,6 +364,23 @@ impl RenderOnce for Field {
             listening.update(cx, |listening, _| {
                 listening.subscription = Some(subscription)
             });
+        }
+
+        // Focused once, the frame after it is first drawn, as a mount effect runs.
+        if let (Some(focus), Kept::Line(state)) = (self.auto_focus, &kept) {
+            let done = window.use_keyed_state((self.id.clone(), "auto-focused"), cx, |_, _| false);
+            if !*done.read(cx) {
+                done.update(cx, |done, _| *done = true);
+                let state = state.clone();
+                window.defer(cx, move |window, cx| {
+                    state.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        if focus == AutoFocus::Select {
+                            input.select_all(window, cx);
+                        }
+                    });
+                });
+            }
         }
 
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);

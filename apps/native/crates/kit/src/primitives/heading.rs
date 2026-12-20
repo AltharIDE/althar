@@ -1,7 +1,7 @@
 //! `primitives/Heading`: a heading at the rank it is given.
 
 use gpui_kit::{
-    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Refineable,
+    App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement, Refineable,
     RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
     div,
 };
@@ -59,6 +59,8 @@ pub struct Heading {
     id: ElementId,
     level: HeadingLevel,
     text: SharedString,
+    /// Focused through the consumer's handle, as a `ref` and `tabIndex={-1}` let the web focus it.
+    focus: Option<FocusHandle>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -73,8 +75,16 @@ impl Heading {
             id: id.into(),
             level,
             text: text.into(),
+            focus: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Focusable by script through `focus`, and not a stop for Tab (`tabIndex={-1}`): where a part moves focus to say
+    /// where the person now is.
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Heading {
+        self.focus = Some(focus.clone());
+        self
     }
 }
 
@@ -103,6 +113,9 @@ impl RenderOnce for Heading {
             .font_weight(FontWeight::BOLD)
             .my(font_size * margin);
         heading.style().refine(&self.style);
+        if let Some(focus) = self.focus {
+            heading = heading.track_focus(&focus.tab_stop(false));
+        }
         heading.child(self.text).observe()
     }
 }
