@@ -25,7 +25,7 @@ import { Instance } from '../store/instance/instance'
 import { Nudges } from '../read/host/nudges'
 import { ApiCommands } from './clients/apiCommands'
 import { ClientIdentities } from './clients/identities'
-import { AdminListener, CurrentClient, refusedBy, senderOf } from '../store/instance/clientContext'
+import { AdminListener, ApprovedBy, CurrentClient, refusedBy, senderOf } from '../store/instance/clientContext'
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
@@ -153,11 +153,7 @@ const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' 
 
 /** A call a phone approved (ADR-119), made as the person's: from that phone, its approver and its challenge, for that call alone. */
 const approvedAs = <A, E, R>(effect: Effect.Effect<A, E, R>, approved: Approved) =>
-  effect.pipe(
-    Effect.provideService(ConnectionSender, approved.sender),
-    Effect.provideService(AnswersFrom, approved.sender),
-    Effect.provideService(CurrentClient, approved.identity),
-  )
+  Effect.provideService(effect, ApprovedBy, approved.sender)
 
 /** How many reads nobody waits on run at once (`BACKGROUND`): a few, so a press always finds the thread all but free. */
 export const BEHIND_AT_ONCE = 2

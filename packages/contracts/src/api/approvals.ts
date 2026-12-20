@@ -92,8 +92,24 @@ export const ApprovalChallenge = Schema.Struct({
 })
 export type ApprovalChallenge = typeof ApprovalChallenge.Type
 
-/** The bytes an approval key signs for a challenge, as UTF-8. */
-export const approvalMessage = (challenge: ApprovalChallenge): string => APPROVAL_DOMAIN + canonicalJson(challenge)
+/** The bytes an approval key signs for a challenge, as UTF-8: its fields of this version alone, whatever else the object carries. */
+export const approvalMessage = (challenge: ApprovalChallenge): string =>
+  APPROVAL_DOMAIN +
+  canonicalJson({
+    challengeId: challenge.challengeId,
+    workspaceId: challenge.workspaceId,
+    deviceId: challenge.deviceId,
+    approverId: challenge.approverId,
+    call: challenge.call,
+    commandId: challenge.commandId,
+    payloadDigest: challenge.payloadDigest,
+    subject: challenge.subject,
+    revision: challenge.revision,
+    facts: challenge.facts,
+    nonce: challenge.nonce,
+    issuedAt: challenge.issuedAt,
+    expiresAt: challenge.expiresAt,
+  })
 
 /** The header an approved call is sent with: `RpcClient.withHeaders(call, approvalHeaders(challenge.challengeId, signature))`. */
 export const approvalHeaders = (challengeId: string, signature: string): Readonly<Record<string, string>> => ({
@@ -114,7 +130,7 @@ export const ApproverEnrollment = Schema.Struct({
 })
 export type ApproverEnrollment = typeof ApproverEnrollment.Type
 
-/** What a phone proves it holds its new key by: what it signs with it, in canonical JSON after `APPROVER_ENROLLMENT_DOMAIN`. */
+/** What a phone proves it holds its new key by: what it signs with it, these fields alone in canonical JSON after `APPROVER_ENROLLMENT_DOMAIN`. */
 export const approverEnrollmentMessage = (said: {
   readonly enrollmentId: string
   readonly workspaceId: string
@@ -122,7 +138,16 @@ export const approverEnrollmentMessage = (said: {
   readonly nonce: string
   readonly publicKey: string
   readonly platform: ApproverPlatform
-}): string => APPROVER_ENROLLMENT_DOMAIN + canonicalJson(said)
+}): string =>
+  APPROVER_ENROLLMENT_DOMAIN +
+  canonicalJson({
+    enrollmentId: said.enrollmentId,
+    workspaceId: said.workspaceId,
+    deviceId: said.deviceId,
+    nonce: said.nonce,
+    publicKey: said.publicKey,
+    platform: said.platform,
+  })
 
 /** An approver, as the owner's window lists it: the device, its key's fingerprint, and how enrollment proved it is kept. */
 export const Approver = Schema.Struct({

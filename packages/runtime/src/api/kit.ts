@@ -30,7 +30,7 @@ import { Limits } from '../agents/accounts/limits'
 import type { Models } from '../agents/models/models'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import type { Installs } from '../agents/installs/installs'
-import { CurrentClient } from '../store/instance/clientContext'
+import { ApprovedBy, CurrentClient } from '../store/instance/clientContext'
 import { Queries } from '../read/queries/queries'
 import { wirePositions } from '../read/queries/feed'
 import { lagLogged, slowCall } from '../kit/background/lag'
@@ -98,10 +98,10 @@ export const apiKit = Effect.gen(function* () {
    * phone approved, that phone, its approver and its challenge (ADR-119), which the middleware gives that call alone.
    */
   const callSender: Effect.Effect<MessageSender> = Effect.gen(function* () {
-    return yield* ConnectionSender
+    return (yield* ApprovedBy) ?? sender
   })
   const callAnswersFrom: Effect.Effect<DecisionSender> = Effect.gen(function* () {
-    return (yield* AnswersFrom) ?? (yield* ConnectionSender)
+    return (yield* ApprovedBy) ?? answersFrom
   })
   const artifacts = yield* Artifacts
   const queries = yield* Queries
