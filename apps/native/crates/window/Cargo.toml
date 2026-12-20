@@ -14,22 +14,51 @@ license.workspace = true
 althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
 althar-store = { path = "../store" }
-althar-tokens = { path = "../tokens" }
+althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
-async-channel = "=2.5.0"
+async-channel = { version = "=2.5.0", optional = true }
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, optional = true }
 indexmap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [features]
+default = ["views"]
+# The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
+# models) builds and is tested without it: `cargo test -p althar-window --no-default-features`, which also checks that
+# no view model reaches for GPUI.
+views = ["dep:gpui-kit", "dep:async-channel", "dep:althar-tokens"]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
-test-hooks = ["gpui-kit/driver"]
+test-hooks = ["views", "gpui-kit/driver"]
+# A module still being written, behind its porter's own switch, so the window everyone else builds keeps compiling:
+# `#[cfg(feature = "wip-thread")] pub mod thread;`, built with `--features wip-thread`, and the switch taken off the
+# module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
+wip-data = []
+wip-conversation = []
+wip-composer = []
+wip-items = []
+wip-thread = []
+wip-calls = []
+wip-cards = []
+wip-code = []
+wip-files = []
+wip-tasks = []
+wip-words = []
+wip-models = []
+wip-merges = []
+wip-account = []
+wip-repositories = []
+wip-window = []
+wip-tabs = []
+wip-state = []
 
 [dev-dependencies]
+# A workspace's calls answered as the test says.
+althar-client = { path = "../client", features = ["testing"] }
 # The view models' tests stand on the store's own: a workspace in small, and a clock they step.
 althar-store = { path = "../store", features = ["testing"] }

@@ -108,7 +108,7 @@ impl ThreadScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<ThreadScreen>) {
         self.shown = shown;
         let wanted = if shown { vec![self.key()] } else { Vec::new() };
-        self.holds.set(wanted, cx);
+        self.holds.set(wanted);
         self.refresh(cx);
     }
 

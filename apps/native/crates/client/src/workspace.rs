@@ -12,8 +12,11 @@ use althar_store::wire::{CollectionKey, Failure, Refusal};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::api::Calls;
 use crate::errors::Failed;
 use crate::press::Press;
+use crate::reads::Reads;
+use althar_store::sync::Runtime;
 
 /// What hears the store move: from inside its update, on the thread the store runs on.
 pub type Listener = Box<dyn FnMut(&Arc<Snapshot>) + Send>;
@@ -98,12 +101,15 @@ pub trait Sender {
     fn command(&self, tag: &'static str, payload: Value) -> BoxedLocal<Result<(), Failed>>;
 }
 
-/// A workspace the app is connected to.
+/// A workspace the app is connected to: its store, its other reads, its calls, and what its work runs on.
 pub struct Workspace {
     /// Which it is, as `Workspaces` keeps it.
     pub id: String,
     synced: Box<dyn Synced>,
     sender: Box<dyn Sender>,
+    calls: Calls,
+    reads: Reads,
+    runtime: Runtime,
 }
 
 impl Workspace {
@@ -111,17 +117,37 @@ impl Workspace {
         id: impl Into<String>,
         synced: impl Synced + 'static,
         sender: impl Sender + 'static,
+        calls: Calls,
+        runtime: Runtime,
     ) -> Workspace {
         Workspace {
             id: id.into(),
             synced: Box::new(synced),
             sender: Box::new(sender),
+            reads: Reads::new(calls.clone(), runtime.clone()),
+            calls,
+            runtime,
         }
     }
 
     /// The store, as a screen reads it and holds what it shows.
     pub fn synced(&self) -> &dyn Synced {
         self.synced.as_ref()
+    }
+
+    /// What a screen reads beside the store, each by its key (`Reads`, the renderer's cache).
+    pub fn reads(&self) -> &Reads {
+        &self.reads
+    }
+
+    /// Its calls: a read a screen makes itself, or a press's command (`Presses`).
+    pub fn calls(&self) -> &Calls {
+        &self.calls
+    }
+
+    /// What its work runs on: the app's executor and clock, or a test's.
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
     }
 
     /// The one way a screen changes the workspace: a press shows what it does at once, its command goes after, and it

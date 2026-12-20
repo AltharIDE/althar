@@ -71,7 +71,7 @@ impl BoardScreen {
         } else {
             Vec::new()
         };
-        self.holds.set(wanted, cx);
+        self.holds.set(wanted);
         self.refresh(cx);
     }
 
