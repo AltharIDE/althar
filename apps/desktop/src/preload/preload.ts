@@ -24,6 +24,7 @@ import { doNotTrack } from '../main/preferences/crashConsent'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
 import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -37,7 +38,8 @@ import { ask, askNow, hear, say } from './ipc'
  * The window's bridge to the main process, and nothing more: the port to the
  * runtime, handed on to the page, folders the person chose, by the picker or
  * a drop or among the repositories main found, each as a grant, and files and folders added to a message, each
- * as a grant with its name and size, the thread a notification they clicked opens,
+ * as a grant with its name and size, the thread a notification they clicked opens, whether the system shows Althar's
+ * notifications at all, with a test and the system's settings for them,
  * the icon they gave the app, the app's own preferences, where Althar
  * shows at the edge of the screen, which platform the window runs on, and the window's own buttons
  * (close, minimize, maximize), with the desktop they're drawn for. The edge's own pages say through it where they draw, and what to
@@ -156,6 +158,12 @@ const SPEECH = new Set(['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64'
 const dictating = new Set<(event: unknown) => void>()
 hear('althar:dictation', (_event, message: unknown) => {
   for (const listener of dictating) listener(message)
+})
+
+/* Whether the system shows Althar's notifications, as the main process says it changes. */
+const notifying = new Set<(state: NotificationsState) => void>()
+hear('althar:notifications', (_event, state) => {
+  for (const listener of notifying) listener(state)
 })
 
 /* An update ready to install, as the main process says it changes. */
@@ -449,6 +457,15 @@ contextBridge.exposeInMainWorld('althar', {
   openInWindow: (threadId?: string): void => say('althar:edge-open', threadId ?? null),
   // Only text that looks like a token; anything else the person copied never reaches the page.
   clipboardToken: (): Promise<string | null> => ask('althar:clipboard-token'),
+  notifications: {
+    state: () => ask('althar:notifications-state'),
+    test: (): Promise<void> => ask('althar:notifications-test'),
+    openSettings: (): Promise<boolean> => ask('althar:notifications-settings'),
+    onChange: (listener: (state: NotificationsState) => void): (() => void) => {
+      notifying.add(listener)
+      return () => void notifying.delete(listener)
+    },
+  },
   update: {
     glance: () => ask('althar:update'),
     restart: (): Promise<boolean> => ask('althar:update-restart'),

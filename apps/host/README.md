@@ -382,13 +382,15 @@ Althar runs the saved project setup in the worker’s task checkout and keeps th
 
 A task can send up to eight repositories to the same worker. Althar runs setup and records Git changes separately for each repository. When a helper joins the lead’s changes, it can work in that same checkout if its provider is registered for the project on the worker. A scratch helper starts in its own copy on the worker. If its lead asked it to keep changes, the workspace keeps them on the helper's own Git ref so the lead can bring them in. The lead's checkout stays separate. Reviews run on the workspace.
 
-Codex and Claude leads and helpers can use the skills selected for them in Althar. HTTP MCP servers connect through the workspace, where their credentials stay. For a selected MCP server that starts as a local command, register an executable on the worker using the same server name. Give it its own local configuration and credentials. For example, add this line to `agents.conf` before starting the worker.
+Codex and Claude leads and helpers can use the skills selected for them in Althar. HTTP MCP servers connect through the workspace, where their credentials stay. A selected MCP server that starts as a local command runs on the worker with the arguments and environment it has on the workspace, its secrets among them. They reach the worker only as the agent's own input, over its authenticated connection, and are never written to a file there. A worker set up from **Settings › Computers** looks for the program each server starts as the workspace asks (`althar-worker.js programs`), installs `npx`, `uvx`, `bunx` or `pnpx` into its own folder where it lacks them, without root, and keeps where each is in its `readiness` file. It never runs `sudo`. The thread names each selected server the worker can't start, and why: its program isn't installed there, the worker is still getting it ready, or the worker's release is older than this. Install a missing program for the worker's user, in `~/.local/bin` for instance, and the next start has it within minutes.
+
+To run a server on the worker in a way of its own, register an executable for it with the same server name, with its own local configuration and credentials. It runs as you set it up, with none of the workspace's arguments or environment. A worker you set up by hand gives the workspace's other servers to its agents as they are, so their programs must be on its PATH. For example, add this line to `agents.conf` before starting the worker.
 
 ```sh
 printf 'mcp\t%s\t%s\t%s\n' "$PROJECT_ID" projectTools /opt/althar-tools/project-tools >> "$worker_data/agents.conf"
 ```
 
-The executable can be a wrapper for a locally installed server. Keep it outside the worker’s folders. The thread names selected servers that are unavailable.
+The executable can be a wrapper for a locally installed server. Keep it outside the worker’s folders.
 
 Bind a dev server to `localhost`, `127.0.0.1` or `::1` on the worker and have it print its HTTP address. Choose **Worker preview** when the run shows it. The page opens in a private Althar window through the workspace. The private window supports HTTP pages, form submissions and WebSocket live reload. It closes its connections when the run stops. A desktop connected to an older workspace can still read pages and assets.
 

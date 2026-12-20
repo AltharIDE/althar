@@ -237,6 +237,7 @@ const hello = (
     fetchesFromCodeHost: false,
     keepsTaskFolders: false,
     tearsDown: false,
+    runsMcpServers: false,
     journalId: journal,
     capabilities: [
       {
@@ -1054,6 +1055,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1115,6 +1117,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1183,6 +1186,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,

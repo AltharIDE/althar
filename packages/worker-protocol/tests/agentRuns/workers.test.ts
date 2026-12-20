@@ -210,6 +210,52 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.wantedAgents).toEqual(['codex', 'claude-code'])
   })
 
+  it('asks a worker it set up that runs MCP servers for the programs they start, while it runs nothing, and keeps where it has each', () => {
+    const { pool } = home()
+    pool.wantServerPrograms(['npx', '-rf', './scripts/mcp.sh', '/usr/local/bin/tool'])
+    pool.wantServerPrograms(['uvx', 'npx'])
+    pool.wantServerPrograms([])
+    expect(pool.serverPrograms(workerId), 'not connected').toBeUndefined()
+    const call = connect(pool, {
+      runsMcpServers: true,
+      reportsSignIn: true,
+      readiness: {
+        sandboxStarts: true,
+        serverPrograms: [
+          { name: 'npx', path: '/home/u/.local/share/althar-worker/programs/npx' },
+          { name: 'docker', path: '' },
+          { name: '-x', path: '' },
+          { name: 'uvx', path: 'relative/uvx' },
+          { name: 'npx', path: '' },
+        ],
+      },
+    })
+    expect(pool.serverPrograms(workerId)).toEqual([
+      { name: 'npx', path: '/home/u/.local/share/althar-worker/programs/npx' },
+      { name: 'docker' },
+    ])
+    send(call, {
+      case: 'heartbeat',
+      value: { sequence: 1, readiness: { sandboxStarts: true, serverPrograms: [{ name: 'uvx', path: '/opt/uv/bin/uvx' }] } },
+    })
+    expect(last(call, 'heartbeat').value.wantedServerPrograms).toEqual(['uvx', 'npx', '/usr/local/bin/tool'])
+    expect(pool.serverPrograms(workerId)).toEqual([{ name: 'uvx', path: '/opt/uv/bin/uvx' }])
+  })
+
+  it('gives an older worker no programs to look for, nor one set up by hand, whose programs are its operator’s', () => {
+    for (const [hello, programs] of [
+      [{ reportsSignIn: true }, null],
+      [{ runsMcpServers: true }, undefined],
+    ] as const) {
+      const { pool } = home()
+      pool.wantServerPrograms(['npx'])
+      const call = connect(pool, hello)
+      send(call, { case: 'heartbeat', value: { sequence: 1 } })
+      expect(last(call, 'heartbeat').value.wantedServerPrograms).toEqual([])
+      expect(pool.serverPrograms(workerId)).toBe(programs)
+    }
+  })
+
   it('tells every worker the workspace’s names at the relay, in order, each once, and only names of the relay’s form', () => {
     const { pool } = home()
     const name = (n: number) => `w-${n.toString(16).padStart(32, '0')}.eu.relay.example`

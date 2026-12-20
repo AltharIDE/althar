@@ -132,6 +132,12 @@ sequenceDiagram
     W->>H: branch_pushed (pushed, or git's words)
 ```
 
+## The person's MCP servers run on a worker
+
+A worker that says so in its hello (`runs_mcp_servers`) runs the person's MCP servers that start as a command. The workspace gives its agents those servers as the agent's own input, as on the workspace: each with its arguments and environment, secrets among them. They travel only inside the helper's input, over the worker's authenticated stream, and the worker keeps none of it. A server at an address goes through the workspace, which keeps its credential, as before.
+
+A worker the workspace set up (`reports_sign_in`) is told, in each reply to its heartbeats while it runs nothing, the programs those servers start (`wanted_server_programs`): each a bare name or an absolute path, never their arguments or environment. It looks for each with its release's own command (`althar-worker.js programs`), installs `npx`, `uvx`, `bunx` or `pnpx` into its own folder where it lacks them, without root, and says where each is with its check (`readiness.server_programs`), or none where it isn't there. It looks again when the list changes, and, while one is missing, after a minute, then longer, up to fifteen. The workspace gives a server whose program it has at that path, and leaves out one whose program it lacks or hasn't looked for yet; the task's thread says which, and why. A server its operator registered on the worker by name (`AgentWorkerMcpCommand`) still runs as they set it up. A worker set up by hand isn't asked for programs, and is given each server as it is. An older worker, which doesn't say so, is given only the servers registered on it, and an older workspace asks for no programs.
+
 ## The home shows a file of a checkout a part at a time
 
 A viewer in the window reads a file of any size from where the task works. A worker that says so in its hello (`file_parts`) sends the part asked for (`AgentFileRequest.part`, 2 MB at most), with how large the whole file is and a version. The version changes as the file does, so a reader never joins two files into one. The parts a run is asked for wait their turn, one at a time. Where the worker has no such file it says so, and anything else fails the read: the workspace's older copy never stands in for it. An older worker sends the file whole, up to 16 MB, until the workspace has updated it.

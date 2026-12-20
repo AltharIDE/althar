@@ -187,6 +187,13 @@ message AgentWorkerHello {
   // (AgentTaskFoldersKept.torn). Each of its runs in a task's folder has the folder's own Compose stack
   // (COMPOSE_PROJECT_NAME), its teardown too. One that doesn't say so is sent no teardown, and lets folders go as before.
   bool tears_down = 23;
+  // It runs the person's MCP servers that start as a command: its home gives its agents those servers with their
+  // arguments and environment, on the agent's own input, as on the home. One its home set up (reports_sign_in) has its
+  // check look for the program each starts (AgentWorkerHeartbeat.wanted_server_programs), install a package runner it
+  // lacks into its own folder, and say where each is (AgentWorkerReadiness.server_programs), and is given only those it
+  // has; one set up by hand is given each as it is, its programs its operator's. One that doesn't say so is given only
+  // the servers registered on it by name (AgentWorkerMcpCommand), as before.
+  bool runs_mcp_servers = 24;
 }
 
 // A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
@@ -262,6 +269,16 @@ message AgentWorkerReadiness {
   // Each signed-in agent, started once as a run starts it: whether it did, and
   // where not, why in its own words.
   repeated AgentWorkerAgentStart agents = 6;
+  // Where it has each program its home's MCP servers start, as its home last asked for them (wanted_server_programs):
+  // only from a worker that runs them (runs_mcp_servers).
+  repeated AgentWorkerServerProgram server_programs = 7;
+}
+
+// A program an MCP server starts, by the name or absolute path its home asked for, and the absolute path that runs it
+// there: on its PATH, or what the worker installed for it. Empty where it isn't there.
+message AgentWorkerServerProgram {
+  string name = 1;
+  string path = 2;
 }
 
 message AgentWorkerAgentStart {
@@ -551,8 +568,9 @@ message AgentSetAside {
   string run_id = 3;
 }
 
-// A tool registered by name on the execution worker for this project.
-// Command arguments and credentials are provisioned on that worker.
+// A tool registered by name on the execution worker for this project, by its operator.
+// Command arguments and credentials are provisioned on that worker: its home gives a server of that name as this, with
+// none of its own, even to a worker that runs its person's servers (runs_mcp_servers).
 message AgentWorkerMcpCommand {
   string name = 1;
   string executable = 2;
@@ -735,6 +753,10 @@ message AgentWorkerHeartbeat {
   // them for when it no longer answers there, as an address the home has taken since (a new network, Tailscale) would
   // otherwise reach it only by setting it up again. None from an older home: a worker keeps the addresses it has.
   repeated string home_addresses = 8;
+  // In the home's reply, to a worker it set up that runs MCP servers (runs_mcp_servers), while it is free: the programs
+  // its person's servers start, each a bare name or an absolute path, never their arguments or environment. None from an
+  // older home, or one that hasn't read its servers yet: a worker keeps what it found of those it heard before.
+  repeated string wanted_server_programs = 9;
 }
 
 message AgentFileRef {

@@ -31,6 +31,7 @@ import type { CanvasTarget } from '../main/canvases/views'
 import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../main/report/bundle'
 import type { UpdateGlance } from '../main/updates/updates'
@@ -176,6 +177,11 @@ export interface Asks {
   'althar:edge': () => { readonly place: string; readonly notch: boolean; readonly platform: string; readonly tray: boolean } | null
   'althar:set-edge': (place: string) => void
 
+  // Notifications, for Settings (attention/attention.ts): whether the system shows them, a test, and its settings for them.
+  'althar:notifications-state': () => NotificationsState
+  'althar:notifications-test': () => void
+  'althar:notifications-settings': () => boolean
+
   // Dictation (dictation.ts).
   'althar:dictation-state': () => DictationState
   'althar:dictation-allow': () => boolean
@@ -291,6 +297,8 @@ export interface Tells {
   'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */
   'althar:dictation': (event: SpeechMessage) => void
+  /** Whether the system shows Althar's notifications, as a notification says it changed. */
+  'althar:notifications': (state: NotificationsState) => void
   /** Whether the pointer is on the island. */
   'althar:edge-pointed': (on: boolean) => void
   'althar:computer-state': (state: ComputerState) => void

@@ -1,6 +1,6 @@
 import { deadline, realPath, removeTreeSync, slashPath } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -76,6 +76,26 @@ export const repository = () => {
   cpSync(template, path, { recursive: true })
   return realPath(path)
 }
+
+/**
+ * Whether the disk the tests' folders are on clones a file (APFS, Btrfs, XFS), as a setup then clones what it copies
+ * from the person's checkout (DEV-349); not ext4, nor Windows', where Node can't ask for one.
+ */
+export const clonesHere = (() => {
+  const folder = mkdtempSync(join(tmpdir(), 'althar-clones-'))
+  writeFileSync(join(folder, 'one'), 'one')
+  try {
+    copyFileSync(join(folder, 'one'), join(folder, 'two'), constants.COPYFILE_FICLONE_FORCE)
+    return true
+  } catch {
+    return false
+  } finally {
+    removeTreeSync(folder)
+  }
+})()
+
+/** How a setup says it copied a file from the person's checkout here: as a clone where the disk makes one. */
+export const copiedAs = clonesHere ? 'Cloned' : 'Copied'
 
 /** Where the fake agents' usual folders are: each agent's own, under one made for the test run. */
 const fakeHomes = mkdtempSync(join(tmpdir(), 'althar-fake-homes-'))
