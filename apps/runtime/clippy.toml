@@ -1,0 +1,12 @@
+# The runtime's crates (apps/runtime/crates/*): background work starts by name through the kit's registry
+# (althar_kit::background::Background: `every`, `run`, `fork`), never as a bare task, so a test's settle knows of all of it
+# (docs/plans/native/runtime.md, 1.4). Only the registry itself spawns, with its one `allow`.
+disallowed-methods = [
+  { path = "tokio::spawn", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio::task::spawn", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio::task::spawn_local", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio::runtime::Handle::spawn", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio::runtime::Runtime::spawn", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio::task::JoinSet::spawn", reason = "start background work by name through althar_kit::background::Background" },
+  { path = "tokio_util::task::TaskTracker::spawn", reason = "start background work by name through althar_kit::background::Background" },
+]

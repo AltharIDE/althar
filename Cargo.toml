@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["apps/worker", "apps/relay", "packages/access/core"]
+members = [
+  "apps/worker",
+  "apps/relay",
+  "packages/access/core",
+  "apps/runtime/crates/domain",
+  "apps/runtime/crates/kit",
+]
 exclude = ["apps/relay/fuzz", "apps/native"]
 
 [workspace.package]
