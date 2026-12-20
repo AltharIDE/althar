@@ -902,6 +902,23 @@ mod tests {
     }
 
     #[test]
+    fn test_wrap_line_breaks_after_a_hyphen() {
+        // UAX #14, as Chromium breaks a line: after a hyphen, never before it. Each letter is
+        // 9.6px wide, and 13 fit.
+        let mut wrapper = build_wrapper();
+        assert_eq!(
+            wrapper
+                .wrap_line(
+                    &[LineFragment::text("tastemakers-site")],
+                    px(125.),
+                    IndentAdjustment::default()
+                )
+                .collect::<Vec<_>>(),
+            &[Boundary::new(12, 0)],
+        );
+    }
+
+    #[test]
     fn test_wrap_line() {
         let mut wrapper = build_wrapper();
 
