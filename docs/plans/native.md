@@ -293,7 +293,7 @@ chooses to; it is written with no GPUI in it so it can be.
 | CSS grid, container queries, `:has()`, `color-mix` | 666, 65, 83, 134 | Grid is Taffy's, exposed by patch; container queries become measured widths; `:has()` becomes state the parent holds; `color-mix` is worked out by the token generator |
 | Tray, global shortcut, single instance | the tray, Cmd/Ctrl+Shift+Esc, one app per profile | `tray-icon`, `global-hotkey`, a profile socket |
 | Deep links off macOS | `althar://` | argv and the profile socket |
-| Webviews | pages beside a conversation (CDP), canvases, offscreen screenshots, PDF export, a worker's preview window | A web content helper started on demand: CEF (`cef`, Apache-2.0 or MIT) drawn offscreen into a texture the window shows; the memory is paid only while a page is open. A spike in wave 0 settles it: the texture path on each platform, CEF beside GPUI's own `NSApplication`, Linux's sandbox, and CEF's builds lacking H.264 and AAC |
+| Webviews | pages beside a conversation (CDP), canvases, offscreen screenshots, PDF export, a worker's preview window | CEF (`cef`, Apache-2.0 or MIT) in a helper process the window starts on demand and stops a little after the last page closes, drawing windowless; its frames come to the window over shared memory, and agents drive pages through CEF's DevTools API. Settled by [the gate](../research/native-gates.md#web-content-cef-drawn-into-a-gpui-window): in the window's own process CEF can't restart, never gives memory back and contends with GPUI's loop |
 | Mermaid, media, PDF | diagrams in markdown, audio and video outputs, documents | Mermaid drawn to SVG once (in the helper, or a small Node script) and painted with `resvg`; media through each platform's player; PDF with `pdfium-render` from the start |
 
 GPUI is vendored at a pinned version with our patches as a `[patch]` of the
@@ -469,9 +469,9 @@ the gates and the slice come first so the rest isn't built on a guess.
    golden cases. Agreed?
 2. **The phone sharing the Rust store** as a native library, reversing its
    ADR 0001: now is the cheapest moment, before it adopts the TypeScript store.
-3. **Web content**: CEF drawn into the window (heavier, but every platform
-   the same and CDP for agents), or each platform's webview (lighter, three
-   engines, no CDP on macOS)?
+3. **Web content**: CEF, in a helper, as the gate found. It is 341 MB on disk
+   on Linux (116 MB compressed): shipped with the app, which then weighs about
+   what Electron's does, or downloaded the first time a page opens?
 4. **The store at rest**: encrypted?
 5. **Several workspaces**: all connected, or only those on screen?
 6. **The cloud's session and the device key**: held by the runtime as now,

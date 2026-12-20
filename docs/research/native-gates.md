@@ -8,7 +8,7 @@
 | The tray and the global shortcut on Linux | **Passes** | None |
 | Text metrics, letter-spacing, variable weights | **Passes on Linux**, with a patch to GPUI; macOS and Windows designed, not run | Ship the fonts as the desktop's subsets, not whole TTFs; letter-spacing inherits in px |
 | A uniform scale at paint time | **Passes on Linux**, with a patch to GPUI | None |
-| Web content: CEF drawn into a GPUI window | Running | |
+| Web content: CEF drawn into a GPUI window | **Passes on Linux, in a helper process** | CEF runs in a helper started on demand and stopped with the last page; frames come over shared memory first; agents reach pages through CEF's DevTools API, never a port; CEF is downloaded on first use or ships with the app (open question) |
 | Memory on a real Mac and Windows | Needs GitHub's macOS and Windows runners | |
 | Input methods and screen readers through AccessKit | Needs a person at each platform | |
 | The runtime's native addons on the shipped Node | Running, with the runtime's native host | |
@@ -103,3 +103,48 @@ pointer into a text index must unmap it; no rotation (the spinners draw paths); 
 The patches are kept as commits on a vendored GPUI (`[patch.crates-io]` for `gpui`, `gpui_renderer_wgpu` and
 `cosmic-text`), each to be offered upstream. `Font` and `Hitbox` gain public fields, which breaks struct literals in
 gpui-base (6) and gpui-component (2): they are patched with them.
+
+## Web content: CEF drawn into a GPUI window
+
+Pages beside a conversation, canvases, offscreen screenshots and PDFs need a browser engine. CEF 158 (Chromium
+158.0.8127.108, through `cef` 158.1.1, Apache-2.0 or MIT) was drawn into a GPUI 0.3 window both in the window's own
+process and from a helper process, windowless: CEF paints a BGRA buffer (`OnPaint`) that the window draws as an image.
+Both worked on Linux under Xvfb: clicking, typing, the wheel and links, crisp at scale 2, Playwright driving the page
+over CDP, and an offscreen PNG and an 8-page PDF with no window shown, waiting for the same "settled" signal Electron's
+screenshots wait for.
+
+| PSS of the whole tree, MB | CEF in the window's process | CEF in a helper |
+|---|---|---|
+| The window, CEF not started | 160 | 113–119 |
+| One page | 470–474 | 472–474 |
+| Three pages | 515–516 | 518 |
+| CEF stopped after the last page | 334–357 (CEF can't start again) | 127–134 (starts again in 0.4–0.9 s) |
+
+**The helper wins on every count that matters.** In the window's process, linking CEF costs 44 MB before any page
+opens, CEF can never be started again once stopped and gives back nothing, CEF's message loop contends with GPUI's
+on the main thread (15–18 paints a second against the helper's 44–66 at scale 2 under load), a crash in CEF takes the
+window with it, and on macOS CEF needs its own `NSApplication` subclass where GPUI has its own, and on Windows a
+sandboxed CEF wants the program built as a DLL. In a helper, none of that reaches the window. It costs 5–8 ms more
+from CEF's paint to the screen (p50 28 ms against 20), one copy of each frame (2.2 ms at 1x), and a protocol to own:
+input, resize, title, cursor, popups, input methods, accessibility.
+
+What the plan takes from it:
+
+- **The first page costs about 355 MB**, all of it given back when the helper stops. "Paid only while a page is
+  open" holds with a helper that stops a little after the last page closes, started early (on hover, as a page is
+  about to open) to hide its 0.4–1.2 s start.
+- **Frames go over shared memory first**, on every platform. A GPU texture comes later, per platform, each a patch to
+  GPUI (an IOSurface on macOS, a shared D3D11 texture on Windows, a dmabuf on Linux); the one patch worth making early
+  is an image GPUI can update in place, so a frame isn't a new atlas entry.
+- **Agents reach a page through CEF's DevTools API** (`SendDevToolsMessage`, as Electron's `webContents.debugger`),
+  never a remote-debugging port, which any local process could open.
+- **Codecs**: CEF's standard build plays AV1, VP9, Opus, MP3 and FLAC, not H.264, HEVC or AAC. The app's own outputs
+  play through each platform's player; pages an agent opens lose only what serves H.264 alone.
+- **Size**: CEF on Linux is 341 MB unpacked (285 MB of it `libcef.so`), 116 MB compressed with one locale: with it in
+  the install, the app is about Electron's size. Downloading it on first use keeps the size win; on macOS that
+  download must be signed and notarised. This is the owner's call.
+- **GPUI slows a window that isn't focused** to 30 frames a second (`inactive_frame_interval`); a page beside a
+  conversation in a window behind another would show it.
+
+Not built here: input methods, `<select>` popups, the cursor, dialogs, file choosers, drag and drop, context menus,
+accessibility through the helper, the Linux sandbox (it ran as root with `no_sandbox`), and macOS and Windows.
