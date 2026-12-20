@@ -159,6 +159,8 @@ export const troubleOf = (code: string, setup: WorkspaceSetup): Trouble => {
         body: troubles.badRelease.body,
         retry: true,
       }
+    case 'NeedsNewerApp':
+      return { title: troubles.needsNewerApp.title, body: troubles.needsNewerApp.body, retry: false }
     case 'KnownHostsUnwritable':
       return {
         title: troubles.knownHosts.title(host),
@@ -287,6 +289,8 @@ export const wslTroubleOf = (code: string, target: WslWorkspaceTarget, at: numbe
     case 'ReleaseExtractionFailed':
     case 'ReleaseRejected':
       return { title: text.troubles.badRelease.title, body: text.troubles.badRelease.body, retry: true }
+    case 'NeedsNewerApp':
+      return { title: text.troubles.needsNewerApp.title, body: text.troubles.needsNewerApp.body, retry: false }
     case 'IdentityMismatch':
       return {
         title: text.troubles.identity.title(distro),

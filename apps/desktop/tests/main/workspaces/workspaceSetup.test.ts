@@ -620,3 +620,48 @@ it('finds the newest host release on GitHub, and says there’s none where no ke
   await expect(findRelease('x64', { keys: [], fetch: fetcher, now: () => now }, signal)).rejects.toMatchObject({ code: 'NoRelease' })
   await expect(findRelease('arm64', { keys: [pem], fetch: fetcher, now: () => now }, signal)).rejects.toMatchObject({ code: 'NoRelease' })
 })
+
+it('sets a workspace up from the newest release this app speaks to, and says when only newer ones are published', async () => {
+  const keys = generateKeyPairSync('ed25519')
+  const pem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+  const envelopeOf = (body: typeof manifest) => {
+    const payload = Buffer.from(JSON.stringify(body))
+    const signature = sign(null, payload, keys.privateKey)
+    return Buffer.from(
+      JSON.stringify({
+        format: 1,
+        keyId: createHash('sha256')
+          .update(keys.publicKey.export({ type: 'spki', format: 'der' }))
+          .digest('hex'),
+        payload: payload.toString('base64url'),
+        signature: signature.toString('base64url'),
+      }),
+    )
+  }
+  const envelopes: Record<string, Buffer> = {
+    'https://x.test/next': envelopeOf({ ...manifest, version: '0.15.0', apiVersion: API_VERSION + 1 }),
+    'https://x.test/ok': envelopeOf(manifest),
+  }
+  const listing = (urls: ReadonlyArray<string>) =>
+    urls.map((url, index) => ({
+      tag_name: `host-v0.${15 - index}.0`,
+      draft: false,
+      prerelease: false,
+      assets: [{ name: 'althar-host-linux-x64.json', browser_download_url: url }],
+    }))
+  const source = (urls: ReadonlyArray<string>) => ({
+    keys: [pem],
+    now: () => now,
+    fetch: async (url: string) =>
+      new URL(url).host === 'api.github.com'
+        ? Response.json(listing(urls))
+        : new Response(new Uint8Array(envelopes[url] ?? Buffer.from('no'))),
+  })
+  const signal = new AbortController().signal
+  expect(await findRelease('x64', source(['https://x.test/next', 'https://x.test/ok']), signal, API_VERSION)).toMatchObject({
+    version: '0.14.2',
+  })
+  // An update asks for the newest whatever it serves, so the window can say it needs a newer app.
+  expect(await findRelease('x64', source(['https://x.test/next', 'https://x.test/ok']), signal)).toMatchObject({ version: '0.15.0' })
+  await expect(findRelease('x64', source(['https://x.test/next']), signal, API_VERSION)).rejects.toMatchObject({ code: 'NeedsNewerApp' })
+})

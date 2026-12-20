@@ -25,6 +25,28 @@ const phonesDialog = {
   paired: 'Paired with a code',
 }
 
+/**
+ * A phone's approvals (useApprovals, ADR-119): where its approval key is kept, as enrollment proved it, and what each
+ * approval asks for on it, as they sit in a sentence ("Kept in the Secure Enclave", "asking for Face ID or Touch ID").
+ */
+const approvals = {
+  kept: {
+    secure_enclave: 'the Secure Enclave',
+    strongbox: 'StrongBox',
+    tee: 'the phone’s secure hardware',
+    software: 'software only',
+    unknown: 'a place it didn’t say',
+  },
+  unlock: {
+    /** An iPhone's face or finger. */
+    biometric_ios: 'Face ID or Touch ID',
+    biometric_android: 'a fingerprint or face',
+    biometric: 'a face or fingerprint',
+    passcode: 'its passcode',
+    unknown: 'its unlock',
+  },
+}
+
 /** What other tools left, on the kit's tiles (tiles, useElsewhere). */
 const elsewhere = {
   heading: 'Already under way',
@@ -159,6 +181,7 @@ const cloudAccount = {
 export const places = {
   pairing,
   phonesDialog,
+  approvals,
   elsewhere,
   unsentBringIn,
   repositoryPage,

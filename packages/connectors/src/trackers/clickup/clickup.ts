@@ -199,21 +199,25 @@ export const issueOf = (task: Task, known: Known = {}): Issue => {
   }
 }
 
-const base = (task: Task): Issue => ({
-  id: task.id,
-  ref: task.id,
-  key: task.custom_id ?? task.id,
-  title: task.name,
-  body: task.markdown_description ?? task.text_content ?? '',
-  url: task.url,
-  status: { name: task.status.status, category: categoryOf(task.status) },
-  priority: priorityOf(task.priority),
-  assignees: (task.assignees ?? []).map(personOf),
-  labels: (task.tags ?? []).map((tag) => tag.name),
-  container: task.list.name ?? null,
-  updatedAt: momentOf(task.date_updated) ?? momentOf(task.date_created) ?? new Date(0).toISOString(),
-  due: dayOf(task.due_date),
-})
+const base = (task: Task): Issue => {
+  const createdAt = momentOf(task.date_created)
+  return {
+    id: task.id,
+    ref: task.id,
+    key: task.custom_id ?? task.id,
+    title: task.name,
+    body: task.markdown_description ?? task.text_content ?? '',
+    url: task.url,
+    status: { name: task.status.status, category: categoryOf(task.status) },
+    priority: priorityOf(task.priority),
+    assignees: (task.assignees ?? []).map(personOf),
+    labels: (task.tags ?? []).map((tag) => tag.name),
+    container: task.list.name ?? null,
+    updatedAt: momentOf(task.date_updated) ?? createdAt ?? new Date(0).toISOString(),
+    ...(createdAt === null ? {} : { createdAt }),
+    due: dayOf(task.due_date),
+  }
+}
 
 /** What ClickUp changes of a task: its status, closing it, its priority, people, tags, due day, name and description. */
 const CHANGES = [
@@ -839,6 +843,7 @@ export const makeClickUp = (options: AdapterOptions): Tracker => {
               ...issue,
               body: issue.body === '' ? draft.body : issue.body,
               updatedAt: momentOf(task.date_updated) ?? new Date(now).toISOString(),
+              createdAt: issue.createdAt ?? new Date(now).toISOString(),
             }
           }),
         )
