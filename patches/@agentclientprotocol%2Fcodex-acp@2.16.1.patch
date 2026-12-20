@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index bb4c464..fdc9780 100755
+index 0000000..0000000 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33399,16 +33399,49 @@ function stripShellPrefix(command) {
+@@ -33662,16 +33662,49 @@
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,7 +61,28 @@ index bb4c464..fdc9780 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -41855,6 +41888,7 @@ function sameNetworkAmendment(left, right) {
+@@ -40400,13 +40433,18 @@
+   async sendPrompt(request, agentMode, modelId, serviceTier, disableSummary, cwd, additionalDirectories, onTurnStarted, shouldCancel, clientUserMessageId, stopSignal) {
+     const input2 = buildPromptItems(request.prompt);
+     const effort = modelId.effort;
++    const readOnlyHeld = process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && agentMode?.sandboxPolicy?.type === "readOnly";
+     return await this.runPromptTurn({
+       threadId: request.sessionId,
+       input: input2,
+       // A live resume can keep old roots. Send the current set separately from persistent write grants.
+       runtimeWorkspaceRoots: [cwd, ...additionalDirectories],
+-      ...agentMode && { approvalPolicy: agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
+-      ...agentMode?.sandboxPolicy && { sandboxPolicy: agentMode.sandboxPolicy },
++      ...agentMode && { approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy, approvalsReviewer: agentMode.approvalsReviewer },
++      ...agentMode?.sandboxPolicy && { sandboxPolicy: !readOnlyHeld &&
++        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
++        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
++          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }
++          : agentMode.sandboxPolicy },
+       ...agentMode?.permissionProfileId && { permissions: agentMode.permissionProfileId },
+       summary: disableSummary ? "none" : "auto",
+       effort,
+@@ -47033,6 +47071,7 @@
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -69,7 +90,7 @@ index bb4c464..fdc9780 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -41928,6 +41962,7 @@ function fileChangeDecisionOptions() {
+@@ -47106,6 +47145,7 @@
        "allow_always",
        "acceptForSession"
      ),
@@ -77,29 +98,3 @@ index bb4c464..fdc9780 100755
      decisionOption(
        ApprovalOptionId.Cancel,
        "No, and tell Codex what to do differently",
-@@ -46116,15 +46151,23 @@ var CodexAcpClient = class _CodexAcpClient {
-       return null;
-     }
-     const permissionProfileId = agentMode.permissionProfileId;
-+    const readOnlyHeld = process.env["ALTHAR_READ_ONLY_SANDBOXED"] === "1" && agentMode.sandboxPolicy.type === "readOnly";
-     return await this.runPromptTurn({
-       threadId: request.sessionId,
-       input: input2,
--      approvalPolicy: agentMode.approvalPolicy,
-+      approvalPolicy: readOnlyHeld ? agentMode.approvalPolicy : process.env["ALTHAR_APPROVAL_POLICY"] ?? agentMode.approvalPolicy,
-       approvalsReviewer: agentMode.approvalsReviewer,
-       ...permissionProfileId ? {
-         permissions: permissionProfileId,
-         runtimeWorkspaceRoots: [cwd, ...additionalDirectories]
--      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(agentMode.sandboxPolicy, additionalDirectories) },
-+      } : { sandboxPolicy: addAdditionalDirectoriesToSandboxPolicy(
-+        !readOnlyHeld &&
-+        typeof this.config["sandbox_workspace_write.network_access"] === "boolean" &&
-+        (agentMode.sandboxPolicy.type === "workspaceWrite" || agentMode.sandboxPolicy.type === "readOnly")
-+          ? { ...agentMode.sandboxPolicy, networkAccess: this.config["sandbox_workspace_write.network_access"] }
-+          : agentMode.sandboxPolicy,
-+        additionalDirectories
-+      ) },
-       summary: disableSummary ? "none" : "auto",
-       effort,
-       model: modelId.model,
