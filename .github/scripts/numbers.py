@@ -1,16 +1,20 @@
-"""Refuses a migration or ADR number that is taken already, and a change to a migration main has.
+"""Refuses a migration or ADR number that is taken already, a change to a migration main has, and a migration without its SQL.
 
 Two pull requests that each pass alone can claim the same number. Run on a
 pull request as merged with main, and on a merge-queue group as it will land,
 this refuses the second one before it merges (docs/decisions/foundations.md,
 "Numbers that can't collide"). It reads only the tree and, for its messages
-and to hold main's migrations as they are, what main has.
+and to hold main's migrations and their SQL as they are, what main has.
+
+Each migration has its SQL file, packages/persistence-sqlite/sql/NNNN_name.sql,
+which `bun run sql` there makes from it and the Rust store runs: one for each
+migration, named as it is, and nothing else in that folder.
 
   python3 .github/scripts/numbers.py [--base REV] [--pr NUMBER]
 
 --base is main as it is (in the queue, the group's base): a number main has
 already is said to be main's, so the message names the one to renumber, and a
-migration main has must be here byte for byte.
+migration main has, and its SQL file, must be here byte for byte.
 --pr, with GH_REPO and GH_TOKEN, also warns of an open pull request that adds
 the same number, without failing: whichever of the two merges second is refused
 here then.
@@ -26,12 +30,15 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 MIGRATIONS = 'packages/persistence-sqlite/src/migrations'
+# Each migration as plain SQL, made from it: what the Rust store embeds and runs.
+SQL = 'packages/persistence-sqlite/sql'
 PROPOSED = 'docs/decisions/proposed'
 DECISIONS = 'docs/decisions/README.md'
 # What finds the migrations by their names; not a migration itself.
 LOADER = 'index.ts'
 
 MIGRATION = re.compile(r'^(\d{4})_([a-z0-9_]+)\.ts$')
+SQL_FILE = re.compile(r'^(\d{4})_([a-z0-9_]+)\.sql$')
 PROPOSAL = re.compile(r'^(\d{3})-.+\.md$')
 # A row of the README's table: `| 042 |` or `| [103](proposed/103-....md) |`.
 ROW = re.compile(r'^\|\s*(?:\[(\d{3})\]\(([^)\s]+)\)|(\d{3}))\s*\|', re.M)
@@ -40,6 +47,7 @@ IMPORT = re.compile(r'''^[ \t]*(?:import|export)\b(\s+type\b)?(?:[^'"`;]*?\bfrom
 
 RENUMBER_MIGRATION = 'rename the file, and its folder if it has one'
 RENUMBER_PROPOSAL = f'rename the file and its row in {DECISIONS}'
+GENERATE = '`bun run sql` in packages/persistence-sqlite'
 
 
 @dataclass(frozen=True)
@@ -178,6 +186,67 @@ def check_migrations(tree, on_main):
     return problems
 
 
+def check_sql(tree, migrations_on_main, on_main):
+    """One SQL file for each migration, named as it is, and nothing else beside them; main's as main has them."""
+    problems = []
+    names = tree.names(SQL)
+    for name in names:
+        if not SQL_FILE.match(name):
+            problems.append(Problem(
+                f'{SQL}/{name}',
+                f'{name} does not belong in {SQL}, which holds only the SQL of each migration, `<4-digit number>_<name>.sql` '
+                f'as {GENERATE} writes it, such as 0096_task_tags.sql. Move it out.',
+            ))
+    files = {name[:-4] for name in names if SQL_FILE.match(name)}
+    keys = {name[:-3] for name in tree.names(MIGRATIONS) if MIGRATION.match(name)}
+    # Main's migrations not here are check_migrations' to name; their SQL goes back with them.
+    gone = {name[:-3] for name in migrations_on_main if MIGRATION.match(name)} - keys
+
+    for key in sorted(keys - files):
+        # One main has is said below, to be put back as main has it.
+        if f'{key}.sql' not in on_main:
+            problems.append(Problem(
+                f'{SQL}/{key}.sql',
+                f'Migration {key} has no {key}.sql in {SQL}: the Rust store runs that file, made from the migration. '
+                f'Run {GENERATE} to write it.',
+            ))
+    orphans = files - keys - gone
+    # Main's renamed here: said once, as main's, below.
+    on_main_gone = {name[:-4] for name in on_main if SQL_FILE.match(name)} - files - gone
+    renamed = {other: key for key in on_main_gone for other in orphans if other[5:] == key[5:]}
+    for key in sorted(orphans - set(renamed)):
+        moved = sorted(other for other in keys if other[5:] == key[5:])
+        problems.append(Problem(
+            f'{SQL}/{key}.sql',
+            (f'{key}.sql is left from migration {key}, renumbered here to {moved[0][:4]}. An SQL file goes with its migration: '
+             f'run {GENERATE}, which writes {moved[0]}.sql and removes this one.' if moved else
+             f'{key}.sql has no migration: {MIGRATIONS} has no {key}.ts. An SQL file is made from its migration and goes '
+             f'with it: run {GENERATE}, which writes one for each migration and removes the rest.'),
+        ))
+
+    # A store that ran one of main's migrations never runs it again, nor does the Rust store its SQL: made from a
+    # migration that never changes, main's file never changes either, whatever writes new ones.
+    for name in sorted(name for name in on_main if SQL_FILE.match(name)):
+        key = name[:-4]
+        if key in gone:
+            continue
+        if key not in files:
+            moved = sorted(other for other, was in renamed.items() if was == key)
+            problems.append(Problem(
+                f'{SQL}/{moved[0] if moved else key}.sql',
+                f'{name} is main\'s, ' + (f'renamed here to {moved[0]}.sql. ' if moved else 'gone here. ')
+                + f'It is made from main\'s migration {key}, which never changes, so it stays as main has it: put it back.',
+            ))
+        elif tree.blob(f'{SQL}/{name}') != on_main[name]:
+            problems.append(Problem(
+                f'{SQL}/{name}',
+                f'{name} is main\'s, changed here. It is made from main\'s migration {key}, which never changes, and a store '
+                f'that ran it keeps what it made. Put it back as main has it: a change to how {GENERATE} writes its files '
+                'must not rewrite main\'s.',
+            ))
+    return problems
+
+
 def check_proposals(tree, on_main):
     """Each ADR number once: one proposal file and one row of the README's table for each."""
     problems = []
@@ -242,9 +311,14 @@ def collisions(kind, by_number, main_names, following, how, path_of, label):
     return problems
 
 
-def check(tree, migrations_on_main=None, proposals_on_main=()):
-    """`migrations_on_main`: each file main has under the migrations folder, by its path there, with its blob's id."""
-    return check_migrations(tree, migrations_on_main or {}) + check_proposals(tree, proposals_on_main)
+def check(tree, migrations_on_main=None, proposals_on_main=(), sql_on_main=None):
+    """`migrations_on_main`, `sql_on_main`: each file main has under the migrations or the SQL folder, by its path there, with its blob's id."""
+    migrations_on_main = migrations_on_main or {}
+    return (
+        check_migrations(tree, migrations_on_main)
+        + check_sql(tree, migrations_on_main, sql_on_main or {})
+        + check_proposals(tree, proposals_on_main)
+    )
 
 
 def gh(*args):
@@ -304,7 +378,8 @@ def main(argv=None):
     tree = WorkingTree()
     migrations_on_main = files_at(args.base, MIGRATIONS) if args.base else {}
     proposals_on_main = names_at(args.base, PROPOSED) if args.base else ()
-    problems = check(tree, migrations_on_main, proposals_on_main)
+    sql_on_main = files_at(args.base, SQL) if args.base else {}
+    problems = check(tree, migrations_on_main, proposals_on_main, sql_on_main)
     for problem in problems:
         report('error', problem)
 
@@ -321,7 +396,7 @@ def main(argv=None):
     if problems:
         print(f'{len(problems)} number problem(s): see above.', file=sys.stderr)
         return 1
-    print('Migration and ADR numbers: each taken once, and main\'s migrations as main has them.')
+    print('Migration and ADR numbers: each taken once, each migration with its SQL, and main\'s as main has them.')
     return 0
 
 

@@ -34,8 +34,13 @@ def migration(key):
     return f"export const statements = ['CREATE TABLE {key[5:]} (id TEXT) STRICT']\n"
 
 
+def sql(key):
+    """The SQL `bun run sql` would make of `migration(key)`."""
+    return f'-- {key}: generated from src/migrations by scripts/sql.ts.\n\n-- statement 1\nCREATE TABLE {key[5:]} (id TEXT) STRICT;\n'
+
+
 class Tree:
-    """A repository with three migrations and ADR-001 to 003, 003 still proposed: main, until a test adds to it."""
+    """A repository with three migrations, each with its SQL, and ADR-001 to 003, 003 still proposed: main, until a test adds to it."""
 
     def __init__(self):
         self.root = tempfile.mkdtemp()
@@ -43,6 +48,9 @@ class Tree:
         self.files = {'index.ts': LOADER, '0001_initial.ts': INITIAL, '0001_initial/columns.ts': COLUMNS}
         self.files.update({f'{key}.ts': migration(key) for key in MAIN_MIGRATIONS[1:]})
         self.main = {path: numbers.blob_id(text.encode()) for path, text in self.files.items()}
+        # The SQL folder's files, as `bun run sql` keeps them, with the migrations; None, no folder at all.
+        self.sql = {f'{key}.sql': sql(key) for key in MAIN_MIGRATIONS}
+        self.main_sql = {name: numbers.blob_id(text.encode()) for name, text in self.sql.items()}
         self.rows = MAIN_ROWS
         self.proposals = ['003-pools.md']
 
@@ -55,17 +63,23 @@ class Tree:
         # Main's migrations under other numbers, or none: the loader and 0001's parts stay.
         self.files = {path: text for path, text in self.files.items() if not numbers.MIGRATION.match(path)}
         self.files.update({f'{key}.ts': INITIAL if key.endswith('_initial') else migration(key) for key in keys})
+        # And their SQL, as `bun run sql` would write it again.
+        self.sql = {f'{key}.sql': sql(key) for key in keys}
 
     def add_migration(self, key, text=None):
         self.files[f'{key}.ts'] = migration(key) if text is None else text
+        self.sql[f'{key}.sql'] = sql(key)
         return self
 
     def write(self):
-        folder = os.path.join(self.root, numbers.MIGRATIONS)
-        for path, text in self.files.items():
-            os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
-            with open(os.path.join(folder, path), 'w') as file:
-                file.write(text)
+        for top, files in ((numbers.MIGRATIONS, self.files), (numbers.SQL, self.sql)):
+            folder = os.path.join(self.root, top)
+            for path, text in (files or {}).items():
+                os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+                with open(os.path.join(folder, path), 'w') as file:
+                    file.write(text)
+        if self.sql is not None:
+            os.makedirs(os.path.join(self.root, numbers.SQL), exist_ok=True)
         proposed = os.path.join(self.root, numbers.PROPOSED)
         os.makedirs(proposed)
         for name in self.proposals:
@@ -75,7 +89,7 @@ class Tree:
         return numbers.WorkingTree(self.root)
 
     def check(self):
-        return numbers.check(self.write(), self.main, ['003-pools.md'])
+        return numbers.check(self.write(), self.main, ['003-pools.md'], self.main_sql)
 
 
 class Migrations(unittest.TestCase):
@@ -219,6 +233,102 @@ class Migrations(unittest.TestCase):
         self.assertIn('checksums.ts is not named as a migration', messages[0])
 
 
+class Sql(unittest.TestCase):
+    """The Rust store runs each migration's SQL file: one for each, as `bun run sql` makes it, and main's as main has them."""
+
+    def test_a_new_migration_with_its_sql_passes(self):
+        tree = Tree().add_migration('0004_labels')
+        self.assertIn('0004_labels.sql', tree.sql)
+        self.assertEqual(tree.check(), [])
+
+    def test_sql_new_to_main_passes(self):
+        # Main from before the SQL files: each here is new, and need only match its migration.
+        tree = Tree()
+        tree.main_sql = {}
+        self.assertEqual(tree.check(), [])
+
+    def test_a_migration_needs_its_sql(self):
+        tree = Tree().add_migration('0004_labels')
+        del tree.sql['0004_labels.sql']
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.SQL}/0004_labels.sql',
+            f'Migration 0004_labels has no 0004_labels.sql in {numbers.SQL}: the Rust store runs that file, made from the '
+            'migration. Run `bun run sql` in packages/persistence-sqlite to write it.',
+        )])
+
+    def test_every_migration_needs_its_sql_without_the_folder_too(self):
+        tree = Tree()
+        tree.sql, tree.main_sql = None, {}
+        self.assertEqual([problem.file for problem in tree.check()], [f'{numbers.SQL}/{key}.sql' for key in MAIN_MIGRATIONS])
+
+    def test_sql_needs_its_migration(self):
+        tree = Tree()
+        tree.sql['0004_labels.sql'] = sql('0004_labels')
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.SQL}/0004_labels.sql',
+            f'0004_labels.sql has no migration: {numbers.MIGRATIONS} has no 0004_labels.ts. An SQL file is made from its '
+            'migration and goes with it: run `bun run sql` in packages/persistence-sqlite, which writes one for each '
+            'migration and removes the rest.',
+        )])
+
+    def test_sql_goes_with_its_renumbered_migration(self):
+        # 0003_labels, taken by main's 0003_tags, renumbered by hand: its SQL left under the old number.
+        tree = Tree().add_migration('0004_labels')
+        tree.sql['0003_labels.sql'] = tree.sql.pop('0004_labels.sql')
+        messages = [problem.message for problem in tree.check()]
+        self.assertEqual(len(messages), 2)
+        self.assertIn('Migration 0004_labels has no 0004_labels.sql', messages[0])
+        self.assertEqual(messages[1], '0003_labels.sql is left from migration 0003_labels, renumbered here to 0004. An SQL file '
+                                      'goes with its migration: run `bun run sql` in packages/persistence-sqlite, which writes '
+                                      '0004_labels.sql and removes this one.')
+
+    def test_main_s_sql_cannot_change(self):
+        # As a change to how `bun run sql` writes would make it, were it to rewrite main's files.
+        tree = Tree()
+        tree.sql['0002_threads.sql'] = sql('0002_threads').replace('-- statement 1\n', '')
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.SQL}/0002_threads.sql',
+            "0002_threads.sql is main's, changed here. It is made from main's migration 0002_threads, which never changes, "
+            "and a store that ran it keeps what it made. Put it back as main has it: a change to how `bun run sql` in "
+            "packages/persistence-sqlite writes its files must not rewrite main's.",
+        )])
+
+    def test_main_s_sql_cannot_go_or_be_renamed(self):
+        tree = Tree()
+        del tree.sql['0002_threads.sql']
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.SQL}/0002_threads.sql',
+            "0002_threads.sql is main's, gone here. It is made from main's migration 0002_threads, which never changes, so it "
+            'stays as main has it: put it back.',
+        )])
+
+        # Renamed, it is said once, as main's.
+        tree = Tree()
+        tree.sql['0004_threads.sql'] = tree.sql.pop('0002_threads.sql')
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.SQL}/0004_threads.sql',
+            "0002_threads.sql is main's, renamed here to 0004_threads.sql. It is made from main's migration 0002_threads, "
+            'which never changes, so it stays as main has it: put it back.',
+        )])
+
+    def test_the_sql_of_main_s_migration_gone_is_said_once(self):
+        # check_migrations names main's migration renumbered; its SQL, moved with it, is not said again.
+        tree = Tree()
+        tree.keys = ['0001_initial', '0002_threads', '0004_tags']
+        messages = [problem.message for problem in tree.check()]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("0003_tags is main's migration 0003, renumbered here to 0004.", messages[0])
+        self.assertIn('skip 0003', messages[1])
+
+    def test_nothing_else_sits_beside_the_sql(self):
+        tree = Tree()
+        tree.sql['README.md'] = 'What the Rust store runs.\n'
+        tree.sql['96_labels.sql'] = sql('0096_labels')
+        problems = tree.check()
+        self.assertEqual([problem.file for problem in problems], [f'{numbers.SQL}/96_labels.sql', f'{numbers.SQL}/README.md'])
+        self.assertIn(f'96_labels.sql does not belong in {numbers.SQL}', problems[0].message)
+
+
 class Proposals(unittest.TestCase):
     def test_a_number_main_has_is_refused(self):
         tree = Tree()
@@ -298,8 +408,10 @@ class Run(unittest.TestCase):
                            capture_output=True)
 
     def add(self, key):
-        with open(os.path.join(self.root, numbers.MIGRATIONS, f'{key}.ts'), 'w') as file:
-            file.write(migration(key))
+        """A migration, with its SQL."""
+        for folder, name, text in ((numbers.MIGRATIONS, f'{key}.ts', migration(key)), (numbers.SQL, f'{key}.sql', sql(key))):
+            with open(os.path.join(self.root, folder, name), 'w') as file:
+                file.write(text)
 
     def main(self, *args, actions='true', gh=None):
         """What it prints and says on stderr, and the code it returns; `gh` answers what it asks of GitHub."""
@@ -314,7 +426,14 @@ class Run(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as exited:
             runpy.run_path(SCRIPT, run_name='__main__')
         self.assertEqual(exited.exception.code, 0)
-        self.assertEqual(printed.getvalue(), "Migration and ADR numbers: each taken once, and main's migrations as main has them.\n")
+        self.assertEqual(printed.getvalue(), "Migration and ADR numbers: each taken once, each migration with its SQL, and main's as main has them.\n")
+
+    def test_holds_main_s_sql_as_main_has_it(self):
+        with open(os.path.join(self.root, numbers.SQL, '0002_threads.sql'), 'a') as file:
+            file.write('-- Regenerated.\n')
+        printed, _, code = self.main('--base', 'HEAD', actions='')
+        self.assertEqual(code, 1)
+        self.assertTrue(printed.startswith(f"error: {numbers.SQL}/0002_threads.sql: 0002_threads.sql is main's, changed here."), printed)
 
     def test_refuses_a_number_main_has_as_an_annotation_in_ci(self):
         self.add('0003_labels')

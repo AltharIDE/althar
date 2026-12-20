@@ -20,12 +20,14 @@ From `packages/persistence-sqlite`:
 
 | Command | What it does |
 | --- | --- |
-| `bun run check` | Format, type-aware lint and type checks |
+| `bun run check` | Format, type-aware lint and type checks, and that `sql/` is what the migrations make |
+| `bun run sql` | Writes each migration as SQL, `sql/NNNN_name.sql`, for the Rust store (`scripts/sql.ts`) |
 | `bun run test` | The tests, against in-memory and temporary databases |
 | `bun run test:coverage` | The tests with the coverage gate: 90% of lines and branches |
 | `bun run verify` | Check and coverage, as CI runs them |
+| `bun run test:rust` | The store both ways with Rust's (`apps/runtime/crates/record`): each opens what the other made, and neither what the other holds. Builds the crate's example with cargo; CI runs it in `runtime.yml` |
 | `bun run test:commits` | How fast the store commits on this computer's disk, idle and busy, in groups of 1 to 256: by hand, never in CI (`tests/real/commits.test.ts`) |
 
-To change the schema, add one file to `src/migrations`, numbered one past main's last, such as `0105_task_labels.ts`, that exports its `statements`, and regenerate `schema.sql` (`bunx vitest run tests/migrations/schema.test.ts -u`). That is all: nothing lists the migrations, the store finds each `NNNN_name.ts` there and runs them in the order of their numbers, and no checksum is kept by hand. A migration imports only from `src/migrations`, as the ones that use `0001_initial/columns.ts` do. Once main has a migration it is frozen, shipped or not: never renumber, edit or remove one, and fix it with a new migration (see [ARCHITECTURE.md](ARCHITECTURE.md#the-schema)). CI's `numbers` check refuses a change to one of main's, and where another pull request took the same number first, refuses yours and says which number to take: rename the file.
+To change the schema, add one file to `src/migrations`, numbered one past main's last, such as `0105_task_labels.ts`, that exports its `statements`, regenerate `schema.sql` (`bunx vitest run tests/migrations/schema.test.ts -u`), and write it as SQL (`bun run sql`, which adds `sql/0105_task_labels.sql`). That is all: nothing lists the migrations, the store finds each `NNNN_name.ts` there and runs them in the order of their numbers, and no checksum is kept by hand. A migration imports only from `src/migrations`, as the ones that use `0001_initial/columns.ts` do. Once main has a migration it is frozen, shipped or not: never renumber, edit or remove one, and fix it with a new migration (see [ARCHITECTURE.md](ARCHITECTURE.md#the-schema)). CI's `numbers` check refuses a change to one of main's, and where another pull request took the same number first, refuses yours and says which number to take: rename the file.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the rules this package follows.
