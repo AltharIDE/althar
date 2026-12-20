@@ -3,6 +3,34 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+pub mod behind;
+pub mod commands;
+pub mod comments;
+pub mod composer;
+pub mod context_ring;
+pub mod dictation_pill;
+pub mod dictation_tray;
+pub mod goal;
+pub mod merging_pill;
+pub mod model_browser;
+pub mod model_pick;
+pub mod place_pick;
+pub mod running;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    behind::register(registry);
+    commands::register(registry);
+    comments::register(registry);
+    composer::register(registry);
+    context_ring::register(registry);
+    dictation_pill::register(registry);
+    dictation_tray::register(registry);
+    goal::register(registry);
+    merging_pill::register(registry);
+    model_browser::register(registry);
+    model_pick::register(registry);
+    place_pick::register(registry);
+    running::register(registry);
+}
