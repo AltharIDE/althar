@@ -11,44 +11,96 @@ import { startAttention } from '../../../src/main/attention/attention'
  * of this computer's runtime says what it said; one of a workspace's starts with
  * the workspace's name as the person keeps it here, which the workspace doesn't say,
  * so a workspace can't pass one of its own off as this computer's. Each workspace's
- * count joins this computer's on the Dock, until it isn't heard.
+ * count joins this computer's on the Dock, until it isn't heard. And, for
+ * Settings, what became of each notification, a test, and the system's
+ * settings for them (DEV-142).
  */
+
+/** A notification as Electron's: what it was made with, what it said of itself, and whether it was closed. */
+interface Made {
+  readonly options: { title: string; body: string; silent?: boolean; sound?: string }
+  readonly say: (event: 'show' | 'failed') => void
+  readonly closed: boolean
+}
 
 const electron = vi.hoisted(() => ({
   shown: [] as Array<{ title: string; body: string }>,
   badge: [] as Array<number>,
+  made: [] as Array<Made>,
+  /* What main answers, by channel, as `answer` handles it. */
+  answers: new Map<string, (event: unknown, ...args: Array<unknown>) => unknown>(),
+  /* What Althar's window was told. */
+  told: [] as Array<{ channel: string; args: Array<unknown> }>,
+  opened: [] as Array<string>,
+  /* The window in front, if any: on this computer's workspace. */
+  focused: null as { webContents: { id: number } } | null,
 }))
-vi.mock('electron', () => ({
-  app: { setBadgeCount: (count: number) => void electron.badge.push(count) },
-  BrowserWindow: { getFocusedWindow: () => null },
-  Notification: class {
-    static isSupported = () => true
-    constructor(readonly options: { title: string; body: string }) {}
-    on() {}
-    close() {}
-    show() {
-      electron.shown.push({ title: this.options.title, body: this.options.body })
-    }
-  },
-  powerMonitor: { isOnBatteryPower: () => false, on: () => undefined },
-  powerSaveBlocker: { start: () => 1, stop: () => undefined },
-}))
+vi.mock('electron', () => {
+  const window = {
+    isDestroyed: () => false,
+    webContents: { id: 1, send: (channel: string, ...args: Array<unknown>) => void electron.told.push({ channel, args }) },
+  }
+  return {
+    app: { setBadgeCount: (count: number) => void electron.badge.push(count) },
+    BrowserWindow: { getFocusedWindow: () => electron.focused, getAllWindows: () => [window] },
+    ipcMain: {
+      handle: (channel: string, handler: (event: unknown, ...args: Array<unknown>) => unknown) => electron.answers.set(channel, handler),
+    },
+    shell: { openExternal: async (url: string) => void electron.opened.push(url) },
+    Notification: class {
+      static isSupported = () => true
+      readonly listeners = new Map<string, Array<() => void>>()
+      closed = false
+      constructor(readonly options: Made['options']) {
+        electron.made.push(this)
+      }
+      on(event: string, listener: () => void) {
+        this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener])
+      }
+      close() {
+        this.closed = true
+      }
+      show() {
+        electron.shown.push({ title: this.options.title, body: this.options.body })
+      }
+      say(event: 'show' | 'failed') {
+        this.listeners.get(event)?.forEach((listener) => listener())
+      }
+    },
+    powerMonitor: { isOnBatteryPower: () => false, on: () => undefined },
+    powerSaveBlocker: { start: () => 1, stop: () => undefined },
+  }
+})
+
+const PLATFORM = process.platform
+/** As if Althar ran on `platform`. */
+const on = (platform: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value: platform, configurable: true })
 
 afterEach(() => {
   electron.shown.length = 0
   electron.badge.length = 0
+  electron.made.length = 0
+  electron.answers.clear()
+  electron.told.length = 0
+  electron.opened.length = 0
+  electron.focused = null
+  on(PLATFORM)
 })
 
-const attention = () =>
+const attention = ({ mine = true, sound = null as string | null } = {}) =>
   startAttention({
-    preferences: { now: () => ({ ...DEFAULT_PREFERENCES, notifyCalls: true, badge: true }) },
+    preferences: { now: () => ({ ...DEFAULT_PREFERENCES, notifyCalls: true, badge: true, sound }) },
     workspaceOf: () => 'local',
     openThread: vi.fn(),
     openWorkspaceThread: vi.fn(),
     workspaceName: (workspaceId) => (workspaceId === 'home_1' ? 'studio' : undefined),
     working: vi.fn(),
     waiting: vi.fn(),
+    mine: () => mine,
   })
+
+/** What a window asks main on `channel`, from Althar's window. */
+const ask = (channel: string) => electron.answers.get(channel)?.({ sender: { id: 1 } })
 
 type Nudge = Extract<AttentionEvent, { _tag: 'Nudge' }>
 
@@ -95,5 +147,62 @@ describe('what needs the person, outside the window', () => {
     expect(heard.waiting()).toBe(5)
     heard.workspaceGone('home_1')
     expect(electron.badge.at(-1)).toBe(2)
+  })
+})
+
+describe('whether the system shows Althar’s notifications, for Settings', () => {
+  it('is not known on a Mac until a notification says, then each one tells Althar’s windows', () => {
+    on('darwin')
+    const heard = attention()
+    expect(ask('althar:notifications-state')).toEqual({ platform: 'darwin', notifications: 'unknown', settings: true })
+    heard.heard(nudge('Althar needs you'))
+    electron.made.at(-1)?.say('failed')
+    expect(ask('althar:notifications-state')).toEqual({ platform: 'darwin', notifications: 'refused', settings: true })
+    expect(electron.told).toEqual([
+      { channel: 'althar:notifications', args: [{ platform: 'darwin', notifications: 'refused', settings: true }] },
+    ])
+  })
+
+  it('sends a test with the person’s sound, though the window is in front, and hears what became of it', () => {
+    on('darwin')
+    electron.focused = { webContents: { id: 1 } }
+    attention({ sound: 'Glass' })
+    ask('althar:notifications-test')
+    expect(electron.made.map((one) => one.options)).toEqual([
+      { title: 'Notifications are on', body: 'This is how Althar tells you something needs you.', silent: false, sound: 'Glass' },
+    ])
+    electron.made[0]?.say('show')
+    expect(ask('althar:notifications-state')).toMatchObject({ notifications: 'allowed' })
+    // A second test takes the first one's place.
+    ask('althar:notifications-test')
+    expect(electron.made[0]?.closed).toBe(true)
+    expect(electron.made).toHaveLength(2)
+  })
+
+  it('opens the system’s notification settings, and forgets what was heard, which may change there', async () => {
+    on('darwin')
+    attention()
+    ask('althar:notifications-test')
+    electron.made[0]?.say('failed')
+    expect(await ask('althar:notifications-settings')).toBe(true)
+    expect(electron.opened).toEqual(['x-apple.systempreferences:com.apple.preference.notifications'])
+    expect(ask('althar:notifications-state')).toMatchObject({ notifications: 'unknown' })
+  })
+
+  it('has no settings to open on Linux', async () => {
+    on('linux')
+    attention()
+    expect(ask('althar:notifications-state')).toEqual({ platform: 'linux', notifications: 'unknown', settings: false })
+    expect(await ask('althar:notifications-settings')).toBe(false)
+    expect(electron.opened).toEqual([])
+  })
+
+  it('sends no test and opens nothing for a page that isn’t Althar’s window', async () => {
+    on('darwin')
+    attention({ mine: false })
+    ask('althar:notifications-test')
+    expect(await ask('althar:notifications-settings')).toBe(false)
+    expect(electron.made).toEqual([])
+    expect(electron.opened).toEqual([])
   })
 })

@@ -262,6 +262,7 @@ const attention = startAttention({
   workspaceName: (workspaceId) => windows.workspaceName(workspaceId),
   working: (now) => updates.working(now),
   waiting: (count) => edge.waiting(count),
+  mine: (contents) => windows.mine(contents),
 })
 
 /* Anonymous usage data from this launch, while the person's switch is on (diagnostics/usage.ts). */
