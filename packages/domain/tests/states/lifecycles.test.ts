@@ -1,5 +1,6 @@
+import { vectors } from '@althar/testing/vectors'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit } from 'effect'
+import { Effect, Exit, Result } from 'effect'
 
 import {
   attentionRequestLifecycle,
@@ -196,4 +197,79 @@ describe('lifecycles', () => {
       assert.deepStrictEqual([error.lifecycle, error.from, error.to], ['provider session', 'completed', 'active'])
     }),
   )
+})
+
+/*
+ * What the lifecycles answer, kept for the domain's crate in Rust to answer the same
+ * (apps/runtime/crates/domain/tests/lifecycles.rs; docs/plans/native/runtime.md, 4c): each lifecycle's starts and
+ * edges, and for every state, and a state none of them knows (one a newer release wrote), whether it is terminal and
+ * whether a row may be made in it; for every pair of them, `canTransition`, `transition` and what the runtime's `move`
+ * says of the edge. `canTransition`, `isTerminal` and `transition` take only states their lifecycle knows.
+ */
+
+/** A state no lifecycle knows, as one a newer release wrote. */
+const NEWER = 'written_by_a_newer_release'
+/** Whose move or make the refusals name, and the row they move. */
+const BY = 'Runs.started'
+const ID = 'task_0192f0b3c4d57e8f9a0b1c2d3e4f5a6b'
+
+/*
+ * The edge checks of the runtime's `move` and `make` (packages/runtime/src/store/records/records.ts), which this
+ * package can't import, as it sits below the runtime: the same rule, `drawn`, and the same words, `an` and the
+ * refusals `move` and `make` give `forbidden`.
+ */
+const an = (lifecycle: Lifecycle<string>) => `${/^[aeiou]/.test(lifecycle.name) ? 'An' : 'A'} ${lifecycle.name}`
+const drawn = (lifecycle: Lifecycle<string>, from: string, to: string) =>
+  from === to || (Object.hasOwn(lifecycle.edges, from) && canTransition(lifecycle, from, to))
+const moved = (lifecycle: Lifecycle<string>, from: string, to: string) =>
+  drawn(lifecycle, from, to)
+    ? null
+    : `${an(lifecycle)} may not move from ${from} to ${to}, which its lifecycle doesn't draw: by ${BY} (${ID})`
+const made = (lifecycle: Lifecycle<string>, state: string) =>
+  lifecycle.starts.includes(state) ? null : `${an(lifecycle)} may not be made ${state}, where its lifecycle doesn't start: by ${BY}`
+
+const transitioned = (lifecycle: Lifecycle<string>, from: string, to: string) =>
+  Result.match(Effect.runSync(Effect.result(transition(lifecycle, from, to))), {
+    onSuccess: (state) => ({ ok: state }),
+    onFailure: (error) => ({ error: { tag: error._tag, lifecycle: error.lifecycle, from: error.from, to: error.to } }),
+  })
+
+describe('lifecycle vectors', () => {
+  it('keeps what each lifecycle answers, for the crate in Rust', () => {
+    const kept = vectors(new URL('../../../../apps/runtime/crates/domain/tests/vectors/lifecycles.json', import.meta.url))
+    for (const { lifecycle } of lifecycles) {
+      const states = Object.keys(lifecycle.edges)
+      const known = (state: string) => states.includes(state)
+      kept.vector(lifecycle.name, { lifecycle: lifecycle.name }, { starts: lifecycle.starts, edges: Object.entries(lifecycle.edges) })
+      for (const state of [...states, NEWER])
+        kept.vector(
+          `${lifecycle.name}: ${state}`,
+          { lifecycle: lifecycle.name, state },
+          { ...(known(state) ? { isTerminal: isTerminal(lifecycle, state) } : {}), make: made(lifecycle, state) },
+        )
+      for (const from of [...states, NEWER])
+        for (const to of [...states, NEWER])
+          kept.vector(
+            `${lifecycle.name}: ${from} to ${to}`,
+            { lifecycle: lifecycle.name, from, to },
+            {
+              ...(known(from) ? { canTransition: canTransition(lifecycle, from, to), transition: transitioned(lifecycle, from, to) } : {}),
+              move: moved(lifecycle, from, to),
+            },
+          )
+    }
+    kept.kept()
+  })
+
+  it('refuses a move to a state no lifecycle knows, but staying where a row stands', () => {
+    assert.strictEqual(moved(taskLifecycle as Lifecycle<string>, NEWER, NEWER), null)
+    assert.strictEqual(
+      moved(taskLifecycle as Lifecycle<string>, NEWER, 'open'),
+      `A task may not move from ${NEWER} to open, which its lifecycle doesn't draw: by ${BY} (${ID})`,
+    )
+    assert.strictEqual(
+      made(issueDraftLifecycle as Lifecycle<string>, 'filed'),
+      `An issue draft may not be made filed, where its lifecycle doesn't start: by ${BY}`,
+    )
+  })
 })
