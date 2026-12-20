@@ -18,8 +18,17 @@ export const approvalsHandlers = ({ identity, api }: ApiKit) =>
     return {
       BeginApproval: ({ call, payload }) => api(challenges.begin(identity, listener, call, payload)),
       CreateApproverEnrollment: ({ deviceId }) => api(approvers.createEnrollment(identity, deviceId)),
-      EnrollApprover: ({ enrollmentId, publicKey, platform, attestation, signature }) =>
-        api(approvers.enroll(identity, { enrollmentId, publicKey, platform, attestation, signature })),
+      EnrollApprover: ({ enrollmentId, publicKey, platform, attestation, signature, unlock }) =>
+        api(
+          approvers.enroll(identity, {
+            enrollmentId,
+            publicKey,
+            platform,
+            attestation,
+            signature,
+            ...(unlock === undefined ? {} : { unlock }),
+          }),
+        ),
       ConfirmApprover: ({ approverId }) => api(approvers.confirm(approverId)),
       RevokeApprover: ({ approverId }) => api(approvers.revoke(approverId)),
       ListApprovers: () => api(Effect.map(approvers.list, (list) => ({ approvers: list }))),

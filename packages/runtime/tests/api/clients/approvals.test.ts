@@ -25,6 +25,7 @@ import { type AttestationInput, AttestationRefused, AttestationVerifier } from '
 import { ClientIdentities } from '../../../src/api/clients/identities'
 import { Secrets } from '../../../src/connections/secrets'
 import { Instance } from '../../../src/store/instance/instance'
+import { androidChain, appAttestation, clientDataOf, NOW, root } from '../../support/attestations'
 import { fakeAgents, fakeConnectors, ROOMY } from '../../support/support'
 
 /*
@@ -50,6 +51,7 @@ const fakeVerifier = (seen: Array<AttestationInput>) =>
               summary: { verifiedBoot: 'Verified' },
             })
       },
+      freshen: Effect.void,
     }),
   )
 
@@ -119,7 +121,8 @@ const workspace = (attestation?: Layer.Layer<AttestationVerifier>) =>
             readonly platform?: ApproverPlatform
             readonly signer?: KeyObject
             readonly publicKey?: string
-            readonly attestation?: string
+            readonly attestation?: string | ReadonlyArray<string>
+            readonly unlock?: 'biometric' | 'passcode'
           } = {},
         ) => {
           const platform = options.platform ?? 'android'
@@ -140,8 +143,9 @@ const workspace = (attestation?: Layer.Layer<AttestationVerifier>) =>
             enrollmentId: enrollment.enrollmentId,
             publicKey,
             platform,
-            attestation: [options.attestation ?? 'chain'],
+            attestation: typeof options.attestation === 'string' ? [options.attestation] : (options.attestation ?? ['chain']),
             signature,
+            ...(options.unlock === undefined ? {} : { unlock: options.unlock }),
           })
         }
         /** Turned on for approvals: enrolled from a code the window made, and confirmed there. */
@@ -181,8 +185,8 @@ describe("a phone's approval key", () => {
         const enrolled = yield* pixel.enrolling(enrollment)
         assert.deepInclude(enrolled, { deviceId: pixel.deviceId, platform: 'android', protection: 'strongbox', unlock: 'biometric' })
         assert.isNull(enrolled.confirmedAt)
-        // The verifier was given the enrollment's nonce, Android's attestation challenge, and what the new key signed.
-        assert.strictEqual(seen[0]?.challenge.nonce, enrollment.nonce)
+        // The verifier was given the enrollment's nonce, which both platforms' attestations are made over, and the new key.
+        assert.strictEqual(seen[0]?.nonce, enrollment.nonce)
         assert.strictEqual(seen[0]?.publicKey, pixel.key.publicKey)
         assert.deepStrictEqual((yield* pixel.api.GetOwnApprover({})).approver, enrolled)
         // Enrolled but not confirmed, it approves nothing; and only the owner's own lists the workspace's approvers.
@@ -257,10 +261,10 @@ describe("a phone's approval key", () => {
     ),
   )
 
-  it.effect('is enrolled by no workspace that can’t verify an attestation yet', () =>
+  it.effect('is enrolled by no workspace that can’t verify an attestation', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { window, phone } = yield* workspace()
+        const { window, phone } = yield* workspace(AttestationVerifier.unavailable)
         const pixel = yield* phone('Pixel')
         assert.strictEqual(
           yield* reasonOf(pixel.enrolling(yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId }))),
@@ -320,6 +324,41 @@ describe("a phone's approval key", () => {
         yield* tells(iphone.deviceId, iphone.approving)
         yield* tells(iphone.deviceId, iphone.api.RevokeOwnApprover({ commandId: commandId() }))
         yield* tells(pixel.deviceId, window.RevokeConnectionDevice({ commandId: commandId(), deviceId: pixel.deviceId }))
+      }),
+    ),
+  )
+
+  it.effect('is enrolled by the attestation each platform makes, checked to its roots', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW)
+        const googles = root('Test attestation root')
+        const apples = root('Test App Attestation Root')
+        const { window, phone } = yield* workspace(AttestationVerifier.phones({ roots: { android: [googles.der], apple: apples.der } }))
+        const pixel = yield* phone('Pixel')
+        const enrollment = yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId })
+        const { chain } = androidChain({
+          key: Buffer.from(pixel.key.publicKey, 'base64url'),
+          described: { challenge: Buffer.from(enrollment.nonce, 'base64url'), securityLevel: 1, authType: 1 },
+          root: googles,
+        })
+        // The phone's word on what unlocks its key counts for nothing on Android: the chain says the screen lock does.
+        const enrolled = yield* pixel.enrolling(enrollment, { attestation: chain, unlock: 'biometric' })
+        assert.deepInclude(enrolled, { platform: 'android', protection: 'tee', unlock: 'passcode' })
+        const iphone = yield* phone('iPhone')
+        const asked = yield* window.CreateApproverEnrollment({ deviceId: iphone.deviceId })
+        const attested = appAttestation({ clientDataHash: clientDataOf(iphone.key.publicKey, asked.nonce), root: apples })
+        const enrolledToo = yield* iphone.enrolling(asked, { platform: 'ios', attestation: attested.attestation, unlock: 'biometric' })
+        assert.deepInclude(enrolledToo, { platform: 'ios', protection: 'secure_enclave', unlock: 'biometric' })
+        // A chain made for another enrollment is refused, as is one to another root.
+        const again = yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId })
+        assert.strictEqual(yield* reasonOf(pixel.enrolling(again, { attestation: chain })), 'ApproverRefused:attestation')
+        const other = androidChain({
+          key: Buffer.from(pixel.key.publicKey, 'base64url'),
+          described: { challenge: Buffer.from(enrollment.nonce, 'base64url') },
+        })
+        const last = yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId })
+        assert.strictEqual(yield* reasonOf(pixel.enrolling(last, { attestation: other.chain })), 'ApproverRefused:attestation')
       }),
     ),
   )

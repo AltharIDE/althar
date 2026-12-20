@@ -54,7 +54,10 @@ const connected = Effect.gen(function* () {
       checksAppear: Duration.zero,
       attestation: Layer.succeed(
         AttestationVerifier,
-        AttestationVerifier.of({ verify: () => Effect.succeed({ protection: 'secure_enclave', unlock: 'biometric', summary: {} }) }),
+        AttestationVerifier.of({
+          verify: () => Effect.succeed({ protection: 'secure_enclave', unlock: 'biometric', summary: {} }),
+          freshen: Effect.void,
+        }),
       ),
     }),
   )

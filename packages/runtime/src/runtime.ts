@@ -92,7 +92,7 @@ import { ApiCommands } from './api/clients/apiCommands'
 import { ClientIdentities } from './api/clients/identities'
 import { ApprovalChallenges } from './api/clients/approvalChallenges'
 import { Approvers } from './api/clients/approvers'
-import { AttestationVerifier } from './api/clients/attestation'
+import { type AttestationOptions, AttestationVerifier } from './api/clients/attestation'
 import { RefuseForbidden } from './store/records/records'
 
 export interface RuntimeLayerOptions extends RuntimeOptions {
@@ -110,7 +110,12 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
   readonly secrets?: Layer.Layer<Secrets>
   /** The code hosts and trackers it connects to: theirs, over the network, unless a test gives fakes. */
   readonly connectors?: Layer.Layer<Connectors>
-  /** What checks a phone's approval key as it is enrolled (ADR-119): none yet, so none is enrolled, unless a test gives one. */
+  /**
+   * What a phone's approval key is taken with as it is enrolled (ADR-119): Althar's app, as each platform's attestation
+   * names it, development builds only where the workspace runs as development, and how Google's revocation list is read.
+   */
+  readonly approvals?: AttestationOptions
+  /** What checks a phone's approval key as it is enrolled: Android's and Apple's attestations, unless a test gives its own. */
   readonly attestation?: Layer.Layer<AttestationVerifier>
   /**
    * Where the person's own agents are looked for: their PATH and the usual places, unless a test gives its own, as the
@@ -180,7 +185,7 @@ export const layer = (options: RuntimeLayerOptions) => {
               RelayReaches.layer,
               ApprovalChallenges.layer.pipe(
                 Layer.provideMerge(Approvers.layer),
-                Layer.provideMerge(options.attestation ?? AttestationVerifier.unavailable),
+                Layer.provideMerge(options.attestation ?? AttestationVerifier.phones(options.approvals)),
               ),
             ).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),

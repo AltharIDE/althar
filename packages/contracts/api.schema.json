@@ -34758,6 +34758,10 @@
           },
           "signature": {
             "$ref": "#/$defs/ApprovalSignature"
+          },
+          "unlock": {
+            "enum": ["biometric", "passcode"],
+            "type": "string"
           }
         },
         "required": ["commandId", "enrollmentId", "publicKey", "platform", "attestation", "signature"],
