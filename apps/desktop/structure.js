@@ -59,6 +59,11 @@ export const structure = {
       purpose: 'The window: its entries and router at the root, the data layer in data/, a folder for each feature, and shared/',
     },
     { path: 'runtime', purpose: 'The runtime, started through its Host port in its utility process and serving each window’s port' },
+    {
+      path: 'runtime/parent',
+      purpose:
+        "What started the runtime and keeps it: Electron's main over the parent port, or the native app over one pipe carrying its windows' connections too",
+    },
     { path: 'speech', purpose: "Dictation's speech process" },
     {
       path: 'connection',
