@@ -1240,22 +1240,31 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     effort: string | undefined,
     /** Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. */
     stopped: () => boolean = () => false,
+    /** Its start's call-off, where the start holds one for longer than its connection (`startCall`); else one of its own. */
+    given?: Deferred.Deferred<void>,
   ) =>
+    given !== undefined
+      ? connecting(thread, sessionId, entry, account, model, effort, stopped, given)
+      : Effect.flatMap(startCall(thread.threadId, stopped), ({ calledOff, done }) =>
+          connecting(thread, sessionId, entry, account, model, effort, stopped, calledOff).pipe(Effect.ensuring(Effect.sync(done))),
+        )
+
+  /**
+   * A start on a thread that its stop calls off from now, whatever it is waiting on (`callOffWaits`), until `done`: one stopped
+   * already, at once.
+   */
+  const startCall = (threadId: string, stopped: () => boolean) =>
     Effect.gen(function* () {
-      // Called off by its thread's stop from here, whatever it is waiting on (`callOffWaits`); one counted already, at once.
       const calledOff = yield* Deferred.make<void>()
-      const calls = startCalls.get(thread.threadId) ?? new Set()
+      const calls = startCalls.get(threadId) ?? new Set()
       calls.add(calledOff)
-      startCalls.set(thread.threadId, calls)
+      startCalls.set(threadId, calls)
       if (stopped()) yield* Deferred.succeed(calledOff, undefined)
-      return yield* connecting(thread, sessionId, entry, account, model, effort, stopped, calledOff).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            calls.delete(calledOff)
-            if (calls.size === 0 && startCalls.get(thread.threadId) === calls) startCalls.delete(thread.threadId)
-          }),
-        ),
-      )
+      const done = () => {
+        calls.delete(calledOff)
+        if (calls.size === 0 && startCalls.get(threadId) === calls) startCalls.delete(threadId)
+      }
+      return { calledOff, done }
     })
 
   /** A start, its retries included, which its thread's stop calls off as it goes (`calledOff`). */
@@ -1278,7 +1287,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             yield* Effect.logInfo('Downloading the agent’s own program, at its first use').pipe(
               Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
             )
-            const brought = yield* Effect.exit(install(entry.definition))
+            // A stop doesn't wait for the download: what it fetched so far is cleared away, and the try below is called off.
+            const brought = yield* Effect.exit(
+              Effect.raceFirst(install(entry.definition), Effect.andThen(Deferred.await(calledOff), Effect.succeed(false))),
+            )
             if (brought._tag === 'Failure')
               yield* Effect.logWarning('The agent’s own program couldn’t be downloaded', brought.cause).pipe(
                 Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
@@ -1297,7 +1309,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           )
           // Looked for again every so often, for a bounded while; then started either way, and said as it stands.
           const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))
-          for (let tried = 0; tried < tries && check() !== undefined; tried++) yield* Effect.sleep(every)
+          for (let tried = 0; tried < tries && check() !== undefined && !(yield* Deferred.isDone(calledOff)); tried++)
+            yield* Effect.raceFirst(Effect.sleep(every), Deferred.await(calledOff))
           return yield* connectOnce(thread, sessionId, entry, account, model, effort, false, undefined, calledOff).pipe(
             Effect.catchTags({ StartAgain: (again) => Effect.die(again), ProgramArriving: (again) => Effect.die(again) }),
           )
@@ -1463,9 +1476,20 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
    * `adopt` is told of the session as it takes the thread, before anything else can reach it: a switch gives it the lead the
    * person picked while it started, so its first turn runs on that.
    */
-  const activate = (connected: Connected, brief: Brief, blockedInputs?: ReadonlySet<string>, adopt?: (running: Running) => void) => {
+  /**
+   * `calledOff` says whether its thread's stop called the start off meanwhile: so stopped before it is recorded as active, it
+   * never takes the thread; after, its first turn isn't woken, for its start to stop it.
+   */
+  const activate = (
+    connected: Connected,
+    brief: Brief,
+    blockedInputs?: ReadonlySet<string>,
+    adopt?: (running: Running) => void,
+    calledOff: () => boolean = () => false,
+  ) => {
     // Once it is supervised, ending it is supervise's: before, a failure lets it go here.
     let supervised = false
+    const stoppedFirst = new SessionFailed({ agentId: connected.entry.definition.id, reason: STOPPED_STARTING, summary: STOPPED_STARTING })
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
@@ -1478,6 +1502,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const asideNow = thread.role === 'task' ? yield* dependencies.asideState(thread.taskId) : { aside: false, unsaid: false }
       yield* sql.withTransaction(
         Effect.gen(function* () {
+          if (calledOff()) return yield* stoppedFirst
           const revision = yield* moveSession(sessionId, 'active', {
             externalSessionId: agent.sessionId,
             model: optionValue(options, definition.options.model),
@@ -1627,7 +1652,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         agentId: definition.id,
         ...(model === null ? {} : { model }),
       })
-      yield* Queue.offer(running.wake, undefined)
+      if (!calledOff()) yield* Queue.offer(running.wake, undefined)
       return sessionId
     }).pipe(
       Effect.onError((cause) =>
@@ -1705,5 +1730,5 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, stopRunning }
+  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning }
 }

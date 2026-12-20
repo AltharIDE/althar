@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Option } from 'effect'
+import { Cause, Duration, Effect, Exit, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Coordinator } from '../../src/coordinator/coordinator'
+import { SessionFailed } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
@@ -190,4 +191,53 @@ describe('an agent that says nothing of itself as it starts', () => {
       assert.isNotEmpty(String(said[0]?.content.text))
     }).pipe(Effect.provide(runtime(':memory:', { bare: true }))),
   )
+})
+
+describe('a lead stopped as its brief is written', () => {
+  it.live('answers the stop at once, without waiting for the brief, and never takes the thread', () => {
+    // A brief reads git in the task's folder; git asks the repository's fsmonitor first, which here waits for the test.
+    const held = realpathSync(mkdtempSync(join(tmpdir(), 'althar-brief-held-')))
+    const monitor = join(held, 'monitor.sh')
+    writeFileSync(monitor, `#!/bin/sh\ntouch '${held}/reached'\nwhile [ ! -e '${held}/go' ]; do sleep 0.05; done\nexit 1\n`, {
+      mode: 0o755,
+    })
+    const reached = Effect.sync(() => existsSync(join(held, 'reached')))
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      // Its project's repository, whose config its task's worktree shares.
+      const path = repository()
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path })
+      const created = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Hold its brief' }),
+        projectId: project.projectId,
+        title: 'Hold its brief',
+      })
+      const threadId = created.threadId
+      git(path, 'config', 'core.fsmonitor', monitor)
+      const starting = yield* Effect.forkChild(sessions.start({ threadId, agentId: 'codex' }))
+      yield* until(reached, (yes) => yes, 'its brief to read git')
+      // Its agent started (said in the log as it is), and its brief is being written, which waits.
+      assert.deepEqual(
+        (yield* sessionsOn(threadId)).map((one) => one.state),
+        ['starting'],
+      )
+
+      const stopped = yield* sessions.stop(threadId).pipe(Effect.timeoutOption(Duration.seconds(5)))
+      assert.isTrue(Option.isSome(stopped), 'The stop waited for the brief.')
+      // The brief let go after the stop answered: the start fails as stopped, and nothing took the thread.
+      writeFileSync(join(held, 'go'), '')
+      const started = yield* Fiber.await(starting)
+      git(path, 'config', '--unset', 'core.fsmonitor')
+      const failure = Exit.isFailure(started) ? Option.getOrUndefined(Cause.findErrorOption(started.cause)) : undefined
+      assert.instanceOf(failure, SessionFailed)
+      assert.strictEqual((failure as SessionFailed).reason, 'Stopped before it started.')
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+      assert.isEmpty(yield* prompts(threadId))
+      assert.deepEqual(
+        (yield* sessionsOn(threadId)).map((one) => one.state),
+        ['failed'],
+      )
+    }).pipe(Effect.ensuring(Effect.sync(() => writeFileSync(join(held, 'go'), ''))), Effect.provide(runtime()))
+  })
 })
