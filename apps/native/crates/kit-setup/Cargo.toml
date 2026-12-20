@@ -16,12 +16,27 @@ jiff.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+# The kit's test harness (`althar_kit::primitives::harness`): a window, presses and the accessibility tree.
+althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
 
 [features]
-# A module still being written, behind its porter's own switch, so the crate everyone else builds keeps compiling
-# (crates/kit/PORTING.md, "Rules"): taken off each module once it compiles, and nothing is ever left behind one.
+# The first half's modules while they're being written, each behind its own switch until it compiles and passes clippy
+# (crates/kit/PORTING.md, "Rules"); the switches come off as each is done.
+wip-accounts = []
+wip-agent-catalog = []
+wip-computers = []
+wip-connect-card = []
+wip-control-center = []
+wip-other-tools = []
+wip-phones = []
+wip-preferences = []
+wip-project-setup = []
+wip-relay = []
+wip-runnables = []
+wip-tool-tiles = []
+# The second half's modules while they're being written, a switch for each porter's group of them.
 wip-frame = []
 wip-agents = []
 wip-previews = []

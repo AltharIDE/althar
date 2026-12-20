@@ -19,8 +19,9 @@ mod file_chips;
 mod fold;
 mod form_row;
 mod handlers;
-#[cfg(test)]
-mod harness;
+// The primitives' test harness, for the areas' tests too (`--features test-support`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod harness;
 mod heading;
 mod hover_card;
 mod icon_button;
