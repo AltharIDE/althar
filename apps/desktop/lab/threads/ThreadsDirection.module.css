@@ -1,0 +1,247 @@
+/* The list: one column the conversation's width, down the middle of the view. */
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.column {
+  width: min(680px, 100% - 48px);
+  margin: 0 auto;
+  padding: 28px 0 64px;
+}
+.start {
+  margin-bottom: 28px;
+}
+
+.group + .group {
+  margin-top: 22px;
+}
+.groupName,
+.fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.fold {
+  height: 26px;
+  border-radius: 7px;
+  padding: 0 8px;
+  margin-left: 2px;
+}
+.fold:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
+.count {
+  font-weight: 400;
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'mark title age'
+    '. gist gist'
+    '. chips chips';
+  column-gap: 10px;
+  row-gap: 3px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px 10px 10px;
+}
+/* the row's own button, stretched under what it holds: a task it started opens from its chip */
+.rowButton {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r);
+}
+.rowButton:hover {
+  background: var(--hover-paper);
+}
+.row > :nth-child(2) {
+  grid-area: mark;
+}
+.row > :nth-child(2),
+.title,
+.age,
+.gist,
+.chips {
+  position: relative;
+  pointer-events: none;
+}
+.chips button {
+  pointer-events: auto;
+}
+.title {
+  grid-area: title;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.age {
+  grid-area: age;
+  font-size: 11.5px;
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+.row:hover .age {
+  visibility: hidden;
+}
+.gist {
+  grid-area: gist;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+}
+.chips {
+  grid-area: chips;
+  margin-top: 3px;
+}
+.row[data-standing='resting'] .title {
+  color: var(--t-2);
+  font-weight: 400;
+}
+/* a row's own action, at its end on hover */
+.hover {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.row:hover .hover,
+.row:focus-within .hover {
+  opacity: 1;
+}
+
+/* A thread open: its bar, where it's at, its conversation. */
+.open {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.barGap {
+  flex: 1;
+}
+.where {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: min(680px, 100% - 48px);
+  margin: 12px auto 0;
+  padding: 9px 12px;
+  border-radius: var(--r);
+  background: var(--n-1);
+  box-shadow: 0 0 0 1px var(--line);
+  text-align: left;
+  font-size: 12.5px;
+}
+.where:hover {
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.whereName {
+  flex: none;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.whereText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.whereText[data-open] {
+  white-space: normal;
+}
+.whereKept {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--t-4);
+}
+.whereMore {
+  width: min(680px, 100% - 48px);
+  margin: 0 auto;
+  padding: 8px 12px 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.whereMore p {
+  margin: 0 0 4px;
+}
+.whereLabel {
+  display: inline-block;
+  min-width: 64px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+
+/* none yet */
+.empty {
+  padding: 36px 12px 0;
+  text-align: center;
+}
+.emptyTitle {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.emptyText {
+  max-width: 440px;
+  margin: 0 auto 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t-3);
+}
+.seeds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.seed {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--n-1);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.seed:hover {
+  color: var(--t-1);
+  box-shadow: 0 0 0 1px var(--line-3);
+}

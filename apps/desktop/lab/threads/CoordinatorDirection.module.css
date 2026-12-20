@@ -1,0 +1,86 @@
+/* The pane where the board is: the board of threads, or the one open. */
+.pane {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.open {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* a thread on the board: its name and last word, where it's at, what it has under way */
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'title age'
+    'gist gist'
+    'chips chips';
+  gap: 4px 8px;
+  padding: 11px 12px;
+  border-radius: var(--r);
+  background: var(--n-1);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+}
+.card[data-standing='resting'] {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.cardButton {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r);
+}
+.cardButton:hover {
+  background: var(--hover-faint);
+}
+.title,
+.age,
+.gist,
+.chips {
+  position: relative;
+  pointer-events: none;
+}
+.chips button {
+  pointer-events: auto;
+}
+.title {
+  grid-area: title;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.age {
+  grid-area: age;
+  font-size: 11.5px;
+  color: var(--t-4);
+}
+.gist {
+  grid-area: gist;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.chips {
+  grid-area: chips;
+  margin-top: 4px;
+}

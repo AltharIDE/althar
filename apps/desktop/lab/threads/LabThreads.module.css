@@ -1,0 +1,7 @@
+/* The view: the project's whole width and height under its header. */
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
