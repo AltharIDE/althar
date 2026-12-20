@@ -282,7 +282,19 @@ export const QueueTakeOutUnclaimed: Story = {
   },
 }
 
-/** MCP servers a worker doesn't have: a quiet info line, said once, naming the worker as Settings › Computers does. */
+/**
+ * MCP servers a lead started without on its worker: a quiet info line, said once, naming the worker as Settings › Computers
+ * does, and why for each.
+ */
 export const MissingMcpOnWorker: Story = {
-  args: { children: '3 of its MCP servers aren’t on hermes-box.', details: 'playwright, site-browser, node_repl' },
+  args: {
+    children:
+      '3 of its MCP servers aren’t on hermes-box. playwright starts docker, which isn’t installed on hermes-box. hermes-box is ' +
+      'still getting uvx ready for site-browser. linear can’t be reached from hermes-box.',
+  },
+}
+
+/** One MCP server a lead started without on its worker, on an older release. */
+export const MissingMcpOnOlderWorker: Story = {
+  args: { children: 'playwright isn’t on hermes-box. Update hermes-box to give its leads playwright.' },
 }

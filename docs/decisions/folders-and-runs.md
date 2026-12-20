@@ -275,6 +275,27 @@ first lead in a repository works it out, and Althar replays it.
   (`bun install --frozen-lockfile`, `pnpm` and `yarn` alike, `npm ci`), which
   never changes the lockfile. A setup line kept earlier with
   `set_run_command` is still read, after a recorded one.
+- **What it takes from the person's checkout is a clone where the disk can
+  make one** (APFS on a Mac, Btrfs or XFS on Linux): it takes no room until
+  one side changes it, and a big folder copies in moments. Where the disk
+  can't, a file is copied byte by byte, as before. Before an install (the
+  lockfile's, or a recorded setup's commands), where the task's lockfile is
+  the checkout's byte for byte, the packages the checkout has installed are
+  cloned into the task's folder first: the `node_modules` beside the
+  lockfile, and beside each workspace its package.json names. The install
+  runs over them all the same, finds what it would install there already,
+  and checks it, so it finishes at once. Only where the disk clones, since a
+  copy of the packages for every task would fill it; where the lockfiles
+  differ, or the task's folder is the checkout (Local), it installs as
+  before. Not before `npm ci`, which removes `node_modules` first, nor a line
+  kept with `set_run_command`, which skips its install where `node_modules`
+  is there, so nothing would check the clone; never a Python environment
+  (`.venv`), whose scripts name the folder it was made in. Node can't ask
+  Windows for a clone, so there files are copied as Windows copies them and
+  no packages are cloned; a worker has no checkout of the person's, so its
+  setup runs as before. The thread's line says what was cloned and what was
+  copied as soon as it is ("Installing dependencies in kestrel… · cloned
+  node_modules and .env from your checkout"), so a slow start says why.
 - **A setup that fails never holds the task up.** The lead starts, told what
   failed and the end of what it printed, and is asked to get the folder ready
   and record the setup that works, which replaces the old one, unless the
@@ -302,8 +323,16 @@ first lead in a repository works it out, and Althar replays it.
   code 1, so what its setup started may still be running."), what it printed
   folded under it, and the folder goes all the same. One that went through
   says nothing. Never in a folder nothing set up (an aside's), another
-  tool's, or the person's checkout; on a worker it is kept with the worker's
-  setup but not run yet, as a run's folder there is its own. A teardown
+  tool's, or the person's checkout. On a worker that keeps each task's
+  folder, the worker runs it, as it lets the folder go: each start there
+  carries the teardown recorded then (the one a lead recorded on a worker,
+  else the repository's), which the worker keeps beside the folder, out of
+  reach of the agents at work in it, and runs as this computer does, for two
+  minutes at most, before the folder goes. One that didn't go through is said
+  in the task's thread the same way, naming the worker ("kestrel-api's
+  teardown on Hermes failed with exit code 1, so what its setup started there
+  may still be running."). An older worker, and a run's own folder there,
+  close without one. A teardown
   that reaches past this computer (`terraform destroy`, `kubectl delete`, a
   publish) is refused as it is recorded: those always ask
   ([what agents may do](what-agents-may-do.md)).
@@ -312,8 +341,10 @@ first lead in a repository works it out, and Althar replays it.
   agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
   and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
   one repository, and the person's own checkout, which Compose names after
-  its folder, never take each other's containers. A Local task, and a
-  worker's folder, which is named for its run, are left as they are.
+  its folder, never take each other's containers. A Local task, and a run's
+  own folder on a worker, are left as they are. A task's folder a worker
+  keeps names its stack after the folder's ID there (`ws_…`), unique on the
+  worker, for its setup, agent, commands, terminals and teardown alike.
 - **The person can see and change it** in the project's settings, under
   Running, "Setup and teardown": a tab per repository, its commands, the
   files copied and its teardown ("Teardown, as each task's folder goes",
@@ -589,6 +620,26 @@ Where a run answers is read from the first local address it prints. One that
 answers nowhere (an app's window, a watcher) is taken as starting for ten
 seconds, then as running with no address.
 
+**A run that stopped comes back in one press.** No run outlives Althar, so
+once it restarts a prototype's link in its lead's message, or its page beside
+the conversation, points at nothing. Althar knows the run by its own record,
+never a port probed: the conversation's runs and its thread's run cards, by
+the port it answered at on this computer (not a branch's or a pull request's
+run, which fetches afresh). The link pressed opens the page beside the
+conversation and runs it again where it ran, with no agent, its card in the
+thread; the page that doesn't answer says "This run has stopped, so
+localhost:5173 doesn't answer." with Run again, as a worker's run already
+did; and `p` brings back the task's last run. From the press the page says
+"Starting the run again…", then goes on to the new run at the path, query and
+fragment it was at, so a prototype's direction picked in its address comes
+back, and one in the page's storage too where the run gets its port back.
+Where it can't (refused, or ended before it answered) the page says "The run
+didn't start again." and a task's offers Ask the lead to start it, which
+sends the lead as the person's message "The page at localhost:5173 has
+stopped. Start it again and send me its link."; a page on this computer that
+none of the conversation's runs answered at, one the lead served some other
+way, offers it beside Reload. Model usage is spent only on that press.
+
 ### Terminals
 
 The person's own shell, in a pseudo-terminal, as an editor's terminal is:
@@ -809,3 +860,6 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
+- 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
+- 19 Dec 2026: a task's folder takes what its setup copies from the person's checkout as a clone where the disk can make one, and, where its lockfile is the checkout's, starts from a clone of the checkout's installed packages, which its install then only checks (DEV-349): in a large repository the copy and the full install held the lead up, and every task's folder kept its own copy of the packages.
+- 19 Dec 2026: a run that stopped, as a prototype's is once Althar restarts, comes back in one press of its link or its page's Run again, with no agent, the page going back where it was on it; where Althar can't run it, the page asks the lead to, on the person's press ([Where runs show](#where-runs-show), DEV-190).

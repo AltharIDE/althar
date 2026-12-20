@@ -4,7 +4,7 @@ import { mkdtemp, open, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { sendSizeWords, sizeOfBytes, type WorkerBytes } from '@althar/worker-protocol/agent-runs'
+import { MOST_HELD, sendSizeWords, sizeOfBytes, type WorkerBytes } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
 import { GitFailed } from '../../kit/errors/errors'
@@ -451,6 +451,38 @@ export const verifyWorkerIndex = (worktree: string, base: string, index: { reado
   )
 
 /**
+ * The commits the workspace holds with all their history, which a worker's checkpoint leaves out of what it sends (`holds`
+ * in the worker protocol): the project's main as each remote names it first, which a task far behind it merges in, then the
+ * heads of its branches and remote-tracking branches, the latest first. None from a shallow repository, whose history isn't
+ * all here, or where they can't be read: the worker then sends all it has since its base.
+ */
+export const heldCommits = (worktree: string) =>
+  Effect.gen(function* () {
+    if ((yield* git(worktree, 'rev-parse', '--is-shallow-repository')) !== 'false') return []
+    // First, so that a repository of many branches newer than its main still names it.
+    const mains = yield* git(worktree, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/*/HEAD')
+    const latest = yield* git(
+      worktree,
+      'for-each-ref',
+      '--sort=-committerdate',
+      `--count=${MOST_HELD}`,
+      '--format=%(objectname)',
+      'refs/remotes/',
+      'refs/heads/',
+    )
+    return [...new Set(`${mains}\n${latest}`.split('\n').filter((commit) => commit !== ''))].slice(0, MOST_HELD)
+  }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+
+/** What a worker sent of its changes since a base: its tree and head, its patch and the commits the workspace lacked. */
+interface WorkerSent extends WorkerGitState {
+  readonly patch: WorkerBytes
+  /** None where its head is the base's, or a commit the workspace holds already (`heldCommits`). */
+  readonly commits: WorkerBytes
+  /** Its patch is against its head's tree, not the base's, as a worker sends it once its head is new. */
+  readonly fromHead?: boolean
+}
+
+/**
  * Land the worker's changes on the exact tree and commit the workspace last sent or received, all of them or none: what the
  * workspace ignores and the worker sent (a task's canvases, the person's own ignores) is taken as the worker has it, and
  * left out of the workspace's own tree. The workspace's tree after, to check it against next time. `landing` hears once every
@@ -460,10 +492,7 @@ export const verifyWorkerIndex = (worktree: string, base: string, index: { reado
 export const acceptWorkerPatch = (
   worktree: string,
   base: WorkerGitState,
-  incoming: WorkerGitState & {
-    readonly patch: WorkerBytes
-    readonly commits: WorkerBytes
-  },
+  incoming: WorkerSent,
   ownsRun?: () => boolean,
   landing?: () => void,
 ) =>
@@ -483,10 +512,11 @@ export const acceptWorkerPatch = (
         )
       const patchSize = sizeOfBytes(incoming.patch)
       const commitsSize = sizeOfBytes(incoming.commits)
-      if (patchSize === 0 && incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
-      if ((incoming.head === base.head) !== (commitsSize === 0))
-        return yield* refuse('The worker’s commit transfer does not match its checkout.')
-      if (patchSize === 0 && commitsSize === 0) return workspaceBase
+      if (incoming.head === base.head && commitsSize > 0) return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      if (incoming.head === base.head && patchSize === 0 && incoming.fromHead !== true) {
+        if (incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
+        return workspaceBase
+      }
       const folder = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => mkdtemp(join(tmpdir(), 'althar-worker-patch-')),
@@ -506,36 +536,22 @@ export const acceptWorkerPatch = (
           },
           catch: () => refuse('Could not save the worker’s changes.'),
         })
+      // Its commits first, into the workspace's objects alone: its patch may be against its head's tree.
+      const from = yield* commitsIn(worktree, base, incoming, received, COMMITS_REF)
+      if (from === undefined) return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      if (patchSize === 0 && incoming.tree !== from) return yield* refuse('The worker reported a new tree without a patch.')
       const patch = patchSize === 0 ? undefined : yield* received('files.diff', incoming.patch)
       if (patch !== undefined) {
         // Verify the proposed tree in a private index before writing any workspace files.
         const projected = yield* untouched(
           worktree,
           Effect.gen(function* () {
-            yield* git(worktree, 'read-tree', base.tree)
+            yield* git(worktree, 'read-tree', from)
             yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--cached', '--whitespace=nowarn', '--', patch)
             return yield* git(worktree, 'write-tree')
           }),
         )
         if (projected !== incoming.tree) return yield* refuse('The worker’s patch does not match its reported checkout.')
-      }
-      if (commitsSize > 0) {
-        const archive = yield* received('commits.bundle', incoming.commits)
-        if ((yield* git(worktree, 'bundle', 'list-heads', archive)) !== incoming.head + ' ' + COMMITS_REF)
-          return yield* refuse('The worker sent a different commit than the one it reported.')
-        yield* gitWithin(
-          APPLY_TIMEOUT_MS,
-          worktree,
-          '-c',
-          'protocol.file.allow=always',
-          'fetch',
-          '--no-write-fetch-head',
-          '--no-tags',
-          '--no-recurse-submodules',
-          archive,
-          COMMITS_REF,
-        )
-        yield* git(worktree, 'merge-base', '--is-ancestor', base.head, incoming.head)
       }
       // What it changed that the workspace ignores: the workspace's own copy of each (a canvas it put there, say) gives way to the
       // worker's, so the patch lands on what it was made from.
@@ -560,7 +576,7 @@ export const acceptWorkerPatch = (
             }),
           )
       }
-      if (patch !== undefined) {
+      if (incoming.tree !== base.tree) {
         // Two of its names that differ only by case can't both be files on a disk that doesn't tell cases apart, as a Mac's:
         // refused before anything is written, saying which, so the worker's work stays whole there until one is renamed.
         const foldsCase = (yield* git(worktree, 'config', '--bool', 'core.ignorecase').pipe(Effect.orElseSucceed(() => 'false'))) === 'true'
@@ -638,6 +654,58 @@ export const acceptWorkerPatch = (
   )
 
 /**
+ * Takes a worker's commits into the workspace's objects, fetched from their bundle as `refspec` says, and says the tree its
+ * patch is against: its head's, where it says so, or the base's. Its head is the base's, or a commit after it, which it
+ * sent or the workspace holds already (`heldCommits`); undefined where it is neither, as a worker that rewrote the history
+ * the workspace had.
+ */
+const commitsIn = (
+  worktree: string,
+  base: WorkerGitState,
+  incoming: WorkerSent,
+  received: (filename: string, bytes: WorkerBytes) => Effect.Effect<string, GitFailed>,
+  refspec: string,
+) =>
+  Effect.gen(function* () {
+    if (sizeOfBytes(incoming.commits) > 0) {
+      const archive = yield* received('commits.bundle', incoming.commits)
+      if ((yield* git(worktree, 'bundle', 'list-heads', archive)) !== incoming.head + ' ' + COMMITS_REF)
+        return yield* failed(worktree, ['bundle'], 'The worker sent a different commit than the one it reported.')
+      yield* gitWithin(
+        APPLY_TIMEOUT_MS,
+        worktree,
+        '-c',
+        'protocol.file.allow=always',
+        'fetch',
+        '--no-write-fetch-head',
+        '--no-tags',
+        '--no-recurse-submodules',
+        archive,
+        refspec,
+      )
+    }
+    if (incoming.head !== base.head) {
+      // None sent: the workspace holds it, on a branch of its own, as `heldCommits` reads them.
+      if (sizeOfBytes(incoming.commits) === 0) {
+        const held = yield* gitOutcome(
+          worktree,
+          'for-each-ref',
+          '--count=1',
+          '--format=%(refname)',
+          '--contains',
+          incoming.head,
+          'refs/remotes/',
+          'refs/heads/',
+        )
+        if (held.code !== 0 || held.stdout === '') return undefined
+      }
+      const after = yield* gitOutcome(worktree, 'merge-base', '--is-ancestor', base.head, incoming.head)
+      if (after.code !== 0) return undefined
+    }
+    return incoming.fromHead === true ? yield* git(worktree, 'rev-parse', '--verify', `${incoming.head}^{tree}`) : base.tree
+  })
+
+/**
  * Whether a worker's changes from tree `from` to tree `to` are in a checkout here, whose tree is `now`: each path they
  * change, but what the workspace ignores, as `to` has it. How far a landing a restart cut short got, told from the checkout
  * itself: an edit here since, or a landing that never began, isn't taken for it.
@@ -657,23 +725,13 @@ export const changesIn = (worktree: string, from: string, to: string, now: strin
  * from where they start: its commits, and on them a commit of its other changes, at `ref`. The checkout stays as it is.
  * Fails where what came doesn't hold together, as `acceptWorkerPatch` checks it.
  */
-export const keepWorkerPatchAside = (
-  worktree: string,
-  base: WorkerGitState,
-  incoming: WorkerGitState & {
-    readonly patch: WorkerBytes
-    readonly commits: WorkerBytes
-  },
-  ref: string,
-) =>
+export const keepWorkerPatchAside = (worktree: string, base: WorkerGitState, incoming: WorkerSent, ref: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const refuse = (reason: string) => failed(worktree, ['update-ref', ref], reason)
       const patchSize = sizeOfBytes(incoming.patch)
       const commitsSize = sizeOfBytes(incoming.commits)
-      if (patchSize === 0 && incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
-      if ((incoming.head === base.head) !== (commitsSize === 0))
-        return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      if (incoming.head === base.head && commitsSize > 0) return yield* refuse('The worker’s commit transfer does not match its checkout.')
       const folder = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => mkdtemp(join(tmpdir(), 'althar-worker-aside-')),
@@ -692,30 +750,16 @@ export const keepWorkerPatchAside = (
               catch: () => refuse('Could not save the worker’s changes.'),
             })
           : Effect.succeed(bytes.file)
-      if (commitsSize > 0) {
-        const archive = yield* received('commits.bundle', incoming.commits)
-        if ((yield* git(worktree, 'bundle', 'list-heads', archive)) !== incoming.head + ' ' + COMMITS_REF)
-          return yield* refuse('The worker sent a different commit than the one it reported.')
-        yield* gitWithin(
-          APPLY_TIMEOUT_MS,
-          worktree,
-          '-c',
-          'protocol.file.allow=always',
-          'fetch',
-          '--no-write-fetch-head',
-          '--no-tags',
-          '--no-recurse-submodules',
-          archive,
-          `+${COMMITS_REF}:${ref}`,
-        )
-      }
+      const from = yield* commitsIn(worktree, base, incoming, received, `+${COMMITS_REF}:${ref}`)
+      if (from === undefined) return yield* refuse('The worker’s commit transfer does not match its checkout.')
+      if (patchSize === 0 && incoming.tree !== from) return yield* refuse('The worker reported a new tree without a patch.')
       if (patchSize > 0) {
         const patch = yield* received('files.diff', incoming.patch)
         // Its tree made in a private index, from where its changes start: nothing of the checkout's own index or files moves.
         const projected = yield* untouched(
           worktree,
           Effect.gen(function* () {
-            yield* git(worktree, 'read-tree', base.tree)
+            yield* git(worktree, 'read-tree', from)
             yield* gitWithin(APPLY_TIMEOUT_MS, worktree, 'apply', '--cached', '--whitespace=nowarn', '--', patch)
             return yield* git(worktree, 'write-tree')
           }),

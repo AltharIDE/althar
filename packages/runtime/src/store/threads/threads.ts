@@ -40,6 +40,7 @@ import { indexThread } from './searchRows'
 import { mcpActOf } from '../tools/mcpActs'
 import { toolCallMoved } from '../tools/toolMoves'
 import { missingMcpKey, missingMcpWords } from '../words/words'
+import type { LeftOut } from '../../agents/tools/workerMcp'
 
 /** How long the words an MCP call posted are kept on its item: what it said, at a glance. */
 const WORDS_KEPT = 600
@@ -1494,16 +1495,17 @@ export const transcript = (
   })
 
 /**
- * Says the MCP servers a worker lacks, once: a quiet line when the set (with the worker) differs from what the thread's
- * last start lacked, and nothing where it is the same. A start that lacks none keeps that too, so a server missing
- * again after it is said again. `workerName` is the worker as Settings › Computers shows it.
+ * Says the MCP servers a lead started without on its worker, each with why, once: a quiet line when the set (with the
+ * worker and each why) differs from what the thread's last start lacked, and nothing where it is the same. A start that
+ * lacks none keeps that too, so a server missing again after it is said again. `workerName` is the worker as Settings ›
+ * Computers shows it.
  */
-export const sayMissingMcp = (place: ItemPlace, workerId: string | null, workerName: string, names: ReadonlyArray<string>) =>
+export const sayMissingMcp = (place: ItemPlace, workerId: string | null, workerName: string, left: ReadonlyArray<LeftOut>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const key = workerId === null ? null : missingMcpKey(workerId, names)
+    const key = workerId === null ? null : missingMcpKey(workerId, left)
     const [row] = yield* sql<{ last: string | null }>`SELECT worker_mcp_missing AS last FROM threads WHERE id = ${place.threadId}`
     if (row === undefined || row.last === key) return
     yield* sql`UPDATE threads SET worker_mcp_missing = ${key} WHERE id = ${place.threadId}`
-    if (key !== null) yield* addItem(place, 'notice', { source: 'runtime', severity: 'info', ...missingMcpWords(workerName, names) })
+    if (key !== null) yield* addItem(place, 'notice', { source: 'runtime', severity: 'info', ...missingMcpWords(workerName, left) })
   })

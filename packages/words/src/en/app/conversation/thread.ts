@@ -4,6 +4,24 @@ import { formats } from '../../../formats'
 
 const { list, number, plural } = formats('en-GB')
 
+/** A setup's line: the repository, whether it ran the setup kept for it, and what it took from the person's checkout. */
+interface SetupShown {
+  readonly kept: boolean
+  readonly repository: string
+  readonly cloned?: ReadonlyArray<string> | undefined
+  readonly copied?: ReadonlyArray<string> | undefined
+}
+
+/** What a setup took from the person's checkout, after its line: " · cloned node_modules and .env from your checkout". */
+const tookFrom = ({ cloned = [], copied = [] }: SetupShown) =>
+  cloned.length === 0 && copied.length === 0
+    ? ''
+    : copied.length === 0
+      ? ` · cloned ${list(cloned)} from your checkout`
+      : cloned.length === 0
+        ? ` · copied ${list(copied)} from your checkout`
+        : ` · cloned ${list(cloned, 'unit')} and copied ${list(copied, 'unit')} from your checkout`
+
 /** A thread's blocks, as they are worked out from its items (shared/thread/thread.ts). */
 const blocksOf = {
   thinking: 'Thinking',
@@ -114,12 +132,16 @@ const threadBlocks = {
     trusting: 'Trusting…',
     trusted: (name: string) => `Trusted. The lead hears what ${name} says from now on.`,
   },
-  /** Althar setting up a repository's worktree: installing the dependencies its lockfile names, or the setup kept for it. */
+  /**
+   * Althar setting up a repository's worktree: installing the dependencies its lockfile names, or the setup kept for it.
+   * As it runs and once it went through, the line goes on to say what it cloned from the person's checkout first (its
+   * installed packages, and files a recorded setup copies) and what it copied byte by byte, where there was any.
+   */
   setup: {
-    running: (setup: { readonly kept: boolean; readonly repository: string }) =>
-      setup.kept ? `Setting up ${setup.repository}…` : `Installing dependencies in ${setup.repository}…`,
-    done: (setup: { readonly kept: boolean; readonly repository: string }) =>
-      setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`,
+    running: (setup: SetupShown) =>
+      `${setup.kept ? `Setting up ${setup.repository}…` : `Installing dependencies in ${setup.repository}…`}${tookFrom(setup)}`,
+    done: (setup: SetupShown) =>
+      `${setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`}${tookFrom(setup)}`,
     failed: (setup: { readonly kept: boolean; readonly repository: string }) =>
       `${setup.kept ? `Couldn’t set up ${setup.repository}` : `Couldn’t install dependencies in ${setup.repository}`}.`,
     stopped: (setup: { readonly repository: string }) => `Setting up ${setup.repository} stopped when Althar quit.`,

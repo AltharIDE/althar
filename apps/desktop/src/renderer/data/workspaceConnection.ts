@@ -12,7 +12,8 @@ import type { Host } from './Services'
  */
 export const hostForWorkspace = (host: Host, state: WorkspaceState): Host => {
   if (state.current.kind === 'local') return host
-  const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
+  // A folder in a distro is this PC's to offer: a window on another workspace has none of its folders.
+  const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, wslFolder: _wslFolder, ...native } = host
   const unavailable = () => Promise.reject(new Error(words.app.shared.workspaceConnection.unavailable))
   return {
     ...native,

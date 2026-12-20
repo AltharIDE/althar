@@ -39,6 +39,11 @@ export interface ContractSubject {
   readonly prompts: { readonly short: string; readonly long: string; readonly command: string; readonly question: string }
   /** How it asks the person something: in a form Althar answers, or in its own words, as a reply. */
   readonly asks: 'form' | 'words'
+  /**
+   * Where it steers (the registry's `strategy.steers`): a prompt whose turn goes on until told otherwise, words to steer
+   * into it, and a word its answer to them says.
+   */
+  readonly steers?: { readonly prompt: string; readonly words: string; readonly answer: string }
 }
 
 export type Decide = (request: PermissionRequest) => Effect.Effect<PermissionDecision>
@@ -143,6 +148,39 @@ export const contract = (subject: ContractSubject) =>
         }),
       ),
     )
+
+    it.live('steers no turn where none runs, leaving the words to be said in a prompt', () =>
+      withConnection(subject, (connection) =>
+        Effect.gen(function* () {
+          const session = yield* sessionIn(subject, connection)
+          assert.isFalse(yield* session.steer(subject.prompts.short))
+        }),
+      ),
+    )
+
+    const steers = subject.steers
+    if (steers !== undefined)
+      it.live('takes words steered into a turn without stopping it, and answers them before the turn ends', () =>
+        withConnection(subject, (connection) =>
+          Effect.gen(function* () {
+            assert.isTrue(connection.info.steering, 'the agent doesn’t say it steers')
+            const session = yield* sessionIn(subject, connection)
+            const spoke = yield* Deferred.make<void>()
+            const turn = yield* Effect.forkChild(
+              Stream.runCollect(
+                session
+                  .prompt(steers.prompt)
+                  .pipe(Stream.tap((event) => (event._tag === 'AgentMessage' ? Deferred.succeed(spoke, undefined) : Effect.void))),
+              ),
+            )
+            yield* Deferred.await(spoke)
+            assert.isTrue(yield* session.steer(steers.words), 'the agent didn’t take the words')
+            const events = yield* Fiber.join(turn)
+            assert.strictEqual(stopReason(events), 'end_turn')
+            assert.include(text(events).toLowerCase(), steers.answer, 'the turn ended without answering the words')
+          }),
+        ),
+      )
 
     it.live('gives a turn only its own events, even after an earlier turn was stopped early', () =>
       withConnection(subject, (connection) =>

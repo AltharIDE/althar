@@ -7,6 +7,7 @@ import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed, cleanUp } from '@althar/provider-adapters'
 import {
   acceptWorkerPatch,
+  heldCommits,
   changesIn,
   keepWorkerPatchAside,
   prepareWorkerRefs,
@@ -44,6 +45,8 @@ import {
   type WorkerManagedProcess,
   sendSizeWords,
   type WorkerSetup,
+  type WorkerTeardown,
+  type WorkerTorn,
   type WorkerSkillFile,
   KNOWN_MOST,
   setAsideRef,
@@ -440,6 +443,8 @@ export const workerExecution = (
   let openingBy: ((worktree: string) => Promise<WorkerOpening | null>) | undefined
   /** Who hears of what a task's folder set aside on its worker as it opened again: given once by the runtime (`setAsideOn`). */
   let setAsideBy: ((kept: WorkerSetAside) => Promise<void>) | undefined
+  /** Who hears how the teardowns a worker ran as it let task folders go went: given once by the runtime (`tornOn`). */
+  let tornBy: ((workerId: string, torn: ReadonlyArray<WorkerTorn>) => Promise<void>) | undefined
   /** The task folders each worker is to keep, as the runtime finds them: given once by it (`ownedOn`). */
   let ownedBy: ((workerId: string) => Promise<WorkerOwned>) | undefined
   /** What tells each worker which task folders to keep now, by worker: one at a time, and once more where asked meanwhile. */
@@ -464,8 +469,10 @@ export const workerExecution = (
       const owned = await find(workerId)
       const open = holdsOn(workerId).map((hold) => ({ projectId: hold.projectId, folderId: hold.folderId }))
       const folders = [...owned.folders, ...open]
-      const dropped = await pool.keepFolders(workerId, owned.projectIds, folders)
+      const { dropped, torn } = await pool.keepFolders(workerId, owned.projectIds, folders)
       if (dropped.length > 0) void Effect.runPromise(Effect.logInfo(`${nameOf(workerId, true)} let go ${dropped.length} task folders`))
+      // Each torn down first, where it kept a teardown: one that didn't go through is said in its task's thread.
+      if (torn.length > 0) await tornBy?.(workerId, torn)
     }
     const round = (): Promise<void> =>
       tell()
@@ -743,12 +750,15 @@ export const workerExecution = (
               ),
             ),
           )
+        // What the workspace holds of each stays out of what comes back, as the main its lead merged in there.
+        const holds = yield* Effect.forEach(asked, (entry) => heldCommits(entry.worktree))
         return {
-          asked: asked.map((entry) => ({
+          asked: asked.map((entry, at) => ({
             folderId: entry.folderId ?? '',
             directory: entry.directory,
             baseTree: entry.base.tree,
             baseHead: entry.base.head,
+            holds: holds[at] ?? [],
           })),
           ...(canvases ? { canvases: true } : {}),
           take,
@@ -1041,6 +1051,8 @@ export const workerExecution = (
     readonly worktree: string
     readonly toolPort: number
     readonly setup?: WorkerSetup
+    /** What undoes its setup, kept by a worker that keeps the task's folder, run just before it lets it go. */
+    readonly teardown?: WorkerTeardown
     readonly repositories?: ReadonlyArray<AssignedRepository>
     readonly skills?: ReadonlyArray<WorkerSkillFile>
     readonly shared: boolean
@@ -1050,7 +1062,7 @@ export const workerExecution = (
     readonly forLead?: boolean
   }) =>
     Effect.gen(function* () {
-      const { workerId, projectId, folderId, providerId, worktree, toolPort, setup, repositories, skills } = input
+      const { workerId, projectId, folderId, providerId, worktree, toolPort, setup, teardown, repositories, skills } = input
       const folder = input.folder === true
       const failed = (error: unknown) =>
         error instanceof AgentStartFailed || error instanceof WorkerTaken
@@ -1151,6 +1163,7 @@ export const workerExecution = (
                   ...(repositories === undefined ? { checkout: primary.checkout } : { repositories: entries }),
                   toolPort,
                   ...(setup === undefined ? {} : { setup }),
+                  ...(teardown === undefined ? {} : { teardown }),
                   ...(skills === undefined || folder ? {} : { skills }),
                   ...(folder ? { keep: true } : {}),
                   ...(keeping ? { taskFolder: true } : {}),
@@ -1468,6 +1481,7 @@ export const workerExecution = (
         worktree: how.worktree,
         toolPort: how.toolPort,
         ...(how.setup === undefined ? {} : { setup: how.setup }),
+        ...(how.teardown === undefined ? {} : { teardown: how.teardown }),
         ...(how.repositories === undefined ? {} : { repositories: how.repositories }),
         kind: 'commands',
       })
@@ -1573,8 +1587,10 @@ export const workerExecution = (
                 Effect.gen(function* () {
                   const previous = baseline
                   if (previous === undefined || !owns()) return yield* Effect.fail('The worker no longer owns this helper checkout.')
+                  // What the workspace holds stays out of what comes, as the main a helper merged in.
+                  const holds = yield* heldCommits(copy)
                   const changed = yield* Effect.tryPromise({
-                    try: () => hold.agent.readPatch(previous.tree, previous.head, commandId),
+                    try: () => hold.agent.readPatch(previous.tree, previous.head, commandId, false, holds),
                     catch: unavailable,
                   })
                   const workspace = yield* acceptWorkerPatch(copy, previous, changed, owns).pipe(
@@ -1923,6 +1939,8 @@ export const workerExecution = (
       })
     },
     wantAgents: (ids) => active()?.wantAgents(ids),
+    wantServerPrograms: (programs) => active()?.wantServerPrograms(programs),
+    serverPrograms: (workerId) => active()?.serverPrograms(workerId),
     // Its workers' door is its `w-` name in each region, where its API's is its `h-` name (apps/relay/PROTOCOL.md, section 1).
     relayNames: (names) => {
       atRelay = relayWorkerNamesOf(names)
@@ -2196,6 +2214,9 @@ export const workerExecution = (
     setAsideOn: (tell) => {
       setAsideBy = tell
     },
+    tornOn: (tell) => {
+      tornBy = tell
+    },
     pushBranch: (input) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -2222,6 +2243,7 @@ export const workerExecution = (
               worktree: how.worktree,
               toolPort: how.toolPort,
               ...(how.setup === undefined ? {} : { setup: how.setup }),
+              ...(how.teardown === undefined ? {} : { teardown: how.teardown }),
               ...(how.repositories === undefined ? {} : { repositories: how.repositories }),
               kind: 'pushing',
             }).pipe(Effect.mapError((error) => refused(error.reason)))

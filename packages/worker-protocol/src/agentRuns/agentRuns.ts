@@ -17,6 +17,7 @@ import {
   AgentSnapshotRequestSchema,
   AgentWorkerFrameSchema,
   AgentWorkerHeartbeatSchema,
+  type AgentTaskFolderTorn,
   type AgentWorkerCapacity,
   AgentWorkspaceSetupSchema,
   AgentWorkerRemovedSchema,
@@ -25,6 +26,7 @@ import {
   AgentBranchPushSchema,
   AgentRepositoryCheckSchema,
   AgentTaskFoldersKeepSchema,
+  AgentWorkspaceTeardownSchema,
   WorkerControlService,
   type AgentHelperResumed,
   type AgentHomeFrame,
@@ -39,7 +41,9 @@ import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,
   MAX_WORKER_HISTORY_COMMITS,
+  commitsAgree,
   gitObjectId as objectId,
+  heldFor,
   sendLimitOf,
   sendSizeWords,
   SET_ASIDE_MOST,
@@ -193,6 +197,7 @@ export {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORY_BYTES,
   KNOWN_MOST,
+  MOST_HELD,
   REMOTE_FETCH_MS,
   sendLimitOf,
   SET_ASIDE_MOST,
@@ -218,6 +223,13 @@ const ADDRESSES_READ_FOR_MS = 30_000
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
 const MAX_MCP_COMMANDS = 16
+/** A program an MCP server starts, as a worker is asked for it: a bare name, or an absolute path. */
+// eslint-disable-next-line no-control-regex -- A path a peer is asked for or names: no control characters.
+const SERVER_PROGRAM = /^(?:[A-Za-z0-9][A-Za-z0-9._+-]{0,63}|\/[^\x00-\x1f\x7f]{1,1023})$/u
+/** The most programs a worker is asked for, and says where it has. */
+export const MAX_SERVER_PROGRAMS = 32
+/** Whether a worker can be asked for a program an MCP server starts: a bare name, or an absolute path. */
+export const isServerProgram = (name: string) => SERVER_PROGRAM.test(name)
 /** The most kept runs a worker's hello names. */
 const MAX_KEPT_NAMED = 64
 
@@ -266,6 +278,12 @@ interface AgentRunOptions {
    * to the send in place, what Git ignores there kept, and its setup not run again; made only where it has none.
    */
   readonly taskFolder?: boolean
+  /**
+   * What undoes what its setup started outside a task's folder, such as a Compose stack: sent with its task's folder to a
+   * worker that tears one down (`tears_down`), which keeps the latest a start sent and runs it just before the folder goes.
+   * None, it keeps none. Laid out as its setup is, with no tools.
+   */
+  readonly teardown?: WorkerTeardown
 }
 
 /** A commit of a task's folder pushed to its code host from the worker, as the task's branch (`WorkerAgentProcess.pushBranch`). */
@@ -291,8 +309,31 @@ export interface WorkerTaskFolder {
   readonly projectId: string
   readonly folderId: string
 }
-/** How long the workspace waits for a worker to say which task folders it let go. */
+/** How long the workspace waits for a worker to say which task folders it let go: their teardowns, side by side, have two minutes. */
 export const FOLDERS_KEEP_MS = 5 * 60_000
+/** The most of what a worker's teardown printed the workspace keeps, from its end. */
+const MAX_TORN_PRINTED = 2_048
+
+/** How a task folder's teardown went in one repository on its worker, as it let the folder go. */
+export interface WorkerTornRepository {
+  /** The repository's folder: the task's own for one of one repository, or one of a set's. */
+  readonly folderId: string
+  readonly code: number
+  readonly timedOut: boolean
+  /** The end of what it printed. */
+  readonly printed: string
+}
+
+/** A task folder its worker tore down as it let it go, and how, by repository: it went whatever that says. */
+export interface WorkerTorn extends WorkerTaskFolder {
+  readonly repositories: ReadonlyArray<WorkerTornRepository>
+}
+
+/** What a worker said of the task folders it was told to keep: those it let go, and how each teardown it ran went. */
+export interface WorkerLetGo {
+  readonly dropped: ReadonlyArray<WorkerTaskFolder>
+  readonly torn: ReadonlyArray<WorkerTorn>
+}
 
 /**
  * Runs a worker kept going after the workspace's stream for them ended, as a new stream's hello names them: the workspace says
@@ -325,6 +366,59 @@ export interface WorkerTool {
   readonly name: string
   readonly version: string
 }
+
+/** A task folder's teardown, laid out as its setup is: its one repository's commands, or each of a set's, by its folder. */
+export type WorkerTeardown =
+  | WorkerSetupCommands
+  | { readonly repositories: ReadonlyArray<WorkerSetupCommands & { readonly folderId: string }> }
+
+/**
+ * How the teardowns a worker ran as it let task folders go went, as its answer says them: each of a folder of a project
+ * the keep named, a set's by each repository's folder; none where it says any other, or what no teardown says.
+ */
+const tornOf = (torn: ReadonlyArray<AgentTaskFolderTorn>, projectIds: ReadonlySet<string>): ReadonlyArray<WorkerTorn> | undefined => {
+  const printed = (bytes: Uint8Array) => new TextDecoder().decode(bytes.subarray(-MAX_TORN_PRINTED))
+  const said: WorkerTorn[] = []
+  for (const { folder, result } of torn) {
+    if (
+      folder === undefined ||
+      result === undefined ||
+      !projectIds.has(folder.projectId) ||
+      !validWorkerProtocolId(folder.workspaceId, 'ws_') ||
+      result.repositories.some((one) => !validWorkerProtocolId(one.workspaceId, 'ws_'))
+    )
+      return undefined
+    said.push({
+      projectId: folder.projectId,
+      folderId: folder.workspaceId,
+      repositories:
+        result.repositories.length === 0
+          ? [{ folderId: folder.workspaceId, code: result.exitCode, timedOut: result.timedOut, printed: printed(result.outputTail) }]
+          : result.repositories.map((one) => ({
+              folderId: one.workspaceId,
+              code: one.exitCode,
+              timedOut: one.timedOut,
+              printed: printed(one.outputTail),
+            })),
+    })
+  }
+  return said
+}
+
+/** A teardown as a start carries it: a set's repositories each by its folder, as the message names it (`workspaceId`). */
+const teardownOf = (teardown: WorkerTeardown) =>
+  create(
+    AgentWorkspaceTeardownSchema,
+    'repositories' in teardown
+      ? {
+          repositories: teardown.repositories.map(({ folderId, directory, commands }) => ({
+            workspaceId: folderId,
+            directory,
+            commands: [...commands],
+          })),
+        }
+      : { directory: teardown.directory, commands: [...teardown.commands] },
+  )
 
 export type WorkerSetup = (
   | WorkerSetupCommands
@@ -371,6 +465,25 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
   return started.problem === undefined
     ? 'This agent couldn’t start on the worker.'
     : `This agent couldn’t start on the worker: ${started.problem}`
+}
+
+/**
+ * Where a worker has a program an MCP server of its workspace's starts, as its check found it: `path`, absolute, or none
+ * where it isn't there.
+ */
+export interface WorkerServerProgram {
+  readonly name: string
+  readonly path?: string
+}
+
+/** What a worker's check said of the programs it was asked for, kept to the names it could be asked and paths there. */
+export const serverProgramsOf = (reported: AgentWorkerReadiness): ReadonlyArray<WorkerServerProgram> => {
+  const found = new Map<string, WorkerServerProgram>()
+  for (const { name, path } of reported.serverPrograms.slice(0, MAX_SERVER_PROGRAMS)) {
+    if (!SERVER_PROGRAM.test(name) || found.has(name) || (path !== '' && !validPath(path))) continue
+    found.set(name, path === '' ? { name } : { name, path })
+  }
+  return [...found.values()]
 }
 
 /** A worker's check as it reported it, kept to what can be shown and trusted. */
@@ -430,7 +543,13 @@ export interface WorkerPatch {
   readonly tree: string
   readonly head: string
   readonly patch: WorkerBytes
+  /**
+   * Its commits the workspace lacked: none where its head is the base's, or a commit the workspace said it holds
+   * (`readPatch`'s `holds`), with all of its history.
+   */
   readonly commits: WorkerBytes
+  /** Its patch is against its head's tree, not the base's (`patch_from_head`): what its commits carry doesn't come twice. */
+  readonly fromHead?: boolean
   readonly index?: { readonly tree: string; readonly patch: WorkerBytes }
   /** Lets the files it was received into go, once taken in or not wanted: none where it holds none. */
   readonly release?: () => void
@@ -485,7 +604,17 @@ export interface WorkerAgentProcess {
    * worker that keeps them: settles once the host has it, or fails with git's words, to show.
    */
   readonly pushBranch?: (push: WorkerBranchPush) => Promise<void>
-  readonly readPatch: (baseTree: string, baseHead: string, folderId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
+  /**
+   * Its changes since `baseTree` and `baseHead`: its commits but what the workspace `holds` already, as the project's main
+   * a branch merged in, and its patch against its head's tree where that's a new commit (DEV-329).
+   */
+  readonly readPatch: (
+    baseTree: string,
+    baseHead: string,
+    folderId?: string,
+    captureIndex?: boolean,
+    holds?: ReadonlyArray<string>,
+  ) => Promise<WorkerPatch>
   /**
    * Its worker keeps it through a connection that drops, its helpers at work in it too, and no stream has it now: the
    * workspace takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
@@ -549,6 +678,13 @@ export interface AvailableAgentWorker {
   readonly readiness?: WorkerReadiness
   /** It offers its agents for any project the workspace grants it. */
   readonly anyProject?: boolean
+  /**
+   * It runs the person's MCP servers that start as a command, as its hello says (`runs_mcp_servers`): its check finds or
+   * installs the programs they start, and its agents are given them with their arguments and environment.
+   */
+  readonly runsServers?: boolean
+  /** Where it has each program the workspace's MCP servers start, as its check last said; of one that runs them. */
+  readonly serverPrograms?: ReadonlyArray<WorkerServerProgram>
   readonly capabilities: ReadonlyArray<
     Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
       Partial<
@@ -612,6 +748,8 @@ interface Slot {
   readonly fetches: boolean
   /** It keeps each task's folder for the task, as its hello says (`keeps_task_folders`). */
   readonly keepsFolders: boolean
+  /** It tears a task's folder down before it lets it go, as its hello says (`tears_down`): only it is sent a teardown. */
+  readonly tearsDown: boolean
   /** Its worker runs tasks side by side, a stream each. */
   readonly sideBySide: boolean
   /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
@@ -653,17 +791,25 @@ interface Slot {
   readonly stopRun: () => boolean
   /** Asks its worker whether it can fetch a repository from its code host (version 2): it answers on this stream. */
   readonly checkRepository: (url: string, header?: string) => Promise<RepositoryAccess>
-  /** Tells its worker which task folders of `projectIds` to keep, the rest let go: those it let go, as it answers on this stream. */
-  readonly keepFolders: (
-    projectIds: ReadonlyArray<string>,
-    folders: ReadonlyArray<WorkerTaskFolder>,
-  ) => Promise<ReadonlyArray<WorkerTaskFolder>>
+  /**
+   * Tells its worker which task folders of `projectIds` to keep, the rest let go: those it let go, and how each teardown it
+   * ran first went, as it answers on this stream.
+   */
+  readonly keepFolders: (projectIds: ReadonlyArray<string>, folders: ReadonlyArray<WorkerTaskFolder>) => Promise<WorkerLetGo>
 }
 
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
 type Said = Pick<
   AvailableAgentWorker,
-  'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'takesNamedRelease' | 'behind'
+  | 'signedIn'
+  | 'release'
+  | 'anyProject'
+  | 'readiness'
+  | 'updatesOnRequest'
+  | 'takesNamedRelease'
+  | 'behind'
+  | 'runsServers'
+  | 'serverPrograms'
 >
 
 /**
@@ -693,8 +839,17 @@ interface PendingSnapshot {
   readonly baseTree: string
   readonly folderId: string
   readonly captureIndex: boolean
+  /** It named commits it holds: the worker sends none where the workspace holds its head already. */
+  readonly holds: boolean
   /** Its patch, commits and, where asked, staged patch, as parts 0, 1 and 2, each received into a file of its own. */
-  transfer?: { readonly tree: string; readonly head: string; readonly indexTree?: string; readonly parts: ReceivingParts; finishing?: true }
+  transfer?: {
+    readonly tree: string
+    readonly head: string
+    readonly indexTree?: string
+    readonly fromHead: boolean
+    readonly parts: ReceivingParts
+    finishing?: true
+  }
 }
 
 interface Run {
@@ -847,6 +1002,8 @@ export const makeAgentWorkerPool = (
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
+  /** The programs the workspace's MCP servers start, the latest asked for first, for the workers that run them to have. */
+  let wantedPrograms: ReadonlyArray<string> = []
   /** The workspace's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
   let namesAtRelay: ReadonlyArray<string> = []
   /** Where its workers may reach the workspace now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
@@ -1136,7 +1293,8 @@ export const makeAgentWorkerPool = (
     /** Its worker's checks of repositories asked on this stream, by id, until it answers. */
     const checks = new Map<string, Deferred<RepositoryAccess>>()
     /** Its worker's answers to the task folders it was told to keep on this stream, by id, until it answers. */
-    const keeps = new Map<string, Deferred<ReadonlyArray<WorkerTaskFolder>>>()
+    /** Each keep told on this stream, by its id, with the projects it named: what it let go is only ever of them. */
+    const keeps = new Map<string, { readonly answer: Deferred<WorkerLetGo>; readonly projectIds: ReadonlySet<string> }>()
     let sideBySide = false
     /** It sends what a reconcile asks of its run's folder: one that doesn't is asked for nothing. */
     let bringsHome = false
@@ -1186,7 +1344,7 @@ export const makeAgentWorkerPool = (
       for (const check of checks.values()) check.reject(new Error('The worker’s connection ended before its check answered.'))
       checks.clear()
       for (const keep of keeps.values())
-        keep.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
+        keep.answer.reject(new Error('The worker’s connection ended before it said which task folders it let go.'))
       keeps.clear()
       if (connection !== undefined) leaveConnection(connection, end)
       frames.close()
@@ -1297,7 +1455,14 @@ export const makeAgentWorkerPool = (
       pending.transfer?.parts.discard()
       pending.result.reject(error)
     }
-    const readPatch = (current: Run, baseTree: string, baseHead: string, folderId = '', captureIndex = false): Promise<WorkerPatch> => {
+    const readPatch = (
+      current: Run,
+      baseTree: string,
+      baseHead: string,
+      folderId = '',
+      captureIndex = false,
+      holding?: ReadonlyArray<string>,
+    ): Promise<WorkerPatch> => {
       if (!ownsRun(current) || current.snapshot !== undefined || !objectId.test(baseTree) || !objectId.test(baseHead))
         return Promise.reject(new Error('The worker cannot check that folder now.'))
       const leasedHelper = current.managed.ownsCheckout(folderId)
@@ -1306,10 +1471,19 @@ export const makeAgentWorkerPool = (
       const result = deferred<WorkerPatch>()
       const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its folder changes.'), SNAPSHOT_TIMEOUT_MS)
       timer.unref()
-      current.snapshot = { result, timer, baseHead, baseTree, folderId, captureIndex }
+      const holds = heldFor(holding, baseHead)
+      current.snapshot = { result, timer, baseHead, baseTree, folderId, captureIndex, holds: holds.length > 0 }
       sendControl({
         case: 'snapshot',
-        value: create(AgentSnapshotRequestSchema, { runId: current.id, baseTree, baseHead, workspaceId: folderId, captureIndex }),
+        value: create(AgentSnapshotRequestSchema, {
+          runId: current.id,
+          baseTree,
+          baseHead,
+          workspaceId: folderId,
+          captureIndex,
+          holds,
+          patchFromHead: true,
+        }),
       })
       return result.promise
     }
@@ -1327,6 +1501,7 @@ export const makeAgentWorkerPool = (
             head: transfer.head,
             patch,
             commits,
+            ...(transfer.fromHead ? { fromHead: true } : {}),
             ...(transfer.indexTree === undefined || index === undefined ? {} : { index: { tree: transfer.indexTree, patch: index } }),
             release: transfer.parts.discard,
           })
@@ -1339,7 +1514,7 @@ export const makeAgentWorkerPool = (
         },
       )
     }
-    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep, taskFolder }) => {
+    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep, taskFolder, teardown }) => {
       if (closed || run !== undefined || recovering !== undefined || resuming !== undefined)
         return Promise.reject(workerBusyError('The worker is already running an agent.'))
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
@@ -1357,6 +1532,13 @@ export const makeAgentWorkerPool = (
           new Set(group.map((entry) => entry.folderId)).size !== group.length)
       )
         return Promise.reject(new Error('The worker setup does not match its task repositories.'))
+      const undoing = teardown !== undefined && 'repositories' in teardown ? teardown.repositories : undefined
+      if (
+        undoing !== undefined &&
+        (undoing.some((entry) => !repositories?.some((one) => one.folderId === entry.folderId)) ||
+          new Set(undoing.map((entry) => entry.folderId)).size !== undoing.length)
+      )
+        return Promise.reject(new Error('The worker teardown does not match its task repositories.'))
       const plan =
         setup === undefined
           ? undefined
@@ -1472,6 +1654,8 @@ export const makeAgentWorkerPool = (
           tools: toolPort !== undefined,
           ...(keep === true ? { keep: true } : {}),
           ...(asFolder ? { taskFolder: true } : {}),
+          // Its teardown goes with its task's folder, to a worker that keeps one to run as the folder goes.
+          ...(asFolder && slot.tearsDown && teardown !== undefined ? { teardown: teardownOf(teardown) } : {}),
           ...(source === undefined ? {} : { source }),
           ...(entries === undefined ? {} : { repositories: entries }),
           ...(plan === undefined ? {} : { setup: { size: plan.byteLength, sha256: createHash('sha256').update(plan).digest() } }),
@@ -1784,9 +1968,9 @@ export const makeAgentWorkerPool = (
             }
           : {}),
         startTerminal: (input) => current.managed.terminal(input),
-        readPatch: (baseTree, baseHead, folderId, captureIndex) => {
+        readPatch: (baseTree, baseHead, folderId, captureIndex, holds) => {
           if (captureIndex && !current.workspaceIndex) return Promise.reject(new Error('Update this worker to copy its staged files.'))
-          return readPatch(current, baseTree, baseHead, folderId, captureIndex)
+          return readPatch(current, baseTree, baseHead, folderId, captureIndex, holds)
         },
       }
     }
@@ -1930,6 +2114,8 @@ export const makeAgentWorkerPool = (
             ...(hello.release === '' ? {} : { release: hello.release }),
             ...(hello.anyProject ? { anyProject: true } : {}),
             ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
+            ...(hello.runsMcpServers ? { runsServers: true } : {}),
+            ...(hello.runsMcpServers && hello.readiness !== undefined ? { serverPrograms: serverProgramsOf(hello.readiness) } : {}),
             ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
             ...(hello.takesNamedRelease ? { takesNamedRelease: true } : {}),
             ...(speaks < protocol ? { behind: true } : {}),
@@ -1948,6 +2134,7 @@ export const makeAgentWorkerPool = (
             version: speaks,
             fetches: hello.fetchesFromCodeHost,
             keepsFolders: hello.keepsTaskFolders,
+            tearsDown: hello.keepsTaskFolders && hello.tearsDown,
             sideBySide,
             get said() {
               return on.said
@@ -2080,14 +2267,14 @@ export const makeAgentWorkerPool = (
             },
             keepFolders: (projectIds, folders) => {
               if (closed) return Promise.reject(new Error('The worker’s connection ended.'))
-              if (!hello.keepsTaskFolders) return Promise.resolve([])
+              if (!hello.keepsTaskFolders) return Promise.resolve({ dropped: [], torn: [] })
               if (
                 projectIds.some((one) => !validWorkerProtocolId(one, 'proj_')) ||
                 folders.some((one) => !validWorkerProtocolId(one.projectId, 'proj_') || !validWorkerProtocolId(one.folderId, 'ws_'))
               )
                 return Promise.reject(new Error('Those aren’t task folders a worker keeps.'))
               const keepId = `wfk_${randomUUID().replaceAll('-', '')}`
-              const answer = deferred<ReadonlyArray<WorkerTaskFolder>>()
+              const answer = deferred<WorkerLetGo>()
               const timer = setTimeout(() => {
                 keeps.delete(keepId)
                 answer.reject(new Error('The worker didn’t say which task folders it let go in time.'))
@@ -2097,7 +2284,7 @@ export const makeAgentWorkerPool = (
                 () => clearTimeout(timer),
                 () => clearTimeout(timer),
               )
-              keeps.set(keepId, answer)
+              keeps.set(keepId, { answer, projectIds: new Set(projectIds) })
               sendControl({
                 case: 'foldersKeep',
                 value: create(AgentTaskFoldersKeepSchema, {
@@ -2173,11 +2360,13 @@ export const makeAgentWorkerPool = (
         }
         if (payload.case === 'foldersKept') {
           // Only as an answer to a keep told on this stream, which may run beside a run.
-          const { keepId, dropped } = payload.value
+          const { keepId, dropped, torn } = payload.value
           const asked = keeps.get(keepId)
           if (asked === undefined) return fail(status.FAILED_PRECONDITION, 'The worker said which task folders it let go unasked.')
           keeps.delete(keepId)
-          asked.resolve(dropped.map(({ projectId, workspaceId }) => ({ projectId, folderId: workspaceId })))
+          const said = tornOf(torn, asked.projectIds)
+          if (said === undefined) return fail(status.INVALID_ARGUMENT, 'The worker said how a teardown went that it can’t have run.')
+          asked.answer.resolve({ dropped: dropped.map(({ projectId, workspaceId }) => ({ projectId, folderId: workspaceId })), torn: said })
           return
         }
         if (payload.case === 'repositoryChecked') {
@@ -2239,7 +2428,12 @@ export const makeAgentWorkerPool = (
           if (on === undefined) return fail(status.FAILED_PRECONDITION, 'The worker stream has no hello yet.')
           if (payload.value.reportsSignIn && payload.value.signedIn.every((providerId) => PROVIDER_ID.test(providerId)))
             on.said = { ...on.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
-          if (payload.value.readiness !== undefined) on.said = { ...on.said, readiness: readinessOf(payload.value.readiness) }
+          if (payload.value.readiness !== undefined)
+            on.said = {
+              ...on.said,
+              readiness: readinessOf(payload.value.readiness),
+              ...(on.said.runsServers === true ? { serverPrograms: serverProgramsOf(payload.value.readiness) } : {}),
+            }
           if (payload.value.capacity !== undefined) {
             on.capacity = capacityOf(payload.value.capacity)
             on.accountReserved = payload.value.capacity.accountReserved
@@ -2251,6 +2445,12 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+              // Only to one that runs them and has its check, one its workspace set up: what it finds of them is what its
+              // agents are given.
+              wantedServerPrograms:
+                slot.said.runsServers === true && slot.said.signedIn !== undefined && run === undefined && !updatingHere
+                  ? [...wantedPrograms]
+                  : [],
               // On every stream, at work or not: one that loses the workspace's own addresses tries these next.
               relayNames: [...namesAtRelay],
               // And its addresses as they are now: a worker connected at one keeps those the workspace took since (a new
@@ -2519,7 +2719,7 @@ export const makeAgentWorkerPool = (
           const pending = current.snapshot
           if (pending === undefined) return fail(status.FAILED_PRECONDITION, 'There is no request for folder changes.')
           if (payload.case === 'snapshot') {
-            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem } = payload.value
+            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem, patchFromHead } = payload.value
             if (pending.transfer !== undefined) return fail(status.INVALID_ARGUMENT, 'The worker already sent its patch metadata.')
             if (payload.value.workspaceId !== pending.folderId)
               return fail(status.INVALID_ARGUMENT, 'The worker returned changes for a different repository.')
@@ -2539,7 +2739,7 @@ export const makeAgentWorkerPool = (
               !objectId.test(head) ||
               sha256.byteLength !== 32 ||
               commitsSha256.byteLength !== 32 ||
-              (head === pending.baseHead) !== (commitsSize === 0) ||
+              !commitsAgree(head, pending.baseHead, commitsSize, pending.holds) ||
               pending.captureIndex !== (index !== undefined) ||
               (index !== undefined &&
                 (!objectId.test(index.tree) ||
@@ -2562,7 +2762,7 @@ export const makeAgentWorkerPool = (
                 error instanceof Error ? error : new Error('The workspace couldn’t keep the worker’s changes.'),
               )
             }
-            pending.transfer = { tree, head, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
+            pending.transfer = { tree, head, fromHead: patchFromHead, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
             // Large changes have longer to arrive, at a slow link's pace.
             clearTimeout(pending.timer)
             pending.timer = setTimeout(
@@ -2704,6 +2904,27 @@ export const makeAgentWorkerPool = (
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
     },
     /**
+     * The programs the workspace's MCP servers start (`npx`, `uvx`, `/usr/local/bin/tool`), never their arguments or
+     * environment, for the workers that run them to find, or install where a package runner is missing: added to those asked
+     * for before, the latest first, as each session's servers are read. A worker that hears none keeps what it found.
+     */
+    wantServerPrograms: (programs: ReadonlyArray<string>): void => {
+      const asked = programs.filter((one) => SERVER_PROGRAM.test(one))
+      if (asked.length === 0) return
+      wantedPrograms = [...new Set([...asked, ...wantedPrograms])].slice(0, MAX_SERVER_PROGRAMS)
+    },
+    /**
+     * Where a connected worker has each program its MCP servers start, as its check last said; null for one that doesn't
+     * run them (an older release). Undefined for one that doesn't look for them, set up by hand, whose programs are its
+     * operator's, and where it isn't connected.
+     */
+    serverPrograms: (workerId: string): ReadonlyArray<WorkerServerProgram> | null | undefined => {
+      const said = latest(workerId)?.said
+      if (said === undefined) return undefined
+      if (said.runsServers !== true) return null
+      return said.signedIn === undefined ? undefined : (said.serverPrograms ?? [])
+    },
+    /**
      * The workspace's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
      * them, so a worker away from the workspace's network reaches it through the relay once its own addresses don't answer.
      * None where the workspace has no relay.
@@ -2809,13 +3030,10 @@ export const makeAgentWorkerPool = (
     },
     /**
      * Tells a connected worker that keeps task folders which of `projectIds`' to keep: each other it lets go, save one a run
-     * has open there. Those it let go; none from a worker that doesn't keep them. Rejected where it isn't connected.
+     * has open there, torn down first where it keeps a teardown for it. Those it let go, and how each teardown went; none
+     * from a worker that doesn't keep them. Rejected where it isn't connected.
      */
-    keepFolders: (
-      workerId: string,
-      projectIds: ReadonlyArray<string>,
-      folders: ReadonlyArray<WorkerTaskFolder>,
-    ): Promise<ReadonlyArray<WorkerTaskFolder>> => {
+    keepFolders: (workerId: string, projectIds: ReadonlyArray<string>, folders: ReadonlyArray<WorkerTaskFolder>): Promise<WorkerLetGo> => {
       const streams = streamsOf(workerId)
       const slot = streams.find((one) => one.idle()) ?? streams.at(-1)
       if (slot === undefined) return Promise.reject(new Error('The worker isn’t connected.'))

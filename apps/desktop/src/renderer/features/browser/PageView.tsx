@@ -2,21 +2,21 @@ import { words } from '@althar/words'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { Launch } from '@althar/contracts'
+import { isLocalAddress, type Launch } from '@althar/contracts'
 import { CommentBox, PageEmpty, PageFrame, PageLine, PagePanel, type PageViewportOption } from '@althar/ui/browser'
 import { chord, keys, primaryDown } from '@althar/ui/foundations'
 
 import { shownAddress } from '../../../main/browser/addresses'
 import type { CookieKeep } from '../../../main/browser/cookies'
 import { DEVICES, placed, type Rect, type Viewport, VIEWPORTS } from '../../../main/browser/devices'
-import type { PageLine as Line, PageRun, Pointed } from '../../../main/browser/page'
+import type { PageLine as Line, PageRun, PageState, Pointed } from '../../../main/browser/page'
 import { useServices, useWatch } from '../../data/Services'
 import { drop, type GatheredComment, markEarlier, savePageComment, useComments } from '../../shared/composer/comments'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { pressDictationShortcut } from '../../shared/dictation/useDictation'
 import { useCovered } from './cover'
-import { runOpenedOf, usePageOpener } from './opener'
-import { pages, usePage, type Where } from './pages'
+import { runOpenedOf, spotOn, startAgain, usePageOpener } from './opener'
+import { pages, type Restart, usePage, type Where } from './pages'
 
 /*
  * A page beside a conversation, or in a tab of its own (ADR-100): the kit's
@@ -54,6 +54,18 @@ export interface PageViewProps {
   onDock: () => void
 }
 
+/** The host and port a web address answers at; null for any other address. */
+const hostIn = (address: string): string | null => {
+  const url = URL.parse(address)
+  return url !== null && (url.protocol === 'http:' || url.protocol === 'https:') && url.host !== '' ? url.host : null
+}
+
+/** Where a page answers, as its line says it: its address's host and port, else those of what didn't answer; null where neither says. */
+const hostOf = (state: PageState | null): string | null => {
+  if (state === null) return null
+  return hostIn(state.address) ?? (state.line?.kind === 'failed' && state.line.host !== '' ? state.line.host : null)
+}
+
 /** A page on a run's tunnel as its bar says it: where the run answers on its worker, and the page's path there. */
 const onWorker = (shown: string, address: string) => {
   const url = URL.parse(address)
@@ -62,14 +74,16 @@ const onWorker = (shown: string, address: string) => {
 }
 
 /**
- * Whether the run on a worker a page shows has stopped, by the project's runs as the runtime says them now: one ended,
- * or gone from them as a stopped one goes. Run again runs it where it ran, its card in the conversation where the page
- * is beside it, and the page goes on to the new run once it says where it answers.
+ * Whether the run a page shows has stopped, by the project's runs as the runtime says them now: one ended, or gone from
+ * them as a stopped one goes, as every run is once Althar restarts. A run on a worker is the one main keeps beside its
+ * page; one on this computer, the conversation's run that answered at the page's port (`runAt`). Run again runs it
+ * where it ran, its card in the conversation where the page is beside it, shown starting at once, and the page goes on
+ * to the new run, where it was, once it says where it answers; one that ends first, or is refused, says it didn't start.
  */
-const useRunAgain = (owner: string, run: PageRun | null) => {
+const useRunAgain = (owner: string, run: PageRun | null, restart: Restart | null, address: string) => {
   const { client, host } = useServices()
   const opener = usePageOpener()
-  const projectId = run?.projectId ?? null
+  const projectId = restart?.run.projectId ?? run?.projectId ?? null
   const [launches, setLaunches] = useState<{ readonly of: string; readonly list: ReadonlyArray<Launch> } | null>(null)
   // What the runtime said of the project's runs as they changed, counted: a read is fresh unless one came while it was asked.
   const heard = useRef(0)
@@ -96,33 +110,27 @@ const useRunAgain = (owner: string, run: PageRun | null) => {
   const list = launches?.of === projectId ? launches.list : null
   const launch = run === null ? undefined : list?.find((one) => one.id === run.id)
   const stopped = run !== null && list !== null && (launch === undefined || launch.ended !== null)
-  // The run asked for again: the page goes on to the new one once it answers.
-  const following = useRef<PageRun | null>(null)
+  // The run asked for again: the page goes on to the new one once it answers, or says it didn't start where it ended first.
   useEffect(() => {
-    const was = following.current
-    if (was === null || list === null || host.pages === undefined) return
-    const next = list.find(
-      (one) =>
-        one.id !== was.id && one.ended === null && one.url !== null && one.taskId === was.taskId && one.runnableId === was.runnableId,
+    if (restart === null || restart.failed || list === null || host.pages === undefined) return
+    const was = restart.run
+    const again = (one: Launch) => one.id !== was.id && one.taskId === was.taskId && one.runnableId === was.runnableId
+    const next = list.find((one) => again(one) && one.ended === null && one.url !== null)
+    if (next?.url != null) {
+      pages.restarted(owner)
+      void host.pages.open(owner, spotOn(restart.at, next.url), runOpenedOf(next)).then((opened) => opened !== null && pages.known(opened))
+    } else if (list.some((one) => again(one) && one.ended !== null && !restart.before.includes(one.id))) pages.notRestarted(owner, was.id)
+  }, [list, restart, host.pages, owner])
+  const again = (which: PageRun | null = run) => {
+    if (which === null) return
+    startAgain(
+      owner,
+      which,
+      address,
+      (list ?? []).map((one) => one.id),
+      opener.again,
+      client,
     )
-    if (next?.url == null) return
-    following.current = null
-    void host.pages.open(owner, next.url, runOpenedOf(next)).then((opened) => opened !== null && pages.known(opened))
-  }, [list, host.pages, owner])
-  const again = () => {
-    if (run === null) return
-    following.current = run
-    if (opener.again?.(run) === true) return
-    void client
-      .runProject({
-        projectId: run.projectId,
-        taskId: run.taskId,
-        threadId: null,
-        ...(run.runnableId === null ? {} : { runnableId: run.runnableId }),
-      })
-      .catch(() => {
-        following.current = null
-      })
   }
   return { stopped, again }
 }
@@ -140,14 +148,32 @@ interface Writing {
 export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
   const { host } = useServices()
   const browser = host.pages
-  const { state, reopen } = usePage(owner, browser)
+  const { state, reopen, restart } = usePage(owner, browser)
   const { preferences } = usePreferences()
   const navigate = useNavigate()
   const comments = useComments(draft)
   const address = useRef<HTMLInputElement>(null)
-  // A run on a worker it shows, as main keeps it beside the page: where it answers there, and whether it stopped.
-  const run = state?.run ?? null
-  const { stopped, again } = useRunAgain(owner, run)
+  const opener = usePageOpener()
+  // The run it shows, and whether it stopped: one on a worker as main keeps it beside the page, where it answers there;
+  // one on this computer, the conversation's that answered at its port, read from its address or, where it didn't load, its host.
+  const answered = hostOf(state)
+  const run =
+    state?.run ??
+    (state === null
+      ? undefined
+      : (opener.runAt?.(state.address) ?? (answered === null ? undefined : opener.runAt?.(`http://${answered}/`)))) ??
+    null
+  const { stopped, again } = useRunAgain(owner, run, restart, state?.address ?? '')
+  // One on this computer is said stopped where its page doesn't answer: something else may answer at its port since.
+  const saysStopped = run !== null && stopped && (state?.run != null || state?.line?.kind === 'failed')
+  /** Asks the lead to start the page that doesn't answer again, in the person's words, where Althar can't; what was asked of the page is done with. */
+  const askLead =
+    opener.ask === undefined
+      ? undefined
+      : (host: string | null) => {
+          opener.ask?.(text.askWords(host ?? ''))
+          pages.restarted(owner)
+        }
 
   // Where the page goes: the panel's place, as the window lays it out, sent to main whenever it moves.
   const [place, setPlace] = useState<HTMLDivElement | null>(null)
@@ -369,12 +395,29 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
         void browser.close(owner)
       }}
       line={
-        run !== null && stopped ? (
-          <PageLine icon="stop" action={{ label: text.runAgain, onAction: again }}>
-            {text.runStopped(run.shown)}
+        restart !== null ? (
+          restart.failed ? (
+            <PageLine
+              icon="stop"
+              action={
+                askLead === undefined
+                  ? { label: text.runAgain, onAction: () => again(restart.run) }
+                  : { label: text.askLead, onAction: () => askLead(restart.run.shown ?? hostIn(restart.at)) }
+              }
+              onDismiss={() => pages.restarted(owner)}
+            >
+              {text.runNotStarted}
+            </PageLine>
+          ) : (
+            <PageLine icon="reload">{text.runStarting}</PageLine>
+          )
+        ) : saysStopped ? (
+          <PageLine icon="stop" action={{ label: text.runAgain, onAction: () => again() }}>
+            {text.runStopped(run.shown ?? answered)}
           </PageLine>
         ) : state?.line != null ? (
-          <LineOf line={state.line} owner={owner} />
+          // Where none of the conversation's runs answered at it, its lead may have served it, and is asked to again.
+          <LineOf line={state.line} owner={owner} {...(askLead === undefined || run !== null ? {} : { askLead })} />
         ) : state?.working === true ? (
           <PageLine icon="agents">{kind === 'task' ? text.atWorkTask : text.atWorkProject}</PageLine>
         ) : null
@@ -428,7 +471,7 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
 }
 
 /** The line under the bar, in words, with what can be done about it. */
-function LineOf({ line, owner }: { line: Line; owner: string }) {
+function LineOf({ line, owner, askLead }: { line: Line; owner: string; askLead?: (host: string) => void }) {
   const browser = useServices().host.pages
   if (browser === undefined) return null
   const dismiss = () => void browser.dismiss(owner)
@@ -461,12 +504,20 @@ function LineOf({ line, owner }: { line: Line; owner: string }) {
           {text.download(line.name)}
         </PageLine>
       )
-    case 'failed':
+    case 'failed': {
+      const reload = { label: text.reload, onAction: () => void browser.move(owner, 'reload') }
+      // A page on this computer the lead may start again, where the view offers it.
+      const local = askLead !== undefined && line.host !== '' && isLocalAddress(`http://${line.host}/`)
       return (
-        <PageLine icon="offline" action={{ label: text.reload, onAction: () => void browser.move(owner, 'reload') }} onDismiss={dismiss}>
+        <PageLine
+          icon="offline"
+          action={local ? [reload, { label: text.askLead, onAction: () => askLead(line.host) }] : reload}
+          onDismiss={dismiss}
+        >
           {text.failed(line.host)}
         </PageLine>
       )
+    }
     case 'gone':
       return (
         <PageLine icon="stop" action={{ label: text.reload, onAction: () => void browser.move(owner, 'reload') }}>

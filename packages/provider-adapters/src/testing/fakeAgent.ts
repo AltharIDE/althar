@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import type { InProcessAgent } from '../connection/agentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../connection/background'
+import { type SteerRequest, type SteerResponse, steeringMethod } from '../connection/steering'
 import { REFUSAL_META } from '../registry/registry'
 import { recorded } from './recorded'
 import { type Role, roleOf, type Script, type Turn } from './script'
@@ -115,6 +116,8 @@ export const scenarios = {
   planUsage: 'plan-usage',
   /** One chunk, then waits until cancelled. */
   slow: 'slow',
+  /** One chunk, then waits for words steered into its turn (`steers`), and says them back before it ends. */
+  steered: 'steered',
   /** Fails with Claude Code's usage-limit message. */
   usageLimit: 'usage-limit',
   /** Fails because the user is not signed in. */
@@ -413,6 +416,13 @@ export interface FakeAgentOptions {
   /** Whether it says it takes a file's words in a prompt, as Claude Code and Codex do. False unless true. */
   readonly embeddedContext?: boolean
   /**
+   * Whether it says it takes words steered into a turn (`_session/steering`), as Claude Code's adapter does. False unless
+   * true. It takes them only in a turn a test scripted, which says what it does with them (`steered`), and in
+   * `scenarios.steered`; at any other, as at none, it says no turn could take them, so what the person sends now stops
+   * that turn and goes in the next.
+   */
+  readonly steers?: boolean
+  /**
    * How many of each session's first prompts end at once, having said nothing
    * and used no tokens, as Claude Code's do while another of its processes
    * renews the sign-in they share, or which, by their number from 1, or
@@ -507,6 +517,17 @@ interface SessionState {
   prompts: number
   /** What the prompts it did nothing with said (`blank`). */
   unread: string
+  /** The scripted turn it is at, while it is at one, for words steered into it (`steers`). */
+  turn: SteeredTurn | undefined
+}
+
+/** What a scripted turn was told as it went on (`steers`): words it has yet to take, and how it answers a steer. */
+interface SteeredTurn {
+  readonly steered: Array<string>
+  /** Refuses each steer, as an adapter does whose turn ended as the words came (`{ steered: 'refuses' }`). */
+  refuses: boolean
+  /** How many steers it refused. */
+  refused: number
 }
 
 /** What a lead's brief says where it is started again on a task that settled (the runtime's sessions/sessions.ts). */
@@ -1073,6 +1094,10 @@ const playTurn = async (
 ): Promise<acp.PromptResponse> => {
   script.given.push({ role, prompt: given })
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  // Words steered into it go in, for a `steered` act to take; those none took it answers before it ends, as claude-agent-acp
+  // settles a turn only once a result answers them.
+  const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
+  session.turn = steering
   let asked = 0
   try {
     for (const act of turn) {
@@ -1137,6 +1162,18 @@ const playTurn = async (
           script.wrong.push(`The ${role}'s \`${act.run}\` was ${allowed ? 'allowed, not refused' : `refused: ${chosen}`}`)
         // Its cancel aborts its turn, as Codex's does; withdrawn, the turn was cancelled. Declined, it carries on.
         if (chosen === 'cancel' || chosen === 'cancelled' || chosen === 'withdrawn') return { stopReason: 'cancelled' }
+      } else if ('steered' in act) {
+        steering.refuses = act.steered === 'refuses'
+        const refused = steering.refused
+        while (
+          !session.cancelled &&
+          !session.closed &&
+          (act.steered === 'refuses' ? steering.refused === refused : steering.steered.length === 0)
+        )
+          await pause(10)
+        steering.refuses = false
+        if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+        for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
       } else if ('serve' in act) await aloud.serve()
       else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('merge' in act) await resolveIn(session.cwd, act.merge)
@@ -1151,6 +1188,8 @@ const playTurn = async (
     }
     return { stopReason: 'end_turn' }
   } finally {
+    if (session.turn === steering) session.turn = undefined
+    for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
     await client?.close()
   }
 }
@@ -2029,7 +2068,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             },
             authMethods: [],
             agentInfo: { name: 'fake-agent', version: '0.0.0' },
-            _meta: { steering: { supported: true } },
+            ...(options.steers === true ? { _meta: { steering: { supported: true } } } : {}),
           }
     })
     .onRequest(acp.methods.agent.session.new, async ({ params, client }) => {
@@ -2070,6 +2109,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         served: 0,
         prompts: 0,
         unread: '',
+        turn: undefined,
         allowAll: options.allowAll,
         allowAllStuck: false,
         leftForGood: false,
@@ -2179,6 +2219,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return { stopped: true }
       },
     )
+    .onRequest(steeringMethod, { parse: (params) => params as SteerRequest }, async ({ params }): Promise<SteerResponse> => {
+      // As claude-agent-acp takes them, asked for `promptRequired`: into the turn it is at, or, at none, not at all.
+      const session = sessionOf(params.sessionId)
+      const { turn } = session
+      if (options.steers !== true || turn === undefined || session.cancelled || turn.refuses) {
+        if (turn !== undefined) turn.refused += 1
+        return { outcome: 'promptRequired' }
+      }
+      turn.steered.push(params.prompt.map((block) => (block.type === 'text' ? block.text : '')).join(''))
+      return { outcome: 'injected' }
+    })
     .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
       const session = sessionOf(params.sessionId)
       session.cancelled = true
@@ -2945,6 +2996,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say('Starting')
           await untilStopped(session, scenarios.slow)
           return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' }
+        case scenarios.steered: {
+          const steering: SteeredTurn = { steered: [], refuses: false, refused: 0 }
+          session.turn = steering
+          try {
+            await say('Starting')
+            while (!session.cancelled && !session.closed && steering.steered.length === 0) await pause(10)
+            if (steering.steered.length === 0) return { stopReason: 'cancelled' }
+            await say(`Told: ${steering.steered.join(' ')}`)
+            return ended()
+          } finally {
+            session.turn = undefined
+          }
+        }
         case scenarios.usageLimit:
           throw new acp.RequestError(-32603, USAGE_LIMIT_MESSAGE)
         case scenarios.auth:

@@ -17,8 +17,10 @@ import { SetupChip } from './SetUp'
 import { type AHome, goesElsewhere, useOtherWorkspaces } from '../../shared/computers/otherWorkspaces'
 import {
   workspacesUi,
+  glyphOf,
   livenessOf,
   openedAgo,
+  whereOf,
   useWorkspaceSetup,
   useWorkspacesOverview,
   useWorkspaceState,
@@ -119,11 +121,17 @@ function WorkspacesMenu({
     return (
       <MenuItem
         key={workspace.id}
-        lead={<Icon name={workspace.local ? 'computer' : 'home'} />}
+        lead={<Icon name={workspace.local ? 'computer' : target === undefined ? 'home' : glyphOf(target)} />}
         {...(standing === null ? {} : { hint: typeof standing === 'number' ? <Yours n={standing} /> : standing })}
         {...(target === undefined
           ? {}
-          : { description: <span className={s.target}>{target.ssh?.target ?? target.https?.origin ?? ''}</span> })}
+          : {
+              description: (
+                <span className={s.target} data-words={target.wsl !== undefined || undefined}>
+                  {whereOf(target)}
+                </span>
+              ),
+            })}
         onSelect={(pick) => go(workspace, pick.apart)}
       >
         {workspace.name}
@@ -162,11 +170,17 @@ function WorkspacesMenu({
       )}
       <MenuGroup label={text.workspaces}>
         <MenuItem
-          lead={<Icon name={remote === null ? 'computer' : 'home'} />}
+          lead={<Icon name={remote === null ? 'computer' : glyphOf(remote)} />}
           hint={text.thisWindow}
           {...(remote === null
             ? {}
-            : { description: <span className={s.target}>{remote.ssh?.target ?? remote.https?.origin ?? ''}</span> })}
+            : {
+                description: (
+                  <span className={s.target} data-words={remote.wsl !== undefined || undefined}>
+                    {whereOf(remote)}
+                  </span>
+                ),
+              })}
           onSelect={() => workspacesUi.set({ menu: false })}
         >
           {remote === null ? device.This : remote.name}
@@ -301,7 +315,17 @@ export function Chip({
   const connecting = here.connection === 'connecting'
   const elsewhere = others.some((workspace) => workspace.yours > 0)
   const state =
-    remote === null ? null : down ? 'disconnected' : connecting ? 'reconnecting' : remote.https === undefined ? 'ssh' : 'connected'
+    remote === null
+      ? null
+      : down
+        ? 'disconnected'
+        : connecting
+          ? 'reconnecting'
+          : remote.wsl !== undefined
+            ? 'wsl'
+            : remote.https === undefined
+              ? 'ssh'
+              : 'connected'
   return (
     <span className={s.chipRow}>
       {menu(
@@ -309,14 +333,14 @@ export function Chip({
           type="button"
           className={`${s.chip} ${s.leading}`}
           data-down={down || undefined}
-          title={remote === null ? undefined : (remote.ssh?.target ?? remote.https?.origin ?? '')}
+          title={remote === null ? undefined : whereOf(remote)}
           aria-label={text.chip(going ?? name, going === null ? state : null, text.label)}
           {...(elsewhere ? { 'aria-describedby': described } : {})}
         >
           {going !== null || connecting ? (
             <Spinner size="small" />
           ) : (
-            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : 'home'} size={15} />
+            <Icon name={down ? 'unlinked' : remote === null ? 'computer' : glyphOf(remote)} size={15} />
           )}
           <span className={s.chipName}>{going ?? name}</span>
           {going === null && down && <span className={s.chipDown}>{text.disconnected}</span>}

@@ -42,6 +42,7 @@ import { endedHow, installedAsLocked, runSpec } from './runProcess'
 import { originsOf, shotOf, shotWords, VIEWPORT } from '../../store/artifacts/screenshots'
 import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { Setups } from './setups'
+import { workerTornDown } from './teardowns'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -388,6 +389,8 @@ export class Launches extends Context.Service<
           ),
         ),
       )
+      // A teardown a worker ran as it let a task's folder go that didn't go through: said in its thread, as one here is.
+      config.workers?.tornOn?.((workerId, torn) => Effect.runPromise(workerTornDown(workerId, torn).pipe(provide)))
       // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
       config.workers?.setAsideOn?.((kept) =>
         Effect.runPromise(
