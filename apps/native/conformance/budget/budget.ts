@@ -1,15 +1,18 @@
 /*
- * C4's memory budget (docs/plans/native.md, "C4. Budgets"). For each scenario named (scenarios.ts): its profile, seeded
- * as the desktop's end-to-end specs seed theirs (seed.ts); the app under test launched on it and brought to the
- * scenario's screen (electron.ts, native.ts); and the window side's memory sampled once the screen has settled, and
- * again after the scenario's interaction where it has one: PSS on Linux, summed over the app's processes less the
- * runtime, with each process's share by its role (memory.ts). Each run is written to out/budget/<scenario>/<app>.json
- * and printed as a table; --compare holds the native app's results beside Electron's to the budget, and exits non-zero
- * where one fails, or can't be compared (result.ts).
+ * C4's memory budget (docs/plans/native.md, "C4. Budgets"; budget/README.md). For each scenario named (scenarios.ts):
+ * its profile, seeded as the desktop's end-to-end specs seed theirs (seed.ts); the app under test launched on it once
+ * to warm V8's compile cache, as a person's launches are after the first of a version, the profile put back with that
+ * cache kept; then launched again and brought to the scenario's screen (electron.ts, native.ts); and the window side's
+ * memory sampled once the screen has settled, and again after the scenario's interaction where it has one (memory.ts):
+ * on Linux each page its processes map counted once among them and divided with none outside (`alone`, which the budget
+ * holds to), beside PSS and its parts and USS, each process's share by its role, the runtime left out, and the window
+ * and the runtime together. Each run is written to out/budget/<scenario>/<app>.json and printed as a table; --compare
+ * holds the native app's results beside Electron's to the budget, and exits non-zero where one fails, or can't be
+ * compared (result.ts).
  *
  *   bun conformance/budget/budget.ts <scenario…|all> [--app electron|native] [--window 1100x800] [--settle 45]
- *     [--samples 5] [--every 5] [--wait 600] [--reseed] [--build] [--shots] [--undriven] [--runtime <regex>]
- *     [--out <dir>] [-- <the native app's command…>]
+ *     [--samples 5] [--every 5] [--wait 600] [--reseed] [--build] [--shots] [--undriven] [--cold] [--runtime <regex>]
+ *     [--node <path>] [--out <dir>] [-- <the native app's command…>]
  *   bun conformance/budget/budget.ts --compare [<scenario…>] [--out <dir>]
  *   bun conformance/budget/budget.ts --list
  *
@@ -19,17 +22,19 @@
  * executable (another agent's end-to-end run, from the same build) makes it read low: a phase waits up to --wait
  * seconds for there to be none, and the result says where there was one all the same. --reseed seeds the profiles again rather than putting back the kept ones; --build builds
  * the desktop app first, as `bun run test:e2e` does; --shots saves what the window shows after each phase beside the
- * result. The native app's command is, unless given, `althar-native` in Cargo's release folder (CARGO_TARGET_DIR, or
- * apps/native/target); --runtime picks its runtime by its command line. --undriven measures the native app's window as
- * it opens where its driver can't take the scenario's steps yet, and says so.
+ * result. --cold skips the warm launch and launches with no compile cache at all, as the first launch of a version.
+ * The native app's command is, unless given, `althar-native` in Cargo's release folder (CARGO_TARGET_DIR, or
+ * apps/native/target); --runtime picks its runtime by its command line, and --node gives it the Node to run its runtime
+ * on (`ALTHAR_NODE`). --undriven measures the native app's window as it opens where its driver can't take the
+ * scenario's steps yet, and says so.
  *
  * On Linux it runs on an Xvfb display of its own that no one sees, as the end-to-end run does (apps/desktop/scripts/
  * display.ts), drawing in software. It runs one app at a time, and stops what it started as it ends, however it ends.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
-import { cpus, release, totalmem } from 'node:os'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { cpus, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -74,7 +79,9 @@ const { values, positionals } = parseArgs({
     build: { type: 'boolean', default: false },
     shots: { type: 'boolean', default: false },
     undriven: { type: 'boolean', default: false },
+    cold: { type: 'boolean', default: false },
     runtime: { type: 'string' },
+    node: { type: 'string' },
     out: { type: 'string' },
     compare: { type: 'boolean', default: false },
     list: { type: 'boolean', default: false },
@@ -195,6 +202,12 @@ const { nativeDriver } = await import('./native')
 
 /* Each scenario in turn. */
 
+/** Where V8 keeps its compiled code in a profile: the runtime's, and Electron's main process's (startup/compileCache.ts). */
+const compiledIn = (home: string) => join(home, 'profile', 'window', 'compile-cache')
+
+/** How long a warm launch stays open once ready: the runtime writes its compiled code 5 s after it opens (runtime.ts). */
+const WARM_FOR = 8_000
+
 /**
  * A phase: the screen left to settle, and until no program outside the app runs its executable (memory.ts), or for
  * --wait seconds at most; then its samples, each with what the app says its processes are as it is taken.
@@ -223,6 +236,38 @@ const run = async (scenario: Scenario) => {
   const folder = join(out, scenario.name)
   mkdirSync(folder, { recursive: true })
   rmSync(join(folder, `${app}-failed.png`), { force: true })
+  const driverOf = (log: string) =>
+    app === 'electron'
+      ? electronDriver(facts, size)
+      : nativeDriver(facts, size, {
+          command,
+          runtime: values.runtime === undefined ? NATIVE_RUNTIME : new RegExp(values.runtime),
+          log: join(folder, log),
+          ...(values.node === undefined ? {} : { node: values.node }),
+        })
+  // The seed's own compile cache is Electron's, from when it was seeded: none is kept, and each app makes its own.
+  rmSync(compiledIn(facts.home), { recursive: true, force: true })
+  if (!values.cold) {
+    say('Launching once to warm the compile cache…')
+    const warming = driverOf('native-warm.log')
+    driver = warming
+    try {
+      await warming.launch()
+      await Bun.sleep(WARM_FOR)
+    } finally {
+      driver = undefined
+      await warming.close()
+    }
+    const compiled = mkdtempSync(join(tmpdir(), 'althar-compiled-'))
+    try {
+      if (existsSync(compiledIn(facts.home))) cpSync(compiledIn(facts.home), compiled, { recursive: true })
+      await seeded(scenario, out, false)
+      rmSync(compiledIn(facts.home), { recursive: true, force: true })
+      cpSync(compiled, compiledIn(facts.home), { recursive: true })
+    } finally {
+      rmSync(compiled, { recursive: true, force: true })
+    }
+  }
   const notes: string[] =
     app === 'electron'
       ? ['Launched as the end-to-end specs launch it, through Playwright: its main process carries Playwright’s loader and an inspector.']
@@ -242,19 +287,15 @@ const run = async (scenario: Scenario) => {
       return undefined
     }
   }
-  const on =
-    app === 'electron'
-      ? electronDriver(facts, size)
-      : nativeDriver(facts, size, {
-          command,
-          runtime: values.runtime === undefined ? NATIVE_RUNTIME : new RegExp(values.runtime),
-          log: join(folder, 'native.log'),
-        })
+  const on = driverOf('native.log')
   driver = on
+  let engine: Awaited<ReturnType<Driver['engine']>> = undefined
   try {
     const launched = await on.launch()
     if (launched.window === undefined) notes.push('The app didn’t say when its first frame was drawn.')
+    if (launched.ready === undefined) notes.push('The app didn’t say when its first screen showed as itself.')
     Object.assign(timings, launched)
+    engine = await on.engine()
     const reached = await taking(on, scenario.screen)
     if (reached !== undefined) timings.screen = reached
     phases.push(await phase('settled', on))
@@ -287,6 +328,8 @@ const run = async (scenario: Scenario) => {
     commit,
     dirty,
     build: ran,
+    ...(engine === undefined ? {} : { runtime: engine }),
+    compileCache: values.cold ? 'cold' : 'warm',
     machine: {
       platform: process.platform,
       release: release(),

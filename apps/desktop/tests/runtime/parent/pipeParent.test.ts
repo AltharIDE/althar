@@ -292,4 +292,22 @@ describe('what says the native app started the runtime', () => {
     pipeHere(unreadable, fd)
     expect(unreadable).toEqual({ HTTPS_PROXY: 'http://system:3128' })
   })
+
+  it("gives glibc's tunables back as the person had them, or takes the app's away where they had none", async () => {
+    const fd = await socketFd()
+    const theirs: NodeJS.ProcessEnv = {
+      ALTHAR_PARENT: 'pipe',
+      ALTHAR_GIVE_BACK: JSON.stringify({ GLIBC_TUNABLES: 'glibc.malloc.arena_max=2' }),
+      GLIBC_TUNABLES: 'glibc.malloc.arena_max=2:glibc.malloc.mmap_threshold=32768',
+    }
+    pipeHere(theirs, fd)
+    expect(theirs).toEqual({ GLIBC_TUNABLES: 'glibc.malloc.arena_max=2' })
+    const none: NodeJS.ProcessEnv = {
+      ALTHAR_PARENT: 'pipe',
+      ALTHAR_GIVE_BACK: JSON.stringify({ GLIBC_TUNABLES: null }),
+      GLIBC_TUNABLES: 'glibc.malloc.mmap_threshold=32768',
+    }
+    pipeHere(none, fd)
+    expect(none).toEqual({})
+  })
 })

@@ -97,8 +97,8 @@ const GIVEN_BACK: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
 /// without a compile cache leaves the 40 MB V8 compiled its bundles in there for the rest of its life, and what it
 /// reads and sends later more (docs/research/native-gates.md, "The runtime on Node"). From 32 KiB up, an allocation is
 /// then a mapping of its own, given back as it is freed. Added to the person's own tunables unless they set this one,
-/// and named for the runtime to give back to what it starts as they had it, which it does once its `GIVEN_BACK` names
-/// `GLIBC_TUNABLES` too: until then what it starts inherits the runtime's, which changes only when glibc maps memory.
+/// and named for the runtime to give back to what it starts as they had it (pipeParent.ts, `GIVEN_BACK`), so git,
+/// agents and terminals run with the person's own.
 const MALLOC_TUNABLE: &str = "glibc.malloc.mmap_threshold";
 const MALLOC_FROM: &str = "32768";
 

@@ -36,10 +36,12 @@ const MOST_CONNECTIONS = 64
 /**
  * What the app set in the runtime's environment for the runtime's own process alone, given back as the person had it, so
  * what the runtime starts inherits what it did under Electron: `NODE_EXTRA_CA_CERTS`, which agents' Node reads and the
- * runtime's doesn't (it trusts the system's), and the proxy the app found in the system's settings. Node read the proxy
- * as it started, but for `NO_PROXY`, which its fetch reads again on each call, so that one stays as the app set it.
+ * runtime's doesn't (it trusts the system's), the proxy the app found in the system's settings, and on Linux glibc's
+ * tunables, which the app sets so the runtime's allocator gives freed memory back (glibc read them as the runtime
+ * started). Node read the proxy as it started, but for `NO_PROXY`, which its fetch reads again on each call, so that one
+ * stays as the app set it.
  */
-const GIVEN_BACK = new Set(['NODE_EXTRA_CA_CERTS', 'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy'])
+const GIVEN_BACK = new Set(['NODE_EXTRA_CA_CERTS', 'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'GLIBC_TUNABLES'])
 
 /** Each variable `given` names as the person had it: its value, or gone where they had none (null). */
 const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {

@@ -12,6 +12,7 @@
 | Memory on a real Mac and Windows | Needs GitHub's macOS and Windows runners | |
 | Input methods and screen readers through AccessKit | Needs a person at each platform | |
 | The runtime's native addons on the shipped Node | Running, with the runtime's native host | |
+| The runtime's memory on Node, and the budget measured alike on both apps | **Found; on Linux fixed in part**: 268 MB was a cold launch on Node 24 counted unlike Electron's. The native app now tells glibc to give back what V8 frees; on Node 26 with pointer compression, which it doesn't ship yet, the runtime holds 142–148 MB (official Node 26: 160–168) | The runtime ships on Node 26 LTS built with pointer compression, not Node 24; C4 holds each app's window side to its pages counted once among its own processes, and reports the window and the runtime together; the native window side is 46–48% of Electron's at rest, over the 45% |
 
 ## The tray and the global shortcut on Linux
 
@@ -148,3 +149,149 @@ What the plan takes from it:
 
 Not built here: input methods, `<select>` popups, the cursor, dialogs, file choosers, drag and drop, context menus,
 accessibility through the helper, the Linux sandbox (it ran as root with `no_sandbox`), and macOS and Windows.
+
+## The runtime on Node
+
+The native app runs the same runtime as Electron, on a Node of its own where Electron runs it as a utility process of
+its own executable. On the budget's thread-282 seed the runtime held 127 MB (PSS) under Electron and 268 MB under the
+native app on Node 24, so the window and the runtime together were 455 MB against 421: the person barely gained. And
+the budget itself didn't measure both apps alike. Both are answered here, on Linux.
+
+**How it was measured.** Every figure is the C4 runner's ([budget/README.md](../../apps/native/conformance/budget/README.md))
+or, for the runtime's candidates, the same seed and steps on the native app's test-hooks build with the runtime's Node
+swapped through `ALTHAR_NODE`, a warm compile cache, 45 s to settle and three samples. V8's own statistics came from a
+preload in the runtime (`process.memoryUsage()`, `v8.getHeapStatistics()` and its spaces, each worker thread's
+`getHeapStatistics()`), Electron's runtime's through its inspector, and glibc's heap from `malloc_info` through gdb.
+The runtime is one process with three worker threads of its own (the store's two readers and the command runner).
+
+### Why it was twice Electron's
+
+Four things, the first two about the same size:
+
+1. **The two weren't counted alike (about 60 MB).** Electron's runtime maps the Electron executable, as its six
+   window-side processes do, so PSS gives it only a share of those pages: 28 MB of file pages, beside 102 MB of its
+   own. Run alone (Electron as Node, `ELECTRON_RUN_AS_NODE`), the same engine holds 88 MB of file pages and 95 MB of
+   anonymous memory: 183 MB, not 127. Node's executable is the runtime's alone, so its 57 MB count in full.
+2. **Node 24's V8 (13.6) keeps its young generation at its largest (45–52 MB).** Settled, its new space held 44–52 MB
+   with 1 MB in use. Node 26's V8 (14.6), a V8 with pointer compression and Electron's V8 (15.2) keep 1–4 MB.
+   `--max-semi-space-size=4` on Node 24 keeps it small too.
+3. **Official Node builds don't compress pointers (about 25 MB).** Electron's V8 does. The main thread's old space is
+   35 MB against 20–22, and the three worker threads' heaps 23 MB against 14–15.
+4. **glibc keeps what V8 frees after compiling (35–45 MB, after a launch without a compile cache).** Compiling the
+   runtime's bundles peaks at 43 MB of V8's malloc'd zones. Freed, they stay in glibc's heap under pages still in
+   use: `malloc_info` found 44 MB of its main arena's 55 MB free, and `malloc_trim(0)` gave 48 MB back at once.
+   Electron's allocator, PartitionAlloc, gives it back. The budget's seeds held only Electron's compile cache, so the
+   native app's runtime always launched cold: the 268 MB was Node 24 cold (265–266 measured again; 240–242 warm).
+
+What isn't the cause: the V8 heap of the main thread is 31–101 MB of the runtime's 145–270, the native addons aren't
+loaded on these screens, and the store's readers hold 4–10 MB each.
+
+### The candidates
+
+The runtime alone, MiB, thread-282, settled and after the scroll (its pages counted once; Node's executable is its
+alone, so this is also its PSS):
+
+| The runtime on | Warm compile cache | Cold | Of which anonymous, warm |
+|---|---|---|---|
+| Node 24.22.3, official (as the native app ran) | 240 / 242 | 265 / 266 | 183 |
+| Node 24 with `--max-semi-space-size=4` | 182 / 185 | | |
+| Node 24.22.3, pointers compressed (unofficial-builds) | 183 / 184 | | |
+| the same, with `--max-semi-space-size=4` | 164 / 167 | | |
+| Node 26.15.1 LTS, official | 171 / 175 | 215 / 219 | 115 |
+| Node 26.15.1, pointers compressed (unofficial-builds) | 155 / 156 | 190 / 192 | 90 |
+| Electron 44 as Node (`ELECTRON_RUN_AS_NODE`) | 180 / 181 | | 95 |
+| Node 24, glibc mapping from 32 KiB | 217 / 218 | 170 / 171 | 160 |
+| Node 26, glibc mapping from 32 KiB | 162 / 165 | 216 / 163 | 103 |
+| **Node 26, pointers compressed, glibc mapping from 32 KiB** | **142 / 144** | **144 / 146** | **78** |
+| Node 26, pointers compressed, jemalloc (`LD_PRELOAD`) | | 153 / 153 | |
+| Electron's runtime in Electron, for comparison (its PSS) | 128 / 132 | | 102 |
+
+"glibc mapping from 32 KiB" is `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=32768`: an allocation of 32 KiB or more is
+a mapping of its own, unmapped as it is freed, so V8's compile zones go back to the system. It helps a warm launch too
+(9–23 MB), and is as good as jemalloc without shipping one. It isn't steady on official Node 26 cold (216 settled,
+163 after the scroll), where glibc still trims only when the top of its heap is free.
+
+The runtime's native addons all load and work on every one of these: sharp 0.35.5 (libvips 8.18.7) made a PNG,
+node-pty 1.1.0 ran a command in a pty, sherpa-onnx-node 1.13.8 loaded and @trycua/cua-driver 0.56.8 imported, on Node
+24 and 26, compressed or not. They are all Node-API, which doesn't depend on how V8 lays out its objects; an addon
+built on V8's own API would need building for a compressed Node. The runtime's tests that touch the engine pass on
+Node 26 with pointers compressed (`--maxWorkers=1`): `tests/kit/machine` (the command runner's worker), terminals
+(node-pty), images (sharp), the host, four of the screens' reads (the store's reader workers) and persistence-sqlite's
+database suite, 220 tests; one, `stopping.test.ts`, fails the same way on official Node 24 on this busy machine (it
+gives a process 500 ms).
+
+### What was done
+
+- **The native app tells the runtime's glibc to map from 32 KiB** (`crates/shell/src/runtime/launch.rs`): on Linux,
+  `GLIBC_TUNABLES` gains `glibc.malloc.mmap_threshold=32768` beside the person's own tunables, unless they set that
+  one, and names it in `ALTHAR_GIVE_BACK` as they had it. The runtime gives back only the names its `GIVEN_BACK`
+  lists (apps/desktop's `pipeParent.ts`): until `GLIBC_TUNABLES` is added there, what the runtime starts (git, agents,
+  terminals) inherits the threshold, which changes only how glibc maps large blocks.
+- **The budget measures both apps alike** (below), and says which Node the runtime ran on and whether V8 compressed
+  pointers there (`--node` picks it for the native app).
+
+### The recommendation
+
+**Ship the runtime on Node 26 LTS built with pointer compression, with glibc's threshold on Linux.** On every scenario
+the runtime then holds 142–148 MB warm (144–146 cold on thread-282), against 192–301 MB on Node 24 with the threshold
+and 126–132 MB of PSS for Electron's (183 MB counted alone). Without builds of our own, **official Node 26** is the next
+best: with the threshold its runtime holds 160–168 MB on every scenario, 17–22 MB more than compressed.
+
+What shipping it takes:
+
+- **Size.** The native app ships a Node either way, as the packaged Electron app already does for the agents' adapters
+  (`apps/desktop/scripts/node.ts`, Node 24.21.0 today). Node 26.15.1 for linux-x64 is a 35 MB archive and a 154 MB
+  binary; the unofficial compressed build a 42 MB archive and a 168 MB binary. Neither is stripped of its symbols, as
+  Node's builds never are: stripped, ours would be smaller than either.
+- **Platforms.** Official Node 26 has every platform the app ships on, signed by the Node project. Builds with
+  pointers compressed exist only for Linux (x64, arm64), from unofficial-builds.nodejs.org, whose checksums aren't
+  signed: for macOS and Windows, and to trust it on Linux, we build Node ourselves (`./configure
+  --experimental-enable-pointer-compression`) on each platform's CI, at each Node security release. Each isolate's
+  heap is then at most 4 GB, as it is in Electron's V8 today.
+- **Signing.** The Node we ship is signed with the app's identity, as every executable in the app is: on macOS within
+  its bundle, with the hardened runtime and the entitlement V8's JIT needs, and notarised with it; on Windows with the
+  app's Authenticode certificate. A Node we build is signed the same way as one we download.
+- **The runtime's Node in development.** The repository's `engines` takes Node 26 already. `.node-version` and CI stay
+  on 24 while Electron's Node is 24, so the runtime would be tested on 26 beside it.
+- **macOS and Windows** have their own allocators, which give memory back differently, and Node 26's young generation
+  and pointer compression are V8's, the same everywhere: the wave-0 memory gate on real Macs and Windows measures it.
+
+### The budget, measured alike on both apps
+
+The runner was changed so the two apps are measured the same way ([budget/README.md](../../apps/native/conformance/budget/README.md)):
+both scroll a thread through 40 px a frame (the native app jumped to the end: 480 ms against 15 s); both launch once
+first to warm V8's compile cache and are measured on their second launch; `ready` is the same moment on both (the first
+screen drawn as itself, where the native app said its Starting placeholder); `thread first` and every driver answer have
+deadlines; and the native app's shots work on Linux, from its X window. On Linux each sample counts every page the
+window side's processes map once, divided with no process outside them ("alone"): PSS, the measure before, gives
+Electron's window side only a share of the pages of its executable that its runtime maps too, and lowers either app's
+while another program maps the same files (on board-1200 the native app's PSS fell 22 MB between samples; alone didn't
+move).
+
+MiB, medians of five samples, the window side, then the window and the runtime together: the native app's runtime on
+Node 24, as it ran before, on official Node 26 and on Node 26 with pointers compressed, each with the glibc threshold.
+Each Node is a run of its own; the window side's columns are the Node 24 run's, and the two Node 26 runs' window
+sides were 2–5 MB smaller (177.7–180.3 MB at rest, 46–47% of Electron's).
+
+| Scenario, phase | Electron alone | Native alone | Share | Electron PSS | Native PSS | Anon + shmem, E / N | Window + runtime alone: Electron | Native, Node 24 | Native, Node 26 | Native, Node 26 compressed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| thread-282, settled | 387.0 | 182.4 | 47% | 327.7 | 153.8 | 159.3 / 76.2 | 492.1 | 373.9 | 340.6 | 322.5 |
+| thread-282, scrolled | 430.6 | 184.4 | 43% | 371.0 | 155.8 | 201.9 / 78.0 | 537.9 | 377.8 | 348.5 | 328.7 |
+| board-1200, settled | 384.4 | 184.6 | 48% | 325.0 | 133.6 | 157.3 / 78.2 | 490.4 | 485.1 | 346.0 | 327.8 |
+| earlier-400, settled | 385.5 | 182.7 | 47% | 329.1 | 154.1 | 160.5 / 76.4 | 486.5 | 385.0 | 337.9 | 321.4 |
+| earlier-400, scrolled | 446.9 | 184.1 | 41% | 390.5 | 155.5 | 221.1 / 77.5 | 551.3 | 388.6 | 345.2 | 324.9 |
+| ten-tasks, settled | 386.1 | 182.6 | 47% | 329.8 | 160.4 | 162.9 / 76.5 | 493.4 | 402.5 | 340.6 | 319.3 |
+
+What it says:
+
+- **The native window side is 47–48% of Electron's at rest and 41–43% after a scroll, under every fair measure**: alone,
+  PSS (47%) and anonymous and shared memory (48%) agree. It is over the 45% by 8–12 MB at rest (4–7 MB in the Node 26 runs), and under the 220 MB
+  ceiling with ten tasks open (182.6). Its 182 MB is 58 MB anonymous, 106 MB of files (lavapipe's LLVM and the other
+  Vulkan drivers Xvfb makes it load among them) and 18 MB shared with the display. Electron's alone is 59 MB above its
+  PSS: the share of its executable that PSS gave to its runtime and to others.
+- **The window and the runtime together**: with the runtime on Node 24 the native app is 70–99% of Electron (99% on
+  board-1200, where the runtime holds 301 MB); on official Node 26 63–71%, 144–206 MB less than Electron; on Node 26
+  with pointers compressed 59–67%, 163–226 MB less.
+- **Timings** (ms, this shared 4-core machine under load): to the first screen as itself, Electron 3,097–4,855, native
+  917–4,839; a scroll through thread-282, Electron 15.8 s, native 51.3 s (GPUI's frames under Xvfb and lavapipe come
+  slower than Chromium's, so its 40 px a frame takes longer; the steps are the same).

@@ -123,6 +123,16 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
       return pid
     },
     runtime: (one: Proc) => runtime.has(one.pid),
+    engine: async () => {
+      // The runtime is a utility process of the same executable: its Node and V8 are main's.
+      const [node, v8, compressed, on] = await launched().electronApp.evaluate(() => [
+        process.versions.node,
+        process.versions.v8,
+        Number((process.config.variables as Record<string, unknown>).v8_enable_pointer_compression ?? 0),
+        process.execPath,
+      ])
+      return { on: `${on} (a utility process)`, node: String(node), v8: String(v8), pointerCompression: compressed === 1 }
+    },
     roles: async () => {
       const said = await launched().electronApp.evaluate(({ app: electron, webContents }) => ({
         metrics: electron

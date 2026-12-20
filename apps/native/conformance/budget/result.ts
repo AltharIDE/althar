@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import type { Sample } from './memory'
+import type { Once, Sample } from './memory'
 import { scenarioNamed, SHARE } from './scenarios'
 
 export type App = 'electron' | 'native'
@@ -23,16 +23,24 @@ export interface RoleStat extends Stat {
   readonly processes: number
 }
 
+/** What some processes hold with each page counted once among them (memory.ts, `Once`), over a phase's samples. */
+export type OnceStat = Readonly<Record<keyof Once, Stat>>
+
 /** The samples of one phase: the screen settled, or after the scenario's interaction. */
 export interface Phase {
   readonly name: string
   readonly samples: ReadonlyArray<Sample>
+  /** The window side, as the platform counts it: PSS on Linux. */
   readonly total: Stat
   /** The total's detail (on Linux: PSS's anon, file and shmem parts, and the RSS and private memory summed). */
   readonly detail: Readonly<Record<string, Stat>>
+  /** The window side, each page counted once among its processes, by kind: what the budget holds to, where measured. */
+  readonly alone?: OnceStat
   readonly roles: Readonly<Record<string, RoleStat>>
-  /** The runtime beside the window, left out of `total`. */
+  /** The runtime beside the window, left out of `total`, as the platform counts it. */
   readonly runtime: Stat
+  /** The window and the runtime together: their PSS summed, and each page once among all their processes. */
+  readonly whole: { readonly total: Stat; readonly alone?: OnceStat }
   /** The most processes outside the app that ran its executable as a sample was taken (memory.ts). */
   readonly foreign: number
 }
@@ -46,6 +54,10 @@ export interface Result {
   readonly dirty: boolean
   /** What ran: the build's folder or binary, and when it was made. */
   readonly build: { readonly path: string; readonly madeAt: string; readonly command: ReadonlyArray<string> }
+  /** What the runtime ran on: its engine's version and whether V8 compresses its pointers there. */
+  readonly runtime?: { readonly on: string; readonly node: string; readonly v8: string; readonly pointerCompression: boolean }
+  /** Whether V8's compile cache was warm as it launched, as a person's is after the first launch of a version. */
+  readonly compileCache?: 'warm' | 'cold'
   readonly machine: {
     readonly platform: string
     readonly release: string
@@ -84,6 +96,17 @@ const stat = (values: ReadonlyArray<number>): Stat => ({
   max: tenth(Math.max(...values)),
 })
 
+const ONCE_PARTS = ['total', 'anon', 'file', 'shmem'] as const
+
+/** Each part of what the samples hold counted once, where every sample says; else undefined. */
+const onceStat = (each: ReadonlyArray<Once | undefined>): OnceStat | undefined => {
+  if (each.length === 0 || each.some((one) => one === undefined)) return undefined
+  const known = each as ReadonlyArray<Once>
+  return Object.fromEntries(ONCE_PARTS.map((part) => [part, stat(known.map((one) => one[part]))])) as OnceStat
+}
+
+const tenths = (one: Once): Once => ({ anon: tenth(one.anon), file: tenth(one.file), shmem: tenth(one.shmem), total: tenth(one.total) })
+
 /**
  * A phase's samples, summed: the window side's total and its detail, each role's (its processes summed in each
  * sample), the runtime's.
@@ -93,13 +116,17 @@ export const summarise = (name: string, samples: ReadonlyArray<Sample>): Phase =
   const ofRole = (role: string) => samples.map((one) => one.processes.filter((process) => process.role === role))
   const details = [...new Set(samples.flatMap((one) => one.processes.flatMap((process) => Object.keys(process.detail))))]
   const summed = (one: Sample, detail: string) => one.processes.reduce((sum, process) => sum + (process.detail[detail] ?? 0), 0)
+  const alone = onceStat(samples.map((one) => one.alone))
+  const wholeAlone = onceStat(samples.map((one) => one.whole.alone))
   return {
     name,
     samples: samples.map((one) => ({
       ...one,
       at: tenth(one.at),
       total: tenth(one.total),
+      ...(one.alone === undefined ? {} : { alone: tenths(one.alone) }),
       runtime: tenth(one.runtime),
+      whole: { total: tenth(one.whole.total), ...(one.whole.alone === undefined ? {} : { alone: tenths(one.whole.alone) }) },
       processes: one.processes
         .toSorted((a, b) => b.mb - a.mb)
         .map((process) => ({
@@ -110,6 +137,7 @@ export const summarise = (name: string, samples: ReadonlyArray<Sample>): Phase =
     })),
     total: stat(samples.map((one) => one.total)),
     detail: Object.fromEntries(details.map((detail) => [detail, stat(samples.map((one) => summed(one, detail)))])),
+    ...(alone === undefined ? {} : { alone }),
     roles: Object.fromEntries(
       roles
         .map((role) => {
@@ -125,6 +153,7 @@ export const summarise = (name: string, samples: ReadonlyArray<Sample>): Phase =
         .toSorted(([, a], [, b]) => b.median - a.median),
     ),
     runtime: stat(samples.map((one) => one.runtime)),
+    whole: { total: stat(samples.map((one) => one.whole.total)), ...(wholeAlone === undefined ? {} : { alone: wholeAlone }) },
     foreign: Math.max(...samples.map((one) => one.foreign)),
   }
 }
@@ -160,8 +189,8 @@ const mb = (value: number | undefined) => (value === undefined ? '' : value.toFi
 const PARTS = ['anon', 'file', 'shmem']
 
 /**
- * A result as a table: each role's median and largest sample in each phase, the total and its parts, and the runtime
- * left out.
+ * A result as a table: each role's median and largest sample in each phase, the total and its parts, what the window
+ * side holds alone and its parts, the runtime left out, and the window and the runtime together.
  */
 export const table = (result: Result): string => {
   const roles = [...new Set(result.phases.flatMap((phase) => Object.keys(phase.roles)))]
@@ -173,41 +202,72 @@ export const table = (result: Result): string => {
   ]
   const most = (role: string) => String(Math.max(...result.phases.map((phase) => phase.roles[role]?.processes ?? 0)))
   const processes = Math.max(...result.phases.flatMap((phase) => phase.samples.map((one) => one.processes.length)))
+  const has = (pick: (phase: Phase) => Stat | undefined) => result.phases.some((phase) => pick(phase) !== undefined)
+  const sum = (a: Stat | undefined, b: Stat | undefined): Stat | undefined =>
+    a === undefined || b === undefined ? undefined : { median: a.median + b.median, min: a.min + b.min, max: a.max + b.max }
+  const alone = has((phase) => phase.alone?.total)
   return [
-    `${result.scenario} on ${result.app}: ${result.measure} in MiB, the window side; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
+    `${result.scenario} on ${result.app}: in MiB, the window side, ${alone ? 'held to each page once (“alone”)' : `as ${result.measure}`}; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
     ...columns([
       head,
       ...roles.map((role) => row(role, most(role), (phase) => phase.roles[role])),
-      row('total', String(processes), (phase) => phase.total),
-      ...PARTS.filter((part) => result.phases.some((phase) => phase.detail[part] !== undefined)).map((part) =>
-        row(`  ${part}`, '', (phase) => phase.detail[part]),
-      ),
-      row('the runtime, left out', '', (phase) => phase.runtime),
+      row(result.machine.platform === 'linux' ? 'PSS' : 'total', String(processes), (phase) => phase.total),
+      ...PARTS.filter((part) => has((phase) => phase.detail[part])).map((part) => row(`  ${part}`, '', (phase) => phase.detail[part])),
+      ...(has((phase) => phase.detail.anon)
+        ? [row('PSS of anon and shmem', '', (phase) => sum(phase.detail.anon, phase.detail.shmem))]
+        : []),
+      ...(has((phase) => phase.detail.private) ? [row('USS', '', (phase) => phase.detail.private)] : []),
+      ...(alone
+        ? [
+            row('alone: each page once', '', (phase) => phase.alone?.total),
+            ...PARTS.map((part) => row(`  ${part}`, '', (phase) => phase.alone?.[part as 'anon'])),
+          ]
+        : []),
+      row('the runtime, left out (PSS)', '', (phase) => phase.runtime),
+      row('window + runtime, PSS', '', (phase) => phase.whole.total),
+      ...(has((phase) => phase.whole.alone?.total)
+        ? [row('window + runtime, each page once', '', (phase) => phase.whole.alone?.total)]
+        : []),
     ]),
-    `timings (ms): ${Object.entries(result.timings)
-      .map(([name, ms]) => `${name} ${Math.round(ms)}`)
-      .join(', ')}`,
+    [
+      `timings (ms): ${Object.entries(result.timings)
+        .map(([name, ms]) => `${name} ${Math.round(ms)}`)
+        .join(', ')}`,
+      ...(result.runtime === undefined
+        ? []
+        : [
+            `runtime on ${result.runtime.on} (Node ${result.runtime.node}, V8 ${result.runtime.v8}${result.runtime.pointerCompression ? ', pointers compressed' : ''})`,
+          ]),
+      ...(result.compileCache === undefined ? [] : [`compile cache ${result.compileCache}`]),
+    ].join('; '),
     ...result.notes.map((note) => `note: ${note}`),
   ].join('\n')
 }
 
 export interface Verdict {
   readonly passed: boolean
-  /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, and why. */
+  /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, why, and both with their runtimes. */
   readonly rows: ReadonlyArray<ReadonlyArray<string>>
   /** Why the two couldn't be compared, where they couldn't. */
   readonly problems: ReadonlyArray<string>
 }
 
-export const VERDICT_HEAD = ['scenario', 'phase', 'electron', 'native', '', 'budget']
+export const VERDICT_HEAD = ['scenario', 'phase', 'electron', 'native', '', 'budget', 'with runtime: electron', 'native']
 
 /** The verdicts' columns of words. */
 export const VERDICT_WORDS = [0, 1, 4, 5]
 
+/** What a phase is held to: the window side alone (each page once among its processes), where measured; else as the platform counts it. */
+const held = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.total : phase.total)
+
+/** The window and the runtime together, as `held` counts the window. */
+const heldWhole = (phase: Phase, fair: boolean): Stat | undefined => (fair ? phase.whole.alone?.total : phase.whole.total)
+
 /**
  * The native app's result held to the budget beside Electron's on the same scenario: in each phase, its median at most
- * `SHARE` of Electron's, and where the scenario has a ceiling, no sample of any phase above it. Results measured
- * differently (another platform, measure, window or seed), or the native app's without its driver, aren't compared.
+ * `SHARE` of Electron's, and where the scenario has a ceiling, no sample of any phase above it; each counted alone,
+ * where both were. Results measured differently (another platform, measure, window, seed or compile cache), or the
+ * native app's without its driver, aren't compared.
  */
 export const compare = (scenario: string, electron: Result | undefined, native: Result | undefined): Verdict => {
   const refused = (problems: ReadonlyArray<string>): Verdict => ({ passed: false, rows: [], problems })
@@ -222,21 +282,35 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
     ['measure', electron.measure, native.measure],
     ['window', `${electron.window.width}×${electron.window.height}`, `${native.window.width}×${native.window.height}`],
     ['seed', String(electron.seed.version), String(native.seed.version)],
+    ['compile cache', electron.compileCache ?? 'unsaid', native.compileCache ?? 'unsaid'],
   ].filter(([, a, b]) => a !== b)
   if (unlike.length > 0)
     return refused(unlike.map(([what, a, b]) => `${scenario}: measured on another ${what} (electron ${a}, native ${b})`))
+  const fair = [...electron.phases, ...native.phases].every((phase) => phase.alone !== undefined)
   const ceiling = scenarioNamed(scenario)?.ceiling
   const rows = electron.phases.map((phase) => {
     const theirs = native.phases.find((one) => one.name === phase.name)
     if (theirs === undefined)
-      return { passed: false, cells: [scenario, phase.name, mb(phase.total.median), '', 'FAIL', 'the native app has no such phase'] }
-    const share = theirs.total.median / phase.total.median
-    const passed = share <= SHARE && (ceiling === undefined || theirs.total.max <= ceiling)
+      return { passed: false, cells: [scenario, phase.name, mb(held(phase, fair).median), '', 'FAIL', 'the native app has no such phase'] }
+    const share = held(theirs, fair).median / held(phase, fair).median
+    const passed = share <= SHARE && (ceiling === undefined || held(theirs, fair).max <= ceiling)
     const why = [
       `${Math.round(share * 100)}% of electron's, at most ${Math.round(SHARE * 100)}%`,
-      ...(ceiling === undefined ? [] : [`largest ${mb(theirs.total.max)}, at most ${ceiling}`]),
+      ...(ceiling === undefined ? [] : [`largest ${mb(held(theirs, fair).max)}, at most ${ceiling}`]),
     ].join('; ')
-    return { passed, cells: [scenario, phase.name, mb(phase.total.median), mb(theirs.total.median), passed ? 'pass' : 'FAIL', why] }
+    return {
+      passed,
+      cells: [
+        scenario,
+        phase.name,
+        mb(held(phase, fair).median),
+        mb(held(theirs, fair).median),
+        passed ? 'pass' : 'FAIL',
+        why,
+        mb(heldWhole(phase, fair)?.median),
+        mb(heldWhole(theirs, fair)?.median),
+      ],
+    }
   })
   return { passed: rows.every((one) => one.passed), rows: rows.map((one) => one.cells), problems: [] }
 }
