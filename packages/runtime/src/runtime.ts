@@ -90,6 +90,9 @@ import { WorkerSnapshots } from './api/workerWorkspace/workerSnapshots'
 import { WorkerFetches } from './workspace/workers/workerFetch'
 import { ApiCommands } from './api/clients/apiCommands'
 import { ClientIdentities } from './api/clients/identities'
+import { ApprovalChallenges } from './api/clients/approvalChallenges'
+import { Approvers } from './api/clients/approvers'
+import { AttestationVerifier } from './api/clients/attestation'
 import { RefuseForbidden } from './store/records/records'
 
 export interface RuntimeLayerOptions extends RuntimeOptions {
@@ -107,6 +110,8 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
   readonly secrets?: Layer.Layer<Secrets>
   /** The code hosts and trackers it connects to: theirs, over the network, unless a test gives fakes. */
   readonly connectors?: Layer.Layer<Connectors>
+  /** What checks a phone's approval key as it is enrolled (ADR-119): none yet, so none is enrolled, unless a test gives one. */
+  readonly attestation?: Layer.Layer<AttestationVerifier>
   /**
    * Where the person's own agents are looked for: their PATH and the usual places, unless a test gives its own, as the
    * end-to-end tests do, so that what this computer has installed isn't what they find (`agents/installs/installs.ts`).
@@ -170,7 +175,14 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
+            Layer.mergeAll(
+              DevicePairings.layer,
+              RelayReaches.layer,
+              ApprovalChallenges.layer.pipe(
+                Layer.provideMerge(Approvers.layer),
+                Layer.provideMerge(options.attestation ?? AttestationVerifier.unavailable),
+              ),
+            ).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),

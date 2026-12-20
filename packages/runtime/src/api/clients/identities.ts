@@ -186,9 +186,12 @@ export class ClientIdentities extends Context.Service<
           const [client] = yield* find(deviceId)
           if (client === undefined) return yield* codedError({ _tag: 'DeviceRefused', why: 'not_found' }, { reason: 'ClientNotFound' })
           yield* Effect.gen(function* () {
+            const at = yield* now
             const [taken] = yield* sql<{ revision: number }>`
-              UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${yield* now}), revision = revision + 1
+              UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${at}), revision = revision + 1
               WHERE device_id = ${deviceId} AND revoked_at IS NULL RETURNING revision`
+            // Its approvers go with it (ADR-119): what it signed but hadn't sent is turned away.
+            yield* sql`UPDATE approvers SET revoked_at = ${at}, revision = revision + 1 WHERE device_id = ${deviceId} AND revoked_at IS NULL`
             if (taken !== undefined) yield* deviceChanged(deviceId, taken.revision)
           }).pipe(sql.withTransaction)
           for (const [nonce, pending] of challenges) if (pending.challenge.deviceId === deviceId) challenges.delete(nonce)

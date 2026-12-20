@@ -93,6 +93,16 @@ export const apiKit = Effect.gen(function* () {
   const queryContext = yield* Effect.context<QueryServices>()
   const sender = yield* ConnectionSender
   const answersFrom: DecisionSender = (yield* AnswersFrom) ?? sender
+  /**
+   * Who one call is from, and where its answer comes from, as its decision keeps it: the connection's, or, for a call a
+   * phone approved, that phone, its approver and its challenge (ADR-119), which the middleware gives that call alone.
+   */
+  const callSender: Effect.Effect<MessageSender> = Effect.gen(function* () {
+    return yield* ConnectionSender
+  })
+  const callAnswersFrom: Effect.Effect<DecisionSender> = Effect.gen(function* () {
+    return (yield* AnswersFrom) ?? (yield* ConnectionSender)
+  })
   const artifacts = yield* Artifacts
   const queries = yield* Queries
   const folders = yield* Folders
@@ -328,6 +338,8 @@ export const apiKit = Effect.gen(function* () {
   return {
     sender,
     answersFrom,
+    callSender,
+    callAnswersFrom,
     identity,
     actorId,
     api,

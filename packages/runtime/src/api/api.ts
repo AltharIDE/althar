@@ -57,6 +57,8 @@ import { launchesHandlers } from './launches'
 import { skillsHandlers } from './skills'
 import { coordinatorHandlers } from './coordinator'
 import { collectionsHandlers } from './collections'
+import { approvalsHandlers } from './approvals'
+import { ApprovalChallenges, type Approved } from './clients/approvalChallenges'
 
 /*
  * The runtime's side of the API (`@althar/contracts`): each call runs the
@@ -111,6 +113,7 @@ export const handlers = apiLayer(
         skills: yield* skillsHandlers(kit),
         coordinator: yield* coordinatorHandlers(kit),
         collections: yield* collectionsHandlers(kit),
+        approvals: yield* approvalsHandlers(kit),
       },
       'none',
     )
@@ -140,12 +143,21 @@ export const handlers = apiLayer(
       ...areas.skills,
       ...areas.coordinator,
       ...areas.collections,
+      ...areas.approvals,
     } satisfies ApiHandlers
   }),
 )
 
 /** What a call only the person's own clients may make answers another with (`AdminOnly`). */
 const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' }))
+
+/** A call a phone approved (ADR-119), made as the person's: from that phone, its approver and its challenge, for that call alone. */
+const approvedAs = <A, E, R>(effect: Effect.Effect<A, E, R>, approved: Approved) =>
+  effect.pipe(
+    Effect.provideService(ConnectionSender, approved.sender),
+    Effect.provideService(AnswersFrom, approved.sender),
+    Effect.provideService(CurrentClient, approved.identity),
+  )
 
 /** How many reads nobody waits on run at once (`BACKGROUND`): a few, so a press always finds the thread all but free. */
 export const BEHIND_AT_ONCE = 2
@@ -186,6 +198,7 @@ export const connection = (
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
       const behind = yield* Behind
+      const approvals = yield* ApprovalChallenges
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
           workspaceId: instance.workspaceId,
@@ -251,19 +264,24 @@ export const connection = (
               yield* identities.check(identity)
               // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
               const refused = refusedBy(rpc.annotations, identity, instance, listener)
-              if (refused === 'socket') return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
+              // A phone's approval of this call alone lifts what refuses a socket (ADR-119); without one, refused as before.
+              const approved =
+                refused === 'socket' || refused === 'admin' ? yield* approvals.admit(identity, listener, rpc, headers, payload) : undefined
+              if (approved === undefined && refused === 'socket') return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
               // This computer's own, asked from another: as a window there refuses it before it goes (`refusedHere`).
               if (refused === 'here') return yield* codedError({ _tag: 'WorkspaceKeeps', call: rpc._tag }, { detail: rpc._tag })
               // Refused as the call's own failure, so a command's receipt keeps it as before.
-              const allowed = refused === 'admin' ? notAdmin() : effect
+              const allowed = approved !== undefined ? approvedAs(effect, approved) : refused === 'admin' ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
               const lane = allowed.pipe(
                 Effect.provideService(Foreground, !background),
                 Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
               )
-              if (!Context.get(rpc.annotations, IsCommand))
+              if (!Context.get(rpc.annotations, IsCommand)) {
+                if (approved !== undefined) yield* approved.take
                 // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
                 return yield* background ? behind.withPermits(1)(lane) : lane
+              }
               // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
               const { commandId } = payload as { readonly commandId: string }
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
@@ -281,7 +299,16 @@ export const connection = (
               const handle = Effect.andThen(identities.check(identity), caused).pipe(
                 Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
-              return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })
+              // An approved command is the person's, its receipt too: a retry of it, approved again, finds what it answered.
+              return yield* commands.execute({
+                identity: approved?.identity ?? identity,
+                commandId,
+                method: rpc._tag,
+                payload,
+                result,
+                handle,
+                ...(approved === undefined ? {} : { take: approved.take }),
+              })
             }),
           ),
         ),
