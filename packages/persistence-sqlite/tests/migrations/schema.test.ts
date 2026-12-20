@@ -943,9 +943,14 @@ describe('schema', () => {
     ),
   )
 
-  it.effect('refuses to open a database whose rows point at nothing', () =>
+  it.effect('refuses to open a database whose rows point at nothing once a migration ran, and on every launch after until they do', () =>
     withFile((filename) =>
       Effect.gen(function* () {
+        const checked = Effect.gen(function* () {
+          const [row] = yield* (yield* SqlClient.SqlClient)<{ userVersion: number }>`PRAGMA user_version`
+          return row?.userVersion
+        })
+        // Rows that point at nothing, as only a migration (or another tool) writes them, with foreign keys off.
         const orphan = Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           yield* sql`PRAGMA foreign_keys = OFF`
@@ -953,10 +958,16 @@ describe('schema', () => {
             `INSERT INTO projects (id, name, slug, created_by_actor_id, created_at) VALUES ('proj_${'0'.repeat(32)}', 'X', 'x', 'act_${'0'.repeat(32)}', '2026-09-28T20:34:23.123Z')`,
           )
         })
-        yield* Effect.provide(orphan, Layer.fresh(Database.layer({ filename })))
-        const error = yield* Effect.flip(Effect.provide(Effect.void, Layer.fresh(Database.layer({ filename }))))
-        assert.instanceOf(error, ForeignKeyViolations)
-        assert.deepStrictEqual((error as ForeignKeyViolations).tables, ['projects'])
+        const latest = Math.max(...migrations.map(idOf))
+        assert.strictEqual(yield* Effect.provide(Effect.tap(checked, () => orphan), Layer.fresh(Database.layer({ filename }))), latest)
+        // A launch with no migration to run reads none of the store's rows: on one of 3 GB, that took 35 seconds.
+        assert.strictEqual(yield* Effect.provide(checked, Layer.fresh(Database.layer({ filename }))), latest)
+        const update = [...migrations, { key: '9999_noted', statements: ['CREATE TABLE noted (word TEXT NOT NULL) STRICT'] }]
+        for (const _ of [1, 2]) {
+          const error = yield* Effect.flip(Effect.provide(Effect.void, Layer.fresh(Database.layer({ filename, migrations: update }))))
+          assert.instanceOf(error, ForeignKeyViolations)
+          assert.deepStrictEqual((error as ForeignKeyViolations).tables, ['projects'])
+        }
       }),
     ),
   )
