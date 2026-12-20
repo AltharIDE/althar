@@ -88,14 +88,26 @@ impl Drop for Open {
 }
 
 /// Reads and writes the connection: run it on any executor, or on a thread of its own ([`Driver::run_on_thread`]). It
-/// ends when the connection does, failing whatever still waits.
+/// ends when the connection does, failing whatever still waits; and so does dropping it before then, as an executor
+/// shutting down drops what it runs, so nothing waits on a connection nobody drives.
 #[must_use = "the connection does nothing until its driver runs"]
-pub struct Driver(Pin<Box<dyn Future<Output = ()> + Send>>);
+pub struct Driver {
+    running: Pin<Box<dyn Future<Output = ()> + Send>>,
+    shared: Arc<Shared>,
+}
 
 impl Future for Driver {
     type Output = ();
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
-        self.0.as_mut().poll(context)
+        self.running.as_mut().poll(context)
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        // Where the connection ended already, this fails nothing more: nothing waits, and its first error stands.
+        self.shared
+            .end(ApiError::connection_closed().with_detail("the connection's driver was dropped"));
     }
 }
 
@@ -256,7 +268,10 @@ impl Connection {
             }),
             next: AtomicU64::new(0),
         });
-        let driver = Driver(Box::pin(drive(shared.clone(), reader, writer, queue)));
+        let driver = Driver {
+            running: Box::pin(drive(shared.clone(), reader, writer, queue)),
+            shared: shared.clone(),
+        };
         Ok((
             Connection {
                 shared,
@@ -332,6 +347,9 @@ impl Connection {
             pending.waiting.insert(id, waiting);
         }
         let encode = Box::new(move || {
+            // Refused rather than sent as null, which is all serde_json would make of NaN or an infinity.
+            wire::check_finite(&payload)
+                .map_err(|error| ApiError::request_failed(error.to_string()))?;
             let payload = serde_json::to_value(&payload)
                 .map_err(|error| ApiError::request_failed(error.to_string()))?;
             let mut headers = vec![json!([API_VERSION_HEADER, API_VERSION.to_string()])];

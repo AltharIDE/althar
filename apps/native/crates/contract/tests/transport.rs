@@ -11,7 +11,7 @@ use std::time::Duration;
 use althar_contract::transport::Connection;
 use althar_contract::wire;
 use althar_contract::*;
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, poll_once};
 use serde_json::{Value, json};
 
 const HOME: &str = "home_00000000000000000000000000000001";
@@ -32,9 +32,13 @@ impl Workspace {
     }
 
     fn write(&mut self, message: &Value) {
-        let body = wire::encode_json(message).unwrap();
+        self.write_body(&wire::encode_json(message).unwrap());
+    }
+
+    /// A frame of whatever body, as a hostile workspace might send.
+    fn write_body(&mut self, body: &[u8]) {
         let _ = self.socket.write_all(&(body.len() as u32).to_be_bytes());
-        let _ = self.socket.write_all(&body);
+        let _ = self.socket.write_all(body);
     }
 
     fn identity(role: &str) -> Value {
@@ -583,4 +587,113 @@ fn says_nothing_listens_where_a_crashed_launch_left_its_description() {
     .err()
     .unwrap();
     assert_eq!(refused.why.as_deref(), Some("not_listening"));
+}
+
+#[test]
+fn ends_what_waits_when_its_driver_is_dropped() {
+    // An executor shutting down drops what it runs: what waits on a connection nobody drives any more fails, rather than
+    // waiting for ever.
+    let (socket, mut workspace) = pair();
+    workspace.write(&json!([0]));
+    let (connection, mut driver, _) =
+        block_on(Connection::open(socket.clone(), socket, Handshake::Trusted)).unwrap();
+    let client = Client::unchecked(connection);
+    let waiting = client.status(StatusPayload::default());
+    let mut changes = client.watch_live(WatchLivePayload::default());
+    // It runs a while, sending what was asked, and then it's dropped.
+    assert!(block_on(poll_once(&mut driver)).is_none());
+    drop(driver);
+    let ended = block_on(waiting).unwrap_err();
+    assert_eq!(ended.code_name().as_deref(), Some("ConnectionClosed"));
+    assert_eq!(
+        ended.detail.as_deref(),
+        Some("the connection's driver was dropped")
+    );
+    assert!(block_on(changes.next_chunk()).unwrap().is_err());
+    // And a call made after fails at once.
+    assert!(block_on(client.status(StatusPayload::default())).is_err());
+    assert_eq!(workspace.request().1["tag"], "Status");
+
+    // Dropped before it ever ran, the same.
+    let (socket, mut workspace) = pair();
+    workspace.write(&json!([0]));
+    let (connection, driver, _) =
+        block_on(Connection::open(socket.clone(), socket, Handshake::Trusted)).unwrap();
+    let waiting = Client::unchecked(connection).status(StatusPayload::default());
+    drop(driver);
+    assert_eq!(
+        block_on(waiting).unwrap_err().code_name().as_deref(),
+        Some("ConnectionClosed")
+    );
+}
+
+#[test]
+fn gives_up_on_a_workspace_that_does_not_say_what_it_has_in_time() {
+    let (socket, mut workspace) = pair();
+    workspace.write(&json!([0]));
+    let (connection, driver, _) =
+        block_on(Connection::open(socket.clone(), socket, Handshake::Trusted)).unwrap();
+    driver.run_on_thread("althar-test-connection").unwrap();
+    // It takes the question, and never answers it.
+    let deadline = Some(Duration::from_millis(100));
+    let refused = block_on(Client::new_within(connection, None, deadline))
+        .err()
+        .unwrap();
+    assert_eq!(refused.reason, "HostUnavailable");
+    assert_eq!(
+        refused.message,
+        "The authenticated workspace did not answer its API identity check."
+    );
+    assert_eq!(workspace.request().1["tag"], "GetConnectionInfo");
+}
+
+#[test]
+fn refuses_to_send_a_number_json_would_carry_as_null() {
+    let (connection, played) = connect(|mut workspace| {
+        // Only the call after it arrives.
+        let (id, request) = workspace.request();
+        assert_eq!(request["tag"], "Status");
+        workspace.succeed(id, status("after"));
+    });
+    #[derive(serde::Serialize)]
+    struct Measured {
+        size: f64,
+    }
+    let refused = block_on(connection.request::<Value, _>(
+        "Status",
+        Measured { size: f64::NAN },
+        Lane::Immediate,
+    ))
+    .unwrap_err();
+    assert_eq!(refused.code_name().as_deref(), Some("RequestFailed"));
+    assert!(refused.detail.unwrap().contains("isn't finite"));
+    let after = block_on(Client::unchecked(connection).status(StatusPayload::default())).unwrap();
+    assert_eq!(after.app_version, "after");
+    played.join().unwrap();
+    // Where the contract lets a number be NaN, it says it as text; where it doesn't, it's refused.
+    assert!(wire::check_finite(&wire::Float(f64::NAN)).is_ok());
+    assert!(wire::check_finite(&CollectionPlaceItem::Number(f64::INFINITY)).is_err());
+    assert!(wire::check_finite(&CollectionPlaceItem::Number(0.5)).is_ok());
+}
+
+#[test]
+fn ends_the_connection_on_a_frame_nested_past_any_stack() {
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    // Said as the workspace's ready, the connection doesn't open.
+    let ready = format!(r#"{{"version":{deep},"data":{{"type":"array","value":[0]}}}}"#);
+    let (socket, mut workspace) = pair();
+    let played = thread::spawn(move || workspace.write_body(ready.as_bytes()));
+    assert!(block_on(Connection::open(socket.clone(), socket, Handshake::Trusted)).is_err());
+    played.join().unwrap();
+    // Said after, what waits fails and the connection ends.
+    let frame = format!(r#"{{"version":{deep},"data":null}}"#);
+    let (connection, played) = connect(move |mut workspace| {
+        let _ = workspace.request();
+        workspace.write_body(frame.as_bytes());
+        let _ = workspace.read();
+    });
+    let refused =
+        block_on(Client::unchecked(connection).status(StatusPayload::default())).unwrap_err();
+    assert_eq!(refused.code_name().as_deref(), Some("ConnectionClosed"));
+    played.join().unwrap();
 }

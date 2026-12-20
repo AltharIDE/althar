@@ -1,7 +1,7 @@
 //! Every type the wire has, held to the contract's schemas: samples of each (tests/fixtures/samples.json, made by Effect's
 //! Arbitrary from the schemas and encoded by them, as a workspace sends them) read as the generated types and are written
-//! back as they came; and what's written back reads as the contract's schemas read it, where Bun is here to read it. Then
-//! what a newer workspace sends: fields, members and literals this client doesn't know, kept whole.
+//! back as they came, as Bun reads both; and what's written back reads as the contract's schemas read it. Then what a
+//! newer workspace sends: fields, members and literals this client doesn't know, kept whole.
 
 #[path = "support/types.rs"]
 #[rustfmt::skip]
@@ -55,7 +55,7 @@ fn every_sample_reads_as_its_type_and_is_written_back_as_it_came() {
     let mut written = Vec::new();
     let mut seen = BTreeSet::new();
     let samples = samples();
-    for sample in &samples {
+    for (at, sample) in samples.iter().enumerate() {
         let Some(round) = table.get(sample.kind.as_str()) else {
             failed.push(format!("{}: no such type", sample.kind));
             continue;
@@ -63,9 +63,7 @@ fn every_sample_reads_as_its_type_and_is_written_back_as_it_came() {
         seen.insert(sample.kind.as_str());
         match round(sample.json.clone()) {
             Ok(back) if meant(&back) == meant(&sample.json) => {
-                if !sample.crossing {
-                    written.push(json!({ "type": sample.kind, "json": back }));
-                }
+                written.push(json!({ "type": sample.kind, "json": back, "at": at, "crossing": sample.crossing }));
             }
             Ok(back) => failed.push(format!(
                 "{}: written back otherwise\n  was {}\n  now {}",
@@ -102,14 +100,23 @@ fn every_sample_reads_as_its_type_and_is_written_back_as_it_came() {
     read_back_by_the_contract(&written);
 }
 
-/// What the Rust side wrote back, read by the contract's own schemas, where Bun is here.
+/// What the Rust side wrote back, held to the samples by Bun: each read by JavaScript and compared with the sample as
+/// JavaScript reads the text it wrote, so a number this side read a bit off is caught by a reader other than the one that
+/// read it; and each made of the type's own side read by the contract's schemas.
 fn read_back_by_the_contract(written: &[Value]) {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../scripts/contractFixtures.ts"
     );
     if Command::new("bun").arg("--version").output().is_err() {
-        eprintln!("no bun here: what was written back isn't read by the contract's schemas");
+        // Passing without Bun is said, never assumed: CI has it, and a run without it says so.
+        assert!(
+            std::env::var_os("ALTHAR_CONTRACT_WITHOUT_BUN").is_some(),
+            "Bun isn't here to hold what was written back to the samples: install it, or set ALTHAR_CONTRACT_WITHOUT_BUN=1 to go without"
+        );
+        eprintln!(
+            "no bun here: what was written back isn't held to the samples by JavaScript, nor read by the contract's schemas"
+        );
         return;
     }
     let directory = tempfile::tempdir().unwrap();

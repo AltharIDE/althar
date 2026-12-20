@@ -1,6 +1,6 @@
 //! The client against the contract's own server: the API served by Effect's RPC server over a private socket, as the
 //! runtime serves it, with answers made of the contract's schemas (apps/native/scripts/contractServer.ts). Where Bun
-//! isn't here to run it, these say so and pass.
+//! isn't here to run it, these fail, unless ALTHAR_CONTRACT_WITHOUT_BUN says to go without.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -28,6 +28,11 @@ impl Drop for Served {
 
 fn serve() -> Option<Served> {
     if Command::new("bun").arg("--version").output().is_err() {
+        // Passing without Bun is said, never assumed: CI has it, and a run without it says so.
+        assert!(
+            std::env::var_os("ALTHAR_CONTRACT_WITHOUT_BUN").is_some(),
+            "Bun isn't here to serve the contract: install it, or set ALTHAR_CONTRACT_WITHOUT_BUN=1 to go without"
+        );
         eprintln!("no bun here: the client isn't tried against the contract's own server");
         return None;
     }

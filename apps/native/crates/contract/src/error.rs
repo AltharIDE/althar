@@ -123,6 +123,14 @@ impl ApiError {
         error
     }
 
+    /// The workspace took the connection, but didn't say what it is and has in time.
+    pub fn unanswered_check() -> Box<Self> {
+        ApiError::new(
+            "HostUnavailable",
+            "The authenticated workspace did not answer its API identity check.",
+        )
+    }
+
     /// The profile's description of its socket is missing, or isn't safe to trust: someone else could have written it.
     pub fn unsafe_endpoint() -> Box<Self> {
         ApiError::new(

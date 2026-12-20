@@ -5,6 +5,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+
+use futures_lite::FutureExt as _;
 
 use crate::generated::{ClientIdentity, ClientRole, ConnectionInfo, calls};
 use crate::rpc::{Call, Lane, StreamCall};
@@ -21,20 +24,43 @@ pub struct Client {
     info: Option<Arc<ConnectionInfo>>,
 }
 
+/// How long a workspace has to say what it is and has, as the TypeScript client gives it.
+const INFO_TIME: Duration = Duration::from_secs(10);
+
 impl Client {
     /// A client of the workspace the connection reaches, once it has said who it took the connection for, that it
-    /// speaks this client's API, and what calls it has. `identity` is who the handshake said, where it said.
+    /// speaks this client's API, and what calls it has, within ten seconds. `identity` is who the handshake said, where
+    /// it said.
     pub async fn new(
         connection: Connection,
         identity: Option<&ClientIdentity>,
+    ) -> Result<Client, Box<ApiError>> {
+        Client::new_within(connection, identity, Some(INFO_TIME)).await
+    }
+
+    /// A client as [`Client::new`] makes one, giving the workspace until the deadline to say what it is and has, or as
+    /// long as the connection lasts where there is none.
+    pub async fn new_within(
+        connection: Connection,
+        identity: Option<&ClientIdentity>,
+        deadline: Option<Duration>,
     ) -> Result<Client, Box<ApiError>> {
         let unchecked = Client {
             connection,
             info: None,
         };
-        let info = unchecked
-            .call::<calls::GetConnectionInfo>(crate::rpc::NoPayload)
-            .await?;
+        let asking = unchecked.call::<calls::GetConnectionInfo>(crate::rpc::NoPayload);
+        let info = match deadline {
+            None => asking.await?,
+            Some(deadline) => {
+                asking
+                    .or(async {
+                        async_io::Timer::after(deadline).await;
+                        Err(ApiError::unanswered_check())
+                    })
+                    .await?
+            }
+        };
         if info.api_version != API_VERSION {
             return Err(ApiError::version_mismatch(info.api_version));
         }

@@ -6,6 +6,7 @@
 //! [`Wire`] is a value as the wire has it, losing nothing, for the round trips the tests make; the transport reads a
 //! frame straight into plain JSON ([`decode_json`]), as the contract's JSON form is what its calls' types read.
 
+mod finite;
 pub(crate) mod values;
 
 use std::cell::Cell;
@@ -18,6 +19,7 @@ use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value};
 
+pub use finite::{NotFinite, check_finite};
 pub use values::{Flag, Float, Lit, Never, tri};
 #[doc(hidden)]
 pub use values::{literal_index, tag_of};
@@ -111,7 +113,9 @@ pub fn decode(bytes: &[u8]) -> Result<Wire, WireError> {
     let bytes = mended(bytes);
     let mut reader = serde_json::Deserializer::from_slice(&bytes);
     // The depth is the wire's to bound, and it does as it reads (`MAX_DEPTH`); a tagged value is deeper JSON than the
-    // value it holds, and serde_json's own bound would refuse what wire.ts takes.
+    // value it holds, and serde_json's own bound would refuse what wire.ts takes. So nothing here may read a tree that
+    // doesn't count its depth: a value is read by `Reading`, which does; anything else is read as text or a number, or
+    // skipped (`IgnoredAny`, which serde_json does without recursing), never as a `Value`.
     reader.disable_recursion_limit();
     let count = Cell::new(0);
     let wire = Envelope { count: &count }.deserialize(&mut reader)?;
@@ -236,7 +240,9 @@ impl<'de> Visitor<'de> for Envelope<'_> {
         let (mut version, mut data) = (None, None);
         while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
             match &*key {
-                "version" if version.is_none() => version = Some(map.next_value::<Value>()?),
+                // Read as a number, never as a tree: the whole frame is read with serde_json's own depth limit off, so
+                // a `version` built as a `Value` would recurse as deep as a hostile frame nests, past any stack.
+                "version" if version.is_none() => version = Some(map.next_value::<f64>()?),
                 "data" if data.is_none() => {
                     data = Some(map.next_value_seed(Reading {
                         depth: 0,
@@ -249,7 +255,8 @@ impl<'de> Visitor<'de> for Envelope<'_> {
                 }
             }
         }
-        if version.as_ref().and_then(Value::as_u64) != Some(WIRE_VERSION) {
+        // As wire.ts checks it, `version === 1`: however the number is spelled.
+        if version != Some(WIRE_VERSION as f64) {
             return Err(de::Error::custom("not the wire's version 1"));
         }
         data.ok_or_else(|| de::Error::custom("no data"))
