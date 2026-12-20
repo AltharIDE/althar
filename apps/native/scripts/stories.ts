@@ -773,7 +773,8 @@ const written = (directory: string): string[] =>
         .map(posix)
         .filter((file) => file.endsWith('.json'))
     : []
-const stale = written(output).filter((file) => !texts.has(file))
+// plays/ beside them is the plays' own (scripts/plays.ts).
+const stale = written(output).filter((file) => /^(stories|fixtures)\//.test(file) && !texts.has(file))
 const changed = [...texts].filter(([file, text]) => !existsSync(join(output, file)) || readFileSync(join(output, file), 'utf8') !== text)
 if (check) {
   if (changed.length > 0 || stale.length > 0) {

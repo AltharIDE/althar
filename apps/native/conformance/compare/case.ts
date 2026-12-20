@@ -56,21 +56,63 @@ export interface Case {
   readonly infinite?: number
 }
 
+/** What a motion entry is: a node, by its index into `nodes`, or a part the accessibility tree doesn't have. */
+export type MotionKey = { readonly index: number; readonly part?: never } | { readonly part: string; readonly index?: never }
+
+/** One thing that moves, at one sample (README, `motion.json`). */
+export type MotionValues = MotionKey & {
+  /** Its effective opacity. */
+  readonly opacity: number
+  /** Its box's centre from where it settles, in CSS px. */
+  readonly dx: number
+  readonly dy: number
+  /** Its width over its width where it settles. */
+  readonly scale: number
+  /** Its painted box, relative to `root`; a pseudo-element has none. */
+  readonly box?: Box
+  /** Its own turn, in degrees, where it turns. */
+  readonly rotate?: number
+  /** Its colours, where they change. */
+  readonly color?: string
+  readonly background?: string
+}
+
 export interface MotionSample {
   readonly t: number
-  readonly nodes: readonly {
-    readonly index: number
-    readonly opacity: number
-    readonly dx: number
-    readonly dy: number
-    readonly scale: number
-  }[]
+  readonly nodes: readonly MotionValues[]
+}
+
+/** What moves, named once: a node with its role and name, or a part with what it is; `gone` once everything settles. */
+export type MotionItem = MotionKey & { readonly role?: string; readonly name?: string; readonly what?: string; readonly gone?: boolean }
+
+/** A step of the play, when it came. */
+export interface MotionInteraction {
+  readonly t: number
+  readonly kind: 'hover' | 'press' | 'release' | 'key'
+  readonly key?: string
+  readonly target: string
 }
 
 export interface Motion {
+  /** `mount`, or `play` where the story's play runs from the trigger on. */
   readonly trigger: string
+  /** How often the page is drawn while something moves, in ms. */
+  readonly frame?: number
+  /** Whether nothing moved by the last sample. */
+  readonly settled?: boolean
+  /** Infinite animations, left at their start once the window ended (web side). */
+  readonly infinite?: number
+  /** What the page waited on in real time and the clock went on without: a capture that may not repeat (web side). */
+  readonly impatient?: readonly string[]
+  /** The tree the motion was captured on wasn't the case's, so an index may not name the same node (web side). */
+  readonly treeDiffers?: boolean
+  readonly items?: readonly MotionItem[]
+  readonly interactions?: readonly MotionInteraction[]
   readonly samples: readonly MotionSample[]
 }
+
+/** A motion entry's key, the same for a node and a part on both sides. */
+export const motionKey = (entry: MotionKey) => (entry.index !== undefined ? `[${entry.index}]` : entry.part)
 
 /** The variants a case may have, in the order its key lists them (README, "A case"); `w<px>` stands for any width. */
 export const variantOrder = ['w', 'reduced', 'nohover', 'inactive', 'pseudo'] as const

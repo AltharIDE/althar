@@ -5,21 +5,25 @@ export of its demo world (`packages/ui/src/fixtures`), written as JSON so the
 gallery renders the same case from the same values rather than a hand copy
 ([the plan](../../../../../docs/plans/native.md), "The kit").
 
-Everything here but this README is generated, by
-[`scripts/stories.ts`](../../../scripts/stories.ts):
+Everything here but this README is generated: `stories/` and `fixtures/` by
+[`scripts/stories.ts`](../../../scripts/stories.ts), `plays/` by
+[`scripts/plays.ts`](../../../scripts/plays.ts) ([Plays](#plays)):
 
 ```
-bun run stories          # in apps/native: writes this folder
-bun run stories:check    # writes nothing; fails if a file here is stale or written by nothing
+bun run stories          # in apps/native: writes stories/ and fixtures/
+bun run stories:check    # writes nothing; fails if a file there is stale or written by nothing
 bun scripts/stories.ts --index <storybook-static>/index.json   # also holds the ids to a Storybook build's
+bun run plays            # writes plays/, and says how much of each area's plays it could write
+bun run plays:check      # writes nothing; fails if a file there is stale or written by nothing
 ```
 
 Don't edit the JSON by hand: change the story or the fixture and run it again.
-A JSON file here that the script doesn't write is removed when it runs.
+A JSON file in a script's folders that it doesn't write is removed when it runs.
 
 ```
 stories/<area>.json         the stories of packages/ui/src/<area>, e.g. stories/thread.json
 fixtures/<folder>/<module>.json   one per module of src/fixtures, e.g. fixtures/world/models.json
+plays/<area>.json           the plays of that area's stories, as scripts, e.g. plays/thread.json
 ```
 
 ## A stories file
@@ -171,3 +175,203 @@ Two exports of `outputs/ChangeSet/MergeNeeds.stories.tsx` make one id three
 times over: data it exports (`BLOCKED`, `WAITING`, `ITS_OWN`) and the stories
 `Blocked`, `Waiting`, `ItsOwn`. Storybook's index keeps the data's name, and
 its preview renders the story; the story is what is written here.
+
+## Plays
+
+A story's play drives it after it renders, through Testing Library and
+user-event, and the web side's capture is the state it leaves the story in.
+The native gallery can't run Testing Library, so each play is written here as a
+script of steps both sides run: find an element as Testing Library finds it,
+act on it as a person would, wait, and check what the person would see or what
+the story's handlers were called with. The web side runs a script through
+Playwright ([`conformance/web/plays.ts`](../../../conformance/web/plays.ts),
+`capture.ts --plays real`), the gallery through its driver.
+
+```jsonc
+// plays/chrome.json
+{
+  "format": 1,
+  "plays": {
+    "chrome-attachpullrequest--attaching": {
+      "file": "src/chrome/AttachPullRequest/AttachPullRequest.stories.tsx",
+      "export": "Attaching",
+      "steps": [
+        { "do": "type", "target": { "role": "textbox", "name": "Its link or number", "wait": true, "in": "document" },
+          "text": "https://github.com/AltharIDE/althar/pull/185{Enter}" },
+        { "called": "onAttach", "with": ["https://github.com/AltharIDE/althar/pull/185", false] }
+      ]
+    }
+  }
+}
+```
+
+is this play:
+
+```ts
+play: async ({ args }) => {
+  const page = within(document.body)
+  await userEvent.type(await page.findByRole('textbox', { name: 'Its link or number' }), 'https://github.com/AltharIDE/althar/pull/185{Enter}')
+  await expect(args.onAttach).toHaveBeenCalledWith('https://github.com/AltharIDE/althar/pull/185', false)
+}
+```
+
+A play is keyed by its story's id; `unported: true` beside its steps says one
+or more of them is `unported` (below), so the script isn't the whole play.
+Every story with a play has an entry, the plays its story reuses
+(`await Other.play(context)`) and the helpers it calls followed into it.
+
+### Targets
+
+A target is an element found the way Testing Library finds it. One of these
+says how, with Testing Library's meaning:
+
+| Key | Query | With |
+| --- | --- | --- |
+| `role` | `getByRole` | `name`, `description` (Text); `level`, `selected`, `checked`, `pressed`, `expanded`, `current`, `busy`, `hidden` |
+| `text` | `getByText` | |
+| `label`, `placeholder`, `title`, `displayValue`, `altText`, `testId` | `getByLabelText`, `getByPlaceholderText`, … `getByTestId` | |
+| `ref` | one found before, by a `find` step's `as` | `index` where what was kept is a list |
+| `focused: true` | whatever has focus (`document.activeElement`) | |
+| `root: true` | the story's root itself (`canvasElement`) | |
+| `body: true` | the document's body | |
+| `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`) | |
+
+A Text is a string, matched as Testing Library matches one (the whole text,
+whitespace collapsed; any part and any case with `exact: false`), or a pattern,
+`{ "regexp": "^Connect ", "flags": "i" }`.
+
+- **`in`** is where it is looked for: the story's root when left out
+  (`within(canvasElement)`), `"document"` for the whole document, where what
+  floats over the story is (a menu, a dialog, a tooltip: `screen`,
+  `within(document.body)`), or a target to look within.
+- **`all: true`** finds every match (`getAllBy…`), and with **`index`** the one
+  at that place, from the end when negative (`getAllBy…()[1]`, `.at(-1)`).
+- **`wait`** says it may not be there yet (`findBy…`): `true` for 1000 ms, or
+  that many.
+
+A single target finds exactly one element, or fails, as `getBy…` does.
+
+### Steps
+
+| Step | What it does |
+| --- | --- |
+| `{ "find": Target, "as": "row", "optional"?: true }` | Finds an element (or, with `all`, a list) and keeps it, so later steps act on the very one found then (`{ "ref": "row" }`). `optional` is `queryBy…`: it may find nothing. |
+| `{ "do": …, … }` | An action (below). |
+| `{ "assert": …, "target": Target, …, "not"?: true }` | A check of the page (below). |
+| `{ "called": "onSend", … }` | A check of a story's mock handler (below). |
+| `{ "waitFor": [steps], "timeout"?: ms }` | Testing Library's `waitFor`: the steps again every 50 ms until they all hold, for up to 1000 ms or `timeout`. |
+| `{ "step": "label", "steps": [steps] }` | Storybook's `step()`: its steps, under a label. |
+| `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`), and the steps that follow are those its answer chose. |
+| `{ "each": Target, "as": "card", "steps": [steps] }` | A loop over what a query finds: the steps for each element in turn, kept as `as`. |
+| `{ "measure": Measure, "as": "width" }` | A number kept, as the play's `const` keeps it (below); `{ "measure": { "rect": Target }, "as": "from" }` keeps a whole box. |
+| `{ "known": "<expect(…)>", "holds": true }` | A check the play makes of values it has without the page (a fixture's length); `holds` says whether it does. |
+| `{ "fail": "<source>" }` | The play throws here. |
+| `{ "unported": "<source>", "why": "…" }` | What couldn't be said as a step, its source and why: never left out. |
+
+A loop over values the play knows (a list of names, a fixture) is unrolled into
+the steps of each; a helper the stories file defines is followed into its
+steps; a value the play works out without the page (a fixture's title, a date
+from the clock, an arg) is written as the value.
+
+#### Actions
+
+| `do` | With | As user-event (or Testing Library) does it |
+| --- | --- | --- |
+| `click`, `dblClick`, `tripleClick`, `hover`, `unhover` | `target` | A press, or the pointer over it or off it. |
+| `type` | `target`, `text`; `skipClick`, `initialSelectionStart`, `initialSelectionEnd` | Clicks the target (unless `skipClick`), then types at the end of what it holds. |
+| `keyboard` | `keys` | Keys on what has focus. |
+| `clear` | `target` | Selects what the field holds and deletes it. |
+| `tab` | `shift` | Tab, or Shift-Tab. |
+| `paste` | `text` | A paste of the text into what has focus. |
+| `select`, `deselect` | `target`, `options` | Options of a `select`, by their values, or as targets to press. |
+| `upload` | `target`, `files` | Files given to a file input: `{ "$file": "notes.md", "type": "text/markdown", "size": 12 }`. |
+| `focus`, `blur` | `target` | The element's `focus()`, `blur()`. |
+| `fire` | `event`, `target`, `init` | `fireEvent[event](target, init)`: a DOM event, as the play fired it. |
+| `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
+| `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
+| `wait` | `ms` and `clock: "real"`, or `frames` | The play waited that long on the real clock (`setTimeout`), or that many animation frames. No play uses fake timers. |
+| `clearCalls` | `spy` | A mock's calls forgotten (`mockClear()`), by its arg. |
+
+`text` and `keys` are user-event's: characters as typed, `{Enter}` a key
+pressed and let go, `{Shift>}` held until `{/Shift}`, `{{` a brace. A key held
+stays down into later steps, as the play's do, until it is let go or the play
+ends.
+
+#### Checks
+
+| `assert` | With | expect's |
+| --- | --- | --- |
+| `present`, `absent` | | `toBeInTheDocument()`, or `queryBy…` finding none (`toBeNull()`, `not.toBeInTheDocument()`) |
+| `visible`, `focused`, `disabled`, `checked`, `mixed`, `required`, `invalid`, `empty` | | `toBeVisible()`, `toHaveFocus()`, `toBeDisabled()` (`not`: `toBeEnabled()`), `toBeChecked()`, `toBePartiallyChecked()`, `toBeRequired()`, `toBeInvalid()`, `toBeEmptyDOMElement()` |
+| `text` | `text` (Text), or `equals` | `toHaveTextContent(text)`; its `textContent` exactly |
+| `attribute` | `name`, `value` (Text) | `toHaveAttribute(name, value)`; without `value`, that it has it |
+| `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])` |
+| `name`, `description` | `text` (Text) | `toHaveAccessibleName`, `toHaveAccessibleDescription` |
+| `count` | `count`, or `min` and `max` | how many an `all` target finds |
+| `texts` | `texts` | the `textContent` of each an `all` target finds, `toEqual` |
+| `focusWithin` | | focus is in it (`contains(document.activeElement)`) |
+| `same`, `contains` | `other` (a target) | `toBe(other)`, `toContainElement(other)` |
+| `role` | `role` | its role, its own or its tag's (`tagName` was `'LI'`) |
+| `before` | `other` | it comes before `other` in the document (`compareDocumentPosition`) |
+| `measure` | `left`, `is`, `right`, `digits` | two measures compared (below) |
+
+`not: true` turns any of them round (`expect(…).not`).
+
+A **measure** is a number: itself; an element's box now,
+`{ "box": "top", "of": Target }` (`left`, `bottom`, `right`, `width`,
+`height`, `x`, `y`: `getBoundingClientRect()`), or of a box kept,
+`{ "box": "top", "measured": "from" }`; its scroll, client or offset size,
+`{ "scroll": "width", "of": Target }` (`scrollWidth`; `client`, `offset`;
+`width`, `height`, `top`, `left`); a number kept, `{ "measured": "width" }`; or
+worked out, `{ "op": "-", "of": [measure, measure] }` (`+ - * /`, and `abs`,
+`min`, `max`, `round`, `floor`, `ceil`). `is` is `==`, `>`, `>=`, `<`, `<=`, or
+`≈`, expect's `toBeCloseTo`: closer than half of 10 to the minus `digits`
+(2 when left out).
+
+A **`called`** step checks a mock handler of the story's args, by the arg it
+is (`question.onAnswer` for one inside another): that it was called
+(`toHaveBeenCalled`), `times` times, `with` those arguments
+(`toHaveBeenCalledWith`), the `last` time with them, or the `nth`. Its
+arguments are values as above, and expect's asymmetric matchers as
+placeholders: `{ "$anything": true }`, `{ "$any": "String" }`,
+`{ "$objectContaining": { … } }`, `{ "$arrayContaining": [ … ] }`,
+`{ "$stringContaining": "…" }`, `{ "$stringMatching": Text }`. **`local`**
+says the mock is one the stories file makes for itself, not an arg: a runner
+that can't reach it says so rather than failing.
+
+### Running a script
+
+As the web runner does, so that a script means what its play means:
+
+- The story is drawn with its play left out (Storybook's `embed=true`), then
+  the steps run in order, stopping at the first that fails.
+- Actions are a person's (the pointer moved and pressed, keys pressed), as the
+  native driver's are. After each, a frame and a task, as user-event waits a
+  task after its own: what the action set going (a render, focus moved back) is
+  done. A press no pointer can make where the play made it (an element outside
+  the viewport) is made as the play made it.
+- A target a step needs is looked for up to 1000 ms, and a check or a `called`
+  is given up to 1000 ms to hold: input from outside the page comes at its own
+  pace, a frame later than user-event's. Inside a `waitFor`, each is tried once
+  and the `waitFor` tries again, on every change to the page and every 50 ms, as
+  Testing Library's does.
+- After the last step the pointer is taken off the page, unless the play last
+  rested it somewhere (`hover`): user-event's pointer leaves no `:hover`
+  behind, a person's stays where it pressed. Then what the preview's
+  `afterEach` does after a play: animations let finish, then focus put down
+  (`blur`).
+
+The web runner can also make the actions as the play did, through user-event
+in the page (`--input testing-library`), the whole script run there so that
+nothing comes between its steps but what the play waited; the motion capture
+runs a script so, on its clock, from the story's first frame.
+
+### What isn't said yet
+
+`bun run plays` says per area how many plays it wrote with every step, and what
+its unported steps most often are; `--unported` lists each. Today they are a
+walk of the DOM by CSS (`querySelector`, `parentElement`, a class's name), a
+text selection made by hand (`createRange`, `getSelection`), a drag with
+coordinates (user-event's `pointer`), a style read (`toHaveStyle`,
+`style.getPropertyValue`), and a value worked out from the page that no step
+says (a branch on a measure).
