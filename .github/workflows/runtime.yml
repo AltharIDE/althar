@@ -59,6 +59,8 @@ jobs:
         working-directory: packages/domain
       - run: bunx vitest run tests/kit/time/slotVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
+      - run: bunx vitest run tests/kit/errors/codeVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
 
   verify:
     name: Runtime in Rust (${{ matrix.os }})

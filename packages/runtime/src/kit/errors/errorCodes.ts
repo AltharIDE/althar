@@ -16,7 +16,7 @@ import { redacted } from '../git/gitSaid'
 type Gone = NonNullable<Extract<ErrorCode, { readonly _tag: 'NotFound' }>['what']>
 
 /** What isn't there any more, by the runtime's kind for it: the word the interface names it with. A kind not here has none. */
-const gone: Readonly<Record<string, Gone>> = {
+export const gone: Readonly<Record<string, Gone>> = {
   project: 'project',
   task: 'task',
   'task thread': 'task',
@@ -42,7 +42,7 @@ const gone: Readonly<Record<string, Gone>> = {
 }
 
 /** The codes whose words need no fact: the error's tag is its code. */
-const BARE = [
+export const BARE = [
   'SessionRunning',
   'NoSession',
   'RetryRefused',
@@ -63,7 +63,7 @@ const BARE = [
 ] as const satisfies ReadonlyArray<ErrorCode['_tag']>
 
 /** The runtime's errors that carry their code whole, made as they are refused, and are said by it. */
-const CARRIED = [
+export const CARRIED = [
   'ChangeRefused',
   'MergeReviewRefused',
   'ServerRefused',
