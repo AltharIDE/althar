@@ -14,6 +14,7 @@ impl Render for Empty {
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Empty)).detach_and_log_err(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Empty))
+            .detach_and_log_err(cx);
     });
 }

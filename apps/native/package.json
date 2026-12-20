@@ -6,15 +6,26 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "budget": "bun conformance/budget/budget.ts",
     "check": "vp check",
     "fix": "vp check --fix",
     "tokens": "bun scripts/tokens.ts",
+    "tokens:check": "bun scripts/tokens.ts --check",
+    "tokens:golden": "bun scripts/tokensGolden.ts",
     "words": "bun scripts/words.ts",
+    "words:check": "bun scripts/words.ts --check",
+    "contract": "bun scripts/contract.ts",
+    "contract:check": "bun scripts/contract.ts --check",
+    "contract:fixtures": "bun scripts/contractFixtures.ts",
     "capture": "bun conformance/web/capture.ts",
-    "compare": "bun conformance/compare/compare.ts"
+    "compare": "bun conformance/compare/compare.ts",
+    "store-vectors": "bun scripts/storeVectors.ts"
   },
   "devDependencies": {
+    "@althar/client-store": "workspace:*",
+    "@althar/contracts": "workspace:*",
     "@types/bun": "^1.4.4",
+    "effect": "4.1.7",
     "playwright": "1.65.1",
     "typescript": "^7.0.2",
     "vite-plus": "1.6.0"

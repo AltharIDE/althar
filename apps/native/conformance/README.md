@@ -8,8 +8,9 @@ The Electron app and the React kit are the oracle.
 conformance/
   web/        captures the React kit's stories in Chromium (Bun + Playwright)
   compare/    compares a web capture with a native one, and writes the report
+  budget/     C4's memory budget: each app's window side on the same seeded scenarios
   accepted.json   differences accepted, each with its reason; it may only shrink
-  out/        captures and reports (not kept in git)
+  out/        captures, reports and budget results (not kept in git)
 ```
 
 The native side's captures come from `althar-gallery` (`../crates/gallery`).
@@ -219,3 +220,32 @@ CARGO_TARGET_DIR=/home/user/native-target cargo run --release -p althar-gallery 
 # The comparison and its report
 bun apps/native/conformance/compare/compare.ts
 ```
+
+## The memory budget
+
+C4 ([the plan](../../../docs/plans/native.md#c4-budgets)) measures each app's
+window side, its processes less the runtime, on the same scenarios: a profile
+seeded through the desktop's end-to-end fixtures, the app brought to a screen,
+and its memory sampled once the screen has settled and again after the
+scenario's interaction (PSS on Linux; `phys_footprint` on macOS and the private
+working set on Windows are named in `budget/memory.ts`, to be filled in).
+`budget/budget.ts` says each option.
+
+```bash
+# The scenarios
+bun run budget --list
+
+# Electron, the desktop's build (built first with --build), on every scenario
+bun run budget all --shots
+
+# The native app on one, by its command
+bun run budget thread-282 --app native -- /path/to/althar-native
+
+# The native app's results held to the budget beside Electron's; non-zero when one fails
+bun run budget --compare
+```
+
+Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in
+`out/budget/seeds/`. The native app has no driver yet, so it can't take a
+scenario's steps: `--undriven` measures its window as it opens, and `--compare`
+won't hold such a result to the budget.

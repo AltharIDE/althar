@@ -1,0 +1,278 @@
+/*
+ * The profiles the scenarios run on, seeded as the desktop's end-to-end specs seed theirs, through their own fixtures
+ * (apps/desktop/e2e): the app launched on a home of its own with the fake agents (`launch`), a project made from a new
+ * repository on the welcome (`openFirstProject`), tasks asked of its coordinator and started (`startTask`), or the
+ * startup spec's populated store (`startupProfile`); then, with the app closed, what a spec writes to the store itself,
+ * as earlierTurns.spec.ts writes its history. Each profile ends with the app having run on it and closed, as a person's
+ * has.
+ *
+ * Seeding takes a minute or more, so a profile is kept as it was left, in out/budget/seeds/<scenario>.tar, and put back
+ * in the same place before each run (its worktrees and the store name it by its path): both apps, and every run of
+ * either, start from the same profile. `--reseed`, or a change of `SEED_VERSION`, seeds it again.
+ */
+
+import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import { launch, openFirstProject, shown, startTask } from '../../../desktop/e2e/support'
+import { startupProfile } from '../../../desktop/e2e/startupProfile'
+import { repository } from '../../../desktop/tests/repository'
+import { conversation, markdown } from './conversation'
+import { HISTORY_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
+
+/** Raised when how a profile is seeded changes, so a kept one is seeded again. */
+export const SEED_VERSION = 1
+
+/** What a seeded profile holds, for a driver to find its way, and the result to say what it ran on. */
+export interface Facts {
+  readonly version: number
+  readonly scenario: string
+  /** The home the app runs in, its profile at `profile/`. */
+  readonly home: string
+  readonly seededAt: string
+  readonly seedMs: number
+  readonly projects: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  readonly tasks: ReadonlyArray<{
+    readonly title: string
+    readonly projectId: string
+    readonly threadId: string
+    /** How many items its thread has. */
+    readonly items: number
+    /** The first item written to its thread, where one was: its beginning is read once this is drawn. */
+    readonly first?: string
+  }>
+}
+
+/** Where a scenario's app runs: the same place every time, so the profile kept for it fits. */
+export const homeOf = (scenario: string) => join(tmpdir(), 'althar-budget', scenario)
+
+const say = (what: string) => process.stderr.write(`${what}\n`)
+
+const hex = () => randomUUID().replaceAll('-', '')
+
+/** Waits until `ready` says so, asking every quarter of a second, failing after `within` ms (the specs' large budget) with `what`. */
+const until = async (what: string, ready: () => boolean, within = 180_000) => {
+  for (const end = Date.now() + within; !ready();) {
+    if (Date.now() > end) throw new Error(`Gave up waiting: ${what}`)
+    await Bun.sleep(250)
+  }
+}
+
+/** Reads the store at `home`, read-only, and closes it. */
+const reading = <T>(home: string, read: (store: DatabaseSync) => T): T => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+  try {
+    return read(store)
+  } finally {
+    store.close()
+  }
+}
+
+/** Whether the run of the task titled `title` has finished, as a task does once its lead finishes (`[lead:finish]`). */
+const finished = (home: string, title: string) =>
+  reading(
+    home,
+    (store) =>
+      store
+        .prepare(`SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE tasks.title = ? AND runs.state = 'succeeded'`)
+        .get(title) !== undefined,
+  )
+
+/**
+ * A project made from a new repository on the welcome, and these tasks asked of its coordinator and started, each
+ * finished before the next is asked for.
+ */
+const withTasks = async (home: string, titles: ReadonlyArray<string>) => {
+  const { electronApp, page } = await launch(home)
+  try {
+    await openFirstProject(electronApp, page, repository(home))
+    for (const title of titles) {
+      say(`  starting ${title}`)
+      await startTask(page, title)
+      await until(`${title} to finish`, () => finished(home, title))
+    }
+    await shown(page, 'Ready', { exact: true }).first().waitFor()
+  } finally {
+    await electronApp.close()
+  }
+}
+
+/** Turns written to a thread after what it has, as earlierTurns.spec.ts writes its history: what was said, in order. */
+interface Turn {
+  readonly kind: 'user_message' | 'agent_message' | 'tool_call'
+  readonly content: Readonly<Record<string, unknown>>
+}
+
+/** Writes `turns` to the end of the thread `threadId`, with the app closed: a person's messages as theirs, accepted. */
+const write = (home: string, threadId: string, turns: ReadonlyArray<Turn>) => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
+  try {
+    // The person's own first message, whose author and state the seeded ones take.
+    const said = store.prepare('SELECT author_actor_id AS author, disposition, state FROM user_inputs LIMIT 1').get()
+    const thread = store.prepare('SELECT project_id FROM threads WHERE id = ?').get(threadId)
+    if (said === undefined || thread === undefined) throw new Error(`No thread ${threadId}, or nothing said yet to write after`)
+    const project = String(thread.project_id)
+    const input = store.prepare(
+      'INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, disposition, body, author_actor_id, state, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    const item = store.prepare(
+      'INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, tool_call_id, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    const at = new Date().toISOString()
+    const last = (table: string) =>
+      Number(store.prepare(`SELECT coalesce(max(sequence), 0) AS n FROM ${table} WHERE thread_id = ?`).get(threadId)?.n)
+    let next = last('thread_items')
+    let asked = last('user_inputs')
+    store.exec('BEGIN')
+    for (const turn of turns) {
+      let inputId: string | null = null
+      if (turn.kind === 'user_message') {
+        inputId = `input_${hex()}`
+        const body = String(turn.content.text)
+        input.run(
+          inputId,
+          project,
+          threadId,
+          ++asked,
+          `cmd_${hex()}`,
+          String(said.disposition),
+          body,
+          String(said.author),
+          String(said.state),
+          at,
+        )
+      }
+      const call = turn.kind === 'tool_call' ? `call_${hex()}` : null
+      item.run(`item_${hex()}`, project, threadId, ++next, turn.kind, inputId, call, JSON.stringify(turn.content), at)
+    }
+    store.exec('COMMIT')
+  } finally {
+    store.close()
+  }
+}
+
+/** The task threads in the store, by their tasks' titles. */
+const taskThreads = (home: string) =>
+  reading(home, (store) =>
+    store
+      .prepare(
+        `SELECT tasks.title AS title, threads.id AS thread, threads.project_id AS project,
+          (SELECT count(*) FROM thread_items WHERE thread_items.thread_id = threads.id) AS items
+        FROM threads JOIN tasks ON tasks.id = threads.task_id WHERE threads.kind = 'task' ORDER BY tasks.created_at`,
+      )
+      .all()
+      .map((row) => ({ title: String(row.title), threadId: String(row.thread), projectId: String(row.project), items: Number(row.items) })),
+  )
+
+const threadOf = (home: string, title: string) => {
+  const found = taskThreads(home).find((one) => one.title === title)
+  if (found === undefined) throw new Error(`No task titled ${title} in ${home}`)
+  return found.threadId
+}
+
+/** The kinds of the spike's tool rows, as ACP names them. */
+const toolKind = (text: string) => (text.startsWith('Read') ? 'read' : text.startsWith('Edit') ? 'edit' : 'execute')
+
+/** earlierTurns.spec.ts's exchanges: 200 of them, 400 turns, its replies of a few lengths, so pages differ in height. */
+const HISTORY = 200
+const reply = (i: number) =>
+  [`History turn ${i}`, ...Array.from({ length: i % 4 }, (_, line) => `A kept line ${line + 1} of a long conversation.`)].join('\n\n')
+
+/** How each kind of profile is seeded; what each returns is the first item it wrote to a task's thread, by its title. */
+const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<string, string>>>> = {
+  // The spike's (gpui-spike/seed/zzSpikeSeed.spec.ts): one task, then its 279 items after the task's own.
+  thread: async (home) => {
+    await withTasks(home, [SPIKE_TASK])
+    const said = conversation()
+    write(
+      home,
+      threadOf(home, SPIKE_TASK),
+      said.map((one, i): Turn => {
+        if (one.kind === 'user') return { kind: 'user_message', content: { text: one.text } }
+        if (one.kind === 'tool') return { kind: 'tool_call', content: { title: one.text, kind: toolKind(one.text), status: 'completed' } }
+        return { kind: 'agent_message', content: { text: one.kind === 'code' ? `\`\`\`ts\n${one.text}\n\`\`\`` : markdown(one.text, i) } }
+      }),
+    )
+    return { [SPIKE_TASK]: said[0]?.text ?? '' }
+  },
+  // earlierTurns.spec.ts's: 200 exchanges more in every coordinator's thread and the task's.
+  history: async (home) => {
+    await withTasks(home, [HISTORY_TASK])
+    const turns = Array.from({ length: HISTORY }, (_, at): ReadonlyArray<Turn> => [
+      { kind: 'user_message', content: { text: `Question ${at + 1}` } },
+      { kind: 'agent_message', content: { text: reply(at + 1) } },
+    ]).flat()
+    const threads = reading(home, (store) => store.prepare(`SELECT id FROM threads WHERE kind IN ('coordinator', 'task')`).all())
+    for (const thread of threads) write(home, String(thread.id), turns)
+    return { [HISTORY_TASK]: 'Question 1' }
+  },
+  // startup.spec.ts's populated profile, then the app run on it once.
+  startup: async (home) => {
+    await startupProfile(home)
+    const { electronApp, page } = await launch(home)
+    try {
+      await page.getByRole('complementary', { name: 'Projects' }).waitFor()
+    } finally {
+      await electronApp.close()
+    }
+    return {}
+  },
+  // Ten tasks, each finished.
+  tasks: async (home) => {
+    await withTasks(home, TEN_TASKS)
+    return {}
+  },
+}
+
+const restore = (archive: string, home: string) => {
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(home, { recursive: true })
+  execFileSync('tar', ['-xf', archive, '-C', home])
+  // The launch makes its links to the tools again: an archive's links out of its folder come back as files here.
+  rmSync(join(home, '.e2e-path'), { recursive: true, force: true })
+}
+
+/**
+ * The scenario's profile, in its home: the one kept for it put back, or, where there is none, it was seeded another
+ * way, or `reseed` says, seeded now and kept under `out`.
+ */
+export const seeded = async (scenario: Scenario, out: string, reseed: boolean): Promise<Facts> => {
+  const seeds = join(out, 'seeds')
+  const archive = join(seeds, `${scenario.name}.tar`)
+  const factsAt = join(seeds, `${scenario.name}.json`)
+  const home = homeOf(scenario.name)
+  const kept = existsSync(factsAt) ? (JSON.parse(readFileSync(factsAt, 'utf8')) as Facts) : undefined
+  if (!reseed && kept?.version === SEED_VERSION && kept.home === home && existsSync(archive)) {
+    restore(archive, home)
+    return kept
+  }
+  say(`Seeding ${scenario.name} in ${home}…`)
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(home, { recursive: true })
+  const started = performance.now()
+  const first = await SEEDS[scenario.seed](home)
+  const facts: Facts = {
+    version: SEED_VERSION,
+    scenario: scenario.name,
+    home,
+    seededAt: new Date().toISOString(),
+    seedMs: Math.round(performance.now() - started),
+    projects: reading(home, (store) =>
+      store
+        .prepare('SELECT id, name FROM projects ORDER BY created_at, name')
+        .all()
+        .map((row) => ({ id: String(row.id), name: String(row.name) })),
+    ),
+    tasks: taskThreads(home).map((one) => (first[one.title] === undefined ? one : { ...one, first: first[one.title] })),
+  }
+  mkdirSync(seeds, { recursive: true })
+  // Not the links to git, Node and Bun the launch makes in its home (`appPath`): it makes them again each time.
+  execFileSync('tar', ['-cf', archive, '--exclude=./.e2e-path', '-C', home, '.'])
+  writeFileSync(factsAt, `${JSON.stringify(facts, null, 2)}\n`)
+  say(`Seeded ${scenario.name} in ${Math.round(facts.seedMs / 1000)} s.`)
+  return facts
+}
