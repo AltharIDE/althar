@@ -5,4 +5,24 @@
 
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+// Group `lines` (feature `thread-wip-lines`).
+
+// Group `turn` (feature `thread-wip-turn`).
+
+// Group `asks` (feature `thread-wip-asks`).
+
+// Group `thread` (feature `thread-wip-thread`).
+
+// Group `panels` (feature `thread-wip-panels`).
+
+pub fn register(#[allow(unused_variables)] registry: &mut Registry) {
+    // Group `lines`.
+
+    // Group `turn`.
+
+    // Group `asks`.
+
+    // Group `thread`.
+
+    // Group `panels`.
+}

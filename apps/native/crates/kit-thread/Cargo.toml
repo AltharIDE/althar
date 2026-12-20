@@ -14,4 +14,16 @@ althar-words = { path = "../words" }
 gpui-kit.workspace = true
 
 [dev-dependencies]
+# The kit's test harness (`althar_kit::primitives::harness`): a window, presses and keys, and the accessibility tree.
+althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+# Switches for modules still being written, one per group of components ported together (crates/kit/PORTING.md,
+# "Rules"): a module comes out from behind its switch once it compiles and passes clippy, and the switches go once the
+# area's first half is ported.
+[features]
+wip-lines = []
+wip-turn = []
+wip-asks = []
+wip-thread = []
+wip-panels = []

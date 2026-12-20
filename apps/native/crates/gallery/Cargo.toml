@@ -49,4 +49,11 @@ outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
 chrome = ["dep:althar-kit-chrome"]
 setup = ["dep:althar-kit-setup", "reads"]
+# The thread's groups of components still being written, each behind its switch in althar-kit-thread; they go once
+# the area is ported.
+thread-wip-lines = ["thread", "althar-kit-thread/wip-lines"]
+thread-wip-turn = ["thread", "althar-kit-thread/wip-turn"]
+thread-wip-asks = ["thread", "althar-kit-thread/wip-asks"]
+thread-wip-thread = ["thread", "althar-kit-thread/wip-thread"]
+thread-wip-panels = ["thread", "althar-kit-thread/wip-panels"]
 screens = ["dep:althar-kit-screens", "reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup"]
