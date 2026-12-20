@@ -26,5 +26,7 @@ From `packages/domain`:
 | `bun run test` | The tests |
 | `bun run test:coverage` | The tests with the coverage gate: 90% of lines and branches |
 | `bun run verify` | Check and coverage, as CI runs them |
+| `bun scripts/rust.ts` | Writes the runtime's crate in Rust's vocabularies, lifecycles and kinds of id from this package (`--check` in `bun run check`) |
+| `ALTHAR_WRITE_VECTORS=1 bun run test` | Writes the vectors the crate's tests read, from what the TypeScript answers |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the rules this package follows.
