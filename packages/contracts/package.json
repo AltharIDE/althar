@@ -12,11 +12,12 @@
     "./conformance": "./src/conformance/index.ts"
   },
   "scripts": {
-    "check": "vp check",
+    "check": "vp check && bun scripts/rust.ts --check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
     "snapshot": "bun scripts/snapshot.ts && vp fmt api.schema.json",
+    "rust": "bun scripts/rust.ts",
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {

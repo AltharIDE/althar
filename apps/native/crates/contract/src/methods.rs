@@ -1,9 +1,11 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! A method on the client for each call: `client.get_thread(payload)` for `GetThread`.
 
-#[allow(unused_imports)]
-use super::*;
+#![allow(clippy::all, clippy::pedantic)]
+
 use crate::client::{Answer, Client};
+#[allow(unused_imports)]
+use crate::generated::*;
 use crate::rpc::NoPayload;
 use crate::subscription::Subscription;
 #[allow(unused_imports)]

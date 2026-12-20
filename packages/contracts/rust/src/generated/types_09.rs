@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! The wire's types, WorkspaceFoldersPlace to WriteTerminalPayload.
 
 #[allow(unused_imports)]
@@ -11,6 +11,10 @@ use serde_json::{Map, Value};
 
 #[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use super::patterns;
+#[allow(unused_imports)]
+use crate::validate::{Invalid, Validate, check};
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
 
@@ -170,6 +174,22 @@ pub struct WriteLaunchPreviewSocketPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for WriteLaunchPreviewSocketPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("data", || {
+            let value = &self.data;
+            check::max_length(value, 43692, "Expected a value with a length of at most 43692")?;
+            Ok(())
+        })?;
+        check::at("socket", || {
+            let value = &self.socket;
+            check::pattern(value, &patterns::PATTERN_1)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// What `WriteTerminal` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct WriteTerminalPayload {
@@ -178,4 +198,15 @@ pub struct WriteTerminalPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for WriteTerminalPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("data", || {
+            let value = &self.data;
+            check::max_length(value, 1000000, "Expected a value with a length of at most 1000000")?;
+            Ok(())
+        })?;
+        Ok(())
+    }
 }

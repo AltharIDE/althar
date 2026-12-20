@@ -1,9 +1,12 @@
-//! What a call is, as data: its name, whether it streams, and the rules the workspace holds it to (`api/rpc.ts`). The
-//! generated `calls` module has a type for each call that says these and what it takes and answers.
+//! What a call is, as data: its name, its area, whether it streams, and the rules the workspace holds it to
+//! (`api/rpc.ts`). The generated `calls` module has a type for each call that says these and what it takes and answers,
+//! bound so a client can send and read it and a workspace read and answer it.
 
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::validate::Validate;
 
 /// A call, a command (which takes the client's `commandId`, so sending it again is a safe retry) or a stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,8 @@ pub enum Lane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallRules {
     pub tag: &'static str,
+    /// The area of the API it is in (`packages/contracts/src/api/<area>.ts`), whose trait a workspace answers it in.
+    pub area: &'static str,
     pub kind: CallKind,
     /// Whether a socket may make it: a client of the profile's private socket, or a device paired with the workspace.
     pub socket: bool,
@@ -36,21 +41,22 @@ pub struct CallRules {
     pub lane: Lane,
 }
 
-/// A call that answers once.
+/// A call that answers once. A client sends its payload and reads its success; a workspace reads and checks the payload
+/// (`Validate`) and sends the success.
 pub trait Call {
     const RULES: CallRules;
-    type Payload: Serialize + Send + 'static;
-    type Success: DeserializeOwned + Send + 'static;
+    type Payload: Serialize + DeserializeOwned + Validate + Send + 'static;
+    type Success: Serialize + DeserializeOwned + Send + 'static;
 }
 
 /// A call that answers in chunks until it ends, or until the client stops it.
 pub trait StreamCall {
     const RULES: CallRules;
-    type Payload: Serialize + Send + 'static;
-    type Chunk: DeserializeOwned + Send + 'static;
+    type Payload: Serialize + DeserializeOwned + Validate + Send + 'static;
+    type Chunk: Serialize + DeserializeOwned + Send + 'static;
 }
 
-/// What a call that takes nothing is sent: `{}`, as an empty struct is. It reads from anything, as one does.
+/// What a call that takes nothing is sent: `{}`, as an empty struct is. It reads from anything but null, as one does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoPayload;
 

@@ -263,6 +263,7 @@ dependencies = [
 name = "althar-contract"
 version = "0.0.0"
 dependencies = [
+ "althar-wire",
  "async-io",
  "async-net",
  "base64 0.22.1",
@@ -546,6 +547,17 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "indexmap",
+ "serde_json",
+]
+
+[[package]]
+name = "althar-wire"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-core",
+ "regex",
+ "serde",
  "serde_json",
 ]
 

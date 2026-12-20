@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! Every type the wire has, by what it is (a definition, or a call's payload, answer or chunk), read from JSON and
 //! written back, for the conformance tests.
 

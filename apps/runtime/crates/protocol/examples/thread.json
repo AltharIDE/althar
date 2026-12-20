@@ -1,0 +1,483 @@
+{
+  "threadId": "D",
+  "cursor": 21,
+  "project": {
+    "id": "-34p5",
+    "name": "CT><B"
+  },
+  "host": null,
+  "task": {
+    "id": "😀",
+    "title": "�",
+    "description": "z1fL",
+    "request": null,
+    "slug": "0",
+    "state": "Z",
+    "branch": "j",
+    "worktree": ".$`w",
+    "baseRef": "",
+    "phase": "running",
+    "waits": null,
+    "queued": null,
+    "steps": [
+      {
+        "key": "review",
+        "agentId": "�",
+        "model": "qOvS)",
+        "skipped": false
+      }
+    ],
+    "lead": {
+      "agentId": "\\~z",
+      "model": "",
+      "account": "\u0000"
+    },
+    "step": "w",
+    "stepAt": null,
+    "startedAt": null,
+    "settledAt": null,
+    "issue": {
+      "product": "jira_dc",
+      "ref": "lKT",
+      "key": "😀",
+      "title": "",
+      "url": "-1",
+      "status": {
+        "name": "\n",
+        "category": "backlog"
+      },
+      "priority": null,
+      "container": " "
+    },
+    "changes": [
+      {
+        "product": "trello",
+        "number": 0,
+        "title": "P`vAO",
+        "url": "\t",
+        "state": "merged",
+        "draft": false,
+        "noun": "q<D",
+        "short": "\u0000",
+        "prefix": "",
+        "repository": "😀",
+        "slug": null,
+        "additions": -2.8585811532965905e178,
+        "deletions": null,
+        "changedFiles": 8e-323,
+        "checks": null,
+        "head": "\n",
+        "listening": true,
+        "localHead": null,
+        "unpushed": 6.124284422803599e190,
+        "diverged": {
+          "kind": "rewritten",
+          "local": -6.887053133960837e-157,
+          "onPullRequest": -6e-323
+        }
+      },
+      {
+        "product": "trello",
+        "number": -5.4e-323,
+        "title": " Y81}",
+        "url": "",
+        "state": "open",
+        "draft": true,
+        "noun": "0",
+        "short": "",
+        "prefix": "\u0000",
+        "repository": ";",
+        "slug": "\u0000",
+        "additions": null,
+        "deletions": null,
+        "changedFiles": -7e-323,
+        "checks": null,
+        "head": "�",
+        "listening": false,
+        "localHead": null,
+        "unpushed": 5e-323,
+        "diverged": {
+          "kind": "rewritten",
+          "local": 1.6816270069247014e278,
+          "onPullRequest": null
+        }
+      },
+      {
+        "product": "clickup",
+        "number": 2.8767079375863855e-56,
+        "title": "�",
+        "url": "",
+        "state": "closed",
+        "draft": false,
+        "noun": "�",
+        "short": "😀",
+        "prefix": "q4 7D",
+        "repository": "😀",
+        "slug": "😀",
+        "additions": null,
+        "deletions": 5e-324,
+        "changedFiles": null,
+        "checks": {
+          "outcome": "failed",
+          "passed": -6.4e-323,
+          "failed": 1.7959816621021637e-307,
+          "running": 8.762533192607886e-270,
+          "total": -4e-323,
+          "failing": ["0", "0"],
+          "list": []
+        },
+        "head": ",YN^l",
+        "listening": false,
+        "localHead": null,
+        "unpushed": -1.3148728251775947e-21,
+        "diverged": null
+      },
+      {
+        "product": "bitbucket_cloud",
+        "number": 3.8630899480782457e-121,
+        "title": "",
+        "url": "#39?",
+        "state": "closed",
+        "draft": true,
+        "noun": " ",
+        "short": "\u0000",
+        "prefix": "\u0000",
+        "repository": "|cK'",
+        "slug": "",
+        "additions": 6.093268705378729e-217,
+        "deletions": null,
+        "changedFiles": 1.7976931348623141e308,
+        "checks": {
+          "outcome": "none",
+          "passed": -3.298895778440421e-296,
+          "failed": -1.5e-323,
+          "running": 8e-323,
+          "total": 1.881662857432556e-294,
+          "failing": [],
+          "list": []
+        },
+        "head": null,
+        "listening": true,
+        "localHead": null,
+        "unpushed": 6.4e-323,
+        "diverged": null
+      },
+      {
+        "product": "clickup",
+        "number": -5.4e-323,
+        "title": "-1",
+        "url": "\n",
+        "state": "closed",
+        "draft": false,
+        "noun": "-1",
+        "short": "q$t,",
+        "prefix": "",
+        "repository": "3L c?",
+        "slug": null,
+        "additions": null,
+        "deletions": null,
+        "changedFiles": null,
+        "checks": null,
+        "head": "�",
+        "listening": false,
+        "localHead": "",
+        "unpushed": -5e-323,
+        "diverged": null
+      }
+    ],
+    "files": [
+      {
+        "path": "",
+        "from": "h@1Oo",
+        "status": "deleted",
+        "add": -3.1072209458336573e-59,
+        "del": -5e-323,
+        "binary": false,
+        "uncommitted": true
+      },
+      {
+        "path": "x",
+        "from": null,
+        "status": "added",
+        "add": -8.988934682773795e143,
+        "del": -9.491931849569256e-151,
+        "binary": false,
+        "uncommitted": false
+      },
+      {
+        "path": "",
+        "from": "�",
+        "status": "deleted",
+        "add": -3.871638092244942e-196,
+        "del": 1.4530630000268195e166,
+        "binary": false,
+        "uncommitted": false
+      },
+      {
+        "path": "-1",
+        "from": "",
+        "status": "added",
+        "add": 2.6944622230748918e-132,
+        "del": 1.7976931348623157e308,
+        "binary": true,
+        "uncommitted": false
+      }
+    ],
+    "commits": -1.453205022826305e305,
+    "here": [
+      {
+        "repository": "/N4]o",
+        "name": "",
+        "branch": "",
+        "head": "�",
+        "remote": null
+      },
+      {
+        "repository": "\t",
+        "name": "�",
+        "branch": "�",
+        "head": null,
+        "remote": {
+          "name": "|",
+          "branch": "�",
+          "pushed": false,
+          "ahead": 8.674992841247597e-103,
+          "newPullRequest": null
+        }
+      },
+      {
+        "repository": "BUqer",
+        "name": ">]IO>",
+        "branch": "v{`(p",
+        "head": "",
+        "remote": null
+      },
+      {
+        "repository": "ml",
+        "name": "",
+        "branch": "-'xN{",
+        "head": "V$W7l"
+      }
+    ],
+    "merged": [
+      {
+        "repository": "H%",
+        "name": "",
+        "branch": "ZIJ1J",
+        "remote": "$qr",
+        "ahead": 1.7976931348623133e308
+      }
+    ],
+    "actions": ["resume", "resume", "abandon", "stop", "resume"],
+    "planId": null,
+    "runnables": [],
+    "launches": [],
+    "resolveConflicts": {
+      "task": null,
+      "project": true
+    },
+    "allowEverything": {
+      "task": true,
+      "project": true
+    }
+  },
+  "session": {
+    "id": "\t",
+    "agentId": "rS=<",
+    "agentName": "|jn~|",
+    "state": "\n",
+    "model": null,
+    "account": null,
+    "effort": null,
+    "models": [],
+    "turnRunning": false,
+    "turnStartedAt": ";rKcW",
+    "turnEndedAt": null,
+    "held": true,
+    "context": {
+      "used": 3.5e-323,
+      "size": 7.092055397509437e-182
+    },
+    "background": []
+  },
+  "attention": [],
+  "items": [
+    {
+      "id": "\u0000",
+      "sequence": 3.9678012467805907e86,
+      "agentId": "�",
+      "createdAt": "=",
+      "kind": "step_result",
+      "content": {
+        "step": "review",
+        "round": 1e-323,
+        "summary": "",
+        "change": null,
+        "verdict": "pass",
+        "findings": [],
+        "built": " ",
+        "evidence": [],
+        "unverified": [],
+        "agentId": null
+      }
+    },
+    {
+      "id": "\t",
+      "sequence": 1.797693134862313e308,
+      "agentId": null,
+      "createdAt": "\t",
+      "kind": "issue_draft",
+      "content": {
+        "draftId": "0",
+        "product": "clickup",
+        "tracker": "s9M;v",
+        "container": "",
+        "title": "t%bW=",
+        "body": "I]h6/",
+        "labels": ["\u0000"],
+        "priority": "urgent",
+        "state": "waiting",
+        "error": null,
+        "issue": null
+      }
+    },
+    {
+      "id": "\t",
+      "sequence": 8.43561519482252e-97,
+      "agentId": "0",
+      "createdAt": "X'P",
+      "kind": "issue_draft",
+      "content": {
+        "draftId": "😀",
+        "product": "gitlab",
+        "tracker": "\t",
+        "container": "*CH{",
+        "title": "0{'1,",
+        "body": "",
+        "labels": [],
+        "priority": null,
+        "state": "discarded",
+        "error": null,
+        "issue": {
+          "key": "",
+          "url": "-1"
+        }
+      }
+    },
+    {
+      "id": "😀",
+      "sequence": 9.137065301364958e-115,
+      "agentId": "0",
+      "createdAt": "0",
+      "kind": "canvas",
+      "content": {
+        "canvasId": "",
+        "name": "�",
+        "title": "",
+        "canvasKind": "mermaid",
+        "version": 3e-323,
+        "note": null,
+        "action": "opened",
+        "open": false
+      }
+    },
+    {
+      "id": "😀",
+      "sequence": -7.841649054682915e-191,
+      "agentId": null,
+      "createdAt": " ",
+      "kind": "canvas",
+      "content": {
+        "canvasId": "�",
+        "name": "�",
+        "title": "h|7",
+        "canvasKind": "svg",
+        "version": -1.7976931348623133e308,
+        "note": "",
+        "action": "published",
+        "open": true
+      }
+    },
+    {
+      "id": "",
+      "sequence": -6e-323,
+      "agentId": null,
+      "createdAt": "",
+      "kind": "small_change",
+      "content": {
+        "taskId": "\u0000",
+        "threadId": "\u0000",
+        "slug": "5`../",
+        "title": " ",
+        "lead": {
+          "agentId": "",
+          "model": null
+        },
+        "skips": ["", "IIxQi", "\t", "\t", "VY"],
+        "steps": [],
+        "change": {
+          "product": "trello",
+          "number": -7.682679761187257e-70,
+          "title": "",
+          "url": "",
+          "state": "merged",
+          "draft": false,
+          "noun": "-GDS",
+          "short": "0",
+          "prefix": "bOz'3",
+          "repository": "0",
+          "slug": "0",
+          "additions": null,
+          "deletions": -7.4e-323,
+          "changedFiles": null,
+          "checks": {
+            "outcome": "passed",
+            "passed": 2e-323,
+            "failed": 1.7976931348623157e308,
+            "running": 9.761121730910916e-200,
+            "total": -76748627.48544562,
+            "failing": [],
+            "list": [
+              {
+                "name": "�",
+                "state": "queued",
+                "summary": null
+              },
+              {
+                "name": "",
+                "state": "failed",
+                "summary": null
+              },
+              {
+                "name": "\t",
+                "state": "queued",
+                "summary": ""
+              },
+              {
+                "name": "yV|7?",
+                "state": "passed",
+                "summary": "\n"
+              },
+              {
+                "name": "\n",
+                "state": "queued",
+                "summary": null
+              }
+            ]
+          },
+          "head": null,
+          "listening": false,
+          "localHead": "(m75X",
+          "unpushed": -4e-323,
+          "diverged": {
+            "kind": "rewritten",
+            "local": 3.013944858359617e261,
+            "onPullRequest": 2.9186778315893063e-186
+          }
+        }
+      }
+    }
+  ],
+  "earlier": false,
+  "reports": []
+}

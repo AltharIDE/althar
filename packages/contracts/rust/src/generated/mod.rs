@@ -1,11 +1,12 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types and calls, as the contract's schema has them (apps/native/scripts/contract.ts says how each shape is read).
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+//! The wire's types and calls, as the contract's schema has them (packages/contracts/scripts/rust.ts says how each shape is read).
 
 #![allow(clippy::all, clippy::pedantic, missing_docs, non_camel_case_types)]
 
+pub mod areas;
 pub mod calls;
 mod literals;
-mod methods;
+pub mod patterns;
 mod types_00;
 mod types_01;
 mod types_02;

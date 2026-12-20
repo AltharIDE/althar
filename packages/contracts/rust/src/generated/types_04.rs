@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! The wire's types, HeardAutomationView to MachineChats.
 
 #[allow(unused_imports)]
@@ -11,6 +11,10 @@ use serde_json::{Map, Value};
 
 #[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use super::patterns;
+#[allow(unused_imports)]
+use crate::validate::{Invalid, Validate, check};
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
 
@@ -557,6 +561,21 @@ pub struct HeardScheduleWeek {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for HeardScheduleWeek {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("days", || {
+            let value = &self.days;
+            check::min_items(value.len(), 1, "Expected a value with a length of at least 1")?;
+            check::each(value, |item0| {
+                check::one_of(*item0, &[1, 2, 3, 4, 5, 6, 7], "Expected 1 | 2 | 3 | 4 | 5 | 6 | 7")?;
+                Ok(())
+            })?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// The contract's `HeldForConnection`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct HeldForConnection {
@@ -641,6 +660,12 @@ pub struct HoldDraftPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for HoldDraftPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `HoldPlan` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct HoldPlanPayload {
@@ -651,6 +676,12 @@ pub struct HoldPlanPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for HoldPlanPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `Holder`.
@@ -1136,6 +1167,12 @@ pub struct InstallAgentPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for InstallAgentPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `InstalledSkill`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InstalledSkill {
@@ -1198,6 +1235,12 @@ pub struct InterruptPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for InterruptPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `Irreversible`.
@@ -1393,6 +1436,12 @@ pub struct IssueDevicePairingPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for IssueDevicePairingPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `IssueDevicePairing` answers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct IssueDevicePairingSuccess {
@@ -1498,6 +1547,12 @@ literals! {
     }
 }
 
+impl Validate for IssuePriority {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `IssueStatus`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct IssueStatus {
@@ -1575,6 +1630,12 @@ pub struct JoinChangesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for JoinChangesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `KeepRunnable` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct KeepRunnablePayload {
@@ -1591,6 +1652,12 @@ pub struct KeepRunnablePayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for KeepRunnablePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `KeepRunnable` answers.
@@ -1614,6 +1681,12 @@ pub struct KeepTaskForLaterPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for KeepTaskForLaterPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `KeepTheModel` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct KeepTheModelPayload {
@@ -1624,6 +1697,12 @@ pub struct KeepTheModelPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for KeepTheModelPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `KeptSetup`.
@@ -1714,6 +1793,12 @@ pub struct LeaveAfterMergePayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for LeaveAfterMergePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `LeaveMergeLine` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct LeaveMergeLinePayload {
@@ -1730,6 +1815,12 @@ pub struct LeaveMergeLinePayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for LeaveMergeLinePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `LeaveOutCommits` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct LeaveOutCommitsPayload {
@@ -1740,6 +1831,12 @@ pub struct LeaveOutCommitsPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for LeaveOutCommitsPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `LeaveOutRepository` takes.
@@ -1756,6 +1853,12 @@ pub struct LeaveOutRepositoryPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for LeaveOutRepositoryPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `LeftHome` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct LeftHomePayload {
@@ -1764,6 +1867,12 @@ pub struct LeftHomePayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for LeftHomePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `LimitCall`.
@@ -1810,6 +1919,50 @@ pub struct LineComment {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for LineComment {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("code", || {
+            let value = &self.code;
+            check::min_items(value.len(), 1, "Expected a value with a length of at least 1")?;
+            check::max_items(value.len(), 80, "Expected a value with a length of at most 80")?;
+            check::each(value, |item0| {
+                item0.validate()?;
+                Ok(())
+            })?;
+            Ok(())
+        })?;
+        check::at("end", || {
+            let value = &self.end;
+            check::between(*value as f64, 1.0, 9007199254740991.0, "Expected a value between 1 and 9007199254740991")?;
+            Ok(())
+        })?;
+        check::at("note", || {
+            let value = &self.note;
+            check::max_length(value, 8000, "Expected a value with a length of at most 8000")?;
+            Ok(())
+        })?;
+        check::at("path", || {
+            let value = &self.path;
+            check::min_length(value, 1, "Expected a value with a length of at least 1")?;
+            check::max_length(value, 1000, "Expected a value with a length of at most 1000")?;
+            Ok(())
+        })?;
+        check::at("start", || {
+            let value = &self.start;
+            check::between(*value as f64, 1.0, 9007199254740991.0, "Expected a value between 1 and 9007199254740991")?;
+            Ok(())
+        })?;
+        check::at("under", || {
+            let value = &self.under;
+            if let Some(item0) = value {
+                check::between(*item0 as f64, 0.0, 9007199254740991.0, "Expected a value between 0 and 9007199254740991")?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// The contract's `LineCommentNow`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LineCommentNow {
@@ -1851,6 +2004,12 @@ literals! {
     }
 }
 
+impl Validate for LineCommentSide {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `LineComments`.
 pub type LineComments = Vec<LineComment>;
 
@@ -1864,6 +2023,12 @@ pub struct LineOldestFirstPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for LineOldestFirstPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `LinkedTask`.
@@ -1892,6 +2057,12 @@ pub struct ListAgentCommandsPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListAgentCommandsPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListArtifactsDrawing` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListArtifactsDrawingPayload {
@@ -1900,6 +2071,12 @@ pub struct ListArtifactsDrawingPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListArtifactsDrawingPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `ListCanvases` takes.
@@ -1914,6 +2091,12 @@ pub struct ListCanvasesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListCanvasesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListClientDevices` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListClientDevicesPayload {
@@ -1926,6 +2109,19 @@ pub struct ListClientDevicesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListClientDevicesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("limit", || {
+            let value = &self.limit;
+            if let Some(item0) = value {
+                check::between(*item0 as f64, 1.0, 100.0, "Expected a value between 1 and 100")?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// What `ListContainers` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListContainersPayload {
@@ -1934,6 +2130,12 @@ pub struct ListContainersPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListContainersPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// Part of `ListEditorsItem`, as the wire has it.
@@ -1956,6 +2158,12 @@ pub struct ListHostRepositoriesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListHostRepositoriesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListIssues` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListIssuesPayload {
@@ -1964,6 +2172,12 @@ pub struct ListIssuesPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListIssuesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `ListLaunches` takes.
@@ -1976,6 +2190,12 @@ pub struct ListLaunchesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListLaunchesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListPresets` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListPresetsPayload {
@@ -1986,6 +2206,12 @@ pub struct ListPresetsPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListPresetsPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListProjectWorkers` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListProjectWorkersPayload {
@@ -1994,6 +2220,12 @@ pub struct ListProjectWorkersPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListProjectWorkersPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `ListRepositoryFolders` takes.
@@ -2008,6 +2240,12 @@ pub struct ListRepositoryFoldersPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListRepositoryFoldersPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListRepositoryOwners` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListRepositoryOwnersPayload {
@@ -2016,6 +2254,12 @@ pub struct ListRepositoryOwnersPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListRepositoryOwnersPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `ListTasks` takes.
@@ -2028,6 +2272,12 @@ pub struct ListTasksPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ListTasksPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ListTerminals` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListTerminalsPayload {
@@ -2036,6 +2286,12 @@ pub struct ListTerminalsPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ListTerminalsPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `Load`.
@@ -2140,6 +2396,12 @@ pub struct LookElsewherePayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for LookElsewherePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `LookForConflicts` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct LookForConflictsPayload {
@@ -2150,6 +2412,12 @@ pub struct LookForConflictsPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for LookForConflictsPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `Machine`.

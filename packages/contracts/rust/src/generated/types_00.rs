@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! The wire's types, AbandonTaskPayload to CancelAccountSignInPayload.
 
 #[allow(unused_imports)]
@@ -12,6 +12,10 @@ use serde_json::{Map, Value};
 #[allow(unused_imports)]
 use super::*;
 #[allow(unused_imports)]
+use super::patterns;
+#[allow(unused_imports)]
+use crate::validate::{Invalid, Validate, check};
+#[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
 
 /// What `AbandonTask` takes.
@@ -24,6 +28,12 @@ pub struct AbandonTaskPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AbandonTaskPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `AccessLine`.
@@ -360,6 +370,12 @@ literals! {
     }
 }
 
+impl Validate for AccountStrategy {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `AccountUsage`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccountUsage {
@@ -525,6 +541,33 @@ pub struct AcpConnection {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AcpConnection {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("args", || {
+            let value = &self.args;
+            check::max_items(value.len(), 100, "Expected a value with a length of at most 100")?;
+            check::each(value, |item0| {
+                check::max_length(item0, 4096, "Expected a value with a length of at most 4096")?;
+                Ok(())
+            })?;
+            Ok(())
+        })?;
+        check::at("command", || {
+            let value = &self.command;
+            check::min_length(value, 1, "Expected a value with a length of at least 1")?;
+            check::max_length(value, 1000, "Expected a value with a length of at most 1000")?;
+            Ok(())
+        })?;
+        check::at("name", || {
+            let value = &self.name;
+            check::min_length(value, 1, "Expected a value with a length of at least 1")?;
+            check::max_length(value, 160, "Expected a value with a length of at most 160")?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// The contract's `AcpSavedConnection`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AcpSavedConnection {
@@ -562,6 +605,12 @@ pub struct AddAccountPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AddAccountPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `AddParentRemote` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AddParentRemotePayload {
@@ -574,6 +623,12 @@ pub struct AddParentRemotePayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AddParentRemotePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `AddRepositories` takes.
@@ -589,6 +644,12 @@ pub struct AddRepositoriesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AddRepositoriesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `AddServer` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AddServerPayload {
@@ -599,6 +660,12 @@ pub struct AddServerPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AddServerPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `AddWorker` takes.
@@ -614,6 +681,29 @@ pub struct AddWorkerPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AddWorkerPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("name", || {
+            let value = &self.name;
+            check::max_length(value, 80, "Expected a value with a length of at most 80")?;
+            Ok(())
+        })?;
+        check::at("publicKey", || {
+            let value = &self.public_key;
+            check::max_length(value, 512, "Expected a value with a length of at most 512")?;
+            Ok(())
+        })?;
+        check::at("ssh", || {
+            let value = &self.ssh;
+            if let Some(item0) = value {
+                check::max_length(item0, 255, "Expected a value with a length of at most 255")?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
 }
 
 /// The contract's `AfterMergeReview`.
@@ -642,6 +732,12 @@ literals! {
         Major = "major",
         All = "all",
         None = "none",
+    }
+}
+
+impl Validate for AfterMergeRule {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -764,6 +860,12 @@ literals! {
     pub enum AgentStatusWay {
         Browser = "browser",
         Device = "device",
+    }
+}
+
+impl Validate for AgentStatusWay {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -896,12 +998,24 @@ literals! {
     }
 }
 
+impl Validate for AllowedByPatternMatch {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 literals! {
     /// The contract's `AlwaysScope`.
     pub enum AlwaysScope {
         Exact = "exact",
         Prefix = "prefix",
         Kind = "kind",
+    }
+}
+
+impl Validate for AlwaysScope {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -916,6 +1030,12 @@ pub struct AnswerCheckoutPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AnswerCheckoutPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `Answer` takes.
@@ -935,11 +1055,23 @@ pub struct AnswerPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AnswerPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 literals! {
     /// Part of `AnswerPayload`, as the wire has it.
     pub enum AnswerPayloadDecision {
         Allow = "allow",
         Reject = "reject",
+    }
+}
+
+impl Validate for AnswerPayloadDecision {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -956,6 +1088,12 @@ pub struct AnswerQuestionPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AnswerQuestionPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `AnswerSettingChange` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AnswerSettingChangePayload {
@@ -967,6 +1105,12 @@ pub struct AnswerSettingChangePayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AnswerSettingChangePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `AnswerStuck` takes.
@@ -982,6 +1126,12 @@ pub struct AnswerStuckPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AnswerStuckPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 tagged_union! {
     /// Part of `AnswerStuckPayload`, as the wire has it. Told apart by `kind`.
     pub enum AnswerStuckPayloadAnswer by "kind", closed {
@@ -992,6 +1142,12 @@ tagged_union! {
     }
 }
 
+impl Validate for AnswerStuckPayloadAnswer {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// Part of `AnswerStuckPayload`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AnswerStuckPayloadAnswerAbandon {
@@ -999,6 +1155,12 @@ pub struct AnswerStuckPayloadAnswerAbandon {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AnswerStuckPayloadAnswerAbandon {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// Part of `AnswerStuckPayload`, as the wire has it.
@@ -1018,6 +1180,12 @@ pub struct AnswerStuckPayloadAnswerRetry {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AnswerStuckPayloadAnswerRetry {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// Part of `AnswerStuckPayload`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AnswerStuckPayloadAnswerTell {
@@ -1028,6 +1196,12 @@ pub struct AnswerStuckPayloadAnswerTell {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AnswerStuckPayloadAnswerTell {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// Part of `AnswerStuckPayload`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AnswerStuckPayloadAnswerWait {
@@ -1035,6 +1209,12 @@ pub struct AnswerStuckPayloadAnswerWait {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AnswerStuckPayloadAnswerWait {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `AnswerTaskAsk` takes.
@@ -1048,6 +1228,12 @@ pub struct AnswerTaskAskPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AnswerTaskAskPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `AnsweredFrom`.
@@ -1153,11 +1339,23 @@ literals! {
     }
 }
 
+impl Validate for AppSettingsRunOutside {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 literals! {
     /// Part of `AppSettings`, as the wire has it.
     pub enum AppSettingsSendMidTurn {
         Queue = "queue",
         Steer = "steer",
+    }
+}
+
+impl Validate for AppSettingsSendMidTurn {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -1173,6 +1371,12 @@ pub struct ApplyIssueChangesPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for ApplyIssueChangesPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `ApplyPreset` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ApplyPresetPayload {
@@ -1184,6 +1388,12 @@ pub struct ApplyPresetPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ApplyPresetPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `ApproveSkill` takes.
@@ -1203,6 +1413,12 @@ pub struct ApproveSkillPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for ApproveSkillPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `ArrivalItem`.
@@ -1372,6 +1588,12 @@ literals! {
     }
 }
 
+impl Validate for ArtifactsHow {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `ArtifactsPlace`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ArtifactsPlace {
@@ -1416,6 +1638,12 @@ pub struct AttachPullRequestPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AttachPullRequestPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// What `AttachTerminal` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AttachTerminalPayload {
@@ -1423,6 +1651,12 @@ pub struct AttachTerminalPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AttachTerminalPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `AttachedFile`.
@@ -1579,6 +1813,28 @@ pub struct AutomationDefinition {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AutomationDefinition {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("minutes", || {
+            let value = &self.minutes;
+            check::between(*value as f64, 5.0, 240.0, "Expected a value between 5 and 240")?;
+            Ok(())
+        })?;
+        check::at("name", || {
+            let value = &self.name;
+            check::min_length(value, 1, "Expected a value with a length of at least 1")?;
+            check::max_length(value, 60, "Expected a value with a length of at most 60")?;
+            Ok(())
+        })?;
+        check::at("schedule", || {
+            let value = &self.schedule;
+            value.validate()?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// The contract's `AutomationEnd`.
 pub type AutomationEnd = Option<AutomationEnd2>;
 
@@ -1587,6 +1843,12 @@ literals! {
     pub enum AutomationEnd2 {
         Draft = "draft",
         Ready = "ready",
+    }
+}
+
+impl Validate for AutomationEnd2 {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -1615,6 +1877,12 @@ literals! {
     pub enum AutomationLate {
         Once = "once",
         Skip = "skip",
+    }
+}
+
+impl Validate for AutomationLate {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -1706,11 +1974,23 @@ pub struct AutomationStep {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AutomationStep {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 tagged_union! {
     /// The contract's `AutomationWork`. Told apart by `kind`.
     pub enum AutomationWork by "kind", closed {
         Task(AutomationWorkTask) = "task",
         Review(AutomationWorkReview) = "review",
+    }
+}
+
+impl Validate for AutomationWork {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -1727,6 +2007,12 @@ pub struct AutomationWorkReview {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for AutomationWorkReview {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// Part of `AutomationWork`, as the wire has it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AutomationWorkTask {
@@ -1736,6 +2022,12 @@ pub struct AutomationWorkTask {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for AutomationWorkTask {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `AutomationsSnapshot`.
@@ -2185,6 +2477,12 @@ pub struct BringInPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for BringInPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 /// The contract's `BroughtIn`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct BroughtIn {
@@ -2218,4 +2516,10 @@ pub struct CancelAccountSignInPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for CancelAccountSignInPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }

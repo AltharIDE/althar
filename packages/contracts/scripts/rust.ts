@@ -1,13 +1,16 @@
 /*
- * Writes the native app's copy of the wire, crates/contract/src/generated/, from the contract's own record of it,
- * packages/contracts/api.schema.json: a Rust type for every definition there and for each call's payload and answer,
- * each call's rules as data, and a method on the client for each call. The schema is JSON Schema of what crosses (the
- * contract's schemas' JSON form, as Effect's RPC sends it over a port), so the types here are of that form too.
+ * Writes the wire in Rust, `althar-wire` (packages/contracts/rust/src/generated/), from the contract's own record of it,
+ * api.schema.json: a Rust type for every definition there and for each call's payload and answer, each call's rules and
+ * area as data, what a payload is checked against (its patterns, lengths and ranges), and a trait for each area, the
+ * workspace's side of its calls, with what routes a call to its handler. And for the native app's client
+ * (apps/native/crates/contract), a method for each call and its conformance test's table of every type. The schema is
+ * JSON Schema of what crosses (the contract's schemas' JSON form, as Effect's RPC sends it over a port), so the types
+ * here are of that form too.
  *
- *   bun apps/native/scripts/contract.ts           writes the files
- *   bun apps/native/scripts/contract.ts --check   fails, naming them, where the files differ from what it would write
+ *   bun packages/contracts/scripts/rust.ts           writes the files
+ *   bun packages/contracts/scripts/rust.ts --check   fails, naming them, where the files differ from what it would write
  *
- * How the schema's shapes become Rust (crates/contract/src/wire.rs has the pieces the generated code stands on):
+ * How the schema's shapes become Rust (packages/contracts/rust/src/wire/ has the pieces the generated code stands on):
  *
  * - An object is a struct, and every one keeps what it doesn't know (`additionalProperties: true`) in `extra`, so a
  *   newer workspace's fields survive a round trip. A field the schema doesn't require is an `Option`, left out when
@@ -19,18 +22,21 @@
  *   `KnownOrNull`) reads a member it doesn't know as `Unknown(Value)`, kept whole. A union with no such field is tried
  *   member by member, in order, as Effect's union is.
  * - A number that may be Infinity or NaN, which the JSON form sends as a string, is `Float`; a finite one is `f64`, an
- *   integer `i64`. Patterns, lengths and ranges are the workspace's to check, and aren't kept.
+ *   integer `i64`.
+ * - Patterns, lengths and ranges are the workspace's to check: what a payload reaches is `Validate`, which checks them
+ *   as Effect's schema does (a text's length in UTF-16 units, as JavaScript counts it). A client doesn't check them.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 type Schema = { readonly [key: string]: unknown }
 
-const native = join(import.meta.dirname, '..')
-const schemaFile = join(native, '../../packages/contracts/api.schema.json')
-const crate = join(native, 'crates/contract')
-const generated = join(crate, 'src/generated')
-const testTable = join(crate, 'tests/support/types.rs')
+const contracts = join(import.meta.dirname, '..')
+const schemaFile = join(contracts, 'api.schema.json')
+const generated = join(contracts, 'rust/src/generated')
+const native = join(contracts, '../../apps/native/crates/contract')
+const methodsFile = join(native, 'src/methods.rs')
+const testTable = join(native, 'tests/support/types.rs')
 
 const document = JSON.parse(readFileSync(schemaFile, 'utf8')) as {
   readonly apiVersion: number
@@ -38,6 +44,7 @@ const document = JSON.parse(readFileSync(schemaFile, 'utf8')) as {
   readonly rpcs: Record<string, Rpc>
 }
 interface Rpc {
+  readonly area: string
   readonly kind: 'call' | 'command' | 'stream'
   readonly socket: boolean
   readonly admin: boolean
@@ -119,12 +126,45 @@ const claim = (hint: string): string => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The model: what each schema is, as Rust
 
+/** What the schema checks of a value beside its type: a text's length and pattern, a number's range, a list's length. */
+interface Checks {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly pattern?: string
+  readonly minimum?: number
+  readonly maximum?: number
+  readonly exclusiveMinimum?: number
+  readonly exclusiveMaximum?: number
+  readonly minItems?: number
+  readonly maxItems?: number
+  /** The numbers an integer may be, where it is one of some literals. */
+  readonly oneOf?: ReadonlyArray<number>
+}
+const CHECKS = [
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'minItems',
+  'maxItems',
+] as const
+/** The checks a schema says, where it says any. */
+const checksOf = (schema: Schema): Checks | undefined => {
+  const found = Object.fromEntries(CHECKS.filter((key) => schema[key] !== undefined).map((key) => [key, schema[key]]))
+  return Object.keys(found).length === 0 ? undefined : (found as Checks)
+}
+
 type Ty =
-  | { readonly t: 'string' | 'bool' | 'int' | 'f64' | 'float' | 'unit' | 'value' | 'object' | 'never' }
+  | { readonly t: 'string' | 'int' | 'f64'; readonly checks?: Checks | undefined }
+  | { readonly t: 'bool' | 'float' | 'unit' | 'value' | 'object' | 'never' }
   | { readonly t: 'lit'; readonly value: string }
   | { readonly t: 'flag'; readonly value: boolean }
   | { readonly t: 'named'; readonly name: string }
-  | { readonly t: 'vec' | 'map'; readonly of: Ty }
+  | { readonly t: 'vec'; readonly of: Ty; readonly checks?: Checks | undefined }
+  | { readonly t: 'map'; readonly of: Ty }
   | { readonly t: 'option'; readonly of: Ty }
 
 interface Field {
@@ -253,24 +293,24 @@ const typeOf = (schema: Schema, hint: string, where: string): Ty => {
     if (typeof first === 'boolean' && rest.length === 0) return { t: 'flag', value: first }
     if (schema.enum.every((value) => Number.isInteger(value))) {
       note(`a number that is one of some (\`i64\`), as ${JSON.stringify(schema.enum)}: Rust has no literal numbers`, where)
-      return { t: 'int' }
+      return { t: 'int', checks: { oneOf: schema.enum as ReadonlyArray<number> } }
     }
     throw new Error(`Literals of no type Rust has at ${where}: ${JSON.stringify(schema)}`)
   }
   switch (schema.type) {
     case 'string':
-      return { t: 'string' }
+      return { t: 'string', checks: checksOf(schema) }
     case 'boolean':
       return { t: 'bool' }
     case 'integer':
-      return { t: 'int' }
+      return { t: 'int', checks: checksOf(schema) }
     case 'number':
-      return { t: 'f64' }
+      return { t: 'f64', checks: checksOf(schema) }
     case 'null':
       return { t: 'unit' }
     case 'array':
       if (typeof schema.items !== 'object' || schema.items === null) throw new Error(`An array without its items at ${where}`)
-      return { t: 'vec', of: typeOf(schema.items as Schema, hint, `${where}[]`) }
+      return { t: 'vec', of: typeOf(schema.items as Schema, hint, `${where}[]`), checks: checksOf(schema) }
     case 'object': {
       if (schema.properties !== undefined) return { t: 'named', name: define(schema, hint, where) }
       const rest = schema.additionalProperties
@@ -616,7 +656,7 @@ const rust = (ty: Ty, at = ''): string => {
 const boxedRust = rust
 const quote = (text: string) => JSON.stringify(text)
 
-const HEADER = "// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.\n"
+const HEADER = "// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.\n"
 
 const emitStruct = (type: Extract<Named, { kind: 'struct' }>, owner: string): string => {
   const derives = ['Clone', 'Debug', 'PartialEq', 'Serialize', 'Deserialize', ...(defaults.get(type.name) === true ? ['Default'] : [])]
@@ -725,6 +765,228 @@ for (const call of calls) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// What a payload is checked against
+
+/** Every pattern a payload's text is checked against, by JavaScript's text of it, with its static's name. */
+const patterns = new Map<string, { readonly name: string; readonly rust: string }>()
+
+/**
+ * A pattern as Rust's regex reads it, matching what JavaScript's does: the schema keeps no flags, so it is JavaScript's
+ * default mode, where `.` stops at a line's end and `\d` and `\w` are ASCII. Only a pattern made of what reads alike in
+ * both is taken, ASCII alone, so counting characters and UTF-16 units is the same; anything else fails the script, to be
+ * said here first.
+ */
+const rustPattern = (source: string): string => {
+  if (!/^[\x20-\x7e]*$/.test(source) || /\(\?[=!<]|\[\^/.test(source))
+    throw new Error(`A pattern Rust may read otherwise than JavaScript: ${source}`)
+  let out = ''
+  let inClass = false
+  for (let at = 0; at < source.length; at += 1) {
+    const char = source[at]!
+    if (char === '\\') {
+      const next = source[at + 1]
+      at += 1
+      if (next === 'd') out += inClass ? '0-9' : '[0-9]'
+      else if (next === 'w') out += inClass ? 'A-Za-z0-9_' : '[A-Za-z0-9_]'
+      else if (next !== undefined && /[.\-\\/^$*+?()[\]{}|]/.test(next)) out += `\\${next}`
+      else throw new Error(`A pattern with an escape Rust may read otherwise than JavaScript: ${source}`)
+      continue
+    }
+    if (char === '[') inClass = true
+    else if (char === ']') inClass = false
+    if (char === '.' && !inClass) out += '[^\\n\\r\\u{2028}\\u{2029}]'
+    else out += char
+  }
+  return out
+}
+const patternOf = (source: string): string => {
+  const known = patterns.get(source)
+  if (known !== undefined) return known.name
+  const name = `PATTERN_${patterns.size}`
+  patterns.set(source, { name, rust: rustPattern(source) })
+  return name
+}
+
+/** Whether a type has anything to check, through all it holds. A type that holds itself is taken to, while it's worked out. */
+const checked = new Map<string, boolean>()
+const needs = (ty: Ty): boolean => {
+  switch (ty.t) {
+    case 'string':
+    case 'int':
+    case 'f64':
+      return ty.checks !== undefined
+    case 'vec':
+      return ty.checks !== undefined || needs(ty.of)
+    case 'map':
+    case 'option':
+      return needs(ty.of)
+    case 'named': {
+      const known = checked.get(ty.name)
+      if (known !== undefined) return known
+      checked.set(ty.name, true)
+      const type = named.get(ty.name)!
+      const result =
+        type.kind === 'struct'
+          ? type.fields.some((field) => needs(field.ty))
+          : type.kind === 'union'
+            ? type.members.some((member) => needs(member.ty))
+            : type.kind === 'alias'
+              ? needs(type.ty)
+              : false
+      checked.set(ty.name, result)
+      return result
+    }
+    default:
+      return false
+  }
+}
+
+/** A number as JavaScript writes it, for a message, and as Rust writes it, for code. */
+const jsNumber = (number: number) => String(number)
+const rustFloat = (number: number) => (Number.isInteger(number) ? `${number}.0` : String(number))
+const MAX_SAFE = 9_007_199_254_740_991
+
+/** Checks of a text's length and pattern, in the order Effect's schema makes them. */
+const textChecks = (checks: Checks | undefined, value: string): Array<string> => {
+  const out: Array<string> = []
+  if (checks?.minLength !== undefined)
+    out.push(
+      `check::min_length(${value}, ${checks.minLength}, ${quote(`Expected a value with a length of at least ${checks.minLength}`)})?;`,
+    )
+  if (checks?.maxLength !== undefined)
+    out.push(
+      `check::max_length(${value}, ${checks.maxLength}, ${quote(`Expected a value with a length of at most ${checks.maxLength}`)})?;`,
+    )
+  if (checks?.pattern !== undefined) out.push(`check::pattern(${value}, &patterns::${patternOf(checks.pattern)})?;`)
+  return out
+}
+/** Checks of a number's range, said as Effect's schema says each. */
+const rangeChecks = (checks: Checks | undefined, number: string, integer: boolean): Array<string> => {
+  if (checks === undefined) return []
+  const out: Array<string> = []
+  if (checks.oneOf !== undefined)
+    out.push(`check::one_of(${number}, &[${checks.oneOf.join(', ')}], ${quote(`Expected ${checks.oneOf.map(jsNumber).join(' | ')}`)})?;`)
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum } = checks
+  const asFloat = integer ? `${number} as f64` : number
+  if (integer && minimum === -MAX_SAFE && maximum === MAX_SAFE)
+    out.push(`check::between(${asFloat}, ${rustFloat(minimum)}, ${rustFloat(maximum)}, "Expected an integer")?;`)
+  else if (minimum !== undefined && maximum !== undefined)
+    out.push(
+      `check::between(${asFloat}, ${rustFloat(minimum)}, ${rustFloat(maximum)}, ${quote(`Expected a value between ${jsNumber(minimum)} and ${jsNumber(maximum)}`)})?;`,
+    )
+  else {
+    if (minimum !== undefined)
+      out.push(
+        `check::at_least(${asFloat}, ${rustFloat(minimum)}, ${quote(`Expected a value greater than or equal to ${jsNumber(minimum)}`)})?;`,
+      )
+    if (maximum !== undefined)
+      out.push(
+        `check::at_most(${asFloat}, ${rustFloat(maximum)}, ${quote(`Expected a value less than or equal to ${jsNumber(maximum)}`)})?;`,
+      )
+  }
+  if (exclusiveMinimum !== undefined)
+    out.push(
+      `check::above(${asFloat}, ${rustFloat(exclusiveMinimum)}, ${quote(`Expected a value greater than ${jsNumber(exclusiveMinimum)}`)})?;`,
+    )
+  if (exclusiveMaximum !== undefined)
+    out.push(
+      `check::below(${asFloat}, ${rustFloat(exclusiveMaximum)}, ${quote(`Expected a value less than ${jsNumber(exclusiveMaximum)}`)})?;`,
+    )
+  return out
+}
+/** Checks of a list's length. */
+const itemsChecks = (checks: Checks | undefined, value: string): Array<string> => {
+  const out: Array<string> = []
+  if (checks?.minItems !== undefined)
+    out.push(
+      `check::min_items(${value}.len(), ${checks.minItems}, ${quote(`Expected a value with a length of at least ${checks.minItems}`)})?;`,
+    )
+  if (checks?.maxItems !== undefined)
+    out.push(
+      `check::max_items(${value}.len(), ${checks.maxItems}, ${quote(`Expected a value with a length of at most ${checks.maxItems}`)})?;`,
+    )
+  return out
+}
+const indent = (lines: ReadonlyArray<string>, by = '    ') => lines.map((line) => `${by}${line}`)
+
+/** Rust that checks `value`, a reference to a value of `ty`, failing with `?`: none where there's nothing to check. */
+const validation = (ty: Ty, value: string, depth: number): Array<string> => {
+  switch (ty.t) {
+    case 'string':
+      return textChecks(ty.checks, value)
+    case 'int':
+      return rangeChecks(ty.checks, `*${value}`, true)
+    case 'f64':
+      return rangeChecks(ty.checks, `*${value}`, false)
+    case 'vec': {
+      const item = `item${depth}`
+      const inner = validation(ty.of, item, depth + 1)
+      return [
+        ...itemsChecks(ty.checks, value),
+        ...(inner.length === 0 ? [] : [`check::each(${value}, |${item}| {`, ...indent(inner), '    Ok(())', '})?;']),
+      ]
+    }
+    case 'map': {
+      const item = `item${depth}`
+      const inner = validation(ty.of, item, depth + 1)
+      return inner.length === 0 ? [] : [`check::entries(${value}, |${item}| {`, ...indent(inner), '    Ok(())', '})?;']
+    }
+    case 'option': {
+      const item = `item${depth}`
+      const inner = validation(ty.of, item, depth + 1)
+      return inner.length === 0 ? [] : [`if let Some(${item}) = ${value} {`, ...indent(inner), '}']
+    }
+    case 'named': {
+      const type = named.get(ty.name)!
+      if (type.kind === 'alias') return validation(type.ty, value, depth)
+      return needs(ty) ? [`${value}.validate()?;`] : []
+    }
+    default:
+      return []
+  }
+}
+
+/** A struct's or a union's check, for one a payload reaches: what each field or member holds, each failure said where. */
+const emitValidate = (type: Named): string | undefined => {
+  if (type.kind === 'alias') return undefined
+  const head = `impl Validate for ${type.name} {`
+  if (!needs({ t: 'named', name: type.name })) return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
+  const lines: Array<string> = []
+  if (type.kind === 'struct') {
+    for (const field of type.fields) {
+      // The `Option`s the struct wraps the field's own type in, each one more `Some` to look through.
+      const tri = !field.required && field.nulls === 2 && sent.has(type.name)
+      const wraps = field.required ? 0 : tri ? 1 : field.ty.t === 'option' ? 0 : 1
+      let inner = validation(field.ty, 'value', 0)
+      if (inner.length === 0) continue
+      for (let at = 0; at < wraps; at += 1) inner = ['if let Some(value) = value {', ...indent(inner), '}']
+      lines.push(`check::at(${quote(field.json)}, || {`, `    let value = &self.${field.rust};`, ...indent(inner), '    Ok(())', '})?;')
+    }
+    lines.push('Ok(())')
+  } else if (type.kind === 'union') {
+    lines.push('match self {')
+    for (const member of type.members) {
+      const inner = validation(member.ty, 'value', 0)
+      lines.push(
+        inner.length === 0
+          ? `    ${type.name}::${member.variant}(_) => Ok(()),`
+          : `    ${type.name}::${member.variant}(value) => {\n${indent(inner, '        ').join('\n')}\n        Ok(())\n    }`,
+      )
+    }
+    if (type.open || LENIENT.has(type.name)) {
+      const variants = new Set(type.members.map((member) => member.variant))
+      const unknown = ['Unknown', 'Unrecognized', 'Unheard'].find((candidate) => !variants.has(candidate))!
+      lines.push(`    ${type.name}::${unknown}(_) => Ok(()),`)
+    }
+    lines.push('}')
+  } else return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
+  return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n${indent(lines, '        ').join('\n')}\n    }\n}`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The files
+
 const files = new Map<string, string>()
 const IMPORTS = [
   '#[allow(unused_imports)]',
@@ -738,10 +1000,15 @@ const IMPORTS = [
   '#[allow(unused_imports)]',
   'use super::*;',
   '#[allow(unused_imports)]',
+  'use super::patterns;',
+  '#[allow(unused_imports)]',
+  'use crate::validate::{Invalid, Validate, check};',
+  '#[allow(unused_imports)]',
   'use crate::wire::{Flag, Float, Lit, Never};',
 ].join('\n')
 
-// The types, a few hundred to a file, in the order of their names, so a change to one shows in one place.
+// The types, a few hundred to a file, in the order of their names, so a change to one shows in one place; each that a
+// payload reaches with its check after it.
 const names = [...named.keys()].sort()
 const TYPES_PER_FILE = 160
 const typeFiles: Array<string> = []
@@ -749,8 +1016,30 @@ for (let at = 0; at * TYPES_PER_FILE < names.length; at += 1) {
   const part = names.slice(at * TYPES_PER_FILE, (at + 1) * TYPES_PER_FILE)
   const file = `types_${String(at).padStart(2, '0')}`
   typeFiles.push(file)
-  files.set(`${file}.rs`, `${HEADER}//! The wire's types, ${part[0]} to ${part.at(-1)}.\n\n${IMPORTS}\n\n${part.map(emit).join('\n\n')}\n`)
+  const emitted = part.map((name) => {
+    const checking = sent.has(name) ? emitValidate(named.get(name)!) : undefined
+    return checking === undefined ? emit(name) : `${emit(name)}\n\n${checking}`
+  })
+  files.set(`${file}.rs`, `${HEADER}//! The wire's types, ${part[0]} to ${part.at(-1)}.\n\n${IMPORTS}\n\n${emitted.join('\n\n')}\n`)
 }
+
+files.set(
+  'patterns.rs',
+  `${HEADER}//! The patterns a payload's text is checked against, each as JavaScript says it and as Rust's regex reads it alike.
+
+use crate::validate::{Pattern, compile};
+
+${[...patterns]
+  .map(
+    ([source, { name, rust: translated }]) =>
+      `pub(crate) static ${name}: Pattern = Pattern::new(${quote(source)}, || compile(${quote(translated)}));`,
+  )
+  .join('\n')}
+
+/// Every pattern, for the test that compiles each.
+pub static PATTERNS: [&Pattern; ${patterns.size}] = [${[...patterns.values()].map(({ name }) => `&${name}`).join(', ')}];
+`,
+)
 
 const litEntries = [...lits.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 files.set(
@@ -771,9 +1060,12 @@ ${litEntries.map(([, name], at) => `    pub const ${name}: usize = ${at};`).join
 
 const payloadType = (call: Call, at = '') =>
   call.payload === 'none' ? 'NoPayload' : call.payload === 'null' ? '()' : rust(call.payload, at)
+for (const call of calls)
+  if (typeof call.payload === 'object' && call.payload.t !== 'named')
+    throw new Error(`${call.tag} takes what isn't a type of its own, which its check wouldn't reach: ${JSON.stringify(call.payload)}`)
 const kindOf = (rpc: Rpc) => (rpc.kind === 'stream' ? 'Stream' : rpc.kind === 'command' ? 'Command' : 'Call')
 const rulesOf = (call: Call) =>
-  `CallRules { tag: ${quote(call.tag)}, kind: CallKind::${kindOf(call.rpc)}, socket: ${call.rpc.socket}, admin: ${call.rpc.admin}, here: ${call.rpc.here}, lane: Lane::${call.rpc.lane === 'background' ? 'Background' : 'Immediate'} }`
+  `CallRules { tag: ${quote(call.tag)}, area: ${quote(call.rpc.area)}, kind: CallKind::${kindOf(call.rpc)}, socket: ${call.rpc.socket}, admin: ${call.rpc.admin}, here: ${call.rpc.here}, lane: Lane::${call.rpc.lane === 'background' ? 'Background' : 'Immediate'} }`
 const ruleWords = (rpc: Rpc) => {
   const said = [rpc.kind === 'stream' ? 'A stream' : rpc.kind === 'command' ? 'A command' : 'A call']
   said.push(rpc.socket ? 'a socket may make it' : 'a socket may not make it')
@@ -782,6 +1074,10 @@ const ruleWords = (rpc: Rpc) => {
   if (rpc.lane === 'background') said.push('in the background lane')
   return `${said.join('; ')}.`
 }
+
+for (const call of calls)
+  if (typeof call.rpc.area !== 'string' || !/^[a-z]+$/.test(call.rpc.area))
+    throw new Error(`${call.tag} has no area: run \`bun run snapshot\` in packages/contracts`)
 
 files.set(
   'calls.rs',
@@ -799,7 +1095,7 @@ pub const API_VERSION: i64 = ${document.apiVersion};
 
 ${calls
   .map((call) => {
-    const head = `/// \`${call.tag}\`. ${ruleWords(call.rpc)}\npub struct ${typeName(call.tag)};`
+    const head = `/// \`${call.tag}\`, of \`${call.rpc.area}\`. ${ruleWords(call.rpc)}\npub struct ${typeName(call.tag)};`
     if (call.rpc.kind === 'stream')
       return `${head}\nimpl StreamCall for ${typeName(call.tag)} {\n    const RULES: CallRules = ${rulesOf(call)};\n    type Payload = ${payloadType(call, 'super::')};\n    type Chunk = ${rust(call.success, 'super::')};\n}`
     return `${head}\nimpl Call for ${typeName(call.tag)} {\n    const RULES: CallRules = ${rulesOf(call)};\n    type Payload = ${payloadType(call, 'super::')};\n    type Success = ${rust(call.success, 'super::')};\n}`
@@ -813,13 +1109,113 @@ ${calls.map((call) => `    <${typeName(call.tag)} as ${call.rpc.kind === 'stream
 `,
 )
 
+// The workspace's side: a trait for each area, a method for each of its calls, and what routes a call to its method.
+const areaNames = [...new Set(calls.map((call) => call.rpc.area))].sort()
+const traitOf = (area: string) => `${typeName(area)}Calls`
+const methodOf = (call: Call) => {
+  const argument = call.payload === 'none' ? '' : `, payload: ${payloadType(call)}`
+  const doc = `    /// \`${call.tag}\`. ${ruleWords(call.rpc)}`
+  if (call.rpc.kind === 'stream')
+    return `${doc}\n    fn ${call.method}(&self, cx: &Cx${argument}) -> impl Stream<Item = Answered<Vec<${boxedRust(call.success)}>>> + Send + 'static + use<Self, Cx>;`
+  return `${doc}\n    fn ${call.method}(&self, cx: &Cx${argument}) -> impl Future<Output = Answered<${boxedRust(call.success)}>> + Send;`
+}
+const routeOf = (call: Call) => {
+  const given = call.payload === 'none' ? '|_|' : '|payload|'
+  const argument = call.payload === 'none' ? '' : ', payload'
+  if (call.rpc.kind === 'stream')
+    return `        ${quote(call.tag)} => stream::<calls::${typeName(call.tag)}, _>(payload, move ${given} handler.${call.method}(&cx${argument})),`
+  return `        ${quote(call.tag)} => answer::<calls::${typeName(call.tag)}, _>(payload, move ${given} async move { handler.${call.method}(&cx${argument}).await }),`
+}
 files.set(
-  'methods.rs',
-  `${HEADER}//! A method on the client for each call: \`client.get_thread(payload)\` for \`GetThread\`.
+  'areas.rs',
+  `${HEADER}//! The workspace's side of the API: a trait for each area of it (\`packages/contracts/src/api/<area>.ts\`, answered in
+//! \`packages/runtime/src/api/<area>.ts\`), with a method for each of the area's calls, and \`route\`, which gives a call to
+//! its method, its payload read and checked first. A workspace answers the API by implementing every area's trait
+//! (\`Api\`): a call it leaves out, one that isn't the API's, or one it answers twice doesn't compile.
+//!
+//! \`Cx\` is what the server says of the call: who makes it, and how it's served. A call's answer may borrow the handler
+//! and \`Cx\` while it's made; a stream outlives its method, so holds what it needs itself (\`'static\`). A method's future
+//! should do nothing until it's polled: the server makes it as the payload is read, and drops it unpolled where the call's
+//! rules refuse the call.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use futures_core::Stream;
+use serde_json::Value;
 
 #[allow(unused_imports)]
 use super::*;
+use crate::server::{Answered, Routed, answer, stream};
+#[allow(unused_imports)]
+use crate::wire::{Flag, Float, Lit, Never};
+
+${areaNames
+  .map(
+    (area) => `/// The \`${area}\` area's calls, as a workspace answers them.
+pub trait ${traitOf(area)}<Cx: Sync + ?Sized>: Send + Sync {
+${calls
+  .filter((call) => call.rpc.area === area)
+  .map(methodOf)
+  .join('\n\n')}
+}`,
+  )
+  .join('\n\n')}
+
+/// Every area's calls: what a workspace implements to answer the whole API.
+pub trait Api<Cx: Sync + ?Sized>:
+${areaNames.map((area) => `    ${traitOf(area)}<Cx>`).join(' +\n')}
+{
+}
+
+impl<Cx: Sync + ?Sized, H> Api<Cx> for H where
+    H: ${areaNames.map((area) => `${traitOf(area)}<Cx>`).join('\n        + ')}
+{
+}
+
+/// A call by its name, given to its method: its payload read and checked, and what it answers or streams written as the
+/// wire's JSON. \`None\` for a name the API doesn't have.
+pub fn route<Cx: Send + Sync + 'static, H: Api<Cx> + 'static>(
+    handler: &Arc<H>,
+    cx: &Arc<Cx>,
+    tag: &str,
+    payload: Value,
+) -> Option<Routed> {
+    let (handler, cx) = (handler.clone(), cx.clone());
+    Some(match tag {
+${calls.map(routeOf).join('\n')}
+        _ => return None,
+    })
+}
+`,
+)
+
+files.set(
+  'mod.rs',
+  `${HEADER}//! The wire's types and calls, as the contract's schema has them (packages/contracts/scripts/rust.ts says how each shape is read).
+
+#![allow(clippy::all, clippy::pedantic, missing_docs, non_camel_case_types)]
+
+pub mod areas;
+pub mod calls;
+mod literals;
+pub mod patterns;
+${typeFiles.map((file) => `mod ${file};`).join('\n')}
+
+pub use calls::API_VERSION;
+pub use literals::{LITERALS, lit};
+${typeFiles.map((file) => `pub use ${file}::*;`).join('\n')}
+`,
+)
+
+// The native app's client: a method for each call.
+const methodsRust = `${HEADER}//! A method on the client for each call: \`client.get_thread(payload)\` for \`GetThread\`.
+
+#![allow(clippy::all, clippy::pedantic)]
+
 use crate::client::{Answer, Client};
+#[allow(unused_imports)]
+use crate::generated::*;
 use crate::rpc::NoPayload;
 use crate::subscription::Subscription;
 #[allow(unused_imports)]
@@ -837,25 +1233,7 @@ ${calls
   })
   .join('\n\n')}
 }
-`,
-)
-
-files.set(
-  'mod.rs',
-  `${HEADER}//! The wire's types and calls, as the contract's schema has them (apps/native/scripts/contract.ts says how each shape is read).
-
-#![allow(clippy::all, clippy::pedantic, missing_docs, non_camel_case_types)]
-
-pub mod calls;
-mod literals;
-mod methods;
-${typeFiles.map((file) => `mod ${file};`).join('\n')}
-
-pub use calls::API_VERSION;
-pub use literals::{LITERALS, lit};
-${typeFiles.map((file) => `pub use ${file}::*;`).join('\n')}
-`,
-)
+`
 
 // The conformance test's table: every call's payload and answer, and every definition, by name, read and written back.
 const tableEntries: Array<string> = []
@@ -897,6 +1275,7 @@ ${tableEntries.join('\n')}
 
 const check = process.argv.includes('--check')
 const wanted = new Map([...files].map(([file, text]) => [join(generated, file), text]))
+wanted.set(methodsFile, methodsRust)
 wanted.set(testTable, table)
 const stale: Array<string> = []
 for (const [path, text] of wanted) {
@@ -908,21 +1287,21 @@ if (check) {
   if (stale.length > 0 || extra.length > 0) {
     for (const path of stale) console.error(`stale: ${path}`)
     for (const file of extra) console.error(`not written by the script: ${join(generated, file)}`)
-    console.error('Run bun apps/native/scripts/contract.ts to write them again.')
+    console.error('Run bun packages/contracts/scripts/rust.ts to write them again.')
     process.exit(1)
   }
 } else {
   mkdirSync(generated, { recursive: true })
-  mkdirSync(join(crate, 'tests/support'), { recursive: true })
+  mkdirSync(join(native, 'tests/support'), { recursive: true })
   for (const file of extra) rmSync(join(generated, file))
   for (const path of stale) writeFileSync(path, wanted.get(path)!)
 }
 
 const count = (kind: Named['kind']) => [...named.values()].filter((type) => type.kind === kind).length
 process.stdout.write(
-  `${defNames.length} definitions and ${calls.length} calls (${calls.filter((call) => call.rpc.kind === 'stream').length} streams): ` +
+  `${defNames.length} definitions and ${calls.length} calls (${calls.filter((call) => call.rpc.kind === 'stream').length} streams) in ${areaNames.length} areas: ` +
     `${named.size} types (${count('struct')} structs, ${count('literals')} literals, ${count('union')} unions, ${count('alias')} aliases), ` +
-    `${lits.size} single literals, ${boxed.size} boxed${check ? '' : `; ${stale.length} files written`}\n`,
+    `${lits.size} single literals, ${boxed.size} boxed, ${patterns.size} patterns${check ? '' : `; ${stale.length} files written`}\n`,
 )
 if (process.argv.includes('--loose'))
   for (const [why, where] of loose) process.stdout.write(`\n${why}: ${where.length}\n  ${[...new Set(where)].join('\n  ')}\n`)

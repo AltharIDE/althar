@@ -1,6 +1,8 @@
 //! The client against the contract's own server: the API served by Effect's RPC server over a private socket, as the
 //! runtime serves it, with answers made of the contract's schemas (apps/native/scripts/contractServer.ts). Where Bun
-//! isn't here to run it, these fail, unless ALTHAR_CONTRACT_WITHOUT_BUN says to go without.
+//! isn't here to run it, these fail, unless ALTHAR_CONTRACT_WITHOUT_BUN says to go without. ALTHAR_CONTRACT_SERVER names
+//! another program that serves the same, taking the same arguments, in place of it: the Rust runtime's protocol
+//! (`cargo build -p althar-protocol --example contract_server` in the repository's root workspace).
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -27,7 +29,8 @@ impl Drop for Served {
 }
 
 fn serve() -> Option<Served> {
-    if Command::new("bun").arg("--version").output().is_err() {
+    let program = std::env::var_os("ALTHAR_CONTRACT_SERVER");
+    if program.is_none() && Command::new("bun").arg("--version").output().is_err() {
         // Passing without Bun is said, never assumed: CI has it, and a run without it says so.
         assert!(
             std::env::var_os("ALTHAR_CONTRACT_WITHOUT_BUN").is_some(),
@@ -42,8 +45,15 @@ fn serve() -> Option<Served> {
         env!("CARGO_MANIFEST_DIR"),
         "/../../scripts/contractServer.ts"
     );
-    let mut child = Command::new("bun")
-        .arg(script)
+    let mut command = match &program {
+        Some(program) => Command::new(program),
+        None => {
+            let mut bun = Command::new("bun");
+            bun.arg(script);
+            bun
+        }
+    };
+    let mut child = command
         .arg(&socket)
         .arg(HOME)
         .arg(SECRET)

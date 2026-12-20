@@ -23,6 +23,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-protocol"
+version = "0.0.0"
+dependencies = [
+ "althar-wire",
+ "futures-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "althar-relay"
 version = "0.0.0"
 dependencies = [
@@ -47,6 +58,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "althar-wire"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

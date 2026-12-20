@@ -1,5 +1,6 @@
-# The contract between the native app and Althar's runtime (packages/contracts): the wire's types, generated from
-# api.schema.json by apps/native/scripts/contract.ts, and the transport its calls go over.
+# The contract between the native app and Althar's runtime (packages/contracts): the wire's types, `althar-wire`
+# (packages/contracts/rust, a member of the repository's root workspace, generated from api.schema.json by
+# packages/contracts/scripts/rust.ts), re-exported, and the transport its calls go over.
 [package]
 name = "althar-contract"
 version = "0.0.0"
@@ -9,6 +10,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+althar-wire = { path = "../../../../packages/contracts/rust" }
 # Futures alone, so the client runs on whatever executor its app has: GPUI's, or a thread of its own.
 async-io = "=2.7.0"
 async-net = "=2.0.0"
