@@ -15,9 +15,15 @@
 //!
 //! A task whose home has this worker keep its folder has one of its own, `<workspace>.task`, which every run of the
 //! task opens: the task's, not a run's, it outlasts its runs, its home's restarts and the worker's, and goes only as its
-//! home no longer names it to keep (`keep_task_folders`): once the task settles, or its work is where it moved to.
+//! home no longer names it to keep (`let_go_task_folders`): once the task settles, or its work is where it moved to. The
+//! teardown its latest start sent, kept beside it as `.<workspace>.teardown`, runs first (agent_teardown.rs).
 
-use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs::{self, File},
+    io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     agent_reservation::{hold_folder, others_live, release},
@@ -57,19 +63,27 @@ pub(crate) fn task_folder(workspace: &str) -> String {
 }
 
 /// The workspace a task's own folder is of, where its name says one.
-fn task_of(name: &str) -> Option<&str> {
+pub(crate) fn task_of(name: &str) -> Option<&str> {
     name.strip_suffix(TASK)
         .filter(|workspace| valid_id(workspace, "ws_"))
 }
 
-/// Keeps, of the task folders of `projects`, those `keep` names, each by its project and workspace, and lets each other
-/// go that no run has open: those that went. One a run has open stays, as does one it couldn't remove, which it says.
-pub(crate) fn keep_task_folders(
+/// A task's folder its home no longer names to keep, held while it goes: no run opens it meanwhile.
+pub(crate) struct Letting {
+    pub(crate) project_id: String,
+    pub(crate) workspace_id: String,
+    path: PathBuf,
+    _held: File,
+}
+
+/// Of the task folders of `projects`, those `keep` doesn't name, each by its project and workspace, held to go: each
+/// that no run has open. One a run has open stays, as does one it couldn't hold, which it says.
+pub(crate) fn let_go_task_folders(
     root: &Path,
     projects: &[String],
     keep: &[(String, String)],
-) -> Vec<(String, String)> {
-    let mut gone = Vec::new();
+) -> Vec<Letting> {
+    let mut going = Vec::new();
     for project in projects.iter().filter(|project| valid_id(project, "proj_")) {
         for entry in entries(&root.join(project)) {
             let name = entry.file_name();
@@ -83,19 +97,47 @@ pub(crate) fn keep_task_folders(
                 continue;
             }
             let path = entry.path();
-            let removed = match hold_folder(&path) {
-                // Held while it goes: no run opens it meanwhile.
-                Ok(Some(_held)) => remove_tree(&path),
-                Ok(None) => continue,
-                Err(error) => Err(error),
-            };
-            match removed {
-                Ok(()) => gone.push((project.clone(), workspace.to_owned())),
+            match hold_folder(&path) {
+                Ok(Some(held)) => going.push(Letting {
+                    project_id: project.clone(),
+                    workspace_id: workspace.to_owned(),
+                    path,
+                    _held: held,
+                }),
+                Ok(None) => {}
                 Err(error) => eprintln!("Couldn't remove {}: {error}", path.display()),
             }
         }
     }
-    gone
+    going
+}
+
+/// Removes a task's folder held to go, held until it has: whether it went. One it couldn't remove it says, and leaves.
+pub(crate) fn remove_task_folder(going: Letting) -> bool {
+    match remove_tree(&going.path) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("Couldn't remove {}: {error}", going.path.display());
+            false
+        }
+    }
+}
+
+/// Keeps, of the task folders of `projects`, those `keep` names, and lets each other go that no run has open, with no
+/// teardown: those that went.
+#[cfg(test)]
+pub(crate) fn keep_task_folders(
+    root: &Path,
+    projects: &[String],
+    keep: &[(String, String)],
+) -> Vec<(String, String)> {
+    let_go_task_folders(root, projects, keep)
+        .into_iter()
+        .filter_map(|going| {
+            let folder = (going.project_id.clone(), going.workspace_id.clone());
+            remove_task_folder(going).then_some(folder)
+        })
+        .collect()
 }
 
 /// Removes a folder and all in it, links not followed. What a build left unwritable (Go's module cache, a read-only

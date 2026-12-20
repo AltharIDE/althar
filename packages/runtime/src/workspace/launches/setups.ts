@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs'
-import { cp, lstat, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 
 import { workerName, workerNameOf } from '@althar/contracts'
@@ -15,6 +14,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolderAt } from '../worktrees/coordinatorFolder'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { Instance } from '../../store/instance/instance'
+import { clonePackages, copyInto } from './fromCheckout'
 import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -102,75 +102,6 @@ export const copyablePath = (path: string): string | null => {
   const parts = tidy.split('/')
   return parts.includes('..') || parts[0] === '.git' ? null : tidy
 }
-
-/**
- * Where a path in the worktree stands for a copy: `out` where a folder on
- * the way to it, or it, is a symbolic link, which a commit can make point
- * anywhere; `there` where the worktree has it already, which is never
- * copied over, nor copied into, as a folder could hold such a link; `new`
- * where the copy makes it, in real folders of the worktree.
- */
-const placeOf = async (worktree: string, path: string): Promise<'out' | 'there' | 'new'> => {
-  const root = await realpath(worktree).catch(() => null)
-  if (root === null) return 'out'
-  let at = root
-  for (const part of path.split('/')) {
-    at = join(at, part)
-    const found = await lstat(at).catch(() => null)
-    if (found === null) return 'new'
-    if (found.isSymbolicLink()) return 'out'
-  }
-  return 'there'
-}
-
-/**
- * Copies what a setup names from the person's checkout into a worktree:
- * each that is there and stays inside the checkout, never over or into
- * what the worktree has, nor through a link out of it. It says, a line each, what it
- * copied and what it couldn't, and gives those it couldn't, which fail the
- * setup (ADR-080).
- */
-export const copyInto = (checkout: string | null, worktree: string, paths: ReadonlyArray<string>) =>
-  Effect.promise(async () => {
-    const said: Array<string> = []
-    const missing: Array<string> = []
-    const missed = (path: string, why: string) => {
-      said.push(why)
-      missing.push(path)
-    }
-    const root = checkout === null ? null : await realpath(checkout).catch(() => null)
-    for (const path of paths) {
-      if (root === null) {
-        missed(path, `Not copied, with no checkout of the repository on this computer: ${path}`)
-        continue
-      }
-      const from = await realpath(join(root, path)).catch(() => null)
-      if (from === null) {
-        missed(path, `Not in the checkout: ${path}`)
-        continue
-      }
-      if (from !== root && !from.startsWith(`${root}${sep}`)) {
-        missed(path, `Not copied, as it leads outside the checkout: ${path}`)
-        continue
-      }
-      const place = await placeOf(worktree, path)
-      if (place === 'out') {
-        missed(path, `Not copied, as it leads outside the task's folder: ${path}`)
-        continue
-      }
-      if (place === 'there') {
-        said.push(`Already there: ${path}`)
-        continue
-      }
-      const copied = await cp(from, join(worktree, path), { recursive: true, force: false, errorOnExist: true }).then(
-        () => true,
-        () => false,
-      )
-      if (copied) said.push(`Copied ${path}`)
-      else missed(path, `Couldn't copy ${path}`)
-    }
-    return { said, missing }
-  })
 
 /** A setup failed: something ran, and didn't end with 0, or a file it copies couldn't be. */
 export const failedSetUp = (setUp: SetUp) => setUp.command !== null && (setUp.code !== 0 || (setUp.missing?.length ?? 0) > 0)
@@ -357,12 +288,15 @@ export const runLine = (input: {
     }),
   )
 
-/** What a setup's item in the thread says: the repository, what runs, and how it ended. */
+/** What a setup's item in the thread says: the repository, what runs, what it took from the checkout, and how it ended. */
 interface Shown {
   readonly repository: string
   readonly command: string
   readonly kept: boolean
   readonly startedAt: string
+  /** What it cloned from the person's checkout before it ran, and what it copied byte by byte; absent for none. */
+  readonly cloned?: ReadonlyArray<string>
+  readonly copied?: ReadonlyArray<string>
   readonly ended: {
     readonly at: string
     readonly code: number | null
@@ -385,12 +319,14 @@ interface Unset {
   readonly kept: string | null
   /** The setup a lead recorded for its repository, as its column keeps it. */
   readonly recorded: string | null
-  /** The person's checkout of it on this computer, which a recorded setup copies from. */
+  /** The person's checkout of it on this computer, which a recorded setup copies from and its installed packages are cloned from. */
   readonly checkout: string | null
 }
 
 interface WorkerSetupPlan {
   readonly spec?: WorkerSetupCommands
+  /** What undoes what it starts outside the folder, run on the worker just before the folder goes (ADR-023): none where none is recorded. */
+  readonly teardown?: WorkerSetupCommands
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
 }
 
@@ -507,8 +443,26 @@ export class Setups extends Context.Service<
             ended: null,
           }
           const item = yield* addItem({ projectId: unset.projectId, threadId: unset.threadId }, 'setup', shown)
-          const { said: copies, missing } =
-            recorded === null ? { said: [], missing: [] } : yield* copyInto(unset.checkout, unset.worktree, recorded.copy)
+          const files =
+            recorded === null
+              ? { said: [], cloned: [], copied: [], missing: [] }
+              : yield* copyInto(unset.checkout, unset.worktree, recorded.copy)
+          const { missing } = files
+          // Before what installs, the checkout's packages where its lockfile is the same, for the install to find and check:
+          // the lockfile's install, or a recorded setup's commands. Not a line kept for runs, which skips its install where
+          // `node_modules` is there, so nothing would check them.
+          const packages = (recorded === null ? unset.kept === null : recorded.commands.length > 0)
+            ? yield* clonePackages(unset.checkout, unset.worktree, folder)
+            : { said: [], cloned: [] }
+          const copies = [...files.said, ...packages.said]
+          // The thread says what it cloned and copied as soon as it has, before the install, so a slow one says why.
+          const cloned = [...files.cloned, ...packages.cloned]
+          const taken: Shown = {
+            ...shown,
+            ...(cloned.length === 0 ? {} : { cloned }),
+            ...(files.copied.length === 0 ? {} : { copied: files.copied }),
+          }
+          if (cloned.length > 0 || files.copied.length > 0) yield* updateItem(unset.projectId, item, 'setup', taken)
           const { printed: output, ...ran } =
             recorded !== null && recorded.commands.length === 0
               ? { code: 0, timedOut: false, last: null, printed: '' }
@@ -526,7 +480,7 @@ export class Setups extends Context.Service<
           const done: SetUp = { at: yield* timestamp, command, ...ran, last, ...(missing.length === 0 ? {} : { missing }) }
           if (record) yield* kept(unset, done)
           yield* updateItem(unset.projectId, item, 'setup', {
-            ...shown,
+            ...taken,
             ended: {
               at: done.at,
               code: done.code,
@@ -928,12 +882,18 @@ export class Setups extends Context.Service<
               const inside = folder.within === null ? folder.worktree : join(folder.worktree, folder.within)
               const found = folder.kept ?? installIn(inside, folder.worktree)
               const setupPlan = recorded ?? (found === null ? undefined : { commands: [found], copy: [] })
-              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0)) return
+              const directory = (folder.within ?? '').split(sep).join('/')
+              // Its teardown goes with it, as recorded now: the worker keeps the latest it is sent.
+              const undo = recorded?.teardown ?? []
+              const teardown = undo.length === 0 ? {} : { teardown: { commands: undo, directory } }
+              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0))
+                return undo.length === 0 ? undefined : { ...teardown, record: () => Effect.void }
               const { commands, copy: missing } = setupPlan
               const command = shownOf(setupPlan)
               const startedAt = yield* timestamp
               return {
-                ...(commands.length === 0 ? {} : { spec: { commands, directory: (folder.within ?? '').split(sep).join('/') } }),
+                ...(commands.length === 0 ? {} : { spec: { commands, directory } }),
+                ...teardown,
                 record: (result) =>
                   provide(
                     Effect.gen(function* () {

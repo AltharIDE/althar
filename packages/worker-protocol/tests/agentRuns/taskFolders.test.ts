@@ -16,8 +16,11 @@ const url = 'https://github.com/AltharIDE/althar.git'
 const head = 'a'.repeat(40)
 /** A worker of the release before: version 2, fetching from the code host, its folders a run's. */
 const fetching = { ...current, fetchesFromCodeHost: true } as const
-/** A worker of this release, which keeps each task's folder too. */
+/** A worker of the release before this one, which keeps each task's folder too. */
 const keeping = { ...fetching, keepsTaskFolders: true } as const
+/** A worker of this release, which tears a task's folder down before it lets it go. */
+const tearing = { ...keeping, tearsDown: true } as const
+const teardown = { directory: 'api', commands: ['docker compose down --volumes'] }
 
 const nothing: WorkerCheckout = {
   size: 0,
@@ -33,13 +36,13 @@ const settle = async () => {
 
 /** Opens a task's folder on the worker, as the workspace does, and says it ready as the worker would. */
 const opened = async (
-  hello: typeof keeping | typeof fetching,
+  hello: typeof tearing | typeof keeping | typeof fetching,
   ready: { readonly kept?: boolean; readonly setAside?: Array<{ workspaceId: string; commit: string; runId: string }> } = {},
   checkout: WorkerCheckout = nothing,
 ) => {
   const { pool } = home()
   const call = connect(pool, { ...hello, capabilities })
-  const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { checkout, keep: true, taskFolder: true })
+  const opening = pool.start(workerId, { projectId, providerId: '', folderId }, { checkout, keep: true, taskFolder: true, teardown })
   void opening.catch(() => undefined)
   await settle()
   const start = last(call, 'start').value
@@ -56,6 +59,36 @@ describe('a task’s folder on a worker that keeps them', () => {
     const process = await opening
     expect(process.kept).toBe(true)
     expect(process.pushBranch).toBeTypeOf('function')
+  })
+
+  it('carries its teardown to a worker that tears one down, and to no other', async () => {
+    const { start } = await opened(tearing)
+    expect(start.teardown).toMatchObject({ directory: 'api', commands: ['docker compose down --volumes'], repositories: [] })
+    // One that keeps folders but tears none down lets them go as before: it is sent none to keep.
+    expect((await opened(keeping)).start.teardown).toBeUndefined()
+    // Nor does a run's own folder carry one: it goes with its run.
+    expect((await opened({ ...fetching, tearsDown: true })).start.teardown).toBeUndefined()
+  })
+
+  it('names each repository of a set its teardown runs in by its folder, and only the set’s', async () => {
+    const { pool } = home()
+    const call = connect(pool, { ...tearing, capabilities: [{ ...capabilities[0]!, workspaceSets: true }] })
+    const [second, other] = [`ws_${'8'.repeat(32)}`, `ws_${'7'.repeat(32)}`]
+    const repositories = [
+      { folderId, directory: 'api', checkout: nothing },
+      { folderId: second, directory: 'web', checkout: nothing },
+    ]
+    const set = { repositories: [{ folderId: second, directory: '', commands: ['make down'] }] }
+    const stray = { repositories: [{ folderId: other, directory: '', commands: ['make down'] }] }
+    await expect(
+      pool.start(workerId, { projectId, providerId: '', folderId }, { repositories, keep: true, taskFolder: true, teardown: stray }),
+    ).rejects.toThrow('The worker teardown does not match its task repositories.')
+    expect(kinds(call)).not.toContain('start')
+    void pool
+      .start(workerId, { projectId, providerId: '', folderId }, { repositories, keep: true, taskFolder: true, teardown: set })
+      .catch(() => undefined)
+    await settle()
+    expect(last(call, 'start').value.teardown?.repositories).toMatchObject([{ workspaceId: second, commands: ['make down'] }])
   })
 
   it('is a run’s own folder on an older worker, which can’t push from it', async () => {
@@ -193,13 +226,75 @@ describe('the task folders a worker keeps', () => {
     expect(asked.folders).toMatchObject([{ projectId, workspaceId: folderId }])
     const gone = `ws_${'8'.repeat(32)}`
     send(call, { case: 'foldersKept', value: { keepId: asked.keepId, dropped: [{ projectId, workspaceId: gone }] } })
-    await expect(kept).resolves.toEqual([{ projectId, folderId: gone }])
+    await expect(kept).resolves.toEqual({ dropped: [{ projectId, folderId: gone }], torn: [] })
+  })
+
+  it('are torn down as the worker lets them go, and it says how each went, a set’s by repository', async () => {
+    const { pool } = home()
+    const call = connect(pool, { ...tearing, capabilities })
+    const kept = pool.keepFolders(workerId, [projectId], [])
+    const { keepId } = last(call, 'foldersKeep').value
+    const [one, set, api, web] = ['8', '9', 'a', 'b'].map((digit) => `ws_${digit.repeat(32)}`) as [string, string, string, string]
+    const result = (exitCode: number, said: string, timedOut = false) => ({
+      exitCode,
+      timedOut,
+      outputTail: new TextEncoder().encode(said),
+    })
+    send(call, {
+      case: 'foldersKept',
+      value: {
+        keepId,
+        dropped: [
+          { projectId, workspaceId: one },
+          { projectId, workspaceId: set },
+        ],
+        torn: [
+          { folder: { projectId, workspaceId: one }, result: result(1, 'no such service') },
+          {
+            folder: { projectId, workspaceId: set },
+            result: {
+              repositories: [
+                { workspaceId: api, ...result(0, '') },
+                { workspaceId: web, ...result(1, 'x'.repeat(5_000), true) },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    const { torn } = await kept
+    // A folder of one repository's is said as that repository's: the task's own folder.
+    expect(torn[0]).toEqual({
+      projectId,
+      folderId: one,
+      repositories: [{ folderId: one, code: 1, timedOut: false, printed: 'no such service' }],
+    })
+    expect(torn[1]?.repositories.map(({ folderId, code, timedOut }) => ({ folderId, code, timedOut }))).toEqual([
+      { folderId: api, code: 0, timedOut: false },
+      { folderId: web, code: 1, timedOut: true },
+    ])
+    // Only the end of what it printed.
+    expect(torn[1]?.repositories[1]?.printed).toHaveLength(2_048)
+  })
+
+  it('end the stream of a worker that says it tore down a folder of a project it wasn’t told of', async () => {
+    const { pool } = home()
+    const call = connect(pool, { ...tearing, capabilities })
+    const kept = pool.keepFolders(workerId, [projectId], [])
+    void kept.catch(() => undefined)
+    const { keepId } = last(call, 'foldersKeep').value
+    const elsewhere = `proj_${'6'.repeat(32)}`
+    send(call, {
+      case: 'foldersKept',
+      value: { keepId, dropped: [], torn: [{ folder: { projectId: elsewhere, workspaceId: folderId }, result: { exitCode: 0 } }] },
+    })
+    expect(ended(call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker said how a teardown went that it can’t have run.' }])
   })
 
   it('aren’t named to a worker that doesn’t keep them, and end the stream of one that answers unasked', async () => {
     const older = home()
     const call = connect(older.pool, { ...current, capabilities })
-    await expect(older.pool.keepFolders(workerId, [projectId], [])).resolves.toEqual([])
+    await expect(older.pool.keepFolders(workerId, [projectId], [])).resolves.toEqual({ dropped: [], torn: [] })
     expect(kinds(call)).not.toContain('foldersKeep')
     const other = connect(home().pool, { ...keeping, capabilities })
     send(other, { case: 'foldersKept', value: { keepId: `wfk_${'0'.repeat(32)}`, dropped: [] } })

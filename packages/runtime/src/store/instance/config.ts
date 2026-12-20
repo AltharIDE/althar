@@ -389,6 +389,8 @@ export interface AutomationOptions {
   readonly stagger?: boolean
   /** Pull requests a review automation lists at a time, reading back from the latest: 100, as many as GitHub gives at once. */
   readonly listed?: number
+  /** How often an automation that runs as pull requests come in looks for new ones: every five minutes. */
+  readonly listen?: Duration.Duration
 }
 
 /** Each is the default unless a test says otherwise. */

@@ -1,4 +1,4 @@
-import type { Schedule, Weekday } from '@althar/contracts'
+import type { TimedSchedule, Weekday } from '@althar/contracts'
 import { DateTime, Duration, Option } from 'effect'
 
 /*
@@ -58,7 +58,7 @@ const timeOf = (at: string) => {
 }
 
 /** The schedule's first slot after a local time. */
-export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
+export const slotAfter = (schedule: TimedSchedule, local: Slot): Slot => {
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here > local ? here : moved(here, 0, 60)
@@ -73,7 +73,7 @@ export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
 }
 
 /** The schedule's last slot at or before a local time. */
-export const slotAtOrBefore = (schedule: Schedule, local: Slot): Slot => {
+export const slotAtOrBefore = (schedule: TimedSchedule, local: Slot): Slot => {
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here <= local ? here : moved(here, 0, -60)
@@ -123,7 +123,7 @@ export const staggerOf = (id: string): number => {
 }
 
 /** The last slot whose time, and the stagger after it, has come by now. */
-export const lastCome = (schedule: Schedule, now: number, zone: string, stagger = 0): Slot => {
+export const lastCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   let slot = slotAtOrBefore(schedule, localOf(now - stagger, zone))
   // A slot a daylight-saving change moved later may not have come yet.
   while (instantOf(slot, zone) + stagger > now) slot = slotAtOrBefore(schedule, moved(slot, 0, -1))
@@ -131,7 +131,7 @@ export const lastCome = (schedule: Schedule, now: number, zone: string, stagger 
 }
 
 /** The first slot whose time, and the stagger after it, is still to come. */
-export const nextToCome = (schedule: Schedule, now: number, zone: string, stagger = 0): Slot => {
+export const nextToCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   let slot = slotAfter(schedule, localOf(now - stagger, zone))
   // A local time the zone repeats came the first time already.
   while (instantOf(slot, zone) + stagger <= now) slot = slotAfter(schedule, slot)
@@ -143,7 +143,7 @@ export const nextToCome = (schedule: Schedule, now: number, zone: string, stagge
  * next, at most 12 hours. A weekday 9:00 runs until 14:00, even on a Friday;
  * an hourly one only within half an hour.
  */
-export const windowOf = (schedule: Schedule, slot: Slot, zone: string): number => {
+export const windowOf = (schedule: TimedSchedule, slot: Slot, zone: string): number => {
   const gap = instantOf(slotAfter(schedule, slot), zone) - instantOf(slot, zone)
   return Math.min(Math.max(gap, 0) / 2, Duration.toMillis(MOST_LATE))
 }

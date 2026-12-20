@@ -23,8 +23,8 @@ export interface ApiConnection {
   readonly identity: ClientIdentity
 }
 
-/** Owns only an API connection; never constructs a runtime, opens SQLite or loads provider credentials. */
-export const openLocalConnection = (profile: string, expectedHome?: string) =>
+/** The profile's private socket, opened, before anything is said on it: for a client that signs in itself. */
+export const openLocalSocket = (profile: string, expectedHome?: string) =>
   Effect.gen(function* () {
     const endpoint = yield* readLocalEndpoint(profile, expectedHome)
     // A descriptor a crashed launch left names a socket that is gone: nothing listens, as where there is none.
@@ -32,6 +32,13 @@ export const openLocalConnection = (profile: string, expectedHome?: string) =>
       Effect.mapError((error) => (error.why === 'not_listening' ? notListening('HostUnavailable') : error)),
     )
     port.setFrameLimit(AUTH_FRAME_LIMIT)
+    return { port, endpoint }
+  })
+
+/** Owns only an API connection; never constructs a runtime, opens SQLite or loads provider credentials. */
+export const openLocalConnection = (profile: string, expectedHome?: string) =>
+  Effect.gen(function* () {
+    const { port, endpoint } = yield* openLocalSocket(profile, expectedHome)
     const identity = yield* authenticateApiClient(port, endpoint.workspaceId, { kind: 'secret', secret: endpoint.secret })
     port.setFrameLimit(MAX_SOCKET_FRAME)
     return { port, identity, networkFingerprint: endpoint.networkFingerprint }

@@ -457,6 +457,12 @@ export interface AgentStrategy {
   /** Its adapter runs `/compact`, sent bare as a turn of its own, so Althar asks it to compact a full context; the rest compact on their own. */
   readonly compacts: boolean
   /**
+   * What the person sends now while it works is said in the turn it is at, without stopping it (`AgentSession.steer`),
+   * where its connection says it takes that too: its adapter holds the turn open until it has answered the words, so a
+   * turn that ends has read them. The rest, and one whose connection doesn't say so, are stopped and told in a new turn.
+   */
+  readonly steers?: true
+  /**
    * How its plan's usage is read (the runtime's `PlanUsage`), with the sources its plan lists (`usage/usageSources.ts`):
    * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server, Copilot's SDK server), then its
    * plan's endpoint where that can't answer, or, where its plan has none, why it has no reading; `sessions`, what its
@@ -1391,6 +1397,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     ],
     strategy: {
       compacts: true,
+      // claude-agent-acp 0.118.1 takes `_session/steering` into the turn running at its next tool boundary, and settles
+      // that turn only once a result answers the words; with none running it says so (`promptRequired`).
+      steers: true,
       usage: 'sessions',
       maker: 'Anthropic',
       plan: 'Claude',
@@ -1562,6 +1571,11 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       // bundled CLI here would show an unrelated sign-in state.
       ...(process.env.FLATPAK_ID === undefined ? { bundled: () => bundledCodex() } : {}),
     },
+    /*
+     * It doesn't steer, though codex-acp 2.16.1 advertises it: over ACP v1 its `injected` says only that Codex took
+     * `turn/steer`, nothing tells when the words reach the turn, and its own code says Codex can drop words a turn that
+     * is finishing never took. What the person sends now stops its turn and goes in the next.
+     */
     strategy: {
       compacts: true,
       usage: 'channel',

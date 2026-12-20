@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
-import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
+import { MOST_HELD, sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Effect, Exit } from 'effect'
 import { git, treeOf } from '../../../src/kit/git/git'
 import {
   acceptWorkerPatch,
+  heldCommits,
+  keepWorkerPatchAside,
   prepareWorkerRefs,
   prepareWorkerFolder,
   publishedOf,
@@ -225,6 +227,148 @@ it.live('lands a rename that changes only a name’s case, as a merge on the wor
       assert.strictEqual(yield* git(workspace, 'status', '--porcelain'), '?? draft.txt')
     }),
   ),
+)
+
+/**
+ * A task far behind main, as DEV-329 found one: main goes on at the workspace with large files, the worker brings it into the
+ * task's checkout there, and the lead merges it in. What comes back is what the workspace lacks: the merge, and the file not
+ * committed yet, against the merge's tree. `holds` are what the workspace says it holds, as the worker leaves them out.
+ */
+const mergeOfLargeMain = (workspace: string) =>
+  Effect.gen(function* () {
+    const source = yield* prepareWorkerFolder(workspace, { maxBytes: 128 * 1024 * 1024 })
+    // Main, from where the task started.
+    const upstream = mkdtempSync(join(tmpdir(), 'althar-upstream-'))
+    execFileSync('git', ['clone', '-q', '--', workspace, upstream])
+    const worker = mkdtempSync(join(tmpdir(), 'althar-worker-merge-'))
+    execFileSync('git', ['clone', '-q', '--', workspace, worker])
+    writeFileSync(join(worker, 'task.txt'), 'On the task\n')
+    commitAll(worker, 'Task')
+    const base = { head: yield* git(worker, 'rev-parse', 'HEAD'), tree: yield* treeOf(worker) }
+    const commits = (bundle: string) => readFileSync(bundle)
+    const first = join(workspace, '.git', 'first.bundle')
+    yield* git(worker, 'update-ref', 'refs/althar/worker-head', base.head)
+    yield* git(worker, 'bundle', 'create', first, 'refs/althar/worker-head', '^' + source.head)
+    // The task's commit home, with nothing beside it: its files are its head's.
+    yield* acceptWorkerPatch(workspace, source, { ...base, patch: Buffer.alloc(0), commits: commits(first), fromHead: true })
+    // Main goes far on meanwhile: 6 MB of files Git can't pack smaller, as a build's output is.
+    for (const each of [0, 1, 2]) {
+      writeFileSync(join(upstream, `large-${each}.bin`), randomBytes(2 * 1024 * 1024))
+      commitAll(upstream, `Main, ${each}`)
+    }
+    yield* git(workspace, 'fetch', '-q', upstream, 'HEAD:refs/remotes/origin/main')
+    const main = yield* git(workspace, 'rev-parse', 'refs/remotes/origin/main')
+    // Brought into the task's checkout on the worker, as the workspace brings its fetched refs there, and merged.
+    yield* git(worker, 'fetch', '-q', workspace, 'refs/remotes/origin/main:refs/remotes/origin/main')
+    execFileSync('git', ['-c', 'user.name=Lead', '-c', 'user.email=lead@althar.test', 'merge', '-q', '--no-edit', 'origin/main'], {
+      cwd: worker,
+    })
+    writeFileSync(join(worker, 'draft.txt'), 'Not committed yet\n')
+    const head = yield* git(worker, 'rev-parse', 'HEAD')
+    const tree = yield* treeOf(worker)
+    yield* git(worker, 'update-ref', 'refs/althar/worker-head', head)
+    const holds = yield* heldCommits(workspace)
+    // As the worker sends it to a workspace that names what it holds, and to an older one that doesn't.
+    const lean = join(workspace, '.git', 'lean.bundle')
+    yield* git(worker, 'bundle', 'create', lean, 'refs/althar/worker-head', '^' + base.head, ...holds.map((one) => '^' + one))
+    const whole = join(workspace, '.git', 'whole.bundle')
+    yield* git(worker, 'bundle', 'create', whole, 'refs/althar/worker-head', '^' + base.head)
+    const patch = execFileSync('git', ['diff', '--binary', head + '^{tree}', tree], { cwd: worker })
+    const wholePatch = execFileSync('git', ['diff', '--binary', base.tree, tree], { cwd: worker, maxBuffer: 64 * 1024 * 1024 })
+    return { worker, base, main, head, tree, holds, patch, wholePatch, lean: commits(lean), whole: commits(whole) }
+  })
+
+it.live('brings home a merge of a large main as what the workspace lacks alone, and lands it whole', () =>
+  Effect.gen(function* () {
+    const workspace = repository()
+    const merged = yield* mergeOfLargeMain(workspace)
+    assert.include(merged.holds, merged.main)
+    // Main's history in neither part: a few KB, where all since the task's base would be megabytes twice over.
+    assert.isAbove(merged.whole.byteLength, 6 * 1024 * 1024)
+    assert.isAbove(merged.wholePatch.byteLength, 6 * 1024 * 1024)
+    assert.isBelow(merged.lean.byteLength, 64 * 1024)
+    assert.isBelow(merged.patch.byteLength, 64 * 1024)
+    const { base, head, tree, patch, lean } = merged
+    const landed = yield* acceptWorkerPatch(workspace, base, { head, tree, patch, commits: lean, fromHead: true })
+    assert.strictEqual(landed, tree)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD'), head)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD^2'), merged.main)
+    assert.strictEqual(readFileSync(join(workspace, 'large-2.bin')).byteLength, 2 * 1024 * 1024)
+    assert.strictEqual(readFileSync(join(workspace, 'draft.txt'), 'utf8'), 'Not committed yet\n')
+    assert.strictEqual(yield* git(workspace, 'status', '--porcelain'), '?? draft.txt')
+  }),
+)
+
+it.live('keeps a merge of a large main aside from what the workspace lacks alone, where the checkout moved', () =>
+  Effect.gen(function* () {
+    const workspace = repository()
+    const { base, head, tree, patch, lean, main } = yield* mergeOfLargeMain(workspace)
+    const ref = 'refs/althar/kept/war_merge'
+    yield* keepWorkerPatchAside(workspace, base, { head, tree, patch, commits: lean, fromHead: true }, ref)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', `${ref}^{tree}`), tree)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', `${ref}^`), head)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', `${ref}^^2`), main)
+  }),
+)
+
+it.live('takes a head the workspace holds already with no commits sent, and refuses one it doesn’t', () =>
+  Effect.gen(function* () {
+    const workspace = repository()
+    const { worker, base, main, head, tree, patch } = yield* mergeOfLargeMain(workspace)
+    const mainTree = yield* git(workspace, 'rev-parse', `${main}^{tree}`)
+    const none = Buffer.alloc(0)
+    // Main doesn't follow from the task's base: the worker rewrote what the workspace had.
+    const unrelated = yield* Effect.flip(
+      acceptWorkerPatch(workspace, base, { head: main, tree: mainTree, patch: none, commits: none, fromHead: true }),
+    )
+    assert.include(unrelated.reason, 'commit transfer does not match')
+    // Nor is a merge the workspace has no branch of, though it named what it holds.
+    const unheld = yield* Effect.flip(acceptWorkerPatch(workspace, base, { head, tree, patch, commits: none, fromHead: true }))
+    assert.include(unheld.reason, 'commit transfer does not match')
+    const missing = yield* Effect.flip(
+      acceptWorkerPatch(workspace, base, { head: 'a'.repeat(40), tree: mainTree, patch: none, commits: none, fromHead: true }),
+    )
+    assert.include(missing.reason, 'commit transfer does not match')
+    // Once the workspace has the merge itself, as from the task's branch pushed from the worker: no commits come, only
+    // the patch against its tree, and it lands.
+    yield* git(workspace, 'fetch', '-q', worker, 'HEAD:refs/remotes/origin/task')
+    const landed = yield* acceptWorkerPatch(workspace, base, { head, tree, patch, commits: none, fromHead: true })
+    assert.strictEqual(landed, tree)
+    assert.strictEqual(yield* git(workspace, 'rev-parse', 'HEAD'), head)
+    assert.strictEqual(readFileSync(join(workspace, 'draft.txt'), 'utf8'), 'Not committed yet\n')
+  }),
+)
+
+it.live('names the project’s main first among what the workspace holds, however many branches are newer', () =>
+  Effect.gen(function* () {
+    const workspace = repository()
+    // Main, committed long ago, and more branches than a workspace names, each newer.
+    const tree = yield* git(workspace, 'rev-parse', 'HEAD^{tree}')
+    const main = execFileSync('git', ['commit-tree', tree, '-m', 'Main'], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Lead',
+        GIT_AUTHOR_EMAIL: 'lead@althar.test',
+        GIT_COMMITTER_NAME: 'Lead',
+        GIT_COMMITTER_EMAIL: 'lead@althar.test',
+        GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z',
+        GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z',
+      },
+    })
+      .toString()
+      .trim()
+    yield* git(workspace, 'update-ref', 'refs/remotes/origin/main', main)
+    const newer = yield* git(workspace, 'rev-parse', 'HEAD')
+    for (let at = 0; at < MOST_HELD + 8; at += 1) yield* git(workspace, 'update-ref', `refs/heads/branch-${at}`, newer)
+    assert.notInclude(yield* heldCommits(workspace), main)
+    // Once its remote names it as its main, it comes first.
+    yield* git(workspace, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    assert.deepStrictEqual(yield* heldCommits(workspace), [main, newer])
+    // A shallow repository's history isn't all here: it names none.
+    writeFileSync(join(workspace, '.git', 'shallow'), main + '\n')
+    assert.deepStrictEqual(yield* heldCommits(workspace), [])
+  }),
 )
 
 // A Linux worker can hold two files whose names differ only by case; a Mac's disk can't keep them apart.

@@ -31,6 +31,9 @@ import { repository, runtime, tick } from '../../support/support'
  */
 const BEFORE_0110 = [
   'DROP TABLE sandbox_places',
+  'DELETE FROM schema_migrations WHERE migration_id = 128',
+  'ALTER TABLE automation_occurrences DROP COLUMN head',
+  'DROP TABLE automation_seen',
   'DELETE FROM schema_migrations WHERE migration_id = 127',
   'ALTER TABLE api_commands RENAME COLUMN workspace_id TO home_id',
   'ALTER TABLE runtime_workspaces RENAME TO runtime_homes',
