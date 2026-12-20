@@ -193,6 +193,7 @@ export const callAccess = {
   // Making projects on the home.
   OpenProject: org('projects.create'),
   FindWorkspaceFolders: org('projects.create'),
+  GrantWorkspaceFolder: org('projects.create'),
   PlaceRepository: org('projects.create'),
   MakeRepository: org('projects.create'),
   PrepareFolder: org('projects.create'),

@@ -224,6 +224,20 @@ inside it, while the agents Althar bundles are.
   (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`,
   `~/.config/opencode/skills`), and nothing else of the workspace.
 - **The tray works** through `--talk-name=org.kde.StatusNotifierWatcher`.
+- **Keep awake holds through the Inhibit portal** (DEV-112), with no
+  permission added. Electron's blocker asks the session over D-Bus by names
+  the sandbox can't reach (`org.gnome.SessionManager`, then
+  `org.freedesktop.PowerManagement`), and says nothing when it can't:
+  Electron 44's Chromium 152 has no portal path. Chromium's main branch asks
+  the portal in a Flatpak (`WakeLockInhibitPortal`); once Electron's does,
+  this can go. Until then the main process asks the portal itself
+  (`org.freedesktop.portal.Inhibit`, the suspend flag) on a session bus
+  connection of its own, held open while work runs: the portal ends the hold
+  when the request is closed or that connection ends, so a `gdbus call`
+  can't hold it, and no D-Bus library is added for one call. Neither the
+  system bus nor logind is opened to the sandbox. Where the portal or its
+  desktop refuses, Settings says “Can’t keep this computer awake here.”
+  beside the switch. The display may still sleep, as the setting says.
 - **Sign-ins prefer the Secret portal's key for this app on every desktop,
   KDE included.** The main process accepts only Chromium's `v12` seal, from a
   stable secret scoped to the app id. The shared Secret Service seal (`v11`
@@ -320,8 +334,9 @@ has no wait bucket. Integration connections, work imports and automation run
 outcomes show adoption. Report delivery is counted after the reports service
 accepts it. These events join at the install level, with no task or project id.
 
-For remote workspaces, `home_pairing` and `home_ssh_check` show the outcomes of
-pairing and SSH checks. `home_connection` shows the transport and whether
+For remote workspaces, `home_pairing`, `home_ssh_check` and `home_wsl_check` show
+the outcomes of pairing, SSH checks and checks of a workspace in a WSL distro.
+`home_connection` shows the transport (`ssh`, `https` or `wsl`) and whether
 the window connected, failed to connect, or lost an established connection.
 `worker_connection` counts accepted agent-worker connections and their ends
 on the desktop workspace. These carry fixed outcomes and transport categories.
@@ -385,3 +400,4 @@ its minified stacks read by name.
 - 8 Nov 2026: the limits sweep (#696) made the device bridge an ordinary command.
 - 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a workspace asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
 - 7 Dec 2026: every package says it opens `althar://` links: `protocols` in the Mac app's and the Linux packages' build, `MimeType` in the Flatpak's desktop file, and on Windows the installer, which takes it away again on uninstall, and the app itself (DEV-287).
+- 19 Dec 2026: in the Flatpak, Keep awake holds the session from suspending through the Inhibit portal, on a session bus connection of main's own, with no permission added; where it can't, Settings says so beside the switch ([The Flatpak](#the-flatpak), DEV-112).

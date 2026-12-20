@@ -212,6 +212,8 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   fetchesFromCodeHost: false,
   keepsTaskFolders: false,
+  tearsDown: false,
+  runsMcpServers: false,
   bringsHome: false,
   // Side by side: a second stream of it beside the first.
   sideBySide: true,
@@ -285,6 +287,7 @@ it.live('answers an agent stream’s frames once the ledger is free, rather than
             wantedAgents: [],
             relayNames: [],
             homeAddresses: [],
+            wantedServerPrograms: [],
             sequence: 1,
             reportsSignIn: false,
             signedIn: [],

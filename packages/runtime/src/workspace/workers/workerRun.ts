@@ -107,6 +107,7 @@ export const workerRunOpening = (input: {
       providerId,
       toolPort: input.toolPort,
       ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+      ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
       ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
       record: (opened) => opening.record(opened).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     }

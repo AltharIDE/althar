@@ -9,7 +9,7 @@ import { kitInk } from '../../shared/words/inks'
 import { ConnectionFields, useEdit } from './EditConnection'
 import { Identity } from './ConnectWorkspace'
 import { type ExperimentalStore, useExperimental } from './experimental'
-import { workspaceProblem, workspacesUi, keyOf, type Liveness, livenessOf, openedAgo } from './useWorkspaces'
+import { workspaceProblem, workspacesUi, glyphOf, keyOf, type Liveness, livenessOf, openedAgo, whereOf } from './useWorkspaces'
 import s from './ManageWorkspaces.module.css'
 
 /*
@@ -338,7 +338,7 @@ function Workspace({
     <li data-move={workspace.id} className={s.workspace} data-editing={editing ?? undefined}>
       <div className={s.head}>
         <span className={s.glyph} data-down={live === 'down' || undefined}>
-          <Icon name={live === 'down' ? 'unlinked' : 'home'} size={15} />
+          <Icon name={live === 'down' ? 'unlinked' : glyphOf(workspace)} size={15} />
         </span>
         <span className={s.words}>
           {editing === 'name' ? (
@@ -348,8 +348,13 @@ function Workspace({
               {workspace.name}
             </span>
           )}
-          <span className={s.host} title={workspace.ssh?.target ?? workspace.https?.origin ?? ''} role={copied ? 'status' : undefined}>
-            {copied ? text.identityCopied : (workspace.ssh?.target ?? workspace.https?.origin ?? '')}
+          <span
+            className={s.host}
+            data-words={(workspace.wsl !== undefined && !copied) || undefined}
+            title={whereOf(workspace)}
+            role={copied ? 'status' : undefined}
+          >
+            {copied ? text.identityCopied : whereOf(workspace)}
           </span>
         </span>
         <span className={s.status} data-down={live === 'down' || undefined}>
@@ -376,9 +381,12 @@ function Workspace({
           <MenuItem icon="pencil" onSelect={() => onEdit('name')}>
             {text.rename}
           </MenuItem>
-          <MenuItem icon="plug" onSelect={() => onEdit('connection')}>
-            {text.editConnection}
-          </MenuItem>
+          {/* A distro in WSL is reached by its name alone: there's no connection to change. */}
+          {workspace.wsl === undefined && (
+            <MenuItem icon="plug" onSelect={() => onEdit('connection')}>
+              {text.editConnection}
+            </MenuItem>
+          )}
           {setUpKey !== undefined && (
             <MenuItem icon="lock" disabled={keySetup?.state === 'opening'} onSelect={setUpKey}>
               {keyText.setUp}

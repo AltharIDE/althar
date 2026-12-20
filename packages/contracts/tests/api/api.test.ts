@@ -12,7 +12,10 @@ import {
   API_VERSION_HEADER,
   API_VERSION_MISMATCH,
   apiVersionRefusal,
+  API_CALLS,
+  hereOnly,
   PAGE,
+  PAIRED_CALLS,
   SOCKET_CALLS,
   ownClientsOnly,
   socketCallsOf,
@@ -20,7 +23,7 @@ import {
 } from '../../src/protocol/api'
 import { HeardEvent, Load, WatchEvent } from '../../src/api/workspace'
 import { NewProjectId } from '../../src/api/projects'
-import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../../src/api/rpc'
+import { AdminOnly, ClientAuthority, HereOnly, IsCommand, Lane, SocketAllowed } from '../../src/api/rpc'
 import { FOUND_MOST } from '../../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../../src/api/shared'
@@ -920,6 +923,80 @@ describe('the calls a socket may make', () => {
     assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
     // Updating a worker only runs its own updater: any of the workspace's clients may ask.
     assert.include(socketCallsOf(false), 'UpdateWorker')
+  })
+})
+
+describe("the calls the person's paired window may make", () => {
+  // Every call that is one computer's own, by name: a call added to it, or taken from it, is a change to who may make it.
+  const HERE = [
+    'GetStorageSize',
+    'SignInToolServer',
+    'ListEditors',
+    'OpenInEditor',
+    'OpenCode',
+    'GetCloudAccount',
+    'StartCloudSignIn',
+    'GetCloudSignIn',
+    'CancelCloudSignIn',
+    'SignOutOfCloud',
+    'PutCloudEndingAside',
+    'ChangeCloudProfile',
+    'SetCloudPicture',
+    'RemoveCloudPicture',
+    'GetCloudSignInWays',
+    'RemoveCloudPasskey',
+    'UnlinkCloudProvider',
+    'GetCloudPlaces',
+    'EndCloudPlace',
+    'ConfirmCloudIdentity',
+    'ScheduleCloudDeletion',
+    'CancelCloudDeletion',
+  ]
+
+  it("are every one but its workspace's computer's own, which are these and no other", () => {
+    assert.sameMembers(API_CALLS.filter(hereOnly), HERE)
+    assert.sameMembers([...PAIRED_CALLS, ...HERE], [...API_CALLS])
+    for (const tag of HERE) assert.notInclude(PAIRED_CALLS, tag)
+  })
+
+  it("take the person's word there: answering, shipping, pushing and merging, settings, a project's and automations", () => {
+    for (const tag of [
+      'Answer',
+      'AnswerQuestion',
+      'AnswerStuck',
+      'AnswerCheckout',
+      'Ship',
+      'OpenChange',
+      'MarkReady',
+      'Push',
+      'PushBranch',
+      'Merge',
+      'MergeWhenGreen',
+      'PostReviewDraft',
+      'FileIssueDraft',
+      'RunIt',
+      'TrustBot',
+      'SetTaskAllowEverything',
+      'SetPostTeamReviews',
+      'SetProjectRules',
+      'SetRunOutside',
+      'RemoveTaskFolder',
+      'RemovePreset',
+      'MakeAutomation',
+      'ChangeAutomation',
+      'TurnOnAutomation',
+      'RunAutomationNow',
+      'UndoTurn',
+      'ForgetConversation',
+      'IssueDevicePairing',
+      'RegisterClientDevice',
+    ])
+      assert.include(PAIRED_CALLS, tag)
+  })
+
+  it("let no socket make one of a computer's own, since a socket may come from another computer", () => {
+    for (const rpc of Api.requests.values())
+      if (Context.get(rpc.annotations, HereOnly)) assert.isFalse(Context.get(rpc.annotations, SocketAllowed), rpc._tag)
   })
 })
 

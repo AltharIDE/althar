@@ -128,6 +128,14 @@ const setting = {
   },
   /* Notifications. `where` is what of this computer keeps an app's count: the Dock; null where nothing is named. */
   badge: (where: string | null) => `Count them on ${where ?? 'the icon'}`,
+  /** Whether Windows shows Althar's notifications, where the kit's words are the Mac's: Windows says only when it turns one down. */
+  notifyWindows: {
+    denied: 'Windows turned down Althar’s last notification.',
+    unknown: 'Windows doesn’t say whether they’re on.',
+    openSettings: 'Open Settings',
+  },
+  /** Send a test didn't reach the system. */
+  testFailed: 'The test couldn’t be sent. Try again.',
   /* Appearance. */
   theme: 'Light or dark',
   themeLight: 'Light',

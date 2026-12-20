@@ -300,6 +300,10 @@ export const WorkspaceFolders = Schema.Struct({
 })
 export type WorkspaceFolders = typeof WorkspaceFolders.Type
 
+/** A folder on the workspace's computer granted by its path: the grant it is read and opened by, and where it is as the person knows the place. */
+export const GrantedFolder = Schema.Struct({ grant: Schema.String, where: Schema.String })
+export type GrantedFolder = typeof GrantedFolder.Type
+
 /**
  * A command the person named: asked about, refused, or let through without
  * asking (ADR-018). By how it starts (`npm publish`, `terraform *`), or, with
@@ -514,6 +518,12 @@ export const ProjectsApi = RpcGroup.make(
   call('ReadFolder', { grant: Schema.String }, FolderReading, { socket: true }),
   /** Where on the home a new project's code can come from and go: what it finds where people keep code, and where a new one goes. */
   call('FindWorkspaceFolders', {}, WorkspaceFolders, { socket: true }),
+  /**
+   * A folder on the workspace's computer the person chose on this one, by its path there: a WSL distro's, picked or dropped
+   * through Windows, which reaches the distro's files. Granted as a folder chosen is, where it is one; only the person's own
+   * clients may name a path.
+   */
+  call('GrantWorkspaceFolder', { path: Schema.String.check(Schema.isMaxLength(4096)) }, GrantedFolder, { socket: true, admin: true }),
   /**
    * Where a new repository named after `name` would go, in the folder the
    * person chose by `grant`, read without making anything: refused where a

@@ -138,6 +138,10 @@ const setUp = {
       title: (host: string) => `${host} doesn’t have room for althar-host.`,
       body: 'It needs about 500 MB free in your home folder there.',
     },
+    needsNewerApp: {
+      title: 'The newest althar-host needs a newer Althar app.',
+      body: 'Update this app, then set the workspace up again.',
+    },
     noRelease: {
       title: 'There’s no althar-host release to install yet.',
       /** `byHand` is the link to setting it up by hand. */
@@ -283,8 +287,8 @@ const workspaceMenu = {
   thisMac: 'This Mac',
   reconnecting: 'Reconnecting…',
   /** The chip's name for a screen reader: the workspace, and how it is connected. */
-  chip: (name: string, state: 'disconnected' | 'reconnecting' | 'ssh' | 'connected' | null, menu: string) =>
-    `${name}${state === null ? '' : { disconnected: ', disconnected', reconnecting: ', reconnecting', ssh: ', over SSH', connected: ', connected' }[state]}. ${menu}`,
+  chip: (name: string, state: 'disconnected' | 'reconnecting' | 'ssh' | 'wsl' | 'connected' | null, menu: string) =>
+    `${name}${state === null ? '' : { disconnected: ', disconnected', reconnecting: ', reconnecting', ssh: ', over SSH', wsl: ', through WSL', connected: ', connected' }[state]}. ${menu}`,
 }
 
 /** Manage workspaces (ManageWorkspaces). */

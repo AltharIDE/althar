@@ -266,25 +266,36 @@ export function PagePanel<V extends string>({
   )
 }
 
+/** Something the person can do about what the line says. */
+export interface PageLineAction {
+  label: string
+  onAction: () => void
+}
+
 export interface PageLineProps {
   icon: IconName
   /** What happened, in a short sentence. */
   children: ReactNode
-  /** What the person can do about it, as a link after the words. */
-  action?: { label: string; onAction: () => void }
+  /** What the person can do about it, as a link after the words; or a few, in the order they're likeliest to help. */
+  action?: PageLineAction | ReadonlyArray<PageLineAction>
   /** Takes the line away. */
   onDismiss?: () => void
   text?: Partial<{ dismiss: string }>
 }
 
-/** The one quiet line under the bar: an address refused, a sign-in sent out, a permission refused, a download offered. */
+/** The one quiet line under the bar: an address refused, a sign-in sent out, a permission refused, a download offered, a run stopped. */
 export function PageLine({ icon, children, action, onDismiss, text }: PageLineProps) {
   const t = { ...words.kit.browser.pageLine, ...text }
+  const actions: ReadonlyArray<PageLineAction> = action === undefined ? [] : 'label' in action ? [action] : action
   return (
     <output className={s.line}>
       <Icon name={icon} size={13} className={s.lineIcon} />
       <span className={s.lineWords}>{children}</span>
-      {action !== undefined && <LinkButton onClick={action.onAction}>{action.label}</LinkButton>}
+      {actions.map((one) => (
+        <LinkButton key={one.label} onClick={one.onAction}>
+          {one.label}
+        </LinkButton>
+      ))}
       {onDismiss !== undefined && <IconButton icon="close" label={t.dismiss} size="small" className={s.lineDismiss} onClick={onDismiss} />}
     </output>
   )

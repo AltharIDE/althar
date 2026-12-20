@@ -35,21 +35,22 @@ use crate::{
     agent_files::{FilePut, finish_put, send_canvases, send_file, send_listing},
     agent_history,
     agent_managed::ManagedCommands,
-    agent_readiness::readiness_from,
+    agent_readiness::{PROGRAMS, readiness_from, server_program},
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
-        check_again_after, check_agents, install_given_tools, not_set_up, passed, set_up_by,
-        set_up_with, tools_of, worker_environment,
+        check_again_after, check_agents, check_programs, install_given_tools, not_set_up, passed,
+        set_up_by, set_up_with, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
+    agent_teardown::{COMPOSE, forget_teardown, keep_teardown, stack_of, tear_down},
     agent_tools::forward_tools,
-    agent_workspace::{WorkspaceTransfer, workspace_patch},
+    agent_workspace::{HomeHolds, WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
-    cleanup::{forget_run, holds_folder, keep_task_folders, task_folder},
+    cleanup::{forget_run, holds_folder, let_go_task_folders, remove_task_folder, task_folder},
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     home_addresses::HomeAddresses,
@@ -61,10 +62,10 @@ use crate::{
         AgentRefsResult, AgentRepositoryCheck, AgentRepositoryChecked, AgentRunAccepted,
         AgentRunBytes, AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunReconcile,
         AgentRunResume, AgentRunStart, AgentSetAside, AgentSkillFiles, AgentSnapshotIndex,
-        AgentSnapshotRequest, AgentSnapshotResult, AgentTaskFolder, AgentTaskFoldersKeep,
-        AgentTaskFoldersKept, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdate,
-        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
+        AgentSnapshotRequest, AgentSnapshotResult, AgentTaskFolder, AgentTaskFolderTorn,
+        AgentTaskFoldersKeep, AgentTaskFoldersKept, AgentWorkerCapability, AgentWorkerFrame,
+        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
+        AgentWorkerUpdate, AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
         AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
         agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
@@ -579,6 +580,10 @@ struct ProvisioningState {
     last: Option<(Vec<String>, Instant, u32)>,
     /// When a run's failed start last asked for the worker's own check.
     rechecked: Option<Instant>,
+    /// Whether the programs its home's MCP servers start are being looked for.
+    finding: bool,
+    /// The programs last looked for, when, and how many looks at them have missed one in a row since.
+    found: Option<(Vec<String>, Instant, u32)>,
 }
 
 impl Provisioning {
@@ -619,6 +624,49 @@ impl Provisioning {
                 _ => 1,
             };
             state.last = Some((agents, Instant::now(), failures));
+        });
+    }
+
+    /// The programs its home's MCP servers start, as its heartbeats' replies ask for them: looked for, a package runner
+    /// installed where it lacks one (`check_programs`), when they change, and again as `check_again_after` says, so one
+    /// its lead installed since is seen within minutes.
+    fn find_programs(&self, mut programs: Vec<String>) {
+        if programs.is_empty()
+            || programs.len() > PROGRAMS
+            || !programs.iter().all(|program| server_program(program))
+        {
+            return;
+        }
+        programs.sort_unstable();
+        programs.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.finding
+                || state.found.as_ref().is_some_and(|(previous, at, misses)| {
+                    previous == &programs && at.elapsed() < check_again_after(*misses)
+                })
+            {
+                return;
+            }
+            state.finding = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let all = match check_programs(&programs).await {
+                Ok(all) => all,
+                Err(error) => {
+                    eprintln!("Could not look for the programs of the home's MCP servers: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.finding = false;
+            let misses = match &state.found {
+                _ if all => 0,
+                Some((previous, _, misses)) if previous == &programs => misses.saturating_add(1),
+                _ => 1,
+            };
+            state.found = Some((programs, Instant::now(), misses));
         });
     }
 
@@ -728,6 +776,7 @@ impl Slot {
                 _ => Vec::new(),
             },
             wanted_agents: Vec::new(),
+            wanted_server_programs: Vec::new(),
             relay_names: Vec::new(),
             home_addresses: Vec::new(),
             readiness: match &self.sign_ins {
@@ -756,6 +805,7 @@ impl Slot {
         }
         if let Some(provisioning) = &self.provisioning {
             provisioning.request(heartbeat.wanted_agents);
+            provisioning.find_programs(heartbeat.wanted_server_programs);
         }
         Ok(())
     }
@@ -847,19 +897,45 @@ impl Slot {
                 .map(|folder| (folder.project_id, folder.workspace_id))
                 .collect();
             let projects = keep.project_ids;
-            let dropped =
-                tokio::task::spawn_blocking(move || keep_task_folders(&root, &projects, &kept))
+            let found = root.clone();
+            let letting =
+                tokio::task::spawn_blocking(move || let_go_task_folders(&found, &projects, &kept))
                     .await
                     .unwrap_or_default();
+            // Each torn down first, side by side, held as it is: its teardown has two minutes, well within the time
+            // its home waits for this answer.
+            let torn = futures_util::future::join_all(letting.iter().map(|going| {
+                let project = root.join(&going.project_id);
+                let workspace = going.workspace_id.clone();
+                async move { tear_down(&project, &workspace).await }
+            }))
+            .await;
+            let mut dropped = Vec::new();
+            let mut said = Vec::new();
+            for (going, torn) in letting.into_iter().zip(torn) {
+                let folder = AgentTaskFolder {
+                    project_id: going.project_id.clone(),
+                    workspace_id: going.workspace_id.clone(),
+                };
+                let removed = tokio::task::spawn_blocking(move || remove_task_folder(going))
+                    .await
+                    .unwrap_or(false);
+                if let Some(result) = torn {
+                    said.push(AgentTaskFolderTorn {
+                        folder: Some(folder.clone()),
+                        result: Some(result),
+                    });
+                }
+                // Run once: the folder goes with it, or one left as it couldn't go isn't torn down again.
+                forget_teardown(&root.join(&folder.project_id), &folder.workspace_id);
+                if removed {
+                    dropped.push(folder);
+                }
+            }
             let answer = WorkerMessage::FoldersKept(AgentTaskFoldersKept {
                 keep_id: keep.keep_id,
-                dropped: dropped
-                    .into_iter()
-                    .map(|(project_id, workspace_id)| AgentTaskFolder {
-                        project_id,
-                        workspace_id,
-                    })
-                    .collect(),
+                dropped,
+                torn: said,
             });
             // Gone meanwhile, the stream takes no answer: what went went, and the home says what to keep again.
             let _ = send(&outgoing, answer).await;
@@ -972,6 +1048,10 @@ impl AgentUnit {
         ]);
         if !tools.is_empty() {
             command.arg(format!("--setenv={TOOLS_VARIABLE}={}", tools.join(" ")));
+        }
+        // In a task's folder, its setup, agent, commands and terminals share its own Compose stack, as its teardown does.
+        if let Some(stack) = stack_of(cwd) {
+            command.arg(format!("--setenv={COMPOSE}={stack}"));
         }
         if let Some(parent) = parent {
             command.arg(format!("--property=Requisite={parent}"));
@@ -1357,6 +1437,10 @@ async fn send_snapshot(
                     &request.base_head,
                     request.capture_index,
                     limits,
+                    HomeHolds {
+                        commits: &request.holds,
+                        patch_from_head: request.patch_from_head,
+                    },
                 )
                 .await?
             }
@@ -1432,6 +1516,7 @@ async fn send_snapshot(
             index,
             unavailable: false,
             problem: String::new(),
+            patch_from_head: checkpoint.from_head,
         }),
     )
     .await?;
@@ -1651,6 +1736,10 @@ async fn watch_slot(
             more_detached: slots.more_detached(),
             // What a reconcile asks of a run's folder comes home before the folder goes (send_home).
             brings_home: true,
+            tears_down: true,
+            // Its agents start the person's MCP servers as they start on the home (agents' own input carries them); one set
+            // up by its home looks for their programs as it asks (`Provisioning::find_programs`).
+            runs_mcp_servers: true,
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(
@@ -1930,6 +2019,8 @@ async fn send_home(
             base_head: asked.base_head.clone(),
             workspace_id: asked.workspace_id.clone(),
             capture_index: false,
+            holds: asked.holds.clone(),
+            patch_from_head: asked.patch_from_head,
         };
         let sent = send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits);
         slot.alongside(sent).await??;
@@ -2109,6 +2200,24 @@ async fn execute(
                 return Ok((AgentRunOutcome::StartFailed, None));
             }
         }
+    }
+    // Its teardown, as this start sends it: kept beside the folder for when it goes, in place of an earlier start's.
+    if run.task_folder
+        && let Err(error) = workspace
+            .root
+            .parent()
+            .ok_or_else(|| io::Error::other("A task's folder is in its project's"))
+            .and_then(|project| {
+                keep_teardown(
+                    project,
+                    &run.workspace_id,
+                    &workspace,
+                    run.teardown.as_ref(),
+                )
+            })
+    {
+        slot.problem = Some(failure("Could not keep the task's teardown", &error));
+        return Ok((AgentRunOutcome::StartFailed, None));
     }
     // Kept, its setup isn't run again where this same setup ran there to its end and passed: what it made is there still.
     // Else it runs, its record of having passed gone first, so a setup stopped halfway is run again by the next.

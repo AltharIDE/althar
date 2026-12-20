@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite-plus'
 
+import { oneByte } from './scripts/oneByte'
+
 /*
  * Point and comment's overlay (src/overlay): one script, which the main
  * process runs in a page's isolated world beside the conversation. A script
@@ -7,6 +9,7 @@ import { defineConfig } from 'vite-plus'
  * it again in a world that has it declares nothing twice.
  */
 export default defineConfig({
+  plugins: [oneByte()],
   build: {
     outDir: 'dist/overlay',
     emptyOutDir: false,
@@ -14,7 +17,8 @@ export default defineConfig({
     minify: false,
     rollupOptions: {
       input: { overlay: 'src/overlay/overlay.ts' },
-      output: { format: 'iife', entryFileNames: '[name].js' },
+      // In ASCII and without JSDoc, as main's is (vite.node.config.ts).
+      output: { format: 'iife', entryFileNames: '[name].js', charset: 'ascii', comments: { legal: true, annotation: false, jsdoc: false } },
     },
   },
 })

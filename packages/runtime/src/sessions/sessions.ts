@@ -35,6 +35,7 @@ import { FollowUps, type Owed, type PersonSaid } from '../store/records/followUp
 import { git } from '../kit/git/git'
 import { Connections, signedRemote } from '../connections/connections'
 import { makeInputBatches } from './input/inputBatches'
+import { makeSteering } from './turns/steering'
 import { Instance } from '../store/instance/instance'
 import { makeKeyedLock } from '../kit/background/keyedLock'
 import {
@@ -676,7 +677,10 @@ export class Sessions extends Context.Service<
               )
             }),
           ).pipe(Effect.orElseSucceed(() => false))
-          if (interrupting && running.turnRunning) {
+          // Said in the turn it is at, where its agent takes that, the turn goes on: held here, so no turn after it takes the
+          // words meanwhile (turns/steering.ts). Otherwise, or where the agent didn't take them, it is stopped, to be told them.
+          const steered = interrupting && running.turnRunning && (yield* run(steering.steer(running)))
+          if (interrupting && running.turnRunning && !steered) {
             const sent = running.promptSent
             // Keep cancellation off the delivery path: an agent may not acknowledge it. Stop only this turn,
             // once its prompt has gone out, never a later turn that started while cancellation was waiting.
@@ -1503,6 +1507,13 @@ export class Sessions extends Context.Service<
           Effect.catchCause((cause) => Effect.logWarning('Could not say a lead stayed as it was', cause)),
           Effect.asVoid,
         )
+      const steering = makeSteering({
+        imagesFor,
+        instance,
+        personsTurn: (lead) => personsTurn(lead),
+        shownWhereRead,
+        threads,
+      })
       const { deliveries, freshCopies, hostMoved, placement, undoing } = makeSessionTurns({
         get accountLimited(): SessionTurnsDependencies['accountLimited'] {
           return accountLimited
