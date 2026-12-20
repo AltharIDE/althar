@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 17:39:02 +0000
+Subject: [PATCH 7/7] Lines painted, for tests that read what was drawn
+
+With test-support, a window can keep each line of text it paints (Window::keep_painted_text,
+take_painted_text): each row's text, its line box from its first glyph to the end of its
+last character, its baseline, its first font's ascent and descent, its first run's colour,
+and the content mask, opacity and paint scale it was painted at. A conformance suite reads
+every line a frame drew this way, whichever element drew it, a text element, an editor or
+a markdown view, rather than each element recording its own.
+---
+ gpui/src/text_system/line.rs | 124 +++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs           |  61 +++++++++++++++++
+ 2 files changed, 185 insertions(+)
+
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 39f0b1c..c6239b3 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -141,6 +141,18 @@ impl ShapedLine {
+             &mut Window,
+         ),
+     ) -> Result<()> {
++        #[cfg(any(test, feature = "test-support"))]
++        keep_painted_rows(
++            &self.text,
++            origin,
++            &self.layout,
++            line_height,
++            align,
++            align_width,
++            &self.decoration_runs,
++            &[],
++            window,
++        );
+         paint_line(
+             origin,
+             &self.layout,
+@@ -471,6 +483,18 @@ impl WrappedLine {
+             None => self.layout.wrap_width,
+         };
+ 
++        #[cfg(any(test, feature = "test-support"))]
++        keep_painted_rows(
++            &self.text,
++            origin,
++            &self.layout.unwrapped_layout,
++            line_height,
++            align,
++            align_width,
++            &self.decoration_runs,
++            &self.wrap_boundaries,
++            window,
++        );
+         paint_line(
+             origin,
+             &self.layout.unwrapped_layout,
+@@ -944,6 +968,106 @@ fn paint_line_background(
+     })
+ }
+ 
++/// Keeps each row of a line as `paint_line` paints it, where the window keeps painted text.
++#[cfg(any(test, feature = "test-support"))]
++#[allow(clippy::too_many_arguments)]
++fn keep_painted_rows(
++    text: &str,
++    origin: Point<Pixels>,
++    layout: &LineLayout,
++    line_height: Pixels,
++    align: TextAlign,
++    align_width: Option<Pixels>,
++    decoration_runs: &[DecorationRun],
++    wrap_boundaries: &[WrapBoundary],
++    window: &mut Window,
++) {
++    if !window.keeps_painted_text() {
++        return;
++    }
++    // Each glyph's byte and x, in paint order, and the glyph each row starts at.
++    let glyphs: Vec<(usize, Pixels)> = layout
++        .runs
++        .iter()
++        .flat_map(|run| {
++            run.glyphs
++                .iter()
++                .map(|glyph| (glyph.index, glyph.position.x))
++        })
++        .collect();
++    let mut run_starts = Vec::with_capacity(layout.runs.len());
++    let mut count = 0;
++    for run in &layout.runs {
++        run_starts.push(count);
++        count += run.glyphs.len();
++    }
++    let rows: Vec<usize> = std::iter::once(0)
++        .chain(
++            wrap_boundaries
++                .iter()
++                .map(|boundary| run_starts[boundary.run_ix] + boundary.glyph_ix),
++        )
++        .collect();
++    let at = |glyph: usize| {
++        glyphs
++            .get(glyph)
++            .copied()
++            .unwrap_or((layout.len, layout.width))
++    };
++    let baseline = baseline_in_line(line_height, layout.ascent, layout.descent);
++    for (row, &start) in rows.iter().enumerate() {
++        let end = rows.get(row + 1).copied().unwrap_or(glyphs.len());
++        let (start_byte, start_x) = at(start);
++        let Some(words) = text.get(start_byte..at(end).0) else {
++            continue;
++        };
++        let printed = words.trim_end();
++        if printed.is_empty() {
++            continue;
++        }
++        // Where the glyph after its last character starts: its last character's advance and
++        // spacing are the line's.
++        let printed_end = start_byte + printed.len();
++        let end_x = (start..end)
++            .map(at)
++            .find(|(byte, _)| *byte >= printed_end)
++            .map_or(at(end).1, |(_, x)| x);
++        // As `paint_line` places a row: its first glyph from where alignment puts the row.
++        let row_x = if row == 0 { px(0.) } else { start_x };
++        let left = aligned_origin_x(
++            origin,
++            align_width.unwrap_or(layout.width),
++            row_x,
++            &align,
++            layout,
++            wrap_boundaries.get(row).as_ref(),
++        ) + (start_x - row_x);
++        let mut run_end = 0;
++        let color = decoration_runs
++            .iter()
++            .find(|run| {
++                run_end += run.len as usize;
++                start_byte < run_end
++            })
++            .map_or(black(), |run| run.color);
++        let line = crate::PaintedText {
++            text: printed.to_owned().into(),
++            bounds: Bounds::new(
++                point(left, origin.y + line_height * row as f32),
++                size(end_x - start_x, line_height),
++            ),
++            baseline,
++            ascent: layout.ascent,
++            descent: layout.descent,
++            color,
++            content_mask: window.content_mask().bounds,
++            opacity: window.element_opacity(),
++            paint_scale: window.paint_scale(),
++        };
++        window.keep_painted_line(line);
++    }
++}
++
+ fn aligned_origin_x(
+     origin: Point<Pixels>,
+     align_width: Pixels,
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index cb3ba4c..9b0e680 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1553,6 +1553,9 @@ pub struct Window {
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+     pub(crate) paint_scale: PaintScale,
++    /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) painted_text: Option<Vec<PaintedText>>,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     /// The [`TextInputConfiguration`] most recently forwarded to the platform
+@@ -1797,6 +1800,62 @@ impl PaintScale {
+     }
+ }
+ 
++/// A line of text as it was painted, for a test that reads what a frame drew: each row of a
++/// wrapped line is one ([`Window::keep_painted_text`]).
++#[cfg(any(test, feature = "test-support"))]
++#[derive(Clone, Debug)]
++pub struct PaintedText {
++    /// Its text, without the spaces at its end, which hang past it.
++    pub text: SharedString,
++    /// Its line box, in the element space it was painted in: from its first glyph to the end of
++    /// its last character, letter-spacing included, and as tall as its line height.
++    pub bounds: Bounds<Pixels>,
++    /// Where its baseline is, from the top of its line box.
++    pub baseline: Pixels,
++    /// Its first font's ascent above the baseline.
++    pub ascent: Pixels,
++    /// Its first font's descent below the baseline.
++    pub descent: Pixels,
++    /// The colour of its first run.
++    pub color: Hsla,
++    /// The content mask it was painted in, as the window held it: where it was drawn, not in
++    /// its element space.
++    pub content_mask: Bounds<Pixels>,
++    /// The opacity it was painted at.
++    pub opacity: f32,
++    /// The paint scale it was drawn at.
++    pub paint_scale: PaintScale,
++}
++
++#[cfg(any(test, feature = "test-support"))]
++impl Window {
++    /// Starts keeping each line of text this window paints, or stops, for a test that reads
++    /// what a frame drew. Lines a cached view replays aren't painted again: refresh the window
++    /// before the frame to read.
++    pub fn keep_painted_text(&mut self, keep: bool) {
++        self.painted_text = keep.then(Vec::new);
++    }
++
++    /// The lines of text painted since this was last called, or since keeping them began, in
++    /// the order they were painted.
++    pub fn take_painted_text(&mut self) -> Vec<PaintedText> {
++        self.painted_text
++            .as_mut()
++            .map(std::mem::take)
++            .unwrap_or_default()
++    }
++
++    pub(crate) fn keeps_painted_text(&self) -> bool {
++        self.painted_text.is_some()
++    }
++
++    pub(crate) fn keep_painted_line(&mut self, line: PaintedText) {
++        if let Some(painted) = self.painted_text.as_mut() {
++            painted.push(line);
++        }
++    }
++}
++
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+ pub(crate) enum DrawPhase {
+     None,
+@@ -2825,6 +2884,8 @@ impl Window {
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
+             paint_scale: PaintScale::default(),
++            #[cfg(any(test, feature = "test-support"))]
++            painted_text: None,
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
+             focused_text_input: None,

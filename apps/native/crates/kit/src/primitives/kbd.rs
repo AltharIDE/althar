@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::{
     fonts::Family,
-    text::{Line, Type, Typed, text},
+    text::{Line, Type, Typed},
     theme::{ActiveTheme, colour, wash},
 };
 
@@ -71,6 +71,6 @@ impl RenderOnce for Kbd {
                 .text_color(colour(theme.kbd_ink()))
         };
         kbd.style().refine(&self.style);
-        kbd.child(text(self.key))
+        kbd.child(self.key)
     }
 }

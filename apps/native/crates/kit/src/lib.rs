@@ -4,12 +4,16 @@
 //! (`crates/gallery`).
 //!
 //! - [`theme`]: the tokens of the scheme the window shows, as GPUI colours (`styles/tokens.css`, `dark.css`).
-//! - [`fonts`] and [`text`]: the web kit's own font files, and the type every part inherits (`styles/base.css`).
+//! - [`fonts`] and [`text`]: the web kit's own font files, and the type every part inherits (`styles/base.css`), set by
+//!   GPUI's own text.
+//! - [`motion`]: an overlay popping open and a part pressed, scaled as they're painted (`--scale-pop`,
+//!   `--scale-press`).
 //! - [`primitives`]: general parts (`packages/ui/src/primitives`).
 //!
 //! Call [`init`] once, before the first window opens.
 
 pub mod fonts;
+pub mod motion;
 pub mod observe;
 pub mod primitives;
 pub mod text;

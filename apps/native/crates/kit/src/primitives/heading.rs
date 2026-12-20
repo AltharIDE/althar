@@ -6,7 +6,7 @@ use gpui_kit::{
     div,
 };
 
-use crate::{observe::Observe, text::text};
+use crate::observe::Observe;
 
 /// A heading's rank. Components that title themselves take one as `heading_level`, since only the page knows where
 /// they sit in its outline.
@@ -103,6 +103,6 @@ impl RenderOnce for Heading {
             .font_weight(FontWeight::BOLD)
             .my(font_size * margin);
         heading.style().refine(&self.style);
-        heading.child(text(self.text)).observe()
+        heading.child(self.text).observe()
     }
 }

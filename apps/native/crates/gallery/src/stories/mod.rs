@@ -12,8 +12,10 @@ pub enum Layout {
     /// 16 px around, the story as wide as the frame.
     Padded,
     /// In the middle of the frame, 16 px around.
+    #[allow(dead_code)] // for the first story laid out so
     Centered,
     /// The whole frame.
+    #[allow(dead_code)] // for the first story laid out so
     Fullscreen,
 }
 

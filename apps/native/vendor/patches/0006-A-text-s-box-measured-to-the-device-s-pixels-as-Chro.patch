@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 17:38:02 +0000
+Subject: [PATCH 6/7] A text's box measured to the device's pixels as Chromium
+ paints it
+
+Chromium keeps a text's box in 64ths of a pixel and rounds its edges as it paints, while
+GPUI's layout rounds a measured size up to the device's next pixel: a paragraph of
+22.05px took 23. The text element now measures its height to the nearest device pixel
+(a half goes up) and its width up to the next device pixel rather than the next logical
+one, so at 2x a 16.3px word takes 16.5, as Chromium's box does.
+
+The text element's test of its measurements reads the lines kept for painting by their
+height; it now takes that height to the nearest device pixel, as the measure does.
+---
+ gpui/src/elements/text.rs | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 6c1ba23..2e770be 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -818,8 +818,16 @@ impl TextMeasure {
+         for line in &lines {
+             let line_size = line.size(line_height);
+             size.height += line_size.height;
+-            size.width = size.width.max(line_size.width).ceil();
++            size.width = size.width.max(line_size.width);
+         }
++        // Chromium keeps a text's box in 64ths of a pixel and rounds its edges to the device's
++        // pixels as it paints; GPUI rounds a measured size up to them. Measured as near as the
++        // device allows: the width up to its next pixel, so the text never wraps again at the
++        // width it was given, and the height to its nearest, so lines of 22.05px take 22, as
++        // Chromium paints them, not 23 (a half, a 10.5px line, goes up).
++        let scale_factor = self.scale_factor;
++        size.width = Pixels((size.width.0 * scale_factor).ceil() / scale_factor);
++        size.height = Pixels((size.height.0 * scale_factor + 0.5).floor() / scale_factor);
+         if final_layout || element_state.0.borrow().is_none() {
+             element_state.0.borrow_mut().replace(TextLayoutInner {
+                 lines,
+@@ -1445,14 +1453,17 @@ mod tests {
+                 width: crate::AvailableSpace::MaxContent,
+                 ..narrow
+             };
+-            // The height of the lines a layout would paint.
++            // The height of the lines a layout would paint, to the device's nearest pixel, as the
++            // text's box is measured.
++            let scale_factor = window.scale_factor();
+             let painted_height = |layout: &TextLayout| {
+                 layout.0.borrow().as_ref().map(|measured| {
+-                    measured
++                    let height = measured
+                         .lines
+                         .iter()
+                         .map(|line| line.size(measured.line_height).height)
+-                        .sum::<Pixels>()
++                        .sum::<Pixels>();
++                    Pixels((height.0 * scale_factor + 0.5).floor() / scale_factor)
+                 })
+             };
+             let fresh_size =

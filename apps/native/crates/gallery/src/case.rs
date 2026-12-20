@@ -7,12 +7,14 @@
 //! read-only, required, invalid, busy, modal, live, has-popup, current); those come from the kit's record of the same
 //! node (`althar_kit::observe`), found by its AccessKit id. A node in the tree the kit didn't record has no box, and
 //! the capture fails rather than guess one.
+//!
+//! The lines of text are GPUI's record of what it painted (`Window::take_painted_text`), whatever drew them.
 
 use std::collections::HashMap;
 
 use althar_kit::observe;
 use anyhow::{Context as _, Result, bail};
-use gpui_kit::{Bounds, Hsla, Pixels, Rgba, accesskit};
+use gpui_kit::{Bounds, Hsla, PaintedText, Pixels, Rgba, accesskit, point, size};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -247,22 +249,53 @@ fn node_of(
     }
 }
 
+/// A line of text as a browser gives its box, and whether it shows.
+pub struct Line {
+    text: String,
+    /// From its first glyph to the end of its last character, and from its font's ascent above the baseline to its
+    /// descent below, each rounded to a pixel as Chromium rounds them, where it was drawn.
+    bounds: Bounds<Pixels>,
+    color: Hsla,
+    /// Whether any of it shows inside the window, its clip, and an opacity above nothing.
+    visible: bool,
+}
+
+/// The lines GPUI painted, as `case.json` gives them.
+pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
+    lines
+        .into_iter()
+        .map(|line| {
+            let drawn = line.paint_scale.map_bounds(line.bounds);
+            let shows = drawn.intersect(&line.content_mask).intersect(&viewport);
+            let (ascent, descent) = (line.ascent.round(), line.descent.round());
+            let glyphs = Bounds::new(
+                point(
+                    line.bounds.origin.x,
+                    line.bounds.origin.y + line.baseline - ascent,
+                ),
+                size(line.bounds.size.width, ascent + descent),
+            );
+            Line {
+                text: line.text.to_string(),
+                bounds: line.paint_scale.map_bounds(glyphs),
+                color: line.color,
+                visible: shows.size.width > Pixels::ZERO
+                    && shows.size.height > Pixels::ZERO
+                    && line.opacity > 0.,
+            }
+        })
+        .collect()
+}
+
 /// The lines of text painted and shown, in reading order: top to bottom, then left to right.
-pub fn texts(lines: &[observe::Line], root: Bounds<Pixels>) -> Vec<Text> {
+pub fn texts(lines: &[Line], root: Bounds<Pixels>) -> Vec<Text> {
     let mut texts: Vec<Text> = lines
         .iter()
         .filter(|line| line.visible && line.color.a > 0.)
-        .map(|line| {
-            // The glyphs' box, as a browser gives a line of text: the font's ascent and descent, centred in the line.
-            let glyphs = line.ascent + line.descent;
-            let mut bounds = line.bounds;
-            bounds.origin.y += (bounds.size.height - glyphs) / 2.;
-            bounds.size.height = glyphs;
-            Text {
-                text: collapse(&line.text),
-                bounds: Rect::of(bounds, root),
-                color: hex(line.color),
-            }
+        .map(|line| Text {
+            text: collapse(&line.text),
+            bounds: Rect::of(line.bounds, root),
+            color: hex(line.color),
         })
         .collect();
     texts.sort_by(|a, b| {

@@ -2,3 +2,4 @@
 # they are used, never kept, so a change to the kit never has to regenerate them (README.md).
 /stories/
 /fixtures/
+/plays/

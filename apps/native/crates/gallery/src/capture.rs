@@ -8,8 +8,8 @@ use std::{cell::Cell, path::Path, rc::Rc, sync::Arc, time::Duration};
 use althar_kit::{Appearance, Theme, observe};
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, HeadlessAppContext, TestAppContext, TestDispatcher,
-    VisualTestContext, Window, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, TestAppContext,
+    TestDispatcher, VisualTestContext, Window, px, size,
 };
 
 use crate::{
@@ -88,12 +88,14 @@ fn capture(
     let settled = settle(&mut InTree { cx: tree, window })?;
     let (a11y, recorded, lines) = tree.clone().update_window(window, |_, window, cx| {
         observe::begin_frame(window);
+        window.keep_painted_text(true);
         window.refresh();
         window.draw(cx).clear(cx);
+        let viewport = Bounds::new(Default::default(), window.viewport_size());
         (
             window.debug_a11y_tree_json(),
             observe::nodes(window),
-            observe::lines(window),
+            case::painted(window.take_painted_text(), viewport),
         )
     })?;
     tree.clone()

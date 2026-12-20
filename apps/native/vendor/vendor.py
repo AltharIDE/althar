@@ -1,0 +1,177 @@
+"""Vendors GPUI and the crates our patches reach, as crates.io published them, pruned, with patches/ applied.
+
+  python3 apps/native/vendor/vendor.py            writes each crate's tree here, from its published files and patches/
+  python3 apps/native/vendor/vendor.py --check    writes them to a scratch folder and fails where they differ from here
+  python3 apps/native/vendor/vendor.py --git DIR  writes them to DIR as a git repository: the published trees as one
+                                                  commit, then a commit per patch; change a crate there, commit, and
+                                                  `git format-patch --zero-commit --no-signature -o <here>/patches
+                                                  ':/As published'` into an empty patches/
+
+Every tree is built in a scratch folder outside any repository, so the patches apply with `git am` as they were made,
+and its files are then moved here. README.md says what each patch does and what is pruned, and why.
+"""
+
+import hashlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PATCHES = HERE / "patches"
+
+# Each crate: its name, the version pinned, the published file's SHA-256 (crates.io's checksum, as Cargo.lock had it),
+# and what is pruned from it beyond what every crate loses. A target whose file is pruned leaves the manifest too.
+CRATES = [
+    (
+        "gpui",
+        "0.3.0",
+        "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c",
+        # The examples include Zed's own fonts from outside the crate, so they never built from it; one unit test
+        # reads a picture among them (src/platform.rs).
+        ["examples"],
+        ["examples/image/exif-orientation-rotate-180.jpg"],
+    ),
+    (
+        "gpui_renderer_wgpu",
+        "0.3.0",
+        "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60",
+        [],
+        [],
+    ),
+    (
+        "cosmic-text",
+        "0.19.0",
+        "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73",
+        # Its test fonts, screenshots and reference pictures (4.5 MB) are tracked with Git LFS upstream; its tests and
+        # benches read them. The patch to it is run by GPUI's tests and the type sheet.
+        ["fonts", "screenshots", "sample", "tests", "benches", "deny.toml", "ci.sh", "editor-test.sh", "editor.sh",
+         "multiview.sh", "redoxer.sh", "rich-text.sh", "terminal.sh", "test.sh"],
+        [],
+    ),
+    (
+        "gpui-base",
+        "1.0.0",
+        "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783",
+        [],
+        [],
+    ),
+    (
+        "gpui-component",
+        "1.0.0",
+        "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339",
+        [],
+        [],
+    ),
+]
+
+# What crates.io adds to a published crate, and upstream's own tooling, which nothing here reads.
+EVERY_CRATE = [".cargo-ok", ".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml.orig", ".github", ".gitignore",
+               ".gitattributes"]
+
+
+def published(name: str, version: str, sha256: str) -> bytes:
+    """The published `.crate`, from Cargo's cache if it's there, else from crates.io; checked against its checksum."""
+    cached = sorted(Path.home().glob(f".cargo/registry/cache/*/{name}-{version}.crate"))
+    if cached:
+        data = cached[0].read_bytes()
+    else:
+        url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+        with urllib.request.urlopen(url) as response:
+            data = response.read()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        sys.exit(f"{name} {version}: the published file isn't the one pinned")
+    return data
+
+
+def prune(tree: Path, drop: list[str], keep: list[str]) -> None:
+    kept = {path: (tree / path).read_bytes() for path in keep}
+    for path in EVERY_CRATE + drop:
+        target = tree / path
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+    for path, data in kept.items():
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_bytes(data)
+    # Targets whose files were pruned: `[[example]]`, `[[test]]` and `[[bench]]` tables, each up to the next table.
+    manifest = tree / "Cargo.toml"
+    lines = manifest.read_text().splitlines(keepends=True)
+    out, table = [], []
+
+    def flush() -> None:
+        path = next((line.split("=", 1)[1].strip().strip('"') for line in table if line.startswith("path =")), None)
+        if not (path and not (tree / path).exists()):
+            out.extend(table)
+
+    for line in lines:
+        if line.startswith("["):
+            flush()
+            table = []
+            if line.strip() in ("[[example]]", "[[test]]", "[[bench]]"):
+                table = [line]
+                continue
+        (table if table else out).append(line)
+    flush()
+    manifest.write_text("".join(out))
+
+
+def git(args: list[str], cwd: Path) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.DEVNULL)
+
+
+def build(into: Path) -> None:
+    """The published trees, pruned, as one commit in a repository at `into`, then each patch as a commit."""
+    into.mkdir(parents=True, exist_ok=True)
+    for name, version, sha256, drop, keep in CRATES:
+        with tempfile.TemporaryDirectory() as scratch:
+            crate = Path(scratch) / "crate.tar.gz"
+            crate.write_bytes(published(name, version, sha256))
+            with tarfile.open(crate) as archive:
+                archive.extractall(scratch, filter="data")
+            tree = Path(scratch) / f"{name}-{version}"
+            prune(tree, drop, keep)
+            shutil.move(tree, into / name)
+    identity = ["-c", "user.name=vendor", "-c", "user.email=vendor@localhost", "-c", "commit.gpgsign=false"]
+    git(["init", "-q"], into)
+    git(["add", "-A"], into)
+    git([*identity, "commit", "-q", "-m", "As published, pruned"], into)
+    patches = sorted(PATCHES.glob("*.patch"))
+    if patches:
+        git([*identity, "am", "-q", "--keep-cr", *map(str, patches)], into)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["--git"] and len(args) == 2:
+        build(Path(args[1]).resolve())
+        return
+    with tempfile.TemporaryDirectory() as scratch:
+        built = Path(scratch) / "vendor"
+        build(built)
+        names = [name for name, *_ in CRATES]
+        if args == ["--check"]:
+            differ = [
+                name for name in names
+                if subprocess.run(["diff", "-rq", str(built / name), str(HERE / name)], stdout=sys.stderr).returncode
+            ]
+            if differ:
+                sys.exit(f"Not what the published crates and patches/ make: {', '.join(differ)}. Run vendor.py.")
+            print(f"{len(names)} crates are what the published crates and {len(list(PATCHES.glob('*.patch')))} "
+                  "patches make")
+            return
+        if args:
+            sys.exit(__doc__)
+        for name in names:
+            if (HERE / name).exists():
+                shutil.rmtree(HERE / name)
+            shutil.move(built / name, HERE / name)
+            print(f"vendor/{name}")
+
+
+if __name__ == "__main__":
+    main()

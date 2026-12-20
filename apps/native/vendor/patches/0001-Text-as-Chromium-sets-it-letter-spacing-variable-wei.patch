@@ -1,0 +1,878 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: spike <spike@local>
+Date: Sun, 20 Dec 2026 16:55:56 +0000
+Subject: [PATCH 1/7] Text as Chromium sets it: letter-spacing, variable
+ weights, CSS baseline and line height, CSS ellipsis, whole-span shaping
+
+GPUI on Linux set no letter-spacing, drew every weight of a variable font at its default,
+centred a line's baseline with unrounded metrics in a line height rounded to whole pixels,
+and lost kerning across spaces, since cosmic-text shapes word by word: up to 187 px from
+Chromium on a sheet of 858 lines.
+
+- Font and TextStyle gain CSS's letter-spacing: TextStyle's in px or ems, an em resolved
+  where it is set and inherited as px (Window::with_text_style), and Font's in px, which
+  the Linux text system adds to every cluster's advance.
+- A variable face asked for at a weight other than its default is shaped and rasterised
+  at that weight on its wght axis.
+- A line height is kept in 64ths of a pixel (layout_unit), as Chromium keeps it, and the
+  baseline is where Chromium sets it, on the first font's metrics rather than the tallest
+  fallback's: round(ascent) + floor((line height - round(ascent) - round(descent)) / 2)
+  (baseline_in_line).
+- A line cut at its end with an affix keeps as many graphemes as fit with it, by the
+  shaped line's advances (LineWrapper::truncate_shaped_line_end), as text-overflow:
+  ellipsis does.
+- cosmic-text can shape a span whole rather than word by word
+  (FontSystem::shape_whole_spans), which GPUI's Linux text system turns on, since it lays
+  lines out unwrapped and wraps them itself.
+
+On the sheet's 822 lines of 8 px and up, widths are then within 0.15 px of Chromium's and
+baselines exact.
+
+The text system's test of hit-testing past a line's width shapes word by word, as
+cosmic-text does by default: it needs a trailing glyph placed past the width the words'
+widths add up to, which a line shaped whole doesn't have.
+---
+ cosmic-text/src/font/system.rs               |   6 +
+ cosmic-text/src/shape.rs                     |  22 ++-
+ gpui/src/elements/text.rs                    |  19 +-
+ gpui/src/style.rs                            |  49 ++++-
+ gpui/src/styled.rs                           |  22 ++-
+ gpui/src/text_system.rs                      |  29 ++-
+ gpui/src/text_system/line.rs                 |   8 +-
+ gpui/src/text_system/line_wrapper.rs         |  35 +++-
+ gpui/src/window.rs                           |  37 ++--
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 194 +++++++++++++++++--
+ 10 files changed, 363 insertions(+), 58 deletions(-)
+
+diff --git a/cosmic-text/src/font/system.rs b/cosmic-text/src/font/system.rs
+index 6542289..f79fc39 100644
+--- a/cosmic-text/src/font/system.rs
++++ b/cosmic-text/src/font/system.rs
+@@ -168,6 +168,11 @@ pub struct FontSystem {
+ 
+     /// List of fallbacks
+     pub(crate) fallbacks: Fallbacks,
++
++    /// Shape each span of a line whole, as a browser does, rather than word by word at its
++    /// break opportunities, so kerning and contextual forms reach across spaces. For a caller
++    /// that lays lines out unwrapped and wraps them itself, as GPUI does.
++    pub shape_whole_spans: bool,
+ }
+ 
+ impl fmt::Debug for FontSystem {
+@@ -269,6 +274,7 @@ impl FontSystem {
+             shape_buffer: ShapeBuffer::default(),
+             dyn_fallback: Box::new(impl_fallback),
+             fallbacks,
++            shape_whole_spans: false,
+         }
+     }
+ 
+diff --git a/cosmic-text/src/shape.rs b/cosmic-text/src/shape.rs
+index ec98963..121e8d0 100644
+--- a/cosmic-text/src/shape.rs
++++ b/cosmic-text/src/shape.rs
+@@ -967,7 +967,27 @@ impl ShapeSpan {
+         }
+ 
+         let mut start_word = 0;
+-        for (end_lb, _) in unicode_linebreak::linebreaks(span) {
++        if font_system.shape_whole_spans && !span.is_empty() {
++            // The whole span as one word: shaped in one go, spaces and all.
++            let mut word = cached_words.pop().unwrap_or_else(ShapeWord::empty);
++            word.build(
++                font_system,
++                line,
++                attrs_list,
++                span_range.clone(),
++                level,
++                false,
++                shaping,
++            );
++            words.push(word);
++            start_word = span.len();
++        }
++        let breaks = if start_word == span.len() && !span.is_empty() {
++            None
++        } else {
++            Some(unicode_linebreak::linebreaks(span))
++        };
++        for (end_lb, _) in breaks.into_iter().flatten() {
+             // Check if this break opportunity splits a likely ligature (e.g. "|>" or "!=")
+             if end_lb > 0 && end_lb < span.len() {
+                 let start_idx = span_range.start;
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 096e304..ed98e09 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -737,6 +737,21 @@ impl TextMeasure {
+                 // comes from the line layout cache when the same text was
+                 // already measured untruncated this frame.
+                 (text.clone(), Cow::Borrowed(runs.as_slice()))
++            } else if truncate_from == TruncateFrom::End
++                && let Some(unclipped) = window
++                    .text_system()
++                    .shape_text(text.clone(), font_size, &runs, None, None)
++                    .log_err()
++                && let [line] = unclipped.as_slice()
++            {
++                // One line cut at its end: where CSS cuts it, from the shaped line.
++                line_wrapper.truncate_shaped_line_end(
++                    text.clone(),
++                    &line.unwrapped_layout,
++                    truncate_width,
++                    &truncation_affix,
++                    &runs,
++                )
+             } else {
+                 line_wrapper.truncate_line(
+                     text.clone(),
+@@ -832,7 +847,9 @@ impl TextLayout {
+     ) -> TextMeasure {
+         let text_style = window.text_style();
+         let font_size = text_style.font_size.to_pixels(window.rem_size());
+-        let line_height = window.pixel_snap(
++        // Kept in 64ths of a pixel, as Chromium keeps it, rather than snapped to the device:
++        // a paragraph's lines then add up to the height Chromium gives it.
++        let line_height = crate::layout_unit(
+             text_style
+                 .line_height
+                 .to_pixels(font_size.into(), window.rem_size()),
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 7ec12d3..1df3f1b 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -480,6 +480,36 @@ pub struct TextStyle {
+ 
+     /// The number of lines to display before truncating the text
+     pub line_clamp: Option<usize>,
++
++    /// The extra space after each character. As in CSS, a length in ems is taken of the font
++    /// size where it is set, and what inherits it gets that length, not the ems: the window
++    /// resolves it when the style is pushed (`Window::with_text_style`).
++    pub letter_spacing: LetterSpacing,
++}
++
++/// CSS's `letter-spacing`: a length, or a multiple of the font size where it is set.
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
++pub enum LetterSpacing {
++    /// A length in pixels.
++    Px(Pixels),
++    /// A multiple of the font size of the element that sets it.
++    Em(f32),
++}
++
++impl Default for LetterSpacing {
++    fn default() -> Self {
++        LetterSpacing::Px(Pixels::ZERO)
++    }
++}
++
++impl LetterSpacing {
++    /// The spacing in pixels at the given font size.
++    pub fn to_pixels(self, font_size: Pixels) -> Pixels {
++        match self {
++            LetterSpacing::Px(px) => px,
++            LetterSpacing::Em(em) => font_size * em,
++        }
++    }
+ }
+ 
+ impl Default for TextStyle {
+@@ -501,6 +531,7 @@ impl Default for TextStyle {
+             text_overflow: None,
+             text_align: TextAlign::default(),
+             line_clamp: None,
++            letter_spacing: LetterSpacing::default(),
+         }
+     }
+ }
+@@ -547,25 +578,27 @@ impl TextStyle {
+             fallbacks: self.font_fallbacks.clone(),
+             weight: self.font_weight,
+             style: self.font_style,
++            letter_spacing: self.letter_spacing_in_pixels(),
+         }
+     }
+ 
++    /// The letter-spacing in pixels. A style the window pushed has it in pixels already; one
++    /// built by hand in ems takes its own font size (at the default rem size if that's in rems).
++    pub fn letter_spacing_in_pixels(&self) -> Pixels {
++        self.letter_spacing
++            .to_pixels(self.font_size.to_pixels(px(16.)))
++    }
++
+     /// Returns the rounded line height in pixels.
+     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
+-        self.line_height.to_pixels(self.font_size, rem_size).round()
++        crate::layout_unit(self.line_height.to_pixels(self.font_size, rem_size))
+     }
+ 
+     /// Convert this text style into a [`TextRun`], for the given length of the text.
+     pub fn to_run(&self, len: usize) -> TextRun {
+         TextRun {
+             len,
+-            font: Font {
+-                family: self.font_family.clone(),
+-                features: self.font_features.clone(),
+-                fallbacks: self.font_fallbacks.clone(),
+-                weight: self.font_weight,
+-                style: self.font_style,
+-            },
++            font: self.font(),
+             color: self.color,
+             background_color: self.background_color,
+             underline: self.underline,
+diff --git a/gpui/src/styled.rs b/gpui/src/styled.rs
+index b9c7cc8..0018c47 100644
+--- a/gpui/src/styled.rs
++++ b/gpui/src/styled.rs
+@@ -1,9 +1,9 @@
+ use crate::{
+     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
+     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
+-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, SharedString,
+-    StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow, TextStyleRefinement,
+-    UnderlineStyle, WhiteSpace, px, relative, rems,
++    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, LetterSpacing,
++    Pixels, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
++    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -710,6 +710,20 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Sets the space after every character of this element's text and its children's, in
++    /// pixels (CSS's `letter-spacing` as a length).
++    fn letter_spacing(mut self, spacing: impl Into<Pixels>) -> Self {
++        self.text_style().letter_spacing = Some(LetterSpacing::Px(spacing.into()));
++        self
++    }
++
++    /// Sets the space after every character in ems of this element's font size. As in CSS,
++    /// children inherit the length it comes to here, not the ems.
++    fn letter_spacing_em(mut self, em: f32) -> Self {
++        self.text_style().letter_spacing = Some(LetterSpacing::Em(em));
++        self
++    }
++
+     /// Sets the font features of this element and its children.
+     fn font_features(mut self, features: FontFeatures) -> Self {
+         self.text_style().font_features = Some(features);
+@@ -724,6 +738,7 @@ pub trait Styled: Sized {
+             fallbacks,
+             weight,
+             style,
++            letter_spacing,
+         } = font;
+ 
+         let text_style = self.text_style();
+@@ -732,6 +747,7 @@ pub trait Styled: Sized {
+         text_style.font_weight = Some(weight);
+         text_style.font_style = Some(style);
+         text_style.font_fallbacks = fallbacks;
++        text_style.letter_spacing = Some(LetterSpacing::Px(letter_spacing));
+ 
+         self
+     }
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index b42d762..afd3c22 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -60,8 +60,7 @@ const UNDERLINE_DESCENT_OFFSET_FACTOR: f32 = 0.618;
+ 
+ /// Returns the vertical offset used to paint an underline within a line.
+ pub fn underline_y_offset(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
+-    let padding_top = (line_height - ascent - descent) / 2.;
+-    padding_top + ascent + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
++    baseline_in_line(line_height, ascent, descent) + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
+ }
+ 
+ const MAX_REPORTED_MISSING_GLYPHS: usize = 1024;
+@@ -1264,6 +1263,10 @@ pub struct Font {
+ 
+     /// The font style.
+     pub style: FontStyle,
++
++    /// Extra space after every character, in pixels, as CSS's `letter-spacing` computes it: the
++    /// platform's shaping adds it to each cluster's advance, the last one's too.
++    pub letter_spacing: Pixels,
+ }
+ 
+ impl Default for Font {
+@@ -1280,6 +1283,7 @@ pub fn font(family: impl Into<SharedString>) -> Font {
+         weight: FontWeight::default(),
+         style: FontStyle::default(),
+         fallbacks: None,
++        letter_spacing: Pixels::ZERO,
+     }
+ }
+ 
+@@ -1374,13 +1378,26 @@ impl FontMetrics {
+ 
+     /// Returns the recommended baseline offset for the given font size and line height.
+     pub fn baseline_offset(&self, font_size: Pixels, line_height: Pixels) -> Pixels {
+-        let ascent = self.ascent(font_size);
+-        let descent = self.descent(font_size);
+-        let padding_top = (line_height - ascent - descent) / 2.;
+-        padding_top + ascent
++        baseline_in_line(line_height, self.ascent(font_size), self.descent(font_size))
+     }
+ }
+ 
++/// Where the baseline sits from the top of a line box `line_height` tall, as Chromium sets a
++/// line of a font with this ascent and descent: both rounded to whole pixels, and the leading
++/// left over split in two with the half above floored. Chromium does this in CSS pixels at
++/// every device scale.
++pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
++    let ascent = ascent.round();
++    let descent = descent.round();
++    ((line_height - ascent - descent) / 2.).floor() + ascent
++}
++
++/// A line height as CSS keeps it: in 64ths of a pixel (Blink's `LayoutUnit`), never rounded
++/// to whole pixels, so a paragraph's lines add up as Chromium's do.
++pub fn layout_unit(length: Pixels) -> Pixels {
++    px((f32::from(length) * 64.).round() / 64.)
++}
++
+ /// Maps well-known virtual font names to their concrete equivalents.
+ #[allow(unused)]
+ pub fn font_name_with_fallbacks<'a>(name: &'a str, system: &'a str) -> &'a str {
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 3215775..a7adbcd 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
++    WrappedLineLayout, baseline_in_line, black, fill, point, px, size, underline_y_offset,
+ };
+ use derive_more::{Deref, DerefMut};
+ use smallvec::SmallVec;
+@@ -537,8 +537,10 @@ fn paint_line(
+     ),
+ ) -> Result<()> {
+     window.paint_layer(|window| {
+-        let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+-        let baseline_offset = point(px(0.), padding_top + layout.ascent);
++        let baseline_offset = point(
++            px(0.),
++            baseline_in_line(line_height, layout.ascent, layout.descent),
++        );
+         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
+         let mut decoration_runs = decoration_runs.iter();
+         let mut wraps = wrap_boundaries.iter().peekable();
+diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
+index d66919a..9e75045 100644
+--- a/gpui/src/text_system/line_wrapper.rs
++++ b/gpui/src/text_system/line_wrapper.rs
+@@ -1,4 +1,4 @@
+-use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
++use crate::{FontId, LineLayout, Pixels, SharedString, TextRun, TextSystem, px};
+ use gpui_util::collections::FxHashMap;
+ use std::{borrow::Cow, iter, ops::Range, sync::Arc};
+ use unicode_segmentation::UnicodeSegmentation;
+@@ -328,6 +328,38 @@ impl LineWrapper {
+         None
+     }
+ 
++    /// Truncates a line at its end as CSS's `text-overflow: ellipsis` does: it keeps the most
++    /// graphemes whose shaped advance (kerning and letter-spacing included), with the affix
++    /// after them, fits the width, and trims nothing before the affix. `shaped` is the whole
++    /// line, shaped with `runs`.
++    pub fn truncate_shaped_line_end<'a>(
++        &mut self,
++        line: SharedString,
++        shaped: &LineLayout,
++        truncate_width: Pixels,
++        truncation_affix: &str,
++        runs: &'a [TextRun],
++    ) -> (SharedString, Cow<'a, [TextRun]>) {
++        if shaped.width <= truncate_width {
++            return (line, Cow::Borrowed(runs));
++        }
++        let affix_width: Pixels = truncation_affix
++            .chars()
++            .map(|c| self.width_for_char(c))
++            .sum();
++        let mut cut = 0;
++        for (ix, _) in line.grapheme_indices(true) {
++            if shaped.x_for_index(ix) + affix_width <= truncate_width {
++                cut = ix;
++            } else {
++                break;
++            }
++        }
++        let result = SharedString::from(format!("{}{truncation_affix}", &line[..cut]));
++        let runs = truncate_runs(runs, cut..line.len(), truncation_affix, TruncateFrom::End);
++        (result, Cow::Owned(runs))
++    }
++
+     /// Truncate a line of text to the given width with this wrapper's font and font size.
+     pub fn truncate_line<'a>(
+         &mut self,
+@@ -861,6 +893,7 @@ mod tests {
+                     fallbacks: None,
+                     weight: FontWeight::default(),
+                     style: FontStyle::Normal,
++                    letter_spacing: Pixels::ZERO,
+                 },
+                 ..Default::default()
+             })
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 1e993e6..86b2b57 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -13,19 +13,19 @@ use crate::{
+     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
+-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
+-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
+-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
+-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
+-    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
+-    SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
+-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
++    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
++    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
++    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
++    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
++    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
++    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
++    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
++    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
++    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
++    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
++    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
++    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
++    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+ };
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+@@ -4921,7 +4921,16 @@ impl Window {
+         F: FnOnce(&mut Self) -> R,
+     {
+         self.invalidator.debug_assert_paint_or_prepaint();
+-        if let Some(style) = style {
++        if let Some(mut style) = style {
++            // CSS computes an em letter-spacing at the element that sets it, and what inherits
++            // it gets the length.
++            if let Some(LetterSpacing::Em(em)) = style.letter_spacing {
++                let font_size = style
++                    .font_size
++                    .unwrap_or_else(|| self.text_style().font_size)
++                    .to_pixels(self.rem_size());
++                style.letter_spacing = Some(LetterSpacing::Px(font_size * em));
++            }
+             self.text_style_stack.push(style);
+             let result = f(self);
+             self.text_style_stack.pop();
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index cbd6475..f8450bd 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -28,14 +28,21 @@ struct FontKey {
+     family: SharedString,
+     features: FontFeatures,
+     fallbacks: Option<FontFallbacks>,
++    letter_spacing: Pixels,
+ }
+ 
+ impl FontKey {
+-    fn new(family: SharedString, features: FontFeatures, fallbacks: Option<FontFallbacks>) -> Self {
++    fn new(
++        family: SharedString,
++        features: FontFeatures,
++        fallbacks: Option<FontFallbacks>,
++        letter_spacing: Pixels,
++    ) -> Self {
+         Self {
+             family,
+             features,
+             fallbacks,
++            letter_spacing,
+         }
+     }
+ }
+@@ -54,6 +61,8 @@ struct CosmicTextSystemState {
+     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
+     loaded_fonts: Vec<LoadedFont>,
+     loaded_font_ids_by_key: FxHashMap<LoadedFontKey, FontId>,
++    /// A variable face at a weight its default isn't: the face's `FontId` and the weight's bits.
++    instance_ids: FxHashMap<(FontId, u32), FontId>,
+     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
+     /// for every font face in a family.
+     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+@@ -64,6 +73,11 @@ struct CosmicTextSystemState {
+ struct LoadedFont {
+     font: Arc<CosmicTextFont>,
+     features: CosmicFontFeatures,
++    /// Added to every cluster's advance, in pixels (CSS's computed `letter-spacing`).
++    letter_spacing: Pixels,
++    /// For a variable face asked for at another weight: that weight, and the face's normalized
++    /// coordinates there, which its metrics and its glyphs are drawn with.
++    instance: Option<(Weight, SmallVec<[i16; 4]>)>,
+     has_color_glyphs: bool,
+     /// resolved at load time so `layout_line` shares one chain across faces.
+     /// `Arc` keeps clone cheap on the per-run hot path.
+@@ -76,6 +90,7 @@ struct FontMatchProperties {
+     style: Style,
+     weight: Weight,
+     features: CosmicFontFeatures,
++    letter_spacing: Pixels,
+     fallback_chain: Arc<[(FontId, SharedString)]>,
+ }
+ 
+@@ -89,6 +104,22 @@ impl FontMatchProperties {
+             .weight(self.weight)
+             .font_features(self.features.clone())
+     }
++
++    /// The attributes for shaping at `font_size`: cosmic-text takes letter-spacing in ems and
++    /// adds it to every glyph's advance.
++    fn shaping_attributes<'a>(
++        &'a self,
++        font_id: FontId,
++        family_name: &'a str,
++        font_size: Pixels,
++    ) -> Attrs<'a> {
++        let attrs = self.attributes(font_id, family_name);
++        if self.letter_spacing.is_zero() || font_size.is_zero() {
++            attrs
++        } else {
++            attrs.letter_spacing(f32::from(self.letter_spacing) / f32::from(font_size))
++        }
++    }
+ }
+ 
+ impl CosmicTextSystem {
+@@ -129,7 +160,10 @@ impl CosmicTextSystem {
+     }
+ 
+     pub fn new(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new();
++        let mut font_system = FontSystem::new();
++        // GPUI lays lines out unwrapped and wraps them itself: shape them as a browser does,
++        // kerning across spaces.
++        font_system.shape_whole_spans = true;
+ 
+         Self(RwLock::new(CosmicTextSystemState {
+             font_system,
+@@ -138,6 +172,7 @@ impl CosmicTextSystem {
+             pending_glyph_images: FxHashMap::default(),
+             loaded_fonts: Vec::new(),
+             loaded_font_ids_by_key: FxHashMap::default(),
++            instance_ids: FxHashMap::default(),
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
+@@ -145,10 +180,11 @@ impl CosmicTextSystem {
+     }
+ 
+     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new_with_locale_and_db(
++        let mut font_system = FontSystem::new_with_locale_and_db(
+             "en-US".to_string(),
+             cosmic_text::fontdb::Database::new(),
+         );
++        font_system.shape_whole_spans = true;
+ 
+         Self(RwLock::new(CosmicTextSystemState {
+             font_system,
+@@ -157,6 +193,7 @@ impl CosmicTextSystem {
+             pending_glyph_images: FxHashMap::default(),
+             loaded_fonts: Vec::new(),
+             loaded_font_ids_by_key: FxHashMap::default(),
++            instance_ids: FxHashMap::default(),
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
+@@ -193,19 +230,24 @@ impl PlatformTextSystem for CosmicTextSystem {
+             font.family.clone(),
+             font.features.clone(),
+             font.fallbacks.clone(),
++            font.letter_spacing,
+         );
+         let candidates = if let Some(font_ids) = state.font_ids_by_family_cache.get(&key) {
+             font_ids.as_slice()
+         } else {
+-            let font_ids =
+-                state.load_family(&font.family, &font.features, font.fallbacks.as_ref())?;
++            let font_ids = state.load_family(
++                &font.family,
++                &font.features,
++                font.fallbacks.as_ref(),
++                font.letter_spacing,
++            )?;
+             state.font_ids_by_family_cache.insert(key.clone(), font_ids);
+             state.font_ids_by_family_cache[&key].as_ref()
+         };
+ 
+         let ix = find_best_match(font, candidates, &state)?;
+-
+-        Ok(candidates[ix])
++        let font_id = candidates[ix];
++        state.instance_at_weight(font_id, font.weight)
+     }
+ 
+     fn prewarm_fonts(&self, font_ids: &[FontId]) {
+@@ -213,13 +255,12 @@ impl PlatformTextSystem for CosmicTextSystem {
+     }
+ 
+     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
+-        let metrics = self
+-            .0
+-            .read()
++        let state = self.0.read();
++        let metrics = state
+             .loaded_font(font_id)
+             .font
+             .as_swash()
+-            .metrics(&[]);
++            .metrics(state.coords(font_id));
+ 
+         FontMetrics {
+             units_per_em: metrics.units_per_em as u32,
+@@ -239,7 +280,11 @@ impl PlatformTextSystem for CosmicTextSystem {
+ 
+     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
+         let lock = self.0.read();
+-        let glyph_metrics = lock.loaded_font(font_id).font.as_swash().glyph_metrics(&[]);
++        let glyph_metrics = lock
++            .loaded_font(font_id)
++            .font
++            .as_swash()
++            .glyph_metrics(lock.coords(font_id));
+         let glyph_id = glyph_id.0 as u16;
+         Ok(Bounds {
+             origin: point(0.0, 0.0),
+@@ -303,8 +348,14 @@ impl CosmicTextSystemState {
+             primary_family_name: first_family.0.clone().into(),
+             stretch: face.stretch,
+             style: face.style,
+-            weight: face.weight,
++            // A variable face shapes at the weight asked for: cosmic-text instances the face at
++            // the attributes' weight on its `wght` axis.
++            weight: loaded_font
++                .instance
++                .as_ref()
++                .map_or(face.weight, |(weight, _)| *weight),
+             features: loaded_font.features.clone(),
++            letter_spacing: loaded_font.letter_spacing,
+             fallback_chain: Arc::clone(&loaded_font.user_fallback_chain),
+         })
+     }
+@@ -341,11 +392,13 @@ impl CosmicTextSystemState {
+         name: &str,
+         features: &FontFeatures,
+         fallbacks: Option<&FontFallbacks>,
++        letter_spacing: Pixels,
+     ) -> Result<SmallVec<[FontId; 4]>> {
+         let loaded_font_key = FontKey::new(
+             SharedString::from(name.to_owned()),
+             features.clone(),
+             fallbacks.cloned(),
++            letter_spacing,
+         );
+ 
+         // recurse with `fallbacks = None` so a fallback family cannot pull in
+@@ -359,11 +412,13 @@ impl CosmicTextSystemState {
+                         SharedString::from(fallback_name.clone()),
+                         features.clone(),
+                         None,
++                        letter_spacing,
+                     );
+                     let fb_ids = if let Some(cached) = self.font_ids_by_family_cache.get(&fb_key) {
+                         cached.clone()
+                     } else {
+-                        let loaded = self.load_family(fallback_name, features, None)?;
++                        let loaded =
++                            self.load_family(fallback_name, features, None, letter_spacing)?;
+                         self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
+                         loaded
+                     };
+@@ -436,6 +491,8 @@ impl CosmicTextSystemState {
+             self.loaded_fonts.push(LoadedFont {
+                 font,
+                 features: cosmic_features.clone(),
++                letter_spacing,
++                instance: None,
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
+                 user_fallback_chain: Arc::clone(&user_fallback_chain),
+             });
+@@ -445,8 +502,71 @@ impl CosmicTextSystemState {
+         Ok(loaded_font_ids)
+     }
+ 
++    /// The font to use for `font_id` at `weight`: itself, unless its face is variable on `wght`
++    /// and the weight isn't the face's own, when it's an instance of the face at that weight.
++    /// GPUI's `FontId`s name faces; without this a variable font is shaped and drawn at its
++    /// default instance whatever weight is asked for.
++    fn instance_at_weight(&mut self, font_id: FontId, weight: gpui::FontWeight) -> Result<FontId> {
++        let loaded = &self.loaded_fonts[font_id.0];
++        if loaded.instance.is_some() {
++            return Ok(font_id);
++        }
++        let wght = swash::Tag::from_be_bytes(*b"wght");
++        let Some(axis) = loaded.font.as_swash().variations().find_by_tag(wght) else {
++            return Ok(font_id);
++        };
++        let value = weight.0.clamp(axis.min_value(), axis.max_value());
++        let database_id = loaded.font.id();
++        let face_weight = self
++            .font_system
++            .db()
++            .face(database_id)
++            .map_or(400.0, |face| face.weight.0 as f32);
++        if value == face_weight || value == axis.default_value() {
++            return Ok(font_id);
++        }
++        let key = (font_id, value.to_bits());
++        if let Some(&id) = self.instance_ids.get(&key) {
++            return Ok(id);
++        }
++        let cosmic_weight = Weight(value.round() as u16);
++        let font = self
++            .font_system
++            .get_font(database_id, cosmic_weight)
++            .context("Could not load a variable font's instance")?;
++        let coords: SmallVec<[i16; 4]> = font
++            .as_swash()
++            .variations()
++            .normalized_coords([(wght, value)])
++            .collect();
++        let loaded = &self.loaded_fonts[font_id.0];
++        let instance = LoadedFont {
++            font,
++            features: loaded.features.clone(),
++            letter_spacing: loaded.letter_spacing,
++            instance: Some((cosmic_weight, coords)),
++            has_color_glyphs: loaded.has_color_glyphs,
++            user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
++        };
++        let id = FontId(self.loaded_fonts.len());
++        self.loaded_fonts.push(instance);
++        self.instance_ids.insert(key, id);
++        Ok(id)
++    }
++
++    fn coords(&self, font_id: FontId) -> &[i16] {
++        self.loaded_font(font_id)
++            .instance
++            .as_ref()
++            .map_or(&[], |(_, coords)| coords.as_slice())
++    }
++
+     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
+-        let glyph_metrics = self.loaded_font(font_id).font.as_swash().glyph_metrics(&[]);
++        let glyph_metrics = self
++            .loaded_font(font_id)
++            .font
++            .as_swash()
++            .glyph_metrics(self.coords(font_id));
+         Ok(Size {
+             width: glyph_metrics.advance_width(glyph_id.0 as u16),
+             height: glyph_metrics.advance_height(glyph_id.0 as u16),
+@@ -526,10 +646,15 @@ impl CosmicTextSystemState {
+             params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
+         );
+ 
++        let coords = loaded_font
++            .instance
++            .as_ref()
++            .map_or(&[][..], |(_, coords)| coords.as_slice());
+         let mut scaler = self
+             .swash_scale_context
+             .builder(font_ref)
+             .size(pixel_size * params.scale_factor)
++            .normalized_coords(coords)
+             .hint(true)
+             .build();
+ 
+@@ -581,6 +706,8 @@ impl CosmicTextSystemState {
+             self.loaded_fonts.push(LoadedFont {
+                 font,
+                 features: CosmicFontFeatures::new(),
++                letter_spacing: Pixels::ZERO,
++                instance: None,
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
+                 user_fallback_chain: Arc::from(Vec::new()),
+             });
+@@ -694,11 +821,17 @@ impl CosmicTextSystemState {
+                 continue;
+             };
+ 
+-            let primary_attrs = properties.attributes(run.font_id, &properties.primary_family_name);
++            let primary_attrs = properties.shaping_attributes(
++                run.font_id,
++                &properties.primary_family_name,
++                font_size,
++            );
+             let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
+                 .fallback_chain
+                 .iter()
+-                .map(|(font_id, family_name)| properties.attributes(*font_id, family_name))
++                .map(|(font_id, family_name)| {
++                    properties.shaping_attributes(*font_id, family_name, font_size)
++                })
+                 .collect();
+ 
+             let spans = if properties.fallback_chain.is_empty() {
+@@ -822,11 +955,26 @@ impl CosmicTextSystemState {
+             sink.report(missing_glyphs);
+         }
+ 
++        // CSS sets a line on its first font's ascent and descent (the strut), not on the tallest
++        // glyph a fallback font brought in.
++        let (ascent, descent) = font_runs
++            .first()
++            .map(|run| {
++                let metrics = self
++                    .loaded_font(run.font_id)
++                    .font
++                    .as_swash()
++                    .metrics(self.coords(run.font_id));
++                let scale = f32::from(font_size) / metrics.units_per_em as f32;
++                (metrics.ascent * scale, metrics.descent * scale)
++            })
++            .unwrap_or((layout.max_ascent, layout.max_descent));
++
+         LineLayout {
+             font_size,
+             width: layout.w.into(),
+-            ascent: layout.max_ascent.into(),
+-            descent: layout.max_descent.into(),
++            ascent: ascent.into(),
++            descent: descent.into(),
+             runs,
+             len: text.len(),
+         }
+@@ -1681,10 +1829,14 @@ mod tests {
+     /// advances to position glyphs, so a trailing zero-advance glyph (here a
+     /// zero-width space) can land a few ulps past the width. When that glyph is a
+     /// wrap boundary, the row before it extends past the line's width, and hit
+-    /// testing in that sliver used to panic (ZED-BW8, ZED-75K, ZED-81Z).
++    /// testing in that sliver used to panic (ZED-BW8, ZED-75K, ZED-81Z). Shaped word by
++    /// word, as cosmic-text shapes by default: shaped whole, this line is one word, and its
++    /// last glyph lands on its width.
+     #[test]
+     fn index_for_position_past_line_width() -> Result<()> {
+-        let text_system = Arc::new(gpui::TextSystem::new(Arc::new(text_system()?)));
++        let platform_text_system = text_system()?;
++        platform_text_system.0.write().font_system.shape_whole_spans = false;
++        let text_system = Arc::new(gpui::TextSystem::new(Arc::new(platform_text_system)));
+         let window_text_system = gpui::WindowTextSystem::new(text_system);
+         let text: SharedString = "Warning: this will delete files\u{200b}".into();
+         let runs = [gpui::TextRun {

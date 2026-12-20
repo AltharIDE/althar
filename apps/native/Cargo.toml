@@ -3,6 +3,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The vendored crates are patched in below, never members: they keep their own manifests, lints and formatting.
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -18,6 +20,16 @@ serde = { version = "=1.0.230", features = ["derive"] }
 # Floats read exactly, as JavaScript reads them (serde_json's quicker way is a bit off for about one in twelve); and
 # unbounded depth: the contract's wire checks its own limit (64 values deep) as it reads, deeper than serde_json's own.
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "unbounded_depth"] }
+
+# GPUI as published, with the patches the kit needs (vendor/README.md says each, and why): letter-spacing, exact weights,
+# Chromium's line box, baseline, wrapping and ellipsis, a scale at paint time, and for tests the lines a frame painted.
+# gpui-base and gpui-component come with it, as their struct literals of GPUI's fonts and hitboxes need its new fields.
+[patch.crates-io]
+cosmic-text = { path = "vendor/cosmic-text" }
+gpui = { path = "vendor/gpui" }
+gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 
 [profile.release]
 strip = true
