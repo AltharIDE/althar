@@ -165,6 +165,13 @@ export const Approver = Schema.Struct({
 })
 export type Approver = typeof Approver.Type
 
+/**
+ * An approver's fingerprint as a person compares it, the window's against the phone's: its first sixteen hex digits, in
+ * capitals, in fours ("3F2A 91C0 7B4E D215"). Both draw it from this, so they show the same.
+ */
+export const approverPrint = (fingerprint: string): string =>
+  [0, 4, 8, 12].map((at) => fingerprint.slice(at, at + 4).toUpperCase()).join(' ')
+
 /** Everything an attestation may be, in the phone's own encoding, unpadded base64url: a certificate chain, an App Attest object. */
 const Attestation = Schema.Array(base64url(65_536)).check(Schema.isMinLength(1), Schema.isMaxLength(10))
 

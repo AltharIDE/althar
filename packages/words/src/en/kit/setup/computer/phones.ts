@@ -42,6 +42,29 @@ const phoneList = {
   paired: (when: string) => `Paired ${when}`,
 }
 
+/**
+ * Whether a paired phone approves (ADR-119), under its row: Let it approve; waiting for the phone to finish; its key to
+ * confirm, by the print the phone shows too; and, once it approves, Stop approvals. `place` is where its key is kept and
+ * `unlock` what each approval asks for, as the window words them: "the Secure Enclave", "Face ID or Touch ID".
+ */
+const phoneApproval = {
+  letApprove: 'Let it approve',
+  waiting: (phone: string) => `Open Althar on ${phone} to finish`,
+  /** The time left, read out: 4:59 left. */
+  left: (time: string) => `${time} left`,
+  check: (phone: string) => `Check that ${phone} shows this key`,
+  kept: (place: string) => `Kept in ${place}`,
+  note: (phone: string, unlock: string) => `Confirming lets ${phone} do anything this window can, asking for ${unlock} each time.`,
+  confirm: 'Confirm',
+  remove: 'Remove',
+  /** It approves: since Today, 3 Nov. */
+  on: (since: string, place: string) => `Approves since ${since}, its key in ${place}`,
+  stop: 'Stop approvals',
+  stopTitle: (phone: string) => `Stop approvals from ${phone}?`,
+  stopNote: (phone: string) => `${phone} stays paired. To approve from it again, let it approve from here and confirm its new key.`,
+  cancel: 'Cancel',
+}
+
 /** The relay as drawn: the three ends of the wire and what each line says. */
 interface RelayWireText {
   relay: string
@@ -148,4 +171,4 @@ const relay: RelayText = {
   workerOn: (here) => `A worker away from ${here}’s network reaches it now.`,
 }
 
-export const phoneWords = { pairPhone, phoneList, relayWire, relay }
+export const phoneWords = { pairPhone, phoneList, phoneApproval, relayWire, relay }
