@@ -19,6 +19,19 @@ pub trait Clock: Send + Sync + 'static {
     fn now_millis(&self) -> i64;
     /// Over once `duration` has gone by on this clock.
     fn sleep(&self, duration: Duration) -> Sleep;
+    /// A sleep of `duration`, with when it ends on this clock, read in the same step as the sleep begins: what waits
+    /// for it can tell its end has come without racing a move of the clock.
+    fn sleep_ending(&self, duration: Duration) -> (i64, Sleep) {
+        (
+            self.now_millis().saturating_add(millis_of(duration)),
+            self.sleep(duration),
+        )
+    }
+}
+
+/// A duration in whole milliseconds, as the clock counts them.
+fn millis_of(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// A clock shared by everything that reads it.
@@ -100,13 +113,16 @@ impl SteppedClock {
     /// began, and giving what it woke turns of the scheduler to run on, so a loop woken sleeps again before the clock
     /// passes its next end, as Effect's `TestClock.adjust` does.
     pub async fn advance(&self, by: Duration) {
-        let by = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
-        let target = self.lock().now.saturating_add(by);
+        let target = self.lock().now.saturating_add(millis_of(by));
         self.advance_to(target).await;
     }
 
     /// Moves the clock on to `target`, as `advance` does; a time before now leaves it where it is.
     pub async fn advance_to(&self, target: i64) {
+        // What was started just now sleeps first, so its sleep ends after a time it began at, as a forked fiber's does.
+        for _ in 0..TURNS {
+            tokio::task::yield_now().await;
+        }
         loop {
             let due = {
                 let mut state = self.lock();
@@ -140,22 +156,27 @@ impl Clock for SteppedClock {
     }
 
     fn sleep(&self, duration: Duration) -> Sleep {
-        let by = i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
+        self.sleep_ending(duration).1
+    }
+
+    fn sleep_ending(&self, duration: Duration) -> (i64, Sleep) {
+        let by = millis_of(duration);
+        let mut state = self.lock();
+        let end = state.now.saturating_add(by);
         if by == 0 {
-            return Box::pin(std::future::ready(()));
+            return (end, Box::pin(std::future::ready(())));
         }
         let (tell, told) = oneshot::channel();
-        {
-            let mut state = self.lock();
-            let end = state.now.saturating_add(by);
-            state.made += 1;
-            let key = (end, state.made);
-            state.sleepers.insert(key, tell);
-        }
+        state.made += 1;
+        let key = (end, state.made);
+        state.sleepers.insert(key, tell);
         // A sleep dropped before its end leaves its sender behind: the clock drops it as it passes, with nothing woken.
-        Box::pin(async move {
-            let _ = told.await;
-        })
+        (
+            end,
+            Box::pin(async move {
+                let _ = told.await;
+            }),
+        )
     }
 }
 

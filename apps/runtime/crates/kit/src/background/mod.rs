@@ -1,1 +1,22 @@
-//! Filled in by its part of R0 task 4.
+//! Background work by name, and what it is made of (packages/runtime/src/kit/background): the registry every loop and
+//! fork starts through, the queues and listeners that wake loops where it sees them, the scope work runs in, one-at-a-time
+//! locks by key, the lag watchdog, and what a launch waits for.
+
+mod keyed_lock;
+mod lag;
+mod latch;
+mod listeners;
+mod queue;
+mod registry;
+mod scope;
+mod startup;
+
+pub use keyed_lock::KeyedLock;
+pub use lag::{
+    LATE, Lag, LagOptions, ReadLag, SAMPLE, SLOW_CALL, lag_logged, lag_of, slow_call, watch_lag,
+};
+pub use listeners::{Listeners, Listening};
+pub use queue::{Closed, Queue};
+pub use registry::{Background, Exit, First, Late, Loop, Outcome, TickError, Work, WorkInfo};
+pub use scope::Scope;
+pub use startup::{AfterOpen, Opener, after_open, startup};
