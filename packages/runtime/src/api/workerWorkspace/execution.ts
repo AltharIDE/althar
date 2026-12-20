@@ -1060,6 +1060,8 @@ export const workerExecution = (
     readonly folder?: boolean
     /** Opened for a lead: its agent must start there, as the worker's own check found. */
     readonly forLead?: boolean
+    /** Said as it is sent there and set up, where it has a setup: what waits on it says so meanwhile. */
+    readonly setupBegins?: Effect.Effect<void>
   }) =>
     Effect.gen(function* () {
       const { workerId, projectId, folderId, providerId, worktree, toolPort, setup, teardown, repositories, skills } = input
@@ -1151,6 +1153,8 @@ export const workerExecution = (
                 `The worker has ${sendSizeWords(free * 1024 ** 2)} free; this task’s send of ${sendSizeWords(bytes)} needs about ${sendSizeWords(bytes * 2)} there. Free space on the worker, or run this task on the workspace.`,
               ),
             )
+          // Sent and set up there from now, which can take minutes: said, so its lead's card reads it rather than a start.
+          if (setup !== undefined && input.setupBegins !== undefined) yield* input.setupBegins
           const agent = yield* Effect.tryPromise({
             try: (signal) =>
               pool.start(
@@ -1483,8 +1487,9 @@ export const workerExecution = (
         ...(how.setup === undefined ? {} : { setup: how.setup }),
         ...(how.teardown === undefined ? {} : { teardown: how.teardown }),
         ...(how.repositories === undefined ? {} : { repositories: how.repositories }),
+        ...(how.begins === undefined ? {} : { setupBegins: how.begins }),
         kind: 'commands',
-      })
+      }).pipe(Effect.onError(() => how.unfinished ?? Effect.void))
       if (!joined && how.record !== undefined) yield* how.record(hold.opened)
       const found = openFolders.get(input.worktree)
       if (found?.hold !== hold) return yield* failed(`This repository isn’t part of the task’s folder on ${nameOf(input.workerId)}.`)

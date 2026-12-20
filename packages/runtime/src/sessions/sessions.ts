@@ -1820,6 +1820,8 @@ export class Sessions extends Context.Service<
               // Every session starts from a brief (ADR-005), even the first on a task.
               const brief = yield* (briefing === undefined ? briefFor(thread, { kind: 'start' }) : Fiber.join(briefing)).pipe(
                 Effect.tap(() => goalStillActive),
+                // Stopped as its brief was written: it never takes the thread, nor starts a turn its stop would only cut short.
+                Effect.tap(() => (stoppedSince(input.threadId, since) ? stoppedFirst(input.agentId) : Effect.void)),
                 beforeTakingOver(connected),
               )
               const activated = yield* activate(
@@ -3832,8 +3834,10 @@ export class Sessions extends Context.Service<
           }),
         stop: (threadId) =>
           Effect.gen(function* () {
-            // Every start waiting for its worker, or for its agent to list its model again, is called off at once, without its
-            // thread's lock, which the first holds none of and the second holds; nothing it would hand on to starts either.
+            // Every start waiting for its worker, under way (its worker's folder opening and setup too), or waiting for its agent to
+            // list its model again, is called off at once, without its thread's lock, which the first holds none of and the
+            // others hold: the stop answers once each lets it go, never after what a start waits on. Nothing it would hand on to
+            // starts either.
             stops.set(threadId, stopsOf(threadId) + 1)
             const waits = [...(workerWaits.get(threadId) ?? [])]
             const listing = yield* callOffWaits(threadId)
