@@ -24,7 +24,7 @@
     "./repositories": "./src/workspace/projects/repositoriesFound.ts"
   },
   "scripts": {
-    "check": "vp check && bun scripts/checkSourceSize.ts",
+    "check": "vp check && bun scripts/checkSourceSize.ts && bun scripts/rustErrors.ts --check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "probe:tools": "bun scripts/probeTools.ts",
