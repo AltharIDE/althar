@@ -87,6 +87,8 @@ pub struct ActionButton {
     /// Its words' colour at rest, where a part made of it sets its own (a copy that has copied, or failed): as a
     /// class after its own, which its hover and press still win over.
     rest_ink: Option<Hsla>,
+    /// Its accessible description: what a `title` on it says, which Chromium reads as one.
+    description: Option<SharedString>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -142,6 +144,7 @@ impl ActionButton {
             focus: None,
             forced,
             rest_ink: None,
+            description: None,
             style: StyleRefinement::default(),
         }
     }
@@ -206,6 +209,12 @@ impl ActionButton {
 
     pub fn tab_index(mut self, index: isize) -> ActionButton {
         self.tab_index = Some(index);
+        self
+    }
+
+    /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
+    pub fn description(mut self, description: impl Into<SharedString>) -> ActionButton {
+        self.description = Some(description.into());
         self
     }
 
@@ -289,6 +298,7 @@ impl RenderOnce for ActionButton {
             tab_index: self.tab_index,
             pressed: props.pressed,
             expanded: props.expanded,
+            description: self.description,
             ..Pressable::new(id.clone(), name, self.forced)
         }
         .build(window, cx);

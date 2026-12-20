@@ -7,9 +7,7 @@
 //! A module still being written is behind its group's switch (`wip-<group>`, crates/kit/PORTING.md, "Rules"), so the
 //! crate everyone builds keeps compiling; the switch comes off a module once it compiles and passes clippy.
 
-#[cfg(feature = "wip-bar")]
 pub mod chrome_button;
-#[cfg(feature = "wip-bar")]
 pub mod window_buttons;
 #[cfg(feature = "wip-bar")]
 pub mod back_crumb;
@@ -35,14 +33,14 @@ pub mod task_parts;
 pub mod load_meter;
 #[cfg(feature = "wip-meters")]
 pub mod plan_gauge;
-#[cfg(feature = "wip-project")]
 pub mod run_place;
-#[cfg(feature = "wip-project")]
 pub mod pane_layout;
 #[cfg(feature = "wip-project")]
 pub mod project_tabs;
 #[cfg(feature = "wip-project")]
 pub mod project_header;
+#[cfg(feature = "wip-sheets")]
+mod sheet;
 #[cfg(feature = "wip-sheets")]
 pub mod abandon_task;
 #[cfg(feature = "wip-sheets")]
@@ -65,9 +63,6 @@ pub mod terminal_view;
 pub mod status_line;
 #[cfg(feature = "wip-finder")]
 pub mod reach_line;
-#[cfg(feature = "wip-finder")]
 pub mod offline;
-#[cfg(feature = "wip-finder")]
 pub mod sign_in_ends;
-#[cfg(feature = "wip-finder")]
 pub mod update_ready;
