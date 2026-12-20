@@ -7,5 +7,25 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+althar-contract = { path = "../contract" }
+althar-screens = { path = "../screens" }
+althar-shell = { path = "../shell" }
+althar-store = { path = "../store" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
 anyhow.workspace = true
+async-channel = "=2.5.0"
+# The window's connection is a socket the shell hands over: read on the contract's executor-free futures.
+async-io = "=2.7.0"
+futures-lite.workspace = true
 gpui-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[features]
+# What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
+# or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
+test-hooks = ["gpui-kit/driver", "althar-screens/test-hooks"]
