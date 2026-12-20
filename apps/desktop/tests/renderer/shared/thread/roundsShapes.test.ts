@@ -67,6 +67,11 @@ describe('a task’s rounds', () => {
     )
     expect(round?.work?.steps.map((step) => step.kind)).toEqual(['tool', 'aside'])
     expect(round?.work?.steps.at(-1)).toMatchObject({ text: 'Installed dependencies in kestrel' })
+    // Its line in the round's work says what it cloned from the person's checkout first.
+    const [cloned] = rounds(
+      read([items.you('Go'), when(items.tool({}), 1), when(items.setup({ cloned: ['node_modules'], ended: done }), 2)]),
+    )
+    expect(cloned?.work?.steps.at(-1)).toMatchObject({ text: 'Installed dependencies in kestrel · cloned node_modules from your checkout' })
   })
 
   it('stands a setup that exited 0 but couldn’t copy a file it names apart from the round, as failed', () => {

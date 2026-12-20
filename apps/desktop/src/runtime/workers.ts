@@ -106,6 +106,9 @@ export const workersForProfile = (
     const unloaded = () => new AgentRequestFailed({ method: 'folder', failure: 'transient', message: said().workers.noneYet })
     const delegating: Delegating = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
+      wantServerPrograms: (programs) => execution?.wantServerPrograms?.(programs),
+      // Not loaded, no worker is connected.
+      serverPrograms: (workerId) => execution?.serverPrograms?.(workerId),
       relayNames: (names) => {
         atRelay = names
         execution?.relayNames?.(names)

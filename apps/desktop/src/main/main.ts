@@ -264,6 +264,7 @@ const attention = startAttention({
   waiting: (count) => edge.waiting(count),
   flatpak: process.platform === 'linux' && process.env.FLATPAK_ID !== undefined,
   logs,
+  mine: (contents) => windows.mine(contents),
 })
 
 /* Anonymous usage data from this launch, while the person's switch is on (diagnostics/usage.ts). */

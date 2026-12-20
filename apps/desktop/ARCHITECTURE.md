@@ -94,7 +94,7 @@ flowchart LR
 | --- | --- |
 | `diagnostics/launch.ts` | This launch in main's log: its start, each step the window and the runtime reach, the thread running late; the first screen, which work in the background waits for; opening at login |
 | `preferences/heldPreferences.ts`, `windows/appearance.ts` | The app's own preferences as this launch holds them, read and changed through the window and acted on (what acts on each, `main.ts` says); light, dark or as the system is |
-| `attention/attention.ts` | What the runtime says needs the person: notifications, the Dock's count, the computer kept awake while work runs |
+| `attention/attention.ts` | What the runtime says needs the person: notifications, the Dock's count, the computer kept awake while work runs; for Settings, whether the system shows the notifications, as each says, a test, and the system's settings for them |
 | `diagnostics/usage.ts`, `diagnostics/crashes.ts` | Usage data and crash reports from this launch, each behind its switch |
 | `windows/windows.ts`, `windows/windowPlaces.ts` | Althar's own windows: each opened on its home, locked down, dressed for its desktop, given its port as its page loads, brought forward; a workspace taking the place of the window it's asked from, the one it was on parked behind it |
 | `workspaces/main.ts` | Workspaces on other computers or in a WSL distro, and workers added over SSH |

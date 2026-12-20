@@ -11,6 +11,7 @@ import {
   DictationSettings,
   KeepAwake,
   SettingGroup,
+  NotificationPermission,
   NotificationSettings,
   NotificationSound,
   type NotifyChoices,
@@ -61,6 +62,7 @@ import { WorkspaceSettings } from './computer/WorkspaceSettings'
 import s from './setting/Settings.module.css'
 import { text } from './setting/text'
 import { useDictationSettings } from './computer/useDictationSettings'
+import { useNotificationPermission } from './notifications/useNotificationPermission'
 import { useAgentsAtOnce } from './computer/useAgentsAtOnce'
 import { useAwakeRefused } from './computer/useAwakeRefused'
 import { useAutomationsPaused } from './tasks/useAutomationsPaused'
@@ -695,6 +697,8 @@ const NOTIFY_KEYS = { calls: 'notifyCalls', ready: 'notifyReady', stopped: 'noti
 function NotificationsSection() {
   const { preferences, set, failed } = usePreferences()
   const sounds = useSounds()
+  // Whether the system shows them at all, last: where it hasn't said, a test finds out (DEV-142).
+  const permission = useNotificationPermission()
   return (
     <>
       <SettingList>
@@ -718,8 +722,18 @@ function NotificationsSection() {
             onPlay={sounds.play}
           />
         )}
+        {permission !== null && (
+          <NotificationPermission
+            permission={permission.permission}
+            onOpenSettings={permission.openSettings}
+            onTest={permission.test}
+            sent={permission.sent}
+            text={permission.text}
+          />
+        )}
       </SettingList>
       <Failed when={failed} />
+      <Failed when={permission?.failed === true}>{text.testFailed}</Failed>
     </>
   )
 }
@@ -743,7 +757,7 @@ function DictationSection() {
         microphones={dictation.microphones}
         microphone={dictation.microphone}
         onMicrophone={dictation.choose}
-        permission={dictation.permission}
+        {...(dictation.permission === undefined ? {} : { permission: dictation.permission })}
         {...(dictation.openSettings === undefined ? {} : { onOpenSettings: dictation.openSettings })}
         model={dictation.model}
         onRemove={dictation.remove}
