@@ -202,7 +202,7 @@ describe('AgentConnection', () => {
           protocolVersion: 1,
           loadSession: false,
           closeSession: true,
-          steering: true,
+          steering: false,
           mcp: { http: true, sse: false },
           authMethods: [],
           images: true,
@@ -1347,6 +1347,33 @@ describe('AgentConnection', () => {
             'saw files: build.log (embedded): error: the build broke; logs (linked folder): a.log, b.log\n\necho: read these',
           )
         }).pipe(Effect.scoped),
+    )
+
+    // Only into a turn the agent says it can take them in: where it doesn't steer, or its turn can't, the words are the caller's.
+    it.live('steers a turn only where the agent takes the words, and the turn goes on either way', () =>
+      Effect.gen(function* () {
+        const steered = (subject: ContractSubject) =>
+          withConnection(subject, (connection) =>
+            Effect.gen(function* () {
+              const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+              const spoke = yield* Deferred.make<void>()
+              const turn = yield* Effect.forkChild(
+                Stream.runCollect(
+                  session
+                    .prompt(scenarios.slow)
+                    .pipe(Stream.tap((event) => (event._tag === 'AgentMessage' ? Deferred.succeed(spoke, undefined) : Effect.void))),
+                ),
+              )
+              yield* Deferred.await(spoke)
+              const took = yield* session.steer('Also check the tests.')
+              yield* session.interrupt
+              return { took, stopReason: stopReason(yield* Fiber.join(turn)) }
+            }),
+          )
+        // It doesn't say it steers, so it isn't asked; it says it does, and its turn can't take them (`promptRequired`).
+        assert.deepStrictEqual(yield* steered(fake), { took: false, stopReason: 'cancelled' })
+        assert.deepStrictEqual(yield* steered(variant({ steers: true })), { took: false, stopReason: 'cancelled' })
+      }),
     )
 
     it.live('fills in what a bare agent leaves out', () =>

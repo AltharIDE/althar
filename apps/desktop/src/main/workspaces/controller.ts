@@ -4,17 +4,21 @@ import { API_VERSION, ClientDeviceId, ClientIdentity, WorkspaceId, workspaceVers
 import { words } from '@althar/words'
 import { Schema } from 'effect'
 
-import type {
-  CheckedWorkspace,
-  WorkspaceProjects,
-  WorkspaceState,
-  WorkspacesOverview,
-  RemoteWorkspace,
-  SshWorkspaceTarget,
-  WindowWorkspace,
+import {
+  isWslTarget,
+  kindOf,
+  targetName,
+  type CheckedWorkspace,
+  type SetupTarget,
+  type WorkspaceKind,
+  type WorkspaceProjects,
+  type WorkspaceState,
+  type WorkspacesOverview,
+  type RemoteWorkspace,
+  type WindowWorkspace,
 } from '../../workspaces/workspaces'
 import { type WorkspaceGlances, reportedProjects } from './glances'
-import { workspaceName, workspaceTarget, type workspaceStore } from './store'
+import { setupTarget, workspaceName, type workspaceStore } from './store'
 
 export interface HostStatus {
   readonly workspaceId: string
@@ -30,7 +34,7 @@ const statusSchema = Schema.Struct({
 })
 interface Pending {
   readonly owner: number
-  readonly target: SshWorkspaceTarget
+  readonly target: SetupTarget
   readonly status: HostStatus
   readonly expires: number
 }
@@ -41,20 +45,36 @@ interface WindowState {
 }
 export type WorkspaceUsageEvent =
   | { readonly name: 'home_pairing'; readonly properties: { readonly outcome: 'paired' | 'failed' | 'cancelled' } }
-  | { readonly name: 'home_ssh_check'; readonly properties: { readonly outcome: 'verified' | 'failed' | 'cancelled' } }
+  | {
+      readonly name: 'home_ssh_check' | 'home_wsl_check'
+      readonly properties: { readonly outcome: 'verified' | 'failed' | 'cancelled' }
+    }
   | {
       readonly name: 'home_connection'
-      readonly properties: { readonly transport: 'ssh' | 'https'; readonly outcome: 'connected' | 'failed' | 'disconnected' }
+      readonly properties: { readonly transport: WorkspaceKind; readonly outcome: 'connected' | 'failed' | 'disconnected' }
     }
 export interface WorkspaceControllerOptions {
   readonly store: ReturnType<typeof workspaceStore>
   readonly pair?: (code: string, name: string, signal: AbortSignal) => Promise<RemoteWorkspace>
-  readonly inspect: (target: SshWorkspaceTarget, signal: AbortSignal) => Promise<HostStatus>
+  readonly inspect: (target: SetupTarget, signal: AbortSignal) => Promise<HostStatus>
   /**
    * Its window, in the place of the window that asked (`from`, its web contents' id) or `apart` in one of its own: on a
-   * project where one is given, or on New project where `fresh` (windows/windows.ts, `openWorkspace`).
+   * project where one is given, or on New project where `fresh` (windows/windows.ts, `openWorkspace`), with a folder
+   * there picked by its path where one is given (a WSL folder picked on this computer).
    */
-  readonly open: (workspace: WindowWorkspace, projectId: string | undefined, fresh: boolean, from: number, apart: boolean) => void
+  readonly open: (
+    workspace: WindowWorkspace,
+    projectId: string | undefined,
+    fresh: boolean,
+    from: number,
+    apart: boolean,
+    folder?: string,
+  ) => void
+  /**
+   * The path in its distro of a WSL folder the window picked, by the id main gave it, where it's in `distro`; undefined for
+   * one main didn't give, or in another distro.
+   */
+  readonly wslFolder?: (id: unknown, distro: string) => string | undefined
   readonly changed: (owner: number, state: WorkspaceState) => void
   /** What the chip's menu and Manage workspaces show changed: the saved workspaces, a window and how it stands, or a workspace's projects. */
   readonly overviewChanged?: () => void
@@ -85,6 +105,7 @@ export const workspaceController = ({
   overviewChanged = () => {},
   usage = () => {},
   glances,
+  wslFolder = () => undefined,
   now = Date.now,
 }: WorkspaceControllerOptions) => {
   let accepting = true
@@ -118,7 +139,7 @@ export const workspaceController = ({
     for (const [owner, one] of windows) {
       const { current } = one.state
       if (current.kind !== 'local' && current.workspace.id === workspace.id)
-        update(owner, { ...one.state, current: { kind: workspace.https === undefined ? 'ssh' : 'https', workspace } }, one.generation)
+        update(owner, { ...one.state, current: { kind: kindOf(workspace), workspace } }, one.generation)
     }
   }
   const checkOf = (owner: number, checkId: unknown) => {
@@ -133,6 +154,11 @@ export const workspaceController = ({
   }
   const opening = (workspace: RemoteWorkspace) => {
     glances?.opened(workspace.id)
+  }
+  /** A checked workspace as it's saved: reached as it was checked, over SSH or in its distro. */
+  const checkedAs = (pending: Pending, name: string): RemoteWorkspace => {
+    const base = { id: `remote_${randomUUID().replaceAll('-', '')}`, name, workspaceId: pending.status.workspaceId }
+    return isWslTarget(pending.target) ? { ...base, wsl: pending.target } : { ...base, ssh: pending.target }
   }
   return {
     state,
@@ -212,7 +238,7 @@ export const workspaceController = ({
       for (const [id, check] of checks) if (check.expires <= now()) checks.delete(id)
       if (activeInspections.size >= 8) throw new Error(words.main.app.workspaces.severalChecking)
       cancelCheck(owner)
-      const target = workspaceTarget(value)
+      const target = setupTarget(value)
       const stop = new AbortController()
       inspecting.set(owner, stop)
       activeInspections.add(stop)
@@ -225,29 +251,29 @@ export const workspaceController = ({
         const checkId = randomUUID()
         checks.set(checkId, { owner, target, status, expires: now() + 5 * 60_000 })
         verified = true
-        return { checkId, ...status, target: target.target }
+        return { checkId, ...status, target: targetName(target) }
       } finally {
         activeInspections.delete(stop)
         if (inspecting.get(owner) === stop) inspecting.delete(owner)
-        usage({ name: 'home_ssh_check', properties: { outcome: verified ? 'verified' : stop.signal.aborted ? 'cancelled' : 'failed' } })
+        usage({
+          name: isWslTarget(target) ? 'home_wsl_check' : 'home_ssh_check',
+          properties: { outcome: verified ? 'verified' : stop.signal.aborted ? 'cancelled' : 'failed' },
+        })
       }
     },
-    connect: async (owner: number, checkId: unknown, name: unknown) => {
+    /** A checked workspace, saved and opened in the window's place: on New project, with a WSL folder picked there, where one is given. */
+    connect: async (owner: number, checkId: unknown, name: unknown, folder?: unknown) => {
       available()
       const label = workspaceName(name)
       const pending = checkOf(owner, checkId)
       const page = windows.get(owner)?.page
-      const workspace = await store.save({
-        id: `remote_${randomUUID().replaceAll('-', '')}`,
-        name: label,
-        workspaceId: pending.status.workspaceId,
-        ssh: pending.target,
-      })
+      const workspace = await store.save(checkedAs(pending, label))
       overviewChanged()
+      const path = folder === undefined || !isWslTarget(pending.target) ? undefined : wslFolder(folder, pending.target.distro)
       // Saving settings may outlive its window, but cannot open a replacement window after the caller closed.
       if (accepting && windows.get(owner)?.page === page) {
         opening(workspace)
-        open({ kind: workspace.https === undefined ? 'ssh' : 'https', workspace }, undefined, false, owner, false)
+        open({ kind: kindOf(workspace), workspace }, undefined, path !== undefined, owner, false, path)
       }
     },
     /** A checked workspace saved beside the others, as Manage workspaces offers for a host with another workspace on it: no window opens. */
@@ -255,16 +281,11 @@ export const workspaceController = ({
       available()
       const label = workspaceName(name)
       const pending = checkOf(owner, checkId)
-      await store.save({
-        id: `remote_${randomUUID().replaceAll('-', '')}`,
-        name: label,
-        workspaceId: pending.status.workspaceId,
-        ssh: pending.target,
-      })
+      await store.save(checkedAs(pending, label))
       overviewChanged()
     },
     /** A workspace, from a window: in its place, or `apart` in a window of its own. */
-    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown, apart?: unknown) => {
+    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown, apart?: unknown, folder?: unknown) => {
       available()
       if (!windows.has(owner)) throw new Error(words.main.app.workspaces.windowGone)
       const projectId = projectIdOf(project)
@@ -275,9 +296,11 @@ export const workspaceController = ({
       }
       const workspace = (await store.list()).find((one) => one.id === id)
       if (workspace === undefined) throw new Error(words.main.app.workspaces.forgotten)
+      // A WSL folder picked on this computer opens on New project with it, in its distro's workspace only.
+      const path = folder === undefined || workspace.wsl === undefined ? undefined : wslFolder(folder, workspace.wsl.distro)
       if (accepting && windows.get(owner)?.page === page) {
         opening(workspace)
-        open({ kind: workspace.https === undefined ? 'ssh' : 'https', workspace }, projectId, fresh === true, owner, apart === true)
+        open({ kind: kindOf(workspace), workspace }, projectId, fresh === true || path !== undefined, owner, apart === true, path)
       }
     },
     rename: async (owner: number, id: unknown, name: unknown) => {
@@ -294,6 +317,7 @@ export const workspaceController = ({
       const pending = checkOf(owner, checkId)
       const workspace = (await store.list()).find((one) => one.id === saved)
       if (workspace === undefined) throw new Error(words.main.app.workspaces.forgotten)
+      if (isWslTarget(pending.target) || workspace.ssh === undefined) throw new Error(words.main.app.workspaceStore.newCode)
       if (pending.status.workspaceId !== workspace.workspaceId)
         throw new Error(words.main.app.workspaces.otherWorkspace(pending.target.target))
       resaved(await store.change(saved, pending.target))
@@ -333,15 +357,22 @@ export const workspaceController = ({
       update(owner, { current: previous.state.current, connection: 'connecting' }, generation)
       return { workspace: previous.state.current.workspace, generation }
     },
-    connected: (owner: number, generation: number, value: unknown): boolean => {
+    /**
+     * The window's connection is made, as who its workspace says: the socket it reaches it by, or, over SSH, the person's
+     * device it signed in as, given as the workspace's owner (`ownerDevice`), and no other.
+     */
+    connected: (owner: number, generation: number, value: unknown, ownerDevice?: string): boolean => {
       const previous = windows.get(owner)
       if (!accepting || previous === undefined || previous.generation !== generation || previous.state.current.kind === 'local')
         return false
       const identity = Schema.decodeUnknownSync(ClientIdentity)(value)
+      const { workspace } = previous.state.current
       if (
-        identity.workspaceId !== previous.state.current.workspace.workspaceId ||
-        identity.role !== 'socket' ||
-        (previous.state.current.workspace.https !== undefined && identity.deviceId !== previous.state.current.workspace.https.deviceId)
+        identity.workspaceId !== workspace.workspaceId ||
+        (identity.role === 'paired_device'
+          ? workspace.ssh === undefined || ownerDevice === undefined || identity.deviceId !== ownerDevice
+          : identity.role !== 'socket') ||
+        (workspace.https !== undefined && identity.deviceId !== workspace.https.deviceId)
       )
         throw new Error(words.main.app.workspaces.unexpectedIdentity)
       update(owner, { current: previous.state.current, connection: 'connected', identity }, generation)

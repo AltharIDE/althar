@@ -1,9 +1,9 @@
 # The desktop app
 
 This covers what the window does and why: how it reads, the first launch, how
-a thread reads, what opens beside a conversation, dictation, themes, the
-window's frame and motion. The look itself (colours, spacing, copy, motion's
-feel) is in [DESIGN.md](../../DESIGN.md) and
+a thread reads, what opens beside a conversation, dictation, the system's
+permissions, themes, the window's frame and motion. The look itself (colours,
+spacing, copy, motion's feel) is in [DESIGN.md](../../DESIGN.md) and
 [packages/ui/ARCHITECTURE.md](../../packages/ui/ARCHITECTURE.md). How the
 window, the main process and the runtime fit together is in
 [02, the desktop runtime](../architecture/02-desktop-runtime.md).
@@ -463,7 +463,8 @@ words, not in place of them.
 - **The bar:** back, forward, reload, the address (with a shield that opens
   the page's session facts), Viewport, Comment, Open in your browser, Open as
   a tab, Close. One quiet line under it says when something was refused,
-  sent out or asked for, with the one action that helps.
+  sent out or asked for, or that the page's run stopped, with what helps
+  ([A run that stopped](folders-and-runs.md#where-runs-show)).
 
 ### What a page may do
 
@@ -802,6 +803,38 @@ code. The only thing dictation fetches is its model.
 Hosted transcription would be better on accents and noise, but speech would
 leave the machine. Windows on Arm has no build yet.
 
+## The system's permissions
+
+Althar uses two of the system's permissions: to show notifications, and the
+microphone, for dictation. If either is off, what needs it never arrives and
+nothing says why, so each is one quiet line in Settings, in the section it
+matters to: there is no page of permissions (DEV-142). Accessibility, screen
+recording and full disk access aren't among them.
+
+- **Notifications › Permission.** Neither macOS nor Windows lets an app read
+  whether its notifications are allowed, and Electron has no way to ask, so
+  Althar hears it from each notification it sends (`main/attention/notify.ts`):
+  one the system turns away (Electron's `failed`) means they're off; on a Mac,
+  one shown means they're on, since macOS fails every notification it won't
+  allow; Windows may fail one after showing it, so there one shown claims
+  nothing. Until the first, the line says the system hasn't said, and claims
+  nothing. Send a test shows a notification now, with the person's sound,
+  though the window is in front; the button says Send another at once, and the
+  line follows what the system did with it. Open System Settings (Open
+  Settings on Windows) is beside it unless they're on; opening it forgets what
+  was heard, since the person may change it there, until the next
+  notification.
+- **Dictation › Permission.** The microphone's, as the system says it (macOS
+  and Windows), read again as the window comes back to the front, as from
+  System Settings; Open System Settings beside it where it's off.
+- **Linux shows neither.** It has no such setting to read or to open.
+
+The Mac's notification settings could be read from its own preferences file
+(`com.apple.ncprefs`), but that file is undocumented and changes between
+versions, so Althar doesn't claim what it says. A native check of
+`UNUserNotificationCenter`'s settings would know before a notification is
+sent, and is the way to a line that does.
+
 ## Light and dark
 
 Settings › Appearance offers Light, Dark and Match the system, worded for each
@@ -1047,6 +1080,17 @@ Home.
   back; one on a workspace's thread, that workspace's. A second launch of Althar brings
   forward the window as it is, on whichever workspace it's on.
 
+## A WSL distro is a workspace
+
+On Windows, people keep their code in a Linux distro under WSL. Run from Windows, through `\\wsl.localhost\…`, its git, tasks and terminals cross a file share many times slower than the distro's own disk, and its tools are the wrong ones. VS Code solves this by running a server of its own inside the distro. Althar has that shape already: a workspace is a runtime on another machine, opened in a window of its own. So a distro is a workspace, set up and connected through wsl.exe rather than OpenSSH. Its runtime runs in Linux, beside the code, and the window is Windows' own. Of four directions prototyped from the app's code (a way to connect, a distro offered in the bar, the folder saying where it is, and a distro offered on the first screen), the person picked two together: a way to connect, and the folder saying where it is.
+
+- **WSL is a way to connect, and the easiest where it can be.** On a PC, Connect a workspace offers WSL first, tagged Easiest when a distro can be a workspace, and chosen until the person chooses otherwise. Its form lists the distros, with WSL's default picked. A stopped distro says it will be started, a distro on WSL 1 shows the command that moves it to WSL 2, and a distro that's a workspace already can't be picked. Setting it up runs the steps a server's setup runs, with the distro's own words. Done, Open takes the window to the distro's. Where WSL has no distro, or isn't installed, the form gives the command that installs it, and Look again.
+- **The folder says where it is.** A folder picked or dropped on New project that is in a distro (`\\wsl.localhost\<distro>\…`, or `\\wsl$\…`) says "Make it a project in <distro>". The offer sets the distro up in its place, or opens it if it's a workspace already, and the distro's window opens on New project with that folder picked. "Keep it on this PC" takes the folder through the file share as before, because a WSL folder could already be a project here, and taking that away would break it.
+- **Althar does what a server's administrator would.** WSL gives root without a password, so the person isn't asked to run commands by hand. A distro whose default user is root gets a user of Althar's own, `althar`, as a server's root login does. A distro without systemd shows Turn on systemd, which writes `/etc/wsl.conf` and restarts the distro. Althar does that only when the person presses it, because restarting stops what runs there.
+- **The host is fetched in the distro, not shipped in the installer.** The distro downloads the signed release, as a server does. Where it can't, the desktop fetches it, checks it and copies it in through `/mnt` without asking. Bundling the host would have made every Windows download larger for the few people with WSL. It would also have tied the distro's host to the app's version, which updates separately everywhere else.
+- **It runs while Althar is open.** WSL stops a distro soon after its last process ends, and the workspace's tasks with it. Althar keeps each distro with a workspace running while it's open. It starts a distro only when the person does something there.
+- **It is saved apart.** A WSL workspace is kept under its own key in homes.json, so a release that knows none passes it by rather than refusing the file.
+
 ## A link drafts a task
 
 A link can open Althar on a project with a task written in its composer, waiting for the person to send it: from an issue, a README, a chat or a script, `althar://new?project=acme/api&text=Fix%20the%20flaky%20checkout%20test`. It is the phone app's scheme and shape, but the phone doesn't follow all of it yet: its `/new` screen reads only `project`, and only as an id, so a link by id opens its new task on that project, while the link's words, and a project named by its repository, wait for the phone to read the link with `draftLinkIn` and ask `FindProjects` as the desktop does.
@@ -1077,3 +1121,4 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 11 Dec 2026: the workspace asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back workspace, the chat's title and its options ([The workspace](#the-workspace)).
 - 14 Dec 2026: a task's diff is measured since the person looked, or since a round, as well as since its base, from the files each turn of its lead keeps ([A diff since you looked](#a-diff-since-you-looked), DEV-332).
 - 16 Dec 2026: PDF, Word, Excel and PowerPoint files, notebooks, film, sound, and SVG, AVIF and HEIC pictures show in Althar, the same wherever one opens, with before and after in Changes; a CSV or TSV shows as a table in those places too, and a spreadsheet is no longer a file like any other ([Files show as what they are](#files-show-as-what-they-are)).
+- 19 Dec 2026: Settings › Notifications says whether the system shows Althar's notifications, as far as a notification has said, with a test and the way to the system's settings; the microphone's permission under Dictation is read again as the window comes back; Linux, which has neither, shows no line for either ([The system's permissions](#the-systems-permissions), DEV-142).

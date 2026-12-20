@@ -17,9 +17,9 @@ interface ComposerText {
   stop: string
   /** The host's shortcut for stopping, shown in the button's tooltip. */
   stopKey: string
-  /** Sends while the agent works, instead of queueing: it stops at a safe point and carries on with both. */
+  /** Sends while the agent works, instead of queueing: it reads it at its next step, or stops at a safe point, and carries on with both. */
   sendNow: string
-  /** What Send now does, in its tooltip. */
+  /** What Send now does, in its tooltip: the lead takes it in as it goes, where its agent steers, or stops and reads it. */
   sendNowNote: string
   /** What Queue does, in its tooltip, while Enter sends now instead. */
   queueNote: string
@@ -76,7 +76,7 @@ const composerBox = (keys: { stop: string; sendNow: string }): ComposerText => (
   stop: 'Interrupt the lead',
   stopKey: keys.stop,
   sendNow: 'Send now',
-  sendNowNote: 'Interrupts the lead',
+  sendNowNote: 'The lead reads it at its next step',
   queueNote: 'Waits for the lead to finish',
   sendNowKey: keys.sendNow,
   newlineNote: 'Shift+Enter for a new line',

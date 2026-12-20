@@ -144,28 +144,32 @@ describe('the app’s preferences kept in the profile', () => {
   })
 })
 
-/** A power source as Electron's, with the holds it gives counted. */
+/** A power source as Electron's, with the holds it gives counted, and what the system says of the last one, as the portal says it. */
 const power = (battery = false) => {
   let onBattery = battery
   let next = 1
   const held = new Set<number>()
+  const says: Array<(holds: boolean, why?: string) => void> = []
   return {
     power: {
-      hold: vi.fn(() => {
-        held.add(next)
-        return next++
+      hold: vi.fn((said: (holds: boolean, why?: string) => void) => {
+        const id = next++
+        held.add(id)
+        says.push(said)
+        return () => void held.delete(id)
       }),
-      release: vi.fn((id: number) => void held.delete(id)),
       onBattery: vi.fn(() => onBattery),
     },
     held,
+    /** What the system says of the last hold asked for. */
+    say: (holds: boolean) => says.at(-1)?.(holds, holds ? undefined : 'No portal'),
     unplug: (now: boolean) => {
       onBattery = now
     },
   }
 }
 
-describe('keeping the Mac awake', () => {
+describe('keeping this computer awake', () => {
   it('holds while work runs and the person wants it, once, and lets go when nothing runs', () => {
     const { power: source, held } = power()
     const awake = keepingAwake(source)
@@ -213,6 +217,59 @@ describe('keeping the Mac awake', () => {
     awake.wants({ keepAwake: true, awakeOnBattery: false })
     awake.powerChanged()
     expect(source.onBattery).not.toHaveBeenCalled()
+  })
+
+  it('says once when the system refuses, lets the hold go, asks again only once it is wanted anew, and says once when one holds', () => {
+    const { power: source, held, say } = power()
+    const told = vi.fn()
+    const awake = keepingAwake(source, told)
+    awake.wants({ keepAwake: true, awakeOnBattery: false })
+    awake.working(true)
+    say(false)
+    expect(told).toHaveBeenCalledExactlyOnceWith(true, 'No portal')
+    expect(held.size).toBe(0)
+    expect(awake.holding()).toBe(false)
+    expect(awake.refused()).toBe(true)
+    // The minute's look at the power source, and work still running, don't ask again.
+    awake.powerChanged()
+    awake.working(true)
+    expect(source.hold).toHaveBeenCalledOnce()
+    // Work starting anew does; refused again, nothing more is said.
+    awake.working(false)
+    awake.working(true)
+    expect(source.hold).toHaveBeenCalledTimes(2)
+    say(false)
+    expect(told).toHaveBeenCalledOnce()
+    // So does the switch turned off and on again.
+    awake.wants({ keepAwake: false, awakeOnBattery: false })
+    awake.wants({ keepAwake: true, awakeOnBattery: false })
+    expect(source.hold).toHaveBeenCalledTimes(3)
+    say(true)
+    expect(told).toHaveBeenLastCalledWith(false, undefined)
+    expect(told).toHaveBeenCalledTimes(2)
+    expect(awake.holding()).toBe(true)
+    expect(awake.refused()).toBe(false)
+  })
+
+  it('refused after it held, lets go and says so; what a hold let go says is not heard', () => {
+    const { power: source, held, say } = power()
+    const told = vi.fn()
+    const awake = keepingAwake(source, told)
+    awake.wants({ keepAwake: true, awakeOnBattery: false })
+    awake.working(true)
+    say(true)
+    expect(told).not.toHaveBeenCalled()
+    say(false)
+    expect(told).toHaveBeenCalledExactlyOnceWith(true, 'No portal')
+    expect(held.size).toBe(0)
+    // Held again as work starts anew, and let go as it stops: its word, late, changes nothing.
+    awake.working(false)
+    awake.working(true)
+    expect(source.hold).toHaveBeenCalledTimes(2)
+    awake.working(false)
+    say(true)
+    expect(awake.refused()).toBe(true)
+    expect(told).toHaveBeenCalledOnce()
   })
 })
 

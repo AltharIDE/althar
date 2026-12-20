@@ -9,7 +9,15 @@ import type { PageKey, PageLine, PageState, Pointed } from '../../../../src/main
 import type { DictationHost, Host, PagesHost } from '../../../../src/renderer/data/Services'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { coveredNow } from '../../../../src/renderer/features/browser/cover'
-import { type PageOpener, PageOpenerProvider, useOpener } from '../../../../src/renderer/features/browser/opener'
+import {
+  type ConversationRuns,
+  type PageOpener,
+  PageOpenerProvider,
+  runAtOf,
+  spotOn,
+  useOpener,
+} from '../../../../src/renderer/features/browser/opener'
+import type { RunContent } from '../../../../src/renderer/shared/thread/thread'
 import { forgetPages, pages, storedFrom, usePage } from '../../../../src/renderer/features/browser/pages'
 import { pageRoute } from '../../../../src/renderer/features/browser/route'
 import { rootRoute } from '../../../../src/renderer/root'
@@ -314,7 +322,7 @@ describe('a run on a worker the page shows', () => {
 
   it('says the run stopped once it is gone from the project’s runs, and runs it again with its card in the conversation', async () => {
     const fake = fakePages()
-    const again = vi.fn(() => true)
+    const again = vi.fn(async () => true)
     besideRuns(fake.host, [], { again })
     fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: kept, line: { kind: 'failed', host: '127.0.0.1:52011' } }))
     // Once the project's runs are read, it says the run stopped rather than that the page didn't answer.
@@ -366,6 +374,239 @@ describe('a run on a worker the page shows', () => {
         runnableId: 'run_1',
       }),
     )
+  })
+})
+
+describe('a run on this computer the page shows, once it stopped (DEV-190)', () => {
+  const PROJECT_ID = `proj_${'b2'.repeat(16)}`
+  const RUN = `proc_${'c3'.repeat(16)}`
+  const NEXT = `proc_${'e5'.repeat(16)}`
+  const launchOf = (id: string, over: Partial<Launch> = {}): Launch => ({
+    id,
+    taskId: OWNER,
+    runnableId: 'run_lab',
+    where: 'Refunds prototype',
+    command: 'bunx vite scratch/lab',
+    url: 'http://localhost:5173/',
+    startedAt: '2026-12-02T21:00:00Z',
+    ended: null,
+    ...over,
+  })
+  /** The run's card in the task's thread, as Althar's restart left it: stopped. */
+  const card: RunContent = {
+    launchId: RUN,
+    taskId: OWNER,
+    runnableId: 'run_lab',
+    name: 'Lab',
+    where: 'Refunds prototype',
+    command: 'bunx vite scratch/lab',
+    url: 'http://localhost:5173/',
+    startedAt: '2026-12-02T21:00:00Z',
+    ended: { at: '2026-12-02T23:00:00Z', code: null, stopped: true, last: null },
+  }
+  const known = { id: RUN, projectId: PROJECT_ID, shown: null, taskId: OWNER, runnableId: 'run_lab' }
+  const runsOf = (over: Partial<ConversationRuns> = {}): ConversationRuns => ({
+    launches: [],
+    again: vi.fn(async () => true),
+    projectId: PROJECT_ID,
+    cards: [card],
+    ...over,
+  })
+  /** The page beside the task's conversation, whose opener knows its runs as the task does. */
+  const beside = (pagesHost: PagesHost, launches: ReadonlyArray<Launch>, runs: ConversationRuns = runsOf()) => {
+    const fake = fakeClient({ listLaunches: vi.fn(async () => launches) })
+    const host = fakeHost({ pages: pagesHost })
+    const Shown = () => {
+      const opener = useOpener(OWNER, undefined, runs)
+      return (
+        <PageOpenerProvider value={opener}>
+          <PageView owner={OWNER} kind="task" draft={DRAFT} where="beside" onDock={vi.fn()} />
+        </PageOpenerProvider>
+      )
+    }
+    render(
+      <ServicesProvider value={servicesFor(fake.client, host)}>
+        <Shown />
+      </ServicesProvider>,
+    )
+    return fake
+  }
+  afterEach(() => forgetPages())
+
+  it('is known by the port its card says it answered at, a live run there first, never a branch’s', () => {
+    const runs = runsOf()
+    expect(runAtOf('http://localhost:5173/lab?direction=b#c', runs)).toEqual(known)
+    expect(runAtOf('http://127.0.0.1:5173/', runs)).toEqual(known)
+    expect(runAtOf('http://localhost:6006/', runs)).toBeUndefined()
+    expect(runAtOf('https://example.com:5173/', runs)).toBeUndefined()
+    expect(runAtOf('http://localhost:5173/', { ...runs, projectId: undefined })).toBeUndefined()
+    expect(
+      runAtOf('http://localhost:5173/', { ...runs, cards: [{ ...card, ref: { kind: 'branch', which: 'feature/x' } }] }),
+    ).toBeUndefined()
+    // Run again since, it is the one running there now.
+    const running = runsOf({ launches: [launchOf(NEXT, { runnableId: 'run_other' })] })
+    expect(runAtOf('http://localhost:5173/', running)).toEqual({ ...known, id: NEXT, runnableId: 'run_other' })
+  })
+
+  it('goes back where the page was, on the new run’s address, but a worker’s, which says its own', () => {
+    expect(spotOn('http://localhost:5173/lab?direction=b#c', 'http://localhost:5174/')).toBe('http://localhost:5174/lab?direction=b#c')
+    expect(spotOn('chrome-error://chromewebdata/', 'http://localhost:5173/')).toBe('http://localhost:5173/')
+    const tunnel = workerPreviewAddress(PROJECT_ID, NEXT)
+    expect(spotOn('http://127.0.0.1:52011/refunds', tunnel)).toBe(tunnel)
+  })
+
+  it('says it stopped, by where it answered, and shows it starting from the press of Run again, then goes on to it where it was', async () => {
+    const fake = fakePages()
+    const runs = runsOf()
+    const client = beside(fake.host, [], runs)
+    fake.say(stateOf({ address: 'http://localhost:5173/lab?direction=b', line: { kind: 'failed', host: 'localhost:5173' } }))
+    // Once the project's runs are read, it says the run stopped rather than that the page didn't answer.
+    await screen.findByText('This run has stopped, so localhost:5173 doesn’t answer.')
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Run again' }))
+    // At once, before the run says where it answers.
+    expect(screen.getByRole('status').textContent).toContain('Starting the run again…')
+    expect(runs.again).toHaveBeenCalledWith(known)
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [launchOf(NEXT, { url: null })] }))
+    expect(fake.host.open).not.toHaveBeenCalled()
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [launchOf(NEXT, { url: 'http://localhost:5174/' })] }))
+    await waitFor(() =>
+      expect(fake.host.open).toHaveBeenCalledWith(OWNER, 'http://localhost:5174/lab?direction=b', {
+        id: NEXT,
+        shown: null,
+        taskId: OWNER,
+        runnableId: 'run_lab',
+      }),
+    )
+    expect(pages.restartOf(OWNER)).toBeNull()
+  })
+
+  it('says it didn’t start where it ended first, and asks the lead to, in the person’s words', async () => {
+    const fake = fakePages()
+    const ask = vi.fn()
+    const runs = runsOf({ ask })
+    const before = launchOf(`proc_${'a0'.repeat(16)}`, { ended: { at: '2026-12-02T22:00:00Z', code: 1 } })
+    const client = beside(fake.host, [before], runs)
+    fake.say(stateOf({ address: 'http://localhost:5173/lab', line: { kind: 'failed', host: 'localhost:5173' } }))
+    await screen.findByText('This run has stopped, so localhost:5173 doesn’t answer.')
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Run again' }))
+    // What had ended before it was asked for again is not what didn't start.
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [before] }))
+    expect(screen.getByRole('status').textContent).toContain('Starting the run again…')
+    act(() =>
+      client.emit({
+        _tag: 'Launches',
+        projectId: PROJECT_ID,
+        launches: [launchOf(NEXT, { url: null, ended: { at: '2026-12-02T23:01:00Z', code: 1 } })],
+      }),
+    )
+    const failed = await screen.findByText('The run didn’t start again.')
+    await userEvent.click(within(failed.closest('output') as HTMLElement).getByRole('button', { name: 'Ask the lead to start it' }))
+    expect(ask).toHaveBeenCalledWith('The page at localhost:5173 has stopped. Start it again and send me its link.')
+    expect(pages.restartOf(OWNER)).toBeNull()
+  })
+
+  it('says it didn’t start where it was refused, and runs it again from there where there is no lead to ask', async () => {
+    const fake = fakePages()
+    const again = vi.fn(async () => false)
+    beside(fake.host, [], runsOf({ again }))
+    fake.say(stateOf({ address: 'http://localhost:5173/lab', line: { kind: 'failed', host: 'localhost:5173' } }))
+    await screen.findByText('This run has stopped, so localhost:5173 doesn’t answer.')
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Run again' }))
+    await screen.findByText('The run didn’t start again.')
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Run again' }))
+    expect(again).toHaveBeenCalledTimes(2)
+    // Let be, it goes, and the run says it stopped again.
+    await screen.findByText('The run didn’t start again.')
+    await userEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Dismiss' }))
+    expect(await screen.findByText('This run has stopped, so localhost:5173 doesn’t answer.')).toBeTruthy()
+  })
+
+  it('says nothing of a run that is up', async () => {
+    const fake = fakePages()
+    beside(fake.host, [launchOf(RUN)])
+    fake.say(stateOf({ address: 'http://localhost:5173/lab' }))
+    await act(async () => {})
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('says nothing of one that stopped where its page answers, as something else at its port since', async () => {
+    const fake = fakePages()
+    const client = beside(fake.host, [])
+    fake.say(stateOf({ address: 'http://localhost:5173/lab' }))
+    await waitFor(() => expect(client.client.listLaunches).toHaveBeenCalled())
+    await act(async () => {})
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('offers only Reload where the run at its port is up but the page didn’t answer yet', async () => {
+    const fake = fakePages()
+    beside(fake.host, [launchOf(RUN)], runsOf({ ask: vi.fn() }))
+    fake.say(stateOf({ address: 'http://localhost:5173/lab', line: { kind: 'failed', host: 'localhost:5173' } }))
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('localhost:5173 didn’t answer.')
+    expect(within(status).getByRole('button', { name: 'Reload' })).toBeTruthy()
+    expect(within(status).queryByRole('button', { name: 'Ask the lead to start it' })).toBeNull()
+  })
+
+  it('offers to ask the lead to start a page on this computer that no run of the task answered at, beside Reload', async () => {
+    const fake = fakePages()
+    const ask = vi.fn()
+    beside(fake.host, [], runsOf({ ask, cards: [] }))
+    fake.say(stateOf({ address: 'http://localhost:3000/', line: { kind: 'failed', host: 'localhost:3000' } }))
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('localhost:3000 didn’t answer.')
+    await userEvent.click(within(status).getByRole('button', { name: 'Reload' }))
+    expect(fake.host.move).toHaveBeenCalledWith(OWNER, 'reload')
+    await userEvent.click(within(status).getByRole('button', { name: 'Ask the lead to start it' }))
+    expect(ask).toHaveBeenCalledWith('The page at localhost:3000 has stopped. Start it again and send me its link.')
+  })
+
+  it('offers no lead for a page on the web that didn’t answer', async () => {
+    const fake = fakePages()
+    beside(fake.host, [], runsOf({ ask: vi.fn() }))
+    fake.say(stateOf({ address: 'https://example.com/', line: { kind: 'failed', host: 'example.com' } }))
+    const status = await screen.findByRole('status')
+    expect(within(status).queryByRole('button', { name: 'Ask the lead to start it' })).toBeNull()
+  })
+
+  it('comes back from a link to it in one press: beside the conversation, started again where it ran', async () => {
+    const fake = fakePages()
+    const onShow = vi.fn()
+    const runs = runsOf()
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ServicesProvider value={servicesFor(fakeClient().client, fakeHost({ pages: fake.host }))}>{children}</ServicesProvider>
+    )
+    const { result } = renderHook(() => useOpener(OWNER, onShow, runs), { wrapper })
+    act(() => result.current.link('http://localhost:5173/lab?direction=c'))
+    expect(pages.where(OWNER)).toBe('beside')
+    expect(onShow).toHaveBeenCalled()
+    expect(fake.host.open).toHaveBeenCalledWith(OWNER, 'http://localhost:5173/lab?direction=c', {
+      id: RUN,
+      shown: null,
+      taskId: OWNER,
+      runnableId: 'run_lab',
+    })
+    expect(runs.again).toHaveBeenCalledWith(known)
+    expect(pages.restartOf(OWNER)).toEqual({ run: known, at: 'http://localhost:5173/lab?direction=c', before: [], failed: false })
+    // A link to a run that is up opens as any link does; one to no run of it too.
+    const up = runsOf({ launches: [launchOf(RUN)] })
+    const { result: live } = renderHook(() => useOpener(OWNER, onShow, up), { wrapper })
+    act(() => live.current.link('http://localhost:5173/lab'))
+    expect(up.again).not.toHaveBeenCalled()
+    act(() => live.current.link('http://localhost:3000/'))
+    expect(fake.host.open).toHaveBeenLastCalledWith(OWNER, 'http://localhost:3000/')
+  })
+
+  it('runs one that isn’t the conversation’s itself, with no card, where its link stopped', async () => {
+    const fake = fakePages()
+    const client = fakeClient()
+    const runs = runsOf({ again: vi.fn(() => null) })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ServicesProvider value={servicesFor(client.client, fakeHost({ pages: fake.host }))}>{children}</ServicesProvider>
+    )
+    const { result } = renderHook(() => useOpener(OWNER, undefined, runs), { wrapper })
+    act(() => result.current.link('http://localhost:5173/'))
+    expect(client.client.runProject).toHaveBeenCalledWith({ projectId: PROJECT_ID, taskId: OWNER, threadId: null, runnableId: 'run_lab' })
   })
 })
 
@@ -638,7 +879,7 @@ describe('where an address from a conversation opens', () => {
       startedAt: '2026-12-02T21:00:00Z',
       ended: null,
     }
-    const again = vi.fn(() => true)
+    const again = vi.fn(async () => true)
     const { result } = renderHook(() => useOpener(OWNER, undefined, { launches: [launch], again }), {
       wrapper: wrapper(fakeHost({ pages: fake.host })),
     })

@@ -732,8 +732,16 @@ describe('an aside opened with +', () => {
           steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
           chat: true,
         })
-        yield* until(store(sqlOf((sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${aside.id}`)), (rows) =>
-          rows.some((row) => row.state === 'succeeded'),
+        // Its run succeeded as its lead reported, in its turn; and that turn ended, or Done lets go of an aside at work.
+        yield* until(
+          store(
+            sqlOf(
+              (sql) => sql<{ run: string | null; working: number }>`
+                SELECT (SELECT state FROM runs WHERE task_id = ${aside.id}) AS run,
+                  (SELECT count(*) FROM turn_deliveries WHERE thread_id = ${aside.threadId} AND state IN ('pending', 'delivered')) AS working`,
+            ),
+          ),
+          ([row]) => row?.run === 'succeeded' && row.working === 0,
         )
         // And its lead's turn over, its files kept as it ended: Done on one still at work clears it instead.
         yield* until(

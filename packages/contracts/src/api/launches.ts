@@ -70,13 +70,17 @@ const TerminalSize = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 2_
 export const LaunchesApi = RpcGroup.make(
   /** What a command a thread's session left running has printed so far, while its session lives. */
   call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText, { socket: true }),
-  /** The editors on this device a task's files open in, by the name people know them. */
-  call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+  /**
+   * The editors on this device a task's files open in, by the name people know them. This computer's, as opening in one
+   * is, so only a window on it (`here`): a window on another computer opens a task's files in its own (`PlaceInTask`).
+   */
+  call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })), { here: true }),
   /** Opens a task's folder in an editor, at one of its files and a line where given; whether it could. The path is the task's, as its changes list it. */
   command(
     'OpenInEditor',
     { taskId: Schema.String, editor: Schema.String, path: Schema.optional(Schema.String), line: Schema.optional(Schema.Number) },
     Schema.Boolean,
+    { here: true },
   ),
   /**
    * Opens a file a thread's agent named in an editor, at a line where given,
@@ -88,6 +92,7 @@ export const LaunchesApi = RpcGroup.make(
     'OpenCode',
     { threadId: Schema.String, editor: Schema.String, path: Schema.String, line: Schema.optional(CodeLine) },
     Schema.Boolean,
+    { here: true },
   ),
   /**
    * Where OpenInEditor would open a task's folder, and one of its files where a path is given, without opening it: for a

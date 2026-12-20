@@ -1,10 +1,12 @@
 import type { ApiError, NewServer, PortLike } from '@althar/contracts'
 import type { LocalApiEndpoint, RelayLink } from '@althar/transport-node'
+import { Database, Ledger } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
 import { listenLocalApi, type LocalApiOptions } from './api/clients/apiSocket'
+import { enrollOwner as enrollOwnerOn } from './api/clients/identities'
 import { Connectivity } from './connections/connectivity'
 import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
@@ -24,6 +26,7 @@ import {
   storeSize,
 } from './read/host/hostReads'
 import { Instance } from './store/instance/instance'
+import { WebCrypto } from './store/instance/config'
 import { MachineLoad } from './read/usage/machineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './api/clients/networkApi'
 import { type OpenedProject, Projects } from './workspace/projects/projects'
@@ -192,3 +195,19 @@ export const startHost = (options: HostOptions) =>
     }
     return host
   })
+
+/**
+ * Enrolls the person's window as the workspace's owner, by its key, with no runtime started (`enrollOwner` in
+ * `api/clients/identities.ts`): its store opened as a launch opens it, so a workspace whose service has it open, or an
+ * update holds, refuses it (`DatabaseInUse`, `DatabaseInMaintenance`). Its device, and whether it is new.
+ */
+export const enrollOwner = (
+  store: { readonly filename: string; readonly backups: string },
+  owner: { readonly name: string; readonly publicKey: string },
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(Ledger.layer.pipe(Layer.provideMerge(Database.layer(store)), Layer.provideMerge(WebCrypto)))
+      return yield* enrollOwnerOn(owner).pipe(Effect.provideContext(context))
+    }),
+  )

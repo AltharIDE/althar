@@ -28,15 +28,17 @@ describe('each agent’s strategy', () => {
           ...(strategy.usualOnDevice === undefined ? {} : { usualOnDevice: strategy.usualOnDevice }),
           ...(strategy.signInHost === undefined ? {} : { signInHost: strategy.signInHost }),
           ...(strategy.sessionLog === undefined ? {} : { sessionLog: true }),
+          ...(strategy.steers === undefined ? {} : { steers: true }),
         },
       ]),
     )
     const plain = { compacts: false, usage: 'plan' } as const
     assert.deepStrictEqual(facts, {
-      // Compacts on Althar's word; its sessions say their windows; Anthropic's alone; ccam's folders; its usual account
-      // in the profile in a Flatpak.
+      // Compacts on Althar's word; steers a turn it is in; its sessions say their windows; Anthropic's alone; ccam's
+      // folders; its usual account in the profile in a Flatpak.
       'claude-code': {
         compacts: true,
+        steers: true,
         usage: 'sessions',
         maker: 'Anthropic',
         plan: 'Claude',

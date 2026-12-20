@@ -3,8 +3,10 @@
 //! A checkpoint is the patch of the files the agent changed and hasn't committed, its new commits as a bundle and,
 //! where asked, the patch of what it staged. Each is written to a file in the checkpoint's scratch folder and sent from
 //! there, never held whole in memory. A home that says it takes large checkpoints (`takes_large_checkpoints` in its
-//! hello) takes each up to the protocol's 4 GiB, through its own disk; an older one takes a 16 MiB patch and 64 MiB of
-//! commits, and a checkpoint larger than that says so, and stays on the worker.
+//! hello) takes each up to the protocol's 4 GiB, through its own disk, a frame at a time; an older one takes a 16 MiB
+//! patch and 64 MiB of commits. Neither counts what the home holds already (agent_workspace.rs, `HomeHolds`): a merge of
+//! main brings home the merge alone. A checkpoint larger than its home takes says so, with its size, the limit and what
+//! the person can do instead, and stays on the worker.
 
 use std::{
     fs::File,
@@ -54,15 +56,17 @@ impl CheckpointLimits {
             what.words(),
             size_words(size)
         );
+        // What the person can do while they stay here: the work is on the worker, whole, and goes from there.
+        let instead = "Push the task’s branch from the worker, or move the task from what its last turn brought back.";
         let message = if self.large {
             format!(
-                "{said}a checkpoint carries at most {} of them at once. {} The changes stay on the worker.",
+                "{said}a checkpoint carries at most {} of them, so they stay on the worker. {instead} {}",
                 size_words(limit),
                 what.advice()
             )
         } else {
             format!(
-                "{said}this home takes at most {} of them at once. Update Althar on the home: it then takes up to 4 GB. The changes stay on the worker.",
+                "{said}this home takes at most {} of them at once, so they stay on the worker. {instead} A home on a later Althar takes up to 4 GB.",
                 size_words(limit)
             )
         };
@@ -195,7 +199,7 @@ mod tests {
         assert_eq!(refused.kind(), io::ErrorKind::FileTooLarge);
         assert_eq!(
             refused.to_string(),
-            "The worker’s new commits come to 210 MB; this home takes at most 64 MB of them at once. Update Althar on the home: it then takes up to 4 GB. The changes stay on the worker."
+            "The worker’s new commits come to 210 MB; this home takes at most 64 MB of them at once, so they stay on the worker. Push the task’s branch from the worker, or move the task from what its last turn brought back. A home on a later Althar takes up to 4 GB."
         );
         assert!(older.check(Part::Patch, 17 * MIB).is_err());
         let newer = CheckpointLimits::of(true);
@@ -204,9 +208,10 @@ mod tests {
         let past = newer
             .check(Part::Patch, 5 * 1024 * MIB)
             .expect_err("more than the protocol carries");
-        assert!(past.to_string().starts_with(
-            "The worker’s uncommitted changes come to 5 GB; a checkpoint carries at most 4 GB"
-        ));
+        assert_eq!(
+            past.to_string(),
+            "The worker’s uncommitted changes come to 5 GB; a checkpoint carries at most 4 GB of them, so they stay on the worker. Push the task’s branch from the worker, or move the task from what its last turn brought back. Ask its agent to ignore or remove the large files it made."
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
+import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../thread/Canvas/canvas'
@@ -278,6 +279,10 @@ export type ArtifactsProps = RootProps<
     onFilter?: (filter: ArtifactsFilter) => void
     /** The artifact open, drawn by the host: it takes the view. */
     open?: ReactNode
+    /** The read hasn't answered yet: with none to show, placeholders show, rather than the empty state. */
+    loading?: boolean
+    /** A read gave no answer (it failed): with none to show, neither placeholders nor the empty state, which would say there are none. */
+    unanswered?: boolean
     error?: string
     headingLevel?: HeadingLevel
     text?: Partial<ArtifactsText>
@@ -296,6 +301,8 @@ export function Artifacts({
   filter: givenFilter,
   onFilter,
   open,
+  loading = false,
+  unanswered = false,
   error,
   headingLevel = 1,
   text,
@@ -468,7 +475,13 @@ export function Artifacts({
           )}
         </header>
         {error !== undefined && <p className={s.error}>{error}</p>}
-        {none ? (
+        {none && loading ? (
+          <div className={s.cards} aria-hidden="true" data-testid="artifacts-loading">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} shape="sheet" height={200} />
+            ))}
+          </div>
+        ) : none && unanswered ? null : none ? (
           <div className={s.empty}>
             <div className={s.wall} aria-hidden="true">
               {WALL.map((Drawing, i) => (

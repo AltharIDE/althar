@@ -189,7 +189,10 @@ export const ErrorCode = OpenUnion(
     }),
     /** A call the client's workspace doesn't have, being of an older release: refused by the client before it went. */
     Schema.Struct({ _tag: Schema.Literal('WorkspaceLacks'), call: Schema.String }),
-    /** A call a window on another computer doesn't make on its workspace: refused by the window before it went. */
+    /**
+     * A call a window on another computer doesn't make on its workspace: refused by the window before it went, or, where
+     * the window is the person's paired one, by the workspace, for a call that is its computer's own (`here`).
+     */
     Schema.Struct({ _tag: Schema.Literal('WorkspaceKeeps'), call: Schema.String }),
     /**
      * A call that needs the person's own window: one a socket may not make (`socket`), or a tracker a socket set up,

@@ -32,6 +32,7 @@ import {
   codeWords,
   GOAL_LENGTH,
   goalCommand,
+  isLocalAddress,
   type AttentionRequest,
   type ChangeSummary,
   type ProjectWorker,
@@ -159,7 +160,7 @@ import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
 import { chooseFace, chosenFaces } from './chosenFaces'
 import type { PageRun } from '../../../main/browser/page'
-import { PageOpenerProvider, useOpener } from '../browser/opener'
+import { PageOpenerProvider, runCardsOf, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
@@ -749,14 +750,25 @@ export function TaskView({
   // A run's page beside it says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
   // Its own run again, its card in this thread; another task's runs from the page itself.
-  const runAgain = useCallback(
-    (run: PageRun) => run.taskId === taskId && void runProject(run.runnableId) === undefined,
-    [runProject, taskId],
-  )
+  const runAgain = useCallback((run: PageRun) => (run.taskId === taskId ? runProject(run.runnableId) : null), [runProject, taskId])
+  // A link to its run that stopped, as its prototype's once Althar restarted, brings the run back (DEV-190); where Althar
+  // can't run its page again, the page asks its lead to, in the person's words.
   const taskLaunches = model.snapshot?.task.launches
+  const projectId = model.snapshot?.project.id
+  const threadItems = model.snapshot?.items
+  const runCards = useMemo(() => (threadItems === undefined ? undefined : runCardsOf(threadItems)), [threadItems])
+  // Sent as the composer sends: to the lead on it, else starting the one it would start; read as it is pressed.
+  const toLead = useRef<(words: string) => void>(() => undefined)
+  useLayoutEffect(() => {
+    toLead.current = (words) => void model.send(words, onThread?.held === true ? undefined : (chosen ?? undefined))
+  })
+  const askLead = useCallback((words: string) => toLead.current(words), [])
   const pageRuns = useMemo(
-    () => (taskLaunches === undefined ? undefined : { launches: taskLaunches, again: runAgain }),
-    [taskLaunches, runAgain],
+    () =>
+      taskLaunches === undefined || projectId === undefined
+        ? undefined
+        : { launches: taskLaunches, again: runAgain, projectId, ...(runCards === undefined ? {} : { cards: runCards }), ask: askLead },
+    [taskLaunches, runAgain, projectId, runCards, askLead],
   )
   const opener = useOpener(taskId ?? null, showTalk, pageRuns)
   const navigate = useNavigate()
@@ -931,15 +943,18 @@ export function TaskView({
           setFace('talk')
         } else {
           const url = model.snapshot?.task.launches.find((launch) => launch.ended === null && launch.url != null)?.url
-          if (url == null) return
-          opener.run(url)
+          // None runs: its last run's address on this computer brings that run back, as a link to it does.
+          const last = runCards?.findLast((card) => card.taskId === taskId && card.url !== null && isLocalAddress(card.url))?.url
+          if (url != null) opener.run(url)
+          else if (last != null) opener.link(last)
+          else return
         }
       } else return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onBack, open, setFace, hasGraph, taskId, opener, model.snapshot?.task.launches, embedded])
+  }, [onBack, open, setFace, hasGraph, taskId, opener, model.snapshot?.task.launches, runCards, embedded])
   // The Graph face takes the person to a place in the conversation: earlier pages are read from the model as it is then.
   const latest = useRef(model)
   useLayoutEffect(() => {
