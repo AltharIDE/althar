@@ -403,7 +403,9 @@ export const ageOf = (minutes: number): string =>
 
 /** A last word's age, said: "3 minutes ago", "yesterday", "12 days ago". */
 export const agoOf = (minutes: number): string => {
-  if (minutes < 60) return `${Math.max(1, Math.round(minutes))} minutes ago`
+  if (minutes < 2) return 'just now'
+  if (minutes < 60) return `${Math.round(minutes)} minutes ago`
+  if (minutes < 90) return 'an hour ago'
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} hours ago`
   const days = Math.round(minutes / (24 * 60))
   return days === 1 ? 'yesterday' : `${days} days ago`
