@@ -4,6 +4,8 @@
 //! path on them, read as its parameters' types say, so a case more costs no Rust. The two sentences manual.rs says the
 //! signatures of are called here.
 
+// Generated: one call per sentence, written as the generator finds simplest to write, not as clippy would.
+#[allow(clippy::all)]
 #[rustfmt::skip]
 #[path = "golden/calls.rs"]
 mod calls;

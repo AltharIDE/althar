@@ -1,0 +1,24 @@
+# What a client keeps of its workspace (packages/client-store, ported): the objects the feed sends, by kind and id; the
+# collections screens show, each knowing how much of itself it holds; the presses held until what they caused arrives;
+# and where it stands in each of the workspace's logs. No GPUI here, so the phone may share it.
+[package]
+name = "althar-store"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# What the tests of a client stand on: a workspace in small, objects in its shape, an executor and a clock they step.
+testing = []
+
+[dependencies]
+futures-lite.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The crate's own tests read its testing module, as the TypeScript tests read `@althar/client-store/testing`.
+althar-store = { path = ".", features = ["testing"] }
