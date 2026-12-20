@@ -1,3 +1,4 @@
+import { fstatSync } from 'node:fs'
 import { Socket } from 'node:net'
 
 import { type Channels, channelsOver } from './channels'
@@ -20,14 +21,58 @@ import type { Hearing, Parent, ParentClient } from './parent'
  * with no app to answer for it.
  *
  * Code hosts and trackers are called over Node's own fetch here, not Chromium's (electronParent.ts). The app starts
- * Node with `--use-system-ca`, so the certificates the system trusts, a company's own among them, are trusted here too;
- * a proxy the system is set to use isn't followed, which Chromium's network did.
+ * Node with `--use-system-ca`, so the certificates the system trusts, a company's own among them, are trusted here too,
+ * and with the proxy the system is set to use, as Chromium's network found it, in the variables Node follows
+ * (`--use-env-proxy`). What Chromium did beyond that isn't here: a proxy chosen by a script (PAC, WPAD), a SOCKS
+ * proxy, a proxy's sign-in by the system's own account (NTLM, Kerberos), a client certificate, and Chromium's
+ * revocation checks.
  */
 
 /** The descriptor the native app hands the runtime its end of their pipe on, after stdin, stdout and stderr. */
 export const PARENT_FD = 3
 /** Connections the app may have open at once: its windows, its own, the edge's, with room to spare. */
 const MOST_CONNECTIONS = 64
+
+/**
+ * What the app set in the runtime's environment for the runtime's own process alone, given back as the person had it, so
+ * what the runtime starts inherits what it did under Electron: `NODE_EXTRA_CA_CERTS`, which agents' Node reads and the
+ * runtime's doesn't (it trusts the system's), and the proxy the app found in the system's settings. Node read the proxy
+ * as it started, but for `NO_PROXY`, which its fetch reads again on each call, so that one stays as the app set it.
+ */
+const GIVEN_BACK = new Set(['NODE_EXTRA_CA_CERTS', 'HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy'])
+
+/** Each variable `given` names as the person had it: its value, or gone where they had none (null). */
+const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {
+  let was: unknown
+  try {
+    was = JSON.parse(given ?? '{}')
+  } catch {
+    return
+  }
+  if (typeof was !== 'object' || was === null || Array.isArray(was)) return
+  for (const [name, value] of Object.entries(was)) {
+    if (!GIVEN_BACK.has(name)) continue
+    if (value === null) delete env[name]
+    else if (typeof value === 'string') env[name] = value
+  }
+}
+
+/**
+ * The descriptor of the pipe the native app started the runtime with: only where the app says it did (`ALTHAR_PARENT`)
+ * and that descriptor is a socket. Nothing else is taken for the app: a Node started any other way refuses to start,
+ * whatever its fd 3 is, rather than speak to it. What the app said is taken out of the environment as it is read, so
+ * nothing the runtime starts inherits it.
+ */
+export const pipeHere = (env: NodeJS.ProcessEnv = process.env, fd = PARENT_FD): number => {
+  const parent = env.ALTHAR_PARENT
+  const given = env.ALTHAR_GIVE_BACK
+  delete env.ALTHAR_PARENT
+  delete env.ALTHAR_GIVE_BACK
+  if (parent !== 'pipe') throw new Error('Not started by Electron or the native app: no parent to serve')
+  if (!fstatSync(fd).isSocket()) throw new Error(`The native app's pipe isn't on fd ${fd}`)
+  giveBack(env, given)
+  return fd
+}
 
 /** The app's pipe, on the descriptor it was handed; it fails where nothing was. */
 export const pipeOn = (fd = PARENT_FD): Channels => {

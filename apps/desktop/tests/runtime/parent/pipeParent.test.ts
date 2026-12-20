@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { duplexPair, type Duplex } from 'node:stream'
 
 import { decodeWire, encodeWire } from '@althar/contracts'
@@ -7,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { channelsOver } from '../../../src/runtime/parent/channels'
 import type { Hearing, ParentClient } from '../../../src/runtime/parent/parent'
-import { pipeParent } from '../../../src/runtime/parent/pipeParent'
+import { pipeHere, pipeParent } from '../../../src/runtime/parent/pipeParent'
 
 /*
  * The native app as the runtime's parent: one pipe between them, carrying the control channel and every window's
@@ -227,5 +231,65 @@ describe('a window’s connection over the pipe', () => {
     send(header)
     await until(() => heard().length === 1, 'the window closed')
     expect(heard()).toEqual([{ c: 0, m: { type: 'close-window', c: 1 } }])
+  })
+})
+
+describe('what says the native app started the runtime', () => {
+  /** A socket's descriptor, as the app's end of the pipe would be: a listening one is a socket as much. */
+  const socketFd = async () => {
+    const server = createServer()
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    opened.push(() => server.close())
+    return (server as unknown as { readonly _handle: { readonly fd: number } })._handle.fd
+  }
+
+  it('is the app saying so, read once and taken out of the environment, and a socket on the descriptor', async () => {
+    const fd = await socketFd()
+    const env: NodeJS.ProcessEnv = { ALTHAR_PARENT: 'pipe', ALTHAR_GIVE_BACK: '{}', PATH: '/bin' }
+    expect(pipeHere(env, fd)).toBe(fd)
+    expect(env).toEqual({ PATH: '/bin' })
+  })
+
+  it('refuses a Node no app said it started, whatever its fd 3 is, and still takes the marks out', async () => {
+    const fd = await socketFd()
+    const unmarked: NodeJS.ProcessEnv = { ALTHAR_GIVE_BACK: '{"HTTPS_PROXY":null}', HTTPS_PROXY: 'http://proxy:3128' }
+    expect(() => pipeHere(unmarked, fd)).toThrow()
+    expect(unmarked).toEqual({ HTTPS_PROXY: 'http://proxy:3128' })
+    expect(() => pipeHere({ ALTHAR_PARENT: 'electron' }, fd)).toThrow()
+  })
+
+  it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-pipe-'))
+    const file = openSync(join(dir, 'not-a-pipe'), 'w')
+    try {
+      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file)).toThrow(/isn't on fd/)
+    } finally {
+      closeSync(file)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('gives back what the app set for the runtime alone, as the person had it, and nothing else', async () => {
+    const fd = await socketFd()
+    const env: NodeJS.ProcessEnv = {
+      ALTHAR_PARENT: 'pipe',
+      ALTHAR_GIVE_BACK: JSON.stringify({
+        NODE_EXTRA_CA_CERTS: '/etc/company.pem',
+        HTTPS_PROXY: null,
+        https_proxy: null,
+        HTTP_PROXY: 'http://theirs:8080',
+        NO_PROXY: null,
+        NODE_OPTIONS: '--require=/tmp/x.js',
+      }),
+      HTTPS_PROXY: 'http://system:3128',
+      https_proxy: 'http://system:3128',
+      HTTP_PROXY: 'http://system:3128',
+      NO_PROXY: 'localhost,127.0.0.1,::1',
+    }
+    pipeHere(env, fd)
+    expect(env).toEqual({ NODE_EXTRA_CA_CERTS: '/etc/company.pem', HTTP_PROXY: 'http://theirs:8080', NO_PROXY: 'localhost,127.0.0.1,::1' })
+    const unreadable: NodeJS.ProcessEnv = { ALTHAR_PARENT: 'pipe', ALTHAR_GIVE_BACK: '{not json', HTTPS_PROXY: 'http://system:3128' }
+    pipeHere(unreadable, fd)
+    expect(unreadable).toEqual({ HTTPS_PROXY: 'http://system:3128' })
   })
 })

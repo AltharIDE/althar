@@ -2,7 +2,7 @@ import type { Fetch } from '@althar/connectors'
 import type { PortLike } from '@althar/contracts'
 
 import { electronParent, type ParentPort } from './electronParent'
-import { pipeOn, pipeParent } from './pipeParent'
+import { pipeHere, pipeOn, pipeParent } from './pipeParent'
 
 /** A client's connection to the API, handed over by the parent: a window's, or the parent's own (`internal`). */
 export interface ParentClient {
@@ -34,9 +34,10 @@ export interface Parent {
 
 /**
  * The parent this process has: Electron's main process where the runtime is in Electron's utility process, which alone has
- * a parent port; else the native app, which starts it on the Node the app ships with its end of their pipe on fd 3.
+ * a parent port; else the native app, which says so as it starts it on the Node the app ships, with its end of their
+ * pipe on fd 3 (`pipeHere`).
  */
 export const parentHere = (): Parent => {
   const port = (process as { readonly parentPort?: ParentPort }).parentPort
-  return port === undefined ? pipeParent(pipeOn()) : electronParent(port)
+  return port === undefined ? pipeParent(pipeOn(pipeHere())) : electronParent(port)
 }

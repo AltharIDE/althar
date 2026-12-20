@@ -48,7 +48,24 @@ pub struct Sealed {
     pub unreadable: bool,
 }
 
-/// What the app tells the runtime.
+/// What only the shell tells the runtime, as it opens and closes connections and stops it: never the app's to say, so
+/// no connection's number or a stop goes by the shell.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum Said {
+    /// Serve connection `c` on the pipe, as a window or as the app's own: in place of Electron's `connect`.
+    OpenWindow { c: u32, role: Role },
+    /// Connection `c` is over.
+    CloseWindow { c: u32 },
+    /// Stop every session, record it, and exit.
+    Shutdown,
+}
+
+/// What the app tells the runtime ([`Runtime::post`](super::Runtime::post)).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -56,17 +73,6 @@ pub struct Sealed {
     rename_all_fields = "camelCase"
 )]
 pub enum ToRuntime {
-    /// Serve connection `c` on the pipe, as a window or as the app's own: in place of Electron's `connect`.
-    OpenWindow {
-        c: u32,
-        role: Role,
-    },
-    /// Connection `c` is over.
-    CloseWindow {
-        c: u32,
-    },
-    /// Stop every session, record it, and exit.
-    Shutdown,
     /// The first window has drawn: the runtime's background work and its network calls wait for this.
     FirstScreen,
     Language {
@@ -272,6 +278,100 @@ impl ToRuntime {
         // Every member is a string, a number, a bool or JSON already: nothing here fails to serialize.
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
+
+    /// Whether it says how things stand, rather than asks or answers: the last of each kind is kept, and each runtime
+    /// that starts hears it, as Electron's main tells each one it starts what it needs to know.
+    pub fn is_state(&self) -> bool {
+        matches!(
+            self,
+            ToRuntime::FirstScreen
+                | ToRuntime::Language { .. }
+                | ToRuntime::Online { .. }
+                | ToRuntime::Load { .. }
+                | ToRuntime::Accounts { .. }
+                | ToRuntime::CommandLine { .. }
+                | ToRuntime::TaskRoot { .. }
+        )
+    }
+
+    /// Where it asks the runtime something, the request's id and what answers it.
+    pub(crate) fn ask(&self) -> Option<(&str, Ask)> {
+        Some(match self {
+            ToRuntime::Facts { request_id, .. } => (request_id, Ask::Facts),
+            ToRuntime::Names { request_id } => (request_id, Ask::Names),
+            ToRuntime::Work { request_id } => (request_id, Ask::Work),
+            ToRuntime::OwnServers { request_id } => (request_id, Ask::OwnServers),
+            ToRuntime::OwnSkills { request_id } => (request_id, Ask::OwnSkills),
+            ToRuntime::AllowFolder { request_id, .. } => (request_id, Ask::Folder),
+            ToRuntime::SettledAmong { request_id, .. } => (request_id, Ask::SettledAmong),
+            _ => return None,
+        })
+    }
+
+    /// Its type, as the runtime reads it: for the log, which never says more of it.
+    pub fn kind(&self) -> String {
+        self.to_json()["type"]
+            .as_str()
+            .unwrap_or("(none)")
+            .to_owned()
+    }
+}
+
+/// What the app asked the runtime, by what answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Facts,
+    Names,
+    Work,
+    OwnServers,
+    OwnSkills,
+    Folder,
+    SettledAmong,
+}
+
+impl Ask {
+    /// The answer to an ask the runtime went without answering, as Electron's main gives it: nothing (null) for facts,
+    /// names, work and the person's own servers and skills, no grant for a folder, and none of the owners settled.
+    pub(crate) fn gone(self, request_id: String) -> FromRuntime {
+        let answer = Answer::default();
+        match self {
+            Ask::Facts => FromRuntime::Facts { request_id, answer },
+            Ask::Names => FromRuntime::Names { request_id, answer },
+            Ask::Work => FromRuntime::Work { request_id, answer },
+            Ask::OwnServers => FromRuntime::OwnServers { request_id, answer },
+            Ask::OwnSkills => FromRuntime::OwnSkills { request_id, answer },
+            Ask::Folder => FromRuntime::FolderAllowed {
+                request_id,
+                grant: None,
+            },
+            Ask::SettledAmong => FromRuntime::SettledAmong {
+                request_id,
+                value: Vec::new(),
+            },
+        }
+    }
+}
+
+impl FromRuntime {
+    /// Where it answers an ask of the app's, the request's id.
+    pub(crate) fn answers(&self) -> Option<&str> {
+        match self {
+            FromRuntime::Facts { request_id, .. }
+            | FromRuntime::Names { request_id, .. }
+            | FromRuntime::Work { request_id, .. }
+            | FromRuntime::OwnServers { request_id, .. }
+            | FromRuntime::OwnSkills { request_id, .. }
+            | FromRuntime::FolderAllowed { request_id, .. }
+            | FromRuntime::SettledAmong { request_id, .. } => Some(request_id),
+            _ => None,
+        }
+    }
+}
+
+impl Said {
+    pub(crate) fn to_json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
 }
 
 #[cfg(test)]
@@ -281,26 +381,28 @@ mod tests {
 
     #[test]
     fn says_each_message_as_the_runtime_reads_it() {
-        let said = |message: ToRuntime| message.to_json();
         assert_eq!(
-            said(ToRuntime::OpenWindow {
+            Said::OpenWindow {
                 c: 3,
                 role: Role::Window
-            }),
+            }
+            .to_json(),
             json!({ "type": "open-window", "c": 3, "role": "window" })
         );
         assert_eq!(
-            said(ToRuntime::OpenWindow {
+            Said::OpenWindow {
                 c: 4,
                 role: Role::Internal
-            }),
+            }
+            .to_json(),
             json!({ "type": "open-window", "c": 4, "role": "internal" })
         );
         assert_eq!(
-            said(ToRuntime::CloseWindow { c: 3 }),
+            Said::CloseWindow { c: 3 }.to_json(),
             json!({ "type": "close-window", "c": 3 })
         );
-        assert_eq!(said(ToRuntime::Shutdown), json!({ "type": "shutdown" }));
+        assert_eq!(Said::Shutdown.to_json(), json!({ "type": "shutdown" }));
+        let said = |message: ToRuntime| message.to_json();
         assert_eq!(
             said(ToRuntime::FirstScreen),
             json!({ "type": "first-screen" })
@@ -382,6 +484,51 @@ mod tests {
         assert_eq!(
             FromRuntime::read(json!({ "type": "seal" })),
             Err("seal".into())
+        );
+    }
+
+    #[test]
+    fn keeps_what_says_how_things_stand_and_answers_an_ask_gone_as_electrons_main_does() {
+        assert!(ToRuntime::FirstScreen.is_state());
+        assert!(ToRuntime::TaskRoot { chosen: None }.is_state());
+        assert!(
+            !ToRuntime::Names {
+                request_id: "r".into()
+            }
+            .is_state()
+        );
+        let asked = ToRuntime::SettledAmong {
+            request_id: "s".into(),
+            owners: vec!["task".into()],
+        };
+        assert_eq!(asked.ask(), Some(("s", Ask::SettledAmong)));
+        assert_eq!(asked.kind(), "settled-among");
+        assert_eq!(ToRuntime::FirstScreen.ask(), None);
+        let gone = |ask: Ask| {
+            let answer = ask.gone("r".into());
+            assert_eq!(answer.answers(), Some("r"));
+            answer
+        };
+        assert_eq!(
+            gone(Ask::Work),
+            FromRuntime::Work {
+                request_id: "r".into(),
+                answer: Answer::default()
+            }
+        );
+        assert_eq!(
+            gone(Ask::Folder),
+            FromRuntime::FolderAllowed {
+                request_id: "r".into(),
+                grant: None
+            }
+        );
+        assert_eq!(
+            gone(Ask::SettledAmong),
+            FromRuntime::SettledAmong {
+                request_id: "r".into(),
+                value: vec![]
+            }
         );
     }
 

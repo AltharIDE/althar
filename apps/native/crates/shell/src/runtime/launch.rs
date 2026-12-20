@@ -1,13 +1,14 @@
 //! Starting the runtime's process: the Node it runs on, its bundle, the environment Electron's main gives it today
 //! (docs/plans/native/main.md, 1.2), and its end of the control channel on fd 3.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 
 use super::RuntimeOptions;
+use super::proxy::{System, found, runtime_env};
 
 /// The descriptor the runtime finds its end of the control channel on, after stdin, stdout and stderr
 /// (apps/desktop/src/runtime/parent/pipeParent.ts).
@@ -71,49 +72,123 @@ pub fn find_bundle(named: Option<&Path>) -> io::Result<PathBuf> {
         })
 }
 
-/// The environment the runtime is given beside the app's own, as Electron's main gives it.
-pub fn environment(options: &RuntimeOptions, node: &Path) -> Vec<(OsString, OsString)> {
+/// How the runtime is started: what Node is given before the bundle, and its whole environment.
+#[derive(Debug)]
+pub struct Launching {
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// Node's options, which steer Node itself: none reaches the runtime from the person's environment. Electron's fuses
+/// kept `NODE_OPTIONS` from it (ADR-033), and its code hosts were reached over Chromium's network, which read none of
+/// Node's certificates or its proxy; here everything goes over Node's. `NODE_CHANNEL_FD` and `NODE_UNIQUE_ID` would have
+/// Node take fd 3 for a parent of its own; others turn certificates off (`NODE_TLS_REJECT_UNAUTHORIZED`), load code
+/// (`NODE_PATH`), or write what the runtime does to a file (`NODE_V8_COVERAGE`, `NODE_DEBUG`). Only the app's own say
+/// (`RuntimeOptions::env`) sets one.
+fn nodes_own(name: &OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b"NODE_")
+}
+
+/// What the runtime gives back to what it starts, of what the person's environment had and the runtime's own Node
+/// doesn't read (apps/desktop's pipeParent.ts, `GIVEN_BACK`): a company's certificates, which agents' Node reads.
+const GIVEN_BACK: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
+
+/// How the runtime is started, as Electron's main starts it: the person's environment (`inherited`) without Node's own
+/// options, then what main gives it, the proxy the system says (`system`), and the app's own say last.
+pub fn launching(
+    options: &RuntimeOptions,
+    node: &Path,
+    bundle: &Path,
+    inherited: &[(OsString, OsString)],
+    system: Option<System>,
+) -> Launching {
+    let theirs = |name: &str| -> Option<String> {
+        inherited
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.to_str().map(str::to_owned))
+    };
+    let proxy = runtime_env(&found(&theirs, system), &theirs);
     let path = |path: &Path| path.as_os_str().to_owned();
-    let mut env = vec![
-        ("ALTHAR_PROFILE".into(), path(&options.profile)),
-        // Where new tasks' folders go: the default, and the folder the person chose, which the runtime checks as each is made.
-        ("ALTHAR_WORKTREES".into(), path(&options.worktrees)),
-        (
-            "ALTHAR_CHOSEN_WORKTREES".into(),
+    let mut env: Vec<(OsString, OsString)> = inherited
+        .iter()
+        .filter(|(name, _)| !nodes_own(name))
+        .cloned()
+        .collect();
+    let mut set = |name: &str, value: Option<OsString>| {
+        env.retain(|(key, _)| key != name);
+        if let Some(value) = value {
+            env.push((name.into(), value));
+        }
+    };
+    set("ALTHAR_PROFILE", Some(path(&options.profile)));
+    // Where new tasks' folders go: the default, and the folder the person chose, which the runtime checks as each is made.
+    set("ALTHAR_WORKTREES", Some(path(&options.worktrees)));
+    set(
+        "ALTHAR_CHOSEN_WORKTREES",
+        Some(
             options
                 .chosen_worktrees
                 .as_deref()
                 .map(path)
                 .unwrap_or_default(),
         ),
-        (
-            "ALTHAR_APP_VERSION".into(),
-            options.app_version.clone().into(),
-        ),
-        ("ALTHAR_LOCALE_IN_USE".into(), options.locale.clone().into()),
-        ("ALTHAR_LOGS".into(), path(&options.logs)),
-        ("ALTHAR_COMPILE_CACHE".into(), path(&options.compile_cache)),
-        // The runtime logs when its thread ran late, packaged or not, so a slowness someone reports has its evidence.
-        ("ALTHAR_LAG_LOG".into(), "1".into()),
-        // Said either way, so nothing inherited turns the person's account on.
-        (
-            "ALTHAR_ACCOUNTS".into(),
-            if options.accounts { "1" } else { "0" }.into(),
-        ),
-        // The Node the agents' adapters run on: the runtime's own.
-        ("ALTHAR_NODE".into(), path(node)),
-    ];
-    env.extend(options.env.iter().cloned());
-    env
+    );
+    set(
+        "ALTHAR_APP_VERSION",
+        Some(options.app_version.clone().into()),
+    );
+    set("ALTHAR_LOCALE_IN_USE", Some(options.locale.clone().into()));
+    set("ALTHAR_LOGS", Some(path(&options.logs)));
+    set("ALTHAR_COMPILE_CACHE", Some(path(&options.compile_cache)));
+    // The runtime logs when its thread ran late, packaged or not, so a slowness someone reports has its evidence.
+    set("ALTHAR_LAG_LOG", Some("1".into()));
+    // Said either way, so nothing inherited turns the person's account on.
+    set(
+        "ALTHAR_ACCOUNTS",
+        Some(if options.accounts { "1" } else { "0" }.into()),
+    );
+    // The Node the agents' adapters run on: the runtime's own.
+    set("ALTHAR_NODE", Some(path(node)));
+    for (name, value) in &proxy.set {
+        set(name, value.clone().map(OsString::from));
+    }
+    // The app started it, and nothing else that might have the same fd 3 did (pipeParent.ts, `pipeHere`): said here,
+    // never inherited, and taken out of the runtime's environment as it is read.
+    set("ALTHAR_PARENT", Some("pipe".into()));
+    let mut give_back = serde_json::Map::new();
+    for (name, value) in &proxy.give_back {
+        give_back.insert((*name).to_owned(), value.clone().into());
+    }
+    for name in GIVEN_BACK {
+        if let Some(value) = theirs(name) {
+            give_back.insert(name.to_owned(), value.into());
+        }
+    }
+    set(
+        "ALTHAR_GIVE_BACK",
+        Some(serde_json::Value::Object(give_back).to_string().into()),
+    );
+    for (name, value) in &options.env {
+        env.retain(|(key, _)| key != name);
+        env.push((name.clone(), value.clone()));
+    }
+    // Trusting the certificates the system does, as Chromium's network did; following the proxy the system says, where
+    // it says one (proxy.rs).
+    let mut args: Vec<OsString> = vec!["--use-system-ca".into()];
+    if proxy.follow {
+        args.push("--use-env-proxy".into());
+    }
+    args.push(bundle.as_os_str().to_owned());
+    Launching { args, env }
 }
 
-/// Starts the runtime: Node, trusting the certificates the system does, as Chromium's network did; its stdout and
-/// stderr piped, for runtime.log; `control` as its fd 3. Nothing may steer it through `NODE_OPTIONS` (ADR-033).
+/// Starts the runtime as [`launching`] says: its stdout and stderr piped, for runtime.log; `control` as its fd 3, and
+/// nothing else the app has open.
 #[cfg(unix)]
 pub fn spawn(
-    options: &RuntimeOptions,
     node: &Path,
-    bundle: &Path,
+    launching: Launching,
     control: std::os::unix::net::UnixStream,
 ) -> io::Result<Child> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -127,29 +202,62 @@ pub fn spawn(
     }
     let control = unsafe { OwnedFd::from_raw_fd(moved) };
     let raw = control.as_raw_fd();
+    // Where the loop that marks what the app has open stops, where the kernel can't mark them all at once: worked out
+    // before the fork, as little as can be is done after it.
+    let most = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) }.clamp(64, 1 << 20) as i32;
     let mut command = Command::new(node);
     command
-        .arg("--use-system-ca")
-        .arg(bundle)
-        .env_remove("NODE_OPTIONS")
-        .envs(environment(options, node))
+        .args(&launching.args)
+        .env_clear()
+        .envs(launching.env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Between fork and exec, so only what is safe there: dup2 gives fd 3 a copy that stays open across exec.
+    // Between fork and exec, so only what is safe there: dup2 gives fd 3 a copy that stays open across exec, and every
+    // descriptor after it closes on exec, whatever opened it. A library of the app's that opened one without saying so
+    // (a GPU driver's, a display server's connection) would otherwise cross into the runtime. They're marked rather than
+    // closed, so std's own pipe, which says when exec fails, still says it.
     unsafe {
         command.pre_exec(move || {
             if libc::dup2(raw, CONTROL_FD) < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
+                return Err(io::Error::last_os_error());
             }
+            #[cfg(target_os = "linux")]
+            let marked = libc::syscall(
+                libc::SYS_close_range,
+                (CONTROL_FD + 1) as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) == 0;
+            #[cfg(not(target_os = "linux"))]
+            let marked = false;
+            if !marked {
+                for fd in CONTROL_FD + 1..most {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                        libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                    }
+                }
+            }
+            Ok(())
         });
     }
     let child = command.spawn();
     // The app's copy goes at once: the runtime then holds the only one, and the channel ends when it does.
     drop(control);
     child
+}
+
+/// Keeps other processes of the person's out of the app's: on Linux, none may attach to it to read its memory or take
+/// its descriptors (the pipe to the runtime among them), as `PR_SET_DUMPABLE` off refuses even to processes of the same
+/// user; it writes no core file either. Set once, before the runtime starts. Exec gives the runtime its own setting
+/// back, and the runtime is reached by its children only as their parent, which Yama's default (`ptrace_scope` 1)
+/// keeps them from attaching to.
+pub fn keep_to_itself() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
 }
 
 #[cfg(test)]
@@ -172,14 +280,33 @@ mod tests {
         }
     }
 
+    fn launched(inherited: &[(&str, &str)], system: Option<System>) -> Launching {
+        let inherited: Vec<(OsString, OsString)> = inherited
+            .iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        launching(
+            &options(),
+            Path::new("/n/node"),
+            Path::new("/b/runtime.js"),
+            &inherited,
+            system,
+        )
+    }
+
+    fn said(launched: &Launching, name: &str) -> Option<String> {
+        launched
+            .env
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.to_str().unwrap().to_owned())
+    }
+
     #[test]
     fn gives_the_runtime_what_electrons_main_gives_it() {
-        let env = environment(&options(), Path::new("/n/node"));
-        let said = |name: &str| {
-            env.iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.to_str().unwrap().to_owned())
-        };
+        let launched = launched(&[("HOME", "/home/me"), ("ALTHAR_ACCOUNTS", "1")], None);
+        let said = |name: &str| said(&launched, name);
+        assert_eq!(said("HOME").as_deref(), Some("/home/me"));
         assert_eq!(said("ALTHAR_PROFILE").as_deref(), Some("/p"));
         assert_eq!(said("ALTHAR_WORKTREES").as_deref(), Some("/w"));
         assert_eq!(said("ALTHAR_CHOSEN_WORKTREES").as_deref(), Some(""));
@@ -191,6 +318,85 @@ mod tests {
         assert_eq!(said("ALTHAR_ACCOUNTS").as_deref(), Some("0"));
         assert_eq!(said("ALTHAR_NODE").as_deref(), Some("/n/node"));
         assert_eq!(said("ALTHAR_FAKE_AGENTS").as_deref(), Some("1"));
+        assert_eq!(said("ALTHAR_PARENT").as_deref(), Some("pipe"));
+        assert_eq!(said("ALTHAR_GIVE_BACK").as_deref(), Some("{}"));
+        assert_eq!(
+            launched
+                .env
+                .iter()
+                .filter(|(key, _)| key == "ALTHAR_ACCOUNTS")
+                .count(),
+            1
+        );
+        assert_eq!(launched.args, ["--use-system-ca", "/b/runtime.js"]);
+    }
+
+    #[test]
+    fn leaves_nodes_own_options_out_and_gives_back_a_companys_certificates() {
+        let launched = launched(
+            &[
+                ("NODE_OPTIONS", "--require=/tmp/x.js"),
+                ("NODE_CHANNEL_FD", "3"),
+                ("NODE_UNIQUE_ID", "1"),
+                ("NODE_TLS_REJECT_UNAUTHORIZED", "0"),
+                ("NODE_EXTRA_CA_CERTS", "/etc/company.pem"),
+                ("NODE_PATH", "/tmp"),
+                ("NODE_V8_COVERAGE", "/tmp/c"),
+                ("NODE_DEBUG", "net"),
+                ("NODE_USE_ENV_PROXY", "1"),
+                ("ALTHAR_PARENT", "electron"),
+                ("ALTHAR_GIVE_BACK", r#"{"NODE_OPTIONS":"--inspect"}"#),
+            ],
+            None,
+        );
+        let nodes: Vec<_> = launched
+            .env
+            .iter()
+            .filter(|(key, _)| key.to_str().unwrap().starts_with("NODE_"))
+            .collect();
+        assert!(nodes.is_empty(), "{nodes:?}");
+        assert_eq!(said(&launched, "ALTHAR_PARENT").as_deref(), Some("pipe"));
+        assert_eq!(
+            said(&launched, "ALTHAR_GIVE_BACK").as_deref(),
+            Some(r#"{"NODE_EXTRA_CA_CERTS":"/etc/company.pem"}"#)
+        );
+    }
+
+    #[test]
+    fn has_node_follow_the_proxy_the_system_says_and_gives_back_the_persons_own() {
+        let system = launched(
+            &[("HTTPS_PROXY", "http://theirs:1")],
+            Some(System::Manual {
+                http: None,
+                https: Some("system:3128".into()),
+                bypass: vec![],
+            }),
+        );
+        assert_eq!(
+            system.args,
+            ["--use-system-ca", "--use-env-proxy", "/b/runtime.js"]
+        );
+        assert_eq!(
+            said(&system, "HTTPS_PROXY").as_deref(),
+            Some("http://system:3128")
+        );
+        assert_eq!(
+            said(&system, "no_proxy").as_deref(),
+            Some("localhost,127.0.0.1,::1,[::1]")
+        );
+        let given: serde_json::Value =
+            serde_json::from_str(&said(&system, "ALTHAR_GIVE_BACK").unwrap()).unwrap();
+        assert_eq!(
+            given,
+            serde_json::json!({ "https_proxy": null, "HTTPS_PROXY": "http://theirs:1" })
+        );
+        // The system says none: Node goes direct, and the person's variables stay as they were, for what it starts.
+        let direct = launched(&[("HTTPS_PROXY", "http://theirs:1")], Some(System::Direct));
+        assert_eq!(direct.args, ["--use-system-ca", "/b/runtime.js"]);
+        assert_eq!(
+            said(&direct, "HTTPS_PROXY").as_deref(),
+            Some("http://theirs:1")
+        );
     }
 
     #[test]
