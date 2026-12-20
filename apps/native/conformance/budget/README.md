@@ -1,0 +1,106 @@
+# The memory budget
+
+C4 in [the plan](../../../../docs/plans/native.md#c4-budgets): the native app's window side at most 45% of
+Electron's on the same scenario, and never above 220 MB with ten tasks open. This folder measures it: each
+scenario's profile seeded as the desktop's end-to-end specs seed theirs, each app launched on it and brought to
+the scenario's screen the same way, and its memory sampled once the screen has settled, and again after the
+scenario's interaction where it has one.
+
+| File | What it does |
+|---|---|
+| `budget.ts` | The runner: its options, the warm launch, the phases, the results |
+| `scenarios.ts` | The scenarios, and the steps a person takes in each |
+| `seed.ts`, `conversation.ts` | Each scenario's profile, seeded through the desktop's fixtures and kept |
+| `electron.ts` | Electron's build, launched and driven as the end-to-end specs drive it, through Playwright |
+| `native.ts` | The native app, launched by its command and driven through its driver (`crates/app/src/hooks.rs`) |
+| `memory.ts` | What a process holds, as each platform counts it, and on Linux each page counted once |
+| `result.ts` | A run's result, its table, and the two apps held to the budget |
+
+## Running it
+
+```bash
+cd apps/native
+bun run budget --list
+
+# Electron, the desktop's build (--build builds it first), on every scenario
+bun run budget all --shots
+
+# The native app: its test-hooks build at the release profile, `althar-native` in Cargo's release folder unless
+# given after --
+cargo build --release -p althar-native --features test-hooks
+bun run budget all --app native --shots
+
+# With its runtime on another Node: without --node it runs on the first `node` on PATH, as the app finds it
+bun run budget thread-282 --app native --node /path/to/node
+
+# The native app held to the budget beside Electron; non-zero when one fails
+bun run budget --compare
+```
+
+Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in `out/budget/seeds/`. Run one app
+at a time: each runs on an Xvfb display of its own, and Chromium wants a lot of memory beside the native app.
+
+## What is the same on both apps
+
+- **The profile.** Each run starts from the scenario's kept profile, put back as it was seeded.
+- **V8's compile cache.** The seed's own cache is Electron's from when it was seeded, which the native app's Node
+  can't read and Electron's may not match its build: it is removed. Each app is then launched once and closed
+  after its runtime has written what it compiled (5 s after it opens), the profile put back, and that cache
+  kept, so the run measured is a launch after the first of a version, as most of a person's are. `--cold`
+  measures the first: no cache at all. A cold runtime holds 35 to 45 MB more for the rest of its life on Linux
+  (see [the gate](../../../../docs/research/native-gates.md#the-runtime-on-node)), so the two are never compared.
+- **The launch.** `window` is when the window first shows (Playwright's first window; the native app's first
+  frame), and `ready` when the first screen shows as itself and the window is still: Electron's launch veil
+  gone, and the native driver's `ready` (the first screen drawn as itself, not the Starting placeholder).
+- **The steps.** A project and a task's conversation opened by their ids, each waited for until the window is
+  still. Scrolling through a thread goes back to its first item, each earlier page read as the top nears, and
+  then down to its end 40 px a frame: Electron's in `requestAnimationFrame`, the native app's in its frame
+  callbacks (`thread through 40`), each step drawn in the frame it is taken in.
+- **The deadlines.** Reaching a thread's first item, its end, or the first screen gives up after two minutes on
+  both, and the native driver's every answer after two and a half.
+- **The shots** (`--shots`): what the window shows after each phase. Electron's is the page's; the native app's
+  is its driver's where GPUI can render to an image (macOS, Windows), and on Linux the X window's, read from the
+  run's display with `xdotool` and ImageMagick's `import`.
+
+## What is counted, and what the budget holds to
+
+A sample is the app's process tree, from its first process down, less the runtime and all it started; the
+runtime and the window are also counted together. On Linux each sample says:
+
+| Measure | What it is | Why it isn't the budget's |
+|---|---|---|
+| PSS | Each process's proportional set size, summed | Divides a page among every process that maps it, outside the window side too |
+| PSS's parts | Its anonymous, file and shared-memory pages | |
+| PSS of anon and shmem | Without the files' pages | Counts none of the code the window runs |
+| USS | What each process maps alone, summed | Leaves out what the window's own processes share with each other: most of Electron's executable |
+| **Alone** | **Every page the window side's processes map, counted once among them, divided with no process outside them** | **The budget's** |
+| Window + runtime | PSS summed, and each page counted once among all the app's processes | What the person's computer pays for the app, reported beside |
+
+PSS isn't fair between the two apps. Electron's runtime is a utility process of the same executable as its
+window side: a page of that executable both map is divided between them, so leaving the runtime out leaves out
+a share of the window's own code, by as much as the runtime happens to touch. The native app's runtime is a
+Node of its own, which shares nothing with the window. Another program running the same executable (another
+agent's Electron from the same build) lowers Electron's PSS the same way, and Xvfb takes half of each shared
+buffer the native app draws into.
+
+Alone (`memory.ts`, from each process's `/proc/<pid>/pagemap`, read as root) counts what the window side holds
+whatever runs beside it: a page its processes share is counted once, and a page shared with the runtime, Xvfb
+or anyone else is counted in full. It is what PSS would be if the window side ran alone, so it is fair to both
+apps, and it still counts each one's code, which a measure of anonymous memory alone would leave out: the native
+app's smaller executable is part of what it saves. The verdict uses it where both results have it, and falls
+back to the platform's measure otherwise; results measured another way, or with another compile cache, aren't
+compared.
+
+On the first runs with it (docs/research/native-gates.md, "The runtime on Node"), Electron's window side alone was
+about 59 MB above its PSS, nearly all of it file pages PSS had given its runtime, and the native app's 28 MB above
+its own; alone moved by less than a tenth of a MB between samples where another program's work moved the native app's
+PSS by 22 MB. The share came out the same under alone, PSS and PSS of anon and shmem (47–48% at rest), so the verdict
+doesn't turn on the choice; the choice makes it hold up when what runs beside the app changes. macOS (`phys_footprint`) and Windows (the private working set) count memory their own way, named in
+`memory.ts`, to be filled in.
+
+## Reading a result
+
+`out/budget/<scenario>/<app>.json` has every sample: each process's PSS and its parts, its RSS and USS, the
+window side alone and its parts, the runtime's PSS, the window and runtime together, the timings, what the
+runtime ran on (its Node, its V8, whether V8 compresses pointers there), and whether the compile cache was warm.
+The table the run prints has the same, by phase, as the median and the largest of its samples.

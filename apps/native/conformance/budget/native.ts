@@ -6,19 +6,24 @@
  *
  * Its build with `test-hooks` serves a driver on a socket the launch names (`ALTHAR_DRIVER`, crates/app/src/hooks.rs):
  * `step` takes a scenario's steps through it as electron.ts takes them through Playwright, each once the window is
- * still. A build without it takes none, and a run then measures the window as it opens only when asked to
- * (`--undriven`), and says so in its result, which `--compare` won't hold to the budget. The launch waits for the line
- * of its output that says its first frame is drawn (`first frame`), and without one, only for its process to start.
+ * still, and scrolls a thread through as electron.ts does, 40 px a frame. A build without it takes none, and a run then
+ * measures the window as it opens only when asked to (`--undriven`), and says so in its result, which `--compare` won't
+ * hold to the budget. The launch waits for the line of its output that says its first frame is drawn (`first frame`,
+ * the window's), and then for the driver to say its first screen shows as itself (`ready`), the moment Electron's
+ * launch veil goes; without a driver, only for its process to start. Every question to the driver has a deadline.
+ *
+ * Its shots are the driver's where it can take them, and on Linux, where GPUI can't render to an image, the X
+ * window's, as `import` (ImageMagick) reads it from the run's own display.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { appPath } from '../../../desktop/e2e/support'
-import { cannotTake, type Driver } from './driver'
+import { cannotTake, type Driver, type Engine } from './driver'
 import { ended, type Proc, tree } from './memory'
 import type { Step } from './scenarios'
 import type { Facts } from './seed'
@@ -30,6 +35,8 @@ export interface NativeOptions {
   readonly runtime: RegExp
   /** Where the app's output is written. */
   readonly log: string
+  /** The Node the app runs its runtime on, given it as `ALTHAR_NODE`; else the one it finds. */
+  readonly node?: string
 }
 
 /** The Node the native app starts its runtime on, or the runtime's bundle on its command line. */
@@ -41,9 +48,15 @@ const FIRST_FRAME = 15_000
 /** How long the driver's socket has to appear once the first frame is drawn, in ms. */
 const DRIVER_WAIT = 10_000
 
+/**
+ * How long the driver has to answer a command, in ms: longer than the longest it waits itself (`LONG_WAIT` in
+ * hooks.rs, two minutes), so its own word on why comes first.
+ */
+const ANSWER_WAIT = 150_000
+
 /** The app's driver (crates/app/src/hooks.rs): one command a line, each answered with a line of JSON. */
 interface Hooks {
-  /** Says a command, and what the app answered; fails where it says it couldn't. */
+  /** Says a command, and what the app answered; fails where it says it couldn't, or doesn't answer in time. */
   readonly ask: (command: string) => Promise<Record<string, unknown>>
   readonly close: () => void
 }
@@ -69,13 +82,21 @@ const hooksOn = async (path: string): Promise<Hooks> => {
       waiting.shift()?.(line)
     }
   })
-  // One at a time, as the driver reads them.
+  // One at a time, as the driver reads them. One unanswered in time leaves the answers out of step: none is asked after.
   let last: Promise<unknown> = Promise.resolve()
+  let lost: string | undefined
   const ask = (command: string) => {
     const asked = last.then(
       () =>
         new Promise<Record<string, unknown>>((resolve, reject) => {
+          if (lost !== undefined) return reject(new Error(`The native app’s driver stopped answering at ${lost}`))
+          const late = setTimeout(() => {
+            lost = command
+            socket.destroy()
+            reject(new Error(`The native app didn’t answer ${command} in ${ANSWER_WAIT / 1000} s`))
+          }, ANSWER_WAIT)
           waiting.push((line) => {
+            clearTimeout(late)
             const answer = JSON.parse(line) as Record<string, unknown>
             if (answer.ok === true) resolve(answer)
             else reject(new Error(`The native app couldn’t ${command}: ${String(answer.error)}`))
@@ -92,7 +113,8 @@ const hooksOn = async (path: string): Promise<Hooks> => {
 /**
  * Takes one of a scenario's steps in the native app through its driver, returning once the window is still: opens a
  * project or a task's conversation by its id (from `facts`, as electron.ts goes to its address), and scrolls the
- * thread on show back to its first item, each earlier page read on the way, and down to its end.
+ * thread on show back to its first item, each earlier page read on the way, and then down to its end 40 px a frame,
+ * as electron.ts scrolls Electron's.
  */
 const step = async (one: Step, facts: Facts, hooks: Hooks): Promise<void> => {
   if (one.do === 'project') {
@@ -109,9 +131,40 @@ const step = async (one: Step, facts: Facts, hooks: Hooks): Promise<void> => {
   } else {
     await hooks.ask('thread first')
     await hooks.ask('still')
-    await hooks.ask('thread end')
+    await hooks.ask('thread through 40')
   }
   await hooks.ask('still')
+}
+
+/** What a Node says it is: its versions, and whether its V8 compresses pointers (Electron's, run as Node, too). */
+export const engineOf = (exe: string): Engine | undefined => {
+  try {
+    const said = execFileSync(
+      exe,
+      ['-p', 'JSON.stringify([process.versions.node, process.versions.v8, process.config.variables.v8_enable_pointer_compression])'],
+      { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 30_000 },
+    )
+    const [node, v8, compressed] = JSON.parse(said) as [string, string, number | boolean]
+    return { on: exe, node, v8, pointerCompression: Boolean(compressed) }
+  } catch {
+    return undefined
+  }
+}
+
+/** Saves the app's X window, found by the process that made it, as a PNG: with xdotool and ImageMagick's `import`. */
+const windowShot = (pid: number, path: string) => {
+  const found = (args: ReadonlyArray<string>) => {
+    try {
+      return execFileSync('xdotool', ['search', ...args], { encoding: 'utf8' })
+        .split('\n')
+        .find((id) => id.trim() !== '')
+    } catch {
+      return undefined
+    }
+  }
+  const id = found(['--onlyvisible', '--pid', String(pid)]) ?? found(['--onlyvisible', '--class', 'althar'])
+  if (id === undefined) throw new Error('The native app’s window wasn’t found on the display (xdotool)')
+  execFileSync('import', ['-window', id.trim(), `png:${path}`])
 }
 
 /** The environment the specs launch the Electron app with, on `home` (apps/desktop/e2e/support.ts, `launch`). */
@@ -154,6 +207,7 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
         env: {
           ...inherited,
           ...profileEnv(facts.home),
+          ...(options.node === undefined ? {} : { ALTHAR_NODE: options.node }),
           ALTHAR_WINDOW_SIZE: `${size.width}x${size.height}`,
           ALTHAR_DRIVER: `socket:${socket}`,
         },
@@ -182,10 +236,20 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
       if (child.exitCode !== null || child.signalCode !== null)
         throw new Error(`The native app ended as it started; its output is in ${options.log}`)
       const shown: Record<string, number> = said ? { window: performance.now() - started } : {}
-      return shown
+      // Its first screen as itself, as electron.ts waits for the launch's veil to go; then still, as it waits there.
+      const on = await driven().catch(() => undefined)
+      if (on === undefined) return shown
+      await on.ask('ready')
+      const ready = performance.now() - started
+      await on.ask('still')
+      return { ...shown, ready }
     },
     root: () => launched().pid ?? 0,
     runtime: (one: Proc) => options.runtime.test(one.command),
+    engine: () => {
+      const found = tree(launched().pid ?? 0).find((one) => one.pid !== launched().pid && options.runtime.test(one.command))
+      return Promise.resolve(found?.exe === undefined ? undefined : engineOf(found.exe))
+    },
     roles: () => Promise.resolve(new Map([[launched().pid ?? 0, 'app']])),
     take: async (steps) => {
       const started = performance.now()
@@ -198,7 +262,13 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
       return performance.now() - started
     },
     shot: async (path) => {
-      await (await driven()).ask(`screenshot ${path}`)
+      try {
+        await (await driven()).ask(`screenshot ${path}`)
+      } catch (error) {
+        // GPUI renders to an image only on macOS and Windows: on Linux, the X window as the display has it.
+        if (process.platform !== 'linux' || process.env.DISPLAY === undefined) throw error
+        windowShot(launched().pid ?? 0, path)
+      }
     },
     close: async () => {
       if (app?.pid === undefined) return

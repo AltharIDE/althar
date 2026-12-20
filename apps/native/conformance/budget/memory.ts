@@ -5,17 +5,23 @@
  * both), each process labelled by its role: what the app's driver says it is, or else what its command line says,
  * as Chromium names its processes there.
  *
- * PSS shares each page among every process that maps it, the app's or not, so another program running the same
- * executable (another Electron app from the same build, as the end-to-end specs run one) takes a share of its file
- * pages, and the app's PSS reads lower while it runs. A sample counts those programs (`foreign`), and keeps PSS's
- * parts: what is the app's own (anon) moves only with the app.
+ * PSS shares each page among every process that maps it, the app's or not, so it isn't fair between the two apps:
+ * Electron's runtime is a process of the same executable as its window side, and takes a share of the file pages they
+ * both map, which leaving the runtime out then leaves out too; the native app's runtime is a Node of its own that
+ * shares nothing with its window. Another program running the same executable (another agent's Electron, from the
+ * same build) takes a share too. So on Linux a sample also counts every page the window side's processes map once,
+ * however many of them map it, and divides none with any process outside them (`alone`, from each process's pagemap):
+ * what the window side holds, whatever runs beside it. The budget holds to that (budget/README.md says why). The same
+ * is counted for the window and the runtime together (`whole`), what the person's computer pays for the app. Beside
+ * them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
+ * app that run its executable (`foreign`), as PSS reads low while they run.
  *
  * Linux reads /proc. macOS and Windows have their functions named and waiting to be filled in (`macFootprint`,
  * `windowsProcesses`, `windowsPrivateWorkingSet`): nothing else here changes for them.
  */
 
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync } from 'node:fs'
 import { basename } from 'node:path'
 
 /** A process, as the system lists it. */
@@ -42,14 +48,29 @@ export interface Counted extends Held {
   readonly role: string
 }
 
+/** What some processes hold with each page counted once among them, in MiB: by kind, and in all. */
+export interface Once {
+  /** Anonymous pages: each process's heaps and stacks, and copies it made of a file's pages. */
+  readonly anon: number
+  /** Pages of files: executables, libraries, fonts, data. */
+  readonly file: number
+  /** Shared memory: what processes hand each other, and the display. */
+  readonly shmem: number
+  readonly total: number
+}
+
 export interface Sample {
   /** Seconds since the phase's first sample. */
   readonly at: number
-  /** The window side: every process counted, in MiB. */
+  /** The window side: every process counted, as the platform counts it (PSS on Linux), in MiB. */
   readonly total: number
+  /** The window side, each page counted once among its processes and with none outside them, where the platform says. */
+  readonly alone?: Once
   readonly processes: ReadonlyArray<Counted>
-  /** The runtime and what it started, held but not counted, in MiB. */
+  /** The runtime and what it started, held but not counted, as the platform counts it, in MiB. */
   readonly runtime: number
+  /** The window and the runtime together: their PSS summed, and each page counted once among all of them. */
+  readonly whole: { readonly total: number; readonly alone?: Once }
   /** Processes outside the app running its executable as it was taken, which share its pages. */
   readonly foreign: number
 }
@@ -57,7 +78,7 @@ export interface Sample {
 /** How this platform counts a process's memory, as the results say it. */
 export const MEASURE: string =
   process.platform === 'linux'
-    ? 'PSS (/proc/<pid>/smaps_rollup)'
+    ? 'each page once among the window side’s processes (/proc/<pid>/pagemap), beside PSS (smaps_rollup)'
     : process.platform === 'darwin'
       ? 'phys_footprint'
       : process.platform === 'win32'
@@ -119,6 +140,93 @@ const linuxPss = (pid: number): Held | undefined => {
     // Gone, or a kernel without smaps_rollup (before 4.14).
     return undefined
   }
+}
+
+/** The physical pages a process maps, by the frame each is in, sorted by kind; unsorted, and a frame may come twice. */
+interface Frames {
+  readonly anon: ReadonlyArray<number>
+  readonly file: ReadonlyArray<number>
+  readonly shmem: ReadonlyArray<number>
+}
+
+const PAGE = 4096
+/** How many pages of a mapping's pagemap are read at once. */
+const READ_PAGES = 64 * 1024
+
+/** The kernel's own mappings in every process (the vDSO and its data), not counted. */
+const KERNELS = ['[vdso]', '[vvar]', '[vvar_vclock]', '[vsyscall]']
+
+/** A shared page's kind by the mapping it is in: a file's, or shared memory (POSIX's and System V's, a memfd, an anonymous shared mapping). */
+const sharedKind = (name: string): 'file' | 'shmem' =>
+  /^\/(dev\/shm\/|memfd:|SYSV|dev\/zero)/.test(name) || !name.startsWith('/') ? 'shmem' : 'file'
+
+/**
+ * The pages a process maps that are in memory, from /proc/<pid>/pagemap, read for each of its mappings that holds any
+ * (smaps). A page the kernel says is a file's or shared is of its mapping's kind; any other is anonymous, a private
+ * copy of a file's page among them. Needs root for the frames, as the kernel hides them from others (they read 0).
+ */
+const linuxFrames = (pid: number): Frames | undefined => {
+  let fd: number | undefined
+  try {
+    const mappings: Array<{ start: number; end: number; shared: 'file' | 'shmem' }> = []
+    let last: { start: number; end: number; name: string } | undefined
+    for (const line of readFileSync(`/proc/${pid}/smaps`, 'utf8').split('\n')) {
+      const head = /^([0-9a-f]+)-([0-9a-f]+) \S{4} \S+ \S+ \d+\s*(.*)$/.exec(line)
+      if (head !== null) {
+        last = { start: Number.parseInt(head[1] ?? '0', 16), end: Number.parseInt(head[2] ?? '0', 16), name: head[3] ?? '' }
+      } else if (last !== undefined && line.startsWith('Rss:')) {
+        if (!/^Rss:\s+0 kB/.test(line) && !KERNELS.includes(last.name))
+          mappings.push({ start: last.start, end: last.end, shared: sharedKind(last.name) })
+        last = undefined
+      }
+    }
+    const frames = { anon: [] as number[], file: [] as number[], shmem: [] as number[] }
+    fd = openSync(`/proc/${pid}/pagemap`, 'r')
+    const buffer = Buffer.alloc(READ_PAGES * 8)
+    let seen = 0
+    for (const { start, end, shared } of mappings) {
+      for (let page = start / PAGE; page < end / PAGE; page += READ_PAGES) {
+        const count = Math.min(READ_PAGES, end / PAGE - page)
+        const read = readSync(fd, buffer, 0, count * 8, page * 8)
+        for (let at = 0; at + 8 <= read; at += 8) {
+          const high = buffer.readUInt32LE(at + 4)
+          // Bit 63: in memory. Bits 0–54: its frame. Bit 61: a file's page, or shared.
+          if ((high & 0x8000_0000) === 0) continue
+          const frame = buffer.readUInt32LE(at) + (high & 0x7f_ffff) * 0x1_0000_0000
+          if (frame !== 0) seen += 1
+          frames[(high & 0x2000_0000) === 0 ? 'anon' : shared].push(frame)
+        }
+      }
+    }
+    // Every frame 0: not root, so the frames are hidden, and pages can't be told apart.
+    return seen === 0 ? undefined : frames
+  } catch {
+    // Gone, or its pagemap can't be read here.
+    return undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/** How many distinct frames `lists` hold between them, in MiB. */
+const distinct = (lists: ReadonlyArray<ReadonlyArray<number>>) => {
+  const all = new Float64Array(lists.reduce((sum, one) => sum + one.length, 0))
+  let at = 0
+  for (const one of lists) for (const frame of one) all[at++] = frame
+  all.sort()
+  let count = 0
+  for (let i = 0; i < all.length; i++) if (i === 0 || all[i] !== all[i - 1]) count += 1
+  return (count * PAGE) / 1024 / 1024
+}
+
+/** What processes hold with each page counted once among them, from each one's frames; undefined where one's are unknown. */
+const once = (each: ReadonlyArray<Frames | undefined>): Once | undefined => {
+  if (each.length === 0 || each.some((one) => one === undefined)) return undefined
+  const known = each as ReadonlyArray<Frames>
+  const anon = distinct(known.map((one) => one.anon))
+  const file = distinct(known.map((one) => one.file))
+  const shmem = distinct(known.map((one) => one.shmem))
+  return { anon, file, shmem, total: anon + file + shmem }
 }
 
 /* macOS */
@@ -226,9 +334,13 @@ export const roleFromCommand = (one: Proc, root: number): string => {
   return `utility (${sub.split('.')[0] ?? sub})`
 }
 
+/** The pages each process maps, where this platform can tell pages apart (Linux, as root). */
+const framesOf = (pid: number): Frames | undefined => (process.platform === 'linux' ? linuxFrames(pid) : undefined)
+
 /**
  * One sample: each process from `root` down, less those `runtime` picks and all under them, held and labelled by
- * `roles` where the app said, else by its command line. `at` is when, in seconds, for the phase it is in.
+ * `roles` where the app said, else by its command line; the window side's pages counted once among its processes, and
+ * all the app's among all of them. `at` is when, in seconds, for the phase it is in.
  */
 export const sample = (root: number, runtime: (one: Proc) => boolean, roles: ReadonlyMap<number, string>, at: number): Sample => {
   const everyone = processes()
@@ -236,18 +348,31 @@ export const sample = (root: number, runtime: (one: Proc) => boolean, roles: Rea
   const left = new Set<number>()
   for (const one of all) if (left.has(one.ppid) || (one.pid !== root && runtime(one))) left.add(one.pid)
   const counted: Counted[] = []
+  const windowFrames: Array<Frames | undefined> = []
+  const runtimeFrames: Array<Frames | undefined> = []
   let runtimeMb = 0
   for (const one of all) {
     const holding = held(one.pid)
     if (holding === undefined) continue
-    if (left.has(one.pid)) runtimeMb += holding.mb
-    else counted.push({ pid: one.pid, role: roles.get(one.pid) ?? roleFromCommand(one, root), ...holding })
+    const frames = framesOf(one.pid)
+    if (left.has(one.pid)) {
+      runtimeMb += holding.mb
+      runtimeFrames.push(frames)
+    } else {
+      counted.push({ pid: one.pid, role: roles.get(one.pid) ?? roleFromCommand(one, root), ...holding })
+      windowFrames.push(frames)
+    }
   }
+  const total = counted.reduce((sum, one) => sum + one.mb, 0)
+  const alone = once(windowFrames)
+  const together = once([...windowFrames, ...runtimeFrames])
   return {
     at,
-    total: counted.reduce((sum, one) => sum + one.mb, 0),
+    total,
+    ...(alone === undefined ? {} : { alone }),
     processes: counted,
     runtime: runtimeMb,
+    whole: { total: total + runtimeMb, ...(together === undefined ? {} : { alone: together }) },
     foreign: foreign(root, everyone),
   }
 }

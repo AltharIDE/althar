@@ -6,16 +6,27 @@
 import type { Proc } from './memory'
 import type { Step } from './scenarios'
 
+/** What the runtime runs on: the program, its Node's and V8's versions, and whether V8 compresses its pointers there. */
+export interface Engine {
+  readonly on: string
+  readonly node: string
+  readonly v8: string
+  readonly pointerCompression: boolean
+}
+
 export interface Driver {
   /**
    * Launches the app on the profile, its window at the run's size, and waits until it takes input; in ms from the launch,
-   * where the app says: until its window showed (`window`), and until it was ready (`ready`).
+   * where the app says: until its window showed (`window`), and until its first screen showed as itself and the window
+   * was still (`ready`), the same moment on both apps.
    */
   readonly launch: () => Promise<Readonly<Record<string, number>>>
   /** The app's first process, whose tree is sampled. */
   readonly root: () => number
   /** Whether a process is the runtime, left out with everything under it. */
   readonly runtime: (one: Proc) => boolean
+  /** What the runtime runs on, where it can be told. */
+  readonly engine: () => Promise<Engine | undefined>
   /** What the app says each of its processes is, by its id, where it says. */
   readonly roles: () => Promise<ReadonlyMap<number, string>>
   /** Takes `steps`, each waited for until the window is still; how long they took, in ms. */
