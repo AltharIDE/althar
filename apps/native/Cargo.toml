@@ -15,8 +15,9 @@ futures-lite = "=2.7.0"
 gpui-kit = "=1.0.0"
 indexmap = "=2.15.0"
 serde = { version = "=1.0.230", features = ["derive"] }
-# Unbounded depth: the contract's wire checks its own limit (64 values deep) as it reads, deeper than serde_json's own.
-serde_json = { version = "=1.0.157", features = ["unbounded_depth"] }
+# Floats read exactly, as JavaScript reads them (serde_json's quicker way is a bit off for about one in twelve); and
+# unbounded depth: the contract's wire checks its own limit (64 values deep) as it reads, deeper than serde_json's own.
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "unbounded_depth"] }
 
 [profile.release]
 strip = true

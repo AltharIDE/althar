@@ -3,8 +3,9 @@
  * the TypeScript side does rather than to what it was thought to do:
  *
  *   bun apps/native/scripts/contractFixtures.ts                  writes crates/contract/tests/fixtures/{wire,samples}.json
- *   bun apps/native/scripts/contractFixtures.ts --verify <file>  reads what the Rust side wrote back, with the contract's
- *                                                                 schemas, and fails naming each that doesn't read
+ *   bun apps/native/scripts/contractFixtures.ts --verify <file>  reads what the Rust side wrote back of each sample: it
+ *                                                                 must be the sample, as JavaScript reads both, and read
+ *                                                                 by the contract's schemas; fails naming each that isn't
  *
  * wire.json: values of every kind the wire has (undefined, bigint, bytes, nested arrays and objects, the protocol's own
  * messages), as `encodeWire` writes them, with the plain JSON each reads as; plain JSON as `encodeWire` writes it, for the
@@ -45,14 +46,52 @@ const types = (): Array<readonly [string, unknown]> => {
   return found
 }
 
+/** A string with each half of a surrogate pair that has no other half made U+FFFD, as the native client reads it. */
+const whole = (text: string) => text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd')
+/**
+ * Whether what the Rust side wrote back is the sample, as the contract means it: an optional field sent as null is one
+ * left out, a lone half of a surrogate pair is U+FFFD, and a number is its value, read by JavaScript from both texts, so
+ * one read a bit off and written back as it was read differs.
+ */
+const same = (written: unknown, sample: unknown): boolean => {
+  if (typeof written === 'string' && typeof sample === 'string') return whole(written) === whole(sample)
+  if (Array.isArray(written) && Array.isArray(sample))
+    return written.length === sample.length && written.every((part, at) => same(part, sample[at]))
+  if (typeof written === 'object' && written !== null && typeof sample === 'object' && sample !== null) {
+    const fields = (value: object) =>
+      new Map(
+        Object.entries(value)
+          .filter(([, part]) => part !== null)
+          .map(([key, part]) => [whole(key), part as unknown]),
+      )
+    const [ours, theirs] = [fields(written), fields(sample)]
+    return ours.size === theirs.size && [...ours].every(([key, part]) => theirs.has(key) && same(part, theirs.get(key)))
+  }
+  return written === sample
+}
+
 if (process.argv.includes('--verify')) {
-  // What the Rust side wrote back, by type: each must read as the contract's schema reads a workspace's answer, or a
+  // What the Rust side wrote back of each sample, by where it is in samples.json: each must be the sample, and, where
+  // the sample was made from the type's own side, read as the contract's schema reads a workspace's answer, or a
   // client's payload.
   const file = process.argv[process.argv.indexOf('--verify') + 1]!
-  const written = JSON.parse(readFileSync(file, 'utf8')) as Array<{ type: string; json: unknown }>
+  const written = JSON.parse(readFileSync(file, 'utf8')) as Array<{ type: string; json: unknown; at: number; crossing: boolean }>
+  const samples = JSON.parse(readFileSync(join(fixtures, 'samples.json'), 'utf8')) as Array<{ type: string; json: unknown }>
   const schemas = new Map(types())
   const failed: Array<string> = []
-  for (const { type, json } of written) {
+  for (const { type, json, at, crossing } of written) {
+    const sample = samples[at]
+    if (sample?.type !== type) {
+      failed.push(`${type}: no such sample at ${at}`)
+      continue
+    }
+    if (!same(json, sample.json)) {
+      failed.push(
+        `${type} (sample ${at}): written back otherwise\n  was ${JSON.stringify(sample.json).slice(0, 600)}\n  now ${JSON.stringify(json).slice(0, 600)}`,
+      )
+      continue
+    }
+    if (crossing) continue
     const schema = schemas.get(type)
     if (schema === undefined) {
       failed.push(`${type}: no such type`)
@@ -68,7 +107,7 @@ if (process.argv.includes('--verify')) {
     console.error(`${failed.length} of ${written.length} written back don't read:\n${failed.join('\n')}`)
     process.exit(1)
   }
-  process.stdout.write(`${written.length} written back, every one read\n`)
+  process.stdout.write(`${written.length} written back, each as it came, and each of the type's own side read\n`)
   process.exit(0)
 }
 
@@ -139,6 +178,47 @@ const values: Array<readonly [string, unknown]> = [
   ['ready', [0]],
   ['closing', [1]],
 ]
+// Numbers as a person's data has them, each of which must be read exactly, as JavaScript reads it, and written back as
+// the same number: a reader a bit off for some (serde_json's quicker way is, for about one in twelve) writes back another.
+// A generator of its own, from a fixed seed, so the fixture holds still: 53 bits, as Math.random gives.
+let state = 0x9e3779b9
+const bits = () => {
+  state ^= state << 13
+  state ^= state >>> 17
+  state ^= state << 5
+  return state >>> 0
+}
+const random = () => ((bits() >>> 5) * 2 ** 26 + (bits() >>> 6)) / 2 ** 53
+values.push(
+  [
+    'floats at the edges',
+    [
+      5e-324,
+      -5e-324,
+      2.2250738585072014e-308,
+      1.7976931348623157e308,
+      -1.7976931348623157e308,
+      2 ** 53 - 1,
+      2 ** 53,
+      2 ** 53 + 1,
+      2 ** 53 + 2,
+      2 ** 64,
+      1e21,
+      1e-7,
+      0.000001,
+      -0,
+      0.1 + 0.2,
+      1 / 3,
+      2 / 3,
+      123456789.12345679,
+      4.35,
+      0.9644233542973473,
+    ],
+  ],
+  ['floats as Math.random gives them', Array.from({ length: 400 }, random)],
+  ['times in seconds with a fraction', Array.from({ length: 200 }, () => 1_700_000_000 + random() * 100_000_000)],
+  ['thirds and sevenths', Array.from({ length: 200 }, (_, at) => (at + 1) / (at % 2 === 0 ? 3 : 7))],
+)
 const wire: Array<{ name: string; text: string; json: unknown; lossy?: boolean }> = values.map(([name, value]) => {
   const text = contracts.encodeWire(value) as string
   return { name, text, json: plain(value) }
