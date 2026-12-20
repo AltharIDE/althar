@@ -1,0 +1,283 @@
+.page {
+  overflow-y: auto;
+}
+.column {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 26px 32px 40px;
+}
+.head {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.lede {
+  max-width: 68ch;
+  margin: 0;
+  font: var(--prose-size) / var(--prose-lh) var(--font-prose);
+  color: var(--t-1);
+}
+.count {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.calls {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.call {
+  border-radius: var(--r);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.call[data-open] {
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift);
+}
+.callHead {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: var(--r);
+  text-align: left;
+}
+.callHead:hover {
+  background: var(--hover-faint);
+}
+.n {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.claim {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--t-1);
+}
+.chevron {
+  align-self: center;
+  color: var(--t-3);
+}
+.body {
+  display: grid;
+  gap: 12px;
+  padding: 0 14px 14px 46px;
+}
+.matters {
+  max-width: 66ch;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--t-2);
+}
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+.sourcesName {
+  margin-right: 2px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.source {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--well);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.source:hover {
+  background: var(--hover-paper);
+  color: var(--t-1);
+}
+.quote {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+/* what the record never spoke of: said plainly, warm, where a person looks */
+.unsaid {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  margin: 0;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--well);
+  font-size: 12px;
+  color: var(--t-1);
+}
+.unsaid svg {
+  color: var(--warm);
+}
+.code {
+  display: grid;
+  gap: 10px;
+}
+.answers {
+  display: flex;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.asking {
+  display: grid;
+  gap: 8px;
+}
+.field {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--field-edge);
+  font: 13.5px/1.5 var(--font);
+  color: var(--t-1);
+  resize: vertical;
+  outline: none;
+}
+.field:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+
+.answered {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: var(--r);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tick {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--well);
+  color: var(--t-2);
+}
+.answeredClaim {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--t-2);
+}
+.answeredHow {
+  font-size: 12px;
+  color: var(--t-3);
+}
+.undo {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.undo:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
+
+.routine {
+  margin-top: 30px;
+}
+.routineTitle {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.routineList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.routineItem {
+  border-bottom: 1px solid var(--line);
+}
+.routineHead {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 4px;
+  text-align: left;
+}
+.routineHead:hover .routineSays {
+  color: var(--t-1);
+}
+.routineSays {
+  font-size: 13px;
+  color: var(--t-2);
+}
+.routineMeta {
+  display: inline-flex;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.routineHunks {
+  display: grid;
+  gap: 16px;
+  padding: 4px 0 18px 30px;
+}
+
+.send {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+.sendWhat {
+  font-size: 13px;
+  color: var(--t-2);
+}
+.sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--t-2);
+}
+
+@container (max-width: 760px) {
+  .column {
+    padding: 20px 18px 32px;
+  }
+  .body {
+    padding-left: 14px;
+  }
+}

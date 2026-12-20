@@ -1,0 +1,308 @@
+/* A hunk: its file and what it does, over its diff. */
+.hunk {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.head {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.file {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.path {
+  min-width: 0;
+  font: 12px/1.5 var(--mono);
+  color: var(--t-1);
+}
+.dir {
+  color: var(--t-3);
+}
+.file[data-read] .path {
+  color: var(--t-3);
+}
+.status {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--add-ink-2);
+}
+.delta {
+  flex: none;
+  font-size: 11.5px;
+}
+.caption {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+.code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--well);
+  font: 0.92em var(--mono);
+}
+.diff {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+}
+.unfold {
+  justify-self: start;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  color: var(--t-3);
+}
+.unfold:hover {
+  color: var(--t-1);
+  border-color: var(--line-3);
+}
+
+/* "Why this?", beside words selected in the diff */
+.chip {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t-1);
+  white-space: nowrap;
+  transform-origin: top left;
+  animation: pop var(--enter) var(--ease-out);
+}
+.chip:hover {
+  background: var(--hover-paper);
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(var(--scale-pop));
+  }
+}
+
+/* asking about the lines picked, under them */
+.ask,
+.answer {
+  margin: 6px 10px 8px 52px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  font-family: var(--font);
+  white-space: normal;
+}
+.askRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.askIcon {
+  flex: none;
+  color: var(--signal);
+}
+.field,
+.more {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font: 13px var(--font);
+  color: var(--t-1);
+  outline: none;
+}
+.field::placeholder,
+.more::placeholder {
+  color: var(--t-4);
+}
+.suggested {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0 22px;
+}
+.suggestion {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--well);
+  font-size: 12px;
+  color: var(--t-2);
+}
+.suggestion:hover {
+  background: var(--hover-paper);
+  color: var(--t-1);
+}
+
+.answerHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.answerHead .askIcon {
+  align-self: center;
+}
+.question {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.where {
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.close {
+  align-self: center;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--t-3);
+}
+.close:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
+/* where the answer lands: a line that shimmers until its words come */
+.thinking {
+  height: 10px;
+  width: 62%;
+  margin: 12px 0 8px 22px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--well) 0%, var(--line-2) 40%, var(--well) 80%);
+  background-size: 220% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+.text {
+  max-width: 72ch;
+  margin: 6px 0 0 22px;
+  font: var(--prose-size) / var(--prose-lh) var(--font-prose);
+  color: var(--t-1);
+}
+/* words as they come: dim to bright, never moving */
+.word {
+  opacity: 0.18;
+  transition: opacity var(--slow) var(--ease-out);
+}
+.word[data-in] {
+  opacity: 1;
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 10px 0 0 22px;
+  opacity: 0;
+  transition: opacity var(--enter) var(--ease-out);
+}
+.foot[data-in] {
+  opacity: 1;
+}
+.sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.sourcesName {
+  margin-right: 2px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--well);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.source:hover {
+  color: var(--t-1);
+  background: var(--hover-paper);
+}
+.quote {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.fromCode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.footActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+  justify-content: flex-end;
+}
+.more {
+  max-width: 220px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--well);
+  font-size: 12px;
+}
+.send,
+.sent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--t-2);
+  white-space: nowrap;
+}
+.send:hover {
+  background: var(--hover-faint);
+  color: var(--t-1);
+}
+.sent {
+  color: var(--t-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip,
+  .thinking {
+    animation: none;
+  }
+}

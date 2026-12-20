@@ -1,0 +1,89 @@
+/* The frame: the kit's change view's own, so a direction sits where today's view does. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: var(--scrim);
+  animation: in var(--enter) var(--ease-out);
+}
+.dialog {
+  position: fixed;
+  z-index: var(--z-dialog);
+  inset: 24px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    var(--shadow),
+    0 0 0 1px var(--line-2);
+  animation: in var(--enter) var(--ease-out);
+}
+.dialog:focus {
+  outline: none;
+}
+.underLights {
+  top: 48px;
+}
+@keyframes in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay,
+  .dialog {
+    animation: none;
+  }
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.pr {
+  flex: none;
+  font: 12px var(--mono);
+  color: var(--t-2);
+}
+.sum {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.body > * {
+  flex: 1;
+  min-height: 0;
+}

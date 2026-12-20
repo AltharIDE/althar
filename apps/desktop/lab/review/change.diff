@@ -1,0 +1,682 @@
+diff --git a/packages/runtime/src/workflow/changes/checksWatcher.ts b/packages/runtime/src/workflow/changes/checksWatcher.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/runtime/src/workflow/changes/checksWatcher.ts
+@@ -0,0 +1,69 @@
++import type { CheckOutcome, CodeHost } from '@althar/connectors'
++import { Duration, Effect } from 'effect'
++
++import { hostsConnected } from '../../connections/codeHosts/hosts'
++import { Background } from '../../kit/background/background'
++import { owe } from '../../store/records/followUps'
++import { keepSnapshot, openHeads } from '../../store/records/linkSnapshots'
++
++/*
++ * Every open pull request's checks, read once per host rather than once per
++ * task: a round reads the heads of the pull requests Althar follows on a
++ * host, asks the host for their checks in as few calls as its
++ * `checksPerCall` allows, and keeps what it heard on each link. A head whose
++ * checks went red owes its task a follow-up, keyed by the head and the
++ * checks that failed, so the same failure heard in two rounds wakes the lead
++ * once.
++ */
++
++/** How often a host's checks are read, unless its hosting asks for slower. */
++export const EVERY = Duration.seconds(45)
++
++/** The heads in calls of at most `size`, in the order they were opened. */
++export const batches = <T>(all: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> =>
++  Array.from({ length: Math.ceil(all.length / size) }, (_, at) => all.slice(at * size, (at + 1) * size))
++
++/** Whether a head's checks went red since it was last heard: from passing, running or never heard, not from failed. */
++export const wentRed = (was: CheckOutcome | null, now: CheckOutcome) => now === 'failed' && was !== 'failed'
++
++/** A round on one host: its open heads, their checks, kept, and a follow-up owed for each that went red. */
++const round = (host: CodeHost) =>
++  Effect.gen(function* () {
++    const heads = yield* openHeads(host.connectionId)
++    for (const some of batches(heads, host.hosting.checksPerCall)) {
++      const heard = yield* host.checksOf(some.map((one) => one.ref))
++      for (const head of some) {
++        const checks = heard.get(head.ref.sha)
++        // A head the host no longer knows: pushed over since, and heard at its new head next round.
++        if (checks === undefined) continue
++        yield* keepSnapshot(head.linkId, {
++          snapshot: { ...head.snapshot, checks: checks.summary },
++          set: { checks_seen_at: checks.at },
++          by: 'ChecksWatcher.round',
++        })
++        if (wentRed(head.snapshot.checks?.outcome ?? null, checks.summary.outcome))
++          yield* owe({
++            _tag: 'ChecksFailed',
++            taskId: head.taskId,
++            key: `${head.ref.sha}:${checks.summary.failing.toSorted().join(',')}`,
++            failing: checks.summary.failing,
++          })
++      }
++    }
++  }).pipe(
++    // A host that refuses a round (a limit, a sign-in gone) is heard again next round; the others carry on.
++    Effect.catchTag('HostError', (error) => Effect.logWarning('A host refused its checks round').pipe(Effect.annotateLogs({ error }))),
++    Effect.withSpan('ChecksWatcher.round'),
++  )
++
++/**
++ * One loop for each host connected, on a timer of its own: a slow or refused
++ * host holds back only its own pull requests. A host connected later gets its
++ * loop as it connects.
++ */
++export const watchChecks = Effect.gen(function* () {
++  const background = yield* Background
++  const start = (host: CodeHost) => background.every(`checks:${host.connectionId}`, host.hosting.checksEvery ?? EVERY, round(host))
++  for (const host of yield* hostsConnected.current) yield* start(host)
++  yield* background.run('checks:connected', (loop) => loop.stream(hostsConnected.added, start))
++})
+diff --git a/packages/runtime/src/runtime.ts b/packages/runtime/src/runtime.ts
+--- a/packages/runtime/src/runtime.ts
++++ b/packages/runtime/src/runtime.ts
+@@ -47,6 +47,7 @@ import { coordinatorLoop } from './coordinator/coordinator'
+ import { followUpsLoop } from './store/records/followUps'
+ import { listenToChanges } from './workflow/changes/listening'
++import { watchChecks } from './workflow/changes/checksWatcher'
+ import { watchMerges } from './workflow/changes/localMerge'
+ import { watchWorkers } from './api/workerWorkspace/watch'
+
+@@ -214,6 +215,7 @@ const startBackground = Effect.gen(function* () {
+   yield* coordinatorLoop
+   yield* watchMerges
+   yield* listenToChanges
++  yield* watchChecks
+   yield* watchWorkers
+   yield* followUpsLoop
+ })
+diff --git a/packages/connectors/src/model/model.ts b/packages/connectors/src/model/model.ts
+--- a/packages/connectors/src/model/model.ts
++++ b/packages/connectors/src/model/model.ts
+@@ -138,6 +138,15 @@ export interface Hosting {
+   readonly draftPullRequests: boolean
+   /** How many pull requests a search returns in one page. */
+   readonly pageSize: number
++  /**
++   * How many pull requests' checks one call reads: GitHub's GraphQL takes 50
++   * heads, GitLab's pipelines 20, Bitbucket's statuses one.
++   */
++  readonly checksPerCall: number
++  /** How often its checks are read, where the host's limits ask for slower than the usual 45 seconds. */
++  readonly checksEvery?: Duration.Duration
+ }
+
+ /** What a code host's connection can do, as its adapter says it. */
+@@ -309,9 +318,14 @@ export interface CodeHost {
+   readonly hosting: Hosting
+   /** A pull request as its host has it now. */
+   readonly pullRequest: (ref: PullRequestRef) => Effect.Effect<PullRequestSeen, HostError>
+-  /** A pull request's checks at its head. */
+-  readonly checks: (ref: PullRequestRef) => Effect.Effect<ChecksSeen, HostError>
++  /**
++   * The checks at each head asked for, by its sha, in one call: at most
++   * `hosting.checksPerCall` of them. A head the host no longer knows is left
++   * out, never an error for the rest.
++   */
++  readonly checksOf: (refs: ReadonlyArray<PullRequestRef>) => Effect.Effect<ReadonlyMap<string, ChecksSeen>, HostError>
+   /** Merges it, as its host's merge button would. */
+   readonly merge: (ref: PullRequestRef, how: MergeHow) => Effect.Effect<MergeDone, HostError>
+diff --git a/packages/connectors/src/codeHosts/github/checks.ts b/packages/connectors/src/codeHosts/github/checks.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/connectors/src/codeHosts/github/checks.ts
+@@ -0,0 +1,42 @@
++import { Effect } from 'effect'
++
++import type { ChecksSeen, PullRequestRef } from '../../model/model'
++import { summaryOf, type Rollup } from './checkRuns'
++import { graphql } from './graphql'
++
++/*
++ * Many pull requests' checks in one GraphQL query: each head an alias of its
++ * own, h0 to h49, so a head the repository no longer has comes back null and
++ * is left out, never failing the query for the rest. The heads go in as
++ * variables, never written into the query.
++ */
++
++const CHECK = `fragment Check on StatusCheckRollupContext {
++  ... on CheckRun { name conclusion status detailsUrl }
++  ... on StatusContext { context state targetUrl }
++}`
++
++const head = (at: number) => `
++  h${at}: repository(owner: $o${at}, name: $r${at}) {
++    object(oid: $s${at}) {
++      ... on Commit { statusCheckRollup { state contexts(first: 100) { nodes { ...Check } } } }
++    }
++  }`
++
++export const checksOf = (token: string, refs: ReadonlyArray<PullRequestRef>) =>
++  Effect.gen(function* () {
++    const names = refs.map((_, at) => `$o${at}: String!, $r${at}: String!, $s${at}: GitObjectID!`).join(', ')
++    const query = `query (${names}) { ${refs.map((_, at) => head(at)).join('\n')} }\n${CHECK}`
++    const variables = Object.fromEntries(
++      refs.flatMap((ref, at) => [[`o${at}`, ref.owner], [`r${at}`, ref.repository], [`s${at}`, ref.sha]]),
++    )
++    const answer = yield* graphql<Record<string, { object: { statusCheckRollup: Rollup | null } | null } | null>>(token, query, variables)
++    const at = new Date().toISOString()
++    const seen = new Map<string, ChecksSeen>()
++    refs.forEach((ref, index) => {
++      const rollup = answer[`h${index}`]?.object?.statusCheckRollup
++      // No rollup yet: no check has started on it, which the next round hears.
++      if (rollup != null) seen.set(ref.sha, { summary: summaryOf(rollup), at })
++    })
++    return seen
++  }).pipe(Effect.withSpan('github.checksOf', { attributes: { heads: refs.length } }))
+diff --git a/packages/connectors/src/codeHosts/github/github.ts b/packages/connectors/src/codeHosts/github/github.ts
+--- a/packages/connectors/src/codeHosts/github/github.ts
++++ b/packages/connectors/src/codeHosts/github/github.ts
+@@ -12,7 +12,7 @@ import { Effect } from 'effect'
+
+ import type { CodeHost, Hosting } from '../../model/model'
+-import { checksAt } from './checkRuns'
++import { checksOf } from './checks'
+ import { graphql } from './graphql'
+ import { mergeIt } from './merge'
+
+@@ -31,6 +31,7 @@ export const GITHUB_HOSTING: Hosting = {
+   reviewRequests: true,
+   draftPullRequests: true,
+   pageSize: 100,
++  checksPerCall: 50,
+ }
+
+ export const github = (token: string, connectionId: string): CodeHost => ({
+@@ -38,7 +39,7 @@ export const github = (token: string, connectionId: string): CodeHost => ({
+   hosting: GITHUB_HOSTING,
+   pullRequest: (ref) => pullRequestOf(token, ref),
+-  checks: (ref) => checksAt(token, ref),
++  checksOf: (refs) => checksOf(token, refs),
+   merge: (ref, how) => mergeIt(token, ref, how),
+   reviews: (ref) => reviewsOf(token, ref),
+ })
+diff --git a/packages/connectors/src/codeHosts/gitlab/checks.ts b/packages/connectors/src/codeHosts/gitlab/checks.ts
+--- a/packages/connectors/src/codeHosts/gitlab/checks.ts
++++ b/packages/connectors/src/codeHosts/gitlab/checks.ts
+@@ -16,10 +16,27 @@ import { pipelineSummary, type Pipeline } from './pipelines'
+
+ export const GITLAB_CHECKS_PER_CALL = 20
+
+-/** A merge request's pipeline at its head. */
+-export const checks = (api: GitLabApi, ref: PullRequestRef) =>
+-  api
+-    .get<Pipeline[]>(`/projects/${ref.projectId}/merge_requests/${ref.number}/pipelines`)
+-    .pipe(Effect.map((pipelines) => ({ summary: pipelineSummary(pipelines.find((one) => one.sha === ref.sha) ?? null), at: nowIso() })))
++/**
++ * Several merge requests' pipelines: a project's latest pipelines in one
++ * call, each head's picked from them by its sha. A head with no pipeline
++ * among them is left out, and heard next round.
++ */
++export const checksOf = (api: GitLabApi, refs: ReadonlyArray<PullRequestRef>) =>
++  Effect.forEach(
++    Object.entries(Object.groupBy(refs, (ref) => ref.projectId)),
++    ([projectId, some = []]) =>
++      api.get<Pipeline[]>(`/projects/${projectId}/pipelines`, { per_page: 100, order_by: 'updated_at' }).pipe(
++        Effect.map((pipelines) =>
++          some.flatMap((ref) => {
++            const latest = pipelines.find((one) => one.sha === ref.sha)
++            return latest === undefined ? [] : [[ref.sha, { summary: pipelineSummary(latest), at: nowIso() }] as const]
++          }),
++        ),
++      ),
++    { concurrency: 2 },
++  ).pipe(Effect.map((each) => new Map(each.flat())))
+diff --git a/packages/connectors/src/codeHosts/bitbucket/checks.ts b/packages/connectors/src/codeHosts/bitbucket/checks.ts
+--- a/packages/connectors/src/codeHosts/bitbucket/checks.ts
++++ b/packages/connectors/src/codeHosts/bitbucket/checks.ts
+@@ -9,12 +9,22 @@ import { statusSummary, type Status } from './statuses'
+
+-/** A pull request's build statuses at its head. */
+-export const checks = (api: BitbucketApi, ref: PullRequestRef) =>
+-  api
+-    .get<{ values: Status[] }>(`/repositories/${ref.workspace}/${ref.repository}/commit/${ref.sha}/statuses`)
+-    .pipe(Effect.map(({ values }) => ({ summary: statusSummary(values), at: nowIso() })))
++/**
++ * Bitbucket reads one commit's statuses a call, and has no way to ask for
++ * several: `checksPerCall` is one, and its loop runs every 90 seconds so 30
++ * open pull requests stay under its 1,000 calls an hour.
++ */
++export const BITBUCKET_CHECKS = { checksPerCall: 1, checksEvery: Duration.seconds(90) } as const
++
++export const checksOf = (api: BitbucketApi, refs: ReadonlyArray<PullRequestRef>) =>
++  Effect.forEach(refs, (ref) =>
++    api
++      .get<{ values: Status[] }>(`/repositories/${ref.workspace}/${ref.repository}/commit/${ref.sha}/statuses`)
++      .pipe(Effect.map(({ values }) => [ref.sha, { summary: statusSummary(values), at: nowIso() }] as const)),
++  ).pipe(Effect.map((each) => new Map(each)))
+diff --git a/packages/connectors/src/testing/fakeHost.ts b/packages/connectors/src/testing/fakeHost.ts
+--- a/packages/connectors/src/testing/fakeHost.ts
++++ b/packages/connectors/src/testing/fakeHost.ts
+@@ -41,6 +41,8 @@ export const FAKE_HOSTING: Hosting = {
+   draftPullRequests: true,
+   pageSize: 10,
++  // Small, so a test of a few pull requests crosses calls.
++  checksPerCall: 3,
+ }
+
+@@ -97,8 +99,15 @@ export const fakeHost = (world: FakeWorld = emptyWorld()): CodeHost & { readonly calls: FakeCalls } => {
+     pullRequest: (ref) => record('pullRequest', ref, () => world.pullRequest(ref)),
+-    checks: (ref) => record('checks', ref, () => world.checks(ref)),
++    checksOf: (refs) =>
++      record('checksOf', refs, () =>
++        refs.length > FAKE_HOSTING.checksPerCall
++          ? Effect.die(`asked for ${refs.length} heads in one call`)
++          : Effect.succeed(new Map(refs.flatMap((ref) => (world.knows(ref) ? [[ref.sha, world.checks(ref)] as const] : [])))),
++      ),
+     merge: (ref, how) => record('merge', ref, () => world.merge(ref, how)),
+diff --git a/packages/persistence-sqlite/src/migrations/0187_link_checks.sql b/packages/persistence-sqlite/src/migrations/0187_link_checks.sql
+new file mode 100644
+--- /dev/null
++++ b/packages/persistence-sqlite/src/migrations/0187_link_checks.sql
+@@ -0,0 +1,7 @@
++-- When a pull request's checks were last read by its host's watcher; null until the first round hears them.
++ALTER TABLE external_links ADD COLUMN checks_seen_at TEXT;
++
++-- The watcher reads a host's open pull requests every round: by connection, open ones only, oldest first.
++CREATE INDEX external_links_open_by_connection
++  ON external_links (connection_id, created_at)
++  WHERE state = 'open';
+diff --git a/packages/persistence-sqlite/schema.sql b/packages/persistence-sqlite/schema.sql
+--- a/packages/persistence-sqlite/schema.sql
++++ b/packages/persistence-sqlite/schema.sql
+@@ -402,10 +402,14 @@ CREATE TABLE external_links (
+   snapshot TEXT,
+   state TEXT,
+   revision INTEGER NOT NULL DEFAULT 0,
+   created_at TEXT NOT NULL,
+-  updated_at TEXT NOT NULL
++  updated_at TEXT NOT NULL,
++  checks_seen_at TEXT
+ );
+ CREATE INDEX external_links_task ON external_links (task_id);
+ CREATE UNIQUE INDEX external_links_url ON external_links (url);
++CREATE INDEX external_links_open_by_connection
++  ON external_links (connection_id, created_at)
++  WHERE state = 'open';
+diff --git a/packages/runtime/src/store/records/linkSnapshots.ts b/packages/runtime/src/store/records/linkSnapshots.ts
+--- a/packages/runtime/src/store/records/linkSnapshots.ts
++++ b/packages/runtime/src/store/records/linkSnapshots.ts
+@@ -44,3 +44,31 @@ export const keepSnapshot = (linkId: string, kept: Kept) =>
+       )
+     return revision
+   }).pipe(Effect.withSpan('keepSnapshot'))
++
++/** A pull request Althar follows on a host, open, at its head as last kept: what the checks watcher reads each round. */
++export interface OpenHead {
++  readonly linkId: string
++  readonly taskId: string
++  readonly ref: PullRequestRef
++  readonly snapshot: Snapshot
++}
++
++/** The open pull requests followed on a connection, oldest first, found by the index kept for it. */
++export const openHeads = (connectionId: string) =>
++  Effect.gen(function* () {
++    const sql = yield* SqlClient.SqlClient
++    const rows = yield* sql<{ id: string; task_id: string; snapshot: string }>`
++      SELECT id, task_id, snapshot FROM external_links
++      WHERE connection_id = ${connectionId} AND state = 'open'
++      ORDER BY created_at`
++    return rows.flatMap((row) =>
++      Option.match(decodeSnapshot(row.snapshot), {
++        // One kept before it named its head isn't followed for checks until it is pushed again.
++        onNone: () => [],
++        onSome: (snapshot) =>
++          snapshot.head === null ? [] : [{ linkId: row.id, taskId: row.task_id, ref: refOf(snapshot), snapshot }],
++      }),
++    )
++  }).pipe(Effect.withSpan('openHeads'))
+diff --git a/packages/runtime/src/store/records/followUps.ts b/packages/runtime/src/store/records/followUps.ts
+--- a/packages/runtime/src/store/records/followUps.ts
++++ b/packages/runtime/src/store/records/followUps.ts
+@@ -63,8 +63,20 @@ export interface ChangeClosed {
+   readonly how: 'merged' | 'closed'
+ }
+
+-export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | ChangeClosed | AsideMade
++/**
++ * A pull request's checks went red at a head: owed by the checks watcher in
++ * the round that heard it, keyed by the head and the checks that failed, so
++ * the same failure heard twice is one follow-up.
++ */
++export interface ChecksFailed {
++  readonly _tag: 'ChecksFailed'
++  readonly taskId: string
++  readonly key: string
++  readonly failing: ReadonlyArray<string>
++}
++
++export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | ChangeClosed | AsideMade | ChecksFailed
+
+ /** What a reaction is given: the end it follows, and when it was owed. */
+ export interface Given {
+diff --git a/packages/runtime/src/workflow/changes/listening.ts b/packages/runtime/src/workflow/changes/listening.ts
+--- a/packages/runtime/src/workflow/changes/listening.ts
++++ b/packages/runtime/src/workflow/changes/listening.ts
+@@ -1,4 +1,4 @@
+-import { Duration, Effect } from 'effect'
++import { Effect } from 'effect'
+
+ import { Background } from '../../kit/background/background'
+ import { Live } from '../../store/instance/live'
+@@ -84,44 +84,8 @@ export const listenToChanges = Effect.gen(function* () {
+   const background = yield* Background
+   const live = yield* Live
+
+-  // Each open pull request's checks, read on a timer of its own while its task is at work or waits on them.
+-  const pollChecks = (link: FollowedLink) =>
+-    Effect.gen(function* () {
+-      const host = yield* hostFor(link.connectionId)
+-      const seen = yield* host.checks(link.ref).pipe(
+-        // A host's limit refuses one poll; the next minute tries again.
+-        Effect.catchTag('RateLimited', () => Effect.succeed(null)),
+-      )
+-      if (seen === null) return
+-      yield* keepSnapshot(link.id, { snapshot: { ...link.snapshot, checks: seen.summary }, by: 'listening.pollChecks' })
+-      if (seen.summary.outcome === 'failed')
+-        yield* live.publish({ _tag: 'ChecksFailed', taskId: link.taskId, failing: seen.summary.failing })
+-    })
+-
+-  yield* background.run('listening:checks', (loop) =>
+-    Effect.gen(function* () {
+-      const links = yield* followedLinks
+-      yield* Effect.forEach(links, (link) => pollChecks(link).pipe(Effect.delay(jitter())), { concurrency: 4 })
+-      yield* loop.sleep(Duration.minutes(1))
+-    }),
+-  )
+-
+-  /** Up to ten seconds, so a hundred tasks' polls don't land in the same second. */
+-  const jitter = () => Duration.millis(Math.floor(Math.random() * 10_000))
+-
++  // A pull request's checks are the checks watcher's (checksWatcher.ts): this hears its pushes and its reviews.
+   yield* background.run('listening:pushes', (loop) => loop.listen(live, (event) => (event._tag === 'Pushed' ? heardPush(event) : Effect.void)))
+   yield* background.run('listening:reviews', (loop) =>
+     loop.listen(live, (event) => (event._tag === 'HostReview' ? heardReview(event) : Effect.void)),
+diff --git a/packages/runtime/src/workflow/changes/checksAppear.ts b/packages/runtime/src/workflow/changes/checksAppear.ts
+--- a/packages/runtime/src/workflow/changes/checksAppear.ts
++++ b/packages/runtime/src/workflow/changes/checksAppear.ts
+@@ -21,13 +21,13 @@ import { wakeLead } from '../tasks/wake'
+
+ export const checksAppear = Effect.gen(function* () {
+-  const live = yield* Live
++  const followUps = yield* FollowUps
+
+-  // Hears a failure as it is published, and wakes the task's lead.
+-  yield* live.listen((event) =>
+-    event._tag === 'ChecksFailed' ? wakeLead(event.taskId, followUpWords.checksFailed(event.failing)) : Effect.void,
+-  )
++  // A failure the watcher heard wakes the task's lead once, a restart between or not: the follow-up is kept until it is done.
++  yield* followUps.after('ChecksFailed', (owed) => wakeLead(owed.taskId, followUpWords.checksFailed(owed.failing)), {
++    afterRestart: true,
++  })
+ })
+diff --git a/packages/runtime/src/workflow/changes/followUpWords.ts b/packages/runtime/src/workflow/changes/followUpWords.ts
+--- a/packages/runtime/src/workflow/changes/followUpWords.ts
++++ b/packages/runtime/src/workflow/changes/followUpWords.ts
+@@ -30,8 +30,11 @@ export const followUpWords = {
+   merged: (number: string) => `Your pull request ${number} merged. Settle the task once nothing is left to do.`,
+-  checksFailed: (failing: ReadonlyArray<string> = []) =>
+-    `Checks failed on your pull request${failing.length > 0 ? `: ${failing.join(', ')}` : ''}. Read their logs and fix what the change broke.`,
++  checksFailed: (failing: ReadonlyArray<string>) =>
++    failing.length === 1
++      ? `The check ${failing[0]} failed on your pull request. Read its log with read_checks and fix what the change broke.`
++      : `${failing.length} checks failed on your pull request: ${failing.join(', ')}. Read their logs with read_checks and fix what the change broke.`,
+   reviewAsked: (who: string) => `${who} asked for changes on your pull request. Read what they said with read_pull_request.`,
+ }
+diff --git a/packages/contracts/src/api/shared.ts b/packages/contracts/src/api/shared.ts
+--- a/packages/contracts/src/api/shared.ts
++++ b/packages/contracts/src/api/shared.ts
+@@ -2408,6 +2408,8 @@ export const ChangeChecks = Schema.Struct({
+   total: Schema.Number,
+   failing: Schema.Array(Schema.String),
+   list: Schema.Array(CheckRun),
++  /** When its host's checks were last read; absent from a workspace before 0.12, which read them task by task. */
++  seenAt: Schema.optional(Schema.String),
+ })
+ export type ChangeChecks = typeof ChangeChecks.Type
+
+diff --git a/packages/contracts/api.schema.json b/packages/contracts/api.schema.json
+--- a/packages/contracts/api.schema.json
++++ b/packages/contracts/api.schema.json
+@@ -18204,6 +18204,9 @@
+             "items": { "$ref": "#/$defs/CheckRun" }
+           },
++          "seenAt": {
++            "type": "string"
++          },
+           "total": {
+             "type": "number"
+           }
+diff --git a/packages/ui/src/outputs/ChecksWait/ChecksWait.tsx b/packages/ui/src/outputs/ChecksWait/ChecksWait.tsx
+--- a/packages/ui/src/outputs/ChecksWait/ChecksWait.tsx
++++ b/packages/ui/src/outputs/ChecksWait/ChecksWait.tsx
+@@ -24,6 +24,8 @@ export interface ChecksWaitProps {
+   have?: number
+   need?: number
+   passed?: boolean
++  /** When they were last read: said after them, as a time ago, its full time on hover. */
++  seenAt?: string
+   text?: Partial<ChecksWaitText>
+ }
+
+@@ -37,7 +39,7 @@ export const checksWaitText: ChecksWaitText = words.kit.outputs.checksWait
+
+ /** What Merge when checks pass waits on: a tick for each check, and how many of those it needs have passed. */
+-export function ChecksWait({ checks, have, need, passed, text }: ChecksWaitProps) {
++export function ChecksWait({ checks, have, need, passed, seenAt, text }: ChecksWaitProps) {
+   const t = { ...checksWaitText, ...text }
+   return (
+     <div className={s.wait}>
+@@ -58,6 +60,11 @@ export function ChecksWait({ checks, have, need, passed, text }: ChecksWaitProps) {
+       {have !== undefined && need !== undefined && (
+         <span className={s.count}>{t.count(have, need)}</span>
+       )}
++      {seenAt !== undefined && (
++        <time className={s.seen} dateTime={seenAt} title={fullTime(seenAt)}>
++          {t.seen(timeAgo(seenAt))}
++        </time>
++      )}
+     </div>
+   )
+ }
+diff --git a/packages/words/src/en/kit/outputs.ts b/packages/words/src/en/kit/outputs.ts
+--- a/packages/words/src/en/kit/outputs.ts
++++ b/packages/words/src/en/kit/outputs.ts
+@@ -88,6 +88,7 @@ export const outputs = {
+     passed: 'Checks passed',
+     count: (have: number, need: number) => `${have} of ${need}`,
++    seen: (ago: string) => `Checked ${ago}`,
+   },
+   changeView: {
+     title: 'Changes',
+diff --git a/apps/desktop/src/renderer/features/task/Outputs.tsx b/apps/desktop/src/renderer/features/task/Outputs.tsx
+--- a/apps/desktop/src/renderer/features/task/Outputs.tsx
++++ b/apps/desktop/src/renderer/features/task/Outputs.tsx
+@@ -108,7 +108,8 @@ const tickOf = (name: string, runs: ReadonlyArray<CheckRun>): ChecksWaitCheck => ({
+ const checksWaitOf = (
+   change: ChangeSummary,
+-): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number; passed?: boolean } => {
++): { checks: ReadonlyArray<ChecksWaitCheck>; have?: number; need?: number; passed?: boolean; seenAt?: string } => {
+   const need = change.needs?.find((one) => one.kind === 'checks')
++  const seenAt = change.checks?.seenAt
+   // All of them done, what it waits on is its turn: no wait on its checks is said.
+   const passed = change.checks?.outcome === 'passed'
+-  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [], passed }
++  if (need === undefined || need.state === 'unknown' || need.need === undefined) return { checks: [], passed, ...(seenAt === undefined ? {} : { seenAt }) }
+diff --git a/docs/decisions/connections.md b/docs/decisions/connections.md
+--- a/docs/decisions/connections.md
++++ b/docs/decisions/connections.md
+@@ -611,3 +611,19 @@ A connection that loses its sign-in says so on its row in Settings, and every ta
+
+ The person's own token is never written to the log, and never to a worker.
++
++## A host's checks are watched once
++
++*December 2026.* Each task with an open pull request read its checks on its own timer, once a minute. With 30 tasks open on one GitHub connection that was 1,800 calls an hour from one token, beside the leads' own, and GitHub's secondary limit refused the rest: checks stopped arriving for every task at once.
++
++Now one loop per connected host reads every open pull request's checks, in as few calls as the host allows. GitHub's GraphQL takes 50 heads a query, so a round is one call for most projects. GitLab lists a project's latest pipelines in one call. Bitbucket can only read one pull request a call, so its loop runs every 90 seconds rather than 45.
++
++What a round hears is kept on the pull request's link, and the window reads it from there. A head whose checks went red owes its task a follow-up, keyed by the head and the checks that failed, so its lead is woken once however many rounds hear it, and a restart between doesn't lose it.
++
++### What we gave up
++
++A failure reaches the lead up to 45 seconds after it happens, 90 on Bitbucket. A webhook would bring it at once, but a host can't reach the person's computer; that waits for the relay to carry hosts' events.
+diff --git a/packages/runtime/tests/workflow/checksWatcher.test.ts b/packages/runtime/tests/workflow/checksWatcher.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/runtime/tests/workflow/checksWatcher.test.ts
+@@ -0,0 +1,58 @@
++import { describe, expect, it } from '@effect/vitest'
++import { Effect } from 'effect'
++
++import { EVERY } from '../../src/workflow/changes/checksWatcher'
++import { endTurn, late, openPullRequests, settle, tick, withRuntime } from '../support/support'
++
++describe('the checks watcher', () => {
++  it.effect('reads a host’s open pull requests in as few calls as it allows', () =>
++    withRuntime(({ host }) =>
++      Effect.gen(function* () {
++        yield* openPullRequests(7, { on: host })
++        yield* tick(EVERY)
++        // The fake host takes three heads a call: seven is three calls.
++        expect(host.calls.checksOf.map((call) => call.length)).toEqual([3, 3, 1])
++      }),
++    ),
++  )
++
++  it.effect('wakes the lead once for a head that went red, however many rounds hear it', () =>
++    withRuntime(({ host, leads }) =>
++      Effect.gen(function* () {
++        const [pr] = yield* openPullRequests(1, { on: host })
++        host.world.fail(pr, ['lint'])
++        yield* tick(EVERY)
++        yield* tick(EVERY)
++        yield* settle
++        expect(leads.woken(pr.taskId)).toEqual(['The check lint failed on your pull request. Read its log with read_checks and fix what the change broke.'])
++      }),
++    ),
++  )
++
++  it.effect('wakes it once for a re-run that fails the same way', () =>
++    withRuntime(({ host, leads }) =>
++      Effect.gen(function* () {
++        const [pr] = yield* openPullRequests(1, { on: host })
++        host.world.fail(pr, ['lint'])
++        yield* tick(EVERY)
++        host.world.run(pr)
++        yield* tick(EVERY)
++        host.world.fail(pr, ['lint'])
++        yield* tick(EVERY)
++        yield* settle
++        expect(leads.woken(pr.taskId)).toHaveLength(1)
++      }),
++    ),
++  )
++
++  it.effect('carries on with other hosts while one refuses its rounds', () =>
++    withRuntime(({ host, otherHost }) =>
++      Effect.gen(function* () {
++        yield* openPullRequests(2, { on: host })
++        const [elsewhere] = yield* openPullRequests(1, { on: otherHost })
++        host.world.refuse('RateLimited')
++        yield* late(tick(EVERY))
++        expect(otherHost.world.heard(elsewhere)).toBe(true)
++      }),
++    ),
++  )
++})
+diff --git a/packages/connectors/tests/github/checks.test.ts b/packages/connectors/tests/github/checks.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/connectors/tests/github/checks.test.ts
+@@ -0,0 +1,31 @@
++import { describe, expect, it } from '@effect/vitest'
++import { Effect } from 'effect'
++
++import { checksOf } from '../../src/codeHosts/github/checks'
++import { answering, ref } from '../support/github'
++
++describe('GitHub checks, many at once', () => {
++  it.effect('asks for every head in one query, as variables', () =>
++    Effect.gen(function* () {
++      const asked = answering({ h0: rollup('SUCCESS'), h1: rollup('FAILURE', ['lint']) })
++      const seen = yield* checksOf('token', [ref('a1'), ref('b2')])
++      expect(asked.calls).toHaveLength(1)
++      expect(asked.calls[0]?.variables).toMatchObject({ s0: 'a1', s1: 'b2' })
++      expect(seen.get('b2')?.summary.failing).toEqual(['lint'])
++    }),
++  )
++
++  it.effect('leaves out a head the repository no longer has, and keeps the rest', () =>
++    Effect.gen(function* () {
++      answering({ h0: null, h1: rollup('SUCCESS') })
++      const seen = yield* checksOf('token', [ref('gone'), ref('c3')])
++      expect([...seen.keys()]).toEqual(['c3'])
++    }),
++  )
++
++  it.effect('leaves out a head no check has started on yet', () =>
++    Effect.gen(function* () {
++      answering({ h0: { object: { statusCheckRollup: null } } })
++      expect((yield* checksOf('token', [ref('d4')])).size).toBe(0)
++    }),
++  )
++})
+diff --git a/packages/runtime/tests/workflow/listening.test.ts b/packages/runtime/tests/workflow/listening.test.ts
+--- a/packages/runtime/tests/workflow/listening.test.ts
++++ b/packages/runtime/tests/workflow/listening.test.ts
+@@ -140,36 +140,6 @@ describe('listening to a change', () => {
+     ),
+   )
+
+-  it.effect('polls an open pull request’s checks once a minute', () =>
+-    withRuntime(({ host }) =>
+-      Effect.gen(function* () {
+-        yield* openPullRequests(1, { on: host })
+-        yield* tick(Duration.minutes(3))
+-        expect(host.calls.checks).toHaveLength(3)
+-      }),
+-    ),
+-  )
+-
+-  it.effect('wakes the lead when its checks fail', () =>
+-    withRuntime(({ host, leads }) =>
+-      Effect.gen(function* () {
+-        const [pr] = yield* openPullRequests(1, { on: host })
+-        host.world.fail(pr, ['test'])
+-        yield* tick(Duration.minutes(1))
+-        yield* settle
+-        expect(leads.woken(pr.taskId)).toHaveLength(1)
+-      }),
+-    ),
+-  )
+-
+-  it.effect('skips a poll the host refuses, and tries the next minute', () =>
+-    withRuntime(({ host }) =>
+-      Effect.gen(function* () {
+-        host.world.refuse('RateLimited')
+-        yield* tick(Duration.minutes(1))
+-        expect(host.calls.checks).toHaveLength(1)
+-      }),
+-    ),
+-  )
+-
+   it.effect('hears a push to the pull request’s branch', () =>
+     withRuntime(({ host }) =>
+       Effect.gen(function* () {
+diff --git a/.github/measures.json b/.github/measures.json
+--- a/.github/measures.json
++++ b/.github/measures.json
+@@ -12,7 +12,7 @@
+   "fake-agent-reads": 9,
+   "json-extract": 0,
+-  "live-listeners": 41,
++  "live-listeners": 40,
+   "refusals-without-code": 17,
+   "bare-forks": 3,
+   "writer-reads": 22,

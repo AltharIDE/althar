@@ -1,0 +1,298 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mapArea {
+  flex: 0 0 60%;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  background: var(--n-1);
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 16px 0;
+}
+.legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.key,
+.line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.key::before {
+  content: '';
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--line-3);
+}
+.key[data-moved='added']::before {
+  background: var(--add-line);
+  box-shadow: inset 0 0 0 1.5px var(--add-sign);
+}
+.line::before {
+  content: '';
+  width: 18px;
+  border-top: 2px solid var(--add-sign);
+}
+.line[data-moved='removed']::before {
+  border-top: 2px dashed var(--del-sign);
+}
+.order {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.map {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 4px 8px 8px;
+}
+
+.band {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.layer {
+  font: 600 11px var(--font);
+  fill: var(--t-3);
+  letter-spacing: 0.02em;
+}
+
+.edge {
+  transition: opacity var(--move) var(--ease-out);
+}
+.edge polyline {
+  fill: none;
+  stroke: var(--line-3);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+}
+.edge[data-moved='added'] polyline {
+  stroke: var(--add-sign);
+  stroke-width: 2;
+}
+.edge[data-moved='removed'] polyline {
+  stroke: var(--del-sign);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.edge[data-hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+.edge[data-dim] {
+  opacity: 0.18;
+}
+.head {
+  fill: var(--line-3);
+}
+.head[data-moved='added'] {
+  fill: var(--add-sign);
+}
+.head[data-moved='removed'] {
+  fill: var(--del-sign);
+}
+.says {
+  font: 11px var(--mono);
+  fill: var(--t-2);
+  paint-order: stroke;
+  stroke: var(--n-1);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.edge[data-moved='added'] .says {
+  fill: var(--add-ink);
+}
+.edge[data-moved='removed'] .says {
+  fill: var(--del-ink);
+}
+
+.node {
+  cursor: pointer;
+  transition: opacity var(--move) var(--ease-out);
+}
+.node:focus {
+  outline: none;
+}
+.node rect {
+  fill: var(--paper);
+  stroke: var(--line-3);
+  stroke-width: 1.25;
+  transition:
+    stroke var(--fast),
+    fill var(--fast);
+}
+.node[data-moved='added'] rect {
+  fill: var(--add-line);
+  stroke: var(--add-sign);
+  stroke-width: 1.5;
+}
+.node[data-moved='same'] rect {
+  fill: var(--n-1);
+  stroke: var(--line-2);
+}
+.node:hover rect {
+  stroke: var(--t-3);
+}
+.node[data-on] rect {
+  stroke: var(--t-1);
+  stroke-width: 2;
+}
+.node:focus-visible rect {
+  stroke: var(--signal);
+  stroke-width: 2;
+}
+.node[data-hidden] {
+  opacity: 0;
+  pointer-events: none;
+}
+.node[data-dim] {
+  opacity: 0.35;
+}
+.name {
+  font: 500 13px var(--mono);
+  fill: var(--t-1);
+}
+.node[data-moved='same'] .name {
+  fill: var(--t-2);
+}
+.where {
+  font: 10.5px var(--font);
+  fill: var(--t-3);
+}
+.badge circle {
+  fill: var(--t-1);
+}
+.badge text {
+  font: 600 10px var(--font);
+  fill: var(--paper);
+}
+
+.detail {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.column {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 22px 32px 40px;
+}
+.detailHead {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.nameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.n {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--t-1);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--paper);
+}
+.title {
+  margin: 0;
+  font: 600 18px var(--mono);
+  color: var(--t-1);
+}
+.whereBig {
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.moved {
+  font-size: 12px;
+  color: var(--t-2);
+}
+.moved[data-moved='added'] {
+  color: var(--add-ink-2);
+}
+.why {
+  max-width: 68ch;
+  margin: 0;
+  font: var(--prose-size) / var(--prose-lh) var(--font-prose);
+  color: var(--t-2);
+}
+.ties {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.ties li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.tieMark {
+  width: 10px;
+  font: 600 13px var(--mono);
+}
+.ties li[data-moved='added'] .tieMark {
+  color: var(--add-sign);
+}
+.ties li[data-moved='removed'] .tieMark {
+  color: var(--del-sign);
+}
+.tieTo {
+  font: 12px var(--mono);
+  color: var(--t-1);
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.tieTo:hover {
+  text-decoration-color: var(--t-2);
+}
+.tieSays {
+  font: 12px var(--mono);
+  color: var(--t-3);
+}
+.hunks {
+  display: grid;
+  gap: 18px;
+}
+
+@container (max-width: 760px) {
+  .order {
+    display: none;
+  }
+  .column {
+    padding: 18px 18px 32px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge,
+  .node {
+    transition: none;
+  }
+}

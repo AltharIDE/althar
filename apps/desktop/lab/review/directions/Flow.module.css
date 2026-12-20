@@ -1,0 +1,196 @@
+.view {
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 10fr);
+  min-height: 0;
+}
+.flow {
+  overflow: auto;
+  padding: 12px 20px 28px;
+  border-right: 1px solid var(--line);
+  background: var(--n-1);
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 18px;
+}
+.lede {
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.sequence {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--lanes), minmax(76px, 1fr));
+  grid-auto-rows: minmax(56px, auto);
+  grid-template-rows: auto;
+  row-gap: 2px;
+  min-width: 560px;
+}
+/* each lane's line, down the whole sequence */
+.life {
+  justify-self: center;
+  width: 0;
+  border-left: 1px dashed var(--line-3);
+}
+.lane {
+  grid-row: 1;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  margin: 0 3px 8px;
+  padding: 8px 6px;
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  text-align: center;
+}
+.lane[data-moved='added'] {
+  background: var(--add-line);
+  box-shadow: inset 0 0 0 1.5px var(--add-sign);
+}
+.lane[data-moved='removed'] {
+  background: var(--del-line);
+  box-shadow: inset 0 0 0 1.5px var(--del-sign);
+}
+.laneName {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--t-1);
+}
+.laneMark {
+  font-size: 10.5px;
+  color: var(--t-2);
+}
+
+/* a step: its words over an arrow from its lane to the other's, lane centre to lane centre */
+.step {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  align-content: end;
+  padding: 6px 0 10px;
+  border-radius: var(--r-sm);
+  text-align: center;
+  color: var(--t-2);
+  --inset: calc(100% / var(--span) / 2);
+}
+.step:hover {
+  color: var(--t-1);
+}
+.step:hover .arrow {
+  border-color: var(--t-3);
+}
+.says {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 calc(var(--inset) - 30px);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.step[aria-current] .says {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  color: var(--t-1);
+}
+.n {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.step[aria-current] .n {
+  color: var(--signal);
+}
+.arrow {
+  position: relative;
+  display: block;
+  height: 0;
+  margin: 8px var(--inset) 0;
+  border-top: 1.5px solid var(--line-3);
+}
+.arrow::after {
+  content: '';
+  position: absolute;
+  top: -5.5px;
+  right: -1px;
+  border: 5px solid transparent;
+  border-left: 8px solid var(--line-3);
+  border-right: 0;
+}
+.step[data-back] .arrow::after {
+  right: auto;
+  left: -1px;
+  border-left: 0;
+  border-right: 8px solid var(--line-3);
+}
+.step[aria-current] .arrow {
+  border-color: var(--t-1);
+}
+.step[aria-current] .arrow::after {
+  border-left-color: var(--t-1);
+}
+.step[aria-current][data-back] .arrow::after {
+  border-left-color: transparent;
+  border-right-color: var(--t-1);
+}
+
+.code {
+  overflow-y: auto;
+  padding: 22px 26px 40px;
+}
+.stepHead {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.more {
+  max-width: 64ch;
+  margin: 0;
+  font: var(--prose-size) / var(--prose-lh) var(--font-prose);
+  color: var(--t-2);
+}
+.hunks {
+  display: grid;
+  gap: 16px;
+}
+
+/* seven lanes need about 575px: below that the sequence goes over the step, not beside it */
+@container (max-width: 1120px) {
+  .view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .flow {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .code {
+    overflow: visible;
+  }
+}
