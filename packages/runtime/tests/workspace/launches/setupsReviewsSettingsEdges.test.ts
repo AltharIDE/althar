@@ -21,10 +21,10 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { Setups } from '../../../src/workspace/launches/setups'
-import { callTool, items, repository, runtime, until } from '../../support/support'
+import { callTool, copiedAs, items, repository, runtime, until } from '../../support/support'
+import { copyInto } from '../../../src/workspace/launches/fromCheckout'
 import {
   copyablePath,
-  copyInto,
   failedSetUp,
   lastLinesOf,
   lineOf,
@@ -99,8 +99,8 @@ describe('the files a setup copies', () => {
       symlinkSync(elsewhere, join(worktree, 'through'))
       const result = yield* copyInto(checkout, worktree, ['.env', 'config', 'kept', 'through'])
       assert.deepStrictEqual(result.said, [
-        'Copied .env',
-        'Copied config',
+        `${copiedAs} .env`,
+        `${copiedAs} config`,
         'Already there: kept',
         "Not copied, as it leads outside the task's folder: through",
       ])

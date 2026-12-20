@@ -24520,8 +24520,34 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "cloned": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "command": {
               "type": "string"
+            },
+            "copied": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "ended": {
               "anyOf": [
