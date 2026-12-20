@@ -181,10 +181,12 @@ export const approverPrint = (fingerprint: string): string =>
 const Attestation = Schema.Array(base64url(65_536)).check(Schema.isMinLength(1), Schema.isMaxLength(10))
 
 /** What an iPhone sends as its attestation: its App Attest key's id, which Apple gives in base64, said in base64url, then the object. */
-export const appAttestation = (keyId: string, object: string): ReadonlyArray<string> => [
-  keyId.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-  object,
-]
+export const appAttestation = (keyId: string, object: string): ReadonlyArray<string> => {
+  // Its padding taken off by hand: a pattern anchored at the end would try each run of '=' again from every start.
+  let end = keyId.length
+  while (end > 0 && keyId[end - 1] === '=') end -= 1
+  return [keyId.slice(0, end).replace(/\+/g, '-').replace(/\//g, '_'), object]
+}
 
 /**
  * Approving from a phone (ADR-119): a paired device enrolls an approval key the owner confirms, asks for a challenge for
