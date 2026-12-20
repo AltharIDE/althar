@@ -16,8 +16,10 @@ thread.
 1. **The window and the main process become one native process**, written in
    Rust on GPUI 0.3 and gpui-base 1.0. The runtime stays TypeScript on Node,
    unchanged, and the native app is a client of the same contract.
-2. **Nothing is ported until we can tell that it matches.** The first wave
-   builds the checks: the words, the tokens and the contract generated from
+2. **Nothing is ported until we can tell that it matches, and nothing is
+   built on a guess.** The first wave settles what could sink the plan with
+   spikes that gate it (text metrics, transforms, web content, memory on real
+   Macs and Windows, screen readers and input methods), and builds the checks: the words, the tokens and the contract generated from
    their TypeScript sources and held to golden cases; every one of the kit's
    3,012 stories rendered by both kits and compared by its accessibility tree,
    its boxes and its pixels, in light and dark; the screens compared on one
@@ -98,11 +100,13 @@ Electron, or a shape the app has outgrown, go.
 | Words only from `@althar/words` | **Kept**: the Rust words are generated from it; a literal word in a native view fails its lint |
 | Tokens only from `tokens.css` | **Kept**: generated; a colour or a duration written by hand fails review |
 | Rule 4: the window predicts with the runtime's own function, in one language ([shape.md](shape.md#where-rust-goes-and-when-it-goes-further)) | **Rewritten.** The window's predictions come from one source, generated into both languages where they are declarative (lifecycles, field edits), and otherwise held to golden cases the TypeScript produces, run against both |
-| A window reaches the runtime over a `MessagePort` main hands it | **Rewritten.** The native app starts the runtime itself and gets one `window` connection per window over a pipe it owns, with the same framing as the local socket |
+| A window reaches the runtime over a `MessagePort` main hands it | **Rewritten, with the same authority.** The native app starts the runtime itself and passes it one channel at spawn; each window's connection is multiplexed on it by id, with the local socket's framing. Nothing is named or listened on, so an agent the runtime starts, which runs as the same user, can't find, squat or join a `window` connection; the channel is closed on exec in the runtime, and a test holds that a spawned agent can't see it |
 | One-byte bundles, separate builds per process, a preload with no words | **Dropped**: there is no V8 in the window |
 | The tray's sheet made when wanted, destroyed after three minutes | **Dropped**: a GPUI window costs little; it is kept |
 | Per-feature optimistic holds (`useAsideMoves`, `useGoneAtOnce`, …) | **Rewritten** as one mechanism: pending edits over the store, let go when the change naming their command arrives |
 | Lint rules on React (`press-at-once`, `off-the-thread` for the renderer) | **Rewritten** for Rust: a press is a type that can only be made with what it shows (below), and heavy work has its own executor |
+| Files in camelCase, folders of at most twenty files, one structure table per package | **Rewritten** as Rust's own conventions (snake_case modules, a crate per layer), checked by `cargo` and a short structure test |
+| The React kit is the kit | **Kept where it is used**: the site and `ground.js` (canvases in web content) still draw with it, so `packages/ui` stays, and stays the oracle while the native kit catches up |
 
 ## The architecture
 
@@ -132,11 +136,20 @@ flowchart LR
   the shell. No GPU, network or zygote processes beside it.
 - **The runtime** runs on the Node the app already ships, started by the
   shell. A new host entry (TypeScript, beside `apps/desktop/src/runtime`)
-  replaces `process.parentPort` with a framed control channel on a pipe, and
-  serves each window's connection with `host.serve(streamPort(…), 'window')`.
-  The control messages are the ones main and the runtime say today (sealing,
+  replaces `process.parentPort` with one framed channel the shell passes at
+  spawn (fd 3 on Unix, an inherited handle on Windows). Control messages and
+  every window's connection share it, each frame naming its connection, and
+  the runtime serves each window with `host.serve(port, 'window')`. The
+  control messages are the ones main and the runtime say today (sealing,
   folder grants, screenshots, pages, computer use, state, shutdown), typed
   once in the contract so both ends are generated.
+- **The runtime's own requests leave through Node**, not Electron's `net`:
+  the shell resolves the system's proxies and certificate store and passes
+  them in (`--use-system-ca`, proxy settings), so a company proxy or a
+  private root still works.
+- **Secrets stay sealed with the device.** Today Electron's `safeStorage`
+  seals them; the shell seals with the platform keychain (Keychain, DPAPI,
+  libsecret) and the last Electron release hands them over (wave 6).
 - **Helpers start on demand and stop when idle:** speech and computer use stay
   Node helpers as now; remote workspace connections become Rust (the
   transport is the same framing over SSH, WSL or HTTPS); web pages and
@@ -181,6 +194,21 @@ The store is the sync plan's client store, in Rust:
   when a change names the command, or taken back with a line when it's
   refused. A screen can't send a command any other way, which is what the
   `press-at-once` lint checks today.
+- **Three kinds of write, three types**, as the sync plan has them: a field
+  edit (last writer wins, per field, with its base), shared text (Yjs, through
+  `yrs`, which reads and writes the same updates as the TypeScript `yjs`),
+  and a command the runtime decides. Each has its own pending rule, so a
+  screen can't mix them up.
+- **Scoped, and who did it.** Every object carries the scope it came in on
+  (a workspace, a project's log, later a team's), so a person who loses a
+  scope loses its objects on disk too; every write carries its actor and
+  device.
+- **Encrypted at rest** with a key the keychain keeps, since the store will
+  hold other people's work once it is shared.
+- **Held to the TypeScript store**: its oracle's seeded runs become vectors
+  both ports replay, and a fuzzer drives the Rust store and the TypeScript one
+  (in a Node sidecar) with the same random feeds and presses and compares
+  what each shows.
 
 This is the part the phone could share later, as a library, if althar-mobile
 chooses to; it is written with no GPUI in it so it can be.
@@ -197,8 +225,18 @@ chooses to; it is written with no GPUI in it so it can be.
   their render code where the theme can't reach, forked where it must.
 - **A terminal** on `alacritty_terminal` (Apache-2.0), with our own grid
   element. Zed's terminal view is GPL and isn't used.
-- **The fonts** are Inter and JetBrains Mono, loaded from the same files, with
-  the same OpenType features.
+- **The fonts** are Inter and JetBrains Mono at the same versions, with the
+  same OpenType features, shipped as whole TTFs (GPUI's text systems don't
+  read the kit's `woff2` subsets). The kit's letter-spacing (−0.005em on all
+  text, more on headings) and its fourteen weights on Inter's variable axis
+  are gaps in GPUI's text style today; wave 0 measures what they cost in
+  width and patches them in.
+- **Layout is flex and grid.** GPUI lays out with Taffy, which has CSS grid;
+  the patch exposes it, so the kit's 666 grids port as grids rather than
+  being rewritten.
+- **Stories are data first.** Each story's arguments and fixtures are
+  exported from Storybook as JSON, so the gallery renders the same case from
+  the same values rather than a hand copy.
 - **Motion** uses gpui-base's transitions and springs, with the springs from
   `lib/motion` ported and held to the sampled `linear()` tokens. ListMotion,
   SizeMotion, the after-image and the edge morph are ported as elements that
@@ -226,20 +264,41 @@ chooses to; it is written with no GPUI in it so it can be.
 - **Three scripts are injected into web pages and canvases** (`overlay.js`,
   `ground.js`, `chip.js`, 3,283 lines): they run inside the web content helper
   as they run inside Chromium now.
+- **What Chromium gives for free, and the native app must give itself:**
+  spellcheck in the composer and its suggestions; zoom (Cmd/Ctrl +, −, 0);
+  playing audio and video in outputs; notebooks' HTML outputs; the report
+  screenshot; copying rich text (HTML on the clipboard) and pasting it;
+  dropping text and links, not only files; input methods, dead keys and the
+  emoji picker; screen readers' text navigation; find in page.
+- **And what main does that no screen shows:** telemetry and crash reports;
+  the lag and frame logs; Linux's window chrome per desktop; file pickers
+  through portals; the login item; the seasonal icons and the dock badge;
+  sounds; keeping the computer awake while agents work; polling for being
+  online; the macOS panel the edge uses; the test hooks the specs call; and
+  `desktop.json`. Each is on wave 4's list.
 
 ### What GPUI lacks, and how each is met
 
 | Gap | Used by the kit | How |
 |---|---|---|
-| Scale and rotate on elements | overlays from `--scale-pop`, presses at `--scale-press`, a few spinners | Patch GPUI: a transform on a layer, applied to its quads, text and images |
-| Group opacity | fading anything with overlapping children | Patch: draw the group to a layer and fade it |
+| Scale and rotate on elements | overlays from `--scale-pop`, presses at `--scale-press`, a few spinners | Patch GPUI: a uniform scale about an origin applied at paint time to bounds, radii, borders and shadows, with text shaped at the scaled size; rotation only for the spinners, on paths |
+| Group opacity | fading anything with overlapping children | Patch: draw the group to a layer and fade it, only where children overlap; elsewhere each child's own opacity is the same picture |
+| Letter-spacing; variable weights on macOS and Windows; `woff2` | all text; 14 weights | Patch the text style and each platform's font loading (wave 0 measures the width it costs) |
+| `position: sticky`, `outline-offset`, `filter: blur`, `clip-path` | headers in lists, the focus ring, a few effects | Sticky and the ring's offset in the kit's elements; blur and clip-path by patch where few |
+| HTML on the clipboard; dropping text and links | rich copy, drops from browsers | Patch the platform layer |
+| What each window costs (glyph atlas, swap chain) | a window per tray sheet, edge, preview | Measured in wave 0; windows that cost too much are made when wanted, as today |
 | Rounded clipping of children | cards, images, sheets | Patch: a rounded clip in the content mask |
 | Multi-stop, radial gradients; per-side border colours; masks | 26 masks, a handful of gradients | Patch, or redraw with paths where they are few |
 | Backdrop blur | 3 uses | Window blur where the platform has it; a solid fallback elsewhere |
-| CSS grid, container queries, `:has()`, `color-mix` | 666, 65, 83, 134 | Not needed in Rust: layouts are written with flex and measured widths; `color-mix` becomes colour maths on tokens |
+| CSS grid, container queries, `:has()`, `color-mix` | 666, 65, 83, 134 | Grid is Taffy's, exposed by patch; container queries become measured widths; `:has()` becomes state the parent holds; `color-mix` is worked out by the token generator |
 | Tray, global shortcut, single instance | the tray, Cmd/Ctrl+Shift+Esc, one app per profile | `tray-icon`, `global-hotkey`, a profile socket |
 | Deep links off macOS | `althar://` | argv and the profile socket |
-| Webviews | pages beside a conversation (CDP), canvases, offscreen screenshots, PDF export | A web content helper started on demand: CEF (`cef`, Apache-2.0 or MIT) drawn into the window; the memory is paid only while a page is open. Decided in wave 5, after a spike |
+| Webviews | pages beside a conversation (CDP), canvases, offscreen screenshots, PDF export, a worker's preview window | A web content helper started on demand: CEF (`cef`, Apache-2.0 or MIT) drawn offscreen into a texture the window shows; the memory is paid only while a page is open. A spike in wave 0 settles it: the texture path on each platform, CEF beside GPUI's own `NSApplication`, Linux's sandbox, and CEF's builds lacking H.264 and AAC |
+| Mermaid, media, PDF | diagrams in markdown, audio and video outputs, documents | Mermaid drawn to SVG once (in the helper, or a small Node script) and painted with `resvg`; media through each platform's player; PDF with `pdfium-render` from the start |
+
+GPUI is vendored at a pinned version with our patches as a `[patch]` of the
+workspace, each patch with its own test and an owner who offers it upstream
+and moves the pin.
 
 ## Verification: the conformance suite
 
@@ -258,36 +317,60 @@ for a reviewer.
 | `api.schema.json` (352 calls, 428 types) | `althar-contract` | wire round trips against `encodeWire`; real answers decode |
 | `@althar/client-store` | `althar-store` (ported) | its oracle test's seeded runs replayed as vectors, and its 92 tests ported |
 | The renderer's pure logic (62 test files) | the screens' view models | their cases exported as vectors |
+| Text as Chromium sets it | the kit's text | a gate before any component: a sheet of the kit's type (every size, weight, family, letter-spacing, feature, and the ellipsis) laid out on both sides, each line's width within half a pixel and its baseline within one |
 
 ### C1. The kit, story by story
 
 Every story is a case: the same id, the same arguments, the same viewport,
-light and dark, at scale 1 and 2. Storybook renders the React side in
-Chromium; `althar-gallery` renders the native side in GPUI's headless context
-(real text, real pixels through wgpu, a clock the test steps). Each side
-writes:
+light and dark, at scale 1 and 2, and where it matters narrow, with reduced
+motion, without hover, in an inactive window. Storybook renders the React
+side in Chromium; `althar-gallery` renders the native side in GPUI's headless
+context (real text, real pixels through wgpu, a clock the test steps). The
+format both write is [the suite's README](../../apps/native/conformance/README.md):
 
-- **`tree.json`**: the accessibility tree's meaningful nodes (role, name,
-  value, checked, expanded, selected, disabled, focused) in order, each with
-  its box. Chromium's comes from the DevTools protocol's accessibility tree
-  with each node's box; GPUI's from the element snapshots and painted text
-  that gpui-base records.
-- **`shot.png`**: the story's frame.
-- **`motion.json`**, for stories with motion: the animated values (opacity,
-  translation, scale, size) sampled at fixed times after the trigger, with
-  Chromium's animations paused and stepped and GPUI's clock advanced.
+- **The tree a screen reader gets**, in order and by layer (the page, then
+  each overlay): role, name, description, value, states, the few properties
+  that change what is said (current, has popup, live, a range's values), each
+  node's box. Chromium's from the DevTools protocol's accessibility tree;
+  GPUI's from the AccessKit tree the platform's reader gets, not from what
+  the kit recorded about itself.
+- **The text**: every line, its box and its colour.
+- **The frame**, cut to the story's root.
+- **The focus walk**: Tab pressed until focus comes back, which node has it
+  each time and whether a ring shows.
+- **The motion**, for stories with motion: the animated values sampled at
+  fixed times after the trigger, with Chromium on virtual time (animations,
+  timers and frame loops stepped together) and GPUI's clock advanced.
 
-The comparison passes a case when the trees match exactly (roles, names,
-states, order), every matched box is within 1 px (2 px where its size comes
-from text), the pixels differ by less than the area's threshold, and each
-motion sample is within 2% of its range. `AllStates` grids force hover,
-focus and pressed on both sides. A case fails, or is listed as an accepted
-difference with its reason in `apps/native/conformance/accepted.json`; that
-list may only shrink.
+A case passes when its trees match layer by layer, every matched box is
+within 1 px (2 px where text sizes it), the texts match (an ellipsis may cut
+one character apart) in their colours, the pixels inside the root with the
+text masked out differ in under 0.5%, the focus walks match, and each motion
+sample is within 1% of its range. `AllStates` grids force hover, focus and
+pressed on both sides. A difference that can't be closed is accepted in
+`apps/native/conformance/accepted.json` with its reason and its component;
+a component's list is frozen once it is done, and the whole list may only
+shrink.
+
+**Plays become portable.** The kit's 1,480 plays are written against Testing
+Library in the browser; each moves to a small interaction script (press,
+type, hover, keys, wait for a role) that compiles both to Testing Library and
+to the native driver, so a play is one case run on both. Beside them:
+
+- **Key maps**: every component's keys (arrows in menus and lists, Home and
+  End, type-ahead, Escape, Enter and Space) as cases of their own.
+- **Timelines**: an enter, an exit and an interrupted one, sampled.
+- **A manual matrix** for what a script can't press: input methods (Japanese,
+  Chinese, Korean), dead keys, the emoji picker, dictation, VoiceOver,
+  Narrator and Orca reading the composer and a thread, run on each platform
+  before a wave closes.
 
 ### C2. The screens, on one live runtime
 
-Both apps connect to the same running runtime at once, on the same seeded
+Both apps read the same running runtime at once. The runtime gives a
+`window` connection only to the process that started it, so the native app
+runs attached: a test build of Electron's main starts the native window and
+hands it a window connection it bridges to the runtime, on the same seeded
 profile (the e2e fixtures: fake agents, fake GitHub, seeded stores such as
 `earlierTurns`' 400 turns and `startupProfile`'s 1,200 tasks). At each of the
 ~500 checkpoints where the specs take their evidence screenshots, both apps
@@ -322,6 +405,15 @@ shared):
 | First frame, cold and warm | below Electron's |
 | Scrolling a 400-turn thread | no frame over 16 ms at p95 |
 | The app's size on disk | reported |
+| Eight hours with agents working | memory flat after the first hour; no frame over 50 ms |
+| A press while the runtime is busy (an agent streaming, a big diff, a sync) | still one frame |
+
+Memory is measured as each platform counts it: PSS on Linux,
+`phys_footprint` on macOS, the private working set on Windows. The first
+real Mac and Windows numbers are a wave-0 gate, since Linux's software
+renderer stands in for a GPU here. Builds measured are the release profile;
+the specs drive a `test-hooks` build at the same optimisation, with the driver
+behind a Cargo feature a release never has.
 
 Memory is a gate; times are reported nightly, as the repository keeps
 durations out of tests.
@@ -331,6 +423,14 @@ durations out of tests.
 Each wave ends with a reviewer who didn't write it: it reads the diff, runs
 C0 to C4 for what the wave covers, looks at the side-by-sides, and its
 findings are fixed before the next wave starts.
+
+### In CI
+
+The oracle moves while the port runs: the React kit keeps changing on main.
+A pull request that touches a kit component runs C1 for that component's
+stories on both sides, so a change lands on both kits or is listed as owed;
+the whole of C1 runs nightly, sharded. C0's `--check` runs on every pull
+request, so a word, a token or a call can't change on one side only.
 
 ### What done means
 
@@ -346,16 +446,21 @@ findings are fixed before the next wave starts.
 
 | Wave | What | Accepted when |
 |---|---|---|
-| 0 | The workspace; tokens, words and contract generated (C0); the gallery and the harness (C1 for a first story); the memory runner (C4); the runtime's native host entry | C0 green; one story passes C1 end to end |
-| 1 | The kit's foundations, primitives and chrome: icons, marks, buttons, fields, menus, popovers, tooltips, dialogs, tabs, the window's bars | Their stories pass C1 |
-| 2 | The kit's content: thread, composer, board, coordinator, home, dock, outputs, files, setup, screens | Their stories pass C1 |
-| 3 | The store, the shell and the main screens: home, a project's board, a task's conversation, the coordinator, settings | C2 on them; T1 specs pass on both apps |
-| 4 | The rest of the shell: tray and edge, menus, notifications, updates, keychain and the move of today's sealed secrets, dictation, computer use, terminals, workspaces elsewhere | T2 and T3 specs pass |
-| 5 | Web content: pages, canvases, screenshots, PDF | Their specs pass; memory paid only while open |
-| 6 | Parity sweep, budgets on real Macs, Windows and Linux, packaging and the update from the last Electron release | Every spec on both; every budget |
+| 0 | **Gates**, each a spike that could change the plan: text metrics with letter-spacing and variable weights; a uniform scale at paint time; CEF drawn into a GPUI window on each platform; memory on a real Mac and Windows; input methods and screen readers through AccessKit, and what AccessKit costs on a long thread; the runtime's native addons on the shipped Node; a tray and global shortcuts on Linux. **Foundations**: the workspace; tokens, words and contract generated (C0); the store ported and held to its oracle; the gallery and the harness (C1 for a first story); the memory runner (C4); the runtime's native host entry | every gate answered, and the plan changed where one says so; C0 green; one story passes C1 end to end |
+| 1 | **One slice, top to bottom**: open the app, Home, a task, its conversation, send from the composer and watch the agent answer, on the real runtime through the store, with only the kit pieces that path needs | that path's stories pass C1, its checkpoints pass C2, its T1 specs pass on both apps, and its budgets hold |
+| 2 | The kit's foundations, primitives and chrome: icons, marks, buttons, fields, menus, popovers, tooltips, dialogs, tabs, the window's bars | Their stories pass C1 |
+| 3 | The kit's content: thread, composer, board, coordinator, home, dock, outputs, files, setup, screens | Their stories pass C1 |
+| 4 | The screens and the shell: every screen; tray and edge, menus, notifications, updates, keychain, dictation, computer use, terminals, workspaces elsewhere, and the list of what main does that no screen shows | C2 everywhere; T1, T2 and T3 specs pass on both apps |
+| 5 | Web content: pages, canvases, screenshots, PDF, media | Their specs pass; memory paid only while open |
+| 6 | Parity sweep; budgets on real Macs, Windows and Linux; packaging; **a bridge Electron release** that, on its last run, writes the window's state (tabs, drafts, folds, widths) and its sealed secrets where the native app reads them, sealed again with the keychain; the update from it to the native app | Every spec on both; every budget; a profile moved from the bridge release with nothing lost |
 
-Waves 1 and 2 run many components at once, each area with its own agent and
-a reviewer per area; wave 3 starts when the primitives it needs pass.
+Waves 2 and 3 run many components at once, each area with its own agent and
+a reviewer per area; wave 4 starts when the primitives it needs pass.
+
+**What it weighs.** The kit and the window are about 216,000 lines of
+TypeScript and CSS; in Rust, with the gallery's cases and the view models'
+tests, expect 300,000 or more. That is many agents for many weeks, and
+the gates and the slice come first so the rest isn't built on a guess.
 
 ## Open questions for the owner
 
@@ -369,9 +474,16 @@ a reviewer per area; wave 3 starts when the primitives it needs pass.
    engines, no CDP on macOS)?
 4. **The store at rest**: encrypted?
 5. **Several workspaces**: all connected, or only those on screen?
-6. **The cloud's session**: held by the runtime as now, or by the app?
+6. **The cloud's session and the device key**: held by the runtime as now,
+   or by the app? The plan leans to the app, so a window can follow a
+   workspace elsewhere with no local runtime.
 7. **Build to API 2 as it is, or with the sync plan's phases 3 and 4**, which
    change what objects the feed carries?
+8. **Real Macs and Windows for the gates**: GitHub's macOS and Windows runners
+   are enough for memory and the CEF spike; screen readers and input methods
+   need a person at each.
+9. **Our own GPUI**: patches kept as a fork with an owner, offered upstream,
+   and a pin that moves only when they still apply.
 
 ## Where it stands
 
