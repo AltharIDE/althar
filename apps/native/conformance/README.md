@@ -45,6 +45,12 @@ Both sides write the same three files for a case, under
 }
 ```
 
+`root` is the union of the border boxes of the story's top-level elements (on
+the web, inside the preview's own `.ch-root` wrapper). The web side also
+writes `infinite`, how many infinite animations it paused at their start, and
+`looping` where the page kept animating from script (`settled` is then
+false); the comparison doesn't read them.
+
 Every box is in CSS pixels, relative to `root`'s top-left corner, as
 `{ "x", "y", "width", "height" }` rounded to 0.01.
 
@@ -106,13 +112,22 @@ A **Text** is one line of painted text:
 when not opaque), or omitted where a side can't say.
 
 A **Focus** is where one Tab press put focus: `{ "index": 3, "visible": true }`,
-`index` into `nodes` (or -1 when focus left the story) and `visible` whether a
-focus ring shows. Up to 30 presses, stopping when focus comes back to where
-it started.
+`index` into `nodes` (the nearest node at or above the focused element, or -1
+when focus left the story) and `visible` whether a focus ring shows. Up to 30
+presses, stopping when focus comes back to where it started or to where the
+first press put it.
 
 One entry per laid-out line, whitespace collapsed, in reading order (top to
 bottom, then left to right). Text that is painted but hidden (opacity 0, or
-clipped away entirely) is left out.
+clipped away entirely, by an ancestor or by the frame) is left out.
+
+A line is the inline text of one block on one line: a paragraph's bold word
+and link are on its line, while a chip, a field, a flex item or anything
+inline-block is a block of its own. Its text is as painted: after
+`text-transform`, cut with "…" where `text-overflow` or a line clamp cuts it,
+with a field's value or placeholder and generated content (`::before`,
+`::after`) among it. Its box runs from its first printed character to its last
+(to its "…" where cut) and isn't clipped; its `color` is its first run's.
 
 ### `shot.png`
 
@@ -177,10 +192,24 @@ frozen when it is marked done, and from then on may only shrink. The report
 lists every case with what failed, and a side-by-side picture: web, native and
 their difference.
 
+```jsonc
+[
+  {
+    "case": "primitives-button--busy/*@*",  // a case's key, or a glob over keys
+    "component": "Button",
+    "rules": ["pixels"],      // the rules whose failure it accepts; or, in their place,
+    "threshold": 0.02,        // the share of the judged pixels that may differ, and with
+    "area": { "x": 0, "y": 0, "width": 24, "height": 24 },  // an area (frame CSS px), only there
+    "reason": "The spinner's arc is drawn by each engine's own path rasteriser",
+    "by": "…"
+  }
+]
+```
+
 ## Running it
 
 ```bash
-# The web side: every story, or those whose id matches
+# The web side: every story, or those whose id matches (--variants none,w360,reduced adds variants)
 bun apps/native/conformance/web/capture.ts --stories 'primitives-*' --themes light,dark --scales 1
 
 # The native side
