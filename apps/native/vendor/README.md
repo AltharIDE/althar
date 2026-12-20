@@ -47,14 +47,24 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    exactly stays on its line; and `TextStyle` gains `overflow-wrap`. GPUI's own wrapping, which breaks a word too
    wide for its line between letters, is `anywhere`, and stays the default; the kit's root sets `normal`, a
    browser's default, under which such a word overflows a line of its own.
-6. **A text's box measured to the device's pixels** (`gpui`). Chromium keeps a text's box in 64ths of a pixel and
-   rounds its edges as it paints; GPUI's layout rounded a measured size up to the next whole logical pixel. The text
-   element now measures its height to the nearest device pixel and its width up to the next device pixel, so at 2x a
-   16.3 px word takes 16.5, as in Chromium.
+6. **Boxes kept in 64ths of a pixel, and snapped as Chromium paints them** (`gpui`). GPUI rounded every box to the
+   device's pixels as it laid it out, so a 10.5 px line left the box after it at 33 rather than 32.5, an 11 px icon
+   centred in a 24 px button sat at 6 rather than 6.5, and a story drifted from Chromium by a pixel every few rows.
+   Layout now keeps Chromium's `LayoutUnit`s, 64ths of a device pixel: an authored length truncated to one, a
+   measured text rounded up to one (`ShapeResult::SnappedWidth`), a flex share or a centring truncated, a border
+   whole device pixels rounded down (`ClampLineWidth`), and a line's height as `ComputedLineHeightAsFixed` gives it,
+   with CSS's `normal` (`gpui::line_height_normal()`) from the font's own ascent, descent and line gap, each rounded
+   (11 px of JetBrains Mono is 14 px). A text has a min-content width, its widest run between break opportunities,
+   so a flex item of text shrinks to it and wraps after a hyphen. Boxes, borders and clips are snapped only as
+   they're painted, as `ToPixelSnappedRect` snaps them (edges rounded a half up, a pixel kept by a box over 4/64
+   across); a shadow is that box moved and spread; a line's glyphs are drawn from its top rounded to a pixel
+   (`TextFragmentPainter`), at the nearest quarter pixel across, as Skia places them. Hitboxes, clips and scrolling
+   keep the unsnapped boxes.
 7. **Lines painted, for tests that read what was drawn** (`gpui`, `test-support` only). A window can keep each line
-   of text it paints (`Window::keep_painted_text`, `take_painted_text`): its text, its line box, baseline, ascent
-   and descent, colour, clip, opacity and paint scale. The gallery's capture reads every line a frame drew this way,
-   whichever element drew it.
+   of text it paints (`Window::keep_painted_text`, `take_painted_text`): its text, its line box from its first
+   printed glyph (a space before it, after another element on its line, isn't its, as a browser measures a range of
+   words), baseline, ascent and descent, colour, clip, opacity and paint scale. The gallery's capture reads every line
+   a frame drew this way, whichever element drew it.
 
 ### What the patches don't do yet
 
@@ -63,7 +73,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
   here, with DirectWrite's letter-spacing and weights ([the gates](../../../docs/research/native-gates.md)).
 - **macOS builds but sets no letter-spacing** and draws variable weights at named instances: CoreText needs its
   own patch, designed and not yet run.
-- A text's min-content width is its max-content width, so a flex item of text doesn't shrink to its longest word.
+- `line-height: normal` is the first font's: Chromium makes a line as tall as the tallest of the fonts it used, a
+  fallback's too.
+- Layout and snapping follow a Chromium that zooms by the device scale, as on a real display: in device pixels.
+  Under an emulated device scale (Playwright's `deviceScaleFactor`) Chromium lays out and snaps in CSS pixels, so
+  a capture at 2x made that way differs from GPUI's by fractions of a pixel; Chromium run with
+  `--force-device-scale-factor` doesn't.
 - Centred and right-aligned lines still count the spaces that hang at their end.
 - A line clamp still cuts with GPUI's per-character truncation of a wrapped line, not with the shaped line's.
 - Each letter-spacing is a font of its own to the text system, so a glyph drawn at several spacings is rasterised
