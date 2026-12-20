@@ -13,8 +13,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Bounds, DevicePixels, Hsla, OverflowWrap, Pixels, PlatformTextSystem, Point, Result,
-    SharedString, Size, StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
+    Bounds, DefiniteLength, DevicePixels, Hsla, OverflowWrap, Pixels, PlatformTextSystem, Point,
+    Result, SharedString, Size, StrikethroughStyle, TextRenderingMode, TextStyle, UnderlineStyle,
+    px,
+    util::{round_to_layout_unit, to_layout_unit},
 };
 use anyhow::Context as _;
 use core::fmt;
@@ -496,6 +498,57 @@ impl TextSystem {
         self.read_metrics(font_id, |metrics| {
             metrics.baseline_offset(font_size, line_height)
         })
+    }
+
+    /// `line-height: normal` for a font, as Chromium sets it: its ascent, descent and line gap,
+    /// each rounded to a whole pixel at the size the device draws it
+    /// (`SimpleFontData::PlatformInit`: `lroundf(ascent) + lroundf(descent) +
+    /// lroundf(line_gap)`, the ascent and descent as `FontMetrics::AscentDescentWithHacks` rounds
+    /// them), in logical pixels. A font's own: 11px of JetBrains Mono is 14px, of Inter 13.
+    pub fn normal_line_height(
+        &self,
+        font_id: FontId,
+        font_size: Pixels,
+        scale_factor: f32,
+    ) -> Pixels {
+        self.read_metrics(font_id, |metrics| {
+            let device = |length: Pixels| (length.0.abs() * scale_factor + 0.5).floor();
+            let spacing = device(metrics.ascent(font_size))
+                + device(metrics.descent(font_size))
+                + device(metrics.line_gap(font_size));
+            px(spacing / scale_factor)
+        })
+    }
+
+    /// A text style's line height as Chromium lays its lines out (`ComputedLineHeightAsFixed`),
+    /// in logical pixels: a length rounded to a LayoutUnit of the device
+    /// (`LayoutUnit::FromFloatRound`), a number times its font size, rounded to a LayoutUnit,
+    /// then truncated to one (`MinimumValueForLength` of `ComputedFontSizeAsFixed`), and
+    /// `normal` from its first font ([`Self::normal_line_height`]).
+    pub fn layout_line_height(
+        &self,
+        style: &TextStyle,
+        rem_size: Pixels,
+        scale_factor: f32,
+    ) -> Pixels {
+        let font_size = style.font_size.to_pixels(rem_size);
+        if style.line_height_is_normal() {
+            return self.normal_line_height(
+                self.resolve_font(&style.font()),
+                font_size,
+                scale_factor,
+            );
+        }
+        let device = match style.line_height {
+            DefiniteLength::Absolute(length) => {
+                round_to_layout_unit(length.to_pixels(rem_size).0 * scale_factor)
+            }
+            DefiniteLength::Fraction(fraction) => {
+                let font_size = round_to_layout_unit(font_size.0 * scale_factor);
+                to_layout_unit(font_size * (fraction * 100.) / 100.)
+            }
+        };
+        px(device / scale_factor)
     }
 
     fn read_metrics<T>(&self, font_id: FontId, read: impl FnOnce(&FontMetrics) -> T) -> T {
@@ -1406,8 +1459,9 @@ impl FontMetrics {
 
 /// Where the baseline sits from the top of a line box `line_height` tall, as Chromium sets a
 /// line of a font with this ascent and descent: both rounded to whole pixels, and the leading
-/// left over split in two with the half above floored. Chromium does this in CSS pixels at
-/// every device scale.
+/// left over split in two with the half above floored (`CalculateLeadingSpace`). Chromium does
+/// this in the pixels it lays out in: the device's where it zooms by the device scale, as on a
+/// real display (`paint_line` gives it device pixels), CSS pixels where it emulates one.
 pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
     let ascent = ascent.round();
     let descent = descent.round();

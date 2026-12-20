@@ -82,8 +82,10 @@ use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
 use crate::util::{
-    atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
+    LAYOUT_UNITS_PER_PIXEL, atomic_incr_if_not_zero, border_width_to_device_pixel,
+    ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
+    round_to_layout_unit, snap_to_pixel, to_layout_unit,
 };
 pub use prompts::*;
 
@@ -1805,10 +1807,10 @@ impl PaintScale {
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct PaintedText {
-    /// Its text, without the spaces at its end, which hang past it.
+    /// Its text, without the spaces at its end, which hang past it, or at its start.
     pub text: SharedString,
-    /// Its line box, in the element space it was painted in: from its first glyph to the end of
-    /// its last character, letter-spacing included, and as tall as its line height.
+    /// Its line box, in the element space it was painted in: from its first printed glyph to the
+    /// end of its last character, letter-spacing included, and as tall as its line height.
     pub bounds: Bounds<Pixels>,
     /// Where its baseline is, from the top of its line box.
     pub baseline: Pixels,
@@ -4032,15 +4034,28 @@ impl Window {
         }
     }
 
-    /// The line height associated with the current text style.
+    /// The line height associated with the current text style, as its lines are laid out
+    /// ([`crate::TextSystem::layout_line_height`]).
     pub fn line_height(&self) -> Pixels {
-        self.text_style().line_height_in_pixels(self.rem_size())
+        self.text_system().layout_line_height(
+            &self.text_style(),
+            self.rem_size(),
+            self.scale_factor(),
+        )
     }
 
     /// Rounds a logical value to the nearest device pixel.
     #[inline]
     pub fn pixel_snap(&self, value: Pixels) -> Pixels {
         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
+    }
+
+    /// A length as layout keeps it: in device pixels truncated to 64ths, as Chromium takes a
+    /// CSS length to a `LayoutUnit`, and back in logical pixels.
+    #[inline]
+    pub(crate) fn to_layout_unit(&self, value: Pixels) -> Pixels {
+        let scale_factor = self.scale_factor();
+        px(to_layout_unit(value.0 * scale_factor) / scale_factor)
     }
 
     /// f64 variant of [`Self::pixel_snap`].
@@ -4154,17 +4169,28 @@ impl Window {
         }
     }
 
+    /// Bounds snapped to whole device pixels as Chromium snaps a box it paints, its
+    /// background, its border, the clip of its overflow (`ToPixelSnappedRect`,
+    /// physical_rect.h): its origin rounded, a half up (`LayoutUnit::Round`), and its far edge
+    /// where its size takes it from there (`SnapSizeToPixel(size, location)`, layout_unit.h),
+    /// which is its own edge rounded the same way, except that a box more than 4 LayoutUnits
+    /// across keeps a pixel.
     #[inline]
     fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
-        let left = round_to_device_pixel(bounds.left().0, scale_factor);
-        let top = round_to_device_pixel(bounds.top().0, scale_factor);
-        let right = round_to_device_pixel(bounds.right().0, scale_factor).max(left);
-        let bottom = round_to_device_pixel(bounds.bottom().0, scale_factor).max(top);
-        Bounds::from_corners(
-            point(ScaledPixels(left), ScaledPixels(top)),
-            point(ScaledPixels(right), ScaledPixels(bottom)),
-        )
+        let snap_span = |origin: Pixels, length: Pixels| {
+            let origin = round_to_layout_unit(origin.0 * scale_factor);
+            let length = round_to_layout_unit(length.0 * scale_factor);
+            let near = snap_to_pixel(origin);
+            let mut far = snap_to_pixel(origin + length).max(near);
+            if far == near && length * LAYOUT_UNITS_PER_PIXEL > 4. {
+                far = near + 1.;
+            }
+            (ScaledPixels(near), ScaledPixels(far))
+        };
+        let (left, right) = snap_span(bounds.origin.x, bounds.size.width);
+        let (top, bottom) = snap_span(bounds.origin.y, bounds.size.height);
+        Bounds::from_corners(point(left, top), point(right, bottom))
     }
 
     /// Rounds half-to-zero but clamps any non-zero input up to 1 dp so thin strokes do not disappear.
@@ -4197,10 +4223,18 @@ impl Window {
         )
     }
 
+    /// The content mask as drawn: snapped as Chromium snaps an overflow clip
+    /// (`ToSnappedClipRect`, paint_property_tree_builder.cc), so a box's content is cut where
+    /// its background ends; under a paint scale, the whole device pixels it covers.
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
+        let bounds = self.content_mask().bounds;
         ContentMask {
-            bounds: self.cover_bounds(self.content_mask().bounds),
+            bounds: if self.paint_scale.is_identity() {
+                self.snap_bounds(bounds)
+            } else {
+                self.cover_bounds(bounds)
+            },
         }
     }
 
@@ -5156,9 +5190,9 @@ impl Window {
         result
     }
 
-    /// Bounds as they're drawn, in device pixels: snapped to them as GPUI draws, unless they're
-    /// scaled, when they're drawn where the scale puts them, edges antialiased, as Chromium
-    /// draws a transformed layer.
+    /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
+    /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
+    /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
     #[inline]
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
@@ -5170,25 +5204,42 @@ impl Window {
         }
     }
 
-    /// A stroke's width as drawn: snapped unless scaled.
+    /// A border's width as drawn: whole device pixels, rounded down and at least one, as
+    /// Chromium computes it (`StyleBuilderConverter::ClampLineWidth`), unless scaled.
     #[inline]
-    fn painted_stroke(&self, width: Pixels) -> ScaledPixels {
+    fn painted_border_width(&self, width: Pixels) -> ScaledPixels {
         if self.paint_scale.is_identity() {
-            self.snap_stroke(width)
+            ScaledPixels(border_width_to_device_pixel(width.0, self.scale_factor()))
         } else {
             ScaledPixels(width.0 * self.paint_scale.scale * self.scale_factor())
         }
     }
 
-    /// Bounds covered as drawn: whole device pixels around them unless scaled.
+    /// A shadow's shape as drawn, in device pixels: the box snapped as its background is,
+    /// then moved by the shadow's offset and grown by its spread, unsnapped, as Chromium
+    /// draws one (`BoxPainterBase::PaintNormalBoxShadow` from `PixelSnappedContouredBorder`).
     #[inline]
-    fn painted_cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
-        if self.paint_scale.is_identity() {
-            self.cover_bounds(bounds)
+    fn painted_shadow_shape(
+        &self,
+        bounds: Bounds<Pixels>,
+        offset: Point<Pixels>,
+        spread: Pixels,
+    ) -> Bounds<ScaledPixels> {
+        let scale_factor = self.painted_scale_factor();
+        let shape = self.painted_bounds(bounds);
+        let shape = Bounds {
+            origin: shape.origin + offset.map(|c| ScaledPixels(c.0 * scale_factor)),
+            size: shape.size,
+        }
+        .dilate(ScaledPixels(spread.0 * scale_factor));
+        // Spread away, a shape is an empty point, on the pixel grid.
+        if shape.size.width <= ScaledPixels(0.) || shape.size.height <= ScaledPixels(0.) {
+            Bounds::new(
+                shape.center().map(|c| ScaledPixels(c.0.floor())),
+                Size::default(),
+            )
         } else {
-            self.paint_scale
-                .map_bounds(bounds)
-                .scale(self.scale_factor())
+            shape
         }
     }
 
@@ -5597,7 +5648,7 @@ impl Window {
                 continue;
             }
             let shape_bounds =
-                self.painted_cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+                self.painted_shadow_shape(bounds, shadow.offset, shadow.spread_radius);
             if shape_bounds.is_empty() {
                 continue;
             }
@@ -5632,13 +5683,12 @@ impl Window {
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
-        let element_bounds = self.painted_cover_bounds(bounds);
+        let element_bounds = self.painted_bounds(bounds);
         let element_corner_radii = corner_radii.scale(scale_factor);
         for shadow in shadows {
             if !shadow.inset {
                 continue;
             }
-            let hole = (bounds + shadow.offset).dilate(-shadow.spread_radius);
             // Clamp at zero so a large spread can't produce negative radii, which would
             // break the SDF in the shader.
             let zero = Pixels::ZERO;
@@ -5655,7 +5705,11 @@ impl Window {
                 content_mask,
                 corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
-                shape_bounds: self.painted_cover_bounds(hole),
+                shape_bounds: self.painted_shadow_shape(
+                    bounds,
+                    shadow.offset,
+                    -shadow.spread_radius,
+                ),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
                 pad: 0,
@@ -5719,7 +5773,9 @@ impl Window {
 
         let opacity = self.element_opacity();
         let snapped_bounds = self.painted_bounds(quad.bounds);
-        let snapped_border_widths = quad.border_widths.map(|width| self.painted_stroke(*width));
+        let snapped_border_widths = quad
+            .border_widths
+            .map(|width| self.painted_border_width(*width));
         let quad = Quad {
             order: 0,
             bounds: snapped_bounds,
@@ -5921,17 +5977,19 @@ impl Window {
         let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
 
-        let quantized_origin = Point::new(
-            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
-                / SUBPIXEL_VARIANTS_X as f32,
-            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
-                / SUBPIXEL_VARIANTS_Y as f32,
-        );
-        let subpixel_variant = Point::new(
-            (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
-            (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
-        );
-        let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
+        // Where Skia puts a glyph Chromium draws: to the nearest of its subpixel positions,
+        // a half up (`SkGlyphPositionRoundingSpec`, an eighth of a pixel added before a
+        // quarter's taken), so a line at x.125 draws its first glyph a quarter right.
+        let quantize = |c: f32, variants: u8| {
+            let variants = variants as f32;
+            let quantized = (c * variants + 0.5).floor() / variants;
+            let integer = quantized.floor();
+            (integer, ((quantized - integer) * variants) as u8)
+        };
+        let (integer_x, variant_x) = quantize(glyph_origin.x.0, SUBPIXEL_VARIANTS_X);
+        let (integer_y, variant_y) = quantize(glyph_origin.y.0, SUBPIXEL_VARIANTS_Y);
+        let subpixel_variant = Point::new(variant_x, variant_y);
+        let integer_origin = point(ScaledPixels(integer_x), ScaledPixels(integer_y));
         let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
         let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
@@ -6021,7 +6079,7 @@ impl Window {
         let scale_factor = self.scale_factor();
         let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
         let font_size = self.painted_font_size(font_size);
-        let integer_origin = glyph_origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)));
+        let integer_origin = glyph_origin.map(|c| ScaledPixels((c.0 + 0.5).floor()));
         let params = RenderGlyphParams {
             font_id,
             glyph_id,
@@ -11419,8 +11477,14 @@ mod tests {
                         let expected = [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(
                             |(left, right)| {
                                 Bounds::from_corners(
-                                    point(ScaledPixels(left), ScaledPixels((10. * scale).floor())),
-                                    point(ScaledPixels(right), ScaledPixels((12. * scale).ceil())),
+                                    point(
+                                        ScaledPixels(left),
+                                        ScaledPixels((10. * scale + 0.5).floor()),
+                                    ),
+                                    point(
+                                        ScaledPixels(right),
+                                        ScaledPixels((12. * scale + 0.5).floor()),
+                                    ),
                                 )
                             },
                         );
@@ -11534,20 +11598,78 @@ mod tests {
         });
     }
 
+    /// Where Chromium's `ToPixelSnappedRect` puts a span from `origin`, `length` long, in
+    /// device pixels: each edge rounded, a half up, and a pixel kept by more than 4/64 of one.
+    fn chromium_snapped_span(origin: f32, length: f32) -> (f32, f32) {
+        let near = (origin + 0.5).floor();
+        let far = (origin + length + 0.5).floor();
+        if far == near && length * 64. > 4. {
+            (near, near + 1.)
+        } else {
+            (near, far)
+        }
+    }
+
     #[gpui::test]
-    fn test_nonempty_content_masks_keep_covering_fractional_edges(cx: &mut TestAppContext) {
+    fn test_nonempty_content_masks_are_snapped_as_chromium_snaps_a_clip(cx: &mut TestAppContext) {
         test_paint_at_scales(cx, |window| {
-            let bounds = Bounds::new(point(px(30.25), px(40.25)), size(px(0.125), px(0.125)));
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let snapped = window.snapped_content_mask().bounds;
-                let scale = window.scale_factor();
-                assert_eq!(snapped, window.cover_bounds(bounds));
-                assert!(!snapped.is_empty());
-                assert_eq!(snapped.left().0, (30.25 * scale).floor());
-                assert_eq!(snapped.top().0, (40.25 * scale).floor());
-                assert_eq!(snapped.right().0, (30.375 * scale).ceil());
-                assert_eq!(snapped.bottom().0, (40.375 * scale).ceil());
-            });
+            let scale = window.scale_factor();
+            for bounds in [
+                Bounds::new(point(px(30.25), px(40.25)), size(px(0.125), px(0.125))),
+                Bounds::new(point(px(30.5), px(40.5)), size(px(20.3), px(10.4))),
+            ] {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let snapped = window.snapped_content_mask().bounds;
+                    assert!(!snapped.is_empty());
+                    let (left, right) = chromium_snapped_span(
+                        bounds.origin.x.0 * scale,
+                        bounds.size.width.0 * scale,
+                    );
+                    let (top, bottom) = chromium_snapped_span(
+                        bounds.origin.y.0 * scale,
+                        bounds.size.height.0 * scale,
+                    );
+                    let message = format!("scale={scale}, bounds={bounds:?}");
+                    assert_eq!(snapped.left().0, left, "{message}");
+                    assert_eq!(snapped.right().0, right, "{message}");
+                    assert_eq!(snapped.top().0, top, "{message}");
+                    assert_eq!(snapped.bottom().0, bottom, "{message}");
+                });
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn test_quads_are_snapped_as_chromium_snaps_a_box(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            let scale = window.scale_factor();
+            // A list after a 10.5px line, a check row 50.8 tall, a sliver, and boxes at
+            // each eighth of a pixel.
+            let mut cases = vec![
+                Bounds::new(point(px(12.), px(32.5)), size(px(405.), px(50.8))),
+                Bounds::new(point(px(12.), px(83.3)), size(px(405.), px(0.1))),
+            ];
+            for eighth in 0..8 {
+                let fraction = eighth as f32 / 8.;
+                cases.push(Bounds::new(
+                    point(px(10. + fraction), px(20. + fraction)),
+                    size(px(20.3), px(10.390625)),
+                ));
+            }
+            for bounds in cases {
+                window.next_frame.scene.clear();
+                window.paint_quad(crate::fill(bounds, crate::red()));
+                let quad = window.next_frame.scene.quads[0].bounds;
+                let (left, right) =
+                    chromium_snapped_span(bounds.origin.x.0 * scale, bounds.size.width.0 * scale);
+                let (top, bottom) =
+                    chromium_snapped_span(bounds.origin.y.0 * scale, bounds.size.height.0 * scale);
+                let message = format!("scale={scale}, bounds={bounds:?}, quad={quad:?}");
+                assert_eq!(quad.left().0, left, "{message}");
+                assert_eq!(quad.right().0, right, "{message}");
+                assert_eq!(quad.top().0, top, "{message}");
+                assert_eq!(quad.bottom().0, bottom, "{message}");
+            }
         });
     }
 
