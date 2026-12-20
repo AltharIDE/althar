@@ -17,7 +17,10 @@ import type {
   RemoteWorkspace,
   ServerHere,
   SetupAction,
+  SetupTarget,
   SshWorkspaceTarget,
+  WslFolder,
+  WslLook,
 } from '../workspaces/workspaces'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
 import type { FeatureFlag, FeatureFlags, FeaturesHanded } from '../main/preferences/featureFlags'
@@ -28,6 +31,7 @@ import type { CanvasTarget } from '../main/canvases/views'
 import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../main/report/bundle'
 import type { UpdateGlance } from '../main/updates/updates'
@@ -73,12 +77,16 @@ export interface Asks {
   'althar:workspaces-answer-permission': (answer: PermissionApproval) => void
   'althar:workspaces-enroll-approval-key': () => void
   'althar:workspaces-overview': () => WorkspacesOverview
-  'althar:workspaces-inspect': (target: SshWorkspaceTarget) => CheckedWorkspace
-  'althar:workspaces-connect': (checkId: string, name: string) => void
+  'althar:workspaces-inspect': (target: SetupTarget) => CheckedWorkspace
+  /** A checked workspace, saved and opened: on New project with a WSL folder picked there, by its id, where one is given. */
+  'althar:workspaces-connect': (checkId: string, name: string, folder?: string) => void
+  /** WSL on this PC and its distros, read afresh where asked: on Windows alone. */
+  'althar:workspaces-wsl': (fresh: boolean) => WslLook
   'althar:workspaces-save': (checkId: string, name: string) => void
   /** A workspace's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
   /** A workspace, in the place of the window that asks, or `apart` in a window of its own (main/windows/windows.ts). */
-  'althar:workspaces-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean) => void
+  /** On New project with a WSL folder picked there, by its id, where one is given: in its distro's workspace only. */
+  'althar:workspaces-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean, folder?: string) => void
   'althar:workspaces-rename': (id: string, name: string) => void
   // The window's workspace's relay names, as it said them connecting: kept with it, to reach it from anywhere.
   'althar:workspaces-relays': (names: ReadonlyArray<string>) => void
@@ -87,7 +95,7 @@ export interface Asks {
   'althar:workspaces-restore': (id: string) => void
   'althar:workspaces-cancel': () => void
   'althar:workspaces-setup': () => WorkspaceSetup | null
-  'althar:workspaces-set-up': (target: SshWorkspaceTarget) => void
+  'althar:workspaces-set-up': (target: SetupTarget) => void
   'althar:workspaces-setup-act': (action: SetupAction) => void
   'althar:workspaces-reconnect': () => void
   'althar:workspaces-update': (accept?: string) => WorkspaceUpdated
@@ -122,6 +130,11 @@ export interface Asks {
   'althar:pick-place': (name: string) => string | null
   /** A folder dropped on the window, by the path the preload read from the drop. */
   'althar:grant-dropped': (path: string) => string | null
+  /**
+   * A folder picked or dropped in a WSL distro, by the grant it was given: its distro, name and where it is there, for New
+   * project to offer as a project in that distro; null for one that isn't in a distro.
+   */
+  'althar:wsl-folder': (grant: string) => WslFolder | null
   /** A file or folder added to a message, by the path the preload read from it. */
   'althar:attach': (path: string) => Attached | null
   'althar:attach-pasted': () => ReadonlyArray<Attached>
@@ -163,6 +176,11 @@ export interface Asks {
   'althar:update-check': () => void
   'althar:edge': () => { readonly place: string; readonly notch: boolean; readonly platform: string; readonly tray: boolean } | null
   'althar:set-edge': (place: string) => void
+
+  // Notifications, for Settings (attention/attention.ts): whether the system shows them, a test, and its settings for them.
+  'althar:notifications-state': () => NotificationsState
+  'althar:notifications-test': () => void
+  'althar:notifications-settings': () => boolean
 
   // Dictation (dictation.ts).
   'althar:dictation-state': () => DictationState
@@ -279,6 +297,8 @@ export interface Tells {
   'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */
   'althar:dictation': (event: SpeechMessage) => void
+  /** Whether the system shows Althar's notifications, as a notification says it changed. */
+  'althar:notifications': (state: NotificationsState) => void
   /** Whether the pointer is on the island. */
   'althar:edge-pointed': (on: boolean) => void
   'althar:computer-state': (state: ComputerState) => void
@@ -292,7 +312,8 @@ export interface Tells {
   'althar:workspaces-open': () => void
   'althar:workspaces-overview': (overview: WorkspacesOverview) => void
   'althar:workspaces-project': (projectId: string) => void
-  'althar:workspaces-new-project': () => void
+  /** With a folder of the workspace's computer picked there, by its path, where one is given (a WSL folder picked on this PC). */
+  'althar:workspaces-new-project': (folder?: string) => void
   'althar:workspace-setup': (setup: WorkspaceSetup | null) => void
   'althar:worker-setup': (setup: WorkerSetup | null) => void
   'althar:worker-sign-in': (event: WorkerSignInEvent) => void

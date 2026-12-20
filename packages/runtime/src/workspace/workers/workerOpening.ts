@@ -9,7 +9,7 @@ import {
   workerOffersModel,
   workerUnfitWords,
 } from '@althar/contracts'
-import { WORKER_REPOSITORY_FOLDER, type WorkerSetup } from '@althar/worker-protocol/agent-runs'
+import { WORKER_REPOSITORY_FOLDER, type WorkerSetup, type WorkerTeardown } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -26,8 +26,8 @@ export interface TaskRepository {
 
 /**
  * How a task's folder opens on its worker, as its lead's start and a command the person runs both open it: its folder,
- * its repositories where it has several, the setup each runs there with the tools the worker installs first, and what
- * keeps each setup's outcome. Fails with words to show, where it can't open there.
+ * its repositories where it has several, the setup each runs there with the tools the worker installs first, the
+ * teardown each recorded beside it, and what keeps each setup's outcome. Fails with words to show, where it can't open there.
  */
 export const workerOpeningOf = (input: {
   readonly setups: Setups['Service']
@@ -73,10 +73,14 @@ export const workerOpeningOf = (input: {
     const tools = toolsToInstall(needsOn(across.needs, input.readiness))
     const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
     const setup: WorkerSetup | undefined = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
+    // What undoes each setup, laid out as it is: the worker runs it just before it lets the task's folder go.
+    const undoing = plans.flatMap(({ folderId, plan }) => (plan?.teardown === undefined ? [] : [{ folderId, ...plan.teardown }]))
+    const teardown: WorkerTeardown | undefined = grouped && undoing.length > 0 ? { repositories: undoing } : plans[0]?.plan?.teardown
     return {
       folderId: folder.id,
       root,
       ...(setup === undefined ? {} : { setup }),
+      ...(teardown === undefined ? {} : { teardown }),
       ...(grouped ? { repositories } : {}),
       /** Keeps each setup's outcome, as opening the folder found it. */
       record: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup'>) =>

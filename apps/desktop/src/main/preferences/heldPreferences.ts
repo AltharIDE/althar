@@ -1,6 +1,6 @@
-import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey, OWN_CONTROL, type PreferenceKey } from './appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES, isPreferenceKey, OWN_CONTROL, type PreferenceKey } from './appPreferences'
 import { claimOnce } from './claimOnce'
-import { crashConsent } from './crashConsent'
+import { crashConsent, doNotTrack } from './crashConsent'
 import { answer } from '../ipc/ipc'
 import { readAppPreferences, writeAppPreference } from './preferences'
 

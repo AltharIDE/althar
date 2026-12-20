@@ -1,5 +1,5 @@
 import type { StartupStage } from '../../startup/startup'
-import type { WorkspacesHost } from '../../workspaces/workspaces'
+import type { WorkspacesHost, WslFolder } from '../../workspaces/workspaces'
 import type { WorkersHost } from '../../workspaces/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
@@ -17,6 +17,7 @@ import type { DesktopChrome } from '../../main/windows/desktop'
 import type { PictureSaved } from '../../main/places/savePicture'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../../main/report/bundle'
 import type { UpdateGlance } from '../../main/updates/updates'
+import type { NotificationsState } from '../../main/attention/notify'
 
 import type { Attached } from '../shared/items/files'
 import type { SlowFrames } from '../shared/window/frames'
@@ -82,6 +83,18 @@ export interface DictationHost {
   /** Opens the system's microphone privacy or sound settings; false where there are none to open. */
   readonly openSettings: (pane: 'privacy' | 'sound') => Promise<boolean>
   readonly onEvent: (listener: (event: unknown) => void) => () => void
+}
+
+/** Whether the system shows Althar's notifications, through the main process (DEV-142), for Settings › Notifications. */
+export interface NotificationsHost {
+  /** As far as the system has said: each notification says whether it was shown, since no system lets Althar ask. */
+  readonly state: () => Promise<NotificationsState>
+  /** Shows a notification now, as Althar's would: what becomes of it says whether they're on. */
+  readonly test: () => Promise<void>
+  /** Opens the system's notification settings; false where there are none to open. */
+  readonly openSettings: () => Promise<boolean>
+  /** Calls `listener` as what the system said changes, until the returned function is called. */
+  readonly onChange: (listener: (state: NotificationsState) => void) => () => void
 }
 
 /** Updates, through the main process (ADR-024): an update ready to install, and restarting into it. */
@@ -265,6 +278,11 @@ export interface Host {
   readonly pickPlace: (name: string) => Promise<string | null>
   /** A grant for a folder dropped on the window; null when it isn't a folder on disk. */
   readonly grantDropped: (file: File) => Promise<string | null>
+  /**
+   * The folder a grant is for, where it's in a WSL distro (\\wsl.localhost\Ubuntu\…): its distro, its name and where it
+   * is there, by an id main holds its path by; null for any other. Only on Windows, in this PC's own window.
+   */
+  readonly wslFolder?: (grant: string) => Promise<WslFolder | null>
   /** A dropped file's path on disk; '' for one the page made. */
   readonly pathOfFile?: (file: File) => string
   /** Pastes the clipboard where the window's focus is, as the Edit menu does. */
@@ -348,6 +366,8 @@ export interface Host {
   readonly openInWindow: (threadId?: string) => void
   /** Dictation; absent where a page can't dictate. */
   readonly dictation?: DictationHost
+  /** Whether the system shows Althar's notifications, a test, and the system's settings for them; absent where a window can't reach them, as a test's. */
+  readonly notifications?: NotificationsHost
   /**
    * What is on the clipboard, only where it looks like a code host's or
    * tracker's token (`main/clipboard`); null for anything else. Asked only

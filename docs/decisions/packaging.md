@@ -320,8 +320,9 @@ has no wait bucket. Integration connections, work imports and automation run
 outcomes show adoption. Report delivery is counted after the reports service
 accepts it. These events join at the install level, with no task or project id.
 
-For remote workspaces, `home_pairing` and `home_ssh_check` show the outcomes of
-pairing and SSH checks. `home_connection` shows the transport and whether
+For remote workspaces, `home_pairing`, `home_ssh_check` and `home_wsl_check` show
+the outcomes of pairing, SSH checks and checks of a workspace in a WSL distro.
+`home_connection` shows the transport (`ssh`, `https` or `wsl`) and whether
 the window connected, failed to connect, or lost an established connection.
 `worker_connection` counts accepted agent-worker connections and their ends
 on the desktop workspace. These carry fixed outcomes and transport categories.

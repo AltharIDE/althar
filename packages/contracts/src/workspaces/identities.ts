@@ -118,8 +118,9 @@ export const ConnectionInfo = Schema.Struct({
   positions: FeedPositions,
   /**
    * The calls this connection may make, where its role allows fewer than
-   * all (a socket's). Absent from workspaces before 22 Nov 2026, which allowed a
-   * socket less: no making projects there, say.
+   * all: a socket's, and from 19 Dec 2026 a paired window's, which makes every
+   * one but its workspace's computer's own (`here`). Absent from workspaces
+   * before 22 Nov 2026, which allowed a socket less: no making projects there, say.
    */
   calls: Schema.optional(Schema.Array(Schema.String)),
   /**

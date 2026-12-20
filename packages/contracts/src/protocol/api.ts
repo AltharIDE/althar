@@ -18,7 +18,7 @@ import { AcpApi, ModelsApi } from '../api/models'
 import { PlansApi } from '../api/plans'
 import { ProjectsApi } from '../api/projects'
 import { ReviewsApi } from '../api/reviews'
-import { AdminOnly, SocketAllowed } from '../api/rpc'
+import { AdminOnly, HereOnly, SocketAllowed } from '../api/rpc'
 import { SearchApi } from '../api/search'
 import { SessionsApi } from '../api/sessions'
 import { SettingsApi } from '../api/settings'
@@ -43,7 +43,10 @@ import type { ConnectionInfo } from '../workspaces/identities'
  * nothing between the two.
  */
 
-/** Set by the host on a connection, never accepted from an RPC payload. */
+/**
+ * Set by the host on a connection, never accepted from an RPC payload. A paired device is the person: their window on a
+ * workspace on another computer, which enrolled its key as the workspace's owner (docs/decisions/foundations.md).
+ */
 export type MessageSender =
   | { readonly kind: 'window' }
   | { readonly kind: 'paired_device'; readonly deviceId: string }
@@ -230,6 +233,19 @@ const adminCalls: ReadonlySet<string> = new Set(
  * computer can't on any workspace, of any release, so a workspace that keeps it from one keeps it for good.
  */
 export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
+const hereCalls: ReadonlySet<string> = new Set(
+  [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, HereOnly)).map((rpc) => rpc._tag),
+)
+/**
+ * Whether only a window on the runtime's own computer may make a call (`HereOnly`), as opening an editor there: never a
+ * client on another computer, the person's paired window included.
+ */
+export const hereOnly = (tag: string): boolean => hereCalls.has(tag)
+/**
+ * The calls the person's window paired with a workspace on another computer may make there, as `GetConnectionInfo` tells
+ * it: every one but that computer's own (`HereOnly`).
+ */
+export const PAIRED_CALLS: ReadonlyArray<string> = API_CALLS.filter((tag) => !hereCalls.has(tag))
 /**
  * Whether a client's workspace lacks a call this connection could make there, being of an older release: what updating it
  * would give. That is one it doesn't have, or, for a socket, one this client's contract lets a socket make that the workspace
@@ -244,6 +260,9 @@ export const workspaceTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity'
 /** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
 export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
   admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
+/** The calls the person's paired window may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
+export const pairedCallsOf = (admin: boolean): ReadonlyArray<string> =>
+  admin ? PAIRED_CALLS : PAIRED_CALLS.filter((tag) => !adminCalls.has(tag))
 /** Closed handlers capture their services when built; callers cannot accidentally require another client's context. */
 export type ApiHandlers = { readonly [R in RpcGroup.Rpcs<Api> as R['_tag']]: Rpc.ToHandlerFn<R, never> }
 

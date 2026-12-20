@@ -66,9 +66,14 @@ places of another.
 SSH proves access as the remote OS account. That account already has access to
 the local private endpoint and its socket authority. This is a personal trusted
 OS-user boundary, not worker isolation or a paired-device credential. The
-bridge must never elevate that authority. Protected desktop enrollment,
-multiplayer grants, filesystem/preview channels and worker leases remain
-separate work. The relay's workspace side is below; its client side, a client
+bridge must never elevate that authority. The workspace's owner, the person's
+window enrolled while the workspace was stopped (`sshClaimArguments`,
+ADR-120), signs in through it for itself: given `--device-id`, the bridge opens
+the local socket raw (`BridgeOpened`), and the client answers the workspace's
+own challenge with its key end to end (`receiveOwnerIdentity`), so the bridge
+lends it nothing. A workspace that refuses the owner, or doesn't know the option,
+is opened again as the socket (`openSshConnection`). Multiplayer grants,
+filesystem/preview channels and worker leases remain separate work. The relay's workspace side is below; its client side, a client
 trying the workspace's relay names, is the desktop's and the phone's to build.
 
 ## Direct HTTPS/WSS

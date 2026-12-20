@@ -676,9 +676,12 @@ export const DictationDenied: Story = {
   },
 }
 
-/** Linux: Althar can't tell, and says so, with nothing to open. */
-export const DictationNotCheckable: Story = {
-  render: () => <Dictation permission="unknown" />,
+/** Linux: the system has no such permission to read, so no row says one. */
+export const DictationNoPermission: Story = {
+  render: () => <DictationSettings microphones={MICS} microphone={null} onMicrophone={fn()} model={PRESENT} onRemove={fn()} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).queryByText('Permission')).toBeNull()
+  },
 }
 
 /** The model is on the computer: its name and size on disk, and Remove. */

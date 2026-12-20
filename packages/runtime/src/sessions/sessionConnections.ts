@@ -74,7 +74,7 @@ import type { InstallFailed } from '../agents/installs/installs'
 import { taskWorker, type WorkerExecution } from '../store/plans/workerExecution'
 import { WorkerTaken } from '../store/plans/workerWait'
 import { workerSkillFiles } from '../agents/tools/workerSkills'
-import { workerStdioMcp } from '../agents/tools/workerMcp'
+import { type LeftOut, workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
 import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
@@ -843,6 +843,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 copy: copy.worktree,
                 directory,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
@@ -882,6 +883,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 worktree: thread.worktree,
                 toolPort: toolServer.port,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
@@ -931,21 +933,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             connection.info.mcp.http,
             !(thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'),
           ).pipe(Effect.provideService(RuntimeConfig, runtimeConfig), Effect.provideService(SqlClient.SqlClient, sessionsSql))
-          const unavailableMcp: string[] = []
+          const unavailableMcp: LeftOut[] = []
+          // Where the worker has the programs they start, as its check last said; read once, as the session starts.
+          const programs = selectedWorker === null ? undefined : runtimeConfig.workers?.serverPrograms?.(selectedWorker)
           const persons =
             activeWorker === undefined
               ? configured
               : (yield* Effect.forEach(configured, (server) =>
                   Effect.gen(function* () {
                     if (server.type === 'stdio') {
-                      const command = workerStdioMcp(server, activeWorker.localMcp)
-                      if (command !== null) return [command]
-                      unavailableMcp.push(server.name)
+                      const given = workerStdioMcp(server, activeWorker.localMcp, programs)
+                      if ('server' in given) return [given.server]
+                      unavailableMcp.push(given.left)
                       return []
                     }
                     const mounted = yield* toolServer.mountWorkerServer(server, activeWorker.toolPort)
                     if (mounted === null) {
-                      unavailableMcp.push(server.name)
+                      unavailableMcp.push({ name: server.name, why: 'unreachable' })
                       return []
                     }
                     yield* Scope.addFinalizer(scope, mounted.revoke)
@@ -1122,7 +1126,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
         })
       }
-      // Servers the worker lacks are said as a quiet line, once: again only where the worker or the set changes.
+      // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
+      // changes.
       yield* sayMissingMcp(
         { projectId: thread.projectId, threadId: thread.threadId, sessionId },
         selectedWorker,

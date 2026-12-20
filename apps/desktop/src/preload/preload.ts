@@ -10,6 +10,7 @@ import {
   type WorkspacesOverview,
   type WorkspaceState,
   type SetupAction,
+  type SetupTarget,
   type SshWorkspaceTarget,
 } from '../workspaces/workspaces'
 import { contextBridge, webUtils } from 'electron'
@@ -18,10 +19,12 @@ import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSig
 import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
+import type { AppPreferences, PreferenceKey } from '../main/preferences/appPreferences'
+import { doNotTrack } from '../main/preferences/crashConsent'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
 import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -35,7 +38,8 @@ import { ask, askNow, hear, say } from './ipc'
  * The window's bridge to the main process, and nothing more: the port to the
  * runtime, handed on to the page, folders the person chose, by the picker or
  * a drop or among the repositories main found, each as a grant, and files and folders added to a message, each
- * as a grant with its name and size, the thread a notification they clicked opens,
+ * as a grant with its name and size, the thread a notification they clicked opens, whether the system shows Althar's
+ * notifications at all, with a test and the system's settings for them,
  * the icon they gave the app, the app's own preferences, where Althar
  * shows at the edge of the screen, which platform the window runs on, and the window's own buttons
  * (close, minimize, maximize), with the desktop they're drawn for. The edge's own pages say through it where they draw, and what to
@@ -156,6 +160,12 @@ hear('althar:dictation', (_event, message: unknown) => {
   for (const listener of dictating) listener(message)
 })
 
+/* Whether the system shows Althar's notifications, as the main process says it changes. */
+const notifying = new Set<(state: NotificationsState) => void>()
+hear('althar:notifications', (_event, state) => {
+  for (const listener of notifying) listener(state)
+})
+
 /* An update ready to install, as the main process says it changes. */
 const updating = new Set<(glance: unknown) => void>()
 hear('althar:update', (_event, glance: unknown) => {
@@ -234,12 +244,16 @@ hear('althar:workspaces-project', (_event, projectId: unknown) => {
   if (projectShown.size === 0) pendingProject = projectId
   for (const listener of projectShown) listener(projectId)
 })
-/* New project, asked from another window's Manage workspaces: held as a project to show is. */
-let pendingNew = false
-const newShown = new Set<() => void>()
-hear('althar:workspaces-new-project', () => {
-  if (newShown.size === 0) pendingNew = true
-  for (const listener of newShown) listener()
+/*
+ * New project, asked from another window's Manage workspaces, or by a WSL folder picked on this PC's: held as a project to
+ * show is, with that folder's path in the distro where it came with one.
+ */
+let pendingNew: { readonly folder?: string } | undefined
+const newShown = new Set<(folder?: string) => void>()
+hear('althar:workspaces-new-project', (_event, folder: unknown) => {
+  const asked = typeof folder === 'string' && folder.startsWith('/') && folder.length <= 4096 ? folder : undefined
+  if (newShown.size === 0) pendingNew = asked === undefined ? {} : { folder: asked }
+  for (const listener of newShown) listener(asked)
 })
 
 contextBridge.exposeInMainWorld('althar', {
@@ -274,12 +288,14 @@ contextBridge.exposeInMainWorld('althar', {
     answerPermission: (answer: PermissionApproval) => ask('althar:workspaces-answer-permission', answer),
     enrollApprovalKey: () => ask('althar:workspaces-enroll-approval-key'),
     overview: () => ask('althar:workspaces-overview'),
-    inspect: (target: SshWorkspaceTarget) => ask('althar:workspaces-inspect', target),
-    connect: (checkId: string, name: string) => ask('althar:workspaces-connect', checkId, name),
+    inspect: (target: SetupTarget) => ask('althar:workspaces-inspect', target),
+    connect: (checkId: string, name: string, folder?: string) => ask('althar:workspaces-connect', checkId, name, folder),
+    // WSL, and its distros: on Windows alone, where a workspace in Linux is a distro away.
+    ...(process.platform === 'win32' ? { wsl: (fresh?: boolean) => ask('althar:workspaces-wsl', fresh === true) } : {}),
     save: (checkId: string, name: string) => ask('althar:workspaces-save', checkId, name),
     open: (id: string, projectId?: string) => ask('althar:workspaces-open', id, projectId),
     openApart: (id: string) => ask('althar:workspaces-open', id, undefined, false, true),
-    openNew: (id: string) => ask('althar:workspaces-open', id, undefined, true),
+    openNew: (id: string, folder?: string) => ask('althar:workspaces-open', id, undefined, true, false, folder),
     rename: (id: string, name: string) => ask('althar:workspaces-rename', id, name),
     relays: (names: ReadonlyArray<string>) => ask('althar:workspaces-relays', names),
     change: (id: string, checkId: string) => ask('althar:workspaces-change', id, checkId),
@@ -296,7 +312,7 @@ contextBridge.exposeInMainWorld('althar', {
     cancelCheck: () => ask('althar:workspaces-cancel'),
     setup: () => ask('althar:workspaces-setup'),
     // Not where this build can't set a workspace up (the Flatpak): the dialog offers setting it up by hand instead.
-    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SshWorkspaceTarget) => ask('althar:workspaces-set-up', target) }),
+    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SetupTarget) => ask('althar:workspaces-set-up', target) }),
     setupAct: (action: SetupAction) => ask('althar:workspaces-setup-act', action),
     onSetup: (listener: (setup: WorkspaceSetup | null) => void) => {
       setups.add(listener)
@@ -336,11 +352,11 @@ contextBridge.exposeInMainWorld('althar', {
         projectShown.delete(listener)
       }
     },
-    onNewProject: (listener: () => void) => {
+    onNewProject: (listener: (folder?: string) => void) => {
       newShown.add(listener)
-      if (pendingNew) {
-        listener()
-        pendingNew = false
+      if (pendingNew !== undefined) {
+        listener(pendingNew.folder)
+        pendingNew = undefined
       }
       return () => {
         newShown.delete(listener)
@@ -399,6 +415,8 @@ contextBridge.exposeInMainWorld('althar', {
     const path = webUtils.getPathForFile(file)
     return path === '' ? Promise.resolve(null) : ask('althar:grant-dropped', path)
   },
+  // Which of the folders granted is in a WSL distro: on Windows alone, where Windows reaches the distros' files.
+  ...(process.platform === 'win32' ? { wslFolder: (grant: string) => ask('althar:wsl-folder', grant) } : {}),
   // A file or folder added to a message: measured and granted by main; one the page made, as a pasted picture, has no path, and gets null.
   attach: (file: File) => {
     const path = webUtils.getPathForFile(file)
@@ -439,6 +457,15 @@ contextBridge.exposeInMainWorld('althar', {
   openInWindow: (threadId?: string): void => say('althar:edge-open', threadId ?? null),
   // Only text that looks like a token; anything else the person copied never reaches the page.
   clipboardToken: (): Promise<string | null> => ask('althar:clipboard-token'),
+  notifications: {
+    state: () => ask('althar:notifications-state'),
+    test: (): Promise<void> => ask('althar:notifications-test'),
+    openSettings: (): Promise<boolean> => ask('althar:notifications-settings'),
+    onChange: (listener: (state: NotificationsState) => void): (() => void) => {
+      notifying.add(listener)
+      return () => void notifying.delete(listener)
+    },
+  },
   update: {
     glance: () => ask('althar:update'),
     restart: (): Promise<boolean> => ask('althar:update-restart'),

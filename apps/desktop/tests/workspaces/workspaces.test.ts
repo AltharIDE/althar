@@ -8,11 +8,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { workspaceController, type WorkspaceUsageEvent } from '../../src/main/workspaces/controller'
 import { workspaceGlances, reportedProjects } from '../../src/main/workspaces/glances'
-import { workspaceName, workspaceStore, workspaceTarget } from '../../src/main/workspaces/store'
+import { setupTarget, workspaceName, workspaceStore, workspaceTarget, wslTarget } from '../../src/main/workspaces/store'
 import { workspacePartition, workspaceWindowAllows, remoteExternalUrl } from '../../src/main/ipc/policy'
 import type { RemoteWorkspace, WindowWorkspace } from '../../src/workspaces/workspaces'
 
 const workspaceId = `home_${'1'.repeat(32)}`
+const otherId = `home_${'a'.repeat(32)}`
 const status = { workspaceId, hostDeviceId: `dev_${'2'.repeat(32)}`, apiVersion: API_VERSION, version: 'fixture' }
 const identity = { workspaceId, actorId: `act_${'3'.repeat(32)}`, deviceId: status.hostDeviceId, role: 'socket' as const }
 const remote = (digit = '4'): Extract<RemoteWorkspace, { ssh: unknown }> => ({
@@ -133,28 +134,65 @@ describe('saved workspaces', () => {
       port: 2222,
     })
   })
+  it('keeps a WSL distro’s workspace apart from the others, where a release that knows none passes it by', async () => {
+    const root = temporary()
+    const store = workspaceStore(root)
+    const distro = { id: `remote_${'7'.repeat(32)}`, name: 'Ubuntu', workspaceId: otherId, wsl: { distro: 'Ubuntu', user: 'althar' } }
+    await store.save(remote())
+    await store.save(distro)
+    const file = JSON.parse(readFileSync(join(root, 'homes.json'), 'utf8'))
+    expect(file.version).toBe(2)
+    expect(file.homes).toEqual([stored(remote())])
+    expect(file.wsl).toEqual([{ id: distro.id, name: 'Ubuntu', homeId: otherId, wsl: { distro: 'Ubuntu', user: 'althar' } }])
+    expect(await store.list()).toEqual([remote(), distro])
+    // The same distro saved again is the workspace already kept, as a host is.
+    expect(await store.save({ ...distro, id: `remote_${'8'.repeat(32)}`, name: 'Again' })).toEqual(distro)
+    await store.forget(remote().id)
+    expect(JSON.parse(readFileSync(join(root, 'homes.json'), 'utf8')).homes).toEqual([])
+    expect(await store.list()).toEqual([distro])
+    await store.forget(distro.id)
+    expect(JSON.parse(readFileSync(join(root, 'homes.json'), 'utf8')).wsl).toBeUndefined()
+  })
+  it('takes a distro and its user only as names wsl.exe reads as they are', () => {
+    expect(wslTarget({ distro: 'Ubuntu-24.04' })).toEqual({ distro: 'Ubuntu-24.04' })
+    expect(wslTarget({ distro: 'Debian', user: 'althar' })).toEqual({ distro: 'Debian', user: 'althar' })
+    for (const target of [
+      { distro: '' },
+      { distro: '-d other' },
+      { distro: 'Ubuntu; calc' },
+      { distro: 'x'.repeat(65) },
+      { distro: 'Ubuntu', user: 'root --exec bad' },
+      { distro: 'Ubuntu', user: '-u' },
+      { distro: 'Ubuntu', password: 'private' },
+    ])
+      expect(() => wslTarget(target)).toThrow()
+    expect(setupTarget({ distro: 'Ubuntu' })).toEqual({ distro: 'Ubuntu' })
+    expect(setupTarget({ target: 'user@fixture' })).toEqual({ target: 'user@fixture' })
+    expect(() => setupTarget({ distro: 'Ubuntu', target: 'host' })).toThrow()
+  })
 })
 
 describe('managing saved workspaces', () => {
   const otherWorkspace = `home_${'9'.repeat(32)}`
   const project = (id: string, working = 0, yours = 0) => ({ id, name: id, ink: 'clay', working, yours })
-  const fixture = (inspect = async (_target: unknown) => status) => {
+  const fixture = (inspect = async (_target: unknown) => status, wslFolder?: (id: unknown, distro: string) => string | undefined) => {
     let at = 1_000
     const profile = temporary()
-    const opened: Array<{ workspace: WindowWorkspace; projectId?: string; fresh?: true; from: number; apart?: true }> = []
+    const opened: Array<{ workspace: WindowWorkspace; projectId?: string; fresh?: true; from: number; apart?: true; folder?: string }> = []
     const told: Array<{ owner: number; name: string }> = []
     let overviews = 0
     const glances = workspaceGlances({ profile, now: () => at, writeAfter: 0, wanted: () => controller.wanted() })
     const controller = workspaceController({
       store: workspaceStore(profile),
       inspect,
-      open: (workspace, projectId, fresh, from, apart) => {
+      open: (workspace, projectId, fresh, from, apart, folder) => {
         opened.push({
           workspace,
           ...(projectId === undefined ? {} : { projectId }),
           ...(fresh ? { fresh } : {}),
           from,
           ...(apart ? { apart } : {}),
+          ...(folder === undefined ? {} : { folder }),
         })
       },
       changed: (owner, state) => {
@@ -164,6 +202,7 @@ describe('managing saved workspaces', () => {
         overviews++
       },
       glances,
+      ...(wslFolder === undefined ? {} : { wslFolder }),
       now: () => at,
     })
     controller.register(1, { kind: 'local' })
@@ -352,6 +391,43 @@ describe('managing saved workspaces', () => {
     const workspace = (await at.controller.list()).at(-1)!
     expect(at.opened.at(-1)).toEqual({ workspace: { kind: 'ssh', workspace }, from: 1 })
   })
+  it('opens a distro’s workspace on New project with a folder picked on this computer, and only in that distro', async () => {
+    const granted = new Map([
+      ['grant-ledger', { distro: 'Ubuntu', path: '/home/althar/ledger' }],
+      ['grant-debian', { distro: 'Debian', path: '/srv/site' }],
+    ])
+    const asked: Array<{ distro: string; target: unknown }> = []
+    const at = fixture(
+      async (target) => {
+        asked.push({ distro: (target as { distro?: string }).distro ?? '', target })
+        return status
+      },
+      (id, distro) => {
+        const folder = typeof id === 'string' ? granted.get(id) : undefined
+        return folder?.distro === distro ? folder.path : undefined
+      },
+    )
+    const checked = await at.controller.inspect(1, { distro: 'Ubuntu', user: 'althar' })
+    expect(asked).toEqual([{ distro: 'Ubuntu', target: { distro: 'Ubuntu', user: 'althar' } }])
+    await at.controller.connect(1, checked.checkId, 'Ubuntu', 'grant-ledger')
+    const workspace = (await at.controller.list()).at(-1)!
+    expect(workspace).toMatchObject({ name: 'Ubuntu', workspaceId, wsl: { distro: 'Ubuntu', user: 'althar' } })
+    expect(at.opened.at(-1)).toEqual({ workspace: { kind: 'wsl', workspace }, fresh: true, from: 1, folder: '/home/althar/ledger' })
+    await at.controller.open(1, workspace.id, undefined, false, false, 'grant-ledger')
+    expect(at.opened.at(-1)).toEqual({ workspace: { kind: 'wsl', workspace }, fresh: true, from: 1, folder: '/home/althar/ledger' })
+    // A folder in another distro, or one this computer never granted, opens the workspace as it would without one.
+    for (const folder of ['grant-debian', 'grant-unknown', 7]) {
+      await at.controller.open(1, workspace.id, undefined, false, false, folder)
+      expect(at.opened.at(-1)).toEqual({ workspace: { kind: 'wsl', workspace }, from: 1 })
+    }
+    // An SSH workspace never takes a folder from this computer.
+    await at.saved()
+    // homes.json lists the hosts before the distros.
+    const ssh = (await at.controller.list()).find((one) => one.ssh !== undefined)!
+    await at.controller.open(1, ssh.id, undefined, false, false, 'grant-ledger')
+    expect(at.opened.at(-1)).toEqual({ workspace: { kind: 'ssh', workspace: ssh }, from: 1 })
+    await expect(at.controller.inspect(1, { distro: 'Ubuntu; calc' })).rejects.toThrow()
+  })
 })
 
 describe('workspace confirmations', () => {
@@ -430,6 +506,25 @@ describe('workspace confirmations', () => {
     expect(at.controller.state(3).current).toEqual(current)
     await at.controller.open(1, 'local')
     expect(at.opened.at(-1)).toEqual({ kind: 'local' })
+  })
+  it('takes the person’s device over SSH only as the owner main signed in as, and never in a socket’s place', async () => {
+    const at = fixture()
+    const checked = await at.controller.inspect(1, { target: 'fixture' })
+    await at.controller.connect(1, checked.checkId, 'Host')
+    at.controller.register(3, at.opened[0]!)
+    const owner = `dev_${'7'.repeat(32)}`
+    const person = { ...identity, deviceId: owner, role: 'paired_device' as const }
+    const next = at.controller.begin(3)
+    // Given no owner, or another, the person's device is no identity this window asked for.
+    expect(() => at.controller.connected(3, next.generation, person)).toThrow('identity')
+    expect(() => at.controller.connected(3, next.generation, person, `dev_${'6'.repeat(32)}`)).toThrow('identity')
+    expect(() => at.controller.connected(3, next.generation, { ...person, role: 'window' }, owner)).toThrow('authority')
+    expect(at.controller.connected(3, next.generation, person, owner)).toBe(true)
+    expect(at.controller.state(3).identity).toEqual(person)
+    // Given as the owner, a workspace that answers as its socket is taken as that, as one from before owners does.
+    const again = at.controller.begin(3)
+    expect(at.controller.connected(3, again.generation, identity, owner)).toBe(true)
+    expect(at.controller.state(3).identity).toEqual(identity)
   })
   it('cancels active checks and refuses new work during shutdown without changing a window’s workspace', async () => {
     let signal: AbortSignal | undefined
@@ -515,6 +610,8 @@ describe('workspace confirmations', () => {
     await controller.pair(1, 'current', 'Private workspace')
     controller.register(2, { kind: 'https', workspace })
     const { generation } = controller.begin(2)
+    // Paired over the network, the window is its workspace's socket: never its owner, whatever device it is.
+    expect(() => controller.connected(2, generation, { ...identity, role: 'paired_device' }, identity.deviceId)).toThrow('identity')
     expect(controller.connected(2, generation, identity)).toBe(true)
     expect(events).toEqual([
       { name: 'home_pairing', properties: { outcome: 'failed' } },

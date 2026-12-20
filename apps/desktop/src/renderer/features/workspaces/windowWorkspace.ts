@@ -11,7 +11,7 @@ import { useWorkspaceState } from './useWorkspaces'
  * This Mac in this computer's own window, or a workspace of its own by its name
  * (studio), whose load, agents and workers are that workspace's. What a window on
  * it may do differs too: adding, changing and removing workers is for the
- * workspace's own operator (a window over SSH, which reaches it as its operator)
+ * workspace's own operator (a window over SSH or through WSL, which reaches it as its operator)
  * or this computer's own window, as pairing a device is; a window on a device
  * paired over the network may not, and isn't offered either.
  */
@@ -32,12 +32,12 @@ export interface WindowWorkspaceName {
 export const useWindowWorkspace = (): WindowWorkspaceName => {
   const { client, host } = useServices()
   const here = useWorkspaceState(host.workspaces)
-  // Over SSH, as its operator, where the workspace lets a socket manage workers: an older one doesn't, and its window says so.
+  // Over SSH or through WSL, as its operator, where the workspace lets a socket manage workers: an older one doesn't, and its window says so.
   const connection = client.connection
+  const operator = here?.current.kind === 'ssh' || here?.current.kind === 'wsl'
   const canManageWorkers =
-    connection?.identity.role !== 'socket' ||
-    (here?.current.kind === 'ssh' && (connection.calls?.includes('RemoveWorker') ?? socketCanCall('RemoveWorker')))
-  const olderWorkspace = connection?.identity.role === 'socket' && here?.current.kind === 'ssh' && !canManageWorkers
+    connection?.identity.role !== 'socket' || (operator && (connection.calls?.includes('RemoveWorker') ?? socketCanCall('RemoveWorker')))
+  const olderWorkspace = connection?.identity.role === 'socket' && operator && !canManageWorkers
   const canPair = canCall(client, 'GetPhoneAccess')
   const may = { canManageWorkers, olderWorkspace, canPair }
   if (here !== null && here.current.kind !== 'local') return { name: here.current.workspace.name, standalone: true, ...may }

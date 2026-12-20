@@ -1,11 +1,12 @@
 import { type AttentionEvent, nudgeBodyOf } from '@althar/contracts'
 import { words } from '@althar/words'
-import { app, BrowserWindow, Notification, powerMonitor, powerSaveBlocker } from 'electron'
+import { app, BrowserWindow, Notification, powerMonitor, powerSaveBlocker, shell, type WebContents } from 'electron'
 
+import { answer, tell } from '../ipc/ipc'
 import type { AppPreferences } from '../preferences/appPreferences'
 import { keepingAwake } from './awake'
 import type { HeldPreferences } from '../preferences/heldPreferences'
-import { dockCount, notificationsShown, soundOf, tells } from './notify'
+import { dockCount, NOTIFICATION_SETTINGS, notificationsHeard, notificationsShown, type NotificationsState, soundOf, tells } from './notify'
 
 /*
  * What the runtime says needs the person (its `Nudges`, each by its kind),
@@ -17,6 +18,9 @@ import { dockCount, notificationsShown, soundOf, tells } from './notify'
  * a connection of main's own (main/workspaces/attention.ts): its notifications open
  * the thread in that workspace's window, and its count joins this computer's on
  * the Dock; its work runs on the workspace, so it keeps nothing here awake.
+ * And, for Settings, whether the system shows Althar's notifications, as each
+ * one says (notify.ts), a test notification, and the system's settings for
+ * them (DEV-142).
  */
 
 export interface AttentionOptions {
@@ -33,12 +37,27 @@ export interface AttentionOptions {
   readonly working: (now: boolean) => void
   /** How many things wait, for the edge's mark. */
   readonly waiting: (count: number) => void
+  /** Whether a page is one of Althar's own windows, which alone send a test or open the system's settings, and are told what changed. */
+  readonly mine: (contents: WebContents) => boolean
 }
 
 export const startAttention = (options: AttentionOptions) => {
   const { preferences } = options
   /* Notifications the person may still click: kept, so they aren't collected before then. */
   const shown = notificationsShown<Notification>()
+
+  /* Whether the system shows them, as each says; Althar's windows are told as it changes, for Settings. */
+  const allowed = notificationsHeard(process.platform, () => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.isDestroyed() && options.mine(window.webContents)) tell(window.webContents, 'althar:notifications', state())
+  })
+  const state = (): NotificationsState => ({
+    platform: process.platform,
+    notifications: allowed.now(),
+    settings: NOTIFICATION_SETTINGS[process.platform] !== undefined,
+  })
+  /* The test Settings last sent, kept so it isn't collected before it says what became of it. */
+  let test: Notification | undefined
 
   /* The Mac held awake while work runs, by the app-suspension blocker: the display may still sleep. */
   const awake = keepingAwake({
@@ -79,9 +98,32 @@ export const startAttention = (options: AttentionOptions) => {
       open(threadId)
     })
     notification.on('close', () => shown.drop(threadId, notification))
+    allowed.watch(notification)
     shown.add(threadId, notification)
     notification.show()
   }
+
+  // Whether the system shows them, as far as it has said.
+  answer('althar:notifications-state', () => state())
+  // A notification now, with the sound Althar's have, whatever the switches say and though the window is in front: what
+  // becomes of it says whether they're on. The test before it goes, as this one takes its place.
+  answer('althar:notifications-test', (event) => {
+    if (!options.mine(event.sender) || !Notification.isSupported()) return
+    const said = words.main.attention.notifications.test
+    const notification = new Notification({ title: said.title, body: said.body, ...soundOf(preferences.now()) })
+    allowed.watch(notification)
+    test?.close()
+    test = notification
+    notification.show()
+  })
+  // The system's notification settings, where it has them; what was heard may not hold once the person has been there.
+  answer('althar:notifications-settings', async (event) => {
+    const url = NOTIFICATION_SETTINGS[process.platform]
+    if (!options.mine(event.sender) || url === undefined) return false
+    await shell.openExternal(url)
+    allowed.forget()
+    return true
+  })
 
   return {
     /** What the runtime says, as it says it. */
