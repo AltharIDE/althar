@@ -17,7 +17,7 @@ import * as Runtime from '../../src/runtime'
 import { Folders } from '../../src/workspace/projects/folders'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Secrets } from '../../src/connections/secrets'
-import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
+import { fakeAgents, fakeConnectors, repository, ROOMY, until } from '../support/support'
 import { profiled, stalledOn, stalls } from './load'
 
 /*
@@ -62,7 +62,7 @@ const watch = (method: 'all' | 'get' | 'run' | 'iterate') => {
       const ms = performance.now() - at
       if (ms > SLOW_MS) {
         const key = this.sourceSQL.replace(/\s+/g, ' ').trim().slice(0, 220)
-        if (ms > 1_000) console.log(`A writer statement took ${Math.round(ms)} ms: ${key}`)
+        if (ms > 100) console.warn(`A writer statement took ${Math.round(ms)} ms: ${key}`)
         const one = slow.get(key) ?? { n: 0, ms: 0, worst: 0 }
         slow.set(key, { n: one.n + 1, ms: one.ms + ms, worst: Math.max(one.worst, ms) })
       }
@@ -79,7 +79,7 @@ const slowReads = new Map<string, { n: number; ms: number; worst: number }>()
 {
   const sent = new WeakMap<Worker, Map<number, { query: string; at: number }>>()
   const lastAnswer = new WeakMap<Worker, number>()
-  const post = Worker.prototype.postMessage
+  const post = Reflect.get(Worker.prototype, 'postMessage') as Worker['postMessage']
   Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: Array<never>) {
     const asked = message as { id?: number; query?: string }
     if (typeof asked.id === 'number' && typeof asked.query === 'string') {
@@ -89,7 +89,7 @@ const slowReads = new Map<string, { n: number; ms: number; worst: number }>()
     }
     return post.call(this, message, ...rest)
   }
-  const on = Worker.prototype.on
+  const on = Reflect.get(Worker.prototype, 'on') as Worker['on']
   Worker.prototype.on = function (this: Worker, event: string | symbol, listener: (...args: Array<any>) => void) {
     if (event !== 'message') return on.call(this, event, listener)
     return on.call(this, event, (reply: { id?: number }, ...rest: Array<unknown>) => {
@@ -101,7 +101,7 @@ const slowReads = new Map<string, { n: number; ms: number; worst: number }>()
         lastAnswer.set(this, now)
         if (ms > SLOW_MS) {
           const key = job.query.replace(/\s+/g, ' ').trim().slice(0, 220)
-          if (ms > 1_000) console.log(`A reader statement took ${Math.round(ms)} ms: ${key}`)
+          if (ms > 100) console.warn(`A reader statement took ${Math.round(ms)} ms: ${key}`)
           const one = slowReads.get(key) ?? { n: 0, ms: 0, worst: 0 }
           slowReads.set(key, { n: one.n + 1, ms: one.ms + ms, worst: Math.max(one.worst, ms) })
         }
@@ -206,7 +206,7 @@ const timed = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>, times: Map
     const exit = yield* Effect.exit(effect)
     const ms = performance.now() - at
     times.set(name, [...(times.get(name) ?? []), Math.round(ms)])
-    if (exit._tag === 'Failure') console.log(`${name} failed`, String(exit.cause).slice(0, 300))
+    if (exit._tag === 'Failure') console.warn(`${name} failed`, String(exit.cause).slice(0, 300))
   })
 
 describe('Home on a big store', () => {
@@ -233,33 +233,50 @@ describe('Home on a big store', () => {
               }
               yield* within(inflate(project.id, Math.round(ITEMS / PROJECTS)))
               yield* seed(Context.get(context, SqlClient.SqlClient), project.id)
-              console.log(`project ${p + 1} of ${PROJECTS} made, ${Math.round(performance.now() - seededAt)} ms`)
+              console.warn(`project ${p + 1} of ${PROJECTS} made, ${Math.round(performance.now() - seededAt)} ms`)
             }
             yield* Context.get(context, SqlClient.SqlClient).unsafe(
-                  `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+              `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
                    INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at)
                    SELECT NULL, 'thread_item', 'item_' || printf('%032x', i), 1, '2026-10-01T09:00:00.000Z' FROM n`,
-                  [CHANGES],
-                )
-            console.log(`store made in ${Math.round(performance.now() - seededAt)} ms`)
+              [CHANGES],
+            )
+            console.warn(`store made in ${Math.round(performance.now() - seededAt)} ms`)
           }
-          const { projects } = yield* client.ListProjects({})
+          // Home as the window first reads it, alone: its projects and what it shows, at once, from a runtime just started.
+          const first = performance.now()
+          const [{ projects }] = yield* Effect.all([client.ListProjects(), client.GetHome({ cached: true })], {
+            concurrency: 'unbounded',
+          })
+          console.warn(`Home, first read alone as the runtime starts: ${Math.round(performance.now() - first)} ms`)
           const threads = yield* Context.get(context, SqlClient.SqlClient)<{ id: string }>`SELECT id FROM threads LIMIT 1`
           const threadId = threads[0]?.id ?? ''
-          // What made the store or opened the runtime set going settles before the window opens.
-          yield* Effect.sleep(Duration.seconds(Number(process.env.ALTHAR_BIG_SETTLE ?? '5')))
+          // What made the store or opened the runtime set going settles before the window opens: the change feed still a while.
+          const still = Number(process.env.ALTHAR_BIG_SETTLE ?? '5') * 1_000
+          let last = { cursor: -1, at: 0 }
+          yield* until(
+            Effect.map(
+              Context.get(context, SqlClient.SqlClient)<{ cursor: number }>`SELECT coalesce(max(cursor), 0) AS cursor FROM change_log`,
+              ([row]) => row?.cursor ?? 0,
+            ),
+            (cursor) => {
+              if (cursor !== last.cursor) last = { cursor, at: performance.now() }
+              return performance.now() - last.at > still
+            },
+            'the store at rest',
+          )
           slow.clear()
           slowReads.clear()
           const loop = monitorEventLoopDelay({ resolution: 10 })
           loop.enable()
-          const still = stalls(200)
+          const stood = stalls(200)
           const profile = process.env.ALTHAR_BIG_PROFILE === '1' ? yield* Effect.promise(() => profiled()) : undefined
           const times = new Map<string, Array<number>>()
           for (let round = 0; round < ROUNDS; round += 1) {
             const at = performance.now()
             yield* Effect.all(
               [
-                timed('ListProjects', client.ListProjects({}), times),
+                timed('ListProjects', client.ListProjects(), times),
                 timed('GetHome', client.GetHome({ cached: true }), times),
                 ...projects.map((project) => timed('GetProjectRules', client.GetProjectRules({ projectId: project.id }), times)),
                 ...projects.map((project) => timed('GetProjectPulse', client.GetProjectPulse({ projectId: project.id }), times)),
@@ -272,32 +289,43 @@ describe('Home on a big store', () => {
               ],
               { concurrency: 'unbounded' },
             )
-            console.log(`round ${round + 1}: all answered in ${Math.round(performance.now() - at)} ms`)
+            console.warn(`round ${round + 1}: all answered in ${Math.round(performance.now() - at)} ms`)
           }
           loop.disable()
-          still.stop()
+          stood.stop()
           if (profile !== undefined) {
             const { profile: taken } = yield* Effect.promise(() => profile.stop())
-            console.log(['Where the loop stood still:', ...stalledOn(taken, still.windows()).map((one) => `${one.ms} ms ${one.stack}`)].join('\n'))
+            console.warn(
+              ['Where the loop stood still:', ...stalledOn(taken, stood.windows()).map((one) => `${one.ms} ms ${one.stack}`)].join('\n'),
+            )
           }
-          console.log(`Stalls over 200 ms: ${still.windows().map((one) => one.ms).join(', ')}`)
+          console.warn(
+            `Stalls over 200 ms: ${stood
+              .windows()
+              .map((one) => one.ms)
+              .join(', ')}`,
+          )
           const rows = [...times].map(([name, each]) => `${name.padEnd(20)} ${each.join(', ')} ms`)
-          console.log(['Calls, each time it was made:', ...rows].join('\n'))
-          console.log(
+          console.warn(['Calls, each time it was made:', ...rows].join('\n'))
+          console.warn(
             `Loop late: p50 ${Math.round(loop.percentile(50) / 1e6)} ms, p99 ${Math.round(loop.percentile(99) / 1e6)} ms, worst ${Math.round(loop.max / 1e6)} ms`,
           )
           const statements = [...slow].toSorted((a, b) => b[1].ms - a[1].ms)
-          console.log(
+          console.warn(
             [
               `Writer statements over ${SLOW_MS} ms:`,
-              ...statements.map(([key, one]) => `${String(one.n).padStart(4)}× worst ${Math.round(one.worst)} ms, all ${Math.round(one.ms)} ms: ${key}`),
+              ...statements.map(
+                ([key, one]) => `${String(one.n).padStart(4)}× worst ${Math.round(one.worst)} ms, all ${Math.round(one.ms)} ms: ${key}`,
+              ),
             ].join('\n'),
           )
           const reads = [...slowReads].toSorted((a, b) => b[1].ms - a[1].ms).slice(0, 25)
-          console.log(
+          console.warn(
             [
               `Reader statements over ${SLOW_MS} ms:`,
-              ...reads.map(([key, one]) => `${String(one.n).padStart(4)}× worst ${Math.round(one.worst)} ms, all ${Math.round(one.ms)} ms: ${key}`),
+              ...reads.map(
+                ([key, one]) => `${String(one.n).padStart(4)}× worst ${Math.round(one.worst)} ms, all ${Math.round(one.ms)} ms: ${key}`,
+              ),
             ].join('\n'),
           )
           if (kept === undefined) yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(folder, { recursive: true, force: true })))

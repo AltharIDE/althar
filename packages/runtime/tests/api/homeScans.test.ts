@@ -135,15 +135,18 @@ describe('what the window asks for as Home opens', () => {
         const grant = yield* Context.get(context, Folders).allow(repository())
         const project = yield* client.OpenProject({ ...command(), grant })
         const title = 'Retry the payment call'
-        const task = yield* Effect.flatMap(Runtime.envelope('task.create', { projectId: project.id, title }), (envelope) =>
-          Context.get(context, Projects).createTask({ envelope, projectId: project.id, title }),
-        ).pipe(Effect.provideContext(context as Context.Context<never>))
+        const within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideContext(effect, context as Context.Context<R>)
+        const task = yield* within(
+          Effect.flatMap(Runtime.envelope('task.create', { projectId: project.id, title }), (envelope) =>
+            Context.get(context, Projects).createTask({ envelope, projectId: project.id, title }),
+          ),
+        )
 
         recording.start()
         // As the window opens on Home: what it shows, and what it reads ahead for each project's tab and its composer.
         yield* Effect.all(
           [
-            client.ListProjects({}),
+            client.ListProjects(),
             client.GetHome({}),
             client.GetProjectRules({ projectId: project.id }),
             client.GetProjectPulse({ projectId: project.id }),
@@ -160,7 +163,9 @@ describe('what the window asks for as Home opens', () => {
         recording.stop()
 
         assert.isAbove(recording.ran.length, 0)
-        const scans = [...new Set(recording.ran.flatMap((ran) => scansOf(ran).map((scan) => `${scan}: ${ran.sql.replace(/\s+/g, ' ').slice(0, 300)}`)))]
+        const scans = [
+          ...new Set(recording.ran.flatMap((ran) => scansOf(ran).map((scan) => `${scan}: ${ran.sql.replace(/\s+/g, ' ').slice(0, 300)}`))),
+        ]
         assert.deepStrictEqual(scans, [])
       }),
     ),
