@@ -1,0 +1,661 @@
+/*
+ * The web side of the conformance suite: each story of the React kit's Storybook, in Chromium, in light and dark, at
+ * each scale and in each variant asked for, captured as the conformance README says (apps/native/conformance/
+ * README.md): the accessibility tree's meaningful nodes with their boxes, the painted lines of text, the frame, and
+ * where Tab takes focus. The kit is the oracle; the native gallery writes the same files, and compare/compare.ts holds
+ * the one to the other.
+ *
+ *   bun apps/native/conformance/web/capture.ts [--stories 'primitives-*,foundations-icon--*'] [--themes light,dark]
+ *     [--scales 1,2] [--variants none,w360,reduced,w360+reduced] [--viewport 900x900] [--pages 3] [--timeout 20000]
+ *     [--no-focus] [--static <dir>] [--build] [--out <dir>]
+ *
+ * --variants lists the variants to capture each case in, `none` for none (the default): `w<px>` lays the story out
+ * that wide, `reduced` with reduced motion, `nohover` as a touch screen (no hover, a coarse pointer), `inactive` as a
+ * window behind another, `pseudo` in the pseudo-locale; joined with `+`, several at once.
+ *
+ * It serves a static build of the Storybook (--static; by default out/storybook here, built when it's missing or
+ * with --build) and opens each story in a page of its own, so nothing one story leaves behind reaches the next. A
+ * story that throws or doesn't finish in time is an error case, written as error.txt, and the run goes on.
+ */
+
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { delimiter, join, relative, resolve, sep } from 'node:path'
+
+import type { BrowserContext, BrowserType, CDPSession, Page } from 'playwright'
+
+import {
+  type Box,
+  type CaseFocus,
+  type CaseNode,
+  type CaseText,
+  caseKey,
+  collapseSpace,
+  isVariant,
+  orderVariants,
+  readingOrder,
+  relativeTo,
+  roundBox,
+  union,
+} from '../compare/case'
+import { ariaRole, meaningful, ranged, type State, valued } from '../compare/roles'
+import {
+  blurWindow,
+  describeStory,
+  type ExtraPiece,
+  focusShown,
+  loaded,
+  markForDevTools,
+  readTexts,
+  renderPhase,
+  settle,
+  shownError,
+  watchFrames,
+  windowBehind,
+} from './inPage'
+
+const conformance = resolve(import.meta.dir, '..')
+const repository = resolve(conformance, '../../..')
+const kit = join(repository, 'packages/ui')
+
+/** Stops, saying why. */
+const fail = (why: string): never => {
+  console.error(`capture: ${why}`)
+  process.exit(1)
+}
+
+/* ---- Options ---------------------------------------------------------------------------------------------------- */
+
+const options = (() => {
+  const given = new Map<string, string[]>()
+  const flags = new Set<string>()
+  const argv = process.argv.slice(2)
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!
+    if (!arg.startsWith('--')) fail(`what is ${arg}? Every option is a --flag`)
+    const [name = '', inline] = arg.slice(2).split('=', 2)
+    if (name === 'build' || name === 'no-focus') {
+      flags.add(name)
+      continue
+    }
+    index += inline === undefined ? 1 : 0
+    const value = inline ?? argv[index] ?? fail(`--${name} needs a value`)
+    given.set(name, [...(given.get(name) ?? []), value])
+  }
+  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out'])
+  for (const name of given.keys()) if (!known.has(name)) fail(`there is no --${name}`)
+  const list = (name: string, fallback: string) =>
+    (given.get(name) ?? [fallback])
+      .flatMap((one) => one.split(','))
+      .map((one) => one.trim())
+      .filter(Boolean)
+  const one = (name: string, fallback: string) => given.get(name)?.at(-1) ?? fallback
+  const themes = list('themes', 'light,dark').map((theme) =>
+    theme === 'light' || theme === 'dark' ? theme : fail(`a theme is light or dark, not ${theme}`),
+  )
+  const scales = list('scales', '1').map(Number)
+  for (const scale of scales) if (!(scale > 0)) fail('a scale is a number of device pixels per CSS pixel')
+  const variants = list('variants', 'none').map((set) => {
+    const each = set === 'none' ? [] : set.split('+')
+    for (const variant of each) {
+      if (!isVariant(variant)) fail(`there is no variant ${variant}: w<px>, reduced, nohover, inactive or pseudo`)
+    }
+    if (each.filter((variant) => variant.startsWith('w')).length > 1) fail(`${set} gives two widths`)
+    return orderVariants(each)
+  })
+  const [width = 0, height = 0] = one('viewport', '900x900').split('x').map(Number)
+  if (!(width > 0 && height > 0)) fail('--viewport is WIDTHxHEIGHT in CSS pixels, such as 900x900')
+  const pages = Number(one('pages', '3'))
+  // The machine is shared: a few pages at once is as many as it should give one capture.
+  if (!(pages >= 1 && pages <= 3)) fail('--pages is 1, 2 or 3')
+  return {
+    stories: list('stories', '*'),
+    themes,
+    scales,
+    variants,
+    viewport: { width, height },
+    pages,
+    timeout: Number(one('timeout', '20000')),
+    focus: !flags.has('no-focus'),
+    staticDir: resolve(one('static', join(conformance, 'out/storybook'))),
+    out: resolve(one('out', join(conformance, 'out/web'))),
+    build: flags.has('build'),
+  }
+})()
+
+/* ---- The Storybook, built and served ---------------------------------------------------------------------------- */
+
+if (options.build || !existsSync(join(options.staticDir, 'index.json'))) {
+  process.stdout.write(`capture: building the kit's Storybook into ${relative(process.cwd(), options.staticDir) || '.'}\n`)
+  const made = spawnSync('bunx', ['storybook', 'build', '--output-dir', options.staticDir, '--quiet'], { cwd: kit, stdio: 'inherit' })
+  if (made.status !== 0) fail('the Storybook build failed')
+}
+
+// Served with a long cache life, so each page that opens a story reuses the bundles it compiled for the last.
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(request) {
+    let path = decodeURIComponent(new URL(request.url).pathname)
+    if (path.endsWith('/')) path += 'index.html'
+    const local = resolve(options.staticDir, `.${path}`)
+    if (local !== options.staticDir && !local.startsWith(options.staticDir + sep)) return new Response('Not found', { status: 404 })
+    const file = Bun.file(local)
+    if (!(await file.exists())) return new Response('Not found', { status: 404 })
+    return new Response(file, { headers: { 'cache-control': 'public, max-age=86400' } })
+  },
+})
+const origin = `http://127.0.0.1:${server.port}`
+
+/* ---- The cases -------------------------------------------------------------------------------------------------- */
+
+interface Entry {
+  readonly id: string
+  readonly type: string
+}
+
+const glob = (pattern: string) =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.')}$`,
+  )
+const patterns = options.stories.map(glob)
+const index = JSON.parse(readFileSync(join(options.staticDir, 'index.json'), 'utf8')) as { entries: Record<string, Entry> }
+const stories = Object.values(index.entries)
+  .filter((entry) => entry.type === 'story' && patterns.some((pattern) => pattern.test(entry.id)))
+  .map((entry) => entry.id)
+if (stories.length === 0) fail(`no story's id matches ${options.stories.join(', ')}`)
+
+interface Wanted {
+  readonly story: string
+  readonly theme: 'light' | 'dark'
+  readonly scale: number
+  readonly variants: readonly string[]
+}
+
+const keyOf = (wanted: Wanted) => caseKey(wanted.story, wanted.theme, wanted.scale, wanted.variants)
+const widthOf = (variants: readonly string[]) => {
+  const wide = variants.find((variant) => /^w\d+$/.test(variant))
+  return wide ? Number(wide.slice(1)) : options.viewport.width
+}
+
+/* ---- What DevTools reads ---------------------------------------------------------------------------------------- */
+
+interface AxValue {
+  readonly type: string
+  readonly value?: unknown
+}
+
+interface AxNode {
+  readonly nodeId: string
+  readonly ignored: boolean
+  readonly role?: AxValue
+  readonly name?: AxValue
+  readonly description?: AxValue
+  readonly value?: AxValue
+  readonly properties?: readonly { readonly name: string; readonly value: AxValue }[]
+  readonly childIds?: readonly string[]
+  readonly parentId?: string
+  readonly backendDOMNodeId?: number
+}
+
+interface DomNode {
+  readonly nodeType: number
+  readonly nodeName: string
+  readonly nodeValue: string
+  readonly backendNodeId: number
+  readonly attributes?: readonly string[]
+  readonly children?: readonly DomNode[]
+  readonly shadowRoots?: readonly DomNode[]
+  readonly pseudoElements?: readonly (DomNode & { readonly pseudoType?: string })[]
+  readonly contentDocument?: DomNode
+}
+
+type Quad = readonly number[]
+
+const quadBox = (quad: Quad): Box => {
+  const xs = [0, 2, 4, 6].map((at) => quad[at] ?? 0)
+  const ys = [1, 3, 5, 7].map((at) => quad[at] ?? 0)
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+  return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
+/** A node's border box, in the frame: its box model, or for one with none of its own (inline, broken over lines) its quads. */
+const boxOf = async (cdp: CDPSession, backendNodeId: number | undefined): Promise<Box | null> => {
+  if (backendNodeId === undefined) return null
+  try {
+    const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId })
+    return quadBox(model.border)
+  } catch {
+    try {
+      const { quads } = await cdp.send('DOM.getContentQuads', { backendNodeId })
+      return union(quads.map(quadBox))
+    } catch {
+      return null
+    }
+  }
+}
+
+const attribute = (node: DomNode, name: string) => {
+  const attributes = node.attributes ?? []
+  for (let index = 0; index < attributes.length; index += 2) if (attributes[index] === name) return attributes[index + 1]
+  return undefined
+}
+
+/*
+ * The page's whole tree, as DevTools has it (the browser's own shadow trees and pseudo-elements included), read once
+ * for what the accessibility tree doesn't say: each element's layer, its parent, its `aria-current`, and the marked
+ * elements markForDevTools asked it to find.
+ */
+const readDom = async (cdp: CDPSession) => {
+  const { root } = (await cdp.send('DOM.getDocument', { depth: -1, pierce: true })) as { root: DomNode }
+  const layerOf = new Map<number, number>()
+  const parentOf = new Map<number, number>()
+  const currentOf = new Map<number, string>()
+  const byMark = new Map<number, DomNode>()
+  const walk = (node: DomNode, layer: number, parent: number | null) => {
+    const own = Number(attribute(node, 'data-conformance-layer') ?? layer)
+    layerOf.set(node.backendNodeId, own)
+    if (parent !== null) parentOf.set(node.backendNodeId, parent)
+    const current = attribute(node, 'aria-current')
+    if (current !== undefined && current !== 'false') currentOf.set(node.backendNodeId, current === '' ? 'true' : current)
+    const mark = attribute(node, 'data-conformance')
+    if (mark !== undefined) byMark.set(Number(mark), node)
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child, own, node.backendNodeId)
+    if (node.contentDocument) walk(node.contentDocument, own, node.backendNodeId)
+  }
+  walk(root, 0, null)
+  return { layerOf, parentOf, currentOf, byMark }
+}
+
+type Dom = Awaited<ReturnType<typeof readDom>>
+
+const property = (node: AxNode, name: string) => node.properties?.find((one) => one.name === name)?.value.value
+
+/** The README's states, from Chromium's properties of a node. */
+const statesOf = (node: AxNode): State[] => {
+  const found: State[] = []
+  const checked = property(node, 'checked')
+  if (checked === 'true' || checked === true) found.push('checked')
+  if (checked === 'mixed') found.push('mixed')
+  const pressed = property(node, 'pressed')
+  if (pressed === 'true' || pressed === true) found.push('pressed')
+  if (pressed === 'mixed' && !found.includes('mixed')) found.push('mixed')
+  const expanded = property(node, 'expanded')
+  if (expanded === true) found.push('expanded')
+  if (expanded === false) found.push('collapsed')
+  for (const name of ['selected', 'disabled', 'focused', 'readonly', 'required', 'busy', 'modal', 'multiline'] as const) {
+    if (property(node, name) === true) found.push(name)
+  }
+  const invalid = property(node, 'invalid')
+  if (invalid !== undefined && invalid !== 'false' && invalid !== false) found.push('invalid')
+  return found.toSorted()
+}
+
+/** A field's value as text; a range's is its `aria-valuetext` where it has one, else its number. */
+const valueOf = (node: AxNode, role: string): string | null => {
+  if (!valued.has(role)) return null
+  const text = property(node, 'valuetext')
+  if (typeof text === 'string' && text !== '') return text
+  const value = node.value?.value
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : null
+}
+
+/** The README's props, only those present: Chromium's, and `aria-current`, which its accessibility tree leaves out. */
+const propsOf = (node: AxNode, role: string, dom: Dom): Record<string, string | number> => {
+  const found: Record<string, string | number> = {}
+  const current = node.backendDOMNodeId === undefined ? undefined : dom.currentOf.get(node.backendDOMNodeId)
+  if (current !== undefined) found.current = current
+  const popup = property(node, 'hasPopup')
+  if (typeof popup === 'string' && popup !== 'false') found.haspopup = popup
+  const live = property(node, 'live')
+  if (typeof live === 'string' && live !== 'off') found.live = live
+  if (ranged.has(role)) {
+    const min = property(node, 'valuemin')
+    const max = property(node, 'valuemax')
+    const now = node.value?.value
+    if (typeof min === 'number') found.valuemin = min
+    if (typeof max === 'number') found.valuemax = max
+    if (typeof now === 'number') found.valuenow = now
+  }
+  return found
+}
+
+interface Read {
+  readonly node: CaseNode
+  /** The element it is, to find focus on. */
+  readonly backendNodeId: number | undefined
+}
+
+/** A protocol value as text: a name, a description; anything else is none. */
+const textOf = (value: unknown) => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '')
+
+/*
+ * The meaningful nodes of the page's accessibility tree, in its order, with their boxes in the frame, each in its
+ * layer (the overlay its element is in, numbered 1, 2, … over the layers that have any) and with its depth counted
+ * within that layer.
+ */
+const readNodes = async (cdp: CDPSession, dom: Dom): Promise<Read[]> => {
+  const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as unknown as { nodes: AxNode[] }
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]))
+  const kept: { node: AxNode; role: string; name: string; depth: number; layer: number }[] = []
+  const walk = (node: AxNode, above: readonly number[]) => {
+    let below = above
+    if (!node.ignored && node.role) {
+      const role = ariaRole(textOf(node.role.value))
+      const name = collapseSpace(textOf(node.name?.value))
+      if (meaningful(role, name, property(node, 'focusable') === true)) {
+        const layer = node.backendDOMNodeId === undefined ? (above.at(-1) ?? 0) : (dom.layerOf.get(node.backendDOMNodeId) ?? 0)
+        kept.push({ node, role, name, layer, depth: above.filter((one) => one === layer).length })
+        below = [...above, layer]
+      }
+    }
+    for (const child of node.childIds ?? []) {
+      const found = byId.get(child)
+      if (found) walk(found, below)
+    }
+  }
+  for (const root of nodes.filter((node) => node.parentId === undefined)) walk(root, [])
+  const numbered = [...new Set(kept.map((one) => one.layer).filter((layer) => layer > 0))].toSorted((a, b) => a - b)
+  const boxes = await Promise.all(kept.map(({ node }) => boxOf(cdp, node.backendDOMNodeId)))
+  return kept.map(({ node, role, name, depth, layer }, at) => ({
+    node: {
+      role,
+      name,
+      description: collapseSpace(textOf(node.description?.value)),
+      value: valueOf(node, role),
+      level: role === 'heading' ? Number(property(node, 'level') ?? 0) || null : null,
+      states: statesOf(node),
+      props: propsOf(node, role, dom),
+      box: boxes[at] ?? { x: 0, y: 0, width: 0, height: 0 },
+      depth,
+      layer: layer === 0 ? 0 : numbered.indexOf(layer) + 1,
+    },
+    backendNodeId: node.backendDOMNodeId,
+  }))
+}
+
+/*
+ * What a field and generated content paint, measured through DevTools: the page can't reach a field's value or
+ * placeholder (they're in the browser's own shadow tree) or measure a ::before. Each marked element's pseudo-element,
+ * or each text node of its own shadow tree, is measured as quads.
+ */
+const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevTools>, dom: Dom): Promise<ExtraPiece[]> => {
+  const quadsOf = async (backendNodeId: number) => {
+    try {
+      const { quads } = await cdp.send('DOM.getContentQuads', { backendNodeId })
+      return quads.map(quadBox).filter((box) => box.width > 0 && box.height > 0)
+    } catch {
+      return []
+    }
+  }
+  const ltrb = (box: Box) => ({ left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height })
+  const pieces: ExtraPiece[] = []
+  for (const { mark, where, text, color } of marked.generated) {
+    const pseudo = dom.byMark.get(mark)?.pseudoElements?.find((one) => one.pseudoType === where)
+    if (!pseudo) continue
+    const rects = union(await quadsOf(pseudo.backendNodeId))
+    if (rects) pieces.push({ mark, where, text, color, rects: [ltrb(rects)] })
+  }
+  for (const { mark, password } of marked.fields) {
+    const texts: { node: DomNode; placeholder: boolean }[] = []
+    const gather = (node: DomNode, placeholder: boolean) => {
+      const inPlaceholder =
+        placeholder || attribute(node, 'pseudo') === '-webkit-input-placeholder' || attribute(node, 'id') === 'placeholder'
+      if (node.nodeType === 3 && node.nodeValue.trim() !== '') texts.push({ node, placeholder: inPlaceholder })
+      for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) gather(child, inPlaceholder)
+    }
+    for (const shadow of dom.byMark.get(mark)?.shadowRoots ?? []) gather(shadow, false)
+    for (const { node, placeholder } of texts) {
+      const rects = await quadsOf(node.backendNodeId)
+      const whole = union(rects)
+      if (!whole) continue
+      const value = node.nodeValue
+      // A field's text over several lines is read as its own lines where they can be told apart; else as one.
+      const lines = value.split('\n')
+      const shown = (text: string) => (password && !placeholder ? '•'.repeat([...new Intl.Segmenter().segment(text)].length) : text)
+      if (rects.length > 1 && lines.length === rects.length) {
+        rects.forEach((rect, at) => pieces.push({ mark, where: 'field', text: shown(lines[at] ?? ''), placeholder, rects: [ltrb(rect)] }))
+      } else pieces.push({ mark, where: 'field', text: shown(value), placeholder, rects: [ltrb(whole)] })
+    }
+  }
+  return pieces
+}
+
+/*
+ * Where Tab takes focus from the start: up to 30 presses, each recorded as the node focus is on (the nearest
+ * meaningful node at or above the focused element, or -1 when focus is out of the story) and whether its ring shows.
+ * It stops when focus comes back to where it started, or to where the first press put it.
+ */
+const walkFocus = async (page: Page, cdp: CDPSession, nodes: readonly Read[], dom: Dom): Promise<CaseFocus[]> => {
+  const indexOf = new Map<number, number>()
+  nodes.forEach(({ backendNodeId }, at) => {
+    if (backendNodeId !== undefined && !indexOf.has(backendNodeId)) indexOf.set(backendNodeId, at)
+  })
+  const focused = async () => {
+    const { result } = await cdp.send('Runtime.evaluate', { expression: 'document.activeElement', objectGroup: 'focus' })
+    if (!result.objectId) return null
+    const { node } = await cdp.send('DOM.describeNode', { objectId: result.objectId })
+    await cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'focus' })
+    return node.backendNodeId
+  }
+  const nodeAt = (backendNodeId: number | null) => {
+    for (let at = backendNodeId; at !== null; at = dom.parentOf.get(at) ?? null) {
+      const found = indexOf.get(at)
+      if (found !== undefined) return found
+    }
+    return -1
+  }
+  const start = (await page.evaluate(focusShown)).away ? null : await focused()
+  const walk: CaseFocus[] = []
+  let first: number | null | undefined
+  for (let press = 0; press < 30; press += 1) {
+    await page.keyboard.press('Tab')
+    const shown = await page.evaluate(focusShown)
+    const now = shown.away ? null : await focused()
+    if (now === start || now === first) break
+    first ??= now
+    walk.push({ index: nodeAt(now), visible: shown.visible })
+  }
+  return walk
+}
+
+/*
+ * What a story does over time (README, `motion.json`): the next step, once the trees, boxes and pixels hold. It is to
+ * run the page on Chromium's virtual time (Emulation.setVirtualTimePolicy, with begin-frame control), so animations,
+ * frame loops and timers step together, sampling each node at 0, 25, 50, 75, 100, 150, 200, 300, 400, 600 and 1000 ms.
+ */
+const captureMotionTodo = async (_page: Page): Promise<null> => null
+
+const urlOf = ({ story, theme, variants }: Wanted) => {
+  // The accessibility addon runs axe after every render unless it's told it's run by hand; it changes nothing shown.
+  const globals = encodeURIComponent(`theme:${theme};a11y.manual:!true`)
+  const locale = variants.includes('pseudo') ? '&althar-locale=pseudo' : ''
+  return `${origin}/iframe.html?id=${encodeURIComponent(story)}&viewMode=story&globals=${globals}${locale}`
+}
+
+/** Waits, without keeping the process alive for it once everything else is done. */
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms).unref())
+
+interface Outcome {
+  readonly kind: 'captured' | 'error'
+  readonly settled?: boolean
+  readonly looping?: boolean
+}
+
+const capture = async (page: Page, cdp: CDPSession, wanted: Wanted): Promise<Outcome> => {
+  const folder = join(options.out, keyOf(wanted))
+  rmSync(folder, { recursive: true, force: true })
+  mkdirSync(folder, { recursive: true })
+  const pageErrors: string[] = []
+  const heard = (error: Error) => pageErrors.push(error.stack ?? error.message)
+  page.on('pageerror', heard)
+  try {
+    await page.goto(urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+    const phase = await page
+      .waitForFunction(renderPhase, wanted.story, { timeout: options.timeout, polling: 50 })
+      .then((handle) => handle.jsonValue())
+    if (phase !== 'finished') {
+      const shown = await page.evaluate(shownError)
+      const why = shown.missing ? 'Storybook has no such story' : shown.text || `the render ended ${phase}`
+      writeFileSync(join(folder, 'error.txt'), `${[why, ...pageErrors].join('\n\n')}\n`)
+      return { kind: 'error' }
+    }
+    if (wanted.variants.includes('inactive')) await page.evaluate(blurWindow)
+    await page.evaluate(loaded, 5000)
+    const { settled, infinite, looping } = await page.evaluate(settle, { rounds: 8, scriptWait: 1000 })
+    await page.evaluate(loaded, 2000)
+    const shot = await page.screenshot({ type: 'png', caret: 'hide' })
+    const story = await page.evaluate(describeStory)
+    const marked = await page.evaluate(markForDevTools)
+    const dom = await readDom(cdp)
+    const nodes = await readNodes(cdp, dom)
+    const extras = await readExtras(cdp, marked, dom)
+    const lines = await page.evaluate(readTexts, extras)
+    const texts: CaseText[] = readingOrder(lines.map((line) => ({ ...line, box: relativeTo(line.box, story.root) })))
+    const caseNodes: CaseNode[] = nodes.map(({ node }) => ({ ...node, box: relativeTo(node.box, story.root) }))
+    // Last, since it moves focus and may scroll: everything else is read by then.
+    const focus = options.focus ? await walkFocus(page, cdp, nodes, dom) : null
+    const motion = await captureMotionTodo(page)
+    if (motion) writeFileSync(join(folder, 'motion.json'), `${JSON.stringify(motion, null, 2)}\n`)
+    const written = {
+      story: wanted.story,
+      theme: wanted.theme,
+      scale: wanted.scale,
+      viewport: { width: widthOf(wanted.variants), height: options.viewport.height },
+      layout: story.layout,
+      root: roundBox(story.root),
+      settled,
+      nodes: caseNodes,
+      texts,
+      ...(focus ? { focus } : {}),
+      ...(infinite > 0 ? { infinite } : {}),
+      ...(looping ? { looping } : {}),
+    }
+    writeFileSync(join(folder, 'case.json'), `${JSON.stringify(written, null, 2)}\n`)
+    writeFileSync(join(folder, 'shot.png'), shot)
+    return { kind: 'captured', settled, looping }
+  } catch (error) {
+    const why = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    writeFileSync(join(folder, 'error.txt'), `${[why, ...pageErrors].join('\n\n')}\n`)
+    return { kind: 'error' }
+  } finally {
+    page.off('pageerror', heard)
+  }
+}
+
+/* ---- The run ---------------------------------------------------------------------------------------------------- */
+
+/*
+ * The first Playwright whose Chromium is installed: this package's own, else one on the module path. A Playwright
+ * only drives the Chromium of its release, and a machine may have only an older one's.
+ */
+const findChromium = (): BrowserType => {
+  const places = [import.meta.dir, ...(process.env.NODE_PATH ?? '').split(delimiter).filter(Boolean)]
+  const tried: string[] = []
+  for (const place of places) {
+    try {
+      const found = createRequire(join(place, 'noop.js'))('playwright') as typeof import('playwright')
+      const executable = found.chromium.executablePath()
+      if (existsSync(executable)) return found.chromium
+      tried.push(executable)
+    } catch {
+      // Not there; the next place may have one.
+    }
+  }
+  return fail(`no Playwright here has its Chromium installed (looked for ${tried.join(', ') || 'Playwright itself'})`)
+}
+
+const chromium = findChromium()
+const started = performance.now()
+const browser = await chromium.launch()
+const tally = { captured: 0, errors: 0, unsettled: 0, looping: 0 }
+const failed: string[] = []
+const total = stories.length * options.themes.length * options.scales.length * options.variants.length
+let done = 0
+
+/** A page of a context, made ready for its variants, with its DevTools session; made again if a story takes it down. */
+const open = async (context: BrowserContext, variants: readonly string[]) => {
+  const page = await context.newPage()
+  await page.addInitScript(watchFrames)
+  const cdp = await context.newCDPSession(page)
+  // A touch screen: no hover, a coarse pointer (`hover: none`, `pointer: coarse`).
+  if (variants.includes('nohover')) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  if (variants.includes('inactive')) {
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+    await page.addInitScript(windowBehind)
+  }
+  return { page, cdp }
+}
+
+try {
+  for (const scale of options.scales) {
+    for (const variants of options.variants) {
+      // One context for each scale and variant: the pixel ratio, the width and reduced motion are the context's.
+      const context = await browser.newContext({
+        viewport: { width: widthOf(variants), height: options.viewport.height },
+        deviceScaleFactor: scale,
+        reducedMotion: variants.includes('reduced') ? 'reduce' : 'no-preference',
+      })
+      const queue: Wanted[] = stories.flatMap((story) => options.themes.map((theme) => ({ story, theme, scale, variants })))
+      const worker = async () => {
+        let tab = await open(context, variants)
+        for (let wanted = queue.shift(); wanted; wanted = queue.shift()) {
+          const outcome = await Promise.race([
+            capture(tab.page, tab.cdp, wanted),
+            sleep(options.timeout * 3).then(() => ({ kind: 'stuck' }) as const),
+          ])
+          if (outcome.kind === 'stuck' || tab.page.isClosed()) {
+            const folder = join(options.out, keyOf(wanted))
+            mkdirSync(folder, { recursive: true })
+            writeFileSync(join(folder, 'error.txt'), 'the page stopped answering while the story was captured\n')
+            await tab.page.close().catch(() => undefined)
+            tab = await open(context, variants)
+          }
+          if (outcome.kind === 'captured') {
+            tally.captured += 1
+            if (!outcome.settled) tally.unsettled += 1
+            if (outcome.looping) tally.looping += 1
+          } else {
+            tally.errors += 1
+            failed.push(keyOf(wanted))
+          }
+          done += 1
+          if (process.stdout.isTTY) process.stdout.write(`\r${done}/${total}`)
+          else if (done % 100 === 0) process.stdout.write(`${done}/${total}\n`)
+        }
+        await tab.page.close().catch(() => undefined)
+      }
+      await Promise.all(Array.from({ length: Math.min(options.pages, queue.length) }, worker))
+      await context.close()
+    }
+  }
+} finally {
+  await browser.close()
+  await server.stop(true)
+}
+
+const seconds = (performance.now() - started) / 1000
+if (process.stdout.isTTY) process.stdout.write('\n')
+const variantWords = options.variants.map((variants) => (variants.length > 0 ? variants.join('+') : 'none')).join(', ')
+const errorLines =
+  failed.length > 0
+    ? [
+        '  errors:',
+        ...failed.slice(0, 20).map((key) => `    ${key}`),
+        ...(failed.length > 20 ? [`    … and ${failed.length - 20} more`] : []),
+      ]
+    : []
+process.stdout.write(
+  `${[
+    `capture: ${total} cases (${stories.length} stories × ${options.themes.join(', ')} × scale ${options.scales.join(', ')} × variants ${variantWords})`,
+    `  ${tally.captured} captured, ${tally.errors} errors, ${tally.unsettled} not settled (${tally.looping} animating from script)`,
+    `  ${seconds.toFixed(1)} s, ${(total / seconds).toFixed(2)} cases a second, ${options.pages} pages${options.focus ? ', with focus walks' : ''}`,
+    `  in ${relative(process.cwd(), options.out) || '.'}`,
+    ...errorLines,
+  ].join('\n')}\n`,
+)

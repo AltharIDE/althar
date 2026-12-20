@@ -8,7 +8,10 @@
   "scripts": {
     "check": "vp check",
     "fix": "vp check --fix",
-    "tokens": "bun scripts/tokens.ts"
+    "tokens": "bun scripts/tokens.ts",
+    "words": "bun scripts/words.ts",
+    "capture": "bun conformance/web/capture.ts",
+    "compare": "bun conformance/compare/compare.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
