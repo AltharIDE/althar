@@ -250,6 +250,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "althar-client"
 version = "0.0.0"
 dependencies = [
+ "althar-client",
  "althar-contract",
  "althar-store",
  "althar-words",
@@ -546,6 +547,7 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "indexmap",
+ "serde",
  "serde_json",
 ]
 

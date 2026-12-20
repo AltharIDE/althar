@@ -21,7 +21,7 @@ use crate::navigation::Place;
 
 pub use board::BoardScreen;
 pub use home::HomeScreen;
-pub use live::{Holds, Live};
+pub use live::{Holds, Live, scope};
 pub use thread::ThreadScreen;
 pub use window::{Ask, Screen, WindowView};
 

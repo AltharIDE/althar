@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use althar_store::sync::{Driver, Options, Runtime, workspace_of};
 
+use crate::api::Calls;
 use crate::calls::{Commands, ContractCalls};
 use crate::connected::Connected;
 use crate::workspace::Workspace;
@@ -184,13 +185,19 @@ impl Workspaces {
             connected: connected.clone(),
         };
         let clock = runtime.clock.clone();
-        let driver = Driver::open(workspace_of(calls), runtime, options).await;
+        let driver = Driver::open(workspace_of(calls), runtime.clone(), options).await;
         let commands = Commands {
-            connected,
+            connected: connected.clone(),
             clock,
             retry: here,
         };
-        let workspace = Rc::new(Workspace::new(id, driver, commands));
+        let workspace = Rc::new(Workspace::new(
+            id,
+            driver,
+            commands,
+            Calls::connected(connected),
+            runtime,
+        ));
         self.with_mut(id, |entry| {
             entry.opening = false;
             entry.workspace = Some(workspace.clone());

@@ -66,7 +66,7 @@ impl HomeScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<HomeScreen>) {
         self.shown = shown;
         if !shown {
-            self.holds.set(Vec::new(), cx);
+            self.holds.set(Vec::new());
         }
         self.refresh(cx);
     }
@@ -90,7 +90,7 @@ impl HomeScreen {
         let home = synced.store().screens().home().read(&snapshot);
         // What it holds follows what it lists: each project's open tasks once the projects are read.
         if self.shown {
-            self.holds.set(home_wants(&snapshot), cx);
+            self.holds.set(home_wants(&snapshot));
         }
         let read = read_of(home, &snapshot);
         if self.read.as_ref().is_some_and(|was| same(was, &read)) {
