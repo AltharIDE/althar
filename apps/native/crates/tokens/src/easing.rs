@@ -1,24 +1,22 @@
-use crate::motion::Spring;
-
 /// A timing curve, as CSS's `transition-timing-function` takes one: progress through the time in, how far along
-/// the change is out.
+/// the change is out. The kit's springs are `linear()` curves sampled from them ([`crate::EASE_MOVE`],
+/// [`crate::EASE_SLIDE`]), and what moves runs on those, as Chromium does: a spring's own curve is a hundredth off
+/// them near its start (`crate::motion`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
     /// `cubic-bezier(x1, y1, x2, y2)`.
     CubicBezier(CubicBezier),
-    /// `linear(…)`: straight lines between its points, as CSS draws one; the kit samples its springs so.
+    /// `linear(…)`: straight lines between its points, as CSS draws one.
     Linear(&'static [LinearPoint]),
-    /// A spring over the time it takes to settle: the curve a `linear()` samples, whole.
-    Spring(Spring),
 }
 
 impl Easing {
-    /// How far along the change is at `t`, from 0 at the start to 1 at the end; a spring passes 1 and comes back.
+    /// How far along the change is at `t`, from 0 at the start to 1 at the end; a spring's curve passes 1 and comes
+    /// back.
     pub fn sample(&self, t: f32) -> f32 {
         match self {
             Easing::CubicBezier(curve) => curve.sample(t),
             Easing::Linear(points) => linear(points, t),
-            Easing::Spring(spring) => spring.sample(t),
         }
     }
 }
@@ -41,7 +39,7 @@ impl LinearPoint {
 
 /// A `linear()` easing's output at `t`, step for step as CSS Easing 2 has it: the line through the last point at or
 /// before `t` and the one after, so it goes on along its first or last line outside them.
-fn linear(points: &[LinearPoint], t: f32) -> f32 {
+pub(crate) fn linear(points: &[LinearPoint], t: f32) -> f32 {
     match points {
         [] => t,
         [only] => only.output,
@@ -64,11 +62,9 @@ fn linear(points: &[LinearPoint], t: f32) -> f32 {
 /// steps of Newton's method, then bisection where they stall, and past either end on along its slope there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubicBezier {
-    pub x1: f32,
-    pub y1: f32,
-    pub x2: f32,
-    pub y2: f32,
-    // The polynomial's coefficients, x(t) = ((ax t + bx) t + cx) t and so for y, and its slope past each end.
+    points: [f32; 4],
+    // The polynomial's coefficients, x(t) = ((ax t + bx) t + cx) t and so for y, and its slope past each end: kept
+    // beside the points they are worked out from, so neither is changed without the other.
     ax: f64,
     bx: f64,
     cx: f64,
@@ -108,10 +104,7 @@ impl CubicBezier {
             0.0
         };
         CubicBezier {
-            x1,
-            y1,
-            x2,
-            y2,
+            points: [x1, y1, x2, y2],
             ax: 1.0 - cx - bx,
             bx,
             cx,
@@ -121,6 +114,11 @@ impl CubicBezier {
             start_slope,
             end_slope,
         }
+    }
+
+    /// Its control points, as `cubic-bezier()` takes them: x1, y1, x2, y2.
+    pub const fn points(&self) -> [f32; 4] {
+        self.points
     }
 
     pub fn sample(&self, t: f32) -> f32 {
@@ -181,12 +179,12 @@ impl CubicBezier {
 mod tests {
     use super::*;
 
-    fn close(got: f32, want: f32) {
-        assert!((got - want).abs() < 1e-4, "{got} is not {want}");
+    fn close(got: f32, want: f64) {
+        assert!((f64::from(got) - want).abs() < 1e-4, "{got} is not {want}");
     }
 
     // Each curve at 0.1, 0.25, 0.5, 0.75 and 0.9, found by bisecting the Bézier's x in f64 two hundred times.
-    const KNOWN: [(&str, [f32; 4], [f32; 5]); 4] = [
+    const KNOWN: [(&str, [f32; 4], [f64; 5]); 4] = [
         (
             "ease",
             [0.25, 0.1, 0.25, 1.0],
@@ -213,10 +211,11 @@ mod tests {
     fn solves_a_cubic_bezier_as_a_browser_does() {
         for (name, [x1, y1, x2, y2], outputs) in KNOWN {
             let curve = CubicBezier::new(x1, y1, x2, y2);
+            assert_eq!(curve.points(), [x1, y1, x2, y2]);
             for (t, want) in [0.1, 0.25, 0.5, 0.75, 0.9].into_iter().zip(outputs) {
                 let got = curve.sample(t);
                 assert!(
-                    (got - want).abs() < 1e-4,
+                    (f64::from(got) - want).abs() < 1e-4,
                     "{name} at {t} is {got}, not {want}"
                 );
             }
