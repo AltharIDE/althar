@@ -386,18 +386,38 @@ them.
   within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
   task's folder once nothing is left in it but what agents' tools keep there
-  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like)
+  and the empty folders and files an agent's sandbox puts at the names it
+  guards (`.git`, `.aws`, `.agents`), taken an empty file and an empty
+  folder at a time, so what was written into one meanwhile stays. An empty
+  file or folder at any other name is someone's. A task's folder is its own
+  only where every folder in it, under it or around it is its own worktree,
+  gone or one cleanup asks as it goes (its repository found here): one
+  with another task's, another tool's, one not ready or one whose
+  repository isn't here is never counted or erased.
   The branch stays, and the folder's last commit is kept under
   `refs/althar/kept/<folder>`. The thread says so in a line ("Folder
   removed as the task finished · 2.3 GB"); a folder someone deleted by hand
-  is only marked gone, with no line. Task folders left behind before, holding
-  only what tools kept, go at the next sweep, as do the records of folders
-  deleted by hand.
+  is only marked gone, with no line. A task's folder left behind before, its
+  worktrees gone, is listed and goes as a finished task's folder does, on
+  the same wait, checks and lock; so do the records of folders deleted by
+  hand. Placeholders and tools' state go only so, as their folder goes,
+  with its task's agents, runs and terminals stopped.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
+- **A removed project's tasks' folders** are held back from the sweep
+  while it is gone, as it comes back as it was, but Settings lists them,
+  and Clean up and Remove take them: a removed project may never come
+  back, as where another project has its folder now. Those of its tasks it
+  left at work are listed with them, as abandoned, held for their
+  uncommitted changes as any are; each comes back from its branch if its
+  project and task do.
 - **What holds a folder back:** uncommitted changes that never left it (a
   picture its lead handed as evidence, or showed, did: Althar keeps its own
-  copy); something running from it or setting it up; being opened from
+  copy), files its agents wrote in the task's folder beside its worktrees
+  (a report, an export, a build of their own) counted among them, and a
+  review's read-only copy asked the same as a worktree; something
+  running from it or setting it up; being opened from
   Althar today; or git not being able to say what's in it. Its commits never
   do: they stay on its branch, and the last under its kept ref. An
   artifact's own chat keeps its folder while the artifact is there, as its
@@ -860,6 +880,7 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
+- 15 Dec 2026: what an agent wrote in a task's folder beside its worktrees holds the task's folders as uncommitted files, listed and removed by hand, rather than staying unseen after a line said the folder was removed; a sandbox's empty placeholders don't; and a removed project's tasks' folders, finished or left at work, are listed, and go on Clean up, rather than staying for good, unseen, where the project can't come back.
 - 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
 - 19 Dec 2026: a task's folder takes what its setup copies from the person's checkout as a clone where the disk can make one, and, where its lockfile is the checkout's, starts from a clone of the checkout's installed packages, which its install then only checks (DEV-349): in a large repository the copy and the full install held the lead up, and every task's folder kept its own copy of the packages.
 - 19 Dec 2026: a run that stopped, as a prototype's is once Althar restarts, comes back in one press of its link or its page's Run again, with no agent, the page going back where it was on it; where Althar can't run it, the page asks the lead to, on the person's press ([Where runs show](#where-runs-show), DEV-190).
