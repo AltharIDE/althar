@@ -21,6 +21,11 @@ const WORDS = 12
 /** Marks around a matched word, in what the index hands back; characters nobody types. */
 const OPEN = '\u0002'
 const CLOSE = '\u0003'
+/**
+ * Where the index cut a column short, as the window shows it: given as a value, so the query's text stays ASCII and the
+ * build doesn't keep the runtime's whole chunk at two bytes a character (apps/desktop/vite.node.config.ts).
+ */
+const CUT = '\u2026'
 
 /** Each column's weight in the ranking, in the index's order: title, asked, summaries, refs, files. */
 const WEIGHTS = [10, 4, 3, 6, 2] as const
@@ -236,10 +241,10 @@ export const findTasks = Effect.fn('Search.findTasks')(function* (input: SearchI
           FROM task_search_rows r ${joins} WHERE r.id IN ${sql.in(ids)}`
       : yield* sql<Found>`
           SELECT ${standing},
-            snippet(task_search, 1, ${OPEN}, ${CLOSE}, '…', 12) AS asked,
-            snippet(task_search, 2, ${OPEN}, ${CLOSE}, '…', 12) AS summaries,
-            snippet(task_search, 3, ${OPEN}, ${CLOSE}, '…', 12) AS refs,
-            snippet(task_search, 4, ${OPEN}, ${CLOSE}, '…', 12) AS files
+            snippet(task_search, 1, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS asked,
+            snippet(task_search, 2, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS summaries,
+            snippet(task_search, 3, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS refs,
+            snippet(task_search, 4, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS files
           FROM task_search s JOIN task_search_rows r ON r.id = s.rowid ${joins}
           WHERE task_search MATCH ${match} AND s.rowid IN ${sql.in(ids)}`
   const rows = ids.flatMap((id) => read.filter((row) => row.rowId === id))

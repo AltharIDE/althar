@@ -106,7 +106,7 @@ const startOf = (store: string, taskId: string) => {
     const rows = db
       .prepare(
         `SELECT e.type, e.occurred_at AS at FROM record_events e WHERE e.aggregate_id = ?1
-           OR e.aggregate_id IN (SELECT id FROM workspaces WHERE task_id = ?1)
+           OR e.aggregate_id IN (SELECT id FROM folders WHERE task_id = ?1)
            OR e.aggregate_id IN (SELECT s.id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.task_id = ?1)
          ORDER BY e.sequence`,
       )
@@ -114,7 +114,7 @@ const startOf = (store: string, taskId: string) => {
     const first = (type: string) => at(rows.find((row) => row.type === type)?.at)
     return {
       created: first('task.created'),
-      worktree: first('workspace.ready'),
+      worktree: first('folder.ready'),
       starting: first('provider_session.starting'),
       active: first('provider_session.active'),
     }

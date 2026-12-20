@@ -102,7 +102,7 @@ const answered = (threadId: string, count: number) =>
 const heldAt = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM workspaces WHERE task_id = ${taskId}`
+    const [row] = yield* sql<{ heldAt: string | null }>`SELECT held_at FROM folders WHERE task_id = ${taskId}`
     return row?.heldAt ?? null
   })
 
@@ -136,8 +136,8 @@ const planned = (working: string, body: string, ready: (card: Effect.Success<Ret
     const [card] = yield* until(cards(project.projectId), (all) => all[0] !== undefined && ready(all[0]))
     const sql = yield* SqlClient.SqlClient
     const taskId = card?.taskId ?? assert.fail('no card')
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-    return { projectId: project.projectId, taskId, threadId: card?.threadId ?? '', path: workspace?.path ?? '' }
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+    return { projectId: project.projectId, taskId, threadId: card?.threadId ?? '', path: folder?.path ?? '' }
   })
 
 describe('skipping a review', () => {
@@ -274,13 +274,13 @@ const plannedAs = (working: string, description: string, steps: ReadonlyArray<Pl
     yield* plans.start(planId, instance.personId)
     const [card] = yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready' && all[0].change != null)
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
     return {
       projectId: project.projectId,
       taskId: created.taskId,
       threadId: card?.threadId ?? '',
       url: card?.change?.url ?? '',
-      path: workspace?.path ?? '',
+      path: folder?.path ?? '',
     }
   })
 

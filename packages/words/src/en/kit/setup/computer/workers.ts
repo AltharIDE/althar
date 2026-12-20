@@ -8,8 +8,8 @@ const { number, list } = formats('en-GB')
 interface AddWorkerText {
   title: (home: string) => string
   note: string
-  /** The drawing's: the home, a line under it; the worker before it has a name or an address. */
-  homeLine: string
+  /** The drawing's: the workspace, a line under it; the worker before it has a name or an address. */
+  workspaceLine: string
   newWorker: string
   noAddress: string
   fromCode: string
@@ -50,8 +50,8 @@ interface AddWorkerText {
 
 const addWorker: AddWorkerText = {
   title: (home) => `Add a worker to ${home}`,
-  note: 'A Linux computer this home runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
-  homeLine: 'Keeps your projects',
+  note: 'A Linux computer this workspace runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
+  workspaceLine: 'Keeps your projects',
   newWorker: 'New worker',
   noAddress: 'user@host',
   fromCode: 'From a one-time code',

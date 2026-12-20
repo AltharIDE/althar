@@ -78,21 +78,21 @@ it('goes at once where another dialog opens in its place, and fades from over on
   Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true, writable: true })
   const left = () => [...document.body.querySelectorAll<HTMLElement>('[aria-hidden="true"]')].filter((one) => one.inert)
   try {
-    const view = render(<Dialog title="Homes" onClose={vi.fn()} />)
-    await screen.findByRole('dialog', { name: 'Homes' })
-    view.rerender(<Dialog key="next" title="Connect a home" onClose={vi.fn()} />)
-    await screen.findByRole('dialog', { name: 'Connect a home' })
+    const view = render(<Dialog title="Workspaces" onClose={vi.fn()} />)
+    await screen.findByRole('dialog', { name: 'Workspaces' })
+    view.rerender(<Dialog key="next" title="Connect a workspace" onClose={vi.fn()} />)
+    await screen.findByRole('dialog', { name: 'Connect a workspace' })
     await new Promise<void>((done) => queueMicrotask(done))
     expect(left()).toHaveLength(0)
 
     view.rerender(
       <>
-        <Dialog key="next" title="Connect a home" onClose={vi.fn()} />
+        <Dialog key="next" title="Connect a workspace" onClose={vi.fn()} />
         <Dialog key="over" title="Sure?" onClose={vi.fn()} />
       </>,
     )
     await screen.findByRole('dialog', { name: 'Sure?' })
-    view.rerender(<Dialog key="next" title="Connect a home" onClose={vi.fn()} />)
+    view.rerender(<Dialog key="next" title="Connect a workspace" onClose={vi.fn()} />)
     await new Promise<void>((done) => queueMicrotask(done))
     expect(left().map((one) => one.textContent)).toContain('Sure?')
     view.unmount()

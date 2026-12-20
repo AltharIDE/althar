@@ -19,6 +19,7 @@ on:
         'packages/contracts/**',
         'packages/words/**',
         'packages/transport-node/**',
+        'packages/documents/**',
         'packages/domain/**',
         'packages/persistence-sqlite/**',
         'packages/provider-adapters/**',
@@ -41,7 +42,8 @@ on:
       ]
 
 permissions:
-  # The test durations post-merge measured on main, which spread the end-to-end run's parts (.github/actions/durations).
+  # The test durations post-merge measured on main, which spread the unit tests' and the end-to-end run's parts
+  # (.github/actions/durations).
   actions: read
   contents: read
   issues: write
@@ -64,9 +66,9 @@ jobs:
       any: ${{ steps.plan.outputs.any }}
       e2e: ${{ steps.plan.outputs.e2e }}
       windows-e2e: ${{ steps.plan.outputs.windows-e2e }}
-      native-homes: ${{ steps.native.outputs.homes }}
+      native-homes: ${{ steps.native.outputs.workspaces }}
       native-computer: ${{ steps.computer.outputs.run }}
-      # The post-merge run whose test durations every part of the end-to-end run spreads its specs by.
+      # The post-merge run whose test durations every part of the unit tests and of the end-to-end run spreads its files by.
       durations: ${{ steps.durations.outputs.run }}
     steps:
       - uses: actions/checkout@v5
@@ -97,7 +99,6 @@ jobs:
           QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
         run: bun packages/testing/src/ci/select.ts plan desktop "$RUNNER_TEMP/changed"
       - id: durations
-        if: steps.plan.outputs.e2e == 'true'
         uses: ./.github/actions/durations
         with:
           pick: 'true'
@@ -109,14 +110,14 @@ jobs:
           bun -e '
             const paths = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
             const globs = [
-              "apps/desktop/src/main/homes/**", "apps/desktop/src/main/{main,homeBridge,ipc/policy}.ts",
-              "apps/desktop/src/connection/**", "apps/desktop/src/homes/homes.ts", "apps/desktop/src/preload/**",
-              "apps/desktop/src/renderer/features/homes/**", "apps/desktop/e2e/{pairing.spec,support,networkHost,networkHost.config}.ts",
-              "apps/desktop/{package.json,vite.node.config.ts}", "packages/transport-node/**", "packages/contracts/**",
+              "apps/desktop/src/main/workspaces/**", "apps/desktop/src/main/{main,workspaceBridge,ipc/policy}.ts",
+              "apps/desktop/src/connection/**", "apps/desktop/src/workspaces/workspaces.ts", "apps/desktop/src/preload/**",
+              "apps/desktop/src/renderer/features/workspaces/**", "apps/desktop/e2e/{pairing.spec,support,networkHost,networkHost.config}.ts",
+              "apps/desktop/{package.json,vite.{node,main,connection}.config.ts}", "packages/transport-node/**", "packages/contracts/**",
               "packages/runtime/src/api/clients/{networkApi,devicePairings,identities}.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"
             ].map((path) => new Bun.Glob(path))
-            console.log(`homes=${process.env.DRAFT !== "true" && paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)
+            console.log(`workspaces=${process.env.DRAFT !== "true" && paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)
           ' >> "$GITHUB_OUTPUT"
       - id: computer
         run: |
@@ -126,18 +127,26 @@ jobs:
               "apps/desktop/src/{computer,main/computer}/**", "apps/desktop/src/main/main.ts",
               "apps/desktop/src/{preload,runtime}/**", "apps/desktop/src/renderer/features/task/thread/ComputerUse*",
               "apps/desktop/e2e/{computerUse.spec,support}.ts", "apps/desktop/e2e/fixtures/computerApp/**",
-              "apps/desktop/{package.json,vite.node.config.ts}", "packages/runtime/**",
+              "apps/desktop/{package.json,vite.{node,main,connection}.config.ts}", "packages/runtime/**",
               "packages/provider-adapters/src/testing/fakeAgent.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"
             ].map((path) => new Bun.Glob(path))
             console.log(`run=${paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)
           ' >> "$GITHUB_OUTPUT"
 
+  # The app's tests split by file (vitest's --shard) into as many jobs as they take, up to three; the first runs the
+  # checks too.
   verify:
+    name: verify (${{ matrix.name }})
     needs: plan
     if: needs.plan.outputs.any == 'true'
     runs-on: ubuntu-24.04
+    # A few times a part's usual run, so a hang fails here, not at the limit.
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -151,10 +160,15 @@ jobs:
           binary: 'false'
       # Ubuntu 24.04 keeps unprivileged user namespaces from apps, and Chromium's sandbox needs them.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # A part takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
+      - if: contains(toJSON(matrix), '"shard"')
+        uses: ./.github/actions/durations
+        with:
+          run: ${{ needs.plan.outputs.durations }}
       # Tests with an open flaky issue run, but don't fail this job (packages/testing).
       - uses: ./.github/actions/flaky/quarantine
       - env:
-          PLAN: ${{ needs.plan.outputs.jobs }}
+          PLAN: ${{ toJSON(matrix) }}
         run: bun packages/testing/src/ci/select.ts run
       # Tests that failed, then passed on their retry, filed as issues (packages/testing).
       - if: always()

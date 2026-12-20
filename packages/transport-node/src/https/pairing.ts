@@ -2,16 +2,17 @@ import { webcrypto } from 'node:crypto'
 
 import {
   API_VERSION,
-  homeVersionWords,
+  workspaceVersionWords,
   PAIRING_CODE_MAX_LENGTH,
   PairingCode,
+  PairingRegistration,
   PairingResult,
   pairingCodeIn,
   pairingRegistrationMessage,
 } from '@althar/contracts'
 import { Clock, Effect, Schema } from 'effect'
 
-import { homeHttpsAgent, httpsJson, httpsOrigin, pairedCertificate } from './https'
+import { workspaceHttpsAgent, httpsJson, httpsOrigin, pairedCertificate } from './https'
 import { TransportError, transportError } from '../stream/errors'
 
 const invalid = () => transportError('InvalidConnection', 'Use a new pairing code from the host. This code is invalid or expired.')
@@ -48,7 +49,8 @@ export const signDeviceMessage = (privateKey: string, message: string) =>
     catch: () => transportError('AuthenticationFailed', 'This device key could not sign. Pair the device again.'),
   })
 
-export const encodePairingCode = (code: PairingCode): string => `althar-pairing1.${Buffer.from(JSON.stringify(code)).toString('base64url')}`
+export const encodePairingCode = (code: PairingCode): string =>
+  `althar-pairing1.${Buffer.from(JSON.stringify(Schema.encodeSync(PairingCode)(code))).toString('base64url')}`
 
 /** A pairing code, or a pairing link with the code after its # (as the Mac's QR carries it). */
 export const decodePairingCode = (pasted: string): PairingCode => {
@@ -59,8 +61,8 @@ export const decodePairingCode = (pasted: string): PairingCode => {
     const bytes = Buffer.from(encoded, 'base64url')
     if (bytes.toString('base64url') !== encoded) throw invalid()
     const code = Schema.decodeUnknownSync(PairingCode)(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
-    // A code from a home of another major version is a good code: it says which to update, not that it is wrong.
-    if (code.apiVersion !== API_VERSION) throw transportError('ApiVersionMismatch', homeVersionWords(code.apiVersion))
+    // A code from a workspace of another major version is a good code: it says which to update, not that it is wrong.
+    if (code.apiVersion !== API_VERSION) throw transportError('ApiVersionMismatch', workspaceVersionWords(code.apiVersion))
     pairedCertificate(code)
     return { ...code, origin: httpsOrigin(code.origin) }
   } catch (error) {
@@ -72,14 +74,14 @@ export const decodePairingCode = (pasted: string): PairingCode => {
 export const completeDevicePairing = (code: PairingCode, key: DeviceKey, name: string) =>
   Effect.gen(function* () {
     if (code.expiresAt <= (yield* Clock.currentTimeMillis)) return yield* invalid()
-    const agent = yield* homeHttpsAgent(code.origin, code)
-    const input = { homeId: code.homeId, token: code.token, name, publicKey: key.publicKey }
+    const agent = yield* workspaceHttpsAgent(code.origin, code)
+    const input = { workspaceId: code.workspaceId, token: code.token, name, publicKey: key.publicKey }
     const signature = yield* signDeviceMessage(key.privateKey, pairingRegistrationMessage(input))
     const result = yield* Schema.decodeUnknownEffect(PairingResult)(
-      yield* httpsJson(code.origin, '/v1/pairing/complete', agent, { ...input, signature }),
+      yield* httpsJson(code.origin, '/v1/pairing/complete', agent, Schema.encodeSync(PairingRegistration)({ ...input, signature })),
     ).pipe(Effect.mapError(invalid))
     if (
-      result.homeId !== code.homeId ||
+      result.workspaceId !== code.workspaceId ||
       result.apiVersion !== API_VERSION ||
       result.device.role !== 'socket' ||
       result.device.publicKey !== key.publicKey ||
@@ -90,7 +92,7 @@ export const completeDevicePairing = (code: PairingCode, key: DeviceKey, name: s
       origin: code.origin,
       tlsKeyPin: code.tlsKeyPin,
       tlsCertificate: code.tlsCertificate,
-      homeId: code.homeId,
+      workspaceId: code.workspaceId,
       deviceId: result.device.deviceId,
       ...(code.relays === undefined ? {} : { relays: code.relays }),
     }

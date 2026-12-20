@@ -22,6 +22,7 @@ import { type Handed, handedBy, type OutputSoFar, type PartHanded, type Ran, ran
 import { isSending, locallyReading, messageMove } from '../items/items'
 import { allIn, newestCards } from '../merges/merging'
 import { took } from '../words/time'
+import type { LinesBlock } from './lines/foldLines'
 import { type Spent, spentOf, turnOfItems } from './turnTime'
 
 /*
@@ -216,6 +217,8 @@ export type Block =
       readonly kind: 'divider'
       readonly id: string
       readonly text: string
+      /** Something went wrong, or needs the person: said as a problem. */
+      readonly tone: 'info' | 'warning'
       /** Words in the text that are links, and what the line is built on, folded under it. */
       readonly links?: ReadonlyArray<{ readonly label: string; readonly url: string; readonly at?: number }>
       readonly details?: string
@@ -223,9 +226,9 @@ export type Block =
       readonly logs?: ReadonlyArray<CheckLogShown>
     }
   /**
-   * The agent compacting its context, as it reported it: a line across the
-   * thread, with the summary it kept behind Show summary, and how far it took
-   * the context, where Althar knows.
+   * The agent compacting its context, as it reported it, with the summary it
+   * kept and how far it took the context, where Althar knows: one of the
+   * thread's small lines (lines/foldLines.ts), or a problem where it failed.
    */
   | {
       readonly kind: 'compacted'
@@ -255,7 +258,15 @@ export type Block =
     }
   | { readonly kind: 'card'; readonly id: string; readonly card: TaskCardContent }
   /** Something heard from outside: a comment on the task's pull request, its checks, its merge. */
-  | { readonly kind: 'arrival'; readonly id: string; readonly at: string; readonly arrival: ArrivalContent; readonly count: number }
+  | {
+      readonly kind: 'arrival'
+      readonly id: string
+      readonly at: string
+      /** When it was heard, as an instant: the latest of them, where several say the same. */
+      readonly when: string
+      readonly arrival: ArrivalContent
+      readonly count: number
+    }
   /** A question an agent asked the person, standing on its own, as the turn waited on it: answered where it is. */
   | { readonly kind: 'question'; readonly id: string; readonly at: string; readonly question: QuestionContent }
   /** A run of the project Althar started, where it was asked for (ADR-023). */
@@ -282,6 +293,8 @@ export type Block =
   | { readonly kind: 'model_move'; readonly id: string; readonly move: ModelMoveContent }
   /** The merge line for a branch: one card, kept current in place. */
   | { readonly kind: 'merge_line'; readonly id: string; readonly line: MergeLineContent }
+  /** What Althar did between two messages, as one line (`foldLines`, lines/foldLines.ts). */
+  | LinesBlock
   /** A later version of an artifact this thread started, arrived as a picture of its own (ADR-104). */
   | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
   /**
@@ -506,12 +519,54 @@ export const noticeWords = (content: {
       return host === undefined || host === ''
         ? { title: content.title, description: content.description }
         : { title: notices.endsOnBranchHost(host), description: notices.connectHost(host) }
+    case 'mcpLeftOut': {
+      const worker = content.copy?.with?.worker
+      const servers = leftOutOf(content.copy?.with?.servers)
+      const [first] = servers
+      if (worker === undefined || worker === '' || first === undefined) return { title: content.title, description: content.description }
+      return {
+        title: notices.mcpLeftOut(servers.length, first.name, worker),
+        description: servers
+          .map((server) =>
+            server.why === 'missing' || server.why === 'checking'
+              ? notices.mcpWhy[server.why](server.name, worker, server.program)
+              : notices.mcpWhy[server.why](server.name, worker),
+          )
+          .join(' '),
+      }
+    }
     default:
       return { title: content.title, description: content.description }
   }
 }
 
-const noticeText = (content: NoticeContent) => {
+/** An MCP server a lead started without on its worker, and why, as the runtime kept it on its line. */
+type LeftOut =
+  | { readonly name: string; readonly why: 'update' | 'unreachable' }
+  | { readonly name: string; readonly why: 'missing' | 'checking'; readonly program: string }
+
+/** Each MCP server a lead started without on its worker, as the runtime kept it on its line; none where it can't be read. */
+const leftOutOf = (kept: string | undefined): ReadonlyArray<LeftOut> => {
+  try {
+    const servers: unknown = JSON.parse(kept ?? '[]')
+    if (!Array.isArray(servers)) return []
+    const read = servers.map((server: unknown): LeftOut | undefined => {
+      if (typeof server !== 'object' || server === null) return undefined
+      const { name, why, program } = server as Record<string, unknown>
+      if (typeof name !== 'string' || name === '') return undefined
+      if ((why === 'missing' || why === 'checking') && typeof program === 'string' && program !== '') return { name, why, program }
+      if (why === 'update' || why === 'unreachable') return { name, why }
+      return undefined
+    })
+    // A why this window doesn't know, from a newer workspace: its English is what shows.
+    return read.every((server): server is LeftOut => server !== undefined) ? read : []
+  } catch {
+    return []
+  }
+}
+
+/** A notice's whole sentence, as the window says it. */
+export const noticeText = (content: NoticeContent) => {
   const shown = noticeWords(content)
   return shown.description === null || shown.description === '' ? shown.title : `${shown.title} ${shown.description}`
 }
@@ -998,6 +1053,7 @@ export const blocksOf = (
           kind: 'arrival',
           id: item.id,
           at: ago(item.createdAt),
+          when: item.createdAt,
           arrival: item.content,
           count: 1,
         })
@@ -1100,6 +1156,7 @@ export const blocksOf = (
             kind: 'divider',
             id: item.id,
             text: noticeText(item.content),
+            tone: item.content.severity === 'info' ? 'info' : 'warning',
             ...(item.content.links === undefined ? {} : { links: item.content.links }),
             ...(item.content.details === undefined ? {} : { details: item.content.details }),
             ...(item.content.logs === undefined ? {} : { logs: item.content.logs }),

@@ -8,7 +8,7 @@ import type { ApiKit } from './kit'
  * A project's automations: reading, making, changing, turning on, pausing, running and deleting them.
  * Undoing what the coordinator changed of one, and the switches for all of them.
  */
-export const automationsHandlers = ({ actorId, api, cursorNow }: ApiKit) =>
+export const automationsHandlers = ({ actorId, api, cursorNow, settingLogged }: ApiKit) =>
   Effect.gen(function* () {
     const automations = yield* Automations
     return {
@@ -40,6 +40,7 @@ export const automationsHandlers = ({ actorId, api, cursorNow }: ApiKit) =>
       DeleteAutomation: ({ automationId }) => api(automations.remove(automationId, actorId)),
       UndoAutomationChange: ({ itemId }) => api(automations.undo(itemId, actorId)),
       SetAutomationPostsReviews: ({ automationId, on }) => api(automations.setPostsReviews(automationId, on, actorId)),
-      SetAutomationsPaused: ({ paused }) => api(automations.setAllPaused(paused)),
+      // It wakes the automations' loop as it writes: said after.
+      SetAutomationsPaused: ({ paused }) => api(settingLogged('automationsPaused', 'after')(automations.setAllPaused(paused))),
     } satisfies Partial<ApiHandlers>
   })

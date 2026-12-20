@@ -152,7 +152,7 @@ export const project = {
     unknown: () => undefined,
   },
 
-  /** Why a note isn't kept, by why: the home's limit, where it says it. */
+  /** Why a note isn't kept, by why: the workspace's limit, where it says it. */
   noteRefused: {
     empty: 'A note needs some words.',
     long: (most: number) => `A note is at most ${most} characters.`,

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { type Duplex, duplexPair } from 'node:stream'
 import { connect, type PeerCertificate, type TLSSocket } from 'node:tls'
 
-import { API_VERSION, type HttpsHomeTarget, type PairingCode, relayHomeName } from '@althar/contracts'
+import { API_VERSION, type HttpsWorkspaceTarget, type PairingCode, relayHomeName } from '@althar/contracts'
 import { isoAfter, waitFor } from '@althar/testing'
 import {
   apiClient,
@@ -15,8 +15,8 @@ import {
   createDeviceKey,
   decodePairingCode,
   type DeviceKey,
-  type HomeDial,
-  homeHttpsAgent,
+  type WorkspaceDial,
+  workspaceHttpsAgent,
   openHttpsConnection,
   relayKey,
   type RelayLinkEvent,
@@ -40,11 +40,11 @@ const certificate = readFileSync(new URL('../../../../transport-node/tests/fixtu
 const key = readFileSync(new URL('../../../../transport-node/tests/fixtures/tls/key.pem', import.meta.url))
 const DOMAIN = 'relay.test'
 const { NGHTTP2_CANCEL } = constants
-/** A phone's trust in the home: its certificate, pinned, whatever name it was given. */
+/** A phone's trust in the workspace: its certificate, pinned, whatever name it was given. */
 const pinned = {
   ca: certificate,
   checkServerIdentity: (_name: string, peer: PeerCertificate) =>
-    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the home’s certificate'),
+    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the workspace’s certificate'),
 }
 const authority = testAuthority()
 const signer = passSigner()
@@ -67,7 +67,7 @@ const aNode = Effect.acquireRelease(
   (node) => Effect.promise(() => node.close()),
 )
 
-/** The home's own network listener, and a device paired through it, as a phone pairs on the home's Wi-Fi. */
+/** The workspace's own network listener, and a device paired through it, as a phone pairs on the home's Wi-Fi. */
 const paired = (scope: Scope.Scope) =>
   Effect.gen(function* () {
     const pairings = yield* DevicePairings
@@ -94,7 +94,7 @@ const paired = (scope: Scope.Scope) =>
     return { target: yield* completeDevicePairing(code, device, 'Phone'), device }
   })
 
-/** The home linked to the relay node, phones let in through it, and what its link told, each told to `told` too. */
+/** The workspace linked to the relay node, phones let in through it, and what its link told, each told to `told` too. */
 const relayed = (
   node: RelayNode,
   regions: ReadonlyArray<string> = ['eu'],
@@ -104,7 +104,7 @@ const relayed = (
   Effect.gen(function* () {
     const instance = yield* Instance
     const relay = relayKey(randomBytes(32))
-    const pass = signedPass(signer, { home: instance.homeId, key: relay.publicKey, regions })
+    const pass = signedPass(signer, { home: instance.workspaceId, key: relay.publicKey, regions })
     const events: Array<RelayLinkEvent> = []
     yield* serveRelay({
       certificate,
@@ -126,12 +126,12 @@ const relayed = (
       () => events,
       (seen) => seen.some((event) => event.type === 'linked'),
     )
-    const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
-    const dial: HomeDial = { host: node.host, port: node.clientPort }
-    return { name, dial, events, relay, homeId: instance.homeId }
+    const name = relayHomeName(instance.workspaceId, 'eu', DOMAIN)
+    const dial: WorkspaceDial = { host: node.host, port: node.clientPort }
+    return { name, dial, events, relay, workspaceId: instance.workspaceId }
   })
 
-const through = (target: HttpsHomeTarget, device: DeviceKey, name: string, dial: HomeDial) =>
+const through = (target: HttpsWorkspaceTarget, device: DeviceKey, name: string, dial: WorkspaceDial) =>
   openHttpsConnection({ ...target, origin: `https://${name}` }, (message) => signDeviceMessage(device.privateKey, message), dial)
 
 /** A bare request through the relay: its status, 101 for an upgrade, or 0 where the connection was dropped. */
@@ -154,7 +154,7 @@ const probe = (origin: string, agent: Agent, path: string, method = 'GET', heade
   )
 
 describe('phones in through the relay', () => {
-  it.live('lets a paired phone through to the API, with the same key and proof, and tells it the home’s relay names', () =>
+  it.live('lets a paired phone through to the API, with the same key and proof, and tells it the workspace’s relay names', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const lan = yield* Scope.make()
@@ -174,7 +174,7 @@ describe('phones in through the relay', () => {
     ),
   )
 
-  it.live('serves the relay whether or not the home’s own network listener is up', () =>
+  it.live('serves the relay whether or not the workspace’s own network listener is up', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const lan = yield* Scope.make()
@@ -184,14 +184,14 @@ describe('phones in through the relay', () => {
         const { name, dial } = yield* relayed(node)
         const { info } = yield* apiClient(yield* through(target, device, name, dial))
         assert.strictEqual(info.identity.deviceId, target.deviceId)
-        // With no listener, no pairing code: a phone pairs on the home's network, never through the relay.
+        // With no listener, no pairing code: a phone pairs on the workspace's network, never through the relay.
         assert.strictEqual((yield* Effect.flip((yield* DevicePairings).create())).reason, 'PhonesCantReach')
       }).pipe(Effect.provide(environment())),
     ),
   )
 
   it.live(
-    'serves only the challenge and the API: pairing, the home’s info and the rest are not found, and Host must be its relay name',
+    'serves only the challenge and the API: pairing, the workspace’s info and the rest are not found, and Host must be its relay name',
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -200,7 +200,11 @@ describe('phones in through the relay', () => {
           const node = yield* aNode
           const { name, dial } = yield* relayed(node)
           const origin = `https://${name}`
-          const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' }, dial)
+          const agent = yield* workspaceHttpsAgent(
+            origin,
+            { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate ?? '' },
+            dial,
+          )
           const json = { 'content-type': 'application/json' }
           assert.strictEqual(yield* probe(origin, agent, '/v1/info'), 404)
           assert.strictEqual(yield* probe(origin, agent, '/v1/pairing/complete', 'POST', json, '{}'), 404)
@@ -208,7 +212,7 @@ describe('phones in through the relay', () => {
           assert.strictEqual(yield* probe(origin, agent, '/v1/permission-approvals', 'POST', json, '{}'), 404)
           assert.strictEqual(yield* probe(origin, agent, '/v1/connections/challenge'), 404)
           assert.strictEqual(yield* probe(origin, agent, '/v1/connections/challenge', 'POST', { 'content-type': 'text/plain' }, '{}'), 403)
-          const challenge = JSON.stringify({ homeId: target.homeId, deviceId: target.deviceId })
+          const challenge = JSON.stringify({ homeId: target.workspaceId, deviceId: target.deviceId })
           assert.strictEqual(yield* probe(origin, agent, '/v1/connections/challenge', 'POST', json, challenge), 200)
           assert.strictEqual(
             yield* probe(origin, agent, '/v1/connections/challenge', 'POST', { ...json, host: `${name}:443` }, challenge),
@@ -220,7 +224,7 @@ describe('phones in through the relay', () => {
             yield* probe(origin, agent, '/v1/connections/challenge', 'POST', { ...json, origin: 'https://foreign.test' }, challenge),
             403,
           )
-          // The upgrade wants a proof, as on the home's own network.
+          // The upgrade wants a proof, as on the workspace's own network.
           const upgrade = {
             connection: 'Upgrade',
             upgrade: 'websocket',
@@ -247,7 +251,7 @@ describe('phones in through the relay', () => {
         const { name, dial } = yield* relayed(node)
         node.assert = '203.0.113.50'
         const { api } = yield* apiClient(yield* through(target, device, name, dial))
-        // Strangers who know the home's name, from 80 /64s of one /48 and 30 IPv4 addresses: each gets through TLS and
+        // Strangers who know the workspace's name, from 80 /64s of one /48 and 30 IPv4 addresses: each gets through TLS and
         // starts a request it never finishes, holding its stream and the request's place.
         const strangers: Array<TLSSocket> = []
         yield* Effect.addFinalizer(() => Effect.sync(() => strangers.forEach((socket) => socket.destroy())))
@@ -337,7 +341,7 @@ describe('the relayed door', () => {
   /** The door, and a way to bring it a stream as the link would: what it answered, and a phone's end of the stream. */
   const aDoor = Effect.gen(function* () {
     const instance = yield* Instance
-    const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+    const name = relayHomeName(instance.workspaceId, 'eu', DOMAIN)
     const door = yield* openRelayedDoor({ certificate, key, names: [name] })
     /** What each stream the door let go was brought as. */
     const cut: Array<string> = []
@@ -366,7 +370,7 @@ describe('the relayed door', () => {
     return { door, name, cut, bring, tls }
   })
 
-  it.effect('takes eight streams from one address at once, and lets go of one that names another home before answering it', () =>
+  it.effect('takes eight streams from one address at once, and lets go of one that names another workspace before answering it', () =>
     onTestClock(
       Effect.gen(function* () {
         const { bring, tls, cut } = yield* aDoor
@@ -401,7 +405,7 @@ describe('the relayed door', () => {
     onTestClock(
       Effect.gen(function* () {
         const instance = yield* Instance
-        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(instance.workspaceId, 'eu', DOMAIN)
         const injected: Array<Duplex> = []
         let takes = true
         const door = yield* openRelayedDoor({
@@ -430,7 +434,7 @@ describe('the relayed door', () => {
         ours.destroy()
         yield* Effect.yieldNow
         assert.deepStrictEqual(cancelled, ['worker'])
-        // A home that takes no workers now has no door for them.
+        // A workspace that takes no workers now has no door for them.
         takes = false
         assert.strictEqual(door.answer({ address: '198.51.100.10', node: 'eu-1', door: 'workers' }).status, 404)
       }).pipe(Effect.scoped, Effect.provide(environment())),
@@ -441,7 +445,7 @@ describe('the relayed door', () => {
     onTestClock(
       Effect.gen(function* () {
         const instance = yield* Instance
-        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+        const name = relayHomeName(instance.workspaceId, 'eu', DOMAIN)
         const verify = new Map<string, () => void>()
         const cut: Array<string> = []
         let next = ''
@@ -602,12 +606,18 @@ describe('a relay pass kept current', () => {
         const { target, device } = yield* paired(lan)
         const node = yield* aNode
         let renewed: unknown
-        const { name, dial, relay, homeId } = yield* relayed(
+        const { name, dial, relay, workspaceId } = yield* relayed(
           node,
           ['eu'],
           Effect.sync(() => renewed),
         )
-        renewed = signedPass(signer, { home: homeId, key: relay.publicKey, regions: ['eu', 'na'], serial: '900', until: 80 * 60 * 60_000 })
+        renewed = signedPass(signer, {
+          home: workspaceId,
+          key: relay.publicKey,
+          regions: ['eu', 'na'],
+          serial: '900',
+          until: 80 * 60 * 60_000,
+        })
         node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
         yield* until(
           () => node.links[0]?.received ?? [],
@@ -615,7 +625,7 @@ describe('a relay pass kept current', () => {
         )
         assert.deepStrictEqual(node.links[0]?.received, [{ type: 'pass', pass: renewed }])
         const { info } = yield* apiClient(yield* through(target, device, name, dial))
-        assert.deepStrictEqual(info.relays, [name, relayHomeName(homeId, 'na', DOMAIN)])
+        assert.deepStrictEqual(info.relays, [name, relayHomeName(workspaceId, 'na', DOMAIN)])
       }).pipe(Effect.provide(environment())),
     ),
   )
@@ -643,19 +653,19 @@ describe('a relay pass kept current', () => {
     ),
   )
 
-  it.live('won’t serve a pass for another home', () =>
+  it.live('won’t serve a pass for another workspace', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const relay = relayKey(randomBytes(32))
         const pass = signedPass(signer, { home: `home_${'0'.repeat(32)}`, key: relay.publicKey, regions: ['eu'] })
         const refused = yield* Effect.flip(serveRelay({ certificate, key, domain: DOMAIN, relayKey: relay, pass, software: 'althar test' }))
-        assert.strictEqual(refused.message, 'This relay pass is for another home.')
+        assert.strictEqual(refused.message, 'This relay pass is for another workspace.')
       }).pipe(Effect.provide(environment())),
     ),
   )
 })
 
-describe('what the link tells, in the home’s log', () => {
+describe('what the link tells, in the workspace’s log', () => {
   it.effect('says each thing in words its person can act on, as a warning where something needs doing', () =>
     Effect.gen(function* () {
       const lines: Array<{ readonly level: string; readonly said: string }> = []

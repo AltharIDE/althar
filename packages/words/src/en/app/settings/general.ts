@@ -11,9 +11,9 @@ const capital = (words: string) => `${words.slice(0, 1).toUpperCase()}${words.sl
 
 /** What Althar's settings say, in the quick settings from the window's bar and on the Settings tab. */
 const setting = {
-  /** Under Remove, on a home over SSH that runs an older Althar, which lets no window but its own manage workers. */
-  olderHome: (home: string) => `${home} runs an older Althar: update it to remove its workers from here.`,
-  /** Add a worker… asked before the home's workers could be read: what was read decides how one is added. */
+  /** Under Remove, on a workspace over SSH that runs an older Althar, which lets no window but its own manage workers. */
+  olderWorkspace: (home: string) => `${home} runs an older Althar: update it to remove its workers from here.`,
+  /** Add a worker… asked before the workspace's workers could be read: what was read decides how one is added. */
   workersUnread: (home: string) => `Althar couldn’t read ${home}’s workers, so it can’t add one yet.`,
   workersAgain: 'Try again',
   workersCancel: 'Cancel',
@@ -72,7 +72,7 @@ const setting = {
   /* Work on this computer. `device` is what this computer is called: this Mac. */
   awakeTitle: (device: string) => `Keep ${device} awake while work runs`,
   awakeNote: 'The display can still sleep.',
-  /** How many agents work at once, each line naming the machine it's about: this Mac, or the home the window is on. */
+  /** How many agents work at once, each line naming the machine it's about: this Mac, or the workspace the window is on. */
   atOnce: (where: string) => ({
     note: (n: number, { count, memory, cores }: { count: number; memory: number; cores: number }) => {
       if (n === count) return `Default for ${where}’s ${number(memory)} GB and ${number(cores)} cores`
@@ -83,7 +83,7 @@ const setting = {
     mark: ({ count }: { count: number }) => `${number(count)} · ${where}`,
     value: (n: number, { count }: { count: number }) => (n === count ? `${number(n)}, ${where}’s default` : number(n)),
   }),
-  /** The load in the window's bar: this computer's, or the home's the window is on. */
+  /** The load in the window's bar: this computer's, or the workspace's the window is on. */
   loadTitle: (where: string) => `Show how hard ${where} works`,
   atLoginTitle: 'Open Althar at login, in the background',
   atLoginNote: 'Off, automations run only while Althar is open.',
@@ -128,6 +128,14 @@ const setting = {
   },
   /* Notifications. `where` is what of this computer keeps an app's count: the Dock; null where nothing is named. */
   badge: (where: string | null) => `Count them on ${where ?? 'the icon'}`,
+  /** Whether Windows shows Althar's notifications, where the kit's words are the Mac's: Windows says only when it turns one down. */
+  notifyWindows: {
+    denied: 'Windows turned down Althar’s last notification.',
+    unknown: 'Windows doesn’t say whether they’re on.',
+    openSettings: 'Open Settings',
+  },
+  /** Send a test didn't reach the system. */
+  testFailed: 'The test couldn’t be sent. Try again.',
   /* Appearance. */
   theme: 'Light or dark',
   themeLight: 'Light',
@@ -153,7 +161,7 @@ const setting = {
   /* What couldn't be kept. */
   failed: 'That couldn’t be kept. Try again.',
   agentToolsOff: 'This Althar doesn’t read your agents’ settings, so their MCP servers and skills aren’t listed.',
-  /** Why the servers or skills couldn't be read, as the runtime said it: a home's, by its name, or else your agents'. */
+  /** Why the servers or skills couldn't be read, as the runtime said it: a workspace's, by its name, or else your agents'. */
   serversUnread: (home: string | undefined, why: string) =>
     home === undefined
       ? `Your agents’ MCP servers couldn’t be read: ${why.replace(/\.$/, '')}.`
@@ -162,7 +170,7 @@ const setting = {
     home === undefined
       ? `Your skills couldn’t be read: ${why.replace(/\.$/, '')}.`
       : `${home}’s skills couldn’t be read: ${why.replace(/\.$/, '')}.`,
-  /** A home's finished tasks keep their commits there. */
+  /** A workspace's finished tasks keep their commits there. */
   keptOn: (home: string, n: number) =>
     plural(n, { one: `Its commit stays on its branch, on ${home}.`, other: `Its commits stay on its branch, on ${home}.` }),
   skillsOff: 'Skills aren’t set up in this copy of Althar, so each lead starts without them.',
@@ -194,7 +202,7 @@ export const general = {
     'editor-and-browser': 'Editor and browser',
     about: 'About Althar',
   },
-  /** The person's instructions for every project, where the window's home doesn't show them here. */
+  /** The person's instructions for every project, where the window's workspace doesn't show them here. */
   instructionsElsewhere: {
     title: (home: string) => `Your instructions for every project stay on ${home} for now`,
     /** `far` says that a window on another computer can't show them yet. */
@@ -230,7 +238,7 @@ export const general = {
     /** Under a preset kept to one project: that, then what the preset is. */
     keptToAbout: (project: string, about: string) => `Only in ${project}. ${about}`,
     name: 'Name',
-    workspace: 'Works in',
+    folder: 'Works in',
     checked: 'Checked by',
     end: 'Ends',
     shelf: 'Sits',
@@ -242,7 +250,7 @@ export const general = {
         : `Led by ${lead ?? 'the lead the coordinator picks'}, reviewed by ${reviewer}. Change them on a task, then save it again.`,
     onlyIn: (project: string) => `Only in ${project}`,
     onlyInNote: 'Kept to the project of the task it was saved from; off, it works in every project.',
-    workspaces: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
+    folders: { copy: 'A copy', worktree: 'A worktree', local: 'Local' },
     checks: { before: 'Before it ships', after: 'After it merges', none: 'Nobody' },
     ends: { project: 'As the project says', draft: 'Draft pull request', ready: 'Ready for review', none: 'Here' },
     shelves: { board: 'The board', scratch: 'Scratch' },
@@ -259,7 +267,7 @@ export const general = {
      * model as people know it (Claude Opus 5.5). `device` is this computer as the app names it (this Mac).
      */
     about: (input: {
-      readonly workspace: 'copy' | 'worktree' | 'local'
+      readonly folder: 'copy' | 'worktree' | 'local'
       readonly checked: 'before' | 'after' | 'none'
       readonly end: 'project' | 'none' | 'here' | 'ready' | 'draft'
       readonly device: string
@@ -269,7 +277,7 @@ export const general = {
       readonly reviewerEffort: string | null
     }) =>
       [
-        input.workspace === 'copy' ? 'a copy' : input.workspace === 'local' ? 'Local' : 'a worktree',
+        input.folder === 'copy' ? 'a copy' : input.folder === 'local' ? 'Local' : 'a worktree',
         input.checked === 'none' ? 'no review' : input.checked === 'after' ? 'reviewed after it merges' : 'reviewed before it ships',
         {
           project: 'ends as the project says',
@@ -303,7 +311,7 @@ export const general = {
   },
   /** Settings › Editor and browser. */
   editor: {
-    /** On another computer's home, whose files open here over SSH; `device` is this computer: this Mac. */
+    /** On another computer's workspace, whose files open here over SSH; `device` is this computer: this Mac. */
     onHome: (home: string, device: string) => ({
       none: `No editor here opens ${home}’s files`,
       noneLine: `${home}’s files open in VS Code, Cursor, Windsurf or Zed on ${device}, through the SSH this window reaches it by. Install one, and it shows here.`,

@@ -138,16 +138,16 @@ const project = (working: string) =>
     return { projectId: opened.projectId as ProjectId, coordinator }
   })
 
-/** The review task the project has, its thread and its read-only workspace. */
+/** The review task the project has, its thread and its read-only folder. */
 const reviewTask = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [task] = yield* sql<{ id: string; slug: string; title: string; state: string; threadId: string; request: string | null }>`
       SELECT k.id, k.slug, k.title, k.state, t.id AS thread_id, k.request FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
       WHERE k.project_id = ${projectId} ORDER BY k.created_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ access: string; state: string; path: string; branch: string; baseCommit: string | null }>`
-      SELECT access, state, path, branch, base_commit FROM workspaces WHERE task_id = ${task?.id ?? ''}`
-    return { task, workspace }
+    const [folder] = yield* sql<{ access: string; state: string; path: string; branch: string; baseCommit: string | null }>`
+      SELECT access, state, path, branch, base_commit FROM folders WHERE task_id = ${task?.id ?? ''}`
+    return { task, folder }
   })
 
 /** A pull request's link on the connected instance, as the person would paste it. */
@@ -238,9 +238,9 @@ describe('reviewing someone else’s pull request', () => {
           yield* callTool(coordinator, 'review_pull_request', { pull_request: '#1', lead: { agent: 'claude-code' } }),
           'Planned',
         )
-        const { task, workspace } = yield* reviewTask(projectId)
-        assert.deepInclude(workspace, { access: 'read', state: 'ready' })
-        assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
+        const { task, folder } = yield* reviewTask(projectId)
+        assert.deepInclude(folder, { access: 'read', state: 'ready' })
+        assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
         const summary = 'Keep the retry bounded.'
         const comment = { path: 'send.ts', line: 1, body: 'Cover the retry limit.' }
         assert.match(
@@ -280,8 +280,8 @@ describe('reviewing someone else’s pull request', () => {
     return Effect.gen(function* () {
       const { projectId, coordinator } = yield* project(at.working)
       assert.include(yield* callTool(coordinator, 'review_pull_request', { pull_request: '#1', lead: { agent: 'claude-code' } }), 'Planned')
-      const { workspace } = yield* reviewTask(projectId)
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
+      const { folder } = yield* reviewTask(projectId)
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
     }).pipe(Effect.provide(withQueries(host)))
   })
   it.live('starts a task on a read-only copy of its head, on no branch, runs nothing of it, and reads it offline from outside', () => {
@@ -305,21 +305,21 @@ describe('reviewing someone else’s pull request', () => {
       assert.match(started, /^Planned review-1-send-back-won-t-restart-a-dead-lead: its lead will review ninemate's pull request #1/)
       assert.include(started, 'It starts in 25 seconds unless the person holds or changes it')
       assert.include(started, 'It comes from outside the project, so its lead reads it with no network')
-      const { task, workspace } = yield* reviewTask(projectId)
+      const { task, folder } = yield* reviewTask(projectId)
       assert.strictEqual(task?.state, 'open')
       // A copy to read, at the head Althar fetched, detached: the person's repository has no new branch.
-      assert.deepInclude(workspace, { access: 'read', state: 'ready', branch: 'ninemate:ninemate/change-1' })
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', 'HEAD'), head)
-      assert.strictEqual(git(workspace?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+      assert.deepInclude(folder, { access: 'read', state: 'ready', branch: 'ninemate:ninemate/change-1' })
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', 'HEAD'), head)
+      assert.strictEqual(git(folder?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
       assert.strictEqual(git(at.working, 'branch', '--list'), branches)
-      assert.strictEqual(workspace?.baseCommit, git(at.working, 'rev-parse', 'main~1'))
+      assert.strictEqual(folder?.baseCommit, git(at.working, 'rev-parse', 'main~1'))
 
       // Its lead is on it, in the copy, in the agent's read-only mode, with its brief.
       const threadId = task?.threadId ?? ''
       yield* until(said(threadId), (all) => all.length > 0)
-      assert.isTrue(launches.some((launch) => launch.cwd === workspace?.path))
+      assert.isTrue(launches.some((launch) => launch.cwd === folder?.path))
       // Untrusted, as a reader: nothing of the repository's own settings, hooks or plugins loads, and offline, from outside.
-      assert.deepStrictEqual(launches.find((launch) => launch.cwd === workspace?.path)?.options, {
+      assert.deepStrictEqual(launches.find((launch) => launch.cwd === folder?.path)?.options, {
         web: false,
         untrusted: true,
         offline: true,
@@ -341,7 +341,7 @@ describe('reviewing someone else’s pull request', () => {
       assert.match(fetched ?? '', /^chosen=reject/)
       // And nothing ran: no install in the copy.
       assert.isFalse((yield* items(threadId)).some((item) => item.kind === 'setup'))
-      assert.isFalse(existsSync(join(workspace?.path ?? '', 'node_modules')))
+      assert.isFalse(existsSync(join(folder?.path ?? '', 'node_modules')))
 
       // Its view opens with the pull request, and says it is a review from outside.
       const snapshot = yield* Effect.orDie((yield* Queries).thread(threadId))
@@ -1211,7 +1211,7 @@ describe('reviewing someone else’s pull request', () => {
       const brief = agent.given[0]?.prompt ?? ''
       const base = /`git diff ([0-9a-f]{7,64})`/.exec(brief)?.[1] ?? assert.fail('no diff in its brief')
       const sql = yield* SqlClient.SqlClient
-      const [copy] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`
+      const [copy] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task[0]?.id ?? ''}`
       assert.deepStrictEqual(git(copy?.path ?? '', 'diff', '--name-only', base, 'HEAD').split('\n'), ['README.md', 'send.ts'])
       assert.deepInclude(card, { suggested: 'changes', verdict: 'changes', drafter: 'Fake claude-code' })
       assert.deepStrictEqual(
@@ -1231,7 +1231,7 @@ describe('reviewing someone else’s pull request', () => {
       )
       // What Althar does as a turn ends, done.
       yield* Effect.sleep('1 second')
-      assert.deepStrictEqual(yield* sql`SELECT branched_at FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`, [{ branchedAt: null }])
+      assert.deepStrictEqual(yield* sql`SELECT branched_at FROM folders WHERE task_id = ${task[0]?.id ?? ''}`, [{ branchedAt: null }])
       assert.strictEqual(branches(), before)
     }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
   })
@@ -1418,7 +1418,7 @@ describe('reviewing someone else’s pull request', () => {
       assert.include(yield* review(coordinator), "reviewed ninemate's pull request #1 already, and it's over")
       assert.lengthOf(yield* sql`SELECT id FROM tasks`, 1)
       assert.deepStrictEqual(yield* reviewTask(projectId), settled)
-      assert.isFalse(existsSync(`${first.workspace?.path ?? ''}-2`))
+      assert.isFalse(existsSync(`${first.folder?.path ?? ''}-2`))
       assert.strictEqual(launches.length, started)
 
       // Asked again in another request, it is a new review: a task, a copy and a lead of its own.
@@ -1427,8 +1427,8 @@ describe('reviewing someone else’s pull request', () => {
       const second = yield* reviewTask(projectId)
       assert.notStrictEqual(second.task?.id, first.task?.id)
       assert.deepInclude(second.task, { state: 'open' })
-      assert.deepInclude(second.workspace, { access: 'read', state: 'ready' })
-      assert.notStrictEqual(second.workspace?.path, first.workspace?.path)
+      assert.deepInclude(second.folder, { access: 'read', state: 'ready' })
+      assert.notStrictEqual(second.folder?.path, first.folder?.path)
       // While that one is open, asking again is it.
       assert.include(yield* review({ ...coordinator, sessionId: 'coordinator-session-3' }), 'already reviews')
       assert.lengthOf(yield* sql`SELECT id FROM tasks`, 2)
@@ -1600,25 +1600,25 @@ describe('reviewing someone else’s pull request', () => {
       process.env.GIT_CONFIG_GLOBAL = own
       const { projectId, coordinator } = yield* project(at.working)
       yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
-      const { task, workspace } = yield* reviewTask(projectId)
-      const copy = workspace?.path ?? ''
-      assert.deepInclude(workspace, { access: 'read', state: 'ready' })
+      const { task, folder } = yield* reviewTask(projectId)
+      const copy = folder?.path ?? ''
+      assert.deepInclude(folder, { access: 'read', state: 'ready' })
       // Its own repository, not a worktree of the person's, holding the head and where its change starts as refs of its own.
       assert.isTrue(statSync(join(copy, '.git')).isDirectory())
       assert.notInclude(git(at.working, 'worktree', 'list', '--porcelain'), copy)
       assert.strictEqual(git(copy, 'rev-parse', 'HEAD', 'refs/althar/review/head'), `${head}\n${head}`)
-      assert.strictEqual(git(copy, 'rev-parse', 'refs/althar/review/base'), workspace?.baseCommit)
+      assert.strictEqual(git(copy, 'rev-parse', 'refs/althar/review/base'), folder?.baseCommit)
       assert.strictEqual(readFileSync(join(copy, 'send.ts'), 'utf8'), 'export const sendBack = () => 1\n')
       // Checked out, and read by Althar's own git, its status and diff included, no driver ran: git there sees none.
       const later = new Date(Date.now() + 10_000)
       for (const file of ['README.md', 'send.ts']) utimesSync(join(copy, file), later, later)
       assert.strictEqual(yield* althar(copy, 'status', '--porcelain'), '')
-      yield* althar(copy, 'diff', `${workspace?.baseCommit ?? ''}`)
+      yield* althar(copy, 'diff', `${folder?.baseCommit ?? ''}`)
       assert.notStrictEqual((yield* gitOutcome(copy, 'config', '--get', 'filter.own.smudge')).code, 0)
       assert.notStrictEqual((yield* gitOutcome(copy, 'config', '--get', 'filter.repo.smudge')).code, 0)
       // Nor does its lead's: with the person's own git it would run.
       const leads = (env: Readonly<Record<string, string>>) =>
-        execFileSync('git', ['diff', workspace?.baseCommit ?? '', '--', 'send.ts'], { cwd: copy, env: { ...process.env, ...env } })
+        execFileSync('git', ['diff', folder?.baseCommit ?? '', '--', 'send.ts'], { cwd: copy, env: { ...process.env, ...env } })
       leads({ ...withoutSignIns(marks), ...readingUntrusted })
       assert.deepStrictEqual(readdirSync(marks), [])
       // A comment is placed against the change as the copy shows it.
@@ -1650,18 +1650,18 @@ describe('reviewing someone else’s pull request', () => {
     return Effect.gen(function* () {
       const { projectId, coordinator } = yield* project(at.working)
       yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
-      const { task, workspace } = yield* reviewTask(projectId)
-      const copy = workspace?.path ?? ''
+      const { task, folder } = yield* reviewTask(projectId)
+      const copy = folder?.path ?? ''
       const tasks = yield* Tasks
       yield* tasks.abandon({ envelope: yield* Runtime.envelope('task.abandon', {}), taskId: task?.id ?? '' })
       removeTreeSync(copy)
       yield* tasks.reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: task?.id ?? '' })
       assert.strictEqual((yield* reviewTask(projectId)).task?.state, 'open')
       // The pull request's code, as the lead read it, in a copy of its own again; where its change starts, kept for comparing.
-      assert.notStrictEqual(workspace?.baseCommit, head)
+      assert.notStrictEqual(folder?.baseCommit, head)
       assert.strictEqual(git(copy, 'rev-parse', 'HEAD'), head)
       assert.strictEqual(git(copy, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
-      assert.strictEqual(git(copy, 'rev-parse', 'refs/althar/review/base'), workspace?.baseCommit)
+      assert.strictEqual(git(copy, 'rev-parse', 'refs/althar/review/base'), folder?.baseCommit)
       assert.strictEqual(readFileSync(join(copy, 'send.ts'), 'utf8'), 'export const sendBack = () => 1\n')
       assert.isTrue(statSync(join(copy, '.git')).isDirectory())
       // Nothing a plain task's worktree is given: no scratch folder, no setup.
@@ -1689,13 +1689,13 @@ describe('reviewing someone else’s pull request', () => {
       const made = yield* Effect.gen(function* () {
         const { projectId, coordinator } = yield* project(at.working)
         yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
-        const { task, workspace } = yield* reviewTask(projectId)
+        const { task, folder } = yield* reviewTask(projectId)
         const sql = yield* SqlClient.SqlClient
-        yield* sql`UPDATE workspaces SET state = 'preparing', base_commit = NULL WHERE task_id = ${task?.id ?? ''}`
-        return { projectId, starts: workspace?.baseCommit ?? null }
+        yield* sql`UPDATE folders SET state = 'preparing', base_commit = NULL WHERE task_id = ${task?.id ?? ''}`
+        return { projectId, starts: folder?.baseCommit ?? null }
       }).pipe(Effect.provide(withQueries(github, database)))
-      const { workspace } = yield* reviewTask(made.projectId).pipe(Effect.provide(withQueries(github, database)))
-      assert.deepInclude(workspace, { state: 'ready', baseCommit: made.starts })
+      const { folder } = yield* reviewTask(made.projectId).pipe(Effect.provide(withQueries(github, database)))
+      assert.deepInclude(folder, { state: 'ready', baseCommit: made.starts })
       assert.notStrictEqual(made.starts, head)
     })
   })
@@ -2096,11 +2096,11 @@ describe('a review’s plan', () => {
         lead: { agent: 'claude-code', reason: 'Strong at reading.' },
       })
       assert.include(said, 'It starts in 25 seconds unless the person holds or changes it')
-      const { task, workspace } = yield* reviewTask(projectId)
+      const { task, folder } = yield* reviewTask(projectId)
       const taskId = task?.id ?? ''
       const threadId = task?.threadId ?? ''
       // Its copy is ready to read; its lead waits for the plan.
-      assert.deepInclude(workspace, { access: 'read', state: 'ready' })
+      assert.deepInclude(folder, { access: 'read', state: 'ready' })
       const queries = yield* Queries
       const card = yield* Effect.orDie(queries.card(taskId))
       assert.strictEqual(card.phase, 'planned')

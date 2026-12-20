@@ -99,8 +99,8 @@ describe('a file or folder on a message, as the window shows it', () => {
         { id: 'input_1:2', name: 'logs', kind: 'folder', mediaType: null, bytes: 3, entries: 1, path: '/t/logs' },
       ]),
     ).toEqual([
-      { id: 'input_1:1:0', kind: 'file', name: 'spec.pdf', meta: '1.2 MB' },
-      { id: 'input_1:2:1', kind: 'folder', name: 'logs', meta: '1 file · 3 B' },
+      { id: 'input_1:1:0', kind: 'file', name: 'spec.pdf', meta: '1.2 MB', opens: true },
+      { id: 'input_1:2:1', kind: 'folder', name: 'logs', meta: '1 file · 3 B', opens: false },
     ])
   })
 })

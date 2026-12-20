@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs'
-import { cp, lstat, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 
 import { workerName, workerNameOf } from '@althar/contracts'
@@ -15,6 +14,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolderAt } from '../worktrees/coordinatorFolder'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { Instance } from '../../store/instance/instance'
+import { clonePackages, copyInto } from './fromCheckout'
 import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -53,7 +53,7 @@ import type { WorkerSetupCommands } from '@althar/worker-protocol/agent-runs'
  * nothing of someone else's code runs there. Nor in an aside's, on Scratch
  * (docs/decisions/tasks.md, "Asides"): an aside never installs or builds,
  * and is set up only once it is made a task.
- * It runs once per worktree: how it went is kept on the workspace, so a lead
+ * It runs once per worktree: how it went is kept on the folder, so a lead
  * that resumes doesn't set it up again, and a worktree made again (a reopened
  * task's whose folder went) is. It runs in the person's login shell, so it
  * finds their tools as their terminal would, as Althar's own process (purpose
@@ -65,11 +65,11 @@ import type { WorkerSetupCommands } from '@althar/worker-protocol/agent-runs'
  * The lead can have it run again, as it ran then, with install_dependencies:
  * where its sandbox refuses an install (a lock in `.git`, the package
  * manager's cache), or something it changed needs installing. Only the setup
- * runs, never a command the lead names, and it is kept on the workspace as
+ * runs, never a command the lead names, and it is kept on the folder as
  * the first was.
  */
 
-/** How a worktree's setup went, as its workspace keeps it. */
+/** How a worktree's setup went, as its folder keeps it. */
 export interface SetUp {
   /** When it ended. */
   readonly at: string
@@ -102,75 +102,6 @@ export const copyablePath = (path: string): string | null => {
   const parts = tidy.split('/')
   return parts.includes('..') || parts[0] === '.git' ? null : tidy
 }
-
-/**
- * Where a path in the worktree stands for a copy: `out` where a folder on
- * the way to it, or it, is a symbolic link, which a commit can make point
- * anywhere; `there` where the worktree has it already, which is never
- * copied over, nor copied into, as a folder could hold such a link; `new`
- * where the copy makes it, in real folders of the worktree.
- */
-const placeOf = async (worktree: string, path: string): Promise<'out' | 'there' | 'new'> => {
-  const root = await realpath(worktree).catch(() => null)
-  if (root === null) return 'out'
-  let at = root
-  for (const part of path.split('/')) {
-    at = join(at, part)
-    const found = await lstat(at).catch(() => null)
-    if (found === null) return 'new'
-    if (found.isSymbolicLink()) return 'out'
-  }
-  return 'there'
-}
-
-/**
- * Copies what a setup names from the person's checkout into a worktree:
- * each that is there and stays inside the checkout, never over or into
- * what the worktree has, nor through a link out of it. It says, a line each, what it
- * copied and what it couldn't, and gives those it couldn't, which fail the
- * setup (ADR-080).
- */
-export const copyInto = (checkout: string | null, worktree: string, paths: ReadonlyArray<string>) =>
-  Effect.promise(async () => {
-    const said: Array<string> = []
-    const missing: Array<string> = []
-    const missed = (path: string, why: string) => {
-      said.push(why)
-      missing.push(path)
-    }
-    const root = checkout === null ? null : await realpath(checkout).catch(() => null)
-    for (const path of paths) {
-      if (root === null) {
-        missed(path, `Not copied, with no checkout of the repository on this computer: ${path}`)
-        continue
-      }
-      const from = await realpath(join(root, path)).catch(() => null)
-      if (from === null) {
-        missed(path, `Not in the checkout: ${path}`)
-        continue
-      }
-      if (from !== root && !from.startsWith(`${root}${sep}`)) {
-        missed(path, `Not copied, as it leads outside the checkout: ${path}`)
-        continue
-      }
-      const place = await placeOf(worktree, path)
-      if (place === 'out') {
-        missed(path, `Not copied, as it leads outside the task's folder: ${path}`)
-        continue
-      }
-      if (place === 'there') {
-        said.push(`Already there: ${path}`)
-        continue
-      }
-      const copied = await cp(from, join(worktree, path), { recursive: true, force: false, errorOnExist: true }).then(
-        () => true,
-        () => false,
-      )
-      if (copied) said.push(`Copied ${path}`)
-      else missed(path, `Couldn't copy ${path}`)
-    }
-    return { said, missing }
-  })
 
 /** A setup failed: something ran, and didn't end with 0, or a file it copies couldn't be. */
 export const failedSetUp = (setUp: SetUp) => setUp.command !== null && (setUp.code !== 0 || (setUp.missing?.length ?? 0) > 0)
@@ -357,12 +288,15 @@ export const runLine = (input: {
     }),
   )
 
-/** What a setup's item in the thread says: the repository, what runs, and how it ended. */
+/** What a setup's item in the thread says: the repository, what runs, what it took from the checkout, and how it ended. */
 interface Shown {
   readonly repository: string
   readonly command: string
   readonly kept: boolean
   readonly startedAt: string
+  /** What it cloned from the person's checkout before it ran, and what it copied byte by byte; absent for none. */
+  readonly cloned?: ReadonlyArray<string>
+  readonly copied?: ReadonlyArray<string>
   readonly ended: {
     readonly at: string
     readonly code: number | null
@@ -385,12 +319,14 @@ interface Unset {
   readonly kept: string | null
   /** The setup a lead recorded for its repository, as its column keeps it. */
   readonly recorded: string | null
-  /** The person's checkout of it on this computer, which a recorded setup copies from. */
+  /** The person's checkout of it on this computer, which a recorded setup copies from and its installed packages are cloned from. */
   readonly checkout: string | null
 }
 
 interface WorkerSetupPlan {
   readonly spec?: WorkerSetupCommands
+  /** What undoes what it starts outside the folder, run on the worker just before the folder goes (ADR-023): none where none is recorded. */
+  readonly teardown?: WorkerSetupCommands
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
 }
 
@@ -423,7 +359,7 @@ export class Setups extends Context.Service<
     ready(taskId: string): Effect.Effect<void>
     /** What the task's lead is told of how its worktrees were set up; null where nothing ran. */
     told(taskId: string): Effect.Effect<string | null>
-    workerPlan(taskId: string, workspaceId: string): Effect.Effect<WorkerSetupPlan | undefined, unknown>
+    workerPlan(taskId: string, folderId: string): Effect.Effect<WorkerSetupPlan | undefined, unknown>
   }
 >()('@althar/runtime/Setups') {
   static readonly layer: Layer.Layer<Setups, never, Store | ToolServer | Questions> = Layer.effect(
@@ -453,19 +389,19 @@ export class Setups extends Context.Service<
         }),
       ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not close the setups of an earlier launch', cause)))
 
-      /** Keeps how a worktree's setup went on its workspace, as a fact of its own. */
+      /** Keeps how a worktree's setup went on its folder, as a fact of its own. */
       const kept = (unset: Unset, setUp: SetUp) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              const revision = yield* change('workspaces', unset.id, { setup: JSON.stringify(setUp) })
+              const revision = yield* change('folders', unset.id, { setup: JSON.stringify(setUp) })
               yield* fact({
                 projectId: unset.projectId,
-                aggregateType: 'workspace',
+                aggregateType: 'folder',
                 aggregateId: unset.id,
                 revision,
-                type: 'workspace.set_up',
+                type: 'folder.set_up',
                 payload: { command: setUp.command, code: setUp.code, timedOut: setUp.timedOut },
                 actorId: instance.systemId,
               })
@@ -507,8 +443,26 @@ export class Setups extends Context.Service<
             ended: null,
           }
           const item = yield* addItem({ projectId: unset.projectId, threadId: unset.threadId }, 'setup', shown)
-          const { said: copies, missing } =
-            recorded === null ? { said: [], missing: [] } : yield* copyInto(unset.checkout, unset.worktree, recorded.copy)
+          const files =
+            recorded === null
+              ? { said: [], cloned: [], copied: [], missing: [] }
+              : yield* copyInto(unset.checkout, unset.worktree, recorded.copy)
+          const { missing } = files
+          // Before what installs, the checkout's packages where its lockfile is the same, for the install to find and check:
+          // the lockfile's install, or a recorded setup's commands. Not a line kept for runs, which skips its install where
+          // `node_modules` is there, so nothing would check them.
+          const packages = (recorded === null ? unset.kept === null : recorded.commands.length > 0)
+            ? yield* clonePackages(unset.checkout, unset.worktree, folder)
+            : { said: [], cloned: [] }
+          const copies = [...files.said, ...packages.said]
+          // The thread says what it cloned and copied as soon as it has, before the install, so a slow one says why.
+          const cloned = [...files.cloned, ...packages.cloned]
+          const taken: Shown = {
+            ...shown,
+            ...(cloned.length === 0 ? {} : { cloned }),
+            ...(files.copied.length === 0 ? {} : { copied: files.copied }),
+          }
+          if (cloned.length > 0 || files.copied.length > 0) yield* updateItem(unset.projectId, item, 'setup', taken)
           const { printed: output, ...ran } =
             recorded !== null && recorded.commands.length === 0
               ? { code: 0, timedOut: false, last: null, printed: '' }
@@ -526,7 +480,7 @@ export class Setups extends Context.Service<
           const done: SetUp = { at: yield* timestamp, command, ...ran, last, ...(missing.length === 0 ? {} : { missing }) }
           if (record) yield* kept(unset, done)
           yield* updateItem(unset.projectId, item, 'setup', {
-            ...shown,
+            ...taken,
             ended: {
               at: done.at,
               code: done.code,
@@ -545,9 +499,9 @@ export class Setups extends Context.Service<
        */
       const locks = makeKeyedLock()
       const locked = locks.withLock
-      const settle = (workspaceId: string) =>
+      const settle = (folderId: string) =>
         locked(
-          workspaceId,
+          folderId,
           provide(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
@@ -556,12 +510,12 @@ export class Setups extends Context.Service<
                   SELECT w.id, w.project_id, t.id AS thread_id, w.path AS worktree, b.folder AS within, b.display_name AS name,
                     b.run_setup AS kept, b.recorded_setup AS recorded,
                     (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ${instance.deviceId}) AS checkout
-                  FROM workspaces w
+                  FROM folders w
                   JOIN repository_bindings b ON b.id = w.binding_id
                   JOIN tasks k ON k.id = w.task_id AND (k.state <> 'abandoned' OR w.cleaned_at IS NOT NULL)
                   JOIN projects p ON p.id = w.project_id AND p.archived_at IS NULL
                   JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
-                  WHERE w.id = ${workspaceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL`
+                  WHERE w.id = ${folderId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL`
               if (unset !== undefined) yield* setUp(unset)
             }),
           ),
@@ -575,12 +529,12 @@ export class Setups extends Context.Service<
             // An aside's copy, on Scratch, is never set up (docs/decisions/tasks.md, "Asides"): it never installs, builds or runs
             // the setup before it answers, nor after. Made a task, by the person or its lead's work, it is set up as any task's.
             const unset = yield* sql<{ id: string }>`
-              SELECT w.id FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+              SELECT w.id FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
               WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL
                 AND coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch'
               ORDER BY b.created_at, b.rowid`
             // Each in a fiber of Althar's own, side by side: a lead that stops waiting doesn't stop its worktree's setup.
-            const fibers = yield* Effect.forEach(unset, (workspace) => Effect.forkIn(settle(workspace.id), setupsScope))
+            const fibers = yield* Effect.forEach(unset, (folder) => Effect.forkIn(settle(folder.id), setupsScope))
             yield* Effect.forEach(fibers, Fiber.await, { discard: true })
           }),
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not set up a task’s worktrees', cause)))
@@ -599,7 +553,7 @@ export class Setups extends Context.Service<
             }>`
               SELECT b.display_name AS name, w.project_id, w.setup, b.recorded_setup AS recorded, b.worker_setup AS worker,
                 (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ${instance.deviceId}) AS checkout
-              FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+              FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
               WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL
                 AND w.setup IS NOT NULL
               ORDER BY b.created_at, b.rowid`
@@ -635,7 +589,7 @@ export class Setups extends Context.Service<
               b.run_setup AS kept, b.recorded_setup AS recorded, b.worker_setup AS worker, b.slug AS binding_slug, b.id AS binding_id,
               (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ${instance.deviceId}) AS checkout,
               w.kind IS 'checkout' AS local
-            FROM workspaces w
+            FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.access = 'write'
@@ -722,7 +676,7 @@ export class Setups extends Context.Service<
 
       /**
        * Keeps a repository's setup for its workers, as a lead recorded it on one (ADR-103): every worker runs it in place of
-       * the repository's own. The person's own setup on the home is never touched by it.
+       * the repository's own. The person's own setup on the workspace is never touched by it.
        */
       const recordForWorkers = (projectId: ProjectId, bindingId: string, name: string, recorded: Recorded, actorId: ActorId) =>
         Effect.gen(function* () {
@@ -869,13 +823,13 @@ export class Setups extends Context.Service<
             }
             // What it says of the teardown, where there is one: it runs as this task's folder goes too.
             const undone = teardown.length === 0 ? '' : TEARDOWN_KEPT
-            // On a worker: kept as the project's setup for its workers, replayed on every one, the home's left as it is.
+            // On a worker: kept as the project's setup for its workers, replayed on every one, the workspace's left as it is.
             const onWorker = yield* provide(taskWorker(taskId))
             if (onWorker !== null) {
               yield* provide(recordForWorkers(one.projectId, one.bindingId, one.name, { ...recorded, copy: [] }, instance.systemId))
               return commands.length === 0
                 ? `Recorded that ${one.name} needs nothing more set up on a worker.${teardown.length === 0 ? '' : ` ${WORKER_TEARDOWN_KEPT}`}`
-                : `Recorded ${one.name}'s setup for workers: every worker runs it before a later task's lead starts there. The setup on the home stays as it was.${teardown.length === 0 ? '' : ` ${WORKER_TEARDOWN_KEPT}`}${copy.length === 0 ? '' : ' Files to copy aren’t taken to a worker: record them on the home.'}`
+                : `Recorded ${one.name}'s setup for workers: every worker runs it before a later task's lead starts there. The setup on the workspace stays as it was.${teardown.length === 0 ? '' : ` ${WORKER_TEARDOWN_KEPT}`}${copy.length === 0 ? '' : ' Files to copy aren’t taken to a worker: record them on the workspace.'}`
             }
             // What the person edited is theirs: Althar asks them, and it is replaced only once they answer that it may be.
             const before = recordedOf(one.recorded)
@@ -917,23 +871,29 @@ export class Setups extends Context.Service<
         begin: (taskId) => Effect.asVoid(Effect.forkIn(ready(taskId), setupsScope)),
         ready,
         told,
-        workerPlan: (taskId, workspaceId) =>
+        workerPlan: (taskId, folderId) =>
           provide(
             Effect.gen(function* () {
-              const workspaces = yield* againOf(taskId, undefined)
-              const workspace = workspaces.find((one) => one.id === workspaceId)
-              if (workspace === undefined) return
+              const folders = yield* againOf(taskId, undefined)
+              const folder = folders.find((one) => one.id === folderId)
+              if (folder === undefined) return
               // On a worker, what a lead recorded on one, where one did; else the repository's own.
-              const recorded = recordedOf(workspace.worker ?? null) ?? recordedOf(workspace.recorded)
-              const folder = workspace.within === null ? workspace.worktree : join(workspace.worktree, workspace.within)
-              const found = workspace.kept ?? installIn(folder, workspace.worktree)
+              const recorded = recordedOf(folder.worker ?? null) ?? recordedOf(folder.recorded)
+              const inside = folder.within === null ? folder.worktree : join(folder.worktree, folder.within)
+              const found = folder.kept ?? installIn(inside, folder.worktree)
               const setupPlan = recorded ?? (found === null ? undefined : { commands: [found], copy: [] })
-              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0)) return
+              const directory = (folder.within ?? '').split(sep).join('/')
+              // Its teardown goes with it, as recorded now: the worker keeps the latest it is sent.
+              const undo = recorded?.teardown ?? []
+              const teardown = undo.length === 0 ? {} : { teardown: { commands: undo, directory } }
+              if (setupPlan === undefined || (setupPlan.commands.length === 0 && setupPlan.copy.length === 0))
+                return undo.length === 0 ? undefined : { ...teardown, record: () => Effect.void }
               const { commands, copy: missing } = setupPlan
               const command = shownOf(setupPlan)
               const startedAt = yield* timestamp
               return {
-                ...(commands.length === 0 ? {} : { spec: { commands, directory: (workspace.within ?? '').split(sep).join('/') } }),
+                ...(commands.length === 0 ? {} : { spec: { commands, directory } }),
+                ...teardown,
                 record: (result) =>
                   provide(
                     Effect.gen(function* () {
@@ -941,11 +901,11 @@ export class Setups extends Context.Service<
                       const at = yield* timestamp
                       const info = missing.length === 0 ? {} : { missing }
                       const setup: SetUp = { at, command, code: result?.code ?? null, timedOut: result?.timedOut ?? false, last, ...info }
-                      yield* kept(workspace, setup)
-                      yield* addItem({ projectId: workspace.projectId, threadId: workspace.threadId }, 'setup', {
-                        repository: workspace.name,
+                      yield* kept(folder, setup)
+                      yield* addItem({ projectId: folder.projectId, threadId: folder.threadId }, 'setup', {
+                        repository: folder.name,
                         command,
-                        kept: recorded === null && workspace.kept !== null,
+                        kept: recorded === null && folder.kept !== null,
                         startedAt,
                         ended: { at, code: setup.code, timedOut: setup.timedOut, stopped: false, last, ...info },
                       } satisfies Shown)
@@ -1037,7 +997,7 @@ const toldOnWorker = ({
   readonly name: string
 }): ReadonlyArray<string> => {
   const fix = `Install what it lacks into your own folders there (~/.local/bin, ~/.bun, ~/.cargo, or where a tool's own installer puts it, with no root), and ask the person before running anything as root on ${worker}: Althar asks them for you as you run it.`
-  const keep = `Then record what worked with record_setup: it's kept as ${several ? `${name}'s` : "the repository's"} setup for workers, which every worker runs before a later task's lead starts there; the setup on the home stays as it is.`
+  const keep = `Then record what worked with record_setup: it's kept as ${several ? `${name}'s` : "the repository's"} setup for workers, which every worker runs before a later task's lead starts there; the setup on the workspace stays as it is.`
   if (setUp.command === null) return [`No setup ran in ${where}. Get it ready to work in before anything else. ${fix} ${keep}`]
   if (!failedSetUp(setUp))
     return [`When ${where} was made, it was set up with ${how}, and that went through: what it installs is there, so don't run it again.`]

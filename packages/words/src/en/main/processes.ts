@@ -59,11 +59,19 @@ const dictation = {
   nothing: 'Nothing to write down.',
 }
 
-/** The process that connects a window to a home on another computer. */
+/** The process that connects a window to a workspace on another computer. */
 const connection = {
   noStatus: 'The host did not answer its status check.',
-  closed: 'The home connection closed. Check the host and reconnect.',
-  invalid: 'This saved home connection is invalid. Check its settings and connect again.',
+  closed: 'The workspace connection closed. Check the host and reconnect.',
+  invalid: 'This saved workspace connection is invalid. Check its settings and connect again.',
+  /** A workspace in a WSL distro on this PC; `distro` is its name. */
+  wsl: {
+    missing: (distro: string) => `${distro} isn’t in WSL on this PC any more. If you renamed it, connect it again by its new name.`,
+    notInstalled: 'WSL isn’t installed or turned on on this PC. Run wsl --install in a terminal, restart, and try again.',
+    wontStart: (distro: string) => `WSL couldn’t start ${distro}. Open it in a terminal to see why, then reconnect.`,
+    silent: (distro: string) =>
+      `althar-host in ${distro} didn’t answer. Open ${distro} in a terminal and run systemctl --user status althar-host.`,
+  },
 }
 
 /** Settings › Computers, reaching this computer from anywhere. */
@@ -77,18 +85,18 @@ const relay = {
   keysPaused: 'New relay keys are paused for a while at Althar Cloud. It keeps trying, and goes on by itself.',
 }
 
-/** Letting phones in to This Mac's home. */
+/** Letting phones in to This Mac's workspace. */
 const phones = {
   portTaken: (port: number) =>
     `Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`,
 }
 
-/** The home's workers. */
+/** The workspace's workers. */
 const workers = {
-  transportNotLoaded: 'Could not load the home’s worker transport.',
-  notReady: 'The home isn’t ready yet. Try again in a moment.',
-  noneYet: 'This home has no workers yet.',
-  takesNone: 'This home takes no workers.',
+  transportNotLoaded: 'Could not load the workspace’s worker transport.',
+  notReady: 'The workspace isn’t ready yet. Try again in a moment.',
+  noneYet: 'This workspace has no workers yet.',
+  takesNone: 'This workspace takes no workers.',
 }
 
 /** The keychain, as the process that does the work asks it. */

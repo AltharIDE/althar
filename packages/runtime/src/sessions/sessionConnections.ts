@@ -74,7 +74,7 @@ import type { InstallFailed } from '../agents/installs/installs'
 import { taskWorker, type WorkerExecution } from '../store/plans/workerExecution'
 import { WorkerTaken } from '../store/plans/workerWait'
 import { workerSkillFiles } from '../agents/tools/workerSkills'
-import { workerStdioMcp } from '../agents/tools/workerMcp'
+import { type LeftOut, workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
 import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
@@ -472,23 +472,25 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const taskOn = thread.role === 'coordinator' ? null : yield* taskWorker(thread.taskId)
       // The worker as it is now, with what its own check found: whether its agents' sandbox starts there, and its tools.
       const placedOn = taskOn === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === taskOn)
-      // A task's reviewer reads its work where the work is, on its worker; where it can't there, on the home, saying why.
-      const reviewsHome =
+      // A task's reviewer reads its work where the work is, on its worker; where it can't there, on the workspace, saying why.
+      const reviewsWorkspace =
         thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
           ? undefined
           : runtimeConfig.workers?.openReviewer === undefined
-            ? 'This home can’t start a reviewer on a worker.'
+            ? 'This workspace can’t start a reviewer on a worker.'
             : thread.leads?.length !== 1
-              ? 'A task of several repositories is reviewed on the home.'
+              ? 'A task of several repositories is reviewed on the workspace.'
               : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
       const selectedWorker =
-        thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsHome === undefined) ? taskOn : null
-      if (taskOn !== null && reviewsHome !== undefined)
+        thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsWorkspace === undefined)
+          ? taskOn
+          : null
+      if (taskOn !== null && reviewsWorkspace !== undefined)
         yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
           source: 'runtime',
           severity: 'info',
-          title: `Reviewing on the home, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
-          description: reviewsHome,
+          title: `Reviewing on the workspace, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
+          description: reviewsWorkspace,
         })
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
@@ -740,7 +742,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let held: RequestContext = hold === undefined ? requestContext : { ...requestContext, sandbox: hold }
       // Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
       let remote: WorkerExecution | undefined
-      /** What the thread was last told kept the worker's work from coming home before a tool: said once until it does. */
+      /** What the thread was last told kept the worker's work from coming back before a tool: said once until it does. */
       let unsynced: string | undefined
       const noticeServices = yield* Effect.context<Effect.Services<ReturnType<typeof addItem>>>()
       const tools = yield* toolServer.grant(
@@ -751,14 +753,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           sessionId,
           taskId: thread.role === 'coordinator' ? null : thread.taskId,
         },
-        // A reviewer's copy is its own: nothing of the task's work comes home before its tools.
+        // A reviewer's copy is its own: nothing of the task's work comes back before its tools.
         selectedWorker === null || thread.role === 'reviewer'
           ? undefined
           : Effect.suspend(() =>
               remote === undefined
                 ? Effect.fail(new ToolRefused({ message: 'The worker is disconnected.' }))
-                : // Its work brought home before each tool, so the tool acts on it. Where it can't be, the tool still runs, on
-                  // the home's copy as its last checkpoint left it, and the thread says why, once: a sync that fails never
+                : // Its work brought back before each tool, so the tool acts on it. Where it can't be, the tool still runs, on
+                  // the workspace's copy as its last checkpoint left it, and the thread says why, once: a sync that fails never
                   // leaves the lead's tools refused.
                   remote.checkpoint.pipe(
                     Effect.tap(() =>
@@ -774,8 +776,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                             yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
                               source: 'runtime',
                               severity: 'warning',
-                              title: `The home’s copy of this task may be behind ${placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)}.`,
-                              description: `${error.message} Althar’s tools act on the home’s copy as its last checkpoint left it.`,
+                              title: `The workspace’s copy of this task may be behind ${placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)}.`,
+                              description: `${error.message} Althar’s tools act on the workspace’s copy as its last checkpoint left it.`,
                             }).pipe(Effect.provideContext(noticeServices), Effect.ignore)
                           }),
                     ),
@@ -813,7 +815,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
           let agentCwd = cwdOf(thread)
-          let homeWorktree: string | undefined
+          let workspaceWorktree: string | undefined
           if (selectedWorker !== null) {
             const refuse = (reason: string) => new AgentStartFailed({ command: definition.name, reason })
             const platform = runtimeConfig.workers
@@ -844,7 +846,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             const [copy] = thread.repositories
             if (thread.role === 'reviewer') {
               if (platform.openReviewer === undefined || lead === undefined || copy === undefined)
-                return yield* refuse('This home can’t start a reviewer on a worker.')
+                return yield* refuse('This workspace can’t start a reviewer on a worker.')
               // Beside the task's folder there, opened as its lead's start opens it, in a copy of what this round reads.
               const opening = yield* workerOpeningOf({
                 setups,
@@ -858,21 +860,22 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               remote = yield* platform.openReviewer({
                 workerId: selectedWorker,
                 projectId: thread.projectId,
-                workspaceId: opening.workspaceId,
+                folderId: opening.folderId,
                 providerId: definition.id,
                 worktree: lead.worktree,
                 toolPort: toolServer.port,
                 copy: copy.worktree,
                 directory,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
               if (remote.joined !== true) yield* opening.record(remote)
-              homeWorktree = copy.worktree
+              workspaceWorktree = copy.worktree
               agentCwd = posix.join(remote.path, directory)
             } else if (thread.helper !== undefined) {
-              if (platform.openHelper === undefined) return yield* refuse('This home can’t start helpers on a worker.')
+              if (platform.openHelper === undefined) return yield* refuse('This workspace can’t start helpers on a worker.')
               const directory = relative(thread.worktree, agentCwd).split(sep).join('/')
               remote = yield* platform.openHelper({
                 workerId: selectedWorker,
@@ -884,7 +887,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 directory,
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
-              homeWorktree = thread.worktree
+              workspaceWorktree = thread.worktree
               agentCwd = posix.join(remote.path, directory)
             } else {
               const opening = yield* workerOpeningOf({
@@ -899,22 +902,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,
-                workspaceId: opening.workspaceId,
+                folderId: opening.folderId,
                 providerId: definition.id,
                 worktree: thread.worktree,
                 toolPort: toolServer.port,
                 ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
                 ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
               // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
               if (remote.joined !== true) yield* opening.record(remote)
-              homeWorktree = root
+              workspaceWorktree = root
               agentCwd = posix.join(remote.path, ...relative(root, agentCwd).split(sep))
             }
           }
           const activeWorker = remote
-          const localRoot = homeWorktree
+          const localRoot = workspaceWorktree
           const connection = yield* connect({
             transport: activeWorker?.transport ?? transport,
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
@@ -953,24 +957,26 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             connection.info.mcp.http,
             !(thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'),
           ).pipe(Effect.provideService(RuntimeConfig, runtimeConfig), Effect.provideService(SqlClient.SqlClient, sessionsSql))
-          const unavailableMcp: string[] = []
+          const unavailableMcp: LeftOut[] = []
           if (configured.length > 0) {
             yield* reach('servers', { total: configured.length })
           }
+          // Where the worker has the programs they start, as its check last said; read once, as the session starts.
+          const programs = selectedWorker === null ? undefined : runtimeConfig.workers?.serverPrograms?.(selectedWorker)
           const persons =
             activeWorker === undefined
               ? configured
               : (yield* Effect.forEach(configured, (server) =>
                   Effect.gen(function* () {
                     if (server.type === 'stdio') {
-                      const command = workerStdioMcp(server, activeWorker.localMcp)
-                      if (command !== null) return [command]
-                      unavailableMcp.push(server.name)
+                      const given = workerStdioMcp(server, activeWorker.localMcp, programs)
+                      if ('server' in given) return [given.server]
+                      unavailableMcp.push(given.left)
                       return []
                     }
                     const mounted = yield* toolServer.mountWorkerServer(server, activeWorker.toolPort)
                     if (mounted === null) {
-                      unavailableMcp.push(server.name)
+                      unavailableMcp.push({ name: server.name, why: 'unreachable' })
                       return []
                     }
                     yield* Scope.addFinalizer(scope, mounted.revoke)
@@ -979,7 +985,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 )).flat()
           const localTools = tools.server
           if (activeWorker !== undefined && localTools.type !== 'http')
-            return yield* new AgentStartFailed({ command: definition.name, reason: 'The home couldn’t give the worker Althar’s tools.' })
+            return yield* new AgentStartFailed({
+              command: definition.name,
+              reason: 'The workspace couldn’t give the worker Althar’s tools.',
+            })
           const mcp =
             activeWorker === undefined || localTools.type !== 'http'
               ? localTools
@@ -1157,7 +1166,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
         })
       }
-      // Servers the worker lacks are said as a quiet line, once: again only where the worker or the set changes.
+      // Servers the worker lacks are said as a quiet line, each with why, once: again only where the worker, the set or a why
+      // changes.
       yield* sayMissingMcp(
         { projectId: thread.projectId, threadId: thread.threadId, sessionId },
         selectedWorker,
@@ -1172,7 +1182,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: `${definition.name} started without its skills.`,
           // On a worker, an agent that takes its skills from an environment variable has none, whatever the worker's version.
           description:
-            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the home, or choose another lead.',
+            setUp.failed ?? 'It can’t load skills on a worker. To give it its skills, run it on the workspace, or choose another lead.',
         })
       }
       // A skill this agent can't use is shown as a difference from the others, not hidden.
@@ -1540,7 +1550,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       running.settleBetween = heard.close
       // A turn that already started records itself; between turns, this one does.
       running.recording ??= between
-      // An agent that doesn't say what it could see: read where it reads, out on the device as a Flatpak's home is the device's by path (ADR-027). A review's lead loads none of the repository's.
+      // An agent that doesn't say what it could see: read where it reads, out on the device as a Flatpak's workspace is the device's by path (ADR-027). A review's lead loads none of the repository's.
       if (thread.role === 'task' && thread.review === null && definition.skillFolders !== undefined) {
         const launched = definition.launch(adapterNode())
         yield* between

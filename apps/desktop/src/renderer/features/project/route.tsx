@@ -23,7 +23,12 @@ export const projectRoute = createRoute({
   component: Project,
   pendingComponent: ThreadPending,
   // Only what the window has never read waits: a project the person has been in shows at once, and what changed since is read behind it.
-  loader: ({ context: { client, cache }, params: { projectId } }) =>
-    readFirst(...projectReads(reads(client), projectId).map((options) => held(cache, options))),
+  // Its board is the store's, which shows what it kept of it at once and catches it up.
+  loader: ({ context: { client, cache, synced }, params: { projectId } }) =>
+    readFirst(
+      ...projectReads(reads(client), projectId).map((options) => held(cache, options)),
+      synced.opening({ of: 'open', projectId }),
+      synced.opening({ of: 'settled', projectId }),
+    ),
   validateSearch: projectSearchOf,
 })

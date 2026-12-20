@@ -12,11 +12,12 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Questions } from '../../../src/policy/permissions/questions'
 import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
-import { copyablePath, copyInto, lineOf, type SetUp } from '../../../src/workspace/launches/setups'
+import { copyInto } from '../../../src/workspace/launches/fromCheckout'
+import { copyablePath, lineOf, type SetUp } from '../../../src/workspace/launches/setups'
 import { type Recorded, recordedOf } from '../../../src/workspace/launches/recordedSetup'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, items, repository, runtime, until } from '../../support/support'
+import { callTool, clonesHere, copiedAs, items, repository, runtime, until } from '../../support/support'
 
 /*
  * A repository's setup as its first lead works it out (ADR-023): nobody
@@ -73,7 +74,7 @@ const setUpOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
@@ -120,7 +121,7 @@ describe('a setup a lead records', () => {
       const recorded = yield* callTool(first.lead, 'record_setup', { copy: ['.env', './.env'], commands: [' bun install ', step('one')] })
       assert.strictEqual(
         recorded,
-        `Recorded ${basename(path)}'s setup: Althar gets every later task's folder ready with it before its lead starts. In your folder now: Copied .env.`,
+        `Recorded ${basename(path)}'s setup: Althar gets every later task's folder ready with it before its lead starts. In your folder now: ${copiedAs} .env.`,
       )
       assert.strictEqual(readFileSync(join(first.task.worktree, '.env'), 'utf8'), 'API_KEY=local\n')
       assert.deepInclude((yield* recordedIn(first.project.projectId)) ?? {}, {
@@ -375,13 +376,15 @@ describe('a recorded setup in a later task', () => {
       const setUp = yield* setUpOf(later.task.taskId)
       assert.deepInclude(setUp, { command: `${step('one')}\n${step('two')}`, code: 0, timedOut: false })
       assert.isUndefined(setUp.missing)
-      assert.include(setUp.last ?? '', 'Copied .env')
+      assert.include(setUp.last ?? '', `${copiedAs} .env`)
       assert.strictEqual(readFileSync(join(later.task.worktree, '.env'), 'utf8'), 'API_KEY=local\n')
       assert.strictEqual(readFileSync(join(later.task.worktree, 'ran.txt'), 'utf8'), 'one\ntwo\n')
       // The thread shows it as installing, which the card says too, with what it did kept for the fold.
       const [item] = yield* setupItems(later.task.threadId)
       assert.deepInclude(item, { kept: false })
-      assert.include(String((item?.ended as { last?: string } | null)?.last), 'Copied .env')
+      assert.include(String((item?.ended as { last?: string } | null)?.last), `${copiedAs} .env`)
+      // The line says what it cloned or copied from the checkout, as it did it, before the commands ran.
+      assert.deepInclude(item, clonesHere ? { cloned: ['.env'] } : { copied: ['.env'] })
       // Told it went through, and not asked to record one.
       const said = yield* brief(later.task.threadId)
       assert.include(said, "Althar set it up with the repository's recorded setup, and that went through")
@@ -435,7 +438,7 @@ describe('a recorded setup’s files', () => {
       const later = yield* taskIn(path, 'Refund over budget')
       const setUp = yield* setUpOf(later.task.taskId)
       assert.deepInclude(setUp, { code: 0, missing: ['config/local.yml'] })
-      assert.include(setUp.last ?? '', 'Copied .env\nNot in the checkout: config/local.yml')
+      assert.include(setUp.last ?? '', `${copiedAs} .env\nNot in the checkout: config/local.yml`)
       const [item] = yield* setupItems(later.task.threadId)
       assert.deepInclude((item?.ended ?? {}) as object, { code: 0, missing: ['config/local.yml'] })
       const said = yield* brief(later.task.threadId)

@@ -1,6 +1,6 @@
 import type { StartupStage } from '../../startup/startup'
-import type { HomesHost } from '../../homes/homes'
-import type { WorkersHost } from '../../homes/workers'
+import type { WorkspacesHost, WslFolder } from '../../workspaces/workspaces'
+import type { WorkersHost } from '../../workspaces/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
 
@@ -17,11 +17,13 @@ import type { DesktopChrome } from '../../main/windows/desktop'
 import type { PictureSaved } from '../../main/places/savePicture'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../../main/report/bundle'
 import type { UpdateGlance } from '../../main/updates/updates'
+import type { NotificationsState } from '../../main/attention/notify'
 
 import type { Attached } from '../shared/items/files'
 import type { SlowFrames } from '../shared/window/frames'
 import type { Client } from './client'
 import type { Feed } from './feed'
+import type { Synced } from './synced'
 
 /*
  * What the view models reach through React: the runtime's client, the
@@ -83,6 +85,18 @@ export interface DictationHost {
   readonly onEvent: (listener: (event: unknown) => void) => () => void
 }
 
+/** Whether the system shows Althar's notifications, through the main process (DEV-142), for Settings › Notifications. */
+export interface NotificationsHost {
+  /** As far as the system has said: each notification says whether it was shown, since no system lets Althar ask. */
+  readonly state: () => Promise<NotificationsState>
+  /** Shows a notification now, as Althar's would: what becomes of it says whether they're on. */
+  readonly test: () => Promise<void>
+  /** Opens the system's notification settings; false where there are none to open. */
+  readonly openSettings: () => Promise<boolean>
+  /** Calls `listener` as what the system said changes, until the returned function is called. */
+  readonly onChange: (listener: (state: NotificationsState) => void) => () => void
+}
+
 /** Updates, through the main process (ADR-024): an update ready to install, and restarting into it. */
 export interface UpdateHost {
   /** What the window shows of the update; null where the app doesn't update, as in development. */
@@ -104,7 +118,7 @@ export interface QuitHost {
 
 /**
  * What the window's own buttons ask the main process to do where the system draws none (window-chrome); and `back`, a
- * home's window giving its place back to the window parked behind it, the one it came from, or closing where none is
+ * workspace's window giving its place back to the window parked behind it, the one it came from, or closing where none is
  * (main/windows/windowPlaces.ts).
  */
 export type WindowAction = 'close' | 'minimize' | 'toggle-maximize' | 'back'
@@ -223,7 +237,7 @@ export interface Host {
     readonly control: (task: string, action: 'pause' | 'resume' | 'stop') => Promise<boolean>
     readonly subscribe: (listener: (state: ComputerState) => void) => () => void
   }
-  readonly homes?: HomesHost
+  readonly workspaces?: WorkspacesHost
   /** Adding workers over SSH, and signing their agents in; none where this build can't, as a browser's can't. */
   readonly workers?: WorkersHost
   readonly saveWorkerSnapshot?: (request: { readonly projectId: string; readonly taskId: string }) => Promise<void>
@@ -232,7 +246,7 @@ export interface Host {
   readonly welcomeUsage?: (...milestone: WelcomeMilestone) => void
   /** The system Althar runs on: darwin, win32, linux; off a Mac the window's chrome is the app's own. */
   readonly platform: string
-  /** This app's version: on another computer's home, its runtime says the home's own, not this. */
+  /** This app's version: on another computer's workspace, its runtime says the workspace's own, not this. */
   readonly appVersion?: string
   /** The locale the main process chose for the words, which the page puts in use as it loads; English without. */
   readonly language?: () => string
@@ -264,6 +278,11 @@ export interface Host {
   readonly pickPlace: (name: string) => Promise<string | null>
   /** A grant for a folder dropped on the window; null when it isn't a folder on disk. */
   readonly grantDropped: (file: File) => Promise<string | null>
+  /**
+   * The folder a grant is for, where it's in a WSL distro (\\wsl.localhost\Ubuntu\…): its distro, its name and where it
+   * is there, by an id main holds its path by; null for any other. Only on Windows, in this PC's own window.
+   */
+  readonly wslFolder?: (grant: string) => Promise<WslFolder | null>
   /** A dropped file's path on disk; '' for one the page made. */
   readonly pathOfFile?: (file: File) => string
   /** Pastes the clipboard where the window's focus is, as the Edit menu does. */
@@ -294,7 +313,7 @@ export interface Host {
   readonly preferences: () => Promise<AppPreferences>
   /** Changes one, kept and acted on at once; all of them as they now stand. */
   readonly setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]) => Promise<AppPreferences>
-  /** Homes are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
+  /** Workspaces are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
   readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
@@ -347,6 +366,8 @@ export interface Host {
   readonly openInWindow: (threadId?: string) => void
   /** Dictation; absent where a page can't dictate. */
   readonly dictation?: DictationHost
+  /** Whether the system shows Althar's notifications, a test, and the system's settings for them; absent where a window can't reach them, as a test's. */
+  readonly notifications?: NotificationsHost
   /**
    * What is on the clipboard, only where it looks like a code host's or
    * tracker's token (`main/clipboard`); null for anything else. Asked only
@@ -478,6 +499,8 @@ export interface Services {
   /** What the window has read, by key (`reads.ts`). */
   readonly cache: QueryClient
   readonly feed: Feed
+  /** What the window keeps of its workspace, current with it: what a board, Home and a thread show (`synced.ts`). */
+  readonly synced: Synced
 }
 
 const ServicesContext = createContext<Services | null>(null)

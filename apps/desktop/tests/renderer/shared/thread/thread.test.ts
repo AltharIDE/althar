@@ -12,6 +12,7 @@ import {
   planStateOf,
   type Streamed,
   declinedWords,
+  noticeWords,
   targetOf,
   toolKindOf,
   toolStateOf,
@@ -26,7 +27,6 @@ import {
   readingNow,
   releaseSending,
   sending,
-  settled,
 } from '../../../../src/renderer/shared/items/items'
 import { mergingIn } from '../../../../src/renderer/shared/merges/merging'
 import { card, items, NOW } from '../../../fixtures'
@@ -42,14 +42,6 @@ describe('an automation’s card in a thread', () => {
     const blocks = blocksOf(source([items.says('Here it is.'), card, items.says('Turn it on when you like.')]), new Map(), at)
     expect(blocks.map((block) => block.kind)).toEqual(['turn', 'automation', 'turn'])
     expect(blocks[1]).toMatchObject({ kind: 'automation', id: 'ia1', automation: { automationId: 'auto1', state: 'proposed' } })
-  })
-
-  it('is settled once deleted or its ask answered, and not while it stands for an automation that may still change', () => {
-    expect(settled(items.automation())).toBe(false)
-    expect(settled(items.automation({ state: 'on' }))).toBe(false)
-    expect(settled(items.automation({ ask: { what: 'run', done: false } }))).toBe(false)
-    expect(settled(items.automation({ ask: { what: 'run', done: true } }))).toBe(true)
-    expect(settled(items.automation({ state: 'deleted' }))).toBe(true)
   })
 })
 
@@ -992,6 +984,45 @@ describe('merges on their way, pinned on the composer’s edge', () => {
       'Look at the diff.',
       'Switched to Codex',
     ])
+  })
+})
+
+describe('the MCP servers a lead started without on its worker', () => {
+  const line = (servers: ReadonlyArray<Record<string, string>>) => ({
+    title: 'stored title',
+    description: 'stored description',
+    copy: { key: 'mcpLeftOut', with: { worker: 'hermes-box', servers: JSON.stringify(servers) } },
+  })
+
+  it('names one, or says how many, each with why, in the language in use', () => {
+    expect(noticeWords(line([{ name: 'playwright', why: 'update' }]))).toEqual({
+      title: 'playwright isn’t on hermes-box.',
+      description: 'Update hermes-box to give its leads playwright.',
+    })
+    expect(
+      noticeWords(
+        line([
+          { name: 'playwright', why: 'missing', program: 'docker' },
+          { name: 'site-browser', why: 'checking', program: 'uvx' },
+          { name: 'linear', why: 'unreachable' },
+        ]),
+      ),
+    ).toEqual({
+      title: '3 of its MCP servers aren’t on hermes-box.',
+      description:
+        'playwright starts docker, which isn’t installed on hermes-box. hermes-box is still getting uvx ready for site-browser. ' +
+        'linear can’t be reached from hermes-box.',
+    })
+    setLocale('pseudo')
+    expect(noticeWords(line([{ name: 'playwright', why: 'update' }])).title).toBe('⟦pláywríght ísn’t ón hérmés-bóx.⟧')
+  })
+
+  it('says the stored English where it can’t read them: a why from a newer workspace, or none', () => {
+    const stored = { title: 'stored title', description: 'stored description' }
+    expect(noticeWords(line([{ name: 'playwright', why: 'somethingNew' }]))).toEqual(stored)
+    expect(noticeWords(line([{ name: 'playwright', why: 'missing' }]))).toEqual(stored)
+    expect(noticeWords(line([]))).toEqual(stored)
+    expect(noticeWords({ ...line([]), copy: { key: 'mcpLeftOut', with: { worker: 'hermes-box', servers: 'not json' } } })).toEqual(stored)
   })
 })
 

@@ -36,8 +36,8 @@ const start = (
   projectId: ProjectId,
   title: string,
   workerId?: string,
-  /** Its lead's model, and when the person picked the home on its card before it started. */
-  options: { readonly model?: string; readonly homeChosenAt?: number } = {},
+  /** Its lead's model, and when the person picked the workspace on its card before it started. */
+  options: { readonly model?: string; readonly workspaceChosenAt?: number } = {},
 ) =>
   Effect.gen(function* () {
     const created = yield* (yield* Projects).createTask({
@@ -58,7 +58,7 @@ const start = (
       end: null,
       held: true,
     })
-    if (options.homeChosenAt !== undefined) yield* plans.place(plan, null, actor, options.homeChosenAt)
+    if (options.workspaceChosenAt !== undefined) yield* plans.place(plan, null, actor, options.workspaceChosenAt)
     yield* plans.start(plan, actor, workerId)
     return { ...created, planId: plan }
   })
@@ -100,11 +100,11 @@ const running = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state 
 const queued = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state === 'held' && rows.at(-1)?.holdReason === 'machine_busy')
 
 describe('pressure and the real admission queue', () => {
-  it.effect('holds a task when its enrolled worker is busy preparing a workspace the home cannot identify', () => {
+  it.effect('holds a task when its enrolled worker is busy preparing a folder the workspace cannot identify', () => {
     const workerId = 'wrk_' + '6'.repeat(32)
     const workerPath = repository()
     let reportedBusy = true
-    let workspaceId: string | undefined
+    let folderId: string | undefined
     const opened: string[] = []
     const workers: NonNullable<RuntimeOptions['workers']> = {
       list: () => [
@@ -126,14 +126,14 @@ describe('pressure and the real admission queue', () => {
           name: 'build-box',
           connected: true,
           busy: reportedBusy,
-          ...(workspaceId === undefined ? {} : { workspaceId }),
+          ...(folderId === undefined ? {} : { folderId }),
           providers: ['codex'],
           projectIds: [],
         },
       ],
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const transport = yield* fakeWorker(workerPath, () => {})
           return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
         }),
@@ -147,13 +147,13 @@ describe('pressure and the real admission queue', () => {
         yield* queued(task.taskId)
         yield* until(busy.waitsForWorker, (now) => now.get(task.taskId) === workerId)
         assert.deepStrictEqual(opened, [])
-        // Its lead reads why: the worker runs one task at a time, and says it is busy with none of this home's.
+        // Its lead reads why: the worker runs one task at a time, and says it is busy with none of this workspace's.
         const lead: ToolAccess = { role: 'lead', projectId, threadId: task.threadId, sessionId: 'none', taskId: task.taskId }
         assert.include(
           yield* callTool(lead, 'read_task', { task: task.taskId }),
-          "waiting for build-box, an older release that runs one task at a time: it says it is busy, though with none of this home's tasks.",
+          "waiting for build-box, an older release that runs one task at a time: it says it is busy, though with none of this workspace's tasks.",
         )
-        workspaceId = 'unrecognised-workspace'
+        folderId = 'unrecognised-workspace'
         yield* busy.set(2)
         yield* TestClock.adjust(Duration.seconds(2))
         assert.strictEqual((yield* busy.waitsForWorker).get(task.taskId), workerId)
@@ -301,7 +301,7 @@ describe('pressure and the real admission queue', () => {
       enrolled: () => [{ workerId, name: 'build-box', connected: true, busy: false, providers: ['codex'], projectIds: [] }],
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const transport = yield* fakeWorker(workerPath, () => {})
           return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
         }),
@@ -326,7 +326,7 @@ describe('pressure and the real admission queue', () => {
           return cards.find((one) => one.taskId === waiting.taskId)
         })
         assert.deepInclude((yield* cardOf)?.queued, { held: 'memory' })
-        // A worker the home has none of turns it down as a start would, and it waits here as it did.
+        // A worker the workspace has none of turns it down as a start would, and it waits here as it did.
         const refused = yield* Effect.flip(plans.place(waiting.planId, 'wrk_' + '0'.repeat(32), actor))
         assert.instanceOf(refused, ApiError)
         assert.strictEqual((yield* attempt(waiting.taskId)).at(-1)?.holdReason, 'machine_busy')
@@ -334,8 +334,8 @@ describe('pressure and the real admission queue', () => {
         // Picked on its card, the worker with room takes it: it leaves this computer's line and starts there now.
         assert.isFalse(yield* plans.place(waiting.planId, workerId, actor, 1))
         yield* running(waiting.taskId)
-        const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${waiting.taskId}`
-        assert.deepStrictEqual(opened, [workspace?.id])
+        const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${waiting.taskId}`
+        assert.deepStrictEqual(opened, [folder?.id])
         yield* until(busy.held, (now) => !now.has(waiting.taskId))
         assert.deepStrictEqual(
           (yield* attempt(waiting.taskId)).map((row) => row.state),
@@ -351,8 +351,8 @@ describe('pressure and the real admission queue', () => {
             ([row]) => JSON.parse(row?.parameters ?? '{}') as { workerId?: string; steps: Array<{ key: string; model: string | null }> },
           )
         // The person picked the worker, then This Mac, as it counted down: the later pick started it here, and the earlier,
-        // reaching the home after, moves nothing.
-        const kept = yield* start(projectId, 'Kept here', undefined, { homeChosenAt: 5 })
+        // reaching the workspace after, moves nothing.
+        const kept = yield* start(projectId, 'Kept here', undefined, { workspaceChosenAt: 5 })
         yield* queued(kept.taskId)
         yield* until(busy.held, (now) => now.get(kept.taskId) === 'memory')
         assert.isFalse(yield* plans.place(kept.planId, workerId, actor, 3))
@@ -366,12 +366,12 @@ describe('pressure and the real admission queue', () => {
         yield* until(busy.held, (now) => now.get(also.taskId) === 'memory')
         const lead: ToolAccess = { role: 'lead', projectId, threadId: also.threadId, sessionId: 'none', taskId: also.taskId }
         assert.include(
-          yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', why: 'Room there.' }),
+          yield* callTool(lead, 'change_part', { part: 'folder', runs_on: 'build-box', why: 'Room there.' }),
           'doesn’t offer gpt-old',
         )
         assert.isUndefined((yield* placement(also.planId)).workerId)
         assert.include(
-          yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', model: 'gpt-new', why: 'Room there.' }),
+          yield* callTool(lead, 'change_part', { part: 'folder', runs_on: 'build-box', model: 'gpt-new', why: 'Room there.' }),
           'it goes to build-box now',
         )
         const moved = yield* placement(also.planId)
@@ -455,7 +455,7 @@ describe('pressure and the real admission queue', () => {
           // Meanwhile its lead sends it to the worker on the one model it offers there.
           const lead: ToolAccess = { role: 'lead', projectId, threadId: waits.threadId, sessionId: 'none', taskId: waits.taskId }
           assert.include(
-            yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', model: 'large', why: 'Room there.' }),
+            yield* callTool(lead, 'change_part', { part: 'folder', runs_on: 'build-box', model: 'large', why: 'Room there.' }),
             'it goes to build-box now',
           )
           yield* Deferred.succeed(go, undefined)
@@ -506,7 +506,7 @@ describe('pressure and the real admission queue', () => {
     })
     const workerId = 'wrk_' + '5'.repeat(32)
     const workerPath = repository()
-    // The worker runs one task at a time: it holds a task's workspace from the session it opens for it until that session ends,
+    // The worker runs one task at a time: it holds a task's folder from the session it opens for it until that session ends,
     // and refuses another while it readies one. Readying can be held (`readying`), as a slow worker's is: until it is done the
     // worker says it is free, as the real one does until it is asked.
     const opened: Array<string> = []
@@ -544,23 +544,23 @@ describe('pressure and the real admission queue', () => {
           name: 'build-box',
           connected: true,
           busy: holds !== null,
-          ...(holds === null ? {} : { workspaceId: holds }),
+          ...(holds === null ? {} : { folderId: holds }),
           providers: ['codex'],
           projectIds: [],
         },
       ],
       open: (request) =>
         Effect.gen(function* () {
-          if (preparing || (holds !== null && holds !== request.workspaceId))
+          if (preparing || (holds !== null && holds !== request.folderId))
             return yield* new AgentStartFailed({ command: 'codex', reason: 'This worker is preparing another task.' })
           preparing = true
           const held = readying
           if (held !== undefined) yield* Deferred.await(held).pipe(Effect.ensuring(Effect.sync(() => void (preparing = false))))
           preparing = false
-          opened.push(request.workspaceId)
-          holds = request.workspaceId
+          opened.push(request.folderId)
+          holds = request.folderId
           const transport = yield* fakeWorker(workerPath, () => {
-            if (holds === request.workspaceId) holds = null
+            if (holds === request.folderId) holds = null
           })
           return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
         }),
@@ -572,8 +572,8 @@ describe('pressure and the real admission queue', () => {
         const projectId = project.projectId as ProjectId
         const busy = yield* Busy
         const sql = yield* SqlClient.SqlClient
-        const workspaceOf = (taskId: string) =>
-          Effect.map(sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${taskId}`, (rows) => rows.map((row) => row.id))
+        const folderOf = (taskId: string) =>
+          Effect.map(sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${taskId}`, (rows) => rows.map((row) => row.id))
         yield* busy.set(3)
         const first = yield* start(projectId, 'First')
         yield* running(first.taskId)
@@ -583,7 +583,7 @@ describe('pressure and the real admission queue', () => {
         // neither is the worker's.
         const remote = yield* start(projectId, 'On the worker', workerId)
         yield* running(remote.taskId)
-        assert.deepStrictEqual(opened, yield* workspaceOf(remote.taskId))
+        assert.deepStrictEqual(opened, yield* folderOf(remote.taskId))
         assert.notInclude(
           (yield* attempt(remote.taskId)).map((row) => row.holdReason),
           'machine_busy',
@@ -624,13 +624,13 @@ describe('pressure and the real admission queue', () => {
           ['First'],
           'what holds the places here leaves out what runs on the worker',
         )
-        // The first on the worker finishes. Its idle lead still holds the worker's workspace, so the next waits on: then its
+        // The first on the worker finishes. Its idle lead still holds the worker's folder, so the next waits on: then its
         // finished session lets the worker go, and the next starts there.
         yield* say(remote.threadId, '[lead:finish]')
         yield* until(attempt(remote.taskId), (rows) => rows.at(-1)?.state === 'succeeded')
         yield* running(next.taskId)
-        assert.deepStrictEqual(opened.slice(1), yield* workspaceOf(next.taskId))
-        assert.strictEqual(holds, opened[1] ?? null, 'the worker holds the next task’s workspace now')
+        assert.deepStrictEqual(opened.slice(1), yield* folderOf(next.taskId))
+        assert.strictEqual(holds, opened[1] ?? null, 'the worker holds the next task’s folder now')
         assert.isFalse((yield* busy.waitsForWorker).has(next.taskId))
         assert.deepInclude(card(home.taskId), { held: 'memory' }, 'what runs here is held back still')
         // Only the same session goes, looked at under its lock: another one's id lets nothing go.
@@ -673,7 +673,7 @@ describe('pressure and the real admission queue', () => {
           Effect.sync(() => opened.length),
           (n) => n === 3,
         )
-        assert.strictEqual(opened[2], opened[0], 'the first task’s workspace, back on the worker')
+        assert.strictEqual(opened[2], opened[0], 'the first task’s folder, back on the worker')
         yield* until(told, (n) => n === 0)
         yield* until(busy.waitsForWorker, (now) => !now.has(remote.taskId))
         // It starts with the lead the person picked as it waited, not the one before.

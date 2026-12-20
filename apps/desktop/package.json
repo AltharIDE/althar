@@ -7,8 +7,8 @@
   "type": "module",
   "main": "dist/main/main.js",
   "scripts": {
-    "build": "vp build --config vite.node.config.ts && vp build --config vite.preload.config.ts && vp build --config vite.overlay.config.ts && vp build --config vite.ground.config.ts && vp build --config vite.chip.config.ts && vp build && vp build --config vite.edge.config.ts",
-    "build:package": "vp build --config vite.node.config.ts --mode package && vp build --config vite.preload.config.ts && vp build --config vite.overlay.config.ts && vp build --config vite.ground.config.ts && vp build --config vite.chip.config.ts && vp build && vp build --config vite.edge.config.ts",
+    "build": "vp build --config vite.node.config.ts && vp build --config vite.main.config.ts && vp build --config vite.connection.config.ts && vp build --config vite.preload.config.ts && vp build --config vite.overlay.config.ts && vp build --config vite.ground.config.ts && vp build --config vite.chip.config.ts && vp build && vp build --config vite.edge.config.ts",
+    "build:package": "vp build --config vite.node.config.ts --mode package && vp build --config vite.main.config.ts --mode package && vp build --config vite.connection.config.ts --mode package && vp build --config vite.preload.config.ts && vp build --config vite.overlay.config.ts && vp build --config vite.ground.config.ts && vp build --config vite.chip.config.ts && vp build && vp build --config vite.edge.config.ts",
     "start": "electron .",
     "measure:startup": "bun run build && vp build --config scripts/measureStartup.config.ts && node test-results/measure-startup/measure-startup.mjs > test-results/startup-measurements.jsonl",
     "measure:long-thread": "bun run build && bun build scripts/measureLongThread.ts --target=node --external=@playwright/test --external=electron --outfile=test-results/measure-long-thread.mjs && node test-results/measure-long-thread.mjs",
@@ -24,10 +24,12 @@
     "release": "node scripts/release.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.117.1",
-    "@agentclientprotocol/codex-acp": "2.15.0",
+    "@agentclientprotocol/claude-agent-acp": "0.118.1",
+    "@agentclientprotocol/codex-acp": "2.16.1",
+    "@althar/client-store": "workspace:*",
     "@althar/connectors": "workspace:*",
     "@althar/contracts": "workspace:*",
+    "@althar/documents": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
     "@althar/runtime": "workspace:*",
     "@althar/transport-node": "workspace:*",

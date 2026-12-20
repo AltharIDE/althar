@@ -116,11 +116,9 @@ interface DictationSettingsText {
   denied: string
   /** Where the system asks the first time (macOS). */
   ask: string
-  /** Where Althar can't tell (Linux). */
-  unknown: string
   openSettings: string
   /** The word at the row's end, for each. */
-  states: Record<'allowed' | 'denied' | 'ask' | 'unknown', string>
+  states: Record<'allowed' | 'denied' | 'ask', string>
   model: string
   remove: string
   /** Under Remove, once the model is here. */
@@ -143,9 +141,8 @@ const dictationSettings: DictationSettingsText = {
   allowed: 'Dictation is allowed to use the microphone.',
   denied: 'The microphone is turned off for Althar, so dictation can’t hear you.',
   ask: 'The system asks the first time you dictate.',
-  unknown: 'Althar can’t check this on your system. Dictation tells you if the microphone can’t be used.',
   openSettings: 'Open System Settings',
-  states: { allowed: 'Allowed', denied: 'Not allowed', ask: 'Not asked yet', unknown: 'Not checked' },
+  states: { allowed: 'Allowed', denied: 'Not allowed', ask: 'Not asked yet' },
   model: 'Speech model',
   remove: 'Remove',
   removeNote: 'Removing it frees the space. The next time you dictate, Althar downloads it again.',
@@ -171,6 +168,35 @@ const notificationSettings: NotificationSettingsText = {
   ready: 'A task is ready for you',
   stopped: 'Work stopped and couldn’t start again',
   badge: 'Count them on the Dock icon',
+}
+
+/** NotificationPermission: whether the system shows Althar's notifications, as far as it has said, and a test. The Mac's words. */
+interface NotificationPermissionText {
+  title: string
+  /** The system showed the last one: on a Mac, that means they're on. */
+  allowed: string
+  /** The system turned the last one away. */
+  denied: string
+  /** The system hasn't said: it says only as a notification is sent. */
+  unknown: string
+  openSettings: string
+  /** The word at the row's end, where the system has said. */
+  states: Record<'allowed' | 'denied', string>
+  /** Sends a notification now, as Althar's would. */
+  test: string
+  /** The same, once one was sent from here. */
+  again: string
+}
+
+const notificationPermission: NotificationPermissionText = {
+  title: 'Permission',
+  allowed: 'Notifications are on for Althar.',
+  denied: 'Notifications are off for Althar, so none reach you.',
+  unknown: 'macOS doesn’t say whether they’re on until Althar sends one.',
+  openSettings: 'Open System Settings',
+  states: { allowed: 'Allowed', denied: 'Not allowed' },
+  test: 'Send a test',
+  again: 'Send another',
 }
 
 /** NotificationSound: which sound a notification plays. */
@@ -288,6 +314,7 @@ export const preferences = {
   openFilesIn,
   dictationSettings,
   notificationSettings,
+  notificationPermission,
   notificationSound,
   usageData,
   crashReports,

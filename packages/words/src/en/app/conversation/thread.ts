@@ -4,6 +4,24 @@ import { formats } from '../../../formats'
 
 const { list, number, plural } = formats('en-GB')
 
+/** A setup's line: the repository, whether it ran the setup kept for it, and what it took from the person's checkout. */
+interface SetupShown {
+  readonly kept: boolean
+  readonly repository: string
+  readonly cloned?: ReadonlyArray<string> | undefined
+  readonly copied?: ReadonlyArray<string> | undefined
+}
+
+/** What a setup took from the person's checkout, after its line: " · cloned node_modules and .env from your checkout". */
+const tookFrom = ({ cloned = [], copied = [] }: SetupShown) =>
+  cloned.length === 0 && copied.length === 0
+    ? ''
+    : copied.length === 0
+      ? ` · cloned ${list(cloned)} from your checkout`
+      : cloned.length === 0
+        ? ` · copied ${list(copied)} from your checkout`
+        : ` · cloned ${list(cloned, 'unit')} and copied ${list(copied, 'unit')} from your checkout`
+
 /** A thread's blocks, as they are worked out from its items (shared/thread/thread.ts). */
 const blocksOf = {
   thinking: 'Thinking',
@@ -114,12 +132,16 @@ const threadBlocks = {
     trusting: 'Trusting…',
     trusted: (name: string) => `Trusted. The lead hears what ${name} says from now on.`,
   },
-  /** Althar setting up a repository's worktree: installing the dependencies its lockfile names, or the setup kept for it. */
+  /**
+   * Althar setting up a repository's worktree: installing the dependencies its lockfile names, or the setup kept for it.
+   * As it runs and once it went through, the line goes on to say what it cloned from the person's checkout first (its
+   * installed packages, and files a recorded setup copies) and what it copied byte by byte, where there was any.
+   */
   setup: {
-    running: (setup: { readonly kept: boolean; readonly repository: string }) =>
-      setup.kept ? `Setting up ${setup.repository}…` : `Installing dependencies in ${setup.repository}…`,
-    done: (setup: { readonly kept: boolean; readonly repository: string }) =>
-      setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`,
+    running: (setup: SetupShown) =>
+      `${setup.kept ? `Setting up ${setup.repository}…` : `Installing dependencies in ${setup.repository}…`}${tookFrom(setup)}`,
+    done: (setup: SetupShown) =>
+      `${setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`}${tookFrom(setup)}`,
     failed: (setup: { readonly kept: boolean; readonly repository: string }) =>
       `${setup.kept ? `Couldn’t set up ${setup.repository}` : `Couldn’t install dependencies in ${setup.repository}`}.`,
     stopped: (setup: { readonly repository: string }) => `Setting up ${setup.repository} stopped when Althar quit.`,
@@ -135,6 +157,66 @@ const threadBlocks = {
       .split('\n')
       .map((line) => `> ${line}`)
       .join('\n')}`,
+}
+
+/**
+ * What Althar did between two messages, as one quiet line (shared/thread/lines). Each thing is a few words that start with
+ * what happened, as they go one after another; `sentence` puts them together. `on` is what it was done to, each once: pull
+ * requests (#1571), tags, names. It is empty where a line doesn't say.
+ */
+const systemLines = {
+  /** The things a line says, in order, as one: "Queued #1571 and #1572, compacted the context". */
+  sentence: (did: ReadonlyArray<string>) => {
+    const said = list(did, 'unit')
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)}`
+  },
+  /** One thing on its own, with the one fact that goes with it: "Compacted the context · 412k → 38k tokens". */
+  noted: (did: string, note: string) => `${did} · ${note}`,
+  /** How often the same news came, one after the other: "Checks passed on #12 · 3×". */
+  times: (n: number) => `${number(n)}×`,
+  did: {
+    lost: (on: ReadonlyArray<string>) => (on.length === 0 ? 'lost the connection' : `lost the connection to ${list(on)}`),
+    retried: (on: ReadonlyArray<string>) => (on.length === 0 ? 'tried again' : `tried ${list(on)} again`),
+    reconnected: () => 'reconnected',
+    carriedOn: () => 'carried on',
+    restarted: () => 'carried on after a restart',
+    startedAgain: () => 'started again',
+    compacted: () => 'compacted the context',
+    compactingStopped: () => 'stopped compacting the context',
+    compactingFailed: () => 'couldn’t compact the context',
+    kept: (_on: ReadonlyArray<string>, times: number) => plural(times, { one: 'kept an errand', other: `kept ${number(times)} errands` }),
+    queued: (on: ReadonlyArray<string>) => `queued ${list(on)}`,
+    willMerge: (on: ReadonlyArray<string>) => `set ${list(on)} to merge`,
+    merged: (on: ReadonlyArray<string>) => `merged ${list(on)}`,
+    closed: (on: ReadonlyArray<string>) => `closed ${list(on)}`,
+    ready: (on: ReadonlyArray<string>) => `marked ${list(on)} ready for review`,
+    found: (on: ReadonlyArray<string>) => `found ${list(on)}`,
+    followed: (on: ReadonlyArray<string>) => `followed ${list(on)}`,
+    tagged: (on: ReadonlyArray<string>) => `pushed ${list(on)}`,
+    pushed: (on: ReadonlyArray<string>) => `pushed ${list(on)}`,
+    forcePushed: (on: ReadonlyArray<string>) => `force-pushed to ${list(on)}`,
+    shipped: (on: ReadonlyArray<string>) => `shipped to ${list(on)}`,
+    approvedRun: (on: ReadonlyArray<string>) => `approved the run on ${list(on)}`,
+    published: (on: ReadonlyArray<string>) => `published ${list(on)}`,
+    checksPassed: (on: ReadonlyArray<string>) => `checks passed on ${list(on)}`,
+    checksFailed: (on: ReadonlyArray<string>) => `checks failed on ${list(on)}`,
+    checksTaken: () => 'gave the failed checks to the lead',
+    checksFixed: () => 'pushed a fix for the checks',
+    conflicted: (on: ReadonlyArray<string>) => (on.length === 0 ? 'hit a conflict' : `hit a conflict on ${list(on)}`),
+    resolved: () => 'resolved the conflict',
+    model: (on: ReadonlyArray<string>) => `changed the model to ${list(on)}`,
+    effort: (on: ReadonlyArray<string>) => `changed the effort to ${list(on)}`,
+    setting: (on: ReadonlyArray<string>) => `changed ${list(on)}`,
+  },
+  /** What goes on now, at the line's end. */
+  compacting: 'Compacting the context',
+  /** Who did it on the code host: "ana merged PR #12." Null where the host doesn't say. */
+  arrived: {
+    merged: (who: string | null, where: string) => (who === null ? `Merged ${where}.` : `${who} merged ${where}.`),
+    closed: (who: string | null, where: string) => (who === null ? `Closed ${where}.` : `${who} closed ${where}.`),
+    ready: (who: string | null, where: string) =>
+      who === null ? `${where} is ready for review.` : `${who} marked ${where} ready for review.`,
+  },
 }
 
 /** A task's thread in rounds (shared/thread/rounds.ts). */
@@ -215,7 +297,7 @@ const files = {
   tooLarge: (name: string, megabytes: number) => `${name} is larger than ${number(megabytes)} MB, so it can’t be sent.`,
   tooManyFiles: (name: string, most: number) => `${name} holds more than ${number(most)} files, so it can’t be sent.`,
   unreadable: (name: string) => `Althar couldn’t read ${name}.`,
-  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
+  elsewhere: (name: string) => `${name} wasn’t added: a message to a workspace on another computer carries pictures, not files, for now.`,
   tooMany: (most: number) => `A message can carry at most ${number(most)} files and folders.`,
   /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
   noRoom: (most: number) =>
@@ -244,6 +326,10 @@ const handed = {
     json: 'JSON',
     txt: 'Text',
     pdf: 'PDF',
+    docx: 'Word',
+    xlsx: 'Excel',
+    pptx: 'PowerPoint',
+    ipynb: 'Notebook',
     html: 'HTML',
   } as Readonly<Record<string, string>>,
   file: 'File',
@@ -381,6 +467,7 @@ const questions = {
 export const thread = {
   thread: blocksOf,
   threadBlocks,
+  systemLines,
   rounds,
   turnTime,
   commandOutput,

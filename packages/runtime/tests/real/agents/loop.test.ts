@@ -121,10 +121,10 @@ describe('the coordinator loop, on real agents', () => {
           state: string
         }>`SELECT node_key, iteration, state FROM nodes ORDER BY created_at`
         say(`Nodes: ${nodes.map((node) => `${node.nodeKey}#${node.iteration} ${node.state}`).join(', ')}`)
-        const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces`
-        if (workspace !== undefined)
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders`
+        if (folder !== undefined)
           say(
-            `Worktree: ${workspace.path}\n${execFileSync('git', ['status', '--short'], { cwd: workspace.path }).toString()}${execFileSync('git', ['diff'], { cwd: workspace.path }).toString()}`,
+            `Worktree: ${folder.path}\n${execFileSync('git', ['status', '--short'], { cwd: folder.path }).toString()}${execFileSync('git', ['diff'], { cwd: folder.path }).toString()}`,
           )
         say(`Took ${Math.round((Date.now() - started) / 1000)}s.`)
         assert.strictEqual(phase, 'ready')

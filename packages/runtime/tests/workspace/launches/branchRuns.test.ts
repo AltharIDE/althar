@@ -87,8 +87,8 @@ const copiesOf = Effect.gen(function* () {
 const worktreeOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-    return workspace?.path ?? ''
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+    return folder?.path ?? ''
   })
 
 const tasksIn = (projectId: string) =>

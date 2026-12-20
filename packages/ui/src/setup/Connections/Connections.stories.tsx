@@ -73,7 +73,7 @@ export const Workspaces: Story = {
     await expect(linear.getAllByRole('listitem')).toHaveLength(2)
     await expect(linear.getByText('Kestrel')).toBeInTheDocument()
     await expect(linear.getByText('Halyard')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Add a workspace' }))
+    await userEvent.click(c.getByRole('button', { name: 'Add another Linear workspace' }))
     await expect(args.onAddWorkspace).toHaveBeenCalledWith('linear')
     await userEvent.click(linear.getByRole('button', { name: 'Disconnect Halyard' }))
     await expect(args.onDisconnect).toHaveBeenCalledWith('conn_5')

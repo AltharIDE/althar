@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import { expect, it } from 'vitest'
-import { workerMcpMounts, workerStdioMcp } from '../../../src/agents/tools/workerMcp'
+import { programOf, workerMcpMounts, workerStdioMcp } from '../../../src/agents/tools/workerMcp'
 
 const listen = async (server: Server) => {
   server.listen(0, '127.0.0.1')
@@ -11,7 +11,7 @@ const listen = async (server: Server) => {
   return address.port
 }
 
-it('keeps MCP credentials on the home and revokes an open tool stream', async () => {
+it('keeps MCP credentials on the workspace and revokes an open tool stream', async () => {
   const mounts = workerMcpMounts()
   const calls: Array<{ auth: string | undefined; path: string | undefined; injected: string | string[] | undefined; body: string }> = []
   let disconnected!: () => void
@@ -78,24 +78,59 @@ it('keeps MCP credentials on the home and revokes an open tool stream', async ()
   }
 })
 
-it('uses only the worker registration for a selected command-based MCP server', () => {
+it('gives a command-based MCP server with its arguments and environment, at the program the worker found', () => {
+  const home = {
+    type: 'stdio' as const,
+    name: 'projectTools',
+    command: 'npx',
+    args: ['-y', '@acme/tools', '--config', 'tools.json'],
+    env: { TOOL_TOKEN: 'the-persons-secret' },
+  }
+  const programs = [{ name: 'npx', path: '/home/u/.local/share/althar-worker/programs/npx' }, { name: 'docker' }]
+  expect(workerStdioMcp(home, [], programs)).toEqual({
+    server: { ...home, command: '/home/u/.local/share/althar-worker/programs/npx' },
+  })
+  expect(workerStdioMcp({ ...home, command: 'docker' }, [], programs)).toEqual({
+    left: { name: 'projectTools', why: 'missing', program: 'docker' },
+  })
+  expect(workerStdioMcp({ ...home, command: 'uvx' }, [], programs)).toEqual({
+    left: { name: 'projectTools', why: 'checking', program: 'uvx' },
+  })
+  expect(workerStdioMcp(home, [], null)).toEqual({ left: { name: 'projectTools', why: 'update' } })
+  expect(workerStdioMcp(home), 'one set up by hand: as it is, its programs its operator’s').toEqual({ server: home })
+  const inRepository = { ...home, command: './scripts/mcp.sh' }
+  expect(workerStdioMcp(inRepository, [], []), 'the task’s folder there has it as here').toEqual({ server: inRepository })
+})
+
+it('gives a server its operator registered on the worker by name as they set it up, with none of the home’s', () => {
   const home = {
     type: 'stdio' as const,
     name: 'projectTools',
     command: '/home/private/server',
     args: ['--config', '/home/private/config'],
-    env: { TOOL_TOKEN: 'home-only-secret' },
+    env: { TOOL_TOKEN: 'workspace-only-secret' },
   }
   const worker = [{ name: 'projectTools', executable: '/opt/worker/server' }]
-  expect(workerStdioMcp(home)).toBeNull()
-  expect(workerStdioMcp({ ...home, name: 'different' }, worker)).toBeNull()
-  expect(workerStdioMcp(home, worker)).toEqual({
-    type: 'stdio',
-    name: 'projectTools',
-    command: '/opt/worker/server',
-    args: [],
-    env: {},
-  })
+  expect(workerStdioMcp({ ...home, name: 'different' }, worker, null)).toEqual({ left: { name: 'different', why: 'update' } })
+  for (const programs of [null, [], undefined])
+    expect(workerStdioMcp(home, worker, programs)).toEqual({
+      server: { type: 'stdio', name: 'projectTools', command: '/opt/worker/server', args: [], env: {} },
+    })
+})
+
+it('looks for the program a server starts, by name or absolute path, never one within the repository', () => {
+  expect(programOf('npx')).toBe('npx')
+  expect(programOf('/usr/local/bin/tool')).toBe('/usr/local/bin/tool')
+  expect(programOf('./scripts/mcp.sh')).toBeUndefined()
+  expect(programOf('scripts/mcp.sh')).toBeUndefined()
+  expect(programOf('')).toBeUndefined()
+  expect(programOf('C:\\Program Files\\nodejs\\npx.cmd'), 'a Windows computer’s, by its name').toBe('npx')
+  expect(programOf('D:/tools/server.exe')).toBe('server')
+})
+
+it('says a server whose program a worker can’t be asked for is missing there, never still getting ready', () => {
+  const home = { type: 'stdio' as const, name: 'spaced', command: 'my tool', args: [], env: {} }
+  expect(workerStdioMcp(home, [], [])).toEqual({ left: { name: 'spaced', why: 'missing', program: 'my tool' } })
 })
 
 it('limits active MCP calls and refuses oversized uploads and redirects', async () => {
