@@ -1286,6 +1286,10 @@ describe('automations', () => {
   it.live('end a review stopped before its lead drafted one, as failed, so the next run isn’t held up by it', () => {
     const clock = clockAt('2026-10-21T07:59:00Z')
     const { at, github } = withOneToReview()
+    let release = () => {}
+    const starting = new Promise<void>((resolve) => {
+      release = resolve
+    })
     return Effect.gen(function* () {
       const automations = yield* Automations
       const instance = yield* Instance
@@ -1294,8 +1298,9 @@ describe('automations', () => {
       clock.set('2026-10-21T08:00:05Z')
       const rows = yield* until(occurrencesOf(automationId), (all) => all[1]?.state === 'running')
       const taskId = rows[1]?.taskId ?? ''
-      // Its lead is at it, and the person stops it before it drafts anything.
-      yield* leadStarted(taskId)
+      // Stop while the lead is still starting, even on a machine fast enough to finish startup between polls.
+      const [lead] = yield* leadStarted(taskId)
+      assert.strictEqual(lead?.state, 'starting')
       yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', { taskId }), taskId })
       const stopped = yield* until(occurrencesOf(automationId), (all) => all[1]?.state === 'failed')
       assert.strictEqual(stopped[1]?.reason, 'Its review was stopped before its lead drafted one.')
@@ -1303,7 +1308,22 @@ describe('automations', () => {
       yield* automations.runNow(automationId, instance.personId)
       const now = yield* until(occurrencesOf(automationId), (all) => all.length === 3 && all[2]?.state !== 'starting')
       assert.deepInclude(now[2], { cause: 'now', state: 'nothing', reason: 'No new pull requests to review.' })
-    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options, connectors: fakeConnectors({ github }) }))))
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => release())),
+      Effect.provide(
+        clock.on(
+          runtime(
+            ':memory:',
+            {},
+            {
+              automations: clock.options,
+              connectors: fakeConnectors({ github }),
+              each: { 'claude-code': { beforeNewSession: () => starting } },
+            },
+          ),
+        ),
+      ),
+    )
   })
 
   it.live('end a review whose lead the person stopped from the composer, once nothing has come of it for as long as it may work', () => {

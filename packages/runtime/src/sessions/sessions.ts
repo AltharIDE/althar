@@ -73,7 +73,7 @@ import type { InputImage } from './input/sentImages'
 import { makeSessionBriefs } from './briefs/briefs'
 import { Models, isModel } from '../agents/models/models'
 import { Installs } from '../agents/installs/installs'
-import { type SessionConnectionsDependencies, makeSessionConnections } from './sessionConnections'
+import { type SessionConnectionsDependencies, makeSessionConnections, stoppedStart } from './sessionConnections'
 import {
   AcceptedInput,
   BASELINE_WITHIN,
@@ -1677,10 +1677,6 @@ export class Sessions extends Context.Service<
       const stops = new Map<string, number>()
       const stopsOf = (threadId: string) => stops.get(threadId) ?? 0
       const stoppedSince = (threadId: string, since: number) => stopsOf(threadId) !== since
-      /** A start handed on that its thread's stop came before: nothing starts. */
-      const stoppedFirst = (agentId: string) =>
-        Effect.fail(new SessionFailed({ agentId, reason: 'Stopped before it started.', summary: 'Stopped before it started.' }))
-
       /**
        * What the person said, from their window or a paired device, that a turn took and gave back as its service was out of
        * reach: kept on the input (`held_for_person`), it waits for their own word, whatever starts or resumes the thread
@@ -1725,7 +1721,7 @@ export class Sessions extends Context.Service<
             let done = () => {}
             return Effect.gen(function* () {
               const since = input.stopsSince ?? stopsOf(input.threadId)
-              if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
+              if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedStart(input.agentId)
               const current = threads.get(input.threadId)
               if (current !== undefined) {
                 // A live request may have resumed it before startup recovery took the lock. That already owns the queue.
@@ -1736,7 +1732,7 @@ export class Sessions extends Context.Service<
               const stopped = () => stoppedSince(input.threadId, since)
               const call = yield* startCall(input.threadId, stopped, true)
               done = call.done
-              const stillWanted = Effect.suspend(() => (stopped() ? stoppedFirst(input.agentId) : Effect.void))
+              const stillWanted = Effect.suspend(() => (stopped() ? stoppedStart(input.agentId) : Effect.void))
               if (
                 input.recovering !== undefined &&
                 !(yield* recoverable).some(
@@ -2462,7 +2458,7 @@ export class Sessions extends Context.Service<
           input.threadId,
           Effect.gen(function* () {
             const since = input.stopsSince ?? stopsOf(input.threadId)
-            if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedFirst(input.agentId)
+            if (input.handedOn === true && stoppedSince(input.threadId, since)) return yield* stoppedStart(input.agentId)
             yield* notAbandoned(input.threadId)
             const thread = yield* loadThread(input.threadId, { reuseCoordinatorCopies: input.about === 'limit' })
             const entry = yield* (yield* Agents).get(input.agentId)

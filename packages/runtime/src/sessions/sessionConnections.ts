@@ -163,6 +163,8 @@ class StartCalledOff extends Data.TaggedError('StartCalledOff')<{}> {}
 
 /** What a start cut short by a stop says: no agent starts, and nothing is said as a start that failed. */
 const STOPPED_STARTING = 'Stopped before it started.'
+export const stoppedStart = (agentId: string, reason = STOPPED_STARTING) =>
+  new SessionFailed({ agentId, reason, summary: reason, stopped: true })
 
 /** A start its thread's stop calls off (`startCall`): done as it stops, whether its thread was stopped since it was asked for. */
 interface StartCall {
@@ -1058,7 +1060,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: STOPPED_STARTING, stopped: true })
             }),
           )
-          return yield* new SessionFailed({ agentId: definition.id, reason: STOPPED_STARTING, summary: STOPPED_STARTING })
+          return yield* stoppedStart(definition.id)
         }
         // Its worker taken by another run between looking and asking: no failure to say. The start waits for it again (sessions.ts).
         const taken = Option.getOrUndefined(Cause.findErrorOption(started.cause))
@@ -1285,10 +1287,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   const unlessCalledOff =
     (call: StartCall, agentId: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.raceFirst(
-        effect,
-        Effect.andThen(Deferred.await(call.calledOff), new SessionFailed({ agentId, reason: STOPPED_STARTING, summary: STOPPED_STARTING })),
-      )
+      Effect.raceFirst(effect, Effect.andThen(Deferred.await(call.calledOff), stoppedStart(agentId)))
   /** Whether a start holds the thread's lock now (`startCall`): it stops what it starts itself, should its stop come. */
   const underWay = (threadId: string) => holding.has(threadId)
 
@@ -1414,7 +1413,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: stoppedWords, stopped: true })
           }),
         )
-        return yield* new SessionFailed({ agentId: entry.definition.id, reason: stoppedWords, summary: stoppedWords })
+        return yield* stoppedStart(entry.definition.id, stoppedWords)
       })
       // Called off by a stop at any point: one counted before the wait was registered is read from `stopped`, one after wakes it.
       const off = Effect.map(Deferred.isDone(calledOff), (done) => done || stopped())
@@ -1518,7 +1517,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     const calledOff = () => call?.stopped() === true
     // Once it is supervised, ending it is supervise's: before, a failure lets it go here.
     let supervised = false
-    const stoppedFirst = new SessionFailed({ agentId: connected.entry.definition.id, reason: STOPPED_STARTING, summary: STOPPED_STARTING })
+    const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
