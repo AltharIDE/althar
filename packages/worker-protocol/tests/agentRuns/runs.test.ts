@@ -526,6 +526,27 @@ describe('a run’s changes', () => {
     patch.release?.()
   })
 
+  it('leave out what the workspace holds, and come against the head’s tree where the worker says so', async () => {
+    const main = 'e'.repeat(40)
+    const { call, run, runId } = await running()
+    const reading = run.readPatch(tree, head, '', false, [main, main, 'main', 'f'.repeat(64)])
+    expect(last(call, 'snapshot').value).toMatchObject({ runId, baseTree: tree, baseHead: head, holds: [main], patchFromHead: true })
+    // The workspace holds its head already: no commits come, and its patch is against that head's tree.
+    answer(call, runId, Buffer.from('diff --git'), new Uint8Array(), { head: main, patchFromHead: true })
+    const patch = await reading
+    expect([patch.head, readBytes(patch.commits).byteLength, patch.fromHead]).toEqual([main, 0, true])
+    patch.release?.()
+    // Asked naming nothing it holds, a new head comes with its commits, and the patch is the base's as an older worker sends it.
+    const older = run.readPatch(tree, head)
+    expect(last(call, 'snapshot').value).toMatchObject({ holds: [], patchFromHead: true })
+    answer(call, runId, Buffer.from('p'), Buffer.from('c'))
+    expect((await older).fromHead).toBeUndefined()
+    const bare = await running()
+    void bare.run.readPatch(tree, head).catch(() => undefined)
+    answer(bare.call, bare.runId, Buffer.from('p'), new Uint8Array())
+    expect(ended(bare.call)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker sent invalid folder transfer metadata.' }])
+  })
+
   it('carry what is staged, where the worker copies it', async () => {
     const { call, run, runId } = await running({}, { capabilities: [{ projectId, providerId: 'codex', workspaceIndex: true }] })
     expect(run.copiesStaging).toBe(true)

@@ -513,6 +513,26 @@ export const work = {
     nths: { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' },
     /** `when` is one of the above, `time` a time of day: Every weekday at 9:00. */
     at: (when: string, time: string) => `${when} at ${time}`,
+    /** Not at a time: as something happens, each event by its kind (`AutomationEvent`). */
+    on: {
+      pullRequestOpened: 'When a pull request opens',
+      reviewRequested: 'When someone asks for my review',
+      pullRequestPushed: 'When a pull request gets new commits',
+      checksFailed: 'When a pull request’s checks fail',
+      pullRequestConflicted: 'When a pull request has conflicts',
+      pullRequestApproved: 'When a pull request is approved',
+      changesRequested: 'When a reviewer asks for changes',
+      pullRequestCommented: 'When someone comments on a pull request',
+      mentioned: 'When someone mentions me',
+      pullRequestMerged: 'When a pull request merges',
+      pullRequestClosed: 'When a pull request closes unmerged',
+      branchPushed: 'When the default branch gets new commits',
+      branchChecksFailed: 'When the default branch’s checks fail',
+      issueOpened: 'When an issue opens',
+      issueAssigned: 'When an issue is assigned to me',
+    },
+    /** An issue comes to have the label named. */
+    issueLabeled: (label: string) => `When an issue is labelled “${label}”`,
     /** The schedule inside a sentence, after “runs”: every weekday at 9:00. */
     inLine: (said: string) => `${said.charAt(0).toLowerCase()}${said.slice(1)}`,
   },

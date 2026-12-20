@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 
-import type { SshWorkspaceTarget } from '../../workspaces/workspaces'
+import type { SshWorkspaceTarget, WslWorkspaceTarget } from '../../workspaces/workspaces'
 import { editorsHere } from '../../runtime/editors'
 
 /*
@@ -10,9 +10,10 @@ import { editorsHere } from '../../runtime/editors'
  * reaches the workspace by, as the person's own ~/.ssh/config has it: VS Code,
  * Cursor and Windsurf through Remote - SSH, Zed through its own remote
  * projects. Another editor here can't, so it isn't offered, and neither is
- * one for a workspace reached over HTTPS, which names no SSH host. Its folder opens
- * first, then the file, by the editor's own links, as this computer's own
- * files open on a Mac.
+ * one for a workspace reached over HTTPS, which names no SSH host. A workspace
+ * in a WSL distro on this PC opens in VS Code, Cursor and Windsurf through
+ * their WSL extension, by the distro's name. Its folder opens first, then the
+ * file, by the editor's own links, as this computer's own files open on a Mac.
  */
 
 const OVER_SSH: Readonly<Record<string, { readonly scheme: string; readonly zed?: true }>> = {
@@ -74,5 +75,25 @@ export const linksOverSsh = (
     way.zed === true
       ? `zed://ssh/${ssh.target}${ssh.port === undefined ? '' : `:${ssh.port}`}${encoded(path)}`
       : `${way.scheme}://vscode-remote/${remoteSshAuthority(ssh)}${encoded(path)}`
+  return file === null ? [at(folder)] : [at(folder), `${at(file)}:${line ?? 1}`]
+}
+
+/** The editors here that open a folder in a WSL distro: those of VS Code's family, through its WSL extension. */
+export const editorsInWsl = (
+  here: ReadonlyArray<{ readonly id: string; readonly name: string }> = editorsHere(),
+): ReadonlyArray<{ readonly id: string; readonly name: string }> =>
+  here.filter((one) => Object.hasOwn(OVER_SSH, one.id) && OVER_SSH[one.id]?.zed !== true)
+
+/** The links that open a folder in the workspace's distro, then its file at a line: none for an editor without WSL's extension. */
+export const linksInWsl = (
+  editor: string,
+  wsl: WslWorkspaceTarget,
+  folder: string,
+  file: string | null,
+  line: number | null,
+): ReadonlyArray<string> => {
+  const way = OVER_SSH[editor]
+  if (way === undefined || way.zed === true) return []
+  const at = (path: string) => `${way.scheme}://vscode-remote/wsl+${encodeURIComponent(wsl.distro)}${encoded(path)}`
   return file === null ? [at(folder)] : [at(folder), `${at(file)}:${line ?? 1}`]
 }

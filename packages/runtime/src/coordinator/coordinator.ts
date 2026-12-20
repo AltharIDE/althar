@@ -8,6 +8,7 @@ import {
   type AutomationDefinition,
   GOAL_LENGTH,
   GOAL_ROUNDS,
+  isTimed,
   NOTE_LENGTH,
   Schedule,
   scheduleInLine,
@@ -118,7 +119,6 @@ import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
-import { askedSchedule, When, WHEN_CHANGE_INPUT, WHEN_INPUT, WHEN_REFUSED } from './when'
 import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
@@ -140,6 +140,20 @@ import {
   type WrittenPick,
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
+import {
+  askedSchedule,
+  ChangedAutomation,
+  DAY_NAMES,
+  type EndsIn,
+  NamedAutomation,
+  newPushes,
+  ProposedAutomation,
+  reviewRequested,
+  type When,
+  WHEN_CHANGE_INPUT,
+  WHEN_INPUT,
+  WHEN_REFUSED,
+} from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
@@ -354,36 +368,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
-const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
-const reviewRequested = {
-  type: 'boolean',
-  description: 'For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request.',
-} as const
-/* An automation the coordinator proposes. */
-const ProposedAutomation = Schema.Struct({
-  name: Schema.String,
-  prompt: Schema.String,
-  when: When,
-  lead: StepPick,
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: EndsIn,
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-/* A change to an automation: what changes, the rest as it is. */
-const ChangedAutomation = Schema.Struct({
-  automation: Schema.String,
-  name: Schema.optional(Schema.String),
-  prompt: Schema.optional(Schema.String),
-  when: Schema.optional(When),
-  lead: Schema.optional(StepPick),
-  review: Schema.optional(Schema.NullOr(StepPick)),
-  ends_in: Schema.optional(EndsIn),
-  review_requested: Schema.optional(Schema.Boolean),
-  minutes: Schema.optional(Schema.Int),
-})
-const NamedAutomation = Schema.Struct({ automation: Schema.String })
 /* A task, by its slug or id, and the title it is given now. */
 const Retitled = Schema.Struct({ task_id: Schema.String, title: Schema.String })
 /* A quick task made a change, as its lead names it: what it does now, the model that reviews it or none, and its pull request. */
@@ -2620,7 +2604,7 @@ export class Coordinator extends Context.Service<
           Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
         )
 
-      /** When it runs, from what the coordinator says: days at a time, a day of the month or the nth weekday of it at a time, or every hour at a minute past. */
+      /** When it runs, from what the coordinator says: days at a time, a day of the month or the nth weekday of it at a time, every hour at a minute past, or an event. */
       const scheduleOf = (when: typeof When.Type) =>
         Schema.decodeUnknownEffect(Schedule)(askedSchedule(when)).pipe(Effect.mapError(() => new ToolRefused({ message: WHEN_REFUSED })))
 
@@ -2633,11 +2617,23 @@ export class Coordinator extends Context.Service<
         }))
 
       /** What each run does, from what it ends in and its reviewer. Any agent may lead a review. */
-      const workOf = (projectId: string, endsIn: typeof EndsIn.Type, review: typeof StepPick.Type | null, requested: boolean | undefined) =>
+      const workOf = (
+        projectId: string,
+        endsIn: typeof EndsIn.Type,
+        review: typeof StepPick.Type | null,
+        asked: { readonly requested: boolean | undefined; readonly pushes: boolean | undefined },
+      ) =>
         Effect.gen(function* () {
-          if (endsIn === 'reviews') return requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const)
-          if (requested !== undefined)
-            return yield* new ToolRefused({ message: 'Only an automation that reviews pull requests can filter by requested reviewer.' })
+          if (endsIn === 'reviews')
+            return {
+              kind: 'review',
+              ...(asked.requested ? { reviewRequested: true as const } : {}),
+              ...(asked.pushes ? { newPushes: true as const } : {}),
+            } as const
+          if (asked.requested !== undefined || asked.pushes !== undefined)
+            return yield* new ToolRefused({
+              message: 'Only an automation that reviews pull requests can filter by requested reviewer or review new pushes.',
+            })
           return {
             kind: 'task',
             review: review === null ? null : yield* keptStep(projectId, review, 'its reviewer'),
@@ -2660,17 +2656,18 @@ export class Coordinator extends Context.Service<
       const automationLine = (one: AutomationSummary) => {
         const stands =
           one.state === 'on'
-            ? `on${one.nextAt === null ? '' : `, next at ${one.nextAt}`}`
+            ? `on${one.nextAt !== null ? `, next at ${one.nextAt}` : isTimed(one.schedule) ? '' : ', looking every few minutes'}`
             : one.state === 'paused'
               ? one.pausedBy === 'itself'
                 ? `paused itself: ${one.pauseReason ?? ''}`
                 : 'paused by the person'
               : 'waiting for the person to turn it on'
         const last = one.latest[0]
-        const work = one.reviewRequested
-          ? 'reviews only pull requests asking for your review'
-          : one.work === 'review'
-            ? 'a review of each new pull request'
+        const work =
+          one.work === 'review'
+            ? isTimed(one.schedule) || one.schedule.every === 'pullRequestOpened'
+              ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
+              : 'a review of the pull request it happened to'
             : 'a task from its prompt'
         return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
       }
@@ -2687,7 +2684,10 @@ export class Coordinator extends Context.Service<
           const name = yield* nameChecked(asked.name)
           const schedule = yield* scheduleOf(asked.when)
           const lead = yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, asked.review_requested)
+          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, {
+            requested: asked.review_requested,
+            pushes: asked.new_pushes,
+          })
           const definition: AutomationDefinition = {
             name,
             prompt: asked.prompt.trim(),
@@ -2699,12 +2699,14 @@ export class Coordinator extends Context.Service<
             minutes: yield* minutesOf(asked.minutes),
             late: AUTOMATION_DEFAULTS.late,
           }
-          yield* automations.propose({
-            projectId: access.projectId as ProjectId,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          yield* toldOf(
+            automations.propose({
+              projectId: access.projectId as ProjectId,
+              threadId: access.threadId,
+              definition,
+              actorId: instance.coordinatorId,
+            }),
+          )
           return `Proposed the automation “${name}”, ${scheduleInLine(schedule)}. Nothing runs until the person turns it on from its card, where they can change it first or try it once; they see it there, so don't repeat it. Say in a sentence what each run will do.`
         })
 
@@ -2724,6 +2726,7 @@ export class Coordinator extends Context.Service<
                     ...(now.definition.work.review.model === null ? {} : { model: now.definition.work.review.model }),
                   }
                 : null
+          const kept = now.definition.work.kind === 'review' ? now.definition.work : undefined
           const definition: AutomationDefinition = {
             ...now.definition,
             name: asked.name === undefined ? now.definition.name : yield* nameChecked(asked.name),
@@ -2731,23 +2734,20 @@ export class Coordinator extends Context.Service<
             schedule: asked.when === undefined ? now.definition.schedule : yield* scheduleOf(asked.when),
             lead,
             work:
-              asked.ends_in === undefined && asked.review === undefined && asked.review_requested === undefined
+              asked.ends_in === undefined &&
+              asked.review === undefined &&
+              asked.review_requested === undefined &&
+              asked.new_pushes === undefined
                 ? now.definition.work
-                : yield* workOf(
-                    access.projectId,
-                    endsIn,
-                    reviewer,
-                    asked.review_requested ??
-                      (endsIn === 'reviews' && now.definition.work.kind === 'review' ? now.definition.work.reviewRequested : undefined),
-                  ),
+                : yield* workOf(access.projectId, endsIn, reviewer, {
+                    requested: asked.review_requested ?? (endsIn === 'reviews' ? kept?.reviewRequested : undefined),
+                    pushes: asked.new_pushes ?? (endsIn === 'reviews' ? kept?.newPushes : undefined),
+                  }),
             minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
           }
-          const { again } = yield* automations.changeFor({
-            automationId: now.id,
-            threadId: access.threadId,
-            definition,
-            actorId: instance.coordinatorId,
-          })
+          const { again } = yield* toldOf(
+            automations.changeFor({ automationId: now.id, threadId: access.threadId, definition, actorId: instance.coordinatorId }),
+          )
           return again
             ? `Changed “${definition.name}”. It reaches further than before, so it waits for the person to turn it on again from its card, which shows what changed, with Undo.`
             : `Changed “${definition.name}”: it holds from its next run. Its card shows what changed, with Undo; there's no need to repeat it.`
@@ -3547,7 +3547,7 @@ export class Coordinator extends Context.Service<
           name: 'list_automations',
           roles: POOL,
           description:
-            "The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
+            "The project's automations on this computer: work Althar starts by itself on a schedule, or on an event. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
           input: nothing,
           call: (_, access) => listAutomations(access),
         }),
@@ -3555,7 +3555,7 @@ export class Coordinator extends Context.Service<
           name: 'propose_automation',
           roles: POOL,
           description:
-            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, a day of the month or the first to fourth or last weekday of it at a time, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
+            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or on an event ("review each pull request as it opens", "when checks fail on a pull request, fix them", "when an issue is labelled bug, look into it"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or on an event, a run for each thing it happens to after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (on a schedule or pullRequestOpened, one review of each pull request opened by anyone but the person and not reviewed yet; on another pull request’s event, one of the pull request it happened to; its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
           input: {
             type: 'object',
             properties: {
@@ -3575,6 +3575,7 @@ export class Coordinator extends Context.Service<
               },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240, description: 'How long a run may work at most; 45 when left out.' },
             },
             required: ['name', 'prompt', 'when', 'lead', 'ends_in'],
@@ -3598,6 +3599,7 @@ export class Coordinator extends Context.Service<
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
               review_requested: reviewRequested,
+              new_pushes: newPushes,
               minutes: { type: 'integer', minimum: 5, maximum: 240 },
             },
             required: ['automation'],

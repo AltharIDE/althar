@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 
-import { API_VERSION, WorkspaceId } from '@althar/contracts'
+import { API_VERSION, ClientDeviceId, ClientPublicKey, WorkspaceId } from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { transportError } from '../stream/errors'
@@ -21,13 +21,31 @@ const clean = (value: string) =>
   value.length > 0 && value.length <= 4096 && !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
-/** OpenSSH owns config, ProxyJump, host-key pinning and local authentication. No shell fragments are accepted. */
-export const sshArguments = (options: SshTarget, workspaceId?: string): ReadonlyArray<string> => {
+/**
+ * OpenSSH owns config, ProxyJump, host-key pinning and local authentication. No shell fragments are accepted. A device
+ * names the workspace's owner, whose window signs in through the bridge itself; without, the SSH account's socket authority.
+ */
+export const sshArguments = (options: SshTarget, workspaceId?: string, deviceId?: string): ReadonlyArray<string> => {
   if (workspaceId !== undefined && !Schema.is(WorkspaceId)(workspaceId)) throw invalid()
+  if (deviceId !== undefined && (workspaceId === undefined || !Schema.is(ClientDeviceId)(deviceId))) throw invalid()
   return argumentsFor(
     options,
-    workspaceId === undefined ? 'status --json' : `connect-stdio --home-id ${quote(workspaceId)} --client-api-version ${API_VERSION}`,
+    workspaceId === undefined
+      ? 'status --json'
+      : `connect-stdio --home-id ${quote(workspaceId)} --client-api-version ${API_VERSION}${deviceId === undefined ? '' : ` --device-id ${quote(deviceId)}`}`,
   )
+}
+
+/**
+ * Makes the person's window the workspace's owner, by its key and its computer's name, said as JSON (`claim-owner`): the
+ * workspace's service stops while its key is enrolled, and starts again (docs/decisions/foundations.md).
+ */
+export const sshClaimArguments = (
+  options: SshTarget,
+  owner: { readonly publicKey: string; readonly name: string },
+): ReadonlyArray<string> => {
+  if (!Schema.is(ClientPublicKey)(owner.publicKey) || !clean(owner.name) || owner.name.length > 120) throw invalid()
+  return argumentsFor(options, `claim-owner --owner-key ${quote(owner.publicKey)} --owner-name ${quote(owner.name)} --json`)
 }
 
 /**

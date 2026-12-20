@@ -1,4 +1,4 @@
-import type { Schedule, Weekday } from '@althar/contracts'
+import type { TimedSchedule, Weekday } from '@althar/contracts'
 import { DateTime, Duration, Option } from 'effect'
 
 /*
@@ -71,7 +71,7 @@ const monthsOn = (year: number, month: number, by: number) => {
  * where it doesn't have it (the 31st in April, the 30th in February), or the
  * nth weekday, the last of them counted from the month's end.
  */
-const slotInMonth = (schedule: Extract<Schedule, { every: 'month' }>, year: number, month: number): Slot => {
+const slotInMonth = (schedule: Extract<TimedSchedule, { every: 'month' }>, year: number, month: number): Slot => {
   const { hour, minute } = timeOf(schedule.at)
   const last = daysIn(year, month)
   const { on } = schedule
@@ -82,7 +82,7 @@ const slotInMonth = (schedule: Extract<Schedule, { every: 'month' }>, year: numb
 }
 
 /** The schedule's first slot after a local time. */
-export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
+export const slotAfter = (schedule: TimedSchedule, local: Slot): Slot => {
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here > local ? here : moved(here, 0, 60)
@@ -108,7 +108,7 @@ export const slotAfter = (schedule: Schedule, local: Slot): Slot => {
 }
 
 /** The schedule's last slot at or before a local time. */
-export const slotAtOrBefore = (schedule: Schedule, local: Slot): Slot => {
+export const slotAtOrBefore = (schedule: TimedSchedule, local: Slot): Slot => {
   if (schedule.every === 'hour') {
     const here = atTime(local, partsOf(local).hour, schedule.minute)
     return here <= local ? here : moved(here, 0, -60)
@@ -169,7 +169,7 @@ export const staggerOf = (id: string): number => {
 }
 
 /** The last slot whose time, and the stagger after it, has come by now. */
-export const lastCome = (schedule: Schedule, now: number, zone: string, stagger = 0): Slot => {
+export const lastCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   let slot = slotAtOrBefore(schedule, localOf(now - stagger, zone))
   // A slot a daylight-saving change moved later may not have come yet.
   while (instantOf(slot, zone) + stagger > now) slot = slotAtOrBefore(schedule, moved(slot, 0, -1))
@@ -177,7 +177,7 @@ export const lastCome = (schedule: Schedule, now: number, zone: string, stagger 
 }
 
 /** The first slot whose time, and the stagger after it, is still to come. */
-export const nextToCome = (schedule: Schedule, now: number, zone: string, stagger = 0): Slot => {
+export const nextToCome = (schedule: TimedSchedule, now: number, zone: string, stagger = 0): Slot => {
   const local = localOf(now - stagger, zone)
   // A slot a daylight-saving change moved later, 1:30 that comes at 2:30, may still be to come while the clock reads past 1:30.
   const nominal = slotAtOrBefore(schedule, local)
@@ -192,7 +192,7 @@ export const nextToCome = (schedule: Schedule, now: number, zone: string, stagge
  * Whether the slot that has come last under a schedule is one the schedule it replaces had too: a change keeps it, to run still, one in
  * its stagger or waiting for the computer to settle, where a slot only the new schedule has isn't owed.
  */
-export const keepsSlot = (before: Schedule, after: Schedule, now: number, zone: string, stagger = 0): boolean => {
+export const keepsSlot = (before: TimedSchedule, after: TimedSchedule, now: number, zone: string, stagger = 0): boolean => {
   const slot = lastCome(after, now, zone, stagger)
   return lastCome(before, instantOf(slot, zone) + stagger, zone, stagger) === slot
 }
@@ -202,7 +202,7 @@ export const keepsSlot = (before: Schedule, after: Schedule, now: number, zone: 
  * next, at most 12 hours. A weekday 9:00 runs until 14:00, even on a Friday;
  * an hourly one only within half an hour.
  */
-export const windowOf = (schedule: Schedule, slot: Slot, zone: string): number => {
+export const windowOf = (schedule: TimedSchedule, slot: Slot, zone: string): number => {
   const gap = instantOf(slotAfter(schedule, slot), zone) - instantOf(slot, zone)
   return Math.min(Math.max(gap, 0) / 2, Duration.toMillis(MOST_LATE))
 }

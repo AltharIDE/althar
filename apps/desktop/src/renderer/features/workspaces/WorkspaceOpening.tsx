@@ -8,6 +8,7 @@ import type { Host } from '../../data/Services'
 import { useHostChrome } from '../../shared/window/useWindowChrome'
 import { Chip } from './WorkspaceConnections'
 import { Working } from './ConnectWorkspace'
+import { glyphOf, whereOf } from './useWorkspaces'
 import s from './Workspaces.module.css'
 
 const text = words.app.connections.workspaceOpening
@@ -36,12 +37,20 @@ export function WorkspaceOpening({
         <Chip workspaces={workspaces} place="start" />
       </TitleBar>
       <main className={s.openingBody}>
-        <Icon name={problem === null ? 'home' : 'unlinked'} size={28} className={s.openingGlyph} />
+        <Icon name={problem === null ? glyphOf(workspace) : 'unlinked'} size={28} className={s.openingGlyph} />
         <h1 className={s.openingName}>{workspace.name}</h1>
-        <span className={s.target}>{workspace.ssh?.target ?? workspace.https?.origin ?? ''}</span>
+        <span className={s.target} data-words={workspace.wsl !== undefined || undefined}>
+          {whereOf(workspace)}
+        </span>
         <div className={s.openingState}>
           {problem === null ? (
-            <Working>{workspace.https === undefined ? text.overSsh : text.securely}</Working>
+            <Working>
+              {workspace.wsl !== undefined
+                ? words.app.connections.wsl.connecting(workspace.wsl.distro)
+                : workspace.https === undefined
+                  ? text.overSsh
+                  : text.securely}
+            </Working>
           ) : (
             <>
               <Problem size="small">{problem}</Problem>

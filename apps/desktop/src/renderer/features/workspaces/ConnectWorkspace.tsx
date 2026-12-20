@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { chord, keys } from '@althar/ui/foundations'
 import { inOrder } from '@althar/ui/lib'
 import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
-import type { CheckedWorkspace, WorkspacesHost, SshWorkspaceTarget } from '../../../workspaces/workspaces'
+import { isWslTarget, type CheckedWorkspace, type WorkspacesHost, type SshWorkspaceTarget } from '../../../workspaces/workspaces'
 import { device } from '../../shared/words/device'
+import { Distros, WslDetail, wslLine } from './Distros'
 import {
   Board,
   CodeField,
@@ -16,6 +18,7 @@ import {
   Options,
   PAIR_COMMAND,
   Routes,
+  WSL,
   type Route,
   type View,
 } from './Drawing'
@@ -23,6 +26,7 @@ import { type ExperimentalStore, useExperimental } from './experimental'
 import { InstallDone, installActions, InstallSteps, useSetup } from './SetUp'
 import { useFlow } from './useFlow'
 import { workspaceProblem, nameFrom } from './useWorkspaces'
+import { wslText } from './useWsl'
 import s from './Workspaces.module.css'
 import c from './Connect.module.css'
 
@@ -33,7 +37,9 @@ import c from './Connect.module.css'
  * host's until it is typed; or a pairing code reads where it leads. Connecting saves it and opens its window.
  *
  * A first workspace opens on what a workspace is, then how to set one up: over SSH, where Althar installs althar-host as a run
- * of steps (SetUp.tsx), or with a pairing code from a server set up by hand.
+ * of steps (SetUp.tsx), or with a pairing code from a server set up by hand. On a PC, a distro in WSL is a way too, first
+ * and chosen as the dialog opens where the PC has one that can be a workspace: picked, Althar sets it up by the same run of
+ * steps, through wsl.exe, and it opens under the distro's name.
  */
 
 export type Phase = 'idle' | 'checking' | 'checked' | 'refused' | 'connecting'
@@ -62,6 +68,9 @@ const text = words.app.connections.connectWorkspace
 
 /** Prints a workspace's identity on its host: a command, not words. */
 const STATUS_COMMAND = 'althar-host status'
+
+/** What goes between workspaces' windows, said where a distro's opens in a window of its own. */
+const BETWEEN = chord(keys.mod, keys.shift, 'H')
 
 /** A check main cancelled because a newer one replaced it: no problem to show. Main says it in the window's language. */
 const cancelled = (said: string) => said === words.main.app.workspaceProcess.cancelled
@@ -267,21 +276,36 @@ export function ConnectWorkspace({
   })
   const [view, setView] = useState<View>(first ? 'intro' : 'form')
   const [route, setRoute] = useState<Route>('ssh')
+  const [routed, setRouted] = useState(false)
   // Came through setting up over SSH, or opened on a setup under way: Althar installs it there, as a run of steps.
   const [chose, setChose] = useState(false)
   // The first field takes the keys as the dialog opens; a method chosen after keeps focus on its switch.
   const [switched, setSwitched] = useState(false)
-  const installs = (chose || install.setup !== null) && workspaces.setUp !== undefined
-  // Opened on a setup under way: it opens where that got to.
-  const under = install.setup !== null
+  // On a PC: WSL is a way in, and the easiest where it has a distro that can be a workspace.
+  const onPc = workspaces.wsl !== undefined
+  const easiest = onPc && flow.wsl.usable.length > 0
+  // Althar sets it up itself, as a run of steps: over SSH, as chosen, or in a distro, always.
+  const installs = (chose || install.setup !== null || flow.method === 'wsl') && workspaces.setUp !== undefined
+  const sets = flow.method === 'ssh' || flow.method === 'wsl'
+  // Opened on a setup under way: it opens where that got to, on its way.
+  const under = install.setup === null ? null : isWslTarget(install.setup.target) ? 'wsl' : 'ssh'
   useEffect(() => {
-    if (!under) return
+    if (under === null) return
     setView('form')
-    if (flow.method !== 'ssh') flow.setMethod('ssh')
+    if (flow.method !== under) flow.setMethod(under)
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once a setup is known, not on every change of the form
   }, [under])
+  // WSL's distros read, with one that can be a workspace: it's the way chosen, until the person chooses, or types.
+  const offered = useRef(false)
+  useEffect(() => {
+    if (offered.current || !easiest) return
+    offered.current = true
+    if (!routed) setRoute('wsl')
+    if (view === 'form' && !switched && under === null && flow.stage === 'empty') flow.setMethod('wsl')
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, as its distros are first read
+  }, [easiest])
   // Running, or set up and found to be another workspace than the one it made: the setup's own buttons, not Connect.
-  const running = view === 'form' && installs && flow.method === 'ssh' && (flow.found === null || install.stranger)
+  const running = view === 'form' && installs && sets && (flow.found === null || install.stranger)
   const installing = running && install.phase !== 'idle'
   const stage = !installing
     ? view === 'form'
@@ -296,12 +320,14 @@ export function ConnectWorkspace({
     if (view === 'intro') return morph(() => setView('setup'))
     if (view === 'setup')
       return morph(() => {
-        flow.setMethod(route === 'ssh' ? 'ssh' : 'pair')
+        flow.setMethod(route)
         setChose(route === 'ssh')
         setView('form')
       })
     if (running) {
-      if (install.phase === 'idle') return install.start()
+      if (install.phase === 'idle') return flow.method === 'wsl' && flow.wsl.action === 'look' ? flow.wsl.lookAgain() : install.start()
+      if (install.phase === 'failed' && (install.problem?.other === 'systemd' || install.problem?.other === 'restart'))
+        return install.systemd()
       if (install.phase === 'failed' && install.problem?.retry === true) return install.retry()
       if (install.phase === 'trust') return install.trust()
       if (install.phase === 'stopped') return install.resume()
@@ -319,15 +345,26 @@ export function ConnectWorkspace({
   }
   const back = () => morph(() => setView(first ? 'intro' : 'form'))
   const title = text.title[view]
-  const how = view === 'intro' ? text.alwaysOn : (view === 'setup' ? route === 'ssh' : flow.method === 'ssh') ? 'ssh' : 'https'
+  const way = view === 'setup' ? route : flow.method
+  const how = view === 'intro' ? text.alwaysOn : way === 'wsl' ? WSL : way === 'ssh' ? 'ssh' : 'https'
+  // With WSL chosen and nothing under way: set the distro up, start it and set it up, or look for distros again.
+  const wslAction = flow.method === 'wsl' ? flow.wsl.action : null
+  const idle =
+    flow.method === 'wsl'
+      ? {
+          label: wslAction === 'look' ? wslText.form.lookAgain : wslAction === 'start' ? wslText.form.startAndSetUp : wslText.form.setItUp,
+          disabled: wslAction === null || (wslAction === 'look' && flow.wsl.looking),
+          busy: wslAction === 'look' && flow.wsl.looking,
+        }
+      : { label: text.setItUp, disabled: flow.ssh.target.trim() === '', busy: false }
   return (
     <Dialog
       title={title}
       width={660}
       className={c.dialog}
       holding={flow.busy || install.busy}
-      // Its steps, or what it set up: more of the window, its buttons kept in sight.
-      tall={view === 'form' && installs && flow.method === 'ssh' && install.phase !== 'idle'}
+      // Its steps, what it set up, or WSL's distros to pick from: more of the window, its buttons kept in sight.
+      tall={view === 'form' && ((installs && sets && install.phase !== 'idle') || flow.method === 'wsl')}
       onClose={underWay ? onHide : onClose}
       onBack={view === 'setup' ? back : undefined}
       onSubmit={go}
@@ -344,16 +381,25 @@ export function ConnectWorkspace({
                 {text.sendFromHere}
               </Button>
             )}
+            {run?.other === 'pick' && (
+              <Button variant={run.primary === null ? 'signal' : undefined} onClick={install.dismiss}>
+                {wslText.form.another}
+              </Button>
+            )}
             {(run === null || run.primary !== null) && (
               <Button
                 type="submit"
                 variant="signal"
-                busy={run?.busy === true || (install.phase === 'done' && flow.stage === 'checking' && !install.stranger)}
-                disabled={run?.busy === true || (run === null && flow.ssh.target.trim() === '')}
+                busy={
+                  run?.busy === true ||
+                  (install.phase === 'done' && flow.stage === 'checking' && !install.stranger) ||
+                  (run === null && install.phase === 'idle' && idle.busy)
+                }
+                disabled={run?.busy === true || (run === null && install.phase === 'idle' && idle.disabled)}
               >
                 {run === null
                   ? install.phase !== 'done'
-                    ? text.setItUp
+                    ? idle.label
                     : flow.stage === 'refused' || install.stranger
                       ? text.tryAgain
                       : text.readingIdentity
@@ -370,13 +416,13 @@ export function ConnectWorkspace({
           <>
             <Button onClick={onClose}>{view === 'intro' ? text.notNow : text.cancel}</Button>
             <Button type="submit" variant="signal">
-              {view === 'intro' ? text.setOneUp : route === 'ssh' ? text.continue : text.pasteCode}
+              {view === 'intro' ? text.setOneUp : route === 'pair' ? text.pasteCode : text.continue}
             </Button>
           </>
         )
       }
     >
-      <Board flow={flow} view={view} stage={stage} how={how} />
+      <Board flow={flow} view={view} stage={stage} how={how} route={route} />
       <div className={c.body}>
         {experimental}
         {view === 'intro' && (
@@ -386,20 +432,38 @@ export function ConnectWorkspace({
           </div>
         )}
         {view === 'setup' && (
-          <Routes route={route} installs={workspaces.setUp !== undefined} onRoute={(next) => morph(() => setRoute(next))} />
+          <Routes
+            route={route}
+            installs={workspaces.setUp !== undefined}
+            onRoute={(next) => {
+              setRouted(true)
+              morph(() => setRoute(next))
+            }}
+            wsl={onPc ? { line: wslLine(flow.wsl), easiest, detail: <WslDetail wsl={flow.wsl} /> } : undefined}
+          />
         )}
         {view === 'form' && (
           <div className={c.form} key="form">
-            {!installing && install.phase !== 'done' && workspaces.pair !== undefined && (
+            {!installing && install.phase !== 'done' && (workspaces.pair !== undefined || onPc) && (
               <MethodSwitch
                 flow={flow}
+                pair={workspaces.pair !== undefined}
+                wsl={onPc}
                 onChange={(next) => {
                   setSwitched(true)
                   morph(() => flow.setMethod(next))
                 }}
               />
             )}
-            {flow.method === 'ssh' ? (
+            {flow.method === 'wsl' ? (
+              !installing &&
+              install.phase !== 'done' && (
+                <>
+                  <Distros wsl={flow.wsl} />
+                  {install.refused !== null && <Refusal problem={install.refused} />}
+                </>
+              )
+            ) : flow.method === 'ssh' ? (
               <HostField
                 flow={flow}
                 readOnly={install.phase !== 'idle' && install.phase !== 'failed'}
@@ -429,9 +493,9 @@ export function ConnectWorkspace({
             )}
             {flow.found !== null && !(installs && install.stranger) && (
               <>
-                {installs && flow.method === 'ssh' && install.phase === 'done' ? (
-                  // Althar made this workspace itself, over a key the person trusted: there's no identity to compare.
-                  <InstallDone install={install} />
+                {installs && sets && install.phase === 'done' ? (
+                  // Althar made this workspace itself, over a key the person trusted or in a distro on this PC: there's no identity to compare.
+                  <InstallDone install={install} shortcut={BETWEEN} />
                 ) : (
                   <p className={c.note}>
                     {flow.method === 'ssh'
@@ -439,9 +503,11 @@ export function ConnectWorkspace({
                       : text.paired(relayed)}
                   </p>
                 )}
-                <NameField flow={flow} />
+                {/* A distro's workspace is named after it: Rename in Manage workspaces changes it. */}
+                {flow.method !== 'wsl' && <NameField flow={flow} />}
               </>
             )}
+            {flow.method === 'wsl' && flow.problem !== null && <Refusal problem={flow.problem} />}
             <LaterProblem flow={flow} />
           </div>
         )}

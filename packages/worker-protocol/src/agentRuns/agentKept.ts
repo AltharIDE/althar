@@ -280,8 +280,8 @@ export const keptProcessOf = (run: KeptRun, first: WorkerAgentProcess, stop: () 
       : { bringRefs: (refs, bundle, folderId) => away((process) => process.bringRefs!(refs, bundle, folderId)) }),
     // Pushed from whichever stream has it now: one that drops meanwhile fails it, and the workspace pushes again.
     ...(pushBranch === undefined ? {} : { pushBranch: (push) => away((process) => process.pushBranch!(push)) }),
-    readPatch: (baseTree, baseHead, folderId, captureIndex) =>
-      away((process) => process.readPatch(baseTree, baseHead, folderId, captureIndex)),
+    readPatch: (baseTree, baseHead, folderId, captureIndex, holds) =>
+      away((process) => process.readPatch(baseTree, baseHead, folderId, captureIndex, holds)),
     output: first.output,
     exit: run.exit.promise,
     // Its own agent is none: what it is sent goes nowhere while no stream has it.

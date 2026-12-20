@@ -4,13 +4,18 @@ import { Schema } from 'effect'
 import { OpenUnion } from '../versions/open'
 
 /*
- * When an automation runs (docs/plans/automations.md, "Schedules"): on some
- * days of the week at a time, on a day of the month or the nth weekday of it
- * at a time, or every hour at a minute. Never more often than once an hour. The runtime works out its slots in the computer's zone of the
- * moment; the window says it in words. Both read the same shape, so the card,
- * the page and the coordinator say it the same way. A workspace sends and takes
- * only the kinds it knows; a client reads one a newer workspace has as `unknown`
- * (`HeardSchedule`), so a kind can be added.
+ * When an automation runs (docs/plans/automations.md, "Schedules" and
+ * "Events"): on some days of the week at a time, on a day of the month or the
+ * nth weekday of it at a time, or every hour at a minute, never more often
+ * than once an hour; or not at a time, as something happens
+ * on the project's code host or tracker: a pull request opens, its checks
+ * fail, the default branch moves, an issue is assigned. The runtime works out
+ * a time's slots in the computer's zone of the moment, and looks for what
+ * happened every few minutes; the window says it in words. Both read the same
+ * shape, so the card, the page and the coordinator say it the same way. A
+ * workspace sends and takes only the kinds it knows; a client reads one a
+ * newer workspace has as `unknown` (`HeardSchedule`), so a kind can be added:
+ * each event is a kind of its own for that.
  */
 
 /** A day of the week, as ISO numbers it: 1 is Monday, 7 is Sunday. */
@@ -35,6 +40,60 @@ export const MonthDay = Schema.Union([
 ])
 export type MonthDay = typeof MonthDay.Type
 
+/** What happens to a pull request, the default branch or an issue that an automation can run on, each a kind of its own. */
+export const PULL_REQUEST_EVENTS = [
+  /** One opens, ready for review, by anyone but the person. */
+  'pullRequestOpened',
+  /** One comes to ask for the person's review. */
+  'reviewRequested',
+  /** One gets new commits: its head moves. */
+  'pullRequestPushed',
+  /** One's checks fail, at its head. */
+  'checksFailed',
+  /** One comes to conflict with its target branch. */
+  'pullRequestConflicted',
+  /** One's reviews come to approve it. */
+  'pullRequestApproved',
+  /** One's reviews come to ask for changes. */
+  'changesRequested',
+  /** Someone but the person comments on one. */
+  'pullRequestCommented',
+  /** Someone mentions the person in a comment on one. */
+  'mentioned',
+  /** One merges. */
+  'pullRequestMerged',
+  /** One closes without merging. */
+  'pullRequestClosed',
+] as const
+
+export const BRANCH_EVENTS = [
+  /** The default branch gets new commits. */
+  'branchPushed',
+  /** The default branch's checks fail, at its head. */
+  'branchChecksFailed',
+] as const
+
+export const ISSUE_EVENTS = [
+  /** An issue opens on the project's tracker. */
+  'issueOpened',
+  /** An issue comes to be assigned to the person. */
+  'issueAssigned',
+  /** An issue comes to have a label, named with it. */
+  'issueLabeled',
+] as const
+
+/** Something an automation can run on. */
+export type AutomationEvent = (typeof PULL_REQUEST_EVENTS)[number] | (typeof BRANCH_EVENTS)[number] | (typeof ISSUE_EVENTS)[number]
+
+/** What an event happens to: a pull request, the default branch, or an issue. */
+export type EventSubject = 'pullRequest' | 'branch' | 'issue'
+
+/** A label as an issue's tracker names it: Bug, needs triage. */
+const Label = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(100))
+
+/** An event with nothing more to say than what it is. */
+const on = <const E extends Exclude<AutomationEvent, 'issueLabeled'>>(every: E) => Schema.Struct({ every: Schema.Literal(every) })
+
 export const Schedule = Schema.Union([
   /** On the days named, at the time, where the computer is. */
   Schema.Struct({ every: Schema.Literal('week'), days: Schema.Array(Weekday).check(Schema.isMinLength(1)), at: TimeOfDay }),
@@ -42,8 +101,47 @@ export const Schedule = Schema.Union([
   Schema.Struct({ every: Schema.Literal('month'), on: MonthDay, at: TimeOfDay }),
   /** Every hour, at the minute past. */
   Schema.Struct({ every: Schema.Literal('hour'), minute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 })) }),
+  /*
+   * As something happens after the automation was turned on, found within a few minutes while Althar runs: a run for
+   * each time it happens, to each pull request or issue it happens to. What was so already when it was turned on doesn't
+   * run it.
+   */
+  on('pullRequestOpened'),
+  on('reviewRequested'),
+  on('pullRequestPushed'),
+  on('checksFailed'),
+  on('pullRequestConflicted'),
+  on('pullRequestApproved'),
+  on('changesRequested'),
+  on('pullRequestCommented'),
+  on('mentioned'),
+  on('pullRequestMerged'),
+  on('pullRequestClosed'),
+  on('branchPushed'),
+  on('branchChecksFailed'),
+  on('issueOpened'),
+  on('issueAssigned'),
+  Schema.Struct({ every: Schema.Literal('issueLabeled'), label: Label }),
 ])
 export type Schedule = typeof Schedule.Type
+
+/** A schedule at a time: its days and a time, a day of the month and a time, or every hour. */
+export type TimedSchedule = Extract<Schedule, { readonly every: 'week' | 'month' | 'hour' }>
+
+/** A schedule on an event. */
+export type EventSchedule = Exclude<Schedule, TimedSchedule>
+
+/** Whether a schedule runs at a time, rather than as something comes in. */
+export const isTimed = (schedule: Schedule): schedule is TimedSchedule =>
+  schedule.every === 'week' || schedule.every === 'month' || schedule.every === 'hour'
+
+/** What an event happens to. */
+export const subjectOf = (event: AutomationEvent): EventSubject =>
+  (PULL_REQUEST_EVENTS as ReadonlyArray<string>).includes(event)
+    ? 'pullRequest'
+    : (BRANCH_EVENTS as ReadonlyArray<string>).includes(event)
+      ? 'branch'
+      : 'issue'
 
 /**
  * A schedule as a client reads it from its home: one of a kind a newer workspace
@@ -93,9 +191,11 @@ export const shortMonthsApply = (schedule: Schedule) => schedule.every === 'mont
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
 export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
-/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15". */
+/** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15", "When a pull request opens". */
 export const scheduleWords = (schedule: Schedule) => {
   const said = words.errors.work.schedule
+  if (schedule.every === 'issueLabeled') return said.issueLabeled(schedule.label.trim())
+  if (!isTimed(schedule)) return said.on[schedule.every]
   if (schedule.every === 'month') return said.monthly(monthDayWords(schedule.on), timeWords(schedule.at))
   if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.

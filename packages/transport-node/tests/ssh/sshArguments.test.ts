@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { sshArguments, sshEnvironment, sshReleaseInfoArguments, sshUpdateArguments } from '../../src/ssh/sshArguments'
+import { sshArguments, sshClaimArguments, sshEnvironment, sshReleaseInfoArguments, sshUpdateArguments } from '../../src/ssh/sshArguments'
 import { sshProgram } from '../../src/ssh/sshProcess'
 
 describe('SSH transport arguments', () => {
@@ -24,6 +24,26 @@ describe('SSH transport arguments', () => {
     expect(args.slice(-3, -1)).toEqual(['--', 'person@my-vps'])
     expect(args.at(-1)).toContain('connect-stdio --home-id')
     expect(sshArguments({ target: 'my-vps' }).at(-1)).toContain('status --json')
+  })
+  it("connects as the workspace's owner where given its device, and makes a window the owner by its key", () => {
+    const home = `home_${'1'.repeat(32)}`
+    const device = `dev_${'2'.repeat(32)}`
+    expect(sshArguments({ target: 'my-vps' }, home, device).at(-1)).toContain(`--client-api-version 2 --device-id '\\''${device}'\\''`)
+    expect(sshArguments({ target: 'my-vps' }, home).at(-1)).not.toContain('--device-id')
+    expect(() => sshArguments({ target: 'my-vps' }, home, 'dev_short')).toThrow()
+    expect(() => sshArguments({ target: 'my-vps' }, undefined, device)).toThrow()
+    const key = 'A'.repeat(43)
+    const claim = sshClaimArguments({ target: 'person@my-vps', profile: '/p' }, { publicKey: key, name: "Sam's Mac" })
+    expect(claim).toContain('-oStrictHostKeyChecking=yes')
+    expect(claim.at(-1)).toContain(`launcher" claim-owner --owner-key '\\''${key}'\\'' --owner-name `)
+    expect(claim.at(-1)).toContain(' --json --profile ')
+    for (const owner of [
+      { publicKey: 'short', name: 'Mac' },
+      { publicKey: key, name: '' },
+      { publicKey: key, name: 'line\nbreak' },
+      { publicKey: key, name: 'M'.repeat(121) },
+    ])
+      expect(() => sshClaimArguments({ target: 'my-vps' }, owner)).toThrow()
   })
   it('reaches a workspace by one ssh for every use: one given, the Flatpak’s way out, or the system’s', () => {
     expect(sshProgram('/tools/ssh', { FLATPAK_ID: 'dev.althar.Althar' }, 'linux')).toBe('/tools/ssh')

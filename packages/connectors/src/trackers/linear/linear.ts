@@ -33,7 +33,7 @@ import { type Answer, answered, probe, readAs, refusalOf, stopped, UNREADABLE, U
 
 const IssueFields = `
   fragment IssueFields on Issue {
-    id identifier title description url priority priorityLabel updatedAt
+    id identifier title description url priority priorityLabel updatedAt createdAt
     state { name type }
     assignee { id name displayName }
     labels { nodes { name } }
@@ -50,6 +50,7 @@ const LinearIssue = Schema.Struct({
   priority: Schema.optional(Schema.NullOr(Schema.Number)),
   priorityLabel: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.String,
+  createdAt: Schema.optional(Schema.String),
   state: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.String, type: Schema.String }))),
   assignee: Schema.optional(
     Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.optional(Schema.String) })),
@@ -121,6 +122,7 @@ const issueOf = (issue: LinearIssue): Issue => {
     labels: issue.labels?.nodes.map((label) => label.name) ?? [],
     container: issue.team == null ? null : issue.team.name,
     updatedAt: issue.updatedAt,
+    ...(issue.createdAt === undefined ? {} : { createdAt: issue.createdAt }),
     // Linear has no issue type or components: those are left absent, not none.
     project: issue.project == null ? null : { id: issue.project.id, name: issue.project.name },
     milestone: issue.projectMilestone == null ? null : { id: issue.projectMilestone.id, name: issue.projectMilestone.name },

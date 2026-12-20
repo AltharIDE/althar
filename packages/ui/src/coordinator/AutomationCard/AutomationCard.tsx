@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
@@ -41,6 +41,10 @@ export interface AutomationChoice {
   label: string
   /** Quieter words after it in the menu. */
   hint?: string
+  /** The group it is drawn in, under a small heading of this name, the groups in the order they first come; those in none come first, under the menu's own name. */
+  group?: string
+  /** Picking it asks for a label first, in place under the row, which it is chosen with (`onLabelChange`); the menu never shows it as the one it is on. */
+  asks?: 'label'
 }
 
 /** Days of the week and a time, as "Another time…" sets them: days as ISO numbers them, 1 for Monday; the time on a 24-hour clock, 09:00. */
@@ -115,6 +119,10 @@ export type AutomationCardProps = RootProps<
     onMonthChange?: (month: AutomationMonth) => void
     /** A note under When, said where the schedule is set: a monthly day some months lack. */
     whenNote?: string
+    /** The label a choice that asks for one (`asks`) starts from: the one it is on. */
+    label?: string
+    /** A choice that asks for a label, chosen with the label set. Without it, the menu doesn't offer those choices. */
+    onLabelChange?: (value: string, label: string) => void
     /** Who leads each run, and reviews it: the consumer's model picker. */
     picker: (pick: AutomationPick) => ReactNode
     leadWas?: string
@@ -165,13 +173,24 @@ function Row({ icon, label, who, why, act }: { icon: IconName; label: string; wh
   )
 }
 
-/** One of a few words, from a menu drawn as the plan card's pickers are; without a way to change it, the words alone. */
+/** A menu's choices by their group, the groups in the order they first come: those in none first. */
+const groupsOf = (options: readonly AutomationChoice[]) => {
+  const groups = new Map<string | undefined, AutomationChoice[]>([[undefined, []]])
+  for (const option of options) groups.set(option.group, [...(groups.get(option.group) ?? []), option])
+  return [...groups].flatMap(([name, choices]) => (choices.length === 0 ? [] : [{ name, choices }]))
+}
+
+/**
+ * One of a few words, from a menu drawn as the plan card's pickers are; without a way to change it, the words alone.
+ * Choices in groups are drawn under a small heading each, apart; one that asks for more, at the end of its group.
+ */
 function Pick({
   label,
   value,
   options,
   onChange,
   others = [],
+  onAsk,
 }: {
   label: string
   value: string
@@ -179,15 +198,21 @@ function Pick({
   onChange?: (value: string) => void
   /** Last items that each open something of their own. */
   others?: readonly { readonly label: string; readonly onOpen: () => void }[]
+  /** A choice that asks for more was picked: by its value. Without it, those choices aren't offered. */
+  onAsk?: (value: string) => void
 }) {
-  const shown = options.find((option) => option.value === value)?.label ?? value
-  // Picking "Another time…" takes focus on to what it opens, not back to the button.
+  const shown = options.find((option) => option.value === value && option.asks === undefined)?.label ?? value
+  // Picking "Another time…", or a choice that asks for more, takes focus on to what it opens, not back to the button.
   const away = useRef(false)
   if (onChange === undefined) return <span className={s.plain}>{shown}</span>
+  const opens = (open: () => void) => () => {
+    away.current = true
+    open()
+  }
   return (
     <Menu
       label={label}
-      width={300}
+      width={320}
       returnFocus={() => {
         const back = !away.current
         away.current = false
@@ -199,29 +224,32 @@ function Pick({
         </ActionButton>
       }
     >
-      <MenuRadioGroup label={label} value={value} onChange={onChange}>
-        {options.map((option) => (
-          <MenuRadioItem key={option.value} value={option.value} {...(option.hint === undefined ? {} : { hint: option.hint })}>
-            {option.label}
-          </MenuRadioItem>
-        ))}
-      </MenuRadioGroup>
-      {others.length > 0 && (
-        <>
-          <MenuSeparator />
-          {others.map((other) => (
-            <MenuItem
-              key={other.label}
-              onSelect={() => {
-                away.current = true
-                other.onOpen()
-              }}
-            >
-              {other.label}
-            </MenuItem>
-          ))}
-        </>
-      )}
+      {groupsOf(options).map(({ name, choices }, i) => (
+        <Fragment key={name ?? ''}>
+          {i > 0 && <MenuSeparator />}
+          <MenuRadioGroup label={name ?? label} value={value} onChange={onChange}>
+            {choices.map((option) =>
+              option.asks === undefined ? (
+                <MenuRadioItem key={option.value} value={option.value} {...(option.hint === undefined ? {} : { hint: option.hint })}>
+                  {option.label}
+                </MenuRadioItem>
+              ) : (
+                onAsk !== undefined && (
+                  <MenuItem key={option.value} onSelect={opens(() => onAsk(option.value))}>
+                    {option.label}
+                  </MenuItem>
+                )
+              ),
+            )}
+            {name === undefined &&
+              others.map((other) => (
+                <MenuItem key={other.label} onSelect={opens(other.onOpen)}>
+                  {other.label}
+                </MenuItem>
+              ))}
+          </MenuRadioGroup>
+        </Fragment>
+      ))}
     </Menu>
   )
 }
@@ -457,6 +485,79 @@ function AnotherMonth({
   )
 }
 
+/** A label of the person's own, for a choice that asks one, set in place under When: the label, and Done. */
+function AnotherLabel({
+  start,
+  onSet,
+  onCancel,
+  t,
+}: {
+  start: string
+  onSet: (label: string) => void
+  onCancel: () => void
+  t: AutomationCardText
+}) {
+  const [label, setLabel] = useState(start)
+  const [missing, setMissing] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
+  const set = () => {
+    if (label.trim() === '') {
+      setMissing(true)
+      field.current?.focus()
+      return
+    }
+    onSet(label.trim())
+  }
+  return (
+    <li
+      className={s.another}
+      /* its Escape, not a panel's round it */
+      data-own-escape=""
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <Field
+        ref={field}
+        aria-label={t.label}
+        placeholder={t.label}
+        className={s.labelField}
+        value={label}
+        maxLength={100}
+        invalid={missing}
+        aria-describedby={missing ? errorId : undefined}
+        onChange={(event) => {
+          setLabel(event.target.value)
+          if (event.target.value.trim() !== '') setMissing(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          set()
+        }}
+      />
+      <span className={s.anotherEnd}>
+        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
+        <Button size="small" onClick={set}>
+          {t.set}
+        </Button>
+      </span>
+      {missing && (
+        <span className={s.anotherError}>
+          <FieldError id={errorId}>{t.noLabel}</FieldError>
+        </span>
+      )}
+    </li>
+  )
+}
+
 /** The prompt: its words, or a field to change them in; one that says nothing where it must is said under its field. */
 function Prompt({
   prompt,
@@ -588,6 +689,8 @@ export function AutomationCard({
   month,
   onMonthChange,
   whenNote,
+  label,
+  onLabelChange,
   picker,
   leadWas,
   review,
@@ -607,7 +710,9 @@ export function AutomationCard({
 }: AutomationCardProps) {
   const t = { ...automationCardText, ...text }
   const [limitsShown, setLimitsShown] = useState(false)
+  // What opens in place under When: days and a time, a day of the month, or a label for the choice that asks one, by its value.
   const [another, setAnother] = useState<'time' | 'month' | null>(null)
+  const [asking, setAsking] = useState<string | null>(null)
   const kept = stage === 'kept'
   return (
     <div className={cx(l.launch, s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
@@ -641,9 +746,37 @@ export function AutomationCard({
               options={when}
               {...(onWhenChange === undefined ? {} : { onChange: onWhenChange })}
               others={[
-                ...(onTimeChange === undefined || time === undefined ? [] : [{ label: t.another, onOpen: () => setAnother('time') }]),
-                ...(onMonthChange === undefined || month === undefined ? [] : [{ label: t.monthly, onOpen: () => setAnother('month') }]),
+                ...(onTimeChange === undefined || time === undefined
+                  ? []
+                  : [
+                      {
+                        label: t.another,
+                        onOpen: () => {
+                          setAsking(null)
+                          setAnother('time')
+                        },
+                      },
+                    ]),
+                ...(onMonthChange === undefined || month === undefined
+                  ? []
+                  : [
+                      {
+                        label: t.monthly,
+                        onOpen: () => {
+                          setAsking(null)
+                          setAnother('month')
+                        },
+                      },
+                    ]),
               ]}
+              {...(onLabelChange === undefined
+                ? {}
+                : {
+                    onAsk: (value: string) => {
+                      setAnother(null)
+                      setAsking(value)
+                    },
+                  })}
             />
           }
           why={
@@ -684,7 +817,18 @@ export function AutomationCard({
             }}
           />
         )}
-        {whenNote !== undefined && another === null && <li className={s.whenNote}>{whenNote}</li>}
+        {whenNote !== undefined && another === null && asking === null && <li className={s.whenNote}>{whenNote}</li>}
+        {asking !== null && onLabelChange !== undefined && (
+          <AnotherLabel
+            start={label ?? ''}
+            t={t}
+            onCancel={() => setAsking(null)}
+            onSet={(chosen) => {
+              setAsking(null)
+              onLabelChange(asking, chosen)
+            }}
+          />
+        )}
         <Row
           icon="agents"
           label={t.lead}
