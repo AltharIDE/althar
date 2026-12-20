@@ -1,6 +1,7 @@
 //! Althar's real runtime, hosted as the native app hosts it: started on Node with a profile of the test's own and the
-//! fake agents, a window's connection opened over the one pipe, the API read through it, a crash survived, and a clean
-//! stop. It needs Node 24 and apps/desktop's runtime bundle with the tests' hooks (`bunx vp build --config
+//! fake agents, a window's connection opened over the one pipe, the API read through it, nothing of the app's or the
+//! pipe reaching what the runtime starts, a crash survived with the runtime told again what the app said before it,
+//! and a clean stop. It needs Node 24 and apps/desktop's runtime bundle with the tests' hooks (`bunx vp build --config
 //! vite.node.config.ts` in apps/desktop), so it runs only when asked:
 //!
 //! ```sh
@@ -12,10 +13,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -86,22 +89,78 @@ fn api_client(stream: UnixStream) -> Client {
     })
 }
 
-/// The next event that `matches`, waiting at most `wait`; the rest are printed as they pass.
-fn next_event(
-    events: &Receiver<RuntimeEvent>,
-    wait: Duration,
-    matches: impl Fn(&RuntimeEvent) -> bool,
-) -> RuntimeEvent {
+/// What happened to the runtime, as the app hears it, kept as it passes.
+struct Heard {
+    events: Receiver<RuntimeEvent>,
+    all: Vec<RuntimeEvent>,
+}
+
+impl Heard {
+    /// The next event that `matches`, waiting at most `wait`; the rest are printed as they pass.
+    fn next(&mut self, wait: Duration, matches: impl Fn(&RuntimeEvent) -> bool) -> RuntimeEvent {
+        let by = Instant::now() + wait;
+        loop {
+            let left = by.saturating_duration_since(Instant::now());
+            let event = self
+                .events
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no such event within {wait:?}"));
+            self.all.push(event.clone());
+            if matches(&event) {
+                return event;
+            }
+            println!("  event: {event:?}");
+        }
+    }
+
+    /// Everything heard, to the last event come so far.
+    fn all(&mut self) -> &[RuntimeEvent] {
+        self.all.extend(self.events.try_iter());
+        &self.all
+    }
+}
+
+/// What a process has open, by descriptor.
+fn open_in(pid: u32) -> BTreeMap<String, String> {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|fds| {
+            fds.flatten()
+                .filter_map(|fd| {
+                    let link = fs::read_link(fd.path()).ok()?;
+                    Some((
+                        fd.file_name().to_string_lossy().into_owned(),
+                        link.display().to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The lines of runtime.log after the first that holds `after`.
+fn logged_after(root: &Path, after: &str) -> Vec<String> {
+    let log = fs::read_to_string(root.join("logs/runtime.log")).unwrap_or_default();
+    log.lines()
+        .skip_while(|line| !line.contains(after))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits at most `wait` for a line after `after` in runtime.log that holds each of `holds`.
+fn wait_for_line(root: &Path, after: &str, holds: &[&str], wait: Duration) -> String {
     let by = Instant::now() + wait;
     loop {
-        let left = by.saturating_duration_since(Instant::now());
-        let event = events
-            .recv_timeout(left)
-            .unwrap_or_else(|_| panic!("no such event within {wait:?}"));
-        if matches(&event) {
-            return event;
+        if let Some(line) = logged_after(root, after)
+            .into_iter()
+            .find(|line| holds.iter().all(|part| line.contains(part)))
+        {
+            return line;
         }
-        println!("  event: {event:?}");
+        assert!(
+            Instant::now() < by,
+            "no line holding {holds:?} after {after:?} within {wait:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -164,7 +223,33 @@ fn temporary_root() -> PathBuf {
     root
 }
 
-fn options(root: &Path) -> RuntimeOptions {
+/// A stand-in for git, first on the runtime's PATH: before git runs, a process of its own, the runtime's grandchild,
+/// writes to `record` what it has open and what it inherited of the variables the shell sets or takes away.
+fn git_that_records(root: &Path, record: &Path) -> PathBuf {
+    let git = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("sh");
+    let git = String::from_utf8(git.stdout).unwrap().trim().to_owned();
+    assert!(!git.is_empty(), "git is on the PATH");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+sh -c 'echo "env $$ parent=${{ALTHAR_PARENT-unset}} certs=${{NODE_EXTRA_CA_CERTS-unset}} tls=${{NODE_TLS_REJECT_UNAUTHORIZED-unset}}"; for fd in /proc/$$/fd/*; do echo "fd $$ ${{fd##*/}} $(readlink "$fd")"; done' >> '{record}' 2>/dev/null
+exec '{git}' "$@"
+"#,
+        record = record.display(),
+    );
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+fn options(root: &Path, bin: &Path) -> RuntimeOptions {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![bin.to_owned()];
+    paths.extend(std::env::split_paths(&path));
     RuntimeOptions {
         node: None,
         bundle: None,
@@ -177,7 +262,11 @@ fn options(root: &Path) -> RuntimeOptions {
         locale: "en".into(),
         accounts: false,
         // The tests' scripted agents and fake code hosts, and secrets kept in memory: nothing of this computer's is read.
-        env: vec![("ALTHAR_FAKE_AGENTS".into(), "1".into())],
+        // git as it records what the runtime's grandchildren have.
+        env: vec![
+            ("ALTHAR_FAKE_AGENTS".into(), "1".into()),
+            ("PATH".into(), std::env::join_paths(paths).unwrap()),
+        ],
     }
 }
 
@@ -185,13 +274,40 @@ fn options(root: &Path) -> RuntimeOptions {
 #[ignore = "starts the real runtime: needs Node 24 and apps/desktop's runtime bundle"]
 fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
     let root = temporary_root();
+    let record = root.join("grandchildren.txt");
+    let bin = git_that_records(&root, &record);
+    // The person's environment, as the app inherits it: Node's options that must not steer the runtime, and a company's
+    // certificates, which what the runtime starts must have still.
+    let certificates = root.join("company.pem");
+    // SAFETY: before this test starts a thread that reads the environment.
+    unsafe {
+        std::env::set_var("NODE_EXTRA_CA_CERTS", &certificates);
+        std::env::set_var("NODE_TLS_REJECT_UNAUTHORIZED", "0");
+        std::env::set_var("NODE_OPTIONS", "--title=steered");
+    }
+    // Something the app opened without saying it closes on exec, as a library's descriptor may be.
+    let leaked = fs::File::create(root.join("leaked")).unwrap();
+    unsafe { libc::fcntl(leaked.as_raw_fd(), libc::F_SETFD, 0) };
+    let leaked_path = root.join("leaked").display().to_string();
+
     let started = Instant::now();
-    let (runtime, events) = Runtime::start(options(&root)).expect("the runtime starts");
-    let RuntimeEvent::Started { launch: 1, pid } =
-        next_event(&events, Duration::from_secs(10), |event| {
-            matches!(event, RuntimeEvent::Started { .. })
+    let launches = Arc::new(AtomicUsize::new(0));
+    let (runtime, events) = {
+        let launches = launches.clone();
+        let (root, bin) = (root.clone(), bin.clone());
+        Runtime::start(move || {
+            launches.fetch_add(1, Ordering::Relaxed);
+            options(&root, &bin)
         })
-    else {
+        .expect("the runtime starts")
+    };
+    let mut heard = Heard {
+        events,
+        all: Vec::new(),
+    };
+    let RuntimeEvent::Started { launch: 1, pid } = heard.next(Duration::from_secs(10), |event| {
+        matches!(event, RuntimeEvent::Started { .. })
+    }) else {
         unreachable!()
     };
     println!("runtime started: pid {pid}");
@@ -210,7 +326,27 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
             seen
         })
     };
-    runtime.post(ToRuntime::FirstScreen);
+    // Its background work waits for the first screen: none has started by the time it's ready.
+    heard.next(Duration::from_secs(30), |event| {
+        matches!(event, RuntimeEvent::Said(FromRuntime::RuntimeReady))
+    });
+    assert!(
+        logged_after(&root, "launch=1")
+            .iter()
+            .all(|line| !line.contains("stage=settled-pull-requests")),
+        "background work started before the first screen"
+    );
+    assert!(runtime.post(ToRuntime::FirstScreen));
+    wait_for_line(
+        &root,
+        "launch=1",
+        &[
+            "message=Startup",
+            "stage=settled-pull-requests",
+            "phase=start",
+        ],
+        Duration::from_secs(30),
+    );
 
     let mut window = Window::open(runtime.connect_window().expect("a window connects"))
         .expect("the server is ready");
@@ -270,10 +406,13 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
     // Nothing the runtime starts holds the pipe: Node made it close on exec as it started.
     watching.store(false, Ordering::Relaxed);
     let seen = watcher.join().unwrap();
-    let pipe = fs::read_link(format!("/proc/{pid}/fd/3"))
-        .expect("the runtime has fd 3")
-        .display()
-        .to_string();
+    let opened = open_in(pid);
+    let pipe = opened.get("3").expect("the runtime has fd 3").clone();
+    println!("runtime's descriptors: {opened:?}");
+    assert!(
+        !opened.values().any(|to| *to == leaked_path),
+        "what the app left open crossed into the runtime"
+    );
     let flags = fs::read_to_string(format!("/proc/{pid}/fdinfo/3")).unwrap();
     let flags = flags
         .lines()
@@ -293,12 +432,58 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
     assert!(!seen.is_empty(), "the runtime started a child to look at");
     println!("{} child process(es) seen; none has the pipe", seen.len());
 
+    // Nor anything those start, and what they inherit is what they would have under Electron.
+    let recorded = fs::read_to_string(&record).expect("git ran, through the stand-in");
+    let grandchildren: Vec<&str> = recorded
+        .lines()
+        .filter(|line| line.starts_with("env "))
+        .collect();
+    println!(
+        "{} grandchild(ren) recorded, the first: {:?}",
+        grandchildren.len(),
+        grandchildren.first()
+    );
+    for line in recorded.lines().filter(|line| line.starts_with("fd ")) {
+        assert!(
+            !line.ends_with(&pipe),
+            "a grandchild has the runtime's pipe: {line}"
+        );
+        assert!(
+            !line.ends_with(&leaked_path),
+            "a grandchild has what the app left open: {line}"
+        );
+    }
+    for line in &grandchildren {
+        assert!(line.contains("parent=unset"), "{line}");
+        assert!(
+            line.contains(&format!("certs={}", certificates.display())),
+            "{line}"
+        );
+        assert!(line.contains("tls=unset"), "{line}");
+    }
+    assert!(!grandchildren.is_empty());
+    let fds: Vec<&str> = recorded
+        .lines()
+        .filter(|line| line.starts_with("fd "))
+        .take(8)
+        .collect();
+    println!("  what one has open: {fds:?}");
+
+    // An ask in flight as the runtime crashes is answered all the same, as gone: it's stopped first, so it can't answer.
+    std::process::Command::new("kill")
+        .args(["-STOP", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(runtime.post(ToRuntime::Work {
+        request_id: "before-the-crash".into()
+    }));
+
     // A crash: the windows' streams end, a new runtime starts, and a window connects to it.
     std::process::Command::new("kill")
         .args(["-9", &pid.to_string()])
         .status()
         .unwrap();
-    let exited = next_event(&events, Duration::from_secs(10), |event| {
+    let exited = heard.next(Duration::from_secs(10), |event| {
         matches!(event, RuntimeEvent::Exited { .. })
     });
     println!("after kill -9: {exited:?}");
@@ -314,15 +499,34 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
         window.call("GetConnectionInfo", json!({})).is_err(),
         "the crashed runtime's window ended"
     );
+    let answered = heard.all().iter().find_map(|event| match event {
+        RuntimeEvent::Said(FromRuntime::Work { request_id, answer })
+            if request_id == "before-the-crash" =>
+        {
+            Some(answer.clone())
+        }
+        _ => None,
+    });
+    println!("the ask in flight as it crashed was answered: {answered:?}");
+    assert_eq!(
+        answered,
+        Some(Default::default()),
+        "answered as gone, with nothing"
+    );
     let RuntimeEvent::Started {
         launch: 2,
         pid: restarted,
-    } = next_event(&events, Duration::from_secs(10), |event| {
+    } = heard.next(Duration::from_secs(10), |event| {
         matches!(event, RuntimeEvent::Started { .. })
     })
     else {
         unreachable!()
     };
+    assert_eq!(
+        launches.load(Ordering::Relaxed),
+        2,
+        "each launch's options are made for it"
+    );
     let mut window = Window::open(runtime.connect_window().expect("a window connects again"))
         .expect("served again");
     let info = window
@@ -333,6 +537,24 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
         "restarted as pid {restarted}; a window connects again, role={}",
         info["identity"]["role"]
     );
+
+    // The new runtime was told the first screen is drawn, as the app told the last, and its background work starts: the
+    // app said nothing again.
+    let background = wait_for_line(
+        &root,
+        "The runtime started: launch=2",
+        &[
+            "message=Startup",
+            "stage=settled-pull-requests",
+            "phase=start",
+        ],
+        Duration::from_secs(30),
+    );
+    println!(
+        "after the restart, background work started: {}",
+        background.chars().take(160).collect::<String>()
+    );
+    let pipe = open_in(restarted).get("3").cloned().unwrap();
 
     // A window that closes says so; the runtime goes on serving the rest.
     drop(second);
@@ -359,10 +581,7 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
         stopped.map(|stopped| (stopped.code, stopped.killed)),
         Some((Some(0), false))
     );
-    let mut rest = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        rest.push(event);
-    }
+    let rest = heard.all();
     assert!(rest.iter().any(|event| matches!(
         event,
         RuntimeEvent::Exited {
@@ -390,5 +609,18 @@ fn hosts_the_real_runtime_and_serves_its_windows_over_the_one_pipe() {
     }
     assert!(log.contains("message=\"Runtime ready\""));
     assert!(log.contains("message=\"Runtime stopping\""));
+    // Node never read the company's certificates itself: it would have said it couldn't load the file.
+    assert!(
+        !log.contains("extra certs"),
+        "the runtime's Node read NODE_EXTRA_CA_CERTS"
+    );
+    let recorded = fs::read_to_string(&record).unwrap();
+    for line in recorded.lines().filter(|line| line.starts_with("fd ")) {
+        assert!(
+            !line.ends_with(&pipe),
+            "a grandchild has the restarted runtime's pipe: {line}"
+        );
+    }
+    drop(leaked);
     let _ = fs::remove_dir_all(&root);
 }

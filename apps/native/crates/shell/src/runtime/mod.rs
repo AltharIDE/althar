@@ -15,6 +15,11 @@
 //! socket does, so the API's client reads it as any other: the shell passes each frame between it and the pipe
 //! unread.
 //!
+//! A runtime started again after a crash is the one Electron's main starts: with the options as they are then (read
+//! again for each launch), told again what the app last said of how things stand (the first screen drawn, the
+//! language, being online, the meter, the account, the command line, the folder for tasks), and with every ask the
+//! last one left unanswered answered as gone.
+//!
 //! Unix only, for now. On Windows the runtime's end has to reach Node as a C runtime descriptor (`STARTUPINFO`'s
 //! `lpReserved2`, as libuv passes fd 3 and up), which `std::process` can't give, so the shell will start it with
 //! `CreateProcessW` itself, that handle alone inheritable; and a window's stream in the app needs a duplex of its own
@@ -26,6 +31,7 @@ pub mod frames;
 mod host;
 mod launch;
 mod log;
+mod proxy;
 mod restarts;
 
 use std::ffi::OsString;
@@ -37,7 +43,9 @@ pub use host::{Runtime, Stopped};
 pub use launch::{find_bundle, find_node};
 pub use restarts::{AfterExit, RESTARTS_PER_MINUTE};
 
-/// What the runtime is started with: where Electron's main says today, in the same variables.
+/// What a runtime is started with: where Electron's main says today, in the same variables. The app gives the shell a way
+/// to make them ([`Runtime::start`]), read again for each launch, as main reads the language, the folder for tasks and
+/// the account's flag again for each.
 #[derive(Clone, Debug)]
 pub struct RuntimeOptions {
     /// The Node it runs on; else `ALTHAR_NODE`, else `node` on the PATH ([`find_node`]).
@@ -71,7 +79,7 @@ pub enum Role {
 }
 
 /// What happens to the runtime, for the app to hear.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum RuntimeEvent {
     /// A runtime started: a new one after each exit, so each window connects again.
     Started { launch: u32, pid: u32 },

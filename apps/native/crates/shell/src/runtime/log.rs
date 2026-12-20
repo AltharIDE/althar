@@ -77,12 +77,43 @@ impl RuntimeLog {
                 let mut line = Vec::new();
                 loop {
                     line.clear();
-                    match reader.read_until(b'\n', &mut line) {
+                    // A byte more than a line keeps, so one cut says so (`…`).
+                    match read_line(&mut reader, &mut line, LONGEST_LINE + 1) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => log.line(tag, &String::from_utf8_lossy(&line)),
                     }
                 }
             })
+    }
+}
+
+/// Reads a line into `line`, keeping at most `most` bytes of it and passing over the rest, so a process that writes
+/// without end and never a newline is held to that, not to all it wrote: how many bytes it read, none at the end.
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, most: usize) -> io::Result<usize> {
+    let mut read = 0;
+    loop {
+        let (ended, used) = {
+            let available = match reader.fill_buf() {
+                Ok(available) => available,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if available.is_empty() {
+                return Ok(read);
+            }
+            let (ended, used) = match available.iter().position(|byte| *byte == b'\n') {
+                Some(at) => (true, at + 1),
+                None => (false, available.len()),
+            };
+            let room = most.saturating_sub(line.len());
+            line.extend_from_slice(&available[..used.min(room)]);
+            (ended, used)
+        };
+        reader.consume(used);
+        read += used;
+        if ended {
+            return Ok(read);
+        }
     }
 }
 
@@ -171,6 +202,24 @@ mod tests {
             stamp(UNIX_EPOCH + Duration::from_secs(951_782_400)),
             "2000-02-29T00:00:00.000Z"
         );
+    }
+
+    #[test]
+    fn reads_a_line_no_longer_than_it_keeps_however_long_it_runs() {
+        let mut written = vec![b'x'; 1_000_000];
+        written.extend_from_slice(b"\nnext\nlast");
+        let mut reader = BufReader::with_capacity(4096, &written[..]);
+        let mut line = Vec::new();
+        assert_eq!(read_line(&mut reader, &mut line, 100).unwrap(), 1_000_001);
+        assert_eq!(line, vec![b'x'; 100]);
+        line.clear();
+        assert_eq!(read_line(&mut reader, &mut line, 100).unwrap(), 5);
+        assert_eq!(line, b"next\n");
+        line.clear();
+        assert_eq!(read_line(&mut reader, &mut line, 100).unwrap(), 4);
+        assert_eq!(line, b"last");
+        line.clear();
+        assert_eq!(read_line(&mut reader, &mut line, 100).unwrap(), 0);
     }
 
     #[test]

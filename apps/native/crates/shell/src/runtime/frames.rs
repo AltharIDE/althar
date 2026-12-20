@@ -5,18 +5,19 @@
 //! length, then the body, so the API's client (`althar-contract`) reads it as it reads any other.
 //!
 //! The wire's JSON says what each array and object is, `{"type":"array","value":[…]}` and `{"type":"object","value":
-//! [[key, value], …]}`, so a value someone wrote can't pass for the protocol's. This is the little of it the shell
-//! needs, over blocking streams: a window's frames pass through it unread.
+//! [[key, value], …]}`, so a value someone wrote can't pass for the protocol's. It is read and written as the API's own
+//! client reads and writes it (`althar_contract::wire`): as deep as wire.ts lets a value be, which is deeper JSON than
+//! serde_json reads by default, and with half an emoji, which `JSON.stringify` writes as a lone surrogate's escape when a
+//! string was cut through one, read as the replacement character rather than refused. A window's frames pass through
+//! the shell unread.
 
 use std::io::{self, Read, Write};
 
-use serde_json::{Map, Value, json};
+use althar_contract::wire::{decode_json, encode_json};
+use serde_json::Value;
 
 /// The longest frame either end sends: the API's largest message, with room for the wire's own.
 pub const MAX_FRAME: usize = 96 * 1024 * 1024;
-/// How deep a value may be, and how many values a message may hold, as wire.ts counts them.
-const MAX_DEPTH: usize = 64;
-const MAX_VALUES: usize = 1_000_000;
 
 fn invalid(what: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.into())
@@ -24,91 +25,30 @@ fn invalid(what: impl Into<String>) -> io::Error {
 
 /// A message as a frame's body: `{"version":1,"data":…}`, each array and object saying what it is.
 pub fn encode(message: &Value) -> io::Result<Vec<u8>> {
-    let mut values = 0;
-    let data = tagged(message, 0, &mut values)?;
-    serde_json::to_vec(&json!({ "version": 1, "data": data }))
-        .map_err(|error| invalid(error.to_string()))
-}
-
-fn tagged(value: &Value, depth: usize, values: &mut usize) -> io::Result<Value> {
-    *values += 1;
-    if depth > MAX_DEPTH || *values > MAX_VALUES {
-        return Err(invalid("a message too deep or too large for the wire"));
-    }
-    Ok(match value {
-        Value::Array(items) => json!({
-            "type": "array",
-            "value": items.iter().map(|item| tagged(item, depth + 1, values)).collect::<io::Result<Vec<_>>>()?,
-        }),
-        Value::Object(fields) => json!({
-            "type": "object",
-            "value": fields
-                .iter()
-                .map(|(key, part)| Ok(json!([key, tagged(part, depth + 1, values)?])))
-                .collect::<io::Result<Vec<_>>>()?,
-        }),
-        plain => plain.clone(),
-    })
+    encode_json(message).map_err(|error| invalid(error.to_string()))
 }
 
 /// A frame's body as the message it carries. What JSON lacks comes as JSON has it: `undefined` as null, a `bigint` as
-/// its digits, `bytes` as their base64.
+/// its digits, `bytes` as their base64. The error says where the body went wrong, never what it holds.
 pub fn decode(body: &[u8]) -> io::Result<Value> {
-    let wire: Value = serde_json::from_slice(body).map_err(|error| invalid(error.to_string()))?;
-    let Value::Object(mut wire) = wire else {
-        return Err(invalid("a frame that isn't the wire's"));
-    };
-    if wire.get("version") != Some(&json!(1)) {
-        return Err(invalid("a frame of another wire version"));
-    }
-    let data = wire
-        .remove("data")
-        .ok_or_else(|| invalid("a frame with no data"))?;
-    let mut values = 0;
-    plain(data, 0, &mut values)
+    decode_json(body).map_err(|error| invalid(error.to_string()))
 }
 
-fn plain(value: Value, depth: usize, values: &mut usize) -> io::Result<Value> {
-    *values += 1;
-    if depth > MAX_DEPTH || *values > MAX_VALUES {
-        return Err(invalid("a message too deep or too large for the wire"));
-    }
-    let Value::Object(mut tagged) = value else {
-        return Ok(value);
-    };
-    let kind = tagged.remove("type");
-    let part = tagged
-        .remove("value")
-        .ok_or_else(|| invalid("a tagged value with no value"))?;
-    Ok(match (kind.as_ref().and_then(Value::as_str), part) {
-        (Some("undefined"), Value::Null) => Value::Null,
-        (Some("bigint" | "bytes"), Value::String(text)) => Value::String(text),
-        (Some("array"), Value::Array(items)) => Value::Array(
-            items
-                .into_iter()
-                .map(|item| plain(item, depth + 1, values))
-                .collect::<io::Result<_>>()?,
-        ),
-        (Some("object"), Value::Array(entries)) => {
-            let mut fields = Map::new();
-            for entry in entries {
-                let Value::Array(mut pair) = entry else {
-                    return Err(invalid("an object's entry that isn't a pair"));
-                };
-                let (Some(part), Some(Value::String(key)), true) =
-                    (pair.pop(), pair.pop(), pair.is_empty())
-                else {
-                    return Err(invalid("an object's entry that isn't a pair"));
-                };
-                if fields.contains_key(&key) {
-                    return Err(invalid("an object with a key twice"));
-                }
-                fields.insert(key, plain(part, depth + 1, values)?);
-            }
-            Value::Object(fields)
-        }
-        _ => return Err(invalid("a tagged value the wire doesn't have")),
-    })
+/// The type a control message's body says it is, where one can be found without reading it whole: for the log, when
+/// the body can't be read. encodeWire writes an object's fields as pairs, so a message's type is `["type","…"]`.
+pub fn kind_in(body: &[u8]) -> Option<&str> {
+    const SAYS: &[u8] = br#"["type",""#;
+    let at = body.windows(SAYS.len()).position(|window| window == SAYS)? + SAYS.len();
+    let rest = &body[at..];
+    let end = rest.iter().position(|byte| *byte == b'"')?;
+    let kind = std::str::from_utf8(&rest[..end]).ok()?;
+    // Only what a type looks like: never a piece of something else that happened to follow.
+    (!kind.is_empty()
+        && kind.len() <= 64
+        && kind
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'-'))
+    .then_some(kind)
 }
 
 /// A body's length as a frame says it, where a frame may carry it.
@@ -199,6 +139,7 @@ pub fn read_message(reader: &mut impl Read) -> io::Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_message_is_its_length_then_the_wires_json() {
@@ -254,6 +195,58 @@ mod tests {
         assert_eq!(read_channel(&mut reader).unwrap(), None);
         assert!(write_channel(&mut Vec::new(), 1, b"").is_err());
         assert!(read_channel(&mut &[0u8, 0, 0, 1, 0, 0, 0, 0][..]).is_err());
+    }
+
+    /// What encodeWire writes for a crash whose text was cut through an emoji (`'boom 😀'.slice(0, 6)`), as crashes.ts
+    /// cuts a long one: half a surrogate pair, which no Rust string holds.
+    const HALF_AN_EMOJI: &[u8] = br#"{"version":1,"data":{"type":"object","value":[["type","crash"],["crash",{"type":"object","value":[["message","boom \ud83d"]]}]]}}"#;
+
+    /// What encodeWire writes for a value as deep as it takes one, its innermost at depth 64: 63 objects under the
+    /// message's `crash`, each of which is three levels of JSON, deeper than serde_json reads by default.
+    fn deepest(objects: usize) -> Vec<u8> {
+        let mut body = String::from(
+            r#"{"version":1,"data":{"type":"object","value":[["type","crash"],["crash","#,
+        );
+        body.push_str(&r#"{"type":"object","value":[["a","#.repeat(objects));
+        body.push_str(r#""end""#);
+        body.push_str(&"]]}".repeat(objects));
+        body.push_str("]]}}");
+        body.into_bytes()
+    }
+
+    #[test]
+    fn reads_half_an_emoji_as_the_replacement_character() {
+        assert!(serde_json::from_slice::<Value>(HALF_AN_EMOJI).is_err());
+        assert_eq!(
+            decode(HALF_AN_EMOJI).unwrap(),
+            json!({ "type": "crash", "crash": { "message": "boom \u{fffd}" } })
+        );
+    }
+
+    #[test]
+    fn reads_a_message_as_deep_as_the_wire_takes_and_refuses_one_deeper() {
+        let deep = deepest(63);
+        assert!(
+            serde_json::from_slice::<Value>(&deep).is_err(),
+            "deeper than serde_json reads by default"
+        );
+        let mut value = &decode(&deep).unwrap()["crash"];
+        for _ in 1..63 {
+            value = &value["a"];
+        }
+        assert_eq!(value["a"], "end");
+        assert!(decode(&deepest(64)).is_err());
+    }
+
+    #[test]
+    fn finds_a_messages_type_without_reading_it() {
+        assert_eq!(kind_in(HALF_AN_EMOJI), Some("crash"));
+        assert_eq!(kind_in(&deepest(64)), Some("crash"));
+        assert_eq!(
+            kind_in(br#"{"version":1,"data":{"type":"object","value":[["type","The Token"]]}}"#),
+            None
+        );
+        assert_eq!(kind_in(b"{"), None);
     }
 
     #[test]

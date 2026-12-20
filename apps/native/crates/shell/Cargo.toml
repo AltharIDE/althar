@@ -9,6 +9,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The wire's own reading of a frame (`wire::decode_json`): what the runtime's control messages are read with, as every
+# other client of the API reads its frames.
+althar-contract = { path = "../contract" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 
@@ -17,6 +20,5 @@ libc = "=0.2.192"
 
 # The end-to-end test reads a window's connection with the app's own API client, on the executor it runs on.
 [dev-dependencies]
-althar-contract = { path = "../contract" }
 async-io = "=2.7.0"
 futures-lite = "=2.7.0"
