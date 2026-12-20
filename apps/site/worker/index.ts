@@ -10,7 +10,7 @@ import { isControlPlanePath, toControlPlane } from './controlPlane'
  * every fact in the address, and kept by caches for good: the same address
  * always draws the same seal. It also answers the files that let a pairing
  * link open Althar on a phone (appLinks.ts), and passes Althar Cloud's
- * sign-in pages on to the cloud (controlPlane.ts). Everything else is the
+ * sign-in pages and API on to the cloud (controlPlane.ts). Everything else is the
  * static site, which wrangler.jsonc serves before this is asked.
  */
 

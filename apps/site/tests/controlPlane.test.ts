@@ -6,8 +6,9 @@ import { CONTROL_PLANE_PATHS, isControlPlanePath, toControlPlane } from '../work
 import worker from '../worker/index'
 
 /*
- * Althar Cloud's sign-in pages at althar.ai: the Worker passes their paths on
- * to the cloud's control plane, as they came, and gives back its answer.
+ * Althar Cloud's sign-in pages and API at althar.ai: the Worker passes their
+ * paths on to the cloud's control plane, as they came, and gives back its
+ * answer.
  */
 
 const ORIGIN = 'https://cloud.althar.ai'
@@ -25,9 +26,13 @@ describe("the cloud's sign-in pages on the site", () => {
       '/passkeys/new',
       '/fonts/inter.woff2',
       '/api/avatars/9f2c',
+      '/api',
+      '/api/token',
+      '/api/me/sessions',
+      '/api/relay/trust',
     ])
       expect(isControlPlanePath(path), path).toBe(true)
-    for (const path of ['/', '/devices', '/sign-inside', '/servers', '/docs', '/api', '/api/avatar', '/pair', '/seal/ring.svg'])
+    for (const path of ['/', '/devices', '/sign-inside', '/servers', '/docs', '/apis', '/api-docs', '/pair', '/seal/ring.svg'])
       expect(isControlPlanePath(path), path).toBe(false)
   })
 

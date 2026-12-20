@@ -1,16 +1,17 @@
 /*
- * Althar Cloud's sign-in pages, at althar.ai: althar.ai/device, /server,
- * /sign-in and the rest are drawn by the cloud's control plane, which runs
- * at a name of its own under althar.ai beside its API. Their paths are passed
- * on to it as they came, and its answer comes back as it gave it, its
- * redirects and cookies too, so to the browser they are althar.ai's.
+ * Althar Cloud at althar.ai: althar.ai/device, /server, /sign-in and the
+ * rest of its sign-in pages are drawn by the cloud's control plane, which runs
+ * at a name of its own under althar.ai, and its API, which the desktop and the
+ * phone call at althar.ai/api, is its too. Their paths are passed on to it as
+ * they came, and its answer comes back as it gave it, its redirects and
+ * cookies too, so to the browser they are althar.ai's.
  *
  * CONTROL_PLANE is where it is (wrangler.jsonc's vars). Without it the paths
  * are the static site's, which has nothing at them.
  */
 
 /** The control plane's paths: each of them, and what is under it. */
-const PATHS = ['/sign-in', '/auth', '/welcome', '/device', '/server', '/confirm', '/passkeys', '/sign-out', '/fonts', '/api/avatars']
+const PATHS = ['/sign-in', '/auth', '/welcome', '/device', '/server', '/confirm', '/passkeys', '/sign-out', '/fonts', '/api']
 
 /** The same paths, as wrangler.jsonc's `run_worker_first` names them. */
 export const CONTROL_PLANE_PATHS = PATHS.flatMap((path) => [path, `${path}/*`])

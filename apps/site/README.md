@@ -49,7 +49,7 @@ On Cloudflare (Workers Builds), connected to this repository:
 
 From a machine logged in with `bunx wrangler login`, `bun run deploy` builds and deploys the same way.
 
-Althar Cloud's sign-in pages (`/sign-in`, `/auth/…`, `/device`, `/server`, `/passkeys` and the rest) are at althar.ai too, drawn by the cloud's control plane. The Worker passes their paths on to it, where the `CONTROL_PLANE` var says it is (`worker/controlPlane.ts`); until it's set, they are this site's, which has nothing there.
+Althar Cloud's sign-in pages (`/sign-in`, `/auth/…`, `/device`, `/server`, `/passkeys` and the rest) are at althar.ai too, drawn by the cloud's control plane, and so is its API (`/api/…`), which the desktop and the phone call. The Worker passes their paths on to it, where the `CONTROL_PLANE` var says it is (`worker/controlPlane.ts`); until it's set, they are this site's, which has nothing there.
 
 ## Where things live
 
