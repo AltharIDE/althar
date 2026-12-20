@@ -156,9 +156,17 @@ const lastWords = (stderr: string) =>
     ?.slice(0, 300)
 
 /** Codes no Try again can help with: the server itself can't run a workspace. */
-export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease'])
+export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease', 'NeedsNewerApp'])
 /** In a distro, systemd off is Althar's to turn on (`systemd`), and a distro gone or WSL not there no Try again helps. */
-const FINAL_IN_WSL = new Set(['UnsupportedArchitecture', 'NoSystemd', 'SystemdPending', 'AccountConflict', 'NoRelease', 'WslNotInstalled'])
+const FINAL_IN_WSL = new Set([
+  'UnsupportedArchitecture',
+  'NoSystemd',
+  'SystemdPending',
+  'AccountConflict',
+  'NoRelease',
+  'NeedsNewerApp',
+  'WslNotInstalled',
+])
 /** Whether no Try again can help with what stopped a setup on `target`. */
 export const isFinal = (target: SetupTarget, problem: string | undefined) => (isWslTarget(target) ? FINAL_IN_WSL : FINAL).has(problem ?? '')
 

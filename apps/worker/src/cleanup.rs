@@ -447,6 +447,12 @@ mod tests {
         assert!(root.join(&project).join(&gone).is_dir());
         // Its run ended, a later keep that leaves it out lets it go.
         drop(open);
+        // A process another test forks meanwhile holds a copy of the folder's lock until it execs: wait for it to go.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while hold_folder(&folder(&project, &held))?.is_none() && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let dropped = keep_task_folders(&root, std::slice::from_ref(&project), &[]);
         assert_eq!(dropped.len(), 2);
         assert!(!folder(&project, &held).exists() && !folder(&project, &kept).exists());
